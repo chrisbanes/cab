@@ -21,6 +21,13 @@ GitHub issues are authoritative for delivery scope, sequencing, native dependenc
 status and slice completion criteria; start from [epic #649](https://github.com/chrisbanes/cab/issues/649).
 Keep product contracts, ADRs and evidence in the repo, without a parallel delivery plan.
 
+[ADR-1039](docs/adr/1039-one-agent-per-task-behind-one-inbox.md) changes that scope: one
+agent per task, the Inbox as the home page for any kind of work, and no delegation, routing
+or guarded delivery. Until its slices land, the code, specification and design documents
+describe the version it changes. Where they differ, ADR-1039 is the target. Its delivery
+scope starts from [epic #1799](https://github.com/chrisbanes/cab/issues/1799), which
+replaces #649.
+
 [S01 #688](https://github.com/chrisbanes/cab/issues/688) is the capability gate,
 scoped to the approved minimum integration contract: qualify its bounded protocol and
 coordination probes before dependent implementation. Use its finite completion rule;

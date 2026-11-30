@@ -1,8 +1,12 @@
 ---
 status: accepted
+partially_superseded_by: [ADR-1039]
 ---
 
 # cab proves, the operator confirms
+
+Superseded in part: [ADR-1039](1039-one-agent-per-task-behind-one-inbox.md) removes external actions, and
+with them the grant defaults below. The recovery and stale-request rules remain in force.
 
 Recovery asked the operator to vouch for facts cab already holds. A bound-turn, pre-turn or
 no-turn recovery needs a receipt restating that the process exited, effects settled and the

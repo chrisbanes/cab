@@ -1,8 +1,12 @@
 ---
-status: accepted
+status: superseded
+superseded_by: [ADR-1039]
 ---
 
 # Start a dependent on its blocker's head
+
+Superseded by [ADR-1039](1039-one-agent-per-task-behind-one-inbox.md), which removes stacking along with the pushes it depended on.
+The text below is the earlier decision.
 
 A blocked task started no work until every blocker was Done, so a chain of changes in one
 repository was delivered one merge at a time. A project can now turn on **stacking**: a

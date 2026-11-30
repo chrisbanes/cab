@@ -1,8 +1,13 @@
 ---
 status: accepted
+partially_superseded_by: [ADR-1039]
 ---
 
 # Separate code hosts from issue trackers, adding GitLab and Jira Cloud
+
+Superseded in part: [ADR-1039](1039-one-agent-per-task-behind-one-inbox.md) removes the code host as a
+delivery target, so agents push and open change requests with their own access. Sources,
+repository links, status mapping and credentials remain in force.
 
 GitHub currently fills two roles in cab: it is the **issue tracker** behind task sources and
 the **code host** that receives task branches and change requests. The two are combined in

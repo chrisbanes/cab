@@ -13,6 +13,11 @@ work; cab keeps track of who's responsible and what happens next.
 > **In development.** The service and operator UI exist, but the complete
 > task-to-delivery journey is still being built and qualified. This isn't a
 > ready-to-install release yet.
+>
+> **Changing direction.** [ADR-1039](docs/adr/1039-one-agent-per-task-behind-one-inbox.md)
+> gives each task one agent, makes the Inbox the home page for any kind of work, and
+> has agents push with their own access. The rest of this page describes the current
+> implementation, which that decision changes.
 
 [Follow the roadmap](https://github.com/chrisbanes/cab/issues/649) ·
 [Current status](#where-it-stands) · [Development](#development)

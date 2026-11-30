@@ -1,8 +1,13 @@
 ---
 status: accepted
+partially_superseded_by: [ADR-1039]
 ---
 
 # Task worktrees come from cab-owned repositories
+
+Superseded in part: [ADR-1039](1039-one-agent-per-task-behind-one-inbox.md) adds an `origin`
+remote to the managed repository, and has agents push from the worktree where cab's delivery
+did. The rest remains in force.
 
 A task workspace was a worktree of the operator's checkout, so its Git metadata lived in the
 operator's common directory, outside every writable root. Agents could edit files but not

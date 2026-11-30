@@ -1,6 +1,6 @@
 ---
 status: accepted
-partially_superseded_by: [ADR-1003, ADR-1004, ADR-1005, ADR-1020]
+partially_superseded_by: [ADR-1003, ADR-1004, ADR-1005, ADR-1020, ADR-1039]
 ---
 
 # Build cab around agent coordination
@@ -8,8 +8,9 @@ partially_superseded_by: [ADR-1003, ADR-1004, ADR-1005, ADR-1020]
 Superseded in part: [ADR-1003](1003-host-independent-core.md) and
 [ADR-1004](1004-standalone-service.md) replace the BB hosting, identity and
 integration choices; [ADR-1005](1005-service-assignment-routing.md) replaces the
-separate task-owner role and lead-only initial allocation. Other product policies
-remain in force.
+separate task-owner role and lead-only initial allocation. [ADR-1039](1039-one-agent-per-task-behind-one-inbox.md)
+replaces delegation with one agent per task and removes the delivery actions cab enforced.
+Other product policies remain in force.
 
 cab is a BB plugin where agents organise work through instructions
 and runtime tools. Agents decide how to plan, implement, review, and revise work;
