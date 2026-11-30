@@ -1,8 +1,12 @@
 ---
-status: accepted
+status: superseded
+superseded_by: [ADR-1039]
 ---
 
 # Publish task commits through cab, never through the agent
+
+Superseded by [ADR-1039](1039-one-agent-per-task-behind-one-inbox.md), under which agents push and open change requests with their own access.
+The text below is the earlier decision.
 
 No product path published a task's commits to GitHub. `pr.create` needs its head
 branch to exist already, cab's own Git children use no network transport, and

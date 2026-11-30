@@ -1,8 +1,12 @@
 ---
-status: accepted
+status: superseded
+superseded_by: [ADR-1039]
 ---
 
 # Route assignments in the service while the project lead retains accountability
+
+Superseded by [ADR-1039](1039-one-agent-per-task-behind-one-inbox.md), under which each task has one agent and routing and delegation are removed.
+The text below is the earlier decision.
 
 The project lead remains accountable for all task outcomes, using separate per-task
 conversations with the same lead agent. Defer a separate task-owner role. cab service code invokes TypeSafe directly
