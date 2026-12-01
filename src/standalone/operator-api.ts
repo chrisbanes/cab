@@ -220,6 +220,7 @@ import {
   attentionNext,
   inboxTab,
   isTaskInboxItem,
+  tableReasonCodes,
 } from "../operator/attention.js";
 import { workspaceMaintenanceInboxId } from "../core/inbox-lifecycle.js";
 import {
@@ -4053,7 +4054,8 @@ export class OperatorApi {
             interactionId: null,
             revision: null,
             reason: this.safe(
-              conditions.find((c) => c.key === row.sourceKey)?.reason ??
+              (!tableReasonCodes.has(code) &&
+                conditions.find((c) => c.key === row.sourceKey)?.reason) ||
                 attentionNext("task")[code].reason,
               excluded,
             ),

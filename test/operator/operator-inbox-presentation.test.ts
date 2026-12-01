@@ -2,7 +2,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { randomUUID } from "node:crypto";
 import { builtInProject } from "../../src/core/project-names.js";
-import type { AttentionCode } from "../../src/operator/attention.js";
+import {
+  type AttentionCode,
+  attentionNext,
+  tableReasonCodes,
+} from "../../src/operator/attention.js";
 import {
   ageLabel,
   assignmentChain,
@@ -1644,6 +1648,26 @@ test("a cab-written intervention reason is rendered from its code with item word
     item("blocker-cancelled", "ignored").reason,
     "An item this item waits on was cancelled, so it would wait for ever",
   );
+  assert.equal(
+    item(
+      "allowance-exhausted",
+      attentionNext("task")["allowance-exhausted"].reason,
+    ).reason,
+    "The item's execution allowance holds a new turn; admitted work continues",
+  );
+  assert.equal(
+    item(
+      "external-action-uncertain",
+      attentionNext("task")["external-action-uncertain"].reason,
+    ).reason,
+    "External action outcome is unknown",
+  );
+  // The web renders exactly the codes whose reason the API always writes from the table.
+  for (const code of tableReasonCodes)
+    assert.equal(
+      item(code, attentionNext("task")[code].reason).reason,
+      attentionNext("item")[code].reason,
+    );
   // Execution-uncertain reasons can name agents and holds, so the service's text is kept.
   assert.equal(
     item("execution-uncertain", "task hold: the agent's task broke").reason,

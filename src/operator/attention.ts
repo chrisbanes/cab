@@ -130,6 +130,17 @@ export const attentionNext = (
   };
 };
 
+/**
+ * Codes whose Inbox reason is always this table's: the operator API writes
+ * `attentionNext("task")[code].reason` for them, and the web renders `attentionNext("item")`.
+ */
+export const tableReasonCodes: ReadonlySet<AttentionCode> = new Set([
+  "allowance-exhausted",
+  "creation-cap-reached",
+  "blocker-cancelled",
+  "external-action-uncertain",
+]);
+
 /** Why a `not-started` intervention was raised, by cause; the service writes it with task. */
 export const notStartedReasons = (noun: TaskNoun) => ({
   unsettled: "Refused request is waiting for execution ownership to settle",

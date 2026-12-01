@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 import { rootTaskCap } from "../../src/core/domain.js";
+import { attentionNext } from "../../src/operator/attention.js";
 import { OperatorApi } from "../../src/standalone/operator-api.js";
 import { createOperatorFixture } from "../fixtures/operator-web.js";
 import { until } from "../fixtures/until.js";
@@ -267,7 +268,11 @@ test("creation beneath a root task stops at the cap and asks the operator on the
     );
     assert.ok(request && request.kind === "intervention");
     assert.equal(request.attentionCode, "creation-cap-reached");
-    assert.match(request.reason ?? "", /most tasks allowed/);
+    // The web renders this code's reason from the table, so the API must write exactly the table's.
+    assert.equal(
+      request.reason,
+      attentionNext("task")["creation-cap-reached"].reason,
+    );
     assert.equal(request.dismissible, true);
     await api.execute({
       type: "inbox.dismiss",

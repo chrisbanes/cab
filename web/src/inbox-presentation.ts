@@ -7,12 +7,12 @@ import type {
 } from "../../src/operator/contracts.js";
 import { type WaitCode, waitLabels } from "../../src/operator/wait-reasons.js";
 import {
-  type AttentionCode,
   attentionNext,
   isTaskInboxItem,
   kindLabels,
   nextAttention,
   notStartedReasons,
+  tableReasonCodes,
 } from "../../src/operator/attention.js";
 import { holdLines } from "../../src/operator/wait-reasons.js";
 import { sayAgain } from "../../src/operator/task-noun.js";
@@ -96,7 +96,7 @@ export function requestHeading(
     title,
     subtitle: subtitle || null,
     reason:
-      item.attentionCode && cabWrittenReasonCodes.has(item.attentionCode)
+      item.attentionCode && tableReasonCodes.has(item.attentionCode)
         ? attentionNext("item")[item.attentionCode].reason
         : item.attentionCode === "not-started" && item.reason
           ? sayAgain(notStartedReasons, item.reason, "item")
@@ -105,17 +105,6 @@ export function requestHeading(
             : null,
   };
 }
-
-/**
- * Codes whose Inbox reason the service writes only as `attentionNext("task")`, so the web renders
- * the item wording from the code. Other reasons can carry agent or hold text and stay as written.
- */
-const cabWrittenReasonCodes: ReadonlySet<AttentionCode> = new Set([
-  "allowance-exhausted",
-  "creation-cap-reached",
-  "blocker-cancelled",
-  "external-action-uncertain",
-]);
 
 /** Relative age such as "8m", "1h 46m" or "1d 1h"; a future time reads as just now. */
 export function ageLabel(createdAt: number, now: number) {

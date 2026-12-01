@@ -6,6 +6,7 @@ import { createOperatorFixture } from "../fixtures/operator-web.js";
 import { configure, until } from "../fixtures/completed-lead.js";
 import { seedReviewTask } from "../fixtures/task-review.js";
 import { stubReadiness } from "../fixtures/setup-browser.js";
+import { attentionNext } from "../../src/operator/attention.js";
 import { OperatorApi } from "../../src/standalone/operator-api.js";
 
 const test = browserSuite("ui-task-allowance");
@@ -54,6 +55,11 @@ test("the exhausted allowance opens from the Inbox, and a set total updates the 
       i.attentionCode === "allowance-exhausted",
   );
   assert.ok(item, "an exhausted allowance raises an intervention");
+  // The web renders this code's reason from the table, so the API must write exactly the table's.
+  assert.equal(
+    item.reason,
+    attentionNext("task")["allowance-exhausted"].reason,
+  );
 
   const web = await j.start("fixture.web", () => f.startWeb());
   browser = await j.start("browser.launch", () => chromium.launch());
