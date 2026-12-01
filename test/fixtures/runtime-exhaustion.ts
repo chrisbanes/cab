@@ -1,6 +1,6 @@
 import type { StandaloneServiceOptions } from "../../src/standalone/service.js";
 import { OperatorFixtureRuntime } from "./operator-web.js";
-import { flush, ManualRestartClock } from "./restart-clock.js";
+import { flush, ManualRestartClock, settle } from "./restart-clock.js";
 
 /**
  * A Codex runtime that can be told to fail every start, with a fake restart clock, so a fixture
@@ -30,8 +30,11 @@ export function exhaustibleRuntime() {
       for (const delay of [30_000, 120_000, 600_000]) {
         const before = gate.starts;
         clock.advance(delay);
-        for (let turn = 0; turn < 2000 && gate.starts === before; turn++)
-          await flush(1);
+        await settle(
+          () => gate.starts !== before,
+          () => ({ starts: gate.starts }),
+        );
+        // Lets the turn just started finish queuing follow-up work; nothing observable to wait on.
         await flush();
       }
     },

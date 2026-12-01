@@ -18,7 +18,7 @@ import { GitHubSourceStore } from "../../src/core/github-source.js";
 import { Store } from "../../src/core/store.js";
 import { GitHubSynchronizer } from "../../src/standalone/github-sync.js";
 import { StandaloneService } from "../../src/standalone/service.js";
-import { until } from "../fixtures/until.js";
+import { QUIET_WINDOW_MS, until } from "../fixtures/until.js";
 import { prObservation, seedPrBinding } from "../fixtures/closure-delivery.js";
 import type { CodeHostDeliveryProvider } from "../../src/standalone/code-host.js";
 import type {
@@ -346,8 +346,7 @@ test("a runnable imported assignment starts on complete evidence, then a failed 
       requesterAssignmentId: null,
     });
     await service.refreshGitHub();
-    for (let i = 0; i < 100 && turns === 0; i++)
-      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    await until(() => turns > 0, "first turn");
     assert.equal(turns, 1);
     unready = true;
     await service.refreshGitHub();
@@ -716,8 +715,7 @@ test("explicit and timer refresh converge, and stop settles an in-flight read be
     stall = true;
     const first = service.refreshGitHub();
     const second = service.refreshGitHub();
-    for (let i = 0; i < 100 && reads < 3; i++)
-      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    await until(() => reads >= 3, "stalled read");
     const beforeStop = reads;
     const stopping = service.stop();
     assert.equal(reads, beforeStop);
@@ -1438,8 +1436,7 @@ async function closedIssueService(closedIssues: "skip" | "done") {
     requesterAssignmentId: null,
   });
   await service.refreshGitHub();
-  for (let i = 0; i < 100 && turns === 0; i++)
-    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  await until(() => turns > 0, "first turn");
   assert.equal(turns, 1);
   const db = new DatabaseSync(join(root, "data", "standalone.sqlite"));
   const unfinished = () =>
@@ -1766,9 +1763,7 @@ async function importedWorkspaceService(options: {
     taskId,
     request,
     async settle(done: () => boolean) {
-      // Provisioning runs git, so wait on the clock rather than on ticks.
-      for (let i = 0; i < 100 && !done(); i++)
-        await new Promise<void>((resolve) => setTimeout(resolve, 50));
+      await until(done, "settled state", 10_000);
     },
     async close() {
       releaseHeld();
@@ -1807,7 +1802,8 @@ test("an admitted imported task's turn provisions a workspace from its linked so
 test("an imported task's initial turn is queued only once admissible", async () => {
   const f = await importedWorkspaceService({ paused: true, holdTurns: true });
   try {
-    await f.settle(() => false);
+    // Absence is asserted: watch for a fixed window; no condition marks it settled.
+    await new Promise<void>((resolve) => setTimeout(resolve, QUIET_WINDOW_MS));
     assert.equal(f.request("I_1"), undefined);
     f.resume();
     await f.service.refreshGitHub();

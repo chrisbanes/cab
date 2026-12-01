@@ -10,6 +10,7 @@ import type {
   IssueSnapshot,
 } from "../../src/standalone/github-source.js";
 import type { Runtime } from "../../src/standalone/codex.js";
+import { until } from "../fixtures/until.js";
 
 const issue: IssueSnapshot = {
   providerInstance: "github.com",
@@ -46,7 +47,6 @@ const runtime = (): Runtime => ({
     return "completed";
   },
 });
-const nextTick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
 test("a selection response from the previous configuration cannot commit after same-ID reactivation", async () => {
   const root = realpathSync(
@@ -116,7 +116,7 @@ test("a selection response from the previous configuration cannot commit after s
       selectionId: "repo",
     });
     const refresh = service.refreshGitHub();
-    for (let i = 0; i < 100 && reads === 0; i++) await nextTick();
+    await until(() => reads > 0, "first read");
     assert.equal(reads, 1);
     domain.execute({
       type: "github.configure",
@@ -226,7 +226,7 @@ test("a native blocker response from the previous configuration cannot clear the
     const taskId = String(service.githubSources().issue("I_1")?.taskId);
     assert.equal(domain.task(taskId).importedBlockers, "unknown");
     const refresh = service.refreshGitHub();
-    for (let i = 0; i < 100 && blockerReads < 2; i++) await nextTick();
+    await until(() => blockerReads >= 2, "blocker reads");
     assert.equal(blockerReads, 2);
     domain.execute({
       type: "github.configure",
@@ -357,7 +357,7 @@ test("a retained status response cannot release a local dependent after credenti
     await service.refreshGitHub();
     assert.equal(statusReads, 1);
     const refresh = service.refreshGitHub();
-    for (let i = 0; i < 100 && statusReads < 2; i++) await nextTick();
+    await until(() => statusReads >= 2, "status reads");
     assert.equal(statusReads, 2);
     domain.execute({
       type: "github.configure",
