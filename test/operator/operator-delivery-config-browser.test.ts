@@ -393,7 +393,7 @@ test("Delivery requires refresh and discard for a legacy kept grant draft", asyn
   assert.equal(
     (command.grants as Array<{ savedRow: { format: string } }>)[0]!.savedRow
       .format,
-    "post-policy-removal-v1",
+    "post-branch-removal-v1",
   );
   await savedOutcome(page);
   assert.doesNotMatch(

@@ -941,7 +941,11 @@ test("delivery policy read and keep-row contracts never accept partial unavailab
   );
   assert.deepEqual(operatorCommandSchema.parse(command), command);
   // A reference read before the upgrade still parses; the service refuses it as out of date.
-  for (const format of ["post-status-strip-v1", "post-policy-removal-v1"]) {
+  for (const format of [
+    "post-status-strip-v1",
+    "post-policy-removal-v1",
+    "post-branch-removal-v1",
+  ]) {
     const currentCommand = {
       ...command,
       grants: [{ savedRow: { ...savedRow, format }, keep: true }],

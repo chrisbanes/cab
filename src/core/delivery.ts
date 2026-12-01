@@ -514,9 +514,9 @@ export type ServiceDeliveryCaller = z.output<
   typeof serviceDeliveryCallerSchema
 >;
 /**
- * The service pushing a terminal task's committed work before it removes the workspace: bound to one
- * workspace generation, removal operation and delivery policy, and accepted only for `branch.push`.
- * It consults the repository grant and approval policy like an agent and has no approval to give.
+ * An earlier build's service push of a terminal task's committed work before it removed the
+ * workspace, bound to one workspace generation, removal operation and delivery policy. History
+ * only: workspace removal no longer pushes, and `authorize` refuses this caller outright.
  */
 export const workspaceRemovalCallerSchema = z
   .object({
@@ -1394,7 +1394,8 @@ export class DeliveryStore {
     });
   }
   /**
-   * Once per store, before anything parses a policy: cab no longer pushes, adopts or names task
+   * Once per store, after the earlier policy settlements (which read policies as recorded) and
+   * before anything reads a policy as current: cab no longer pushes, adopts or names task
    * branches, so a policy's `branch.*` grants and branch prefix are dropped. Data only: every other
    * grant and field stays and the version does not move, so publication and status mapping
    * settlements bound to it stay valid. A policy that cannot be read is left as it is.

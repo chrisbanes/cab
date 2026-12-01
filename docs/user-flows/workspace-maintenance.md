@@ -18,7 +18,7 @@ and can later see when and why a workspace was removed or trimmed.
 
 - Task header: Remove workspace… beside Edit item… from 760px; in Item actions on a
   phone. Offered while a done or cancelled task has a workspace that is not removed.
-- Operator CLI: `cab task workspace-remove TASK_ID [--request-id UUID]`.
+- Operator CLI: `cab task workspace-remove TASK_ID [--discard-unpushed REPOSITORY=HEAD ...] [--request-id UUID]`.
 - Records: Item details on Overview (Workspace), `cab task show TASK_ID` or
   `cab task get TASK_ID`.
 - Automatic: the Inbox's Workspace maintenance item, pinned above the Inbox tabs, a
@@ -29,17 +29,23 @@ and can later see when and why a workspace was removed or trimmed.
 
 1. Remove workspace… opens one confirmation on Cancel. It lists what goes (each
    repository's worktree with its ignored files, scratch, other workspace-root files and
-   the Claude temporary directory) and what stays (the task branch at its pushed commit
-   in each repository, change requests, results and conversations), and says removal
-   cannot be undone. Escape or Cancel returns to the action.
+   the Claude temporary directory) and what stays (the branches the agent pushed, its
+   change requests, results and conversations), and says removal cannot be undone.
+   Escape or Cancel returns to the action.
 2. Remove workspace sends the command for the workspace the dialog was opened for. cab
-   checks again, pushes committed but unpushed work to the task branch through normal
-   delivery, and only then deletes.
-3. On success the dialog says the workspace was removed and Close returns focus to the
+   pushes nothing: it checks again that each repository's work is held by a change
+   request the agent pushed and registered, or is still at its base, and only then
+   deletes.
+3. If committed work no registered change request holds remains, the dialog lists each
+   such repository with its full HEAD and offers Discard unpushed work and remove, which
+   deletes exactly the listed work; Cancel keeps the workspace. A repository with no
+   recorded base commit is never offered a discard. The CLI refusal prints the exact
+   `--discard-unpushed` command.
+4. On success the dialog says the workspace was removed and Close returns focus to the
    header. Item details shows "Workspace removed TIME (manual)" with each repository's
-   pushed branch and commit, or "no task commits beyond" its base. Files and Changes say
+   pushed branch and commit, "no task commits beyond" its base, or the discarded HEAD. Files and Changes say
    the workspace was removed; results and the conversation stay readable.
-4. A later turn, or a reopened task, gets a new workspace at each repository's recorded
+5. A later turn, or a reopened task, gets a new workspace at each repository's recorded
    commit. The removal record stays.
 
 ## Budget
@@ -54,8 +60,8 @@ The operator CLI is outside the budget: it has no screens.
 ## Recovery
 
 - A refusal keeps the dialog open with cab's reason, such as uncommitted work, unsettled
-  execution or a refused push; nothing is deleted. Review current state closes it. To
-  discard unwanted work, reset the task first; there is no force.
+  execution or unpushed work; nothing is deleted. Review current state closes it.
+  Unpushed work is discarded only with the listed discard; there is no other force.
 - A lost reply keeps the exact request: Check whether it saved sends the same key, and
   the service returns the original receipt without deleting anything again. The CLI
   reads a reused key back with `operation get` before sending.

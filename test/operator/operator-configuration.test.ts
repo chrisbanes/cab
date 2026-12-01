@@ -2012,7 +2012,7 @@ test("delivery excluded rows expose only version-bound references and keep exact
       section: "delivery-grants",
       version: 2,
       index: 0,
-      format: "post-policy-removal-v1",
+      format: "post-branch-removal-v1",
     },
   });
   for (const secret of [envKey, `env:${envKey}`])
@@ -2068,7 +2068,7 @@ test("delivery saved row references reject duplicates foreign projects indexes a
     section: "delivery-grants",
     version: 2,
     index: 0,
-    format: "post-policy-removal-v1",
+    format: "post-branch-removal-v1",
   };
   for (const [extra, status, paths] of [
     [
@@ -2147,12 +2147,14 @@ test("a pre-migration kept grant cannot select a different grant after restart",
         branchPrefix: "cab/",
         grants: [
           { action: "issue.status", repositoryId: "old", mode: "allow" },
+          // A branch grant ahead of the withheld row: dropping it moves the row's index.
+          { action: "branch.push", repositoryId: "old", mode: "allow" },
           a,
           b,
         ],
       }),
     );
-    // As a database from before branch delivery was removed: its prefix is dropped at upgrade.
+    // As a database from before branch delivery was removed: its grants and prefix are dropped at upgrade.
     db.prepare(
       "DELETE FROM delivery_migrations WHERE migrationId='branch-delivery-removed-v1'",
     ).run();
@@ -2190,7 +2192,24 @@ test("a pre-migration kept grant cannot select a different grant after restart",
       },
     ],
   };
-  for (const command of [stale, beforeRemoval])
+  // A tab open across the branch-grant upgrade saw the withheld row at index 1, where `b` is now.
+  const beforeBranchRemoval = {
+    ...stale,
+    key: randomUUID(),
+    grants: [
+      {
+        savedRow: {
+          projectId,
+          section: "delivery-grants",
+          version: 4,
+          index: 1,
+          format: "post-policy-removal-v1",
+        },
+        keep: true,
+      },
+    ],
+  };
+  for (const command of [stale, beforeRemoval, beforeBranchRemoval])
     await assert.rejects(api.execute(command), (error: unknown) => {
       assert.ok(error instanceof OperatorApiError);
       assert.equal(error.status, 409);
@@ -2215,7 +2234,7 @@ test("a pre-migration kept grant cannot select a different grant after restart",
   assert.doesNotMatch(JSON.stringify(read), /PRIVATE_A/);
   const first = read.grants[0]!;
   assert.ok("savedRow" in first);
-  assert.equal(first.savedRow.format, "post-policy-removal-v1");
+  assert.equal(first.savedRow.format, "post-branch-removal-v1");
   await api.execute(
     deliveryInput(projectId, {
       expectedVersion: 4,
@@ -2253,7 +2272,7 @@ test("CLI delivery preparation preserves the opaque grant reference", async (t) 
   ]);
   assert.equal(result.code, 0, result.err);
   const command = result.json().data.document.command;
-  assert.equal(command.grants[0].savedRow.format, "post-policy-removal-v1");
+  assert.equal(command.grants[0].savedRow.format, "post-branch-removal-v1");
   assert.doesNotMatch(JSON.stringify(command), new RegExp(hidden));
 });
 

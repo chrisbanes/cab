@@ -3569,7 +3569,7 @@ conditions; observed PR auto-closure is reconciled, not assumed to complete all 
 Writes record confirmed success, confirmed failure or uncertainty; local edits
 cannot masquerade as confirmed remote updates.
 
-The additive Settings Delivery tab (`/projects/:id/settings?tab=delivery`) edits the credential reference and scoped grants for cab's own writes. A grant names one of `issue.comment`, `issue.edit`, `issue.create`, `project.item.add` and `project.field`: agents push their own branches and deliver their own change requests, so no branch action, change request action, `issue.labels` or `issue.close` is granted, there is no branch prefix, and a project chooses no completion mode, merge method or required checks. Credential Preserve omits the reference; Set and Clear are explicit. Saved reference names and values are never disclosed. Unavailable policy rows are kept with version-bound references; removing a row is explicit and Discard restores the loaded draft. Unavailable grant references also carry an opaque format marker, `post-policy-removal-v1`. A reference read before the upgrade that settled the policy (unmarked, from before `issue.status` grants were stripped, or `post-status-strip-v1`, from before agents' grants were dropped) may index another grant now, so a save with it at the current version is refused as out of date; refresh the policy and discard the draft. A Delivery tab opened before the upgrade still sends the removed fields, so its save is refused as invalid input (400) and writes nothing; a full page reload discards its unsaved draft and loads the current tab. A request recorded before the upgrade is not replayed: its outcome is recovered through its operation receipt, which stays readable. Indexed validation focuses the first invalid field. Unknown saves check the original operation receipt before any same-key retry. The curated configuration read omits the status-mapping view when any projected mapping or scope identity cannot be disclosed; the persisted mapping remains unchanged. The tab states what the saved status mapping lets cab write as a read-only line ("Status mapping: cab may set Status to Ready on Project Atlas roadmap" or "…move issues to In Progress, Done") with an Edit status mapping link to the mapping editor, and reads the Project's title from discovery where it lists it, else the node ID. The line is withheld with the mapping view, and a delivery save never warns about status-mapping authority, because the mapping needs no grant. The former `/project/:id` editor returns an authenticated 404 without redirection. Its eight exclusive form commands and four Settings links are removed; JSON commands and shared form capabilities remain available.
+The additive Settings Delivery tab (`/projects/:id/settings?tab=delivery`) edits the credential reference and scoped grants for cab's own writes. A grant names one of `issue.comment`, `issue.edit`, `issue.create`, `project.item.add` and `project.field`: agents push their own branches and deliver their own change requests, so no branch action, change request action, `issue.labels` or `issue.close` is granted, there is no branch prefix, and a project chooses no completion mode, merge method or required checks. Credential Preserve omits the reference; Set and Clear are explicit. Saved reference names and values are never disclosed. Unavailable policy rows are kept with version-bound references; removing a row is explicit and Discard restores the loaded draft. Unavailable grant references also carry an opaque format marker, `post-branch-removal-v1`. A reference read before an upgrade that settled the policy (unmarked, from before `issue.status` grants were stripped; `post-status-strip-v1`, from before agents' grants were dropped; or `post-policy-removal-v1`, from before branch grants were dropped) may index another grant now, so a save with it at the current version is refused as out of date; refresh the policy and discard the draft. A Delivery tab opened before the upgrade still sends the removed fields, so its save is refused as invalid input (400) and writes nothing; a full page reload discards its unsaved draft and loads the current tab. A request recorded before the upgrade is not replayed: its outcome is recovered through its operation receipt, which stays readable. Indexed validation focuses the first invalid field. Unknown saves check the original operation receipt before any same-key retry. The curated configuration read omits the status-mapping view when any projected mapping or scope identity cannot be disclosed; the persisted mapping remains unchanged. The tab states what the saved status mapping lets cab write as a read-only line ("Status mapping: cab may set Status to Ready on Project Atlas roadmap" or "…move issues to In Progress, Done") with an Edit status mapping link to the mapping editor, and reads the Project's title from discovery where it lists it, else the node ID. The line is withheld with the mapping view, and a delivery save never warns about status-mapping authority, because the mapping needs no grant. The former `/project/:id` editor returns an authenticated 404 without redirection. Its eight exclusive form commands and four Settings links are removed; JSON commands and shared form capabilities remain available.
 
 A grant row reads as a sentence of names ("Allow: set Status to Ready on Project Atlas roadmap for issues in acme/atlas"); an ID no read names shows as "<ID> (name not found)", and a row still being filled in shows "(not chosen)". Its Action select shows each kind's plain label and a one-line description, from the one wording the task's delivery actions and `cab delivery get` also use (a recorded action whose kind this version does not know keeps its recorded text). Its Repository is chosen from the project's linked repositories and, when GitHub discovery lists them, the others the credential can see; its Project, field and options are chosen from what discovery lists, the Project from the owner's Projects as well as those linked, with Other… to type a Project's node ID. Where discovery cannot list a value, or the saved value is not in the list, the control is a typed node-ID field labelled as the fallback and stays typed while it is shown. A Jira container is a typed Jira project ID, as no read lists them. Stored grants, the `delivery.configure` command and replay are unchanged: names are display only, and every value stays an ID. A new grant row, and a row whose Action changes, starts in its kind's default mode: Allow for the reversible, cab-owned actions (`issue.comment`, `project.item.add`, `project.field`) and Require approval for `issue.edit` and `issue.create`. The operator can set any row to the other mode; `issue.edit` still needs exact-material approval under an Allow row. A save the service refuses for a named field shows the service's fixed sentence for it in the save outcome, as a refused status mapping does, with a Go to field action that focuses the first highlighted control; the draft stays.
 
@@ -3806,32 +3806,34 @@ same version, so publication and status-mapping settlements bound to that versio
 valid; a policy that cannot be read is left as it is. A Workspace maintenance Inbox
 blocker an earlier build recorded for a refused removal push reads as `unpushed`.
 
-The lead explicitly submits merge or issue closure with its current reviewed result
-set. Shared completion checks run with the current action intent transition, excluding
-only that lead's current work/turn, its result effect and that callback. Confirmed
-merge does not mark Done. A new eligible lead work revision must request completion,
-end successfully and pass all existing gates. Final
-PR-dependent completion inspects GitHub freshly and revalidate local revisions after
-the await. Changed heads wake the retained lead. New
-comment/review/check identities also wake it; unchanged polls are deduplicated.
+Workspace maintenance changes for tasks from earlier builds. Committed work that exists
+only on a branch cab pushed, with no change request its agent registered, no longer proves
+the work kept, so an automatic removal past retention raises an `unpushed` Workspace
+maintenance item instead of removing it; the agent registers the change request, or the
+operator discards the work. With no new push to anchor it, delivered retention runs from
+the task's last push an earlier build recorded, or else from when it became terminal. A
+guarded binding converted to a registered change request proves its head kept, so such a
+task's workspace can become removable sooner than before.
+
+cab takes no merge and no issue closure: a task completes when every change request its
+agent registered has merged and nothing else is open on it
+([agent-owned change requests](#agent-owned-change-requests)). Changed heads, comments,
+reviews and checks on a registered change request wake its agent; unchanged reads are
+deduplicated. Merges and issue closures an earlier build took stay readable as history.
 
 Handback settlement was removed with agents' delivery actions
 ([agent-owned change requests](#agent-owned-change-requests)); recorded settlements and
 their receipts stay as history.
 
-Only proven own closure permits the retained lead's completion continuation. The
-service obtains a fresh closed-issue snapshot before open-only source reconciliation;
-only a recorded `issue.close` whose latest ClosedEvent has no closer counts as cab's own
-closure, and an earlier build's merge closure does not. The proved ClosedEvent is
-pinned to the closing operation; a fresh read showing the issue open, or closed by a
-different ClosedEvent, proves a reopen and supersedes that own closure. When a
-readiness rule exists, current label readiness must still hold, and
-repository-selection proof must hold in every case. Field/search cases
-without that proof and independent holds remain held. Explicit
-issue closure requires observed open before the effect; a concurrent independent
-closure between that read and write remains an attribution limit, as does a reopen
-and manual re-close with no closer that both happen before an explicit closure's
-first proof.
+An own closure is history: only an `issue.close` an earlier build recorded, whose latest
+ClosedEvent has no closer, still counts as cab's own closure, and an earlier build's merge
+closure does not. The service obtains a fresh closed-issue snapshot before open-only
+source reconciliation; the proved ClosedEvent is pinned to that recorded operation, and a
+fresh read showing the issue open, or closed by a different ClosedEvent, proves a reopen
+and supersedes the own closure. When a readiness rule exists, current label readiness
+must still hold, and repository-selection proof must hold in every case. Field/search
+cases without that proof and independent holds remain held. Every other closure is the
+provider closure path.
 
 On startup, after complete provider/source reconciliation and before scheduler
 admission, a queued inbox request may receive one durable fresh generation when
