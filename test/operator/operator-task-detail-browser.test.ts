@@ -3887,7 +3887,7 @@ test("Task detail keeps exact attribution in local Details and names result link
     .waitFor();
 });
 
-test("The delivery block names a GitLab merge request, its link and its read, and the handback names GitLab", async (_t, j) => {
+test("The delivery block names a GitLab merge request, its link and its read", async (_t, j) => {
   const fixture = await openFixture(j);
   const a = await seedReviewTask(
     fixture.f,
@@ -3923,6 +3923,19 @@ test("The delivery block names a GitLab merge request, its link and its read, an
       feedback: [],
       ...binding,
     },
+    changeRequests: [
+      {
+        number: 13,
+        codeHost: "gitlab",
+        repositoryName: "group/sub/app",
+        url: "https://gitlab.example.com/group/sub/app/-/merge_requests/13",
+        headSha: head,
+        state: "CLOSED",
+        withdrawn: true,
+        observedAt,
+        readError: null,
+      },
+    ],
     actions: [],
   });
   let delivery: unknown = read({}, ["pr-not-confirmed-merged"]);
@@ -3938,6 +3951,13 @@ test("The delivery block names a GitLab merge request, its link and its read, an
   await signIn(page, web.origin, web.password, `/tasks/${a.taskId}`);
   await openTaskTab(page, "Changes");
   const changes = page.locator("#changes");
+  // The change requests the item's agent registered are listed with their link and state.
+  const registered = changes.locator(".registered-change-requests");
+  await registered
+    .getByText("1 change request registered for this item", { exact: true })
+    .waitFor();
+  await registered.getByRole("link", { name: "group/sub/app!13" }).waitFor();
+  await registered.getByText("Withdrawn", { exact: true }).waitFor();
   const link = changes.getByRole("link", { name: "group/sub/app!12" });
   await link.waitFor();
   assert.equal(await link.getAttribute("href"), url);
@@ -3959,10 +3979,6 @@ test("The delivery block names a GitLab merge request, its link and its read, an
       exact: true,
     })
     .waitFor();
-  await changes.getByText(/^Reviewable merge request handed back\./).waitFor();
-  await changes
-    .getByText(/Settling does not merge, close or comment on GitLab\./)
-    .waitFor();
   assert.equal(await changes.getByText(/GitHub/).count(), 0);
 
   delivery = read({ readError: "provider-read-unavailable" });
@@ -3981,7 +3997,10 @@ test("The delivery block names a GitLab merge request, its link and its read, an
       "No GitLab link: this merge request's project name was not observed.",
     )
     .waitFor();
-  assert.equal(await changes.locator('a[href*="merge_requests"]').count(), 0);
+  assert.equal(
+    await changes.locator('a[href*="merge_requests/12"]').count(),
+    0,
+  );
   await page.unrouteAll({ behavior: "wait" });
 });
 
@@ -4056,10 +4075,7 @@ test("The delivery block links the PR, says its state and blockers in words, and
   };
   reads.set(
     a.taskId,
-    read({}, [
-      "reviewable-pr-awaiting-current-settlement",
-      "delivery-new-unknown-code",
-    ]),
+    read({}, ["pr-not-confirmed-merged", "delivery-new-unknown-code"]),
   );
   reads.set(other.taskId, read(null));
   await signIn(page, web.origin, web.password, `/tasks/${a.taskId}`);
@@ -4071,7 +4087,7 @@ test("The delivery block links the PR, says its state and blockers in words, and
   });
   const flat = async (l: Locator) =>
     (await l.innerText()).replace(/\s+/g, " ").trim();
-  const settle = "Waiting for the current PR head to be settled.";
+  const settle = "Waiting for GitHub to confirm the PR merged.";
   const fallback =
     "Delivery is waiting on a condition this version can't describe.";
 
@@ -4099,15 +4115,12 @@ test("The delivery block links the PR, says its state and blockers in words, and
     0,
   );
   const text = () => changes.evaluate((el) => (el as HTMLElement).innerText);
-  for (const code of [
-    "reviewable-pr-awaiting-current-settlement",
-    "delivery-new-unknown-code",
-  ])
+  for (const code of ["pr-not-confirmed-merged", "delivery-new-unknown-code"])
     assert.equal((await text()).includes(code), false, code);
   const settleRow = changes.locator("div", { hasText: settle }).last();
   await settleRow.getByText("Details", { exact: true }).click();
   await settleRow
-    .getByText("reviewable-pr-awaiting-current-settlement", { exact: true })
+    .getByText("pr-not-confirmed-merged", { exact: true })
     .waitFor();
   assert.equal((await text()).includes("delivery-new-unknown-code"), false);
 

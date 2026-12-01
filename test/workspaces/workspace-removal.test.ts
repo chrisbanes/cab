@@ -617,10 +617,10 @@ test("the operator command pushes first and its receipt and task read name the p
   );
 });
 
-test("a branch changed outside cab refuses the push and every later removal", async (t) => {
+test("a branch changed outside cab is never overwritten, and removal keeps unpushed work until it is kept elsewhere", async (t) => {
   const w = await world(t);
   const { taskId, worktree } = await w.task({ title: "Outside" });
-  commitFile(worktree(), "work.txt");
+  const work = commitFile(worktree(), "work.txt");
   w.finish(taskId);
   const branch = `cab/${taskId.replaceAll("-", "").slice(0, 8)}-outside`;
   const outside = git(w.repositories[0]!.source, "rev-parse", "HEAD");
@@ -631,18 +631,32 @@ test("a branch changed outside cab refuses the push and every later removal", as
     w.repositories[0]!.remote,
     `${outside}:refs/heads/${branch}`,
   );
-  const first = await w.remove(taskId);
-  assert.match(
-    first.outcome === "retained" ? first.reason : "",
-    /Pushing R1 to its task branch was refused: branch-outside-change/,
-  );
+  const refusal =
+    /Pushing R1 to its task branch was refused: the branch changed outside cab, which cab does not overwrite\. Push the commits yourself, or reset the task to discard them\./;
+  for (const attempt of [1, 2]) {
+    const retained = await w.remove(taskId);
+    assert.match(
+      retained.outcome === "retained" ? retained.reason : "",
+      refusal,
+      `attempt ${attempt}`,
+    );
+  }
   assert.equal(remoteRef(w.repositories[0]!.remote, branch), outside);
-  const again = await w.remove(taskId);
-  assert.match(
-    again.outcome === "retained" ? again.reason : "",
-    /The task branch of R1 changed outside cab/,
-  );
   assert.equal(existsSync(worktree()), true);
+  // The recorded outside head does not hold removal by itself: once it holds the work, as when
+  // the agent pushed the branch, removal proceeds without pushing.
+  w.f.seedPersistedState((db) =>
+    db
+      .prepare(
+        "UPDATE delivery_task_branches SET outsideHeadSha=? WHERE taskId=?",
+      )
+      .run(work, taskId),
+  );
+  const pushes = w.pushes.length;
+  const removed = await w.remove(taskId);
+  assert.equal(removed.outcome, "cleaned", JSON.stringify(removed));
+  assert.equal(w.pushes.length, pushes);
+  assert.equal(existsSync(worktree()), false);
 });
 
 test("removal never widens delivery authority: approval grants and target conflicts refuse", async (t) => {

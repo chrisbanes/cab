@@ -3,12 +3,7 @@ import {
   type QuestionAnswers,
 } from "../core/question-forms.js";
 import { feedbackReferenceSchema } from "../core/task-review.js";
-import {
-  handbackSettlementSchema,
-  HandbackSettlementRefusedError,
-  type HandbackSettlement,
-  type TaskDeliveryView,
-} from "../core/delivery.js";
+import type { TaskDeliveryView } from "../core/delivery.js";
 import {
   runtimeQuestionAnswerCommandSchema,
   type RuntimeQuestionAnswerReceipt,
@@ -297,9 +292,6 @@ export class CoordinationView {
     ) => ConversationHistoryAssignmentRead,
     private readonly deliveryApi?: {
       readTask: (taskId: string) => TaskDeliveryView;
-      settleHandback: (
-        command: HandbackSettlement,
-      ) => Promise<{ revision: number }>;
       refresh: () => Promise<void>;
     },
   ) {}
@@ -488,28 +480,6 @@ export class CoordinationView {
     };
   }
 
-  /** Settles the task's bound PR; its identity is the stored binding's, which the expected revisions pin. */
-  async settleHandback(
-    input: Omit<
-      HandbackSettlement,
-      "actor" | "repositoryId" | "prNumber" | "expectedPrNodeId"
-    >,
-  ): Promise<{ revision: number }> {
-    if (!this.deliveryApi) throw new Error("Delivery is unavailable");
-    const observation = this.deliveryApi.readTask(input.taskId).binding
-      ?.observation;
-    if (!observation)
-      throw new HandbackSettlementRefusedError("Unknown PR delivery");
-    return this.deliveryApi.settleHandback(
-      handbackSettlementSchema.parse({
-        ...input,
-        actor: "operator",
-        repositoryId: observation.repositoryId,
-        prNumber: observation.number,
-        expectedPrNodeId: observation.nodeId,
-      }),
-    );
-  }
   async refreshDelivery(taskId: string): Promise<void> {
     this.domain.task(uuid.parse(taskId));
     if (!this.deliveryApi) throw new Error("Delivery is unavailable");

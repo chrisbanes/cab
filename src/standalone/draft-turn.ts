@@ -65,33 +65,20 @@ export class DraftTurnUnavailableError extends Error {
  */
 export const draftTurnInstruction = [
   "This is a draft turn: the task is not Ready.",
-  "You can read the task and its repositories, investigate, ask the operator questions, and, when granted, comment on or label the issue.",
+  "You can read the task and its repositories, investigate and ask the operator questions.",
   "Workspace writes, pull request actions, results and completion requests are refused until the task is Ready.",
   "You cannot make the task Ready.",
 ].join(" ");
 
 const allowedTools = new Set(["cab_ask_question", "cab_request_approval"]);
-const allowedExternalActions = new Set(["issue.comment", "issue.labels"]);
 
 export type DraftTurnToolDecision =
   | { allowed: true }
   | { allowed: false; text: string };
 
 /** Server-side filter applied before any coordination dispatch or receipt write. */
-export function draftTurnToolDecision(
-  tool: string,
-  args: unknown,
-): DraftTurnToolDecision {
+export function draftTurnToolDecision(tool: string): DraftTurnToolDecision {
   if (allowedTools.has(tool)) return { allowed: true };
-  if (tool === "cab_external_action") {
-    const kind = (args as { action?: { kind?: unknown } } | null)?.action?.kind;
-    return typeof kind === "string" && allowedExternalActions.has(kind)
-      ? { allowed: true }
-      : {
-          allowed: false,
-          text: "Draft turn: only issue.comment and issue.labels are available",
-        };
-  }
   return {
     allowed: false,
     text: `Draft turn: ${tool} is unavailable until the task is Ready`,

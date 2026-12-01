@@ -12,7 +12,6 @@ import {
   isServiceDeliveryCaller,
 } from "../core/delivery.js";
 import { DomainPolicyError } from "../core/domain.js";
-import { repositoryDeliveryLevel } from "../core/delivery-levels.js";
 import { mergeBlockerSentence } from "../operator/delivery-action-copy.js";
 import {
   DeliveryActionHeldError,
@@ -25,8 +24,6 @@ import {
   type DeliveryStore,
   externalActionArgumentsSchema,
   registerPrArgumentsSchema,
-  handbackSettlementSchema,
-  HandbackSettlementRefusedError,
   materialDigest,
   type AgentChangeRequest,
   type DeliveryActionRecord,
@@ -1109,33 +1106,22 @@ export class DeliveryCoordinator {
     const identity = registerPrArgumentsSchema.parse(input);
     return this.serialize(
       [`task:${caller.taskId}`],
-      (): Promise<PrDeliveryBinding | AgentChangeRequest> =>
-        !this.store.delivery(caller.taskId) &&
-        this.agentOwned(caller.projectId, identity.repositoryId)
-          ? this.registerChangeRequestWithinTask(identity, caller)
-          : this.registerPrWithinTask(identity, caller),
+      (): Promise<AgentChangeRequest> => {
+        this.assertLinked(caller.projectId, identity.repositoryId);
+        return this.registerChangeRequestWithinTask(identity, caller);
+      },
     );
   }
-  /**
-   * A repository with no code-host grants is delivered by the agent itself, and must be one of
-   * the project's linked repositories; guarded delivery keeps the others, and every
-   * registration of a task that already has a guarded binding.
-   */
-  private agentOwned(projectId: string, repositoryId: string): boolean {
+  /** An agent registers only a change request in one of its project's linked repositories. */
+  private assertLinked(projectId: string, repositoryId: string): void {
     if (
-      !this.options.codeHostOf ||
-      repositoryDeliveryLevel(
-        this.store.configuration(projectId).grants,
-        repositoryId,
-      ) !== "not-set-up"
+      this.options.codeHostOf &&
+      !this.options.codeHostOf(projectId, repositoryId)
     )
-      return false;
-    if (!this.options.codeHostOf(projectId, repositoryId))
       throw new DomainPolicyError(
         "forbidden",
         `Repository ${repositoryId} is not one of this project's linked repositories`,
       );
-    return true;
   }
   private async registerChangeRequestWithinTask(
     identity: z.output<typeof registerPrArgumentsSchema>,
@@ -1278,85 +1264,6 @@ export class DeliveryCoordinator {
       ? this.options.projectWrite(taskId, run)
       : run(() => true);
   }
-  private async registerPrWithinTask(
-    identity: z.output<typeof registerPrArgumentsSchema>,
-    caller: Extract<DeliveryCaller, { assignmentId: string }>,
-  ) {
-    this.options.authorize(caller);
-    const registrationLead = () => {
-      const lead =
-        this.options.leadAssignmentId?.(caller.taskId) ?? caller.assignmentId;
-      if (
-        lead !== caller.assignmentId &&
-        !this.store
-          .actions(caller.taskId)
-          .some(
-            (record) =>
-              record.state === "confirmed-success" &&
-              isRuntimeDeliveryCaller(record.binding) &&
-              record.binding.assignmentId === caller.assignmentId &&
-              record.request.action.kind === "pr.create" &&
-              record.request.action.target.repositoryId ===
-                identity.repositoryId &&
-              record.observation?.receipt?.number === identity.prNumber &&
-              record.observation.receipt.nodeId === identity.expectedPrNodeId,
-          )
-      )
-        throw new DomainPolicyError(
-          "forbidden",
-          "Only the task lead or the same-task assignment whose confirmed pr.create produced this exact PR may register PR delivery",
-        );
-      return lead;
-    };
-    registrationLead();
-    const policy = this.store.configuration(caller.projectId),
-      taskVersion =
-        this.options.taskVersion?.(caller.taskId) ?? caller.taskVersion;
-    const bound = this.store.delivery(caller.taskId);
-    const observation = await this.provider(
-      caller.projectId,
-      identity.repositoryId,
-      policy,
-    ).inspectPr(
-      {
-        ...identity,
-        ...(bound ? { recordedBaseRef: bound.acceptedBaseRef } : {}),
-      },
-      policy,
-    );
-    return this.store.transaction(() => {
-      this.options.authorize(caller);
-      if (
-        policy.version !== this.store.configuration(caller.projectId).version ||
-        taskVersion !==
-          (this.options.taskVersion?.(caller.taskId) ?? caller.taskVersion) ||
-        observation.headSha !== identity.expectedHeadSha ||
-        observation.repositoryId !== identity.repositoryId ||
-        observation.number !== identity.prNumber ||
-        observation.nodeId !== identity.expectedPrNodeId
-      )
-        throw new DomainConflictError("PR registration material changed");
-      const lead = registrationLead();
-      // Recorded before registration so an existing binding's own observation cannot swallow it.
-      const outside = this.store.outsideHeadWithinTransaction(
-        caller.taskId,
-        observation,
-      );
-      const registered = this.store.registerPrWithinTransaction(
-        caller,
-        observation,
-        lead,
-        this.repositoryBase(caller.taskId, caller.projectId, observation),
-      );
-      if (outside)
-        this.outsidePush(
-          caller.taskId,
-          observation.repositoryId,
-          observation.headSha,
-        );
-      return registered;
-    });
-  }
   private async bindCreatedPr(record: DeliveryActionRecord): Promise<void> {
     const action = record.request.action,
       receipt = record.observation?.receipt;
@@ -1368,8 +1275,8 @@ export class DeliveryCoordinator {
     )
       return;
     try {
-      if (this.store.delivery(record.binding.taskId)) return;
-      await this.registerPrWithinTask(
+      // A create sent before agents delivered themselves becomes an agent-owned change request.
+      await this.registerChangeRequestWithinTask(
         {
           repositoryId: action.target.repositoryId,
           prNumber: receipt.number,
@@ -1539,54 +1446,6 @@ export class DeliveryCoordinator {
     if (!updated) return this.store.delivery(taskId) ?? binding;
     return this.store.delivery(taskId) ?? updated;
   }
-  async settleHandback(input: unknown) {
-    const command = handbackSettlementSchema.parse(input);
-    return this.serialize([`task:${command.taskId}`], async () => {
-      const receipt = this.store.settlementReceipt(command);
-      if (receipt) return receipt;
-      const prior = this.store.delivery(command.taskId);
-      if (!prior)
-        throw new HandbackSettlementRefusedError("Unknown PR delivery");
-      const taskVersion =
-          this.options.taskVersion?.(command.taskId) ??
-          command.expectedTaskVersion,
-        policy = this.store.configuration(prior.projectId);
-      if (
-        prior.observation.repositoryId !== command.repositoryId ||
-        prior.observation.nodeId !== command.expectedPrNodeId ||
-        prior.observation.number !== command.prNumber
-      )
-        throw new HandbackSettlementRefusedError("Handback target changed");
-      // Source facts can change under the await without moving the task version.
-      const inputs = this.store.readinessMaterial(command.taskId);
-      const observed = await this.inspectBinding(command.taskId);
-      // Changed observations and their durable feedback survive a rejected command.
-      return this.store.transaction(() => {
-        if (
-          this.store.readinessMaterial(command.taskId) !== inputs ||
-          taskVersion !== command.expectedTaskVersion ||
-          (this.options.taskVersion?.(command.taskId) ?? taskVersion) !==
-            taskVersion ||
-          policy.version !== command.expectedPolicyVersion ||
-          this.store.configuration(prior.projectId).version !==
-            policy.version ||
-          prior.revision !== command.expectedDeliveryRevision ||
-          observed.revision !== prior.revision ||
-          observed.observation.headSha !== command.expectedHeadSha
-        )
-          throw new HandbackSettlementRefusedError(
-            "Handback material changed during fresh inspection",
-          );
-        const result = this.store.settleHandbackWithinTransaction(command);
-        this.options.feedback?.(
-          command.taskId,
-          "Operator handback settled",
-          `settlement:${command.key}`,
-        );
-        return result;
-      });
-    });
-  }
   async qualifyCompletion(taskId: string): Promise<() => string[]> {
     return this.serialize([`task:${taskId}`], () =>
       this.qualifyCompletionWithinTask(taskId),
@@ -1603,11 +1462,7 @@ export class DeliveryCoordinator {
       return () =>
         this.store.delivery(taskId)
           ? ["delivery-completion-evidence-changed"]
-          : this.store.completionBlockers(
-              taskId,
-              taskVersion,
-              exceptOperationId,
-            );
+          : this.store.completionBlockers(taskId, exceptOperationId);
     const policyVersion = this.store.configuration(binding.projectId).version;
     let observed: PrDeliveryBinding;
     try {
@@ -1630,11 +1485,7 @@ export class DeliveryCoordinator {
         return ["delivery-completion-evidence-changed"];
       if (revision !== binding.revision)
         return ["delivery-changed-before-completion"];
-      return this.store.completionBlockers(
-        taskId,
-        taskVersion,
-        exceptOperationId,
-      );
+      return this.store.completionBlockers(taskId, exceptOperationId);
     };
   }
   async reconcile(): Promise<void> {

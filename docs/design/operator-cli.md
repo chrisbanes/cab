@@ -655,23 +655,17 @@ Installation-wide source refresh and a list of pending comment reviews are not C
 commands. `source.review` (Resume source hold) has a JSON command for the web task
 workspace but no CLI command.
 
-`delivery settle TASK_ID --decision accepted|closed` sends `delivery.settle`, and
-`result deliver TASK_ID RESULT_ID` sends `result.recipient`, both scoped `task:<id>`
-with the web task view's commands unchanged. Each reads the task first and sends the
-values it read as the expected values (`delivery settle`: task version, binding
-revision, policy version and PR head; `result deliver`: the result's revision), and
-the caller may pin any of them with an `--expected-*` flag. The resolved values are
-the journal material, and the journal keeps digests only; the service answers a
-recorded key before any state check, so the same `--request-id` with the same values
-replays the original `delivery-settlement` or `coordination` receipt after the
-binding revision moves or the result leaves the unresolved list. An unknown outcome
-(exit 6) therefore names `--request-id KEY` and every resolved value; `operation get`
-does not read either type. Advisory prechecks (a current settlement, a draft, closed
-or outside-changed PR for Accept, a failed provider read, an unknown or already
-delivered result, an unavailable recipient) run only for a key with no earlier
-attempt, and a service `conflict` is re-read and reported with the current values.
-`result deliver` sends only the recipient the service permits. Neither command
-merges, closes or comments, completes a task or has an undo.
+`result deliver TASK_ID RESULT_ID` sends `result.recipient`, scoped `task:<id>` with the
+web task view's command unchanged. It reads the task first and sends the result's revision
+it read as the expected value, which the caller may pin with `--expected-revision`. The
+resolved value is the journal material, and the journal keeps digests only; the service
+answers a recorded key before any state check, so the same `--request-id` with the same
+value replays the original `coordination` receipt after the result leaves the unresolved
+list. An unknown outcome (exit 6) therefore names `--request-id KEY` and the resolved value;
+`operation get` does not read the type. Advisory prechecks (an unknown or already delivered
+result, an unavailable recipient) run only for a key with no earlier attempt, and a service
+`conflict` is re-read and reported with the current value. `result deliver` sends only the
+recipient the service permits; it completes no task and has no undo.
 
 `delivery publish-review|publish-confirm|publish-send|publish-link|publish-abandon`
 publish a local task as a GitHub issue ([ADR-1018](../adr/1018-task-publication-in-place.md))

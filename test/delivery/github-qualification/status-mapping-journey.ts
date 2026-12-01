@@ -460,7 +460,12 @@ export async function runStatusMappingJourney(
       conversationRevision: 1,
     };
     store.transaction(() =>
-      store.registerPrWithinTransaction(runtimeCaller, observation, lead),
+      store.observeChangeRequestWithinTransaction(
+        taskId,
+        projectId,
+        observation,
+        runtimeCaller,
+      ),
     );
     const handedBack = await event("handedBack", "In review");
     // A pass with nothing new writes nothing.

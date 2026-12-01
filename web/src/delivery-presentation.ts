@@ -27,7 +27,6 @@ const blockerSentences = (codeHost: CodeHost | undefined) => {
   const name = codeHostName(codeHost),
     noun = changeRequestNoun(codeHost);
   return {
-    "reviewable-pr-awaiting-current-settlement": `Waiting for the current ${noun} head to be settled.`,
     "pr-not-confirmed-merged": `Waiting for ${name} to confirm the ${noun} merged.`,
     "delivery-provider-read-unavailable": `The last ${name} read failed, so delivery state may be out of date.`,
     "delivery-mode-changed": `The project's delivery mode changed after this ${noun} was bound.`,
@@ -93,6 +92,53 @@ export const pullRequestStateLabel = (
       : draft
         ? "Draft"
         : "Open";
+
+type ShownRequest = PullRequestBinding & {
+  state: "OPEN" | "CLOSED" | "MERGED";
+  draft?: boolean | undefined;
+};
+
+/** The bound PR, unless it was converted to a registered request that carries its live state. */
+export function liveBinding<
+  B extends ShownRequest & { converted?: boolean | undefined },
+>(d: {
+  binding: B | null;
+  changeRequests?: readonly ShownRequest[] | undefined;
+}): B | null {
+  const b = d.binding;
+  return b?.converted &&
+    d.changeRequests?.some(
+      (r) => r.number === b.number && r.repositoryName === b.repositoryName,
+    )
+    ? null
+    : b;
+}
+
+/** The one change request a summary names: the live bound PR, else a registered request still counting, else the latest. */
+export const summaryChangeRequest = (d: {
+  binding: (ShownRequest & { converted?: boolean | undefined }) | null;
+  changeRequests?:
+    | readonly (ShownRequest & { withdrawn: boolean })[]
+    | undefined;
+}): ShownRequest | null =>
+  liveBinding(d) ??
+  d.changeRequests?.find((r) => !r.withdrawn) ??
+  d.changeRequests?.at(-1) ??
+  null;
+
+/** The heading over the change requests the item's agent registered. */
+export const registeredChangeRequestsHeading = (count: number) =>
+  `${count} change request${count === 1 ? "" : "s"} registered for this item`;
+
+/** A registered change request's state; a withdrawn one no longer counts toward the item. */
+export const registeredChangeRequestState = (request: {
+  state: "OPEN" | "CLOSED" | "MERGED";
+  draft?: boolean | undefined;
+  withdrawn: boolean;
+}) =>
+  request.withdrawn && request.state !== "MERGED"
+    ? "Withdrawn"
+    : pullRequestStateLabel(request.state, request.draft);
 
 export const checkStatusWord = (status: "success" | "pending" | "failure") =>
   ({ success: "Passed", pending: "Pending", failure: "Failed" })[status];

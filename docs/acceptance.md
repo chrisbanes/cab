@@ -101,12 +101,13 @@ The optional tarball and deferred desktop/Homebrew channel do not gate it.
 | A23 | Lose all memberships/readiness, close issue, or edit scope during execution | Hold new work and notify lead and active assignees to stop safely; operator resolves resumption except confirmed own-delivery closure; a title or body edit, or a change to the issue brief (a new, edited or deleted counted brief comment or later note), at any stage updates the task without a hold, invalidates no queued turn or settlement, wakes nothing and reaches the lead's next turn as a capped diff against its last confirmed turn, and after handback or Done flags the issue as changed since handback without reopening; under either Closed issues at import setting, closure after import holds the task and completes it only once its execution and delivery have settled, naming any open change request or unresolved delivery action it waits on; the setting decides only whether a first-observed closed issue is skipped or imported as Done, and reopening or a setting switch never deletes tasks or history | Service + adapter |
 | A24 | External edit or PR write times out after success | Confirm remote identity/state before retry; UI never reports unconfirmed success | Adapter fault injection |
 | A25 | Configure permissions; attempt denied cab action | cab action is rejected; runtime/deployment controls are passed correctly and their shell/API limits are disclosed | Service + UI |
-| A26 | Hand back PR, receive feedback, restart, then merge or explicitly accept/close | Task-scoped lead resumes on CI/review feedback; task remains waiting until settled; only through-merge projects merge autonomously; history persists | UI + Service + adapter |
+| A26 | The agent registers its own change request, receives feedback, restarts, then it merges or closes | The agent resumes on CI/review feedback; the task completes once its registered requests have merged; history persists | UI + Service + adapter |
 | A27 | Capacity exhausted or repeatedly failing worker | Ordinary dispatch honors cab capacity; capacity one does not deadlock parent/child work; confirmed transient failures retry at most twice; uncertainty holds; prolonged inactivity flags attention without automatic termination/restart | Service + runtime |
 | A28 | Ready local task depends on another local or imported task in its project | Blocked task stays Ready and visible but starts no task execution or new turn through cab; local blocker Done or confirmed imported issue closure releases it automatically; cancellation does not; only operator can edit edges, with retries/version conflicts handled; self/cyclic and cross-project authored edges are rejected | UI + SQLite + runtime |
 | A29 | Ready imported issue has native GitHub blocker outside selection or project | Full native dependency read holds cab dispatch while blocker is open; no task import or repository access is inferred; closure or edge removal releases it, and reopening re-applies the gate | Adapter + Service + UI |
 | A30 | Initial or later native dependency read or an imported blocker of a local task is incomplete, or a blocker appears during active work | Unknown state holds dispatch even before the first successful read and after a previously clear read; current turn may finish, but queued/new turns wait; ownership/results persist across restart; complete confirmed refresh resumes only when other controls permit | Adapter fault injection + runtime |
 | A31 | A task is stacked on a blocker, or stacking is on for its project, when cab is upgraded past stacking | The task waits for its blocker to be Done like any other dependent; a dependency an earlier Unstack retired stays retired; a stacked-blocker Inbox item is resolved; stacking records stay as history; a stacked create with a recorded receipt confirms from it; an unfinished Unstack holds nothing; a merge into another task's branch is held; no stacking setting, Unstack, Cancel or stack read remains in the API, CLI or UI | Stacking rows written into the current schema (stacking left it unchanged, so no migration runs) + service |
+| A32 | A task is mid-delivery through guarded delivery when cab is upgraded past agents' delivery actions | An open PR binding becomes a registered change request cab keeps reading to merge, and a merged or closed one becomes settled history, so a task reopened after its merge stays open; the binding stays readable in the delivery view where no registered request covers it; recorded outside heads are cleared and no outside head holds completion; every unfinished agent action is settled as `agent-delivery-removed` and never sent, and no agent tool, CLI command or API route for guarded actions or handback settlement remains | SQLite migration (level 45) + service |
 
 ### Standalone-specific scenarios
 
@@ -488,8 +489,8 @@ evidence. Per-scenario dispositions for A01–A30 and R01–R10 are in the
   [GitHub discovery](evidence/s06-github-discovery.md).
 - **GitHub delivery and release candidate** (A24, A26 and the A01–A30/R01–R10
   inventory) — **Bounded.** The real handback and through-merge journeys (nine of
-  twelve approved turns, one fixture squash merge) and the deterministic assembled
-  delivery integration pass. The inventory records a disposition for every scenario,
+  twelve approved turns, one fixture squash merge) passed before agents delivered
+  themselves; that harness is retired with guarded delivery. The inventory records a disposition for every scenario,
   marks the candidate not release-ready and records no independent integrated review
   of it. Evidence: [GitHub delivery](evidence/s07a-github-delivery.md),
   [release candidate](evidence/s07b-release-candidate.md),
@@ -498,16 +499,16 @@ evidence. Per-scenario dispositions for A01–A30 and R01–R10 are in the
   cover the `branch.push` and `branch.force-push` grants and approval, the assigned
   task branch, offline commit verification, the fast-forward and lease rules, uncertain
   and outside-change outcomes, and the credential-containing push invocation
-  (`branch-publication`, `git-push`, `git-environment`, `delivery-integration`,
-  `publication-live-harness`). One bounded live run on the fixture repository published
+  (`git-push`, `git-environment`); the agent-driven publication tests and live harness are
+  retired with agents' delivery actions. One bounded live run on the fixture repository published
   a task commit, opened the PR and pushed a repair commit to the same branch, with
   verified cleanup; it was coordinator-level with no model turns, and a real foreign
   push, force-push and approval mode were not exercised live in that run. Evidence:
   [branch publication](evidence/2026-10-19-branch-publication.md). Recovery from an outside
   change (#1206) is **Bounded.** Deterministic tests cover the approval-gated overwrite
   and adoption, their binding and refusals, a remote that moves after approval, restart
-  mid-recovery, the isolated fetch child and its size bound, and the approval view (`branch-recovery`, `git-fetch`,
-  `delivery-integration`, `operator-task-detail-browser`, `publication-live-harness`). One bounded
+  mid-recovery, the isolated fetch child and its size bound, and the approval view (`git-fetch`,
+  `operator-task-detail-browser`); the agent-driven recovery tests and live harness are retired. One bounded
   live run on the fixture repository overwrote one harness-made outside head and adopted another
   (made through the git-data API, not a foreign `git push`), then pushed on top of the adopted head, with verified cleanup; it was coordinator-level with no model
   turns and a harness stand-in for the operator's approval. Evidence:
@@ -529,8 +530,10 @@ evidence. Per-scenario dispositions for A01–A30 and R01–R10 are in the
   four skips, the status-write queue and its limit, Done on closure, `issue.close` narrowed to the mapped
   done status, and the Item source tab's Jira editor and task notes (`status-mapping-jira-store`,
   `status-mapping-jira-service`, `jira-issue-delivery-provider`, `operator-api`,
-  `operator-jira-source-browser`, `status-mapping-draft`, `operator-delivery-presentation`). One bounded live
-  run on Jira Cloud and gitlab.com (`jira-delivery-live-harness`, guarded to the fixtures, 15 planned writes,
+  `operator-jira-source-browser`, `status-mapping-draft`, `operator-delivery-presentation`). The handed-back
+  event now comes from registered change requests (`status-mapping-service`), and the Jira live harness, which
+  drove guarded delivery, is retired; the run below predates that. One bounded live
+  run on Jira Cloud and gitlab.com (guarded to the fixtures, 15 planned writes,
   no merge, 0 model turns) imported, held, unblocked and started a task, wrote `turnStarted`, commented,
   labelled, opened a merge request keyed to the issue, skipped `handedBack` and `done` as recorded
   no-ops, closed the issue by its one Done transition and deleted what it created, with verified cleanup;

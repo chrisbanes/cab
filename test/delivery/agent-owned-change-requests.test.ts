@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
+import { OperatorApi } from "../../src/standalone/operator-api.js";
 import {
   createReleaseDeliveryFixture,
   until,
@@ -43,6 +44,13 @@ test("on GitHub an agent registers its own pull request, is woken by a failed ch
     assert.equal(registered.success, true, registered.text);
     // The agent-owned path keeps no guarded binding.
     assert.equal(f.service.delivery().delivery(f.taskId), null);
+    // The task's delivery view lists it.
+    const view = (await new OperatorApi(f.service).readTask(f.taskId)).data
+      .delivery?.changeRequests;
+    assert.deepEqual(
+      view?.map((r) => [r.number, r.state, r.withdrawn]),
+      [[7, "OPEN", false]],
+    );
     assert.deepEqual(
       f.service
         .delivery()

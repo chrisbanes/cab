@@ -20,12 +20,7 @@ import type {
 } from "../../src/standalone/codex.js";
 import { StandaloneService } from "../../src/standalone/service.js";
 import { jiraIssue, json } from "../fixtures/fake-jira.js";
-import {
-  fakeJiraIssue,
-  issueId,
-  otherAccountId,
-  target,
-} from "../fixtures/fake-jira-issue.js";
+import { fakeJiraIssue, issueId } from "../fixtures/fake-jira-issue.js";
 import { databaseOf, startedOf } from "../fixtures/service-internals.js";
 import { tmpdir } from "../fixtures/temp.js";
 
@@ -285,15 +280,7 @@ async function fixture(
     expectedVersion: 1,
     mode: "reviewable-pr",
     credentialRef: null,
-    grants: [
-      ...(["issue.comment", "issue.close"] as const).map((action) => ({
-        action,
-        repositoryId: target.repositoryId,
-        mode: "allow" as const,
-      })),
-      // Keeps the registered PR on guarded delivery, whose settlement these tests follow.
-      { action: "pr.create", repositoryId: "R1", mode: "allow" },
-    ],
+    grants: [],
     requiredChecks: [],
   });
   domain().execute({
@@ -305,6 +292,24 @@ async function fixture(
     mapping: mapping({ handedBack: handedBackTarget }),
   });
   await f.service.provisionTask(taskId);
+  // R1 is linked, so the agent can register the change request it opens there.
+  (f.service as unknown as { db: import("node:sqlite").DatabaseSync }).db
+    .prepare(
+      "INSERT INTO project_repository_links (projectId, version, links) VALUES (?, 1, ?) ON CONFLICT(projectId) DO UPDATE SET links=excluded.links",
+    )
+    .run(
+      projectId,
+      JSON.stringify([
+        {
+          repositoryId: "R1",
+          path: "/tmp/R1",
+          ref: "main",
+          gitCommonDirectory: "/tmp/R1/.git",
+          codeHost: "github",
+          host: "github.com",
+        },
+      ]),
+    );
   domain().execute({
     type: "project.configure",
     actor: "operator",
@@ -398,32 +403,7 @@ async function fixture(
         await later();
       }
     },
-    /** The operator accepts the registered PR at the task's current version. */
-    settle: () =>
-      f.service.settleHandback({
-        actor: "operator",
-        key: randomUUID(),
-        taskId,
-        expectedTaskVersion: Number(domain().task(taskId).version),
-        expectedDeliveryRevision:
-          f.service.delivery().delivery(taskId)?.revision ?? 0,
-        expectedPolicyVersion: f.service.delivery().configuration(projectId)
-          .version,
-        repositoryId: "R1",
-        prNumber: 7,
-        expectedPrNodeId: "P7",
-        expectedHeadSha: pr.headSha,
-        decision: "accepted",
-      }),
-    close: () =>
-      call("cab_external_action", {
-        operationId: randomUUID(),
-        action: { kind: "issue.close", target, reviewedResultIds: [] },
-      }),
-    blockers: () =>
-      f.service
-        .delivery()
-        .completionBlockers(taskId, Number(domain().task(taskId).version)),
+    blockers: () => f.service.delivery().completionBlockers(taskId),
     postBarrier: () =>
       new Promise<void>((resolve) => {
         postReached = resolve;
@@ -648,7 +628,7 @@ async function hungPost(t: Parameters<typeof fixture>[0]) {
   return { f, release };
 }
 
-test("a transition POST that hangs past the limit is unproved, and the task's own comment still settles meanwhile", async (t) => {
+test("a transition POST that hangs past the limit is unproved and never holds the task", async (t) => {
   const { f, release } = await hungPost(t);
   const run = f.run();
   const deadline = Date.now() + 3000;
@@ -656,15 +636,6 @@ test("a transition POST that hangs past the limit is unproved, and the task's ow
     assert.ok(Date.now() < deadline, "the status write was never prepared");
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
-  const comment = await f.call("cab_external_action", {
-    operationId: randomUUID(),
-    action: {
-      kind: "issue.comment",
-      target,
-      body: "While the status write hangs",
-    },
-  });
-  assert.equal(comment.success, true, comment.text);
   await run;
   // Given up before it was proved: unproved, never held, and the POST was received once.
   assert.equal(f.writes()[1]?.state, "uncertain");
@@ -756,88 +727,6 @@ test("a task can be Ready while blocked: it is written as held, and readiness is
   assert.equal(held.state, "confirmed-success");
   assert.deepEqual(f.posted(), [PROGRESS, TODO]);
   assert.equal(f.domain().task(f.taskId).ready, 1);
-});
-
-/** Registers the PR, lets the mapped status writes land, then has the operator settle it once. */
-async function settledPr(
-  t: Parameters<typeof fixture>[0],
-  readiness?: JiraReadiness,
-  labels?: string[],
-) {
-  const f = await fixture(t, undefined, "skip", REVIEW, readiness);
-  if (labels) {
-    f.jira.state.labels = labels;
-    await f.service.refreshGitHub();
-  }
-  await f.registerPr();
-  await f.run();
-  await f.endTurn();
-  await f.run();
-  // The mapped writes are source changes too: let a read observe them before settling.
-  await f.service.refreshGitHub();
-  await f.settle();
-  await f.nextTurn(1);
-  assert.ok(!f.blockers().includes(awaitingSettlement), String(f.blockers()));
-  return f;
-}
-const settleThenClose = (t: Parameters<typeof fixture>[0]) => settledPr(t);
-const awaitingSettlement = "reviewable-pr-awaiting-current-settlement";
-
-test("a settlement survives cab's own confirmed close of a Jira issue and completes without settling again", async (t) => {
-  const f = await settleThenClose(t);
-  const closed = await f.close();
-  assert.equal(closed.success, true, closed.text);
-  await f.service.refreshGitHub();
-  assert.equal(f.jira.state.status.id, DONE);
-  assert.ok(!f.blockers().includes(awaitingSettlement), String(f.blockers()));
-  // The closure-hold notice starts the lead's next turn, where it requests completion.
-  await f.endTurn();
-  await f.nextTurn(2);
-  assert.equal(
-    (await f.call("cab_request_completion", { reviewedResultIds: [] })).success,
-    true,
-  );
-  await f.endTurn();
-  const until = Date.now() + 5000;
-  while (f.domain().task(f.taskId).state !== "done") {
-    if (Date.now() > until) throw new Error("Task did not complete");
-    await later();
-  }
-});
-
-test("a Jira settlement does not survive a readiness label lost in the closure read", async (t) => {
-  const f = await settleThenClose(t);
-  // The label goes with the close, so the closure read lacks it.
-  f.jira.state.labels = [];
-  assert.equal((await f.close()).success, true);
-  await f.service.refreshGitHub();
-  assert.ok(f.blockers().includes(awaitingSettlement));
-});
-
-test("a Jira settlement does not survive a person's move to Done without a cab close", async (t) => {
-  const f = await settleThenClose(t);
-  f.jira.state.writer = otherAccountId;
-  f.jira.state.status = { id: DONE, name: "Done", category: "done" };
-  f.jira.state.history.push({
-    id: "700",
-    accountId: otherAccountId,
-    items: [{ field: "status", to: DONE }],
-  });
-  await f.service.refreshGitHub();
-  assert.equal(f.domain().task(f.taskId).ready, 0);
-  assert.ok(f.blockers().includes(awaitingSettlement));
-});
-
-test("a Jira settlement waits out a search that lags the close, then needs no new settlement", async (t) => {
-  const f = await settleThenClose(t);
-  const before = f.jira.state.status;
-  f.lagSearch(before);
-  assert.equal((await f.close()).success, true);
-  await f.service.refreshGitHub();
-  assert.ok(f.blockers().includes(awaitingSettlement));
-  f.lagSearch(undefined);
-  await f.service.refreshGitHub();
-  assert.ok(!f.blockers().includes(awaitingSettlement), String(f.blockers()));
 });
 
 const closureStore = (f: Awaited<ReturnType<typeof fixture>>) =>
@@ -945,130 +834,4 @@ test("uncertain status POST remains non-holding and is not resent across restart
   assert.deepEqual(f.posted(), [PROGRESS, REVIEW]);
   assert.equal(f.domain().task(f.taskId).state, "done");
   assert.ok(closureStore(f).providerCompletion(f.taskId));
-});
-
-test("confirmed own Jira closure stays distinct until a later pinned event supersedes it", async (t) => {
-  const f = await fixture(t, undefined, "done");
-  assert.equal((await f.close()).success, true);
-  await f.service.refreshGitHub();
-  assert.equal(closureStore(f).providerCompletion(f.taskId), undefined);
-  f.jira.state.history.push({
-    id: "999",
-    accountId: otherAccountId,
-    items: [{ field: "status", to: DONE }],
-  });
-  await f.service.refreshGitHub();
-  assert.equal(
-    f.service.delivery().ownClosureOperation(f.taskId, issueId),
-    undefined,
-  );
-  assert.equal(closureStore(f).hold(issueId)?.reason, "closed");
-  assert.equal(f.domain().task(f.taskId).state, "open");
-  assert.equal(closureStore(f).providerCompletion(f.taskId), undefined);
-  assert.equal(
-    (await f.call("cab_report_result", { summary: "Safe stop" })).success,
-    true,
-  );
-  await f.endTurn();
-  await f.service.refreshGitHub();
-  assert.equal(f.domain().task(f.taskId).state, "done");
-  assert.ok(closureStore(f).providerCompletion(f.taskId));
-});
-
-const receiptCount = (f: Awaited<ReturnType<typeof fixture>>) =>
-  Number(
-    (
-      databaseOf(f.service)
-        .prepare("SELECT COUNT(*) AS n FROM delivery_settlement_receipts")
-        .get() as { n: number }
-    ).n,
-  );
-const FIELD = "customfield_10001";
-const selectRule: JiraReadiness = {
-  mode: "all",
-  conditions: [
-    { kind: "label", operator: "has", name: "ready" },
-    {
-      kind: "select-field",
-      fieldId: FIELD,
-      operator: "in",
-      optionIds: ["A", "B"],
-    },
-  ],
-};
-const labelRule: JiraReadiness = {
-  mode: "any",
-  conditions: [
-    { kind: "label", operator: "has", name: "ready" },
-    { kind: "label", operator: "has", name: "approved" },
-  ],
-};
-
-test("a close with no other change completes a Jira issue on one settlement", async (t) => {
-  const f = await settleThenClose(t);
-  assert.equal(receiptCount(f), 1);
-  assert.equal((await f.close()).success, true);
-  await f.service.refreshGitHub();
-  assert.equal(f.jira.state.status.id, DONE);
-  assert.ok(!f.blockers().includes(awaitingSettlement), String(f.blockers()));
-  assert.equal(receiptCount(f), 1);
-});
-
-test("a person's move between two Ready statuses ends the Jira settlement without moving Ready", async (t) => {
-  const f = await settleThenClose(t);
-  const version = Number(f.domain().task(f.taskId).version);
-  const other = f.jira.state.status.id === PROGRESS ? TODO : PROGRESS;
-  f.jira.state.status = { id: other, name: "Other", category: "indeterminate" };
-  await f.service.refreshGitHub();
-  assert.equal(f.domain().task(f.taskId).ready, 1);
-  assert.equal(Number(f.domain().task(f.taskId).version), version);
-  assert.ok(f.blockers().includes(awaitingSettlement));
-});
-
-test("a Jira close to a Done other than the one the close moved to ends the settlement", async (t) => {
-  const f = await settleThenClose(t);
-  assert.equal((await f.close()).success, true);
-  f.jira.state.status = { id: "10", name: "Closed", category: "done" };
-  await f.service.refreshGitHub();
-  assert.ok(f.blockers().includes(awaitingSettlement));
-});
-
-test("a Jira select field moved between two Ready options ends the settlement, and an unread one cannot be settled against", async (t) => {
-  const f = await fixture(t, undefined, "skip", REVIEW, selectRule);
-  await f.registerPr();
-  await f.endTurn();
-  // A read that returns no field cannot be settled against.
-  f.setSelect(undefined);
-  await f.service.refreshGitHub();
-  await assert.rejects(() => f.settle(), /not fully observed/);
-  f.setSelect({ id: "A", value: "A" });
-  await f.service.refreshGitHub();
-  await f.settle();
-  assert.ok(!f.blockers().includes(awaitingSettlement), String(f.blockers()));
-  // A renamed option is not a change.
-  f.setSelect({ id: "A", value: "A (renamed)" });
-  await f.service.refreshGitHub();
-  assert.ok(!f.blockers().includes(awaitingSettlement), String(f.blockers()));
-  const version = Number(f.domain().task(f.taskId).version);
-  // A -> B satisfies the rule as A did, and still ends the settlement.
-  f.setSelect({ id: "B", value: "B" });
-  await f.service.refreshGitHub();
-  assert.equal(f.domain().task(f.taskId).ready, 1);
-  assert.equal(Number(f.domain().task(f.taskId).version), version);
-  assert.ok(f.blockers().includes(awaitingSettlement));
-  f.setSelect({ id: "A", value: "A" });
-  await f.service.refreshGitHub();
-  assert.ok(f.blockers().includes(awaitingSettlement));
-});
-
-test("a Jira label removed while another still satisfies the rule ends the settlement", async (t) => {
-  const f = await settledPr(t, labelRule, ["ready", "approved"]);
-  // Case, order and unrelated labels are not inputs.
-  f.jira.state.labels = ["Approved", "chore", "READY"];
-  await f.service.refreshGitHub();
-  assert.ok(!f.blockers().includes(awaitingSettlement), String(f.blockers()));
-  f.jira.state.labels = ["approved", "chore"];
-  await f.service.refreshGitHub();
-  assert.equal(f.domain().task(f.taskId).ready, 1);
-  assert.ok(f.blockers().includes(awaitingSettlement));
 });

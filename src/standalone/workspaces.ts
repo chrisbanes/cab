@@ -47,7 +47,7 @@ import { realpathSync } from "node:fs";
 import { z } from "zod";
 import { transaction, type Database } from "../core/store.js";
 import { runGit } from "./git-process.js";
-import { safeBranchName } from "../core/delivery.js";
+import { absentBranchHead, safeBranchName } from "../core/delivery.js";
 import type { BranchFetch, FetchBranchResult } from "./git-fetch.js";
 import { provedAncestor, verifierGit } from "./push-verification.js";
 import {
@@ -1340,12 +1340,6 @@ export class WorkspaceManager implements TaskWorkspaceLifecycle {
           "uncommitted",
         );
       const branch = input.branches[repositoryId] ?? null;
-      if (branch?.outsideHeadSha)
-        return this.retained(
-          checked,
-          `The task branch of ${repositoryId} changed outside cab; recover the branch before removing the workspace`,
-          "history",
-        );
       if (!/^[0-9a-f]{40}$/.test(head))
         return this.retained(
           checked,
@@ -1363,7 +1357,28 @@ export class WorkspaceManager implements TaskWorkspaceLifecycle {
       const descends = async (older: string | null | undefined) =>
         !older || (await provedAncestor(git, older, head)) === true;
       const lastPushed = branch?.lastPushedSha ?? null;
-      if (branch && lastPushed && (await contains(lastPushed)))
+      // A head pushed outside cab, such as by the agent itself, that holds the work proves it kept.
+      const outside =
+        branch?.outsideHeadSha && /^[0-9a-f]{40}$/.test(branch.outsideHeadSha)
+          ? branch.outsideHeadSha
+          : null;
+      if (
+        branch &&
+        outside &&
+        outside !== absentBranchHead &&
+        (await contains(outside))
+      )
+        repositories.push({
+          repositoryId,
+          head,
+          proof: {
+            kind: "pushed",
+            repositoryId,
+            branch: branch.branch,
+            commit: outside,
+          },
+        });
+      else if (branch && lastPushed && (await contains(lastPushed)))
         repositories.push({
           repositoryId,
           head,

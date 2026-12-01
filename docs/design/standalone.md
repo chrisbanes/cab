@@ -541,10 +541,9 @@ Provider snapshots retain check-run/status and paginated comment/review identiti
 updated evidence and bounded feedback summaries. Each changed observation revision
 has one durable lead inbox event, including a return to an earlier head or status.
 A successful waiting lead retains its assignment/history and releases execution
-capacity. A current explicit handback settlement or confirmed merge opens only a
-new completion opportunity; fresh provider observation and successful terminal
-still gate Done. Provider-only changes and post-await local revisions reject stale
-settlement or completion. GitHub is not atomically locked by a local transaction.
+capacity. A confirmed merge opens only a new completion opportunity; fresh provider
+observation and successful terminal still gate Done. Provider-only changes and
+post-await local revisions reject stale completion. GitHub is not atomically locked by a local transaction.
 
 Own closure uses fresh identity-checked issue metadata and exact merge ClosedEvent
 attribution through `GitHubSourceStore`, preserving the other admission holds;

@@ -4420,7 +4420,6 @@ export class CoordinationStore {
         throw new Error("Only the task lead may request completion");
       const deliveryReasons = new DeliveryStore(this.db).completionBlockers(
         String(lead.taskId),
-        Number(lead.taskVersion),
       );
       if (deliveryReasons.length)
         throw new Error(`Completion held: ${deliveryReasons.join(", ")}`);
@@ -5040,10 +5039,7 @@ export class CoordinationStore {
       }
       const reasons = [
         ...this.completionBlockers(request, command.terminal),
-        ...new DeliveryStore(this.db).completionBlockers(
-          request.taskId,
-          request.taskVersion,
-        ),
+        ...new DeliveryStore(this.db).completionBlockers(request.taskId),
         ...(deliveryValidation?.() ??
           (new DeliveryStore(this.db).delivery(request.taskId)
             ? ["delivery-fresh-inspection-required"]

@@ -219,10 +219,7 @@ review records a new pending review instead, and nothing is posted.
 delivery publish-send creates a public GitHub issue and turns the local task into
 it; nothing takes that back (close the issue on GitHub), and a publish-confirm
 decision is final. publish-abandon gives up on a create whose outcome is unknown
-and may leave a duplicate issue. delivery settle records your handback decision for
-the pull request head, delivery policy version and task version it was read at; it
-does not merge, close or comment on GitHub, does not complete the task, and has no
-undo (a new push or policy change needs a new settlement).`;
+and may leave a duplicate issue.`;
 const RESULT_NOTE = `Results: result deliver sends an undelivered result to the one recipient the service
 permits (a lead or requester); it cannot be redirected or undone, and by itself
 does not complete the task.`;

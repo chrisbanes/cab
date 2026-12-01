@@ -471,6 +471,24 @@ export async function deliveryFixture(
     requiredChecks: [],
   });
   await service.provisionTask(taskId);
+  // R1 is linked, so the agent can register the change requests it opens there.
+  (service as unknown as { db: import("node:sqlite").DatabaseSync }).db
+    .prepare(
+      "INSERT INTO project_repository_links (projectId, version, links) VALUES (?, 1, ?) ON CONFLICT(projectId) DO UPDATE SET links=excluded.links",
+    )
+    .run(
+      projectId,
+      JSON.stringify([
+        {
+          repositoryId: "R1",
+          path: "/tmp/R1",
+          ref: "main",
+          gitCommonDirectory: "/tmp/R1/.git",
+          codeHost: "github",
+          host: "github.com",
+        },
+      ]),
+    );
   domain.execute({
     type: "project.configure",
     actor: "operator",

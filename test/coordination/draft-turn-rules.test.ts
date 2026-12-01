@@ -56,30 +56,18 @@ test("a draft turn is available only on an open, unready task with a waiting lea
   );
 });
 
-test("a draft turn allows questions, approvals and only issue comments and labels", () => {
-  const allowed: Array<[string, unknown]> = [
-    ["cab_ask_question", {}],
-    ["cab_request_approval", {}],
-    ["cab_external_action", { action: { kind: "issue.comment" } }],
-    ["cab_external_action", { action: { kind: "issue.labels" } }],
-  ];
-  for (const [tool, args] of allowed)
-    assert.deepEqual(draftTurnToolDecision(tool, args), { allowed: true });
-  const refused: Array<[string, unknown]> = [
-    ["cab_register_pr", {}],
-    ["cab_report_result", {}],
-    ["cab_request_follow_up", {}],
-    ["cab_request_completion", {}],
-    ["cab_external_action", { action: { kind: "pr.create" } }],
-    ["cab_external_action", { action: { kind: "pr.merge" } }],
-    ["cab_external_action", { action: { kind: "issue.close" } }],
-    ["cab_external_action", {}],
-    ["cab_external_action", null],
-    ["unknown_tool", {}],
-  ];
-  for (const [tool, args] of refused) {
-    const decision = draftTurnToolDecision(tool, args);
-    assert.equal(decision.allowed, false, `${tool} ${JSON.stringify(args)}`);
+test("a draft turn allows only questions and approvals", () => {
+  for (const tool of ["cab_ask_question", "cab_request_approval"])
+    assert.deepEqual(draftTurnToolDecision(tool), { allowed: true });
+  for (const tool of [
+    "cab_register_pr",
+    "cab_report_result",
+    "cab_request_follow_up",
+    "cab_request_completion",
+    "unknown_tool",
+  ]) {
+    const decision = draftTurnToolDecision(tool);
+    assert.equal(decision.allowed, false, tool);
     if (!decision.allowed) assert.match(decision.text, /^Draft turn: /);
   }
 });

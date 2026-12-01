@@ -1,7 +1,6 @@
 import { questionToolArgumentsSchema } from "../core/question-forms.js";
 import { reviewMetadataSchema } from "../core/task-review.js";
 import { z } from "zod";
-import { externalActionArgumentsSchema } from "../core/delivery.js";
 import {
   operatorReviewRequestSchema,
   type CoordinationStore,
@@ -23,16 +22,9 @@ const object = (properties: Record<string, unknown>, required: string[]) => ({
 export const coordinationTools: readonly RuntimeToolDefinition[] = [
   {
     type: "function",
-    name: "cab_external_action",
-    description:
-      "Request a policy-authorized code-host action. Intent precedes effect; uncertain actions hold this task. operationId: a fresh UUID v4 for every request, even after a refusal. Never run git push: commit locally, then request branch.push (branch.force-push after rewriting) with its SHA. branch.push takes only target.repositoryId; cab pushes committed changes to the task branch it assigns and names in the receipt; use it as pr.create headRef. GitLab pr.* uses the IID as number and receipt nodeId; slash-command body lines and draft-prefixed titles are held. Jira repositoryId is project ID, nodeId is issue ID; titles start with its key; no Closes/Fixes beside a key. For an outside branch change, operator approval must cover exact {branch, outsideHeadSha, lastPushedSha}: branch.adopt records that head (merge/rebase locally, then push); branch.force-push with that material and your commit overwrites it.",
-    inputSchema: z.toJSONSchema(externalActionArgumentsSchema),
-  },
-  {
-    type: "function",
     name: "cab_register_pr",
     description:
-      "Confirmed pr.create automatically binds when this task has no bound PR; a binding failure preserves the confirmed create and its receipt. Manually bind an existing identity-verified PR or merge request (its IID as prNumber and the pr.create receipt's nodeId as expectedPrNodeId) to this task and retain its task lead for delivery feedback. Only the task lead or the same-task assignment whose confirmed pr.create produced the exact repository/number/node identity may register. On a linked repository with no granted code-host actions you deliver yourself: push with git push origin, open the change request with gh or glab, then register it here with its node ID (gh pr view --json id,headRefOid; glab mr view -F json: id, sha) and head; cab reads it until it merges, wakes you on review feedback, checks or a close, and holds completion while it is open. Register each change request you open; a repository the project doesn't link is refused.",
+      "Register a change request you opened yourself so cab reads it. Push with git push origin, open the change request with gh or glab, then register it with its node ID (gh pr view --json id,headRefOid; glab mr view -F json: id, sha; a merge request's IID is its prNumber) and head. cab reads it until it merges, wakes you on review feedback, checks or a close, and holds completion while it is open. Register each change request you open; a repository the project doesn't link is refused.",
     inputSchema: object(
       {
         repositoryId: text,
