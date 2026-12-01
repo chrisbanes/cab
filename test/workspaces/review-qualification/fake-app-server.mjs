@@ -6,6 +6,8 @@ let turns = 0,
 for await (const line of createInterface({ input: process.stdin })) {
   const m = JSON.parse(line);
   if (m.method === "initialize") write({ id: m.id, result: {} });
+  else if (m.method === "mcpServerStatus/list")
+    write({ id: m.id, result: { data: [], nextCursor: null } });
   else if (m.method === "account/read")
     write({ id: m.id, result: { account: { type: "chatgpt" } } });
   else if (m.method === "config/read")

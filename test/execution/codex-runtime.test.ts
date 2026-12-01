@@ -597,6 +597,7 @@ async function captureTwoTurns(
     "for await (const line of createInterface({ input: process.stdin })) {",
     "  const message = JSON.parse(line);",
     "  if (message.method === 'initialize') write({ id: message.id, result: {} });",
+    "  else if (message.method === 'mcpServerStatus/list') write({ id: message.id, result: { data: [], nextCursor: null } });",
     "  else if (message.method === 'account/read') write({ id: message.id, result: { account: { type: 'chatgpt' } } });",
     "  else if (message.method === 'config/read') write({ id: message.id, result: { config: { approval_policy: 'never', sandbox_mode: 'workspace-write' } } });",
     "  else if (message.method === 'thread/start') write({ id: message.id, result: { thread: { id: 'thread-1' }, approvalPolicy: 'never', sandbox: { type: 'workspaceWrite' } } });",
@@ -1105,6 +1106,7 @@ test("App Server projects only complete bounded agent-message history", {
     "for await (const line of createInterface({ input: process.stdin })) {",
     "  const message = JSON.parse(line);",
     "  if (message.method === 'initialize') write({ id: message.id, result: {} });",
+    "  else if (message.method === 'mcpServerStatus/list') write({ id: message.id, result: { data: [], nextCursor: null } });",
     "  else if (message.method === 'account/read') write({ id: message.id, result: { account: { type: 'chatgpt' } } });",
     "  else if (message.method === 'config/read') write({ id: message.id, result: { config: { approval_policy: 'never', sandbox_mode: 'workspace-write' } } });",
     "  else if (message.method === 'thread/start') write({ id: message.id, result: { thread: { id: 'thread-1' }, approvalPolicy: 'never', sandbox: { type: 'workspaceWrite' } } });",
@@ -1319,6 +1321,7 @@ test("conversation projection bounds completed items and ignores post-terminal r
     "for await (const line of createInterface({ input: process.stdin })) {",
     "  const message = JSON.parse(line);",
     "  if (message.method === 'initialize') write({ id: message.id, result: {} });",
+    "  else if (message.method === 'mcpServerStatus/list') write({ id: message.id, result: { data: [], nextCursor: null } });",
     "  else if (message.method === 'account/read') write({ id: message.id, result: { account: { type: 'chatgpt' } } });",
     "  else if (message.method === 'config/read') write({ id: message.id, result: { config: { approval_policy: 'never', sandbox_mode: 'workspace-write' } } });",
     "  else if (message.method === 'thread/start') write({ id: message.id, result: { thread: { id: 'thread-1' }, approvalPolicy: 'never', sandbox: { type: 'workspaceWrite' } } });",
@@ -1422,6 +1425,7 @@ test("turn/plan/updated feeds plan events for the live turn only", {
     "for await (const line of createInterface({ input: process.stdin })) {",
     "  const message = JSON.parse(line);",
     "  if (message.method === 'initialize') write({ id: message.id, result: {} });",
+    "  else if (message.method === 'mcpServerStatus/list') write({ id: message.id, result: { data: [], nextCursor: null } });",
     "  else if (message.method === 'account/read') write({ id: message.id, result: { account: { type: 'chatgpt' } } });",
     "  else if (message.method === 'config/read') write({ id: message.id, result: { config: { approval_policy: 'never', sandbox_mode: 'workspace-write' } } });",
     "  else if (message.method === 'thread/start') write({ id: message.id, result: { thread: { id: 'thread-1' }, approvalPolicy: 'never', sandbox: { type: 'workspaceWrite' } } });",
@@ -1507,6 +1511,7 @@ for await (const line of lines) {
   process.stderr.write(Buffer.alloc(2 * 1024 * 1024, 88), () => {
     let result = {};
     if (message.method === "account/read") result = {account: {type: "chatgpt"}};
+    if (message.method === "mcpServerStatus/list") result = {data: [], nextCursor: null};
     if (message.method === "config/read") result = {config: {approval_policy: "never", sandbox_mode: "workspace-write"}};
     if (message.method === "thread/start") result = {thread: {id: "thread-1"}, approvalPolicy: "never", sandbox: {type: "workspaceWrite"}};
     if (message.method === "turn/start") result = {turn: {id: "turn-1"}};
@@ -1631,6 +1636,7 @@ for await (const line of createInterface({input: process.stdin})) {
   if (message.id === undefined) continue;
   let result = {};
   if (message.method === "account/read") result = {account: {type: "chatgpt"}};
+  if (message.method === "mcpServerStatus/list") result = {data: [], nextCursor: null};
   if (message.method === "config/read") result = {config: {approval_policy: "never", sandbox_mode: "workspace-write"}};
   if (message.method === "thread/start") result = {thread: {id: "new-thread"}, approvalPolicy: "never", sandbox: {type: "workspaceWrite"}};
   process.stdout.write(JSON.stringify({id: message.id, result}) + "\n");
@@ -1681,6 +1687,7 @@ for await (const line of createInterface({input: process.stdin})) {
   if (message.id === undefined) continue;
   let result = {};
   if (message.method === "account/read") result = {account: {type: "chatgpt"}};
+  if (message.method === "mcpServerStatus/list") result = {data: [], nextCursor: null};
   if (message.method === "config/read") result = {config: {approval_policy: "never", sandbox_mode: "workspace-write"}};
   process.stdout.write(JSON.stringify({id: message.id, result}) + "\n");
 }
@@ -1718,6 +1725,7 @@ for await (const line of createInterface({input: process.stdin})) {
   if (message.id === undefined) continue;
   let result = {};
   if (message.method === "account/read") result = {account: {type: "chatgpt"}};
+  if (message.method === "mcpServerStatus/list") result = {data: [], nextCursor: null};
   if (message.method === "config/read") result = {config: {approval_policy: "never", sandbox_mode: "workspace-write"}};
   process.stdout.write(JSON.stringify({id: message.id, result}) + "\n");
 }
@@ -1758,6 +1766,7 @@ for await (const line of createInterface({input: process.stdin})) {
   if (message.id === undefined) continue;
   let result = {};
   if (message.method === "account/read") result = {account: {type: "chatgpt"}};
+  if (message.method === "mcpServerStatus/list") result = {data: [], nextCursor: null};
   if (message.method === "config/read") result = {config: {approval_policy: "never", sandbox_mode: "workspace-write"}};
   process.stdout.write(JSON.stringify({id: message.id, result}) + "\n");
 }
@@ -1801,6 +1810,8 @@ test("dynamic tool registration is passed to thread/start", async () => {
   };
   let observed: unknown;
   request.request = async (method, params) => {
+    if (method === "mcpServerStatus/list")
+      return { data: [], nextCursor: null };
     assert.equal(method, "thread/start");
     observed = params;
     return {
@@ -1845,6 +1856,8 @@ test("App Server dynamic callbacks use the registered function and server identi
     "    if (message.params.capabilities?.experimentalApi !== true) {",
     "      write({ id: message.id, error: { message: 'experimental API missing' } });",
     "    } else write({ id: message.id, result: {} });",
+    "  } else if (message.method === 'mcpServerStatus/list') {",
+    "    write({ id: message.id, result: { data: [], nextCursor: null } });",
     "  } else if (message.method === 'account/read') {",
     "    write({ id: message.id, result: { account: { type: 'chatgpt' } } });",
     "  } else if (message.method === 'config/read') {",
@@ -3101,6 +3114,7 @@ test("archived resume rejection retains its exact correlated request and process
       "for await (const line of createInterface({input:process.stdin})) {",
       "const m=JSON.parse(line);",
       "if(m.method==='initialize') write({id:m.id,result:{}});",
+      "if(m.method==='mcpServerStatus/list') write({id:m.id,result:{data:[],nextCursor:null}});",
       "if(m.method==='account/read') write({id:m.id,result:{account:{type:'chatgpt'}}});",
       "if(m.method==='config/read') write({id:m.id,result:{config:{approval_policy:'never',sandbox_mode:'workspace-write'}}});",
       "if(m.method==='thread/resume') write({id:m.id,error:{code:-32600,message:'session '+m.params.threadId+' is archived. Run `codex unarchive '+m.params.threadId+'` to unarchive it first.'}});",
@@ -3178,6 +3192,7 @@ test("archived RPC text cannot qualify wrong methods, identities or malformed re
           "const write=m=>process.stdout.write(JSON.stringify(m)+'\\n');",
           "for await(const line of createInterface({input:process.stdin})){const m=JSON.parse(line);",
           "if(m.method==='initialize')write({id:m.id,result:{}});",
+          "if(m.method==='mcpServerStatus/list')write({id:m.id,result:{data:[],nextCursor:null}});",
           "if(m.method==='account/read')write({id:m.id,result:{account:{type:'chatgpt'}}});",
           "if(m.method==='config/read')write({id:m.id,result:{config:{approval_policy:'never',sandbox_mode:'workspace-write'}}});",
           `if(m.method==='${mode === "wrong-method" ? "thread/start" : "thread/resume"}' && '${mode}'!=='no-response')write({id:${mode === "string-id" ? "String(m.id)" : "m.id"},error:${JSON.stringify(mode === "malformed" ? { ...error, code: "-32600" } : error)},${mode === "result-and-error" ? "result:{}," : ""}${mode === "method-empty" || mode === "method-and-params" ? "method:''," : ""}${mode === "params-present" || mode === "method-and-params" ? "params:{malformed:true}," : ""}});`,
@@ -3320,6 +3335,7 @@ test("diagnostic events carry tool metadata and observed settings only", async (
       "for await (const line of createInterface({ input: process.stdin })) {",
       "  const message = JSON.parse(line);",
       "  if (message.method === 'initialize') write({ id: message.id, result: {} });",
+      "  else if (message.method === 'mcpServerStatus/list') write({ id: message.id, result: { data: [], nextCursor: null } });",
       "  else if (message.method === 'account/read') write({ id: message.id, result: { account: { type: 'chatgpt' } } });",
       "  else if (message.method === 'config/read') write({ id: message.id, result: { config: { approval_policy: 'never', sandbox_mode: 'workspace-write' } } });",
       "  else if (message.method === 'thread/start') write({ id: message.id, result: { thread: { id: 'thread-' + (++globalThis.n || (globalThis.n = 1)) }, model: 'm', modelProvider: 'p', reasoningEffort: null, serviceTier: 'fast', approvalPolicy: 'never', sandbox: { type: 'workspaceWrite' } } });",
@@ -3473,6 +3489,7 @@ function settingsFakeRuntime(options: { failLists?: number } = {}) {
     "  const message = JSON.parse(line);",
     "  if (message.id !== undefined) appendFileSync(log, JSON.stringify({ method: message.method, params: message.params }) + '\\n');",
     "  if (message.method === 'initialize') write({ id: message.id, result: {} });",
+    "  else if (message.method === 'mcpServerStatus/list') write({ id: message.id, result: { data: [], nextCursor: null } });",
     "  else if (message.method === 'account/read') write({ id: message.id, result: { account: { type: 'chatgpt' } } });",
     "  else if (message.method === 'config/read') write({ id: message.id, result: { config: { approval_policy: 'never', sandbox_mode: 'workspace-write' } } });",
     "  else if (message.method === 'model/list') {",
@@ -3976,6 +3993,7 @@ for await (const line of createInterface({ input: process.stdin })) {
   if (message.id === undefined) continue;
   let result = {};
   if (message.method === "account/read") result = { account: { type: "chatgpt" } };
+  if (message.method === "mcpServerStatus/list") result = { data: [], nextCursor: null };
   if (message.method === "config/read") result = { config: { approval_policy: "never", sandbox_mode: "workspace-write" } };
   process.stdout.write(JSON.stringify({ id: message.id, result }) + "\\n");
 }
@@ -4048,6 +4066,7 @@ function escalationFakeRuntime() {
     "  const message = JSON.parse(line);",
     "  appendFileSync(log, JSON.stringify(message) + '\\n');",
     "  if (message.method === 'initialize') write({ id: message.id, result: {} });",
+    "  else if (message.method === 'mcpServerStatus/list') write({ id: message.id, result: { data: [], nextCursor: null } });",
     "  else if (message.method === 'account/read') write({ id: message.id, result: { account: { type: 'chatgpt' } } });",
     "  else if (message.method === 'config/read') write({ id: message.id, result: { config: { approval_policy: 'never', sandbox_mode: 'workspace-write' } } });",
     "  else if (message.method === 'model/list') write({ id: message.id, result: { data: [{ model: 'm', isDefault: true, supportedReasoningEfforts: [] }], nextCursor: null } });",
@@ -5017,6 +5036,8 @@ test("task scratch config is thread scoped and moved resume sends cwd without a 
   };
   let next = 0;
   internal.request = async (method, params, beforeResolve) => {
+    if (method === "mcpServerStatus/list")
+      return { data: [], nextCursor: null };
     calls.push({ method, params });
     const raw =
       method === "turn/start"

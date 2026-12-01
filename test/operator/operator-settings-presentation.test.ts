@@ -42,8 +42,10 @@ import {
   nextSelectionId,
   parseRows,
   profileChanges,
+  codexServersError,
   connectorToolsError,
   connectorToolsFromValues,
+  connectorToolValues,
   invalidConnectorToolsNotice,
   projectChanges,
   privateField,
@@ -365,8 +367,62 @@ test("project and profile change lists name each change without private values",
   const tools =
     "mcp__claude_ai_Gmail__search_threads\n mcp__claude_ai_Gmail__create_draft\n";
   assert.deepEqual(profileChanges(p, { ...same, connectorToolsText: tools }), [
-    "Connector tools: none → mcp__claude_ai_Gmail__search_threads, mcp__claude_ai_Gmail__create_draft",
+    "Claude connector tools: none → mcp__claude_ai_Gmail__search_threads, mcp__claude_ai_Gmail__create_draft",
   ]);
+  // Codex servers are a second field over the same list, each saved as codex:<server>.
+  assert.deepEqual(
+    profileChanges(p, {
+      ...same,
+      connectorToolsText: "",
+      codexServersText: "arr\n",
+    }),
+    ["Codex servers: none → arr"],
+  );
+  assert.deepEqual(
+    connectorToolsFromValues({
+      connectorToolsText: tools,
+      codexServersText: "arr",
+    }),
+    [
+      "mcp__claude_ai_Gmail__search_threads",
+      "mcp__claude_ai_Gmail__create_draft",
+      "codex:arr",
+    ],
+  );
+  assert.deepEqual(
+    connectorToolValues(["codex:arr", "mcp__claude_ai_Gmail__search_threads"]),
+    {
+      connectorToolsText: "mcp__claude_ai_Gmail__search_threads",
+      codexServersText: "arr",
+    },
+  );
+  // A stored list in another order is unchanged.
+  assert.deepEqual(
+    profileChanges(
+      {
+        ...p,
+        connectorTools: ["codex:arr", "mcp__claude_ai_Gmail__search_threads"],
+      },
+      {
+        ...same,
+        connectorToolsText: "mcp__claude_ai_Gmail__search_threads",
+        codexServersText: "arr",
+      },
+    ),
+    [],
+  );
+  assert.equal(
+    codexServersError({ codexServersText: "arr\nhomeassistant" }),
+    undefined,
+  );
+  assert.equal(
+    codexServersError({ codexServersText: "home.assistant" }),
+    "Enter server names from the service user's Codex configuration, each listed once.",
+  );
+  assert.equal(
+    connectorToolsError({ connectorToolsText: "codex:arr" }),
+    "Enter full tool names, each mcp__claude_ai_<connector>__<tool> and listed once.",
+  );
   assert.deepEqual(connectorToolsFromValues({ connectorToolsText: tools }), [
     "mcp__claude_ai_Gmail__search_threads",
     "mcp__claude_ai_Gmail__create_draft",

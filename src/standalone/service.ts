@@ -248,6 +248,7 @@ import {
   unresolvedThreadSummary,
 } from "./delivery.js";
 import { DeliveryHoldError } from "../core/domain-errors.js";
+import { connectorGrants } from "../core/connector-tools.js";
 import { StatusMappingStore } from "../core/status-mapping.js";
 import { StatusMappingWriter, statusMappingEvent } from "./status-mapping.js";
 import {
@@ -1770,9 +1771,11 @@ export class StandaloneService {
       let refusedAfter = 0;
       for (;;) {
         const page = db
-          .prepare(`SELECT sequence,workId FROM turn_requests
+          .prepare(
+            `SELECT sequence,workId FROM turn_requests
           WHERE sequence>? AND state='held' AND kind='assignment' AND draftTurn=0
-          ORDER BY sequence LIMIT 100`)
+          ORDER BY sequence LIMIT 100`,
+          )
           .all(refusedAfter) as Array<{ sequence: number; workId: string }>;
         if (!page.length) break;
         for (const request of page) {
@@ -10981,14 +10984,26 @@ export class StandaloneService {
     const model = runtime?.model ?? null,
       reasoningEffort = runtime?.reasoningEffort ?? null;
     const scratchDirectory = this.taskScratch(request, workspace);
+    // Read per thread start or resume, so a change applies to the next turn. Draft turns and
+    // project drafting runs get no servers.
+    const mcpServers =
+      bound &&
+      runtime?.harness === "codex" &&
+      !request.draftTurn &&
+      request.kind !== "drafting"
+        ? connectorGrants(this.domain().profileConnectorTools(bound.profileId))
+            .codex
+        : [];
     return runtime?.harness === "claude" ||
       model !== null ||
       reasoningEffort !== null ||
-      scratchDirectory !== undefined
+      scratchDirectory !== undefined ||
+      mcpServers.length > 0
       ? {
           model,
           reasoningEffort,
           ...(scratchDirectory === undefined ? {} : { scratchDirectory }),
+          ...(mcpServers.length > 0 ? { mcpServers } : {}),
         }
       : undefined;
   }
@@ -11277,7 +11292,9 @@ export class StandaloneService {
           : this.boundProfile(request);
       const connectorTools =
         harness === "claude" && bound
-          ? this.domain().profileConnectorTools(bound.profileId)
+          ? connectorGrants(
+              this.domain().profileConnectorTools(bound.profileId),
+            ).claude
           : [];
       const policy: RuntimeTurnPolicy | undefined = request.draftTurn
         ? { networkAccess: false, access: "read-only" }

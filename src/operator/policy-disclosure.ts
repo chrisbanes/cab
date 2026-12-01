@@ -58,9 +58,11 @@ export function codexPolicyDisclosure(noun: TaskNoun): PolicyDisclosure {
       ...escalateAutoReviewRiskLines,
       taskGitDisclosure(noun),
       nativeSetupDisclosure,
+      codexConnectorServersLine,
     ],
     limits: [
       ...taskGitLimits(noun),
+      codexConnectorServersLimit,
       "Stricter isolation, exhaustive ambient access containment, and universal descendant containment are not proved.",
       "Codex preserves HOME and CODEX_HOME, native credential storage and configured extensions. Codex subagents remain disabled; native tools requiring an interactive approval are unavailable under approval policy never.",
       "Codex configuration refresh follows the App Server lifecycle; restart the runtime after changing its configuration.",
@@ -127,6 +129,12 @@ export function claudePolicyDisclosure(
     limits: [...policy.limits, ...taskGitLimits(noun), nativeExtensionLimit],
   };
 }
+
+/** What cab enforces on Codex MCP servers (ADR-1039). */
+export const codexConnectorServersLine =
+  "A turn gets only the servers from the service user's Codex configuration that its agent's connector tool list grants, none by default. cab turns every other server, plugin server and app off for the thread, withholds a granted server's tools that send or delete, and refuses a thread offering more.";
+const codexConnectorServersLimit =
+  "A Codex server is granted whole and its calls are approved; its tools that send or delete are withheld by name only. Disabling a plugin to remove its servers also removes its skills from cab turns. Qualified on codex-cli 0.172.0.";
 
 /** What cab enforces on Claude MCP tools (ADR-1039). */
 export const claudeConnectorToolsLine =

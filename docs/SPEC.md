@@ -2177,12 +2177,13 @@ run, blocks the call. The model still sees unlisted tools; it can't run them. Dr
 turns and project drafting runs get no connector tools.
 
 A list holds full tool names, each `mcp__claude_ai_<connector>__<tool>` (for example
-`mcp__claude_ai_Gmail__search_threads`), at most 200, each once; only claude.ai
-connectors can be listed. The operator edits it in the agent's settings or with
-`profile prepare PROFILE_ID --connector-tools TOOL[,TOOL...]|none`, and `profile get`
-prints it. A change carries the list it was based on; if the stored list has changed
-since, the save is refused as a conflict, so a stale edit can't re-grant a tool removed
-meanwhile. The service validates every list and refuses, with nothing saved, any tool
+`mcp__claude_ai_Gmail__search_threads`), and Codex servers, each `codex:<server>`; at
+most 200 names in all, each once. Claude turns can be given only claude.ai connector
+tools. The operator edits the list in the agent's settings or with
+`profile prepare PROFILE_ID --connector-tools TOOL|codex:SERVER[,...]|none`, and
+`profile get` prints its Claude tools and Codex servers on separate lines. A change
+carries the list it was based on; if the stored list has changed since, the save is
+refused as a conflict, so a stale edit can't re-grant a tool removed meanwhile. The service validates every list and refuses, with nothing saved, any tool
 that sends a message, deletes something or acts for the operator. Such a tool is
 identified by its name. Every word after `mcp__claude_ai_<connector>__` is taken,
 split at `_`, `-` and case changes (`SENDMessage` is send, message), and compared
@@ -2203,7 +2204,40 @@ rule grew, the agent's turns get none of it; settings and `profile get` say the 
 list is invalid and grants nothing, and name the refused tools. A list change saves no
 agent revision: running assignments don't go stale, and the agent's next Claude turn
 uses the new list. A turn already running keeps the list it started with; the change
-doesn't stop it. Codex turns don't use the list; Codex servers are a later change.
+doesn't stop it.
+
+The same list grants Codex servers, each `codex:<server>` with the server's name from the
+`mcp_servers` table of the service user's Codex configuration (for example `codex:arr`);
+Codex's apps server, `codex_apps`, can't be granted. Settings shows these as a separate
+"Codex servers" field, one name per line; Claude tools apply only to Claude turns and
+Codex servers only to Codex turns. Each time a Codex thread starts or resumes, cab lists
+every server the App Server would give it (`mcpServerStatus/list`), then configures the
+thread so it gets only the granted servers: every other configured server is set
+`enabled = false`, each plugin that brings a server is disabled (a plugin server can't be
+granted, and disabling the plugin also removes its skills from that turn), and apps are
+switched off (`features.apps = false`). A granted server gets `enabled_tools` set to the
+tools the listing showed, which already reflects the user's own tool lists, less those that
+send or delete by the rule above applied to the tool's own name. That can only narrow: a
+tool the server adds later stays off, and a granted server left with no tool is switched
+off. A granted server's calls are approved (`default_tools_approval_mode = "approve"`):
+Codex turns run with approval policy never, under which Codex refuses an MCP call that
+needs approval, so the grant is the approval. A per-tool `approval_mode` in the user's
+configuration still applies. With no grant a Codex turn gets no MCP server. cab then lists
+the thread's servers and refuses the turn before it starts if the thread still offers a
+tool from a server that isn't granted, from a plugin or the apps server, or outside what
+that start or resume allowed from the listing (a tool that sends or deletes, or one the
+listing didn't show). The refusal names only those servers (at most 500 characters of
+names), says cab refused the thread, and suggests checking the agent's list or restarting
+the runtime; it is recorded as a definite refusal, and the refused thread is unloaded. A thread still loaded in the App Server
+keeps the servers it loaded with, so when its servers don't match the current grant cab
+unloads it (`thread/unsubscribe`) and resumes it once more before checking. Each listing
+page waits at most five minutes, longer than Codex's own per-server startup bound; a
+listing that fails or times out refuses the turn. A granted server is otherwise
+granted whole, and its tools are withheld by their names only. Draft turns and project
+drafting runs get no servers. This is qualified on `codex-cli 0.172.0`; a Codex App
+Server without `mcpServerStatus/list` for a thread refuses every Codex turn. The
+[live record](evidence/2026-12-01-codex-connectors-live.md) shows a granted server's read
+tool running in a Codex turn and an ungranted server unavailable.
 
 The operator enables or disables each execution runtime for the installation in
 Settings → Runtime or with `cab runtime enable|disable`

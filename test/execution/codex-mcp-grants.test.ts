@@ -1,0 +1,389 @@
+import assert from "node:assert/strict";
+import {
+  chmodSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { CodexRuntime } from "../../src/standalone/codex.js";
+import { McpGrantRefusedError } from "../../src/standalone/pre-turn-failure.js";
+import {
+  closeRuntimeSafetyFixtures,
+  runtimeSafetyFixture,
+} from "../fixtures/runtime-safety.js";
+
+test.after(closeRuntimeSafetyFixtures);
+
+/**
+ * A fake App Server with the service user's servers: `arr` and `homeassistant` from
+ * `mcp_servers`, a plugin's `event-stream`, and the `codex_apps` app server. Like Codex, it
+ * merges a thread's config overrides when the thread loads, and a thread still loaded ignores
+ * the overrides of a later resume. `ignore` applies none, as a Codex that dropped them would.
+ * Files in its root switch behaviour while it runs: `ignore` (drop overrides from then on),
+ * `list-error`, `list-malformed`, `list-repeat` or `list-hang` for a failing server listing,
+ * `shrink` (arr's `radarr_get_queue` leaves the listing and later loads) and `late` (a thread
+ * also offers a `late` server the global listing never showed).
+ */
+function fakeAppServer(
+  root: string,
+  mode: "apply" | "ignore",
+  arrTools = ["radarr_search", "radarr_delete_queue_item"],
+) {
+  const executable = join(root, "fake-codex.mjs");
+  const log = join(root, "requests.ndjson");
+  writeFileSync(
+    executable,
+    String.raw`#!/usr/bin/env node
+import { appendFileSync, existsSync } from "node:fs";
+import { createInterface } from "node:readline";
+const all = [
+  { name: "arr", pluginId: null, tools: Object.fromEntries(${JSON.stringify(arrTools)}.map((tool) => [tool, {}])) },
+  { name: "homeassistant", pluginId: null, tools: { ha_get_state: {} } },
+  { name: "event-stream", pluginId: "record-and-replay@openai-bundled", tools: { read_events: {} } },
+  { name: "codex_apps", pluginId: null, tools: { "github.get_pr_diff": {} } },
+];
+const loaded = new Map();
+const flag = (name) => existsSync(${JSON.stringify(root)} + "/" + name);
+const inventoryNow = () =>
+  all.map((server) =>
+    flag("shrink") && server.name === "arr"
+      ? { ...server, tools: Object.fromEntries(Object.entries(server.tools).filter(([tool]) => tool !== "radarr_get_queue")) }
+      : server,
+  );
+let started = 0;
+const offered = (config = {}) =>
+  inventoryNow()
+    .filter((server) =>
+      server.pluginId !== null
+        ? config.plugins?.[server.pluginId]?.enabled !== false
+        : server.name === "codex_apps"
+          ? config.features?.apps !== false
+          : true,
+    )
+    .map((server) => {
+      const own = config.mcp_servers?.[server.name] ?? {};
+      if (own.enabled === false) return { ...server, tools: {} };
+      const tools = Object.fromEntries(
+        Object.entries(server.tools).filter(([tool]) => !own.enabled_tools || own.enabled_tools.includes(tool)),
+      );
+      return { ...server, tools };
+    });
+const write = (message) => process.stdout.write(JSON.stringify(message) + "\n");
+const thread = (id) => ({ thread: { id }, approvalPolicy: "never", sandbox: { type: "workspaceWrite" } });
+for await (const line of createInterface({ input: process.stdin })) {
+  const m = JSON.parse(line);
+  if (m.id === undefined) continue;
+  appendFileSync(${JSON.stringify(log)}, JSON.stringify({ method: m.method, params: m.params }) + "\n");
+  const config = ${JSON.stringify(mode)} === "apply" && !flag("ignore") ? m.params?.config : undefined;
+  if (m.method === "mcpServerStatus/list" && flag("list-error"))
+    write({ id: m.id, error: { code: -32603, message: "listing failed" } });
+  else if (m.method === "mcpServerStatus/list" && flag("list-malformed"))
+    write({ id: m.id, result: { data: "servers", nextCursor: null } });
+  else if (m.method === "mcpServerStatus/list" && flag("list-repeat"))
+    write({ id: m.id, result: { data: [], nextCursor: "same" } });
+  else if (m.method === "mcpServerStatus/list" && flag("list-hang")) {}
+  else if (m.method === "account/read") write({ id: m.id, result: { account: { type: "chatgpt" } } });
+  else if (m.method === "config/read") write({ id: m.id, result: { config: { approval_policy: "never", sandbox_mode: "workspace-write" } } });
+  else if (m.method === "mcpServerStatus/list")
+    write({ id: m.id, result: { data: m.params.threadId ? [...loaded.get(m.params.threadId), ...(flag("late") ? [{ name: "late", pluginId: null, tools: { late_read: {} } }] : [])] : inventoryNow(), nextCursor: null } });
+  else if (m.method === "thread/start") {
+    const id = "thread-" + ++started;
+    loaded.set(id, offered(config));
+    write({ id: m.id, result: thread(id) });
+  } else if (m.method === "thread/resume") {
+    if (!loaded.has(m.params.threadId)) loaded.set(m.params.threadId, offered(config));
+    write({ id: m.id, result: thread(m.params.threadId) });
+  } else if (m.method === "thread/unsubscribe") {
+    loaded.delete(m.params.threadId);
+    write({ id: m.id, result: { status: "unsubscribed" } });
+  } else write({ id: m.id, result: {} });
+}
+`,
+  );
+  chmodSync(executable, 0o700);
+  const requests = () =>
+    readFileSync(log, "utf8")
+      .trim()
+      .split("\n")
+      .map(
+        (line) =>
+          JSON.parse(line) as {
+            method: string;
+            params: { config?: Record<string, unknown> };
+          },
+      );
+  return { executable, requests };
+}
+
+async function withRuntime(
+  mode: "apply" | "ignore",
+  body: (
+    runtime: CodexRuntime,
+    root: string,
+    requests: ReturnType<typeof fakeAppServer>["requests"],
+  ) => Promise<void>,
+  arrTools?: string[],
+) {
+  const root = mkdtempSync(join(tmpdir(), "cab-codex-mcp-"));
+  const { executable, requests } = fakeAppServer(root, mode, arrTools);
+  const runtime = new CodexRuntime(executable, {
+    safety: runtimeSafetyFixture().safety,
+    mcpListingTimeoutMs: 300,
+  });
+  try {
+    await runtime.start();
+    await body(runtime, root, requests);
+  } finally {
+    await runtime.stop();
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+const settings = (mcpServers?: string[]) => ({
+  model: null,
+  reasoningEffort: null,
+  ...(mcpServers ? { mcpServers } : {}),
+});
+
+test("a Codex thread gets only its granted servers, without their tools that send or delete", async () => {
+  await withRuntime("apply", async (runtime, root, requests) => {
+    await runtime.startThread(root, [], settings(["arr"]));
+    const start = requests().find((r) => r.method === "thread/start");
+    assert.deepEqual(start?.params.config, {
+      plugins: { "record-and-replay@openai-bundled": { enabled: false } },
+      mcp_servers: {
+        // Only narrows: the user's own tool lists already shaped the listing.
+        arr: {
+          enabled_tools: ["radarr_search"],
+          default_tools_approval_mode: "approve",
+        },
+        homeassistant: { enabled: false },
+      },
+      features: { apps: false },
+    });
+  });
+});
+
+test("a Codex thread with no grant gets no server, plugin server or app", async () => {
+  await withRuntime("apply", async (runtime, root, requests) => {
+    await runtime.startThread(root);
+    const start = requests().find((r) => r.method === "thread/start");
+    assert.deepEqual(start?.params.config, {
+      plugins: { "record-and-replay@openai-bundled": { enabled: false } },
+      mcp_servers: {
+        arr: { enabled: false },
+        homeassistant: { enabled: false },
+      },
+      features: { apps: false },
+    });
+  });
+});
+
+test("a Codex thread that still offers an ungranted server runs no turn and is unloaded", async () => {
+  await withRuntime("ignore", async (runtime, root, requests) => {
+    await assert.rejects(
+      runtime.startThread(root, [], settings(["arr"])),
+      (error) =>
+        error instanceof McpGrantRefusedError &&
+        JSON.stringify(error.servers) ===
+          '["arr","homeassistant","event-stream","codex_apps"]',
+    );
+    const methods = requests().map((r) => r.method);
+    assert.equal(methods.includes("turn/start"), false);
+    assert.equal(methods.at(-1), "thread/unsubscribe");
+  });
+});
+
+test("a granted server whose every tool sends or deletes is switched off, and the apps server is never granted", async () => {
+  await withRuntime(
+    "apply",
+    async (runtime, root, requests) => {
+      await runtime.startThread(root, [], settings(["arr", "codex_apps"]));
+      const start = requests().find((r) => r.method === "thread/start");
+      assert.deepEqual(start?.params.config, {
+        plugins: { "record-and-replay@openai-bundled": { enabled: false } },
+        mcp_servers: {
+          arr: { enabled: false },
+          homeassistant: { enabled: false },
+        },
+        features: { apps: false },
+      });
+    },
+    ["radarr_delete_queue_item"],
+  );
+});
+
+test("a resume that still offers ungranted servers after its reload runs no turn", async () => {
+  await withRuntime(
+    "apply",
+    async (runtime, root, requests) => {
+      const threadId = await runtime.startThread(
+        root,
+        [],
+        settings(["homeassistant"]),
+      );
+      // From now on Codex drops cab's overrides, so the reload offers everything.
+      writeFileSync(join(root, "ignore"), "");
+      await assert.rejects(
+        runtime.resumeThread(threadId, [], settings(["arr"]), root),
+        (error) =>
+          error instanceof McpGrantRefusedError &&
+          JSON.stringify(error.servers) ===
+            '["arr","homeassistant","event-stream","codex_apps"]',
+      );
+      const resumes = requests().filter((r) => r.method === "thread/resume");
+      // The send/delete-only arr is switched off even though it is granted.
+      assert.deepEqual(
+        (
+          resumes[0]?.params.config?.mcp_servers as
+            | { arr?: unknown }
+            | undefined
+        )?.arr,
+        { enabled: false },
+      );
+      assert.deepEqual(
+        requests()
+          .map((r) => r.method)
+          .filter((m) => m.startsWith("thread/") || m === "turn/start"),
+        [
+          "thread/start",
+          "thread/resume",
+          "thread/unsubscribe",
+          "thread/resume",
+          // Refused: unloaded, as a refused new thread is.
+          "thread/unsubscribe",
+        ],
+      );
+    },
+    ["radarr_delete_queue_item"],
+  );
+});
+
+test("a failed, malformed or looping server listing refuses thread start and resume", async () => {
+  for (const flag of ["list-error", "list-malformed", "list-repeat"])
+    await withRuntime("apply", async (runtime, root, requests) => {
+      const threadId = await runtime.startThread(root, [], settings(["arr"]));
+      writeFileSync(join(root, flag), "");
+      await assert.rejects(
+        runtime.startThread(root, [], settings(["arr"])),
+        /./,
+        flag,
+      );
+      await assert.rejects(
+        runtime.resumeThread(threadId, [], settings(["arr"]), root),
+        /./,
+        flag,
+      );
+      const methods = requests().map((r) => r.method);
+      // Neither request reached the thread: the listing comes first.
+      assert.equal(methods.filter((m) => m === "thread/start").length, 1, flag);
+      assert.equal(methods.includes("thread/resume"), false, flag);
+      assert.equal(methods.includes("turn/start"), false, flag);
+    });
+});
+
+test("resuming a loaded Codex thread after a grant changes reloads it with the new grant", async () => {
+  await withRuntime("apply", async (runtime, root, requests) => {
+    const threadId = await runtime.startThread(root, [], settings(["arr"]));
+    // Unchanged grant: the loaded thread already matches, so it stays loaded.
+    await runtime.resumeThread(threadId, [], settings(["arr"]), root);
+    assert.equal(
+      requests().filter((r) => r.method === "thread/unsubscribe").length,
+      0,
+    );
+    // Revoked: the loaded thread would keep arr, so it is unloaded and resumed without it.
+    await runtime.resumeThread(threadId, [], settings(), root);
+    // Granted again: unloaded once more so the grant applies.
+    await runtime.resumeThread(threadId, [], settings(["homeassistant"]), root);
+    assert.deepEqual(
+      requests()
+        .map((r) => r.method)
+        .filter((method) => method.startsWith("thread/")),
+      [
+        "thread/start",
+        "thread/resume",
+        "thread/resume",
+        "thread/unsubscribe",
+        "thread/resume",
+        "thread/resume",
+        "thread/unsubscribe",
+        "thread/resume",
+      ],
+    );
+  });
+});
+
+test("a silent server listing times out and refuses, without holding later thread starts", async () => {
+  await withRuntime("apply", async (runtime, root, requests) => {
+    writeFileSync(join(root, "list-hang"), "");
+    await assert.rejects(
+      runtime.startThread(root, [], settings(["arr"])),
+      /mcpServerStatus\/list timed out/,
+    );
+    rmSync(join(root, "list-hang"));
+    await runtime.startThread(root, [], settings(["arr"]));
+    assert.equal(
+      requests().filter((r) => r.method === "thread/start").length,
+      1,
+    );
+  });
+});
+
+test("a thread offering a granted server the listing didn't show runs no turn", async () => {
+  await withRuntime("apply", async (runtime, root) => {
+    writeFileSync(join(root, "late"), "");
+    await assert.rejects(
+      runtime.startThread(root, [], settings(["arr", "late"])),
+      (error) =>
+        error instanceof McpGrantRefusedError &&
+        JSON.stringify(error.servers) === '["late"]',
+    );
+  });
+});
+
+test("a loaded thread offering a granted server's tool the listing no longer shows is reloaded", async () => {
+  await withRuntime(
+    "apply",
+    async (runtime, root, requests) => {
+      const threadId = await runtime.startThread(root, [], settings(["arr"]));
+      writeFileSync(join(root, "shrink"), "");
+      await runtime.resumeThread(threadId, [], settings(["arr"]), root);
+      const methods = requests()
+        .map((r) => r.method)
+        .filter((m) => m.startsWith("thread/"));
+      assert.deepEqual(methods, [
+        "thread/start",
+        "thread/resume",
+        "thread/unsubscribe",
+        "thread/resume",
+      ]);
+      const last = requests()
+        .filter((r) => r.method === "thread/resume")
+        .at(-1);
+      assert.deepEqual(
+        (last?.params.config?.mcp_servers as { arr?: unknown } | undefined)
+          ?.arr,
+        {
+          enabled_tools: ["radarr_search"],
+          default_tools_approval_mode: "approve",
+        },
+      );
+    },
+    ["radarr_search", "radarr_get_queue"],
+  );
+});
+
+test("a grant refusal bounds its server list", () => {
+  const message = new McpGrantRefusedError(
+    Array.from({ length: 50 }, (_, i) => `server_${i}_${"x".repeat(40)}`),
+  ).message;
+  assert.ok(message.length < 700, String(message.length));
+  assert.match(
+    message,
+    /…\)\. Check the agent's connector list, or restart the runtime$/,
+  );
+});

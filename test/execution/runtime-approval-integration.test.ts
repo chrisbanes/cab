@@ -116,6 +116,8 @@ for await (const line of createInterface({ input: process.stdin })) {
   try { message = JSON.parse(line); } catch { continue; }
   if (message.method === "initialize") {
     send({ id: message.id, result: {} });
+  } else if (message.method === "mcpServerStatus/list") {
+    send({ id: message.id, result: { data: [], nextCursor: null } });
   } else if (message.method === "account/read") {
     send({ id: message.id, result: { account: { type: "chatgpt" } } });
   } else if (message.method === "config/read") {

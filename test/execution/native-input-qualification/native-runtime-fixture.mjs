@@ -47,6 +47,8 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     send(lastNative);
     terminal();
   }
+  if (m.method === "mcpServerStatus/list")
+    send({ id: m.id, result: { data: [], nextCursor: null } });
   if (m.method === "account/read")
     send({ id: m.id, result: { account: { type: "chatgpt" } } });
   if (m.method === "config/read")

@@ -33,6 +33,10 @@ import { EventEmitter } from "node:events";
 import { z } from "zod";
 import { supportedRuntimeSettingsSchema } from "../core/execution-runtime.js";
 import {
+  codexAppsServer,
+  toolSendsOrDeletes,
+} from "../core/connector-tools.js";
+import {
   type SandboxReviewIdentity,
   sandboxReviewRiskSchema,
   sandboxReviewStatusSchema,
@@ -44,7 +48,10 @@ import type {
   RuntimeProcessIdentity,
 } from "./recovery-types.js";
 import { captureProcessIdentity } from "./termination.js";
-import { RuntimeRequestRejectedError } from "./pre-turn-failure.js";
+import {
+  McpGrantRefusedError,
+  RuntimeRequestRejectedError,
+} from "./pre-turn-failure.js";
 import {
   ArchivedResumeRejectedError,
   archivedResumeRejectionSchema,
@@ -74,6 +81,85 @@ const configuration = z.object({
     })
     .passthrough(),
 });
+const mcpServerPage = z.object({
+  data: z.array(
+    z.object({
+      name: z.string(),
+      pluginId: z.string().nullable(),
+      tools: z.record(z.string(), z.unknown()),
+    }),
+  ),
+  nextCursor: z.string().nullable(),
+});
+type McpServerInventory = z.infer<typeof mcpServerPage>["data"];
+
+/** Servers a grant can never reach: a plugin's servers and Codex's apps server. */
+const ungrantable = (server: McpServerInventory[number]) =>
+  server.pluginId !== null || server.name === codexAppsServer;
+
+/** A granted server's tools as the App Server lists them (after the user's own tool lists), less those that send or delete. */
+const allowedTools = (server: McpServerInventory[number]) =>
+  Object.keys(server.tools).filter((tool) => !toolSendsOrDeletes(tool));
+
+/**
+ * Thread config that leaves only the granted servers from the user's `mcp_servers`, each
+ * limited to its listed tools that don't send or delete, with their calls approved. Overrides
+ * merge into the user's configuration (arrays replace), so every other server is switched off
+ * by name: a plugin's servers by disabling the plugin, and apps by their feature.
+ */
+export function mcpServerConfig(
+  inventory: McpServerInventory,
+  granted: readonly string[],
+): Record<string, unknown> {
+  const plugins: Record<string, unknown> = {};
+  const servers: Record<string, unknown> = {};
+  let apps = false;
+  for (const server of inventory) {
+    const tools = allowedTools(server);
+    if (server.pluginId !== null) plugins[server.pluginId] = { enabled: false };
+    else if (server.name === codexAppsServer) apps = true;
+    else if (!granted.includes(server.name) || tools.length === 0)
+      servers[server.name] = { enabled: false };
+    // `enabled_tools` only narrows: a tool the listing didn't show stays off. A turn's
+    // approval policy is never, so Codex refuses an MCP call that needs approval; the grant
+    // is the approval.
+    else
+      servers[server.name] = {
+        enabled_tools: tools,
+        default_tools_approval_mode: "approve",
+      };
+  }
+  return {
+    ...(Object.keys(plugins).length > 0 ? { plugins } : {}),
+    ...(Object.keys(servers).length > 0 ? { mcp_servers: servers } : {}),
+    ...(apps ? { features: { apps: false } } : {}),
+  };
+}
+
+/**
+ * The thread's servers that offer a tool its agent isn't granted, by server name: an
+ * ungrantable or ungranted server, or a granted one offering a tool outside what this start or
+ * resume allowed from its listing (a tool that sends or deletes, or one the listing didn't show).
+ */
+export function ungrantedMcpServers(
+  threadServers: McpServerInventory,
+  inventory: McpServerInventory,
+  granted: readonly string[],
+): string[] {
+  return threadServers
+    .filter((server) => {
+      const tools = Object.keys(server.tools);
+      if (tools.length === 0) return false;
+      if (ungrantable(server) || !granted.includes(server.name)) return true;
+      const listed = inventory.find(
+        (entry) => entry.name === server.name && !ungrantable(entry),
+      );
+      const allowed = listed ? allowedTools(listed) : [];
+      return tools.some((tool) => !allowed.includes(tool));
+    })
+    .map((server) => server.name);
+}
+
 /**
  * The approval policy an escalate-approval turn sends (ADR-1034): only sandbox escalations reach
  * the client, and every other approval kind stays refused by policy.
@@ -753,6 +839,11 @@ export interface RuntimeTurnSettings {
   scratchDirectory?: string;
   model: string | null;
   reasoningEffort: string | null;
+  /**
+   * Codex only: the servers from the service user's Codex configuration the turn's agent is
+   * granted, by name. A thread gets no other MCP server, plugin server or app; absent means none.
+   */
+  mcpServers?: readonly string[];
   /** Historical callers may carry this field; native runtimes ignore it. */
   skills?: {
     plugins: Array<{ path: string; skills: readonly string[]; name?: string }>;
@@ -2299,6 +2390,8 @@ export class CodexRuntime implements Runtime {
       spawnEnvironment?: () => NodeJS.ProcessEnv;
       /** Test-only executable identity for deterministic stdio fixtures. */
       qualifiedExecutableHash?: string;
+      /** Test-only bound on one MCP server listing page; defaults to five minutes. */
+      mcpListingTimeoutMs?: number;
       /** Test-only OS boundary for deterministic attached child identity. */
       captureProcessIdentity?: (
         pid: number | undefined,
@@ -2675,7 +2768,10 @@ export class CodexRuntime implements Runtime {
     settings: RuntimeTurnSettings | undefined,
   ): Promise<string> {
     const definitions = registeredTools(tools);
+    const granted = settings?.mcpServers ?? [];
+    const inventory = await this.mcpServers();
     const config = {
+      ...mcpServerConfig(inventory, granted),
       ...(settings?.scratchDirectory !== undefined
         ? {
             "shell_environment_policy.set": taskScratchEnvironment(
@@ -2743,7 +2839,54 @@ export class CodexRuntime implements Runtime {
         },
       ),
     );
+    await this.requireGrantedMcpServers(response.thread.id, inventory, granted);
     return response.thread.id;
+  }
+
+  /** Every MCP server the App Server would give a thread now, plugin servers and apps included. */
+  private async mcpServers(threadId?: string): Promise<McpServerInventory> {
+    const servers: McpServerInventory = [];
+    const seen = new Set<string>();
+    let cursor: string | null = null;
+    do {
+      const page = mcpServerPage.parse(
+        // Codex bounds each server's startup with its own configured timeout and reports a
+        // failed server in the list, so this bound is generous; it holds the start/resume queue.
+        await this.request(
+          "mcpServerStatus/list",
+          {
+            detail: "toolsAndAuthOnly",
+            ...(threadId === undefined ? {} : { threadId }),
+            cursor,
+          },
+          undefined,
+          { timeout: this.options.mcpListingTimeoutMs ?? 300_000 },
+        ),
+      );
+      servers.push(...page.data);
+      cursor = page.nextCursor;
+      if (cursor && seen.has(cursor))
+        throw new Error("MCP server pagination did not advance");
+      if (cursor) seen.add(cursor);
+    } while (cursor);
+    return servers;
+  }
+
+  /** Fails closed: a thread offering a server its agent isn't granted runs no turn. */
+  private async requireGrantedMcpServers(
+    threadId: string,
+    inventory: McpServerInventory,
+    granted: readonly string[],
+  ): Promise<void> {
+    const ungranted = ungrantedMcpServers(
+      await this.mcpServers(threadId),
+      inventory,
+      granted,
+    );
+    if (ungranted.length === 0) return;
+    // Nothing will run on it; unload it so it holds no MCP connections.
+    await this.request("thread/unsubscribe", { threadId }).catch(() => {});
+    throw new McpGrantRefusedError(ungranted);
   }
 
   /** A missing or unreadable native-origin marker refuses resume. */
@@ -2800,41 +2943,68 @@ export class CodexRuntime implements Runtime {
     )
       throw new Error("Moved workspace requires a new task scratch binding");
     const definitions = registeredTools(tools ?? snapshot?.tools ?? []);
-    await this.request(
-      "thread/resume",
-      {
-        threadId,
-        ...(workspace === undefined ? {} : { cwd: workspace }),
-        ...(environment
-          ? { config: { "shell_environment_policy.set": environment } }
-          : {}),
-        approvalPolicy: "never",
-        sandbox: "workspace-write",
-        ...(definitions.length > 0 ? { dynamicTools: definitions } : {}),
-      },
-      (raw) => {
-        const resumed = thread.parse(raw);
-        if (resumed.thread.id !== threadId)
-          throw new Error("Resumed thread identity mismatch");
-        if (tools !== undefined || restoredEmptyTools || environment) {
-          const nextSnapshot: RuntimeThreadSnapshot = {
-            ...(environment
-              ? { scratchDirectory: environment.CAB_SCRATCH_DIR }
-              : snapshot?.scratchDirectory
-                ? { scratchDirectory: snapshot.scratchDirectory }
-                : {}),
-            ...(snapshot?.settings ? { settings: snapshot.settings } : {}),
-            tools: definitions,
-          };
-          this.threadSnapshots.set(threadId, nextSnapshot);
-          if (!this.threadSnapshots.has(threadId))
-            throw new Error(
-              "Runtime thread snapshot could not be retained safely",
-            );
-        }
-        this.captureNativeQualification(threadId, raw);
-      },
+    const granted = settings?.mcpServers ?? [];
+    const inventory = await this.mcpServers();
+    const config = {
+      ...mcpServerConfig(inventory, granted),
+      ...(environment ? { "shell_environment_policy.set": environment } : {}),
+    };
+    const resume = () =>
+      this.request(
+        "thread/resume",
+        {
+          threadId,
+          ...(workspace === undefined ? {} : { cwd: workspace }),
+          ...(Object.keys(config).length > 0 ? { config } : {}),
+          approvalPolicy: "never",
+          sandbox: "workspace-write",
+          ...(definitions.length > 0 ? { dynamicTools: definitions } : {}),
+        },
+        (raw) => {
+          const resumed = thread.parse(raw);
+          if (resumed.thread.id !== threadId)
+            throw new Error("Resumed thread identity mismatch");
+          if (tools !== undefined || restoredEmptyTools || environment) {
+            const nextSnapshot: RuntimeThreadSnapshot = {
+              ...(environment
+                ? { scratchDirectory: environment.CAB_SCRATCH_DIR }
+                : snapshot?.scratchDirectory
+                  ? { scratchDirectory: snapshot.scratchDirectory }
+                  : {}),
+              ...(snapshot?.settings ? { settings: snapshot.settings } : {}),
+              tools: definitions,
+            };
+            this.threadSnapshots.set(threadId, nextSnapshot);
+            if (!this.threadSnapshots.has(threadId))
+              throw new Error(
+                "Runtime thread snapshot could not be retained safely",
+              );
+          }
+          this.captureNativeQualification(threadId, raw);
+        },
+      );
+    await resume();
+    // A thread still loaded keeps the servers it was loaded with; unloading it applies this grant.
+    const loaded = await this.mcpServers(threadId);
+    const offered = (name: string) =>
+      loaded.some(
+        (server) =>
+          server.name === name && Object.keys(server.tools).length > 0,
+      );
+    const missing = inventory.some(
+      (server) =>
+        !ungrantable(server) &&
+        granted.includes(server.name) &&
+        allowedTools(server).length > 0 &&
+        !offered(server.name),
     );
+    if (missing || ungrantedMcpServers(loaded, inventory, granted).length > 0) {
+      z.object({})
+        .passthrough()
+        .parse(await this.request("thread/unsubscribe", { threadId }));
+      await resume();
+    }
+    await this.requireGrantedMcpServers(threadId, inventory, granted);
   }
 
   async startTurn(
@@ -3026,7 +3196,7 @@ export class CodexRuntime implements Runtime {
     method: string,
     params: unknown,
     beforeResolve?: (value: unknown) => void,
-    { timeout = true }: { timeout?: boolean } = {},
+    { timeout = true }: { timeout?: boolean | number } = {},
   ): Promise<unknown> {
     const child = this.child;
     if (!child) return Promise.reject(new Error("Runtime unavailable"));
@@ -3034,11 +3204,14 @@ export class CodexRuntime implements Runtime {
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
       const timer = timeout
-        ? setTimeout(() => {
-            this.pending.delete(id);
-            this.threadSnapshots.trimSettledEntries();
-            reject(new Error(`${method} timed out`));
-          }, 15000)
+        ? setTimeout(
+            () => {
+              this.pending.delete(id);
+              this.threadSnapshots.trimSettledEntries();
+              reject(new Error(`${method} timed out`));
+            },
+            timeout === true ? 15000 : timeout,
+          )
         : undefined;
       this.pending.set(id, {
         resolve,

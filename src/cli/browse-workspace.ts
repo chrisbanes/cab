@@ -1,3 +1,5 @@
+import { connectorGrants } from "../core/connector-tools.js";
+import { executionHarnessLabels } from "../core/execution-runtime.js";
 import {
   projectExternalRetention,
   retainedProjectLine,
@@ -335,10 +337,16 @@ const profileGet: BrowseCommand = {
         ["Summary", unavailable(d.profile.summary)],
         ["Avatar", avatarText(d.profile.avatar)],
         [
-          "Connector tools (Claude)",
+          `Connector tools (${executionHarnessLabels.claude})`,
           d.invalidConnectorTools.length > 0
             ? `invalid, grants nothing (refused: ${d.invalidConnectorTools.join(", ")}); stored: ${connectorToolsText(d.connectorTools)}`
-            : connectorToolsText(d.connectorTools),
+            : connectorToolsText(connectorGrants(d.connectorTools).claude),
+        ],
+        [
+          `Servers (${executionHarnessLabels.codex})`,
+          d.invalidConnectorTools.length > 0
+            ? "invalid, grants nothing"
+            : connectorToolsText(connectorGrants(d.connectorTools).codex),
         ],
         ["Version", String(d.profile.version)],
         ["Revoked", d.profile.revoked ? "yes" : "no"],

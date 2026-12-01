@@ -230,7 +230,10 @@ Each of these is shown by a live run before the slices that depend on it:
    PreToolUse hook refused the unlisted one before it ran, while the model could see it
    ([live record](../evidence/2026-12-01-claude-login-connectors-live.md)).
 3. A Codex turn calls a server from the service user's Codex configuration. This doesn't gate
-   the first release.
+   the first release. Shown with the `arr` server's read tool: cab's thread configuration left
+   the turn only the granted server, and approves its calls because Codex turns run with
+   approval policy never
+   ([live record](../evidence/2026-12-01-codex-connectors-live.md)).
 4. The background service reads the service user's Claude login reliably. Shown: turns under
    the installed service authenticated with that login after install, after a restart and after
    the stored login was renewed, with no token in the service. Sleep and wake is #1829

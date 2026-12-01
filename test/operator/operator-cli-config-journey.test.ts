@@ -146,7 +146,7 @@ test("configuration journey through the CLI and the shared service", async (t) =
   // connecting, a malformed name or a tool that sends or deletes.
   assert.match(
     (await h.run(["profile", "get", seed.profileId, "--connection", "ro"])).out,
-    /^Connector tools \(Claude\): +none$/m,
+    /^Connector tools \(Claude\): +none\nServers \(Codex\): +none$/m,
   );
   const connectorDoc = out();
   r = await ok("ro", [
@@ -154,7 +154,7 @@ test("configuration journey through the CLI and the shared service", async (t) =
     "prepare",
     seed.profileId,
     "--connector-tools",
-    "mcp__claude_ai_Gmail__search_threads, mcp__claude_ai_Gmail__create_draft",
+    "mcp__claude_ai_Gmail__search_threads, mcp__claude_ai_Gmail__create_draft, codex:arr",
     "--out",
     connectorDoc,
   ]);
@@ -162,13 +162,13 @@ test("configuration journey through the CLI and the shared service", async (t) =
     {
       field: "connectorTools",
       from: "none",
-      to: "mcp__claude_ai_Gmail__search_threads, mcp__claude_ai_Gmail__create_draft",
+      to: "mcp__claude_ai_Gmail__search_threads, mcp__claude_ai_Gmail__create_draft, codex:arr",
     },
   ]);
   await ok("rw", ["profile", "apply", "--file", connectorDoc]);
   assert.match(
     (await h.run(["profile", "get", seed.profileId, "--connection", "ro"])).out,
-    /^Connector tools \(Claude\): +mcp__claude_ai_Gmail__search_threads, mcp__claude_ai_Gmail__create_draft$/m,
+    /^Connector tools \(Claude\): +mcp__claude_ai_Gmail__search_threads, mcp__claude_ai_Gmail__create_draft\nServers \(Codex\): +arr$/m,
   );
   for (const [tools, message] of [
     [
@@ -176,6 +176,7 @@ test("configuration journey through the CLI and the shared service", async (t) =
       /sends or deletes: mcp__claude_ai_Gmail__send_message\./,
     ],
     ["mcp__homeassistant__ha_get_state", /--connector-tools takes/],
+    ["codex:home assistant", /--connector-tools takes/],
   ] as const) {
     const refused = await cli("ro", [
       "profile",

@@ -320,6 +320,19 @@ test("a Claude preflight reason keeps work queued without admission, then the ne
     capabilities: "code",
     runtime: { harness: "claude", model: "opus", reasoningEffort: "high" },
   });
+  // One list holds both harnesses' grants; each turn gets only its own harness's.
+  const grants = [
+    "mcp__claude_ai_Google_Calendar__list_calendars",
+    "codex:arr",
+  ];
+  for (const profileId of [lead, worker])
+    execute({
+      type: "profile.configure",
+      profileId,
+      expectedVersion: 1,
+      connectorTools: grants,
+      expectedConnectorTools: [],
+    });
   const projectId = randomUUID();
   execute({
     type: "project.create",
@@ -409,6 +422,10 @@ test("a Claude preflight reason keeps work queued without admission, then the ne
     reasoningEffort: "high",
     scratchDirectory,
   });
+  assert.deepEqual(runtimes.claude.startTurnArgs[0]?.[4], {
+    networkAccess: false,
+    connectorTools: [grants[0]],
+  });
   assert.deepEqual(runtimes.claude.recorded, [true, false]);
   assert.deepEqual(
     rows(
@@ -434,14 +451,16 @@ test("a Claude preflight reason keeps work queued without admission, then the ne
   });
   await service.provisionTask(codexTask);
   await waitUntil(() => runtimes.codex.startTurnArgs.length > 0, describe);
-  // Its task turns carry only the task scratch, not Claude settings.
+  // Its task turns carry the task scratch and the lead's Codex servers, not Claude settings.
   assert.ok(
     runtimes.codex.startTurnArgs.every(
       (args) =>
         args.length === 4 &&
         JSON.stringify(Object.keys(args[3] as object)) ===
-          '["model","reasoningEffort","scratchDirectory"]' &&
-        (args[3] as { model: unknown }).model === null,
+          '["model","reasoningEffort","scratchDirectory","mcpServers"]' &&
+        (args[3] as { model: unknown }).model === null &&
+        JSON.stringify((args[3] as { mcpServers: unknown }).mcpServers) ===
+          '["arr"]',
     ),
   );
 });
@@ -796,7 +815,9 @@ test("native execution ignores unavailable historical plugin selections and reco
     type: "profile.configure",
     profileId: worker,
     expectedVersion: 1,
-    skills: { plugins: [{ path: "/missing/legacy-plugin", skills: ["old"] }] },
+    skills: {
+      plugins: [{ path: "/missing/legacy-plugin", skills: ["old"] }],
+    },
   });
   const { workId } = await run.claudeTask(projectId, worker);
   await waitUntil(
@@ -820,7 +841,11 @@ test("a Claude turn records its commands as runtime items with exit status and r
       const ok = { command: "echo hi" };
       await session.hook("Bash", ok, "toolu_ok");
       await session.postHook("Bash", ok, "toolu_ok", {
-        response: { stdout: `hi ${T6_TOKEN}`, stderr: "", interrupted: false },
+        response: {
+          stdout: `hi ${T6_TOKEN}`,
+          stderr: "",
+          interrupted: false,
+        },
       });
       const bad = { command: "false" };
       await session.hook("Bash", bad, "toolu_bad");
@@ -1752,7 +1777,10 @@ test("admitted Claude summaries keep their snapshot and privacy across erasure, 
       expectedVersion: Number(run.service.domain().project(projectId).version),
       ...fields,
     });
-  configure({ reasoningSummaries: true, instructions: "PRIVATE_SPLIT_CANARY" });
+  configure({
+    reasoningSummaries: true,
+    instructions: "PRIVATE_SPLIT_CANARY",
+  });
   const turn = async (index: number, during?: (workId: string) => void) => {
     const task = await run.claudeTask(projectId, worker);
     await waitUntil(

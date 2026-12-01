@@ -535,6 +535,8 @@ test("an agent's connector tool list starts empty, saves no revision, and refuse
     "mcp__claude_ai_Gmail__search_threads",
     "mcp__claude_ai_Gmail__create_draft",
     "mcp__claude_ai_Google_Calendar__list_events",
+    // A server from the service user's Codex configuration, for Codex turns.
+    "codex:arr",
   ];
   const saved = await post({
     type: "profile.configure",
@@ -581,11 +583,16 @@ test("an agent's connector tool list starts empty, saves no revision, and refuse
     assert.equal(body.error.code, "invalid-input");
     assert.equal(body.error.message, message);
   }
-  // Only full claude.ai connector tool names, each once.
+  // Only full claude.ai connector tool names or Codex server names, each once.
   for (const tools of [
     ["mcp__homeassistant__ha_get_state"],
     ["search_threads"],
     ["mcp__claude_ai_Gmail__get_thread", "mcp__claude_ai_Gmail__get_thread"],
+    ["codex:"],
+    ["codex:home assistant"],
+    ["codex:arr", "codex:arr"],
+    // Codex's apps server holds hundreds of connector tools, sends included.
+    ["codex:codex_apps"],
   ]) {
     const r = await post({
       type: "profile.configure",

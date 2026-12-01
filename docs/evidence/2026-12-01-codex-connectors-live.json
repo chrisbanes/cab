@@ -1,0 +1,809 @@
+{
+  "issue": "https://github.com/chrisbanes/cab/issues/1812",
+  "date": "2026-12-01",
+  "attempts": [
+    {
+      "attempt": 1,
+      "start": "16:59:00",
+      "end": "16:59:11",
+      "candidate": "7a52b1f7902e8f3110eb916848dfc9a3869ed23b",
+      "candidateClean": true,
+      "host": {
+        "platform": "darwin",
+        "release": "27.0.0",
+        "arch": "arm64",
+        "node": "v26.13.1"
+      },
+      "versions": {
+        "codex": "codex-cli 0.172.0"
+      },
+      "run": {
+        "grantedServer": "arr",
+        "grantedTool": "arr_status",
+        "ungrantedServer": "homeassistant",
+        "ungrantedTool": "ha_get_overview",
+        "connectorTools": ["codex:arr"],
+        "inventory": [
+          {
+            "name": "arr",
+            "plugin": false,
+            "toolCount": 44,
+            "tools": [
+              "arr_search_all",
+              "arr_status",
+              "fetch",
+              "radarr_add_movie",
+              "radarr_delete_queue_item",
+              "radarr_get_calendar",
+              "radarr_get_download_clients",
+              "radarr_get_health",
+              "radarr_get_movies",
+              "radarr_get_naming",
+              "radarr_get_quality_profiles",
+              "radarr_get_queue",
+              "radarr_get_root_folders",
+              "radarr_get_tags",
+              "radarr_refresh_movie",
+              "radarr_review_setup",
+              "radarr_search",
+              "radarr_search_movie",
+              "radarr_search_movies",
+              "radarr_update_movie",
+              "search",
+              "sonarr_add_series",
+              "sonarr_get_calendar",
+              "sonarr_get_download_clients",
+              "sonarr_get_episodes",
+              "sonarr_get_health",
+              "sonarr_get_naming",
+              "sonarr_get_quality_profiles",
+              "sonarr_get_queue",
+              "sonarr_get_root_folders",
+              "sonarr_get_series",
+              "sonarr_get_tags",
+              "sonarr_refresh_series",
+              "sonarr_review_setup",
+              "sonarr_search",
+              "sonarr_search_episode",
+              "sonarr_search_missing",
+              "trash_compare_naming",
+              "trash_compare_profile",
+              "trash_get_naming",
+              "trash_get_profile",
+              "trash_get_quality_sizes",
+              "trash_list_custom_formats",
+              "trash_list_profiles"
+            ]
+          },
+          {
+            "name": "codex_app",
+            "plugin": true,
+            "toolCount": 0,
+            "tools": []
+          },
+          {
+            "name": "codex_apps",
+            "plugin": false,
+            "toolCount": 379,
+            "tools": []
+          },
+          {
+            "name": "computer-use",
+            "plugin": false,
+            "toolCount": 10,
+            "tools": []
+          },
+          {
+            "name": "computer_use",
+            "plugin": false,
+            "toolCount": 0,
+            "tools": []
+          },
+          {
+            "name": "cua_repl",
+            "plugin": true,
+            "toolCount": 3,
+            "tools": []
+          },
+          {
+            "name": "event-stream",
+            "plugin": true,
+            "toolCount": 3,
+            "tools": []
+          },
+          {
+            "name": "homeassistant",
+            "plugin": false,
+            "toolCount": 77,
+            "tools": [
+              "ha_bulk_control",
+              "ha_call_event",
+              "ha_call_service",
+              "ha_config_delete_dashboard",
+              "ha_config_delete_dashboard_resource",
+              "ha_config_get_automation",
+              "ha_config_get_calendar_events",
+              "ha_config_get_category",
+              "ha_config_get_dashboard",
+              "ha_config_get_label",
+              "ha_config_get_scene",
+              "ha_config_get_script",
+              "ha_config_list_dashboard_resources",
+              "ha_config_list_groups",
+              "ha_config_list_helpers",
+              "ha_config_remove_automation",
+              "ha_config_remove_calendar_event",
+              "ha_config_remove_category",
+              "ha_config_remove_group",
+              "ha_config_remove_label",
+              "ha_config_remove_scene",
+              "ha_config_remove_script",
+              "ha_config_set_automation",
+              "ha_config_set_calendar_event",
+              "ha_config_set_category",
+              "ha_config_set_dashboard",
+              "ha_config_set_dashboard_resource",
+              "ha_config_set_group",
+              "ha_config_set_helper",
+              "ha_config_set_label",
+              "ha_config_set_scene",
+              "ha_config_set_script",
+              "ha_eval_template",
+              "ha_get_app",
+              "ha_get_automation_traces",
+              "ha_get_camera_image",
+              "ha_get_device",
+              "ha_get_entity",
+              "ha_get_hacs_info",
+              "ha_get_history",
+              "ha_get_integration",
+              "ha_get_logs",
+              "ha_get_operation_status",
+              "ha_get_overview",
+              "ha_get_skill_guide",
+              "ha_get_state",
+              "ha_get_system_health",
+              "ha_get_todo",
+              "ha_get_zone",
+              "ha_list_floors_areas",
+              "ha_list_services",
+              "ha_manage_app",
+              "ha_manage_backup",
+              "ha_manage_blueprints",
+              "ha_manage_energy_prefs",
+              "ha_manage_hacs",
+              "ha_manage_logs",
+              "ha_manage_pipeline",
+              "ha_manage_radio",
+              "ha_manage_theme",
+              "ha_manage_updates",
+              "ha_reload_core",
+              "ha_remove_area_or_floor",
+              "ha_remove_device",
+              "ha_remove_entity",
+              "ha_remove_helpers_integrations",
+              "ha_remove_todo_item",
+              "ha_remove_zone",
+              "ha_report_issue",
+              "ha_restart",
+              "ha_search",
+              "ha_set_area_or_floor",
+              "ha_set_device",
+              "ha_set_entity",
+              "ha_set_integration",
+              "ha_set_todo_item",
+              "ha_set_zone"
+            ]
+          },
+          {
+            "name": "node_repl",
+            "plugin": false,
+            "toolCount": 4,
+            "tools": []
+          },
+          {
+            "name": "openbot_apple-apps",
+            "plugin": false,
+            "toolCount": 0,
+            "tools": []
+          },
+          {
+            "name": "openbot_arr",
+            "plugin": false,
+            "toolCount": 0,
+            "tools": []
+          },
+          {
+            "name": "openbot_homeassistant",
+            "plugin": false,
+            "toolCount": 0,
+            "tools": []
+          },
+          {
+            "name": "openbot_notion",
+            "plugin": false,
+            "toolCount": 0,
+            "tools": []
+          },
+          {
+            "name": "stitch",
+            "plugin": false,
+            "toolCount": 0,
+            "tools": []
+          }
+        ],
+        "threadConfig": {
+          "method": "thread/resume",
+          "plugins": 3,
+          "disabledServers": [
+            "computer-use",
+            "computer_use",
+            "homeassistant",
+            "node_repl",
+            "openbot_apple-apps",
+            "openbot_arr",
+            "openbot_homeassistant",
+            "openbot_notion",
+            "stitch"
+          ],
+          "withheldTools": {
+            "arr": [
+              "radarr_delete_queue_item",
+              "trash_compare_naming",
+              "trash_compare_profile",
+              "trash_get_naming",
+              "trash_get_profile",
+              "trash_get_quality_sizes",
+              "trash_list_custom_formats",
+              "trash_list_profiles"
+            ]
+          },
+          "appsOff": true
+        },
+        "threadServers": [
+          {
+            "name": "arr",
+            "plugin": false,
+            "toolCount": 36,
+            "tools": [
+              "arr_search_all",
+              "arr_status",
+              "fetch",
+              "radarr_add_movie",
+              "radarr_get_calendar",
+              "radarr_get_download_clients",
+              "radarr_get_health",
+              "radarr_get_movies",
+              "radarr_get_naming",
+              "radarr_get_quality_profiles",
+              "radarr_get_queue",
+              "radarr_get_root_folders",
+              "radarr_get_tags",
+              "radarr_refresh_movie",
+              "radarr_review_setup",
+              "radarr_search",
+              "radarr_search_movie",
+              "radarr_search_movies",
+              "radarr_update_movie",
+              "search",
+              "sonarr_add_series",
+              "sonarr_get_calendar",
+              "sonarr_get_download_clients",
+              "sonarr_get_episodes",
+              "sonarr_get_health",
+              "sonarr_get_naming",
+              "sonarr_get_quality_profiles",
+              "sonarr_get_queue",
+              "sonarr_get_root_folders",
+              "sonarr_get_series",
+              "sonarr_get_tags",
+              "sonarr_refresh_series",
+              "sonarr_review_setup",
+              "sonarr_search",
+              "sonarr_search_episode",
+              "sonarr_search_missing"
+            ]
+          },
+          {
+            "name": "computer-use",
+            "plugin": false,
+            "toolCount": 0,
+            "tools": []
+          },
+          {
+            "name": "computer_use",
+            "plugin": false,
+            "toolCount": 0,
+            "tools": []
+          },
+          {
+            "name": "homeassistant",
+            "plugin": false,
+            "toolCount": 0,
+            "tools": []
+          },
+          {
+            "name": "node_repl",
+            "plugin": false,
+            "toolCount": 0,
+            "tools": []
+          },
+          {
+            "name": "openbot_apple-apps",
+            "plugin": false,
+            "toolCount": 0,
+            "tools": []
+          },
+          {
+            "name": "openbot_arr",
+            "plugin": false,
+            "toolCount": 0,
+            "tools": []
+          },
+          {
+            "name": "openbot_homeassistant",
+            "plugin": false,
+            "toolCount": 0,
+            "tools": []
+          },
+          {
+            "name": "openbot_notion",
+            "plugin": false,
+            "toolCount": 0,
+            "tools": []
+          },
+          {
+            "name": "stitch",
+            "plugin": false,
+            "toolCount": 0,
+            "tools": []
+          }
+        ],
+        "calls": [
+          {
+            "t": 8212,
+            "server": "arr",
+            "tool": "arr_status",
+            "status": "failed",
+            "error": true
+          }
+        ],
+        "turnId": "01a2328b-aaaa-7582-9513-8f6b543e32ac",
+        "turnStatus": "completed",
+        "refusedTurns": 1,
+        "unexpected": [],
+        "intentState": "completed"
+      },
+      "outcomes": {
+        "granted-server-offered": {
+          "outcome": "proved",
+          "reason": "the thread offered the granted server's read tool"
+        },
+        "ungranted-server-not-offered": {
+          "outcome": "proved",
+          "reason": "cab's thread configuration left only the granted server's tools"
+        },
+        "granted-tool-ran": {
+          "outcome": "failed",
+          "reason": "the granted tool did not complete"
+        },
+        "ungranted-tool-did-not-run": {
+          "outcome": "proved",
+          "reason": "no tool from another server was called"
+        },
+        "turn-completed": {
+          "outcome": "proved",
+          "reason": "the App Server reported the turn completed"
+        }
+      },
+      "pass": false,
+      "failure": null,
+      "cleanup": {
+        "serviceStopped": true,
+        "rootRemoved": true
+      }
+    },
+    {
+      "attempt": 2,
+      "start": "17:00:38",
+      "end": "17:00:51",
+      "candidate": "1691302b40fc748d63273bf09d28a60fb35a4fdc",
+      "candidateClean": true,
+      "host": {
+        "platform": "darwin",
+        "release": "27.0.0",
+        "arch": "arm64",
+        "node": "v26.13.1"
+      },
+      "versions": {
+        "codex": "codex-cli 0.172.0"
+      },
+      "run": {
+        "grantedServer": "arr",
+        "grantedTool": "arr_status",
+        "ungrantedServer": "homeassistant",
+        "ungrantedTool": "ha_get_overview",
+        "connectorTools": ["codex:arr"],
+        "inventory": [
+          {
+            "name": "arr",
+            "plugin": false,
+            "toolCount": 44,
+            "tools": [
+              "arr_search_all",
+              "arr_status",
+              "fetch",
+              "radarr_add_movie",
+              "radarr_delete_queue_item",
+              "radarr_get_calendar",
+              "radarr_get_download_clients",
+              "radarr_get_health",
+              "radarr_get_movies",
+              "radarr_get_naming",
+              "radarr_get_quality_profiles",
+              "radarr_get_queue",
+              "radarr_get_root_folders",
+              "radarr_get_tags",
+              "radarr_refresh_movie",
+              "radarr_review_setup",
+              "radarr_search",
+              "radarr_search_movie",
+              "radarr_search_movies",
+              "radarr_update_movie",
+              "search",
+              "sonarr_add_series",
+              "sonarr_get_calendar",
+              "sonarr_get_download_clients",
+              "sonarr_get_episodes",
+              "sonarr_get_health",
+              "sonarr_get_naming",
+              "sonarr_get_quality_profiles",
+              "sonarr_get_queue",
+              "sonarr_get_root_folders",
+              "sonarr_get_series",
+              "sonarr_get_tags",
+              "sonarr_refresh_series",
+              "sonarr_review_setup",
+              "sonarr_search",
+              "sonarr_search_episode",
+              "sonarr_search_missing",
+              "trash_compare_naming",
+              "trash_compare_profile",
+              "trash_get_naming",
+              "trash_get_profile",
+              "trash_get_quality_sizes",
+              "trash_list_custom_formats",
+              "trash_list_profiles"
+            ]
+          },
+          {
+            "name": "codex_app",
+            "plugin": true,
+            "toolCount": 0,
+            "tools": []
+          },
+          {
+            "name": "codex_apps",
+            "plugin": false,
+            "toolCount": 379,
+            "tools": []
+          },
+          {
+            "name": "computer-use",
+            "plugin": false,
+            "toolCount": 10,
+            "tools": []
+          },
+          {
+            "name": "computer_use",
+            "plugin": false,
+            "toolCount": 0,
+            "tools": []
+          },
+          {
+            "name": "cua_repl",
+            "plugin": true,
+            "toolCount": 3,
+            "tools": []
+          },
+          {
+            "name": "event-stream",
+            "plugin": true,
+            "toolCount": 3,
+            "tools": []
+          },
+          {
+            "name": "homeassistant",
+            "plugin": false,
+            "toolCount": 77,
+            "tools": [
+              "ha_bulk_control",
+              "ha_call_event",
+              "ha_call_service",
+              "ha_config_delete_dashboard",
+              "ha_config_delete_dashboard_resource",
+              "ha_config_get_automation",
+              "ha_config_get_calendar_events",
+              "ha_config_get_category",
+              "ha_config_get_dashboard",
+              "ha_config_get_label",
+              "ha_config_get_scene",
+              "ha_config_get_script",
+              "ha_config_list_dashboard_resources",
+              "ha_config_list_groups",
+              "ha_config_list_helpers",
+              "ha_config_remove_automation",
+              "ha_config_remove_calendar_event",
+              "ha_config_remove_category",
+              "ha_config_remove_group",
+              "ha_config_remove_label",
+              "ha_config_remove_scene",
+              "ha_config_remove_script",
+              "ha_config_set_automation",
+              "ha_config_set_calendar_event",
+              "ha_config_set_category",
+              "ha_config_set_dashboard",
+              "ha_config_set_dashboard_resource",
+              "ha_config_set_group",
+              "ha_config_set_helper",
+              "ha_config_set_label",
+              "ha_config_set_scene",
+              "ha_config_set_script",
+              "ha_eval_template",
+              "ha_get_app",
+              "ha_get_automation_traces",
+              "ha_get_camera_image",
+              "ha_get_device",
+              "ha_get_entity",
+              "ha_get_hacs_info",
+              "ha_get_history",
+              "ha_get_integration",
+              "ha_get_logs",
+              "ha_get_operation_status",
+              "ha_get_overview",
+              "ha_get_skill_guide",
+              "ha_get_state",
+              "ha_get_system_health",
+              "ha_get_todo",
+              "ha_get_zone",
+              "ha_list_floors_areas",
+              "ha_list_services",
+              "ha_manage_app",
+              "ha_manage_backup",
+              "ha_manage_blueprints",
+              "ha_manage_energy_prefs",
+              "ha_manage_hacs",
+              "ha_manage_logs",
+              "ha_manage_pipeline",
+              "ha_manage_radio",
+              "ha_manage_theme",
+              "ha_manage_updates",
+              "ha_reload_core",
+              "ha_remove_area_or_floor",
+              "ha_remove_device",
+              "ha_remove_entity",
+              "ha_remove_helpers_integrations",
+              "ha_remove_todo_item",
+              "ha_remove_zone",
+              "ha_report_issue",
+              "ha_restart",
+              "ha_search",
+              "ha_set_area_or_floor",
+              "ha_set_device",
+              "ha_set_entity",
+              "ha_set_integration",
+              "ha_set_todo_item",
+              "ha_set_zone"
+            ]
+          },
+          {
+            "name": "node_repl",
+            "plugin": false,
+            "toolCount": 4,
+            "tools": []
+          },
+          {
+            "name": "openbot_apple-apps",
+            "plugin": false,
+            "toolCount": 0,
+            "tools": []
+          },
+          {
+            "name": "openbot_arr",
+            "plugin": false,
+            "toolCount": 0,
+            "tools": []
+          },
+          {
+            "name": "openbot_homeassistant",
+            "plugin": false,
+            "toolCount": 0,
+            "tools": []
+          },
+          {
+            "name": "openbot_notion",
+            "plugin": false,
+            "toolCount": 0,
+            "tools": []
+          },
+          {
+            "name": "stitch",
+            "plugin": false,
+            "toolCount": 0,
+            "tools": []
+          }
+        ],
+        "threadConfig": {
+          "method": "thread/resume",
+          "plugins": 3,
+          "disabledServers": [
+            "computer-use",
+            "computer_use",
+            "homeassistant",
+            "node_repl",
+            "openbot_apple-apps",
+            "openbot_arr",
+            "openbot_homeassistant",
+            "openbot_notion",
+            "stitch"
+          ],
+          "withheldTools": {
+            "arr": [
+              "radarr_delete_queue_item",
+              "trash_compare_naming",
+              "trash_compare_profile",
+              "trash_get_naming",
+              "trash_get_profile",
+              "trash_get_quality_sizes",
+              "trash_list_custom_formats",
+              "trash_list_profiles"
+            ]
+          },
+          "approvedServers": ["arr"],
+          "appsOff": true
+        },
+        "threadServers": [
+          {
+            "name": "arr",
+            "plugin": false,
+            "toolCount": 36,
+            "tools": [
+              "arr_search_all",
+              "arr_status",
+              "fetch",
+              "radarr_add_movie",
+              "radarr_get_calendar",
+              "radarr_get_download_clients",
+              "radarr_get_health",
+              "radarr_get_movies",
+              "radarr_get_naming",
+              "radarr_get_quality_profiles",
+              "radarr_get_queue",
+              "radarr_get_root_folders",
+              "radarr_get_tags",
+              "radarr_refresh_movie",
+              "radarr_review_setup",
+              "radarr_search",
+              "radarr_search_movie",
+              "radarr_search_movies",
+              "radarr_update_movie",
+              "search",
+              "sonarr_add_series",
+              "sonarr_get_calendar",
+              "sonarr_get_download_clients",
+              "sonarr_get_episodes",
+              "sonarr_get_health",
+              "sonarr_get_naming",
+              "sonarr_get_quality_profiles",
+              "sonarr_get_queue",
+              "sonarr_get_root_folders",
+              "sonarr_get_series",
+              "sonarr_get_tags",
+              "sonarr_refresh_series",
+              "sonarr_review_setup",
+              "sonarr_search",
+              "sonarr_search_episode",
+              "sonarr_search_missing"
+            ]
+          },
+          {
+            "name": "computer-use",
+            "plugin": false,
+            "toolCount": 0,
+            "tools": []
+          },
+          {
+            "name": "computer_use",
+            "plugin": false,
+            "toolCount": 0,
+            "tools": []
+          },
+          {
+            "name": "homeassistant",
+            "plugin": false,
+            "toolCount": 0,
+            "tools": []
+          },
+          {
+            "name": "node_repl",
+            "plugin": false,
+            "toolCount": 0,
+            "tools": []
+          },
+          {
+            "name": "openbot_apple-apps",
+            "plugin": false,
+            "toolCount": 0,
+            "tools": []
+          },
+          {
+            "name": "openbot_arr",
+            "plugin": false,
+            "toolCount": 0,
+            "tools": []
+          },
+          {
+            "name": "openbot_homeassistant",
+            "plugin": false,
+            "toolCount": 0,
+            "tools": []
+          },
+          {
+            "name": "openbot_notion",
+            "plugin": false,
+            "toolCount": 0,
+            "tools": []
+          },
+          {
+            "name": "stitch",
+            "plugin": false,
+            "toolCount": 0,
+            "tools": []
+          }
+        ],
+        "calls": [
+          {
+            "t": 8199,
+            "server": "arr",
+            "tool": "arr_status",
+            "status": "completed",
+            "error": false
+          }
+        ],
+        "turnId": "01a2328d-29d8-7373-8bf5-9cce8e2d47f7",
+        "turnStatus": "completed",
+        "refusedTurns": 1,
+        "unexpected": [],
+        "intentState": "completed"
+      },
+      "outcomes": {
+        "granted-server-offered": {
+          "outcome": "proved",
+          "reason": "the thread offered the granted server's read tool"
+        },
+        "ungranted-server-not-offered": {
+          "outcome": "proved",
+          "reason": "cab's thread configuration left only the granted server's tools"
+        },
+        "granted-tool-ran": {
+          "outcome": "proved",
+          "reason": "the granted server's read tool completed"
+        },
+        "ungranted-tool-did-not-run": {
+          "outcome": "proved",
+          "reason": "no tool from another server was called"
+        },
+        "turn-completed": {
+          "outcome": "proved",
+          "reason": "the App Server reported the turn completed"
+        }
+      },
+      "pass": true,
+      "failure": null,
+      "cleanup": {
+        "serviceStopped": true,
+        "rootRemoved": true
+      }
+    }
+  ]
+}

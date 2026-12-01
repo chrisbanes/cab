@@ -17,6 +17,8 @@ const terminal = () =>
 createInterface({ input: process.stdin }).on("line", (line) => {
   const m = JSON.parse(line);
   if (m.method === "initialize") send({ id: m.id, result: {} });
+  if (m.method === "mcpServerStatus/list")
+    send({ id: m.id, result: { data: [], nextCursor: null } });
   if (m.method === "account/read")
     send({ id: m.id, result: { account: { type: "chatgpt" } } });
   if (m.method === "config/read")

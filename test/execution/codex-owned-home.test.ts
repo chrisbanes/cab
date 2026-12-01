@@ -40,7 +40,7 @@ if(process.argv[2]!=='app-server')process.exit(0);
 writeFileSync(${JSON.stringify(report)},JSON.stringify({argv:process.argv.slice(2),codexHome:process.env.CODEX_HOME,home:process.env.HOME}));
 let next=0;
 for await(const line of createInterface({input:process.stdin})){const m=JSON.parse(line);if(m.id===undefined)continue;appendFileSync(${JSON.stringify(requests)},m.method+'\\n');
-let result={};if(m.method==='account/read')result={account:{type:'chatgpt'}};
+let result={};if(m.method==='account/read')result={account:{type:'chatgpt'}};if(m.method==='mcpServerStatus/list')result={data:[],nextCursor:null};
 if(m.method==='config/read')result={config:{approval_policy:'never',sandbox_mode:'workspace-write'}};
 if(m.method==='thread/start'||m.method==='thread/resume')result={thread:{id:m.params.threadId??'started-'+(next++)},approvalPolicy:'never',sandbox:{type:'workspaceWrite'}};
 process.stdout.write(JSON.stringify({id:m.id,result})+'\\n');}`,

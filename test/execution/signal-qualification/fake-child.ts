@@ -77,6 +77,8 @@ for await (const line of createInterface({ input: process.stdin })) {
   if (m.id === undefined) continue;
   let result: unknown = {};
   if (m.method === "account/read") result = { account: { type: "chatgpt" } };
+  if (m.method === "mcpServerStatus/list")
+    result = { data: [], nextCursor: null };
   if (m.method === "config/read")
     result = {
       config: { approval_policy: "never", sandbox_mode: "workspace-write" },
