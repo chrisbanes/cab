@@ -72,8 +72,8 @@ const now = () => Math.round(performance.now() - started);
 
 // `gh auth status` exits non-zero without a usable github.com login; it prints no token.
 try {
-  run("gh", ["auth", "status", "--hostname", "github.com"], {
-    stdio: ["ignore", "ignore", "ignore"],
+  execFileSync("gh", ["auth", "status", "--hostname", "github.com"], {
+    stdio: "ignore",
   });
 } catch {
   refuse("gh has no github.com login");
