@@ -14,15 +14,16 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { type TestContext, test } from "node:test";
+import { materialDigest } from "../../src/core/delivery.js";
 import { WorkspaceLifecycleStore } from "../../src/core/workspace-lifecycle.js";
 import { claudeTemporaryBase } from "../../src/standalone/claude.js";
-import type { PushOutcome } from "../../src/standalone/git-push.js";
 import {
   GitHubHttpDeliveryProvider,
   type PushFunction,
 } from "../../src/standalone/github-delivery.js";
 import type { TaskWorkspaceBinding } from "../../src/standalone/workspaces.js";
 import { localBranchFetch } from "../fixtures/branch-fetch.js";
+import { seedDeliveryAction } from "../fixtures/closure-delivery.js";
 import { linkBindingRepositories } from "../fixtures/workspace-removal.js";
 import { captureNativeResult } from "../fixtures/native-result.js";
 import { createOperatorFixture } from "../fixtures/operator-web.js";
@@ -73,11 +74,6 @@ const commitFile = (worktree: string, name: string, text = `${name}\n`) => {
   return git(worktree, "rev-parse", "HEAD");
 };
 
-/** The fake transport's hook: return an outcome to replace the real push. */
-type PushHook = (
-  request: Parameters<PushFunction>[0],
-) => PushOutcome | undefined | Promise<PushOutcome | undefined>;
-
 /**
  * A service with local tasks over real managed repositories, each with a disposable bare remote
  * standing in for the code host: the real GitHub provider reads refs from it through a fake API
@@ -105,7 +101,6 @@ async function world(
   const byName = new Map(repositories.map((r) => [r.name, r]));
   const byId = new Map(repositories.map((r) => [r.id, r]));
   const pushes: Array<{ repositoryId: string; commitSha: string }> = [];
-  let hook: PushHook | undefined;
   const fetcher: typeof fetch = async (input, init) => {
     const url = new URL(String(input));
     if (url.pathname === "/graphql") {
@@ -145,8 +140,6 @@ async function world(
     const repository = byName.get(request.nameWithOwner);
     if (!repository) return "not-attempted";
     pushes.push({ repositoryId: repository.id, commitSha: request.commitSha });
-    const replaced = await hook?.(request);
-    if (replaced) return replaced;
     const head = remoteRef(repository.remote, request.branch);
     if (head === request.commitSha) return "up-to-date";
     if (head !== request.lease) return "rejected-lease";
@@ -269,6 +262,62 @@ async function world(
     );
   const operations = (binding: TaskWorkspaceBinding) =>
     lifecycle().operations(binding);
+  let changeRequestNumber = 0;
+  /**
+   * As the task's agent does: pushes HEAD of `worktree` to its own branch on the code host and
+   * registers the change request over it, open unless `state` says otherwise.
+   */
+  const register = (
+    taskId: string,
+    worktree: string,
+    repositoryId = "R1",
+    state: "OPEN" | "CLOSED" | "MERGED" = "OPEN",
+  ) => {
+    const repository = byId.get(repositoryId)!;
+    const commit = git(worktree, "rev-parse", "HEAD");
+    const branch = `cab/agent-${taskId.slice(0, 8)}-${repositoryId}`;
+    git(
+      worktree,
+      "push",
+      "--quiet",
+      "--force",
+      repository.remote,
+      `${commit}:refs/heads/${branch}`,
+    );
+    const number = ++changeRequestNumber;
+    const observation = {
+      repositoryId,
+      nodeId: `PR_${number}`,
+      number,
+      baseRef: "main",
+      headRef: branch,
+      headSha: commit,
+      baseSha: git(repository.source, "rev-parse", "main"),
+      state,
+      draft: false,
+      merged: state === "MERGED",
+      reviewDecision: null,
+      checks: [],
+    };
+    f.seedPersistedState((db) =>
+      db.prepare("INSERT INTO delivery_change_requests VALUES (?,?,?,?)").run(
+        taskId,
+        repositoryId,
+        number,
+        JSON.stringify({
+          taskId,
+          projectId,
+          revision: 1,
+          observation,
+          observationDigest: materialDigest(observation),
+          registeredAt: 1,
+          observedAt: 1,
+          readError: null,
+        }),
+      ),
+    );
+    return { branch, commit };
+  };
   const archivalHeld = (taskId: string) =>
     f.service[
       // biome-ignore lint/complexity/useLiteralKeys: the service's own database
@@ -284,10 +333,8 @@ async function world(
     repositories,
     pushes,
     taskBranchFetches,
-    setPushHook: (next: PushHook | undefined) => {
-      hook = next;
-    },
     grant,
+    register,
     finish,
     task,
     branchOf,
@@ -427,20 +474,19 @@ test("each unsafe state refuses removal by name and deletes nothing", async (t) 
     ({ worktree }) => writeFileSync(join(worktree(), "notes.txt"), "new\n"),
     /Uncommitted work remains in R1/,
   );
-  // Committed work whose push the policy refuses stays, with the delivery's reason.
-  w.grant([]);
+  // Committed work no registered change request holds stays, and cab pushes nothing.
   const unpushed = await refused(
     ({ worktree }) => void commitFile(worktree(), "work.txt"),
-    /Pushing R1 to its task branch was refused: External action denied by project policy/,
+    /R1 has committed work that no change request its agent registered holds; push it and register the change request, or discard it/,
   );
+  // Nor does a closed change request's head: its branch may be gone.
+  await refused(({ taskId, worktree }) => {
+    commitFile(worktree(), "closed.txt");
+    w.register(taskId, worktree(), "R1", "CLOSED");
+  }, /R1 has committed work that no change request/);
   assert.equal(w.pushes.length, 0);
-  assert.equal(
-    w
-      .operations(unpushed.binding)
-      .map((o) => o.state)
-      .join(),
-    "refused",
-  );
+  // Refused before any removal began: nothing is recorded against the workspace.
+  assert.deepEqual(w.operations(unpushed.binding), []);
 });
 
 test("a recorded dirty result refuses removal until its work is committed", async (t) => {
@@ -469,41 +515,43 @@ test("a recorded dirty result refuses removal until its work is committed", asyn
   assert.equal(existsSync(native.worktree), true);
 });
 
-test("committed work is pushed to the task branch before the workspace is removed", async (t) => {
+test("committed work a registered change request holds is removed without cab pushing", async (t) => {
   const w = await world(t);
   const { taskId, binding, worktree } = await w.task();
-  const head = commitFile(worktree(), "work.txt");
+  commitFile(worktree(), "work.txt");
+  const pushed = w.register(taskId, worktree());
+  // A merged change request's head proves the work kept, as an open one does.
+  w.register(taskId, worktree(), "R1", "MERGED");
   w.finish(taskId);
   const removed = await w.remove(taskId);
   assert.equal(removed.outcome, "cleaned", JSON.stringify(removed));
-  const branch = w.branchOf(taskId)!;
-  assert.equal(remoteRef(w.repositories[0]!.remote, branch.branch), head);
-  assert.equal(branch.lastPushedSha, head);
-  assert.deepEqual(w.pushes, [{ repositoryId: "R1", commitSha: head }]);
+  assert.deepEqual(w.pushes, []);
   assert.deepEqual(
     removed.outcome === "cleaned" && removed.operation.repositories,
-    [
-      {
-        kind: "pushed",
-        repositoryId: "R1",
-        branch: branch.branch,
-        commit: head,
-      },
-    ],
+    [{ kind: "pushed", repositoryId: "R1", ...pushed }],
   );
   gone(binding);
-  // The push is the removal's: it is recorded without restarting the delivered clock.
-  const generation = w.lifecycle().get(binding.workspaceId)!;
-  assert.equal(generation.lastPushAt, null);
-  assert.equal(generation.repositoryClocks[0]!.pushedCommit, head);
-  // The delivery read names the push as the service's.
-  assert.equal(
-    w.f.service
-      .delivery()
-      .actions(taskId)
-      .every((a) => a.state === "confirmed-success"),
-    true,
+  assert.deepEqual(w.f.service.delivery().actions(taskId), []);
+});
+
+test("work the agent kept pushing past its registered head is still held by it", async (t) => {
+  const w = await world(t);
+  const { taskId, worktree } = await w.task();
+  commitFile(worktree(), "first.txt");
+  const pushed = w.register(taskId, worktree());
+  commitFile(worktree(), "second.txt");
+  w.finish(taskId);
+  // Its change request was read before the agent's last push: HEAD is beyond it, so kept.
+  const kept = await w.remove(taskId);
+  assert.match(
+    kept.outcome === "retained" ? kept.reason : "",
+    /R1 has committed work that no change request/,
   );
+  assert.equal(existsSync(worktree()), true);
+  // Reset back to the registered head (a rewound HEAD the head contains) proves it kept.
+  git(worktree(), "reset", "--quiet", "--hard", pushed.commit);
+  const removed = await w.remove(taskId);
+  assert.equal(removed.outcome, "cleaned", JSON.stringify(removed));
 });
 
 /** A service whose maintenance runs only when woken, on a test clock, with every root at `bytes`. */
@@ -520,19 +568,19 @@ const maintained = (
   },
 });
 
-test("an automatic removal past delivered retention pushes committed work first, then removes the workspace", async (t) => {
+test("an automatic removal past delivered retention proves committed work pushed, then removes the workspace", async (t) => {
   const clock = { offset: 0 };
   const w = await world(t, 1, maintained(clock, {}));
   const { taskId, binding, worktree } = await w.task();
-  const head = commitFile(worktree(), "work.txt");
+  commitFile(worktree(), "work.txt");
+  const { branch, commit: head } = w.register(taskId, worktree());
   w.finish(taskId);
   clock.offset = 25 * 3_600_000;
   const report = await w.f.service.runWorkspaceMaintenance();
   assert.deepEqual(report?.removed, [
     { workspaceId: binding.workspaceId, trigger: "delivered" },
   ]);
-  const branch = w.branchOf(taskId)!.branch;
-  assert.equal(remoteRef(w.repositories[0]!.remote, branch), head);
+  assert.deepEqual(w.pushes, []);
   gone(binding);
   const removal = w.f.service.taskWorkspaceRecords(taskId).removal;
   assert.equal(removal?.trigger, "delivered");
@@ -541,11 +589,34 @@ test("an automatic removal past delivered retention pushes committed work first,
   ]);
 });
 
-test("an automatic removal over the disk cap pushes committed work first, then removes the workspace", async (t) => {
+test("an automatic removal keeps work no registered change request holds, and says why", async (t) => {
+  const clock = { offset: 0 };
+  const w = await world(t, 1, maintained(clock, {}));
+  const { taskId, binding, worktree } = await w.task();
+  commitFile(worktree(), "work.txt");
+  w.finish(taskId);
+  clock.offset = 25 * 3_600_000;
+  const report = await w.f.service.runWorkspaceMaintenance();
+  assert.deepEqual(report?.removed, []);
+  assert.equal(existsSync(worktree()), true);
+  assert.deepEqual(w.pushes, []);
+  // The workspace-maintenance Inbox item names it.
+  assert.deepEqual(
+    report?.attention?.blockers.map((b) => [
+      b.condition,
+      b.workspaceId,
+      b.reason,
+    ]),
+    [["retention", binding.workspaceId, "unpushed"]],
+  );
+});
+
+test("an automatic removal over the disk cap proves committed work pushed, then removes the workspace", async (t) => {
   const clock = { offset: 0 };
   const w = await world(t, 1, maintained(clock, { diskCapGb: 1 }, 2e9));
   const { taskId, binding, worktree } = await w.task();
-  const head = commitFile(worktree(), "work.txt");
+  commitFile(worktree(), "work.txt");
+  const { branch, commit: head } = w.register(taskId, worktree());
   w.finish(taskId);
   w.lifecycle().observe(binding, {
     kind: "turn-ended",
@@ -558,8 +629,7 @@ test("an automatic removal over the disk cap pushes committed work first, then r
   assert.deepEqual(report?.removed, [
     { workspaceId: binding.workspaceId, trigger: "disk" },
   ]);
-  const branch = w.branchOf(taskId)!.branch;
-  assert.equal(remoteRef(w.repositories[0]!.remote, branch), head);
+  assert.deepEqual(w.pushes, []);
   gone(binding);
   const removal = w.f.service.taskWorkspaceRecords(taskId).removal;
   assert.equal(removal?.trigger, "disk");
@@ -568,10 +638,11 @@ test("an automatic removal over the disk cap pushes committed work first, then r
   ]);
 });
 
-test("the operator command pushes first and its receipt and task read name the pushed branch", async (t) => {
+test("the operator command's receipt and task read name the branch the agent pushed", async (t) => {
   const w = await world(t);
   const { taskId, binding, worktree } = await w.task();
-  const head = commitFile(worktree(), "work.txt");
+  commitFile(worktree(), "work.txt");
+  const { branch, commit: head } = w.register(taskId, worktree());
   w.finish(taskId);
   const api = new OperatorApi(w.f.service, [w.f.directory]);
   const key = randomUUID();
@@ -587,8 +658,6 @@ test("the operator command pushes first and its receipt and task read name the p
     [{ repositoryId: "R1", kind: "pushed", commit: head }],
   );
   gone(binding);
-  const branch = w.branchOf(taskId)!.branch;
-  assert.equal(remoteRef(w.repositories[0]!.remote, branch), head);
   const read = await api.readTask(taskId);
   assert.deepEqual(read.data.workspace?.removal?.repositories, [
     { repositoryId: "R1", kind: "pushed", branch, commit: head },
@@ -615,190 +684,160 @@ test("the operator command pushes first and its receipt and task read name the p
   );
 });
 
-test("a branch changed outside cab is never overwritten, and removal keeps unpushed work until it is kept elsewhere", async (t) => {
+test("the operator discards unpushed work only by asking for it, and its receipt says so", async (t) => {
   const w = await world(t);
-  const { taskId, worktree } = await w.task({ title: "Outside" });
+  const { taskId, binding, worktree } = await w.task();
+  const base = binding.repositories[0]!.commit!;
   const work = commitFile(worktree(), "work.txt");
   w.finish(taskId);
-  const branch = `cab/${taskId.replaceAll("-", "").slice(0, 8)}-outside`;
-  const outside = git(w.repositories[0]!.source, "rev-parse", "HEAD");
-  git(
-    w.repositories[0]!.source,
-    "push",
-    "--quiet",
-    w.repositories[0]!.remote,
-    `${outside}:refs/heads/${branch}`,
+  const api = new OperatorApi(w.f.service, [w.f.directory]);
+  // Without asking, the workspace and its work are kept.
+  await assert.rejects(
+    api.execute({
+      type: "task.workspace.remove",
+      key: randomUUID(),
+      taskId,
+      workspaceId: binding.workspaceId,
+    }),
+    (error: { status?: number; publicMessage?: string }) =>
+      error.status === 409 &&
+      /R1 has committed work that no change request its agent registered holds/.test(
+        error.publicMessage ?? "",
+      ),
   );
-  const refusal =
-    /Pushing R1 to its task branch was refused: the branch changed outside cab, which cab does not overwrite\. Push the commits yourself, or reset the task to discard them\./;
-  for (const attempt of [1, 2]) {
-    const retained = await w.remove(taskId);
-    assert.match(
-      retained.outcome === "retained" ? retained.reason : "",
-      refusal,
-      `attempt ${attempt}`,
-    );
-  }
-  assert.equal(remoteRef(w.repositories[0]!.remote, branch), outside);
   assert.equal(existsSync(worktree()), true);
-  // The recorded outside head does not hold removal by itself: once it holds the work, as when
-  // the agent pushed the branch, removal proceeds without pushing.
-  w.f.seedPersistedState((db) =>
-    db
-      .prepare(
-        "UPDATE delivery_task_branches SET outsideHeadSha=? WHERE taskId=?",
-      )
-      .run(work, taskId),
-  );
-  const pushes = w.pushes.length;
-  const removed = await w.remove(taskId);
-  assert.equal(removed.outcome, "cleaned", JSON.stringify(removed));
-  assert.equal(w.pushes.length, pushes);
-  assert.equal(existsSync(worktree()), false);
-});
-
-test("removal never widens delivery authority: approval grants and target conflicts refuse", async (t) => {
-  const w = await world(t);
-  w.grant([{ repositoryId: "R1", mode: "approval" }]);
-  const gated = await w.task();
-  commitFile(gated.worktree(), "work.txt");
-  w.finish(gated.taskId);
-  const approval = await w.remove(gated.taskId);
-  assert.match(
-    approval.outcome === "retained" ? approval.reason : "",
-    /Pushing R1 to its task branch was refused: Exact material approval required/,
-  );
-  assert.equal(w.pushes.length, 0);
-  assert.equal(existsSync(gated.worktree()), true);
-
-  w.grant([{ repositoryId: "R1", mode: "allow" }]);
-  const conflicted = await w.task();
-  commitFile(conflicted.worktree(), "README.md", "task side\n");
-  commitFile(w.repositories[0]!.source, "README.md", "target side\n");
-  w.finish(conflicted.taskId);
-  const conflict = await w.remove(conflicted.taskId);
-  assert.match(
-    conflict.outcome === "retained" ? conflict.reason : "",
-    /Pushing R1 to its task branch was refused: publication-target-conflict/,
-  );
-  assert.equal(w.pushes.length, 0);
+  // Nor does a removal that does not ask to.
   assert.equal(
-    remoteRef(w.repositories[0]!.remote, w.branchOf(conflicted.taskId)!.branch),
-    null,
+    (
+      await w.f.service.removeTaskWorkspace(taskId, "manual", {
+        workspaceId: binding.workspaceId,
+        operationId: randomUUID(),
+      })
+    ).outcome,
+    "retained",
   );
-  assert.equal(existsSync(conflicted.worktree()), true);
+  const receipt = await api.execute({
+    type: "task.workspace.remove",
+    key: randomUUID(),
+    taskId,
+    workspaceId: binding.workspaceId,
+    discardUnpushed: true,
+  });
+  assert.deepEqual(
+    receipt.kind === "workspace-remove" && receipt.repositories,
+    [{ repositoryId: "R1", kind: "discarded", commit: base }],
+  );
+  assert.deepEqual(w.pushes, []);
+  gone(binding);
+  const read = await api.readTask(taskId);
+  assert.deepEqual(read.data.workspace?.removal?.repositories, [
+    {
+      repositoryId: "R1",
+      kind: "discarded",
+      branch: "main",
+      commit: base,
+      discardedHead: work,
+    },
+  ]);
+  // Provisioned again, it starts from the base: the discarded work is not restored.
+  w.link(binding);
+  const again = await w.f.service.provisionTask(taskId, inputs(w));
+  assert.equal(again.state, "ready", again.reason ?? "");
+  assert.equal(
+    git(again.repositories[0]!.workspacePath, "rev-parse", "HEAD"),
+    base,
+  );
 });
 
-test("a partial multi-repository push keeps both worktrees and is not pushed again", async (t) => {
+test("a multi-repository workspace is kept whole until every repository's work is held", async (t) => {
   const w = await world(t, 2);
-  w.grant([{ repositoryId: "R1", mode: "allow" }]);
   const { taskId, binding, worktree } = await w.task();
-  const first = commitFile(worktree(0), "one.txt");
-  const second = commitFile(worktree(1), "two.txt");
+  commitFile(worktree(0), "one.txt");
+  w.register(taskId, worktree(0), "R1");
+  commitFile(worktree(1), "two.txt");
   w.finish(taskId);
   const partial = await w.remove(taskId);
   assert.match(
     partial.outcome === "retained" ? partial.reason : "",
-    /Pushing R2 to its task branch was refused/,
+    /R2 has committed work that no change request/,
   );
   assert.equal(existsSync(worktree(0)), true);
   assert.equal(existsSync(worktree(1)), true);
-  assert.equal(
-    remoteRef(w.repositories[0]!.remote, w.branchOf(taskId, "R1")!.branch),
-    first,
-  );
-  const [attempt] = w.operations(binding);
-  assert.equal(attempt?.state, "refused");
-  assert.equal(
-    w.lifecycle().get(binding.workspaceId)!.repositoryClocks[0]!.pushedCommit,
-    first,
-  );
-
-  w.grant([
-    { repositoryId: "R1", mode: "allow" },
-    { repositoryId: "R2", mode: "allow" },
-  ]);
+  w.register(taskId, worktree(1), "R2");
   const replay = await w.remove(taskId);
   assert.equal(replay.outcome, "cleaned", JSON.stringify(replay));
-  assert.deepEqual(w.pushes, [
-    { repositoryId: "R1", commitSha: first },
-    { repositoryId: "R2", commitSha: second },
-  ]);
+  assert.deepEqual(w.pushes, []);
   gone(binding);
 });
 
 test("removal proves ancestry from commit objects, not from refs or a forged graph", async (t) => {
   const w = await world(t);
-  /** Records `commit` as the task branch's last push, as a prior delivery would have. */
-  const pushedBefore = (taskId: string, commit: string) => {
-    const branch = `cab/${randomUUID()}`;
-    w.f.seedPersistedState((db) =>
-      db
-        .prepare(
-          "INSERT INTO delivery_task_branches (taskId,repositoryId,branch,lastPushedSha,outsideHeadSha,assignedAt) VALUES (?,?,?,?,NULL,1)",
-        )
-        .run(taskId, "R1", branch, commit),
-    );
-    return branch;
-  };
+  const unpushed = /R1 has committed work that no change request/;
 
-  // HEAD moved back to an ancestor of the last push: everything is already on the branch.
+  // HEAD moved back to an ancestor of the registered head: everything is already pushed.
   const behind = await w.task();
   const older = commitFile(behind.worktree(), "a.txt");
-  const newer = commitFile(behind.worktree(), "b.txt");
-  const branch = pushedBefore(behind.taskId, newer);
+  commitFile(behind.worktree(), "b.txt");
+  const registered = w.register(behind.taskId, behind.worktree());
   git(behind.worktree(), "reset", "--quiet", "--hard", older);
   w.finish(behind.taskId);
   const removed = await w.remove(behind.taskId);
   assert.deepEqual(
     removed.outcome === "cleaned" && removed.operation.repositories,
-    [{ kind: "pushed", repositoryId: "R1", branch, commit: newer }],
+    [{ kind: "pushed", repositoryId: "R1", ...registered }],
   );
-  assert.equal(w.pushes.length, 0);
 
-  // A rewritten commit has diverged from the last push.
+  // A rewritten commit has diverged from the registered head.
   const diverged = await w.task();
-  const pushed = commitFile(diverged.worktree(), "a.txt");
-  pushedBefore(diverged.taskId, pushed);
+  commitFile(diverged.worktree(), "a.txt");
+  w.register(diverged.taskId, diverged.worktree());
   git(diverged.worktree(), "commit", "--quiet", "--amend", "-m", "rewritten");
   w.finish(diverged.taskId);
   const divergent = await w.remove(diverged.taskId);
   assert.match(
     divergent.outcome === "retained" ? divergent.reason : "",
-    /The history of R1 does not provably follow its last push or provisioned base/,
+    unpushed,
   );
 
-  // A graft that makes HEAD look like an ancestor of the last push proves nothing.
+  // A graft that makes HEAD look like an ancestor of the registered head proves nothing.
   const forged = await w.task();
   const claimed = commitFile(forged.worktree(), "a.txt");
-  pushedBefore(forged.taskId, claimed);
+  w.register(forged.taskId, forged.worktree());
   git(forged.worktree(), "reset", "--quiet", "--hard", "HEAD~1");
   const real = commitFile(forged.worktree(), "other.txt");
   git(forged.worktree(), "replace", "--graft", claimed, real);
   git(forged.worktree(), "merge-base", "--is-ancestor", real, claimed);
   w.finish(forged.taskId);
   const refused = await w.remove(forged.taskId);
-  assert.match(
-    refused.outcome === "retained" ? refused.reason : "",
-    /The history of R1 does not provably follow/,
-  );
+  assert.match(refused.outcome === "retained" ? refused.reason : "", unpushed);
   assert.equal(existsSync(forged.worktree()), true);
   assert.equal(w.pushes.length, 0);
 });
 
 test("a writer or a replaced root found at the final check keeps the workspace", async (t) => {
   const w = await world(t);
+  // Runs `change` once, after the plan is proved and before the removal's final check.
+  const afterPlan = (change: () => void) => {
+    const manager = startedOf(w.f.service).workspaces;
+    const plan = manager.removalPlan.bind(manager);
+    manager.removalPlan = async (...args) => {
+      const proved = await plan(...args);
+      manager.removalPlan = plan;
+      change();
+      return proved;
+    };
+  };
   const writer = await w.task();
   commitFile(writer.worktree(), "work.txt");
+  w.register(writer.taskId, writer.worktree());
   w.finish(writer.taskId);
-  w.setPushHook(() => {
+  afterPlan(() =>
     w.f.seedPersistedState((db) =>
       db
         .prepare("INSERT INTO task_writer_holds (taskId, reason) VALUES (?, ?)")
         .run(writer.taskId, "late writer"),
-    );
-    return undefined;
-  });
+    ),
+  );
   const late = await w.remove(writer.taskId);
   assert.match(
     late.outcome === "retained" ? late.reason : "",
@@ -809,15 +848,14 @@ test("a writer or a replaced root found at the final check keeps the workspace",
 
   const replaced = await w.task();
   commitFile(replaced.worktree(), "work.txt");
+  w.register(replaced.taskId, replaced.worktree());
   w.finish(replaced.taskId);
   const moved = join(w.root, "moved-root");
-  w.setPushHook(() => {
+  afterPlan(() => {
     renameSync(replaced.binding.path, moved);
     symlinkSync(moved, replaced.binding.path);
-    return undefined;
   });
   const swapped = await w.remove(replaced.taskId);
-  w.setPushHook(undefined);
   assert.equal(swapped.outcome, "retained");
   assert.equal(existsSync(join(moved, "repo-1", "work.txt")), true);
   assert.equal(existsSync(join(moved, "scratch")), true);
@@ -965,26 +1003,22 @@ test("a removal interrupted before any deletion is refused at restart and releas
   assert.equal(removed.outcome, "cleaned", JSON.stringify(removed));
 });
 
-test("a push with an unknown outcome refuses removal until delivery settles it", async (t) => {
+test("a delivery action with an unknown outcome refuses removal until it settles", async (t) => {
   const w = await world(t);
-  const { taskId, binding, worktree } = await w.task();
-  commitFile(worktree(), "work.txt");
+  const { taskId, worktree } = await w.task();
   w.finish(taskId);
-  w.setPushHook(() => "uncertain");
-  const first = await w.remove(taskId);
-  w.setPushHook(undefined);
-  assert.match(
-    first.outcome === "retained" ? first.reason : "",
-    /Pushing R1 to its task branch was refused/,
+  w.f.seedPersistedState((db) =>
+    seedDeliveryAction(db, {
+      taskId,
+      projectId: w.projectId,
+      state: "uncertain",
+    }),
   );
-  assert.equal(w.operations(binding).at(-1)?.state, "refused");
-  assert.equal(w.archivalHeld(taskId), false);
-  const second = await w.remove(taskId);
+  const refused = await w.remove(taskId);
   assert.match(
-    second.outcome === "retained" ? second.reason : "",
+    refused.outcome === "retained" ? refused.reason : "",
     /delivery actions whose outcome is not settled/,
   );
-  assert.equal(w.pushes.length, 1);
   assert.equal(existsSync(worktree()), true);
 });
 
@@ -1025,6 +1059,7 @@ test("a removed workspace is provisioned again at each repository's last push or
   const w = await world(t, 2);
   const { taskId, binding, worktree } = await w.task();
   const pushed = commitFile(worktree(0), "work.txt");
+  w.register(taskId, worktree(0));
   const base = binding.repositories[1]!.commit!;
   w.finish(taskId);
   const removed = await w.remove(taskId);
@@ -1118,6 +1153,7 @@ test("a commit lost from the managed repository is fetched from its task branch 
   const w = await world(t);
   const fetched = await w.task();
   const head = commitFile(fetched.worktree(), "work.txt");
+  const { branch } = w.register(fetched.taskId, fetched.worktree());
   w.finish(fetched.taskId);
   assert.equal((await w.remove(fetched.taskId)).outcome, "cleaned");
   loseObject(fetched.binding.repositories[0]!.gitCommonDir!, head);
@@ -1128,7 +1164,6 @@ test("a commit lost from the managed repository is fetched from its task branch 
     git(again.repositories[0]!.workspacePath, "rev-parse", "HEAD"),
     head,
   );
-  const branch = w.branchOf(fetched.taskId)!.branch;
   assert.deepEqual(w.taskBranchFetches, [{ repository: "org/r1", branch }]);
 
   // The task branch moved after removal: the fetch does not return the recorded commit.
@@ -1137,10 +1172,10 @@ test("a commit lost from the managed repository is fetched from its task branch 
   // the first task's commit, whose loss would break the refs that still name it.
   const recorded = commitFile(moved.worktree(), "moved.txt");
   assert.notEqual(recorded, head);
+  const { branch: movedBranch } = w.register(moved.taskId, moved.worktree());
   w.finish(moved.taskId);
   assert.equal((await w.remove(moved.taskId)).outcome, "cleaned");
   const remote = w.repositories[0]!.remote;
-  const movedBranch = w.branchOf(moved.taskId)!.branch;
   const outside = git(w.repositories[0]!.source, "rev-parse", "HEAD");
   git(
     w.repositories[0]!.source,

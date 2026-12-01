@@ -25,18 +25,20 @@ export const removalRecordText = (removal: Removal, time: string) =>
 export const trimRecordText = (trim: Trim, time: string) =>
   `Trimmed ${time} (${trimTriggerLabels[trim.trigger]})`;
 
-/** The evidence that made one repository safe to remove: its pushed task branch, or its untouched base. */
+/** The evidence that made one repository safe to remove: a pushed head, its untouched base, or the operator's discard. */
 export function removalEvidenceText(
   repository: Pick<
     Removal["repositories"][number],
     "kind" | "commit" | "branch"
-  >,
+  > & { discardedHead?: string | undefined },
   name: string,
 ): string {
   const branch = repository.branch ?? "[branch unavailable]";
   return repository.kind === "pushed"
     ? `${name}: pushed to ${branch} at ${repository.commit}`
-    : `${name}: no task commits beyond ${branch} at ${repository.commit}`;
+    : repository.kind === "discarded"
+      ? `${name}: unpushed work${repository.discardedHead ? ` at ${repository.discardedHead}` : ""} discarded by the operator; reprovisions at ${branch} ${repository.commit}`
+      : `${name}: no task commits beyond ${branch} at ${repository.commit}`;
 }
 
 /** Each maintenance blocker's reason, as the Inbox, CLI and notifications name it. */
@@ -51,6 +53,8 @@ export const maintenanceReasonLabels: Record<
   "pending-result":
     "A result's uncommitted changes are neither committed nor delivered",
   "push-refused": "Pushing committed work to the task branch was refused",
+  unpushed:
+    "Committed work no registered change request holds; push and register it, or discard it",
   history:
     "Its history does not provably follow the last push or base, or the task branch changed outside cab",
   "delivery-unsettled": "A delivery action's outcome is not settled",

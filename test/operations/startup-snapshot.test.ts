@@ -1134,6 +1134,8 @@ function restoreRequestSchema21(db: DatabaseSync) {
 
 /** The schema digest each migration level created. Append an entry with every level bump. */
 const SCHEMA_PINS: Record<number, string> = {
+  // Data only: a push an earlier build's workspace removal never finished is settled.
+  51: "af7f74949c83cfff52232c0c47a496f1cc4b79b612e515ef724db4dcf289f98b",
   // The message a message item carries.
   50: "af7f74949c83cfff52232c0c47a496f1cc4b79b612e515ef724db4dcf289f98b",
   // Data only: a registered change request's observation drops the merge gate's fields.

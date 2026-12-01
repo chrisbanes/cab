@@ -108,6 +108,14 @@ const removalProofSchema = z.discriminatedUnion("kind", [
     commit,
     noTaskCommits: z.literal(true),
   }),
+  /** The operator discarded committed work no pushed head held; `commit` is the provisioned base. */
+  z.strictObject({
+    kind: z.literal("discarded"),
+    repositoryId: identity,
+    branch: identity,
+    commit,
+    discardedHead: commit,
+  }),
 ]);
 const effectSchema = z.strictObject({
   effectId: z.uuid(),

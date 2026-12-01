@@ -1082,6 +1082,33 @@ export class DeliveryStore {
     // After the conversion, which copies guarded bindings' observations into change requests.
     this.settleChangeRequestObservations();
     this.supersedeMergeClosures();
+    this.settleWorkspaceRemovalPushes();
+  }
+  /**
+   * Once per store: workspace removal no longer pushes, so a push an earlier build's removal never
+   * finished is settled as `push-transport-removed` and never sent or read back. Its removal is
+   * decided again from the change requests the agent registered.
+   */
+  private settleWorkspaceRemovalPushes(): void {
+    const migrationId = "workspace-removal-pushes-settled-v1";
+    this.transaction(() => {
+      if (
+        this.db
+          .prepare("SELECT 1 FROM delivery_migrations WHERE migrationId=?")
+          .get(migrationId)
+      )
+        return;
+      this.db
+        .prepare(
+          `UPDATE delivery_actions SET recordJson=json_set(recordJson,'$.state','confirmed-failure','$.observation',json_object('state','confirmed-failure','reason','push-transport-removed','receipt',json_extract(recordJson,'$.observation.receipt')))
+          WHERE json_extract(recordJson,'$.binding.purpose')='workspace-removal' AND (json_extract(recordJson,'$.state') IN ('prepared','attempting','uncertain')
+            OR (json_extract(recordJson,'$.state')='confirmed-failure' AND json_extract(recordJson,'$.observation.retryable')=1))`,
+        )
+        .run();
+      this.db
+        .prepare("INSERT INTO delivery_migrations VALUES (?)")
+        .run(migrationId);
+    });
   }
   /**
    * Once per store, after the source tables exist: an earlier build's `pr.merge` closure (a recorded

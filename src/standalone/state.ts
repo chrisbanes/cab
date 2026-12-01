@@ -88,12 +88,15 @@ type WorkspaceRemoveCommand = {
   key: string;
   taskId: string;
   workspaceId: string;
+  discardUnpushed?: true | undefined;
 };
 const workspaceRemoveDigest = (command: WorkspaceRemoveCommand) =>
   materialDigest({
     type: "task.workspace.remove",
     taskId: command.taskId,
     workspaceId: command.workspaceId,
+    // Absent unless set, so a request recorded before the option existed keeps its digest.
+    ...(command.discardUnpushed ? { discardUnpushed: true } : {}),
   });
 const workspaceRemovePending = z
   .object({
@@ -1379,7 +1382,11 @@ export class ExecutionState {
       operationId: string;
       completedAt: number | null;
       repositories:
-        | { repositoryId: string; kind: "pushed" | "base"; commit: string }[]
+        | {
+            repositoryId: string;
+            kind: "pushed" | "base" | "discarded";
+            commit: string;
+          }[]
         | null;
     },
   ): WorkspaceRemoveReceipt {

@@ -100,9 +100,10 @@ export const taskWorkspaceCommands = new Map<string, WriteCommand>([
   [
     "task workspace-remove",
     {
-      usage: "task workspace-remove TASK_ID [--request-id UUID]",
+      usage:
+        "task workspace-remove TASK_ID [--discard-unpushed] [--request-id UUID]",
       positionals: 1,
-      flags: ["request-id"],
+      flags: ["request-id", "discard-unpushed"],
       async run(ctx) {
         const taskId = uuidArg(ctx.positionals[2] ?? "", "TASK_ID");
         const type = "task.workspace.remove";
@@ -116,7 +117,13 @@ export const taskWorkspaceCommands = new Map<string, WriteCommand>([
             "conflict",
             "This task has no workspace to remove; nothing was sent.",
           );
-        const command = { type, taskId, workspaceId };
+        // Only when asked: committed work no registered change request holds is lost for good.
+        const command = {
+          type,
+          taskId,
+          workspaceId,
+          ...(ctx.values["discard-unpushed"] ? { discardUnpushed: true } : {}),
+        };
         const scope = `task:${taskId}`;
         // Keyed by task and workspace: an unresolved attempt for this workspace is reused, and a
         // new workspace generation gets a new key.
@@ -199,7 +206,7 @@ export const taskWorkspaceCommands = new Map<string, WriteCommand>([
           ],
           notes: [
             ...(evidence.length ? ["Evidence:", ...evidence] : []),
-            "The task branch, change requests, results and conversations remain. A later turn gets a new workspace.",
+            "Pushed branches, change requests, results and conversations remain. A later turn gets a new workspace.",
           ],
         });
       },

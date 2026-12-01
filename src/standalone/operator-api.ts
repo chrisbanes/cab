@@ -4862,6 +4862,9 @@ export class OperatorApi {
                 kind: r.kind,
                 branch: this.exact(r.branch, excluded, 1024),
                 commit: r.commit,
+                ...(r.kind === "discarded"
+                  ? { discardedHead: r.discardedHead }
+                  : {}),
               })),
             }
           : null,

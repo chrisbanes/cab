@@ -197,8 +197,10 @@ add-dependency/remove-dependency, task snooze/unsnooze and task configure
 --ready true/false. task priority orders Needs you; an agent can't change a
 priority the operator set.
 task workspace-remove deletes a done or cancelled task's workspace once the
-service proves its work is pushed; it cannot be undone. The task branch, change
-requests, results and conversations remain, and a later turn gets a new workspace.`;
+service proves its work is held by a change request its agent pushed and
+registered; it cannot be undone. --discard-unpushed also deletes committed work
+no change request holds. Pushed branches, change requests, results and
+conversations remain, and a later turn gets a new workspace.`;
 const PROJECT_NOTE = `Project lifecycle: project archive freezes a paused, drained project; project restore
 keeps it paused. project delete is irreversible and requires the inspected preview,
 exact name, version and digest. It can discard dirty, untracked and unpushed captured
@@ -402,6 +404,7 @@ export const OPTIONS = {
   until: { type: "string" },
   "branch-prefix": { type: "string" },
   "branch-prefix-default": { type: "boolean" },
+  "discard-unpushed": { type: "boolean" },
   "permitted-agents": { type: "string" },
   "global-limit": { type: "string" },
   "project-limit": { type: "string", multiple: true },

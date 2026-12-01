@@ -18,7 +18,10 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "./ui/dialog.js";
-import { workspaceRemovalCopy as copy } from "./workspace-removal-presentation.js";
+import {
+  workspaceRemovalCopy as copy,
+  unpushedRefusal,
+} from "./workspace-removal-presentation.js";
 
 /**
  * Remove workspace…: one confirmation of what goes and what stays. The dialog keeps the workspace
@@ -139,7 +142,31 @@ export function RemoveWorkspace({
           // A refused confirmation is finished: reviewing closes it, so a new one names the current workspace.
           review={{ label: "Review current state", onClick: close }}
         />
+        {unpushedRefusal(reason) && !uncertain && confirmed && (
+          <p className="body" role="note">
+            {copy.discardNote}
+          </p>
+        )}
         <div className="stop-dialog-actions">
+          {unpushedRefusal(reason) && !uncertain && confirmed && (
+            <Button
+              variant="destructive"
+              disabled={Boolean(sending)}
+              onClick={() =>
+                void submit(
+                  operatorCommandSchema.parse({
+                    type: "task.workspace.remove",
+                    key: randomUUID(),
+                    taskId,
+                    workspaceId: confirmed,
+                    discardUnpushed: true,
+                  }),
+                )
+              }
+            >
+              {sending ? copy.sending : copy.discard}
+            </Button>
+          )}
           {outcome?.kind !== "recorded" &&
             outcome?.kind !== "conflict" &&
             !uncertain &&

@@ -2212,10 +2212,15 @@ export const taskWorkspaceRecordsSchema = z
           z
             .object({
               repositoryId: z.string().min(1).max(512),
-              kind: z.enum(["pushed", "base"]),
+              kind: z.enum(["pushed", "base", "discarded"]),
               /** Null when the privacy exclusions withhold the branch name. */
               branch: z.string().min(1).max(1024).nullable(),
               commit: z.string().regex(/^[0-9a-f]{40}$/),
+              /** Discarded only: the HEAD whose unpushed work the operator discarded. */
+              discardedHead: z
+                .string()
+                .regex(/^[0-9a-f]{40}$/)
+                .optional(),
             })
             .strict(),
         ),
@@ -3956,6 +3961,8 @@ export const operatorCommandSchema = z.discriminatedUnion("type", [
       taskId: uuid,
       /** The workspace the operator confirmed; a later one is never removed by this command. */
       workspaceId: uuid,
+      /** Discard committed work no change request the agent registered holds; it cannot be undone. */
+      discardUnpushed: z.literal(true).optional(),
     })
     .strict(),
   // Recovery: the inner service command plus its assignment scope.
@@ -5217,7 +5224,7 @@ export const commandReceiptSchema = z.discriminatedUnion("kind", [
         z
           .object({
             repositoryId: z.string().min(1).max(512),
-            kind: z.enum(["pushed", "base"]),
+            kind: z.enum(["pushed", "base", "discarded"]),
             commit: z.string().regex(/^[0-9a-f]{40}$/),
           })
           .strict(),

@@ -42,6 +42,7 @@ export const workspaceMaintenanceReasons = [
   "uncommitted",
   "pending-result",
   "push-refused",
+  "unpushed",
   "history",
   "delivery-unsettled",
   "maintenance-held",

@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { chromium, type Browser, type Page } from "playwright";
 import { browserSuite } from "../fixtures/browser-diagnostics.js";
 import { completedLead } from "../fixtures/completed-lead.js";
@@ -33,8 +35,7 @@ const goes = [
   "The workspace's Claude temporary directory",
 ];
 const stays = [
-  "The item branch at its pushed commit in each repository",
-  "Change requests",
+  "The branches the agent pushed, and its change requests",
   "Results, readable from their commits",
   "Conversations and item records",
 ];
@@ -63,6 +64,40 @@ test("Remove workspace confirms what goes and stays, survives a lost reply and n
   const stale = await seedReviewTask(f, "Stale project", "Stale task");
   finish(f, stale.taskId);
   const held = await seedReviewTask(f, "Held project", "Held task");
+  // A task whose committed work no change request holds.
+  const git = (cwd: string, ...args: string[]) =>
+    execFileSync(
+      "git",
+      [
+        "-C",
+        cwd,
+        "-c",
+        "user.name=U",
+        "-c",
+        "user.email=u@example.invalid",
+        ...args,
+      ],
+      { env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null" } },
+    );
+  const source = join(f.directory, "unpushed-source");
+  mkdirSync(source);
+  git(source, "init", "--quiet", "--initial-branch=main");
+  writeFileSync(join(source, "README.md"), "base\n");
+  git(source, "add", ".");
+  git(source, "commit", "--quiet", "-m", "base");
+  const unpushed = await seedReviewTask(
+    f,
+    "Unpushed project",
+    "Unpushed task",
+    undefined,
+    [{ repositoryId: "R1", path: source, ref: "main" }],
+  );
+  const unpushedWorkspace = (await f.service.taskWorkspace(unpushed.taskId))!;
+  const worktree = unpushedWorkspace.repositories[0]!.workspacePath;
+  writeFileSync(join(worktree, "work.txt"), "work\n");
+  git(worktree, "add", "work.txt");
+  git(worktree, "commit", "--quiet", "-m", "work");
+  finish(f, unpushed.taskId);
   finish(f, held.taskId);
   f.seedPersistedState((db) =>
     db
@@ -147,7 +182,7 @@ test("Remove workspace confirms what goes and stays, survives a lost reply and n
     .click();
   await dialog(page)
     .getByText(
-      "Workspace removed. The item branch, results and conversations remain.",
+      "Workspace removed. The pushed branches, results and conversations remain.",
     )
     .waitFor();
   assert.equal(commands.length, 2);
@@ -213,6 +248,40 @@ test("Remove workspace confirms what goes and stays, survives a lost reply and n
   assert.equal(commands.at(-1)?.workspaceId, first.workspaceId);
   assert.equal(existsSync(next.path), true);
   assert.equal((await f.service.taskWorkspace(stale.taskId))?.state, "ready");
+
+  // Unpushed work: the refusal says so and offers the discard, which only an explicit choice sends.
+  await page.goto(`${web.origin}/tasks/${unpushed.taskId}`);
+  await trigger(page).click();
+  await dialog(page).getByRole("button", { name: "Remove workspace" }).click();
+  await dialog(page)
+    .getByText(
+      /^Workspace not removed: R1 has committed work that no change request/,
+    )
+    .waitFor();
+  await dialog(page)
+    .getByText(
+      "The commits no change request holds are deleted with the workspace and cannot be recovered. Cancel keeps the workspace and its work.",
+    )
+    .waitFor();
+  assert.equal(commands.at(-1)?.discardUnpushed, undefined);
+  assert.equal(existsSync(worktree), true);
+  await dialog(page)
+    .getByRole("button", { name: "Discard unpushed work and remove" })
+    .click();
+  await dialog(page)
+    .getByText(
+      "Workspace removed. The pushed branches, results and conversations remain.",
+    )
+    .waitFor();
+  assert.deepEqual(commands.at(-1), {
+    type: "task.workspace.remove",
+    key: commands.at(-1)?.key,
+    taskId: unpushed.taskId,
+    workspaceId: unpushedWorkspace.workspaceId,
+    discardUnpushed: true,
+  });
+  assert.equal(existsSync(worktree), false);
+  await dialog(page).getByRole("button", { name: "Close" }).click();
 
   // Phone: the action is in Task actions, and a live refusal keeps the dialog with its reason.
   await page.setViewportSize({ width: 390, height: 844 });

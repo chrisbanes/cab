@@ -238,6 +238,7 @@ function removalFixture(options: WorkspaceManagerOptions = {}) {
         .remove(taskId, {
           workspaceId: binding.workspaceId,
           branches: {},
+          pushedHeads: {},
           pendingResultWork: [],
           ownership: () =>
             coordination.state.confirmArchive(taskId, operationId),

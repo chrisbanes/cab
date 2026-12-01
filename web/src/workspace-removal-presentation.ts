@@ -22,8 +22,7 @@ export const workspaceRemovalCopy = {
     "The workspace's Claude temporary directory",
   ],
   stays: [
-    "The item branch at its pushed commit in each repository",
-    "Change requests",
+    "The branches the agent pushed, and its change requests",
     "Results, readable from their commits",
     "Conversations and item records",
   ],
@@ -32,9 +31,17 @@ export const workspaceRemovalCopy = {
   confirm: "Remove workspace",
   sending: "Removing…",
   recorded:
-    "Workspace removed. The item branch, results and conversations remain.",
+    "Workspace removed. The pushed branches, results and conversations remain.",
   conflict: "Not removed: the item or its workspace changed since it was read.",
+  /** Offered only after cab refused because committed work no registered change request holds. */
+  discard: "Discard unpushed work and remove",
+  discardNote:
+    "The commits no change request holds are deleted with the workspace and cannot be recovered. Cancel keeps the workspace and its work.",
 } as const;
+
+/** Whether a removal refusal is for committed work no registered change request holds. */
+export const unpushedRefusal = (reason: string | null) =>
+  !!reason && /has committed work that no change request/.test(reason);
 
 /**
  * Whether Remove workspace… is offered: a done or cancelled task whose current workspace is
