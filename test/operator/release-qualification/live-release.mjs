@@ -966,9 +966,9 @@ for (const [secret, shown] of [
   [homedir(), "~"],
 ])
   output = output.replaceAll(secret, shown);
-process.stdout.write(`${output}\n`);
 if (keep)
   process.stderr.write(
     `[release-live:haze] awaiting merge of ${state.prUrl}; resume with --resume=${root}\n`,
   );
-process.exitCode = evidence.pass ? 0 : 1;
+// The stopped service can leave timers behind; exit once the record is flushed.
+process.stdout.write(`${output}\n`, () => process.exit(evidence.pass ? 0 : 1));
