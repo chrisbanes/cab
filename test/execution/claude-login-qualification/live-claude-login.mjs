@@ -388,10 +388,17 @@ async function login() {
   };
   const until = async (predicate, ms, what) => {
     const deadline = Date.now() + ms;
+    let last = null;
     for (;;) {
-      const value = await predicate();
+      const value = await Promise.resolve()
+        .then(predicate)
+        .catch((error) => {
+          last = String(error?.message ?? error).slice(0, 200);
+          return null;
+        });
       if (value) return value;
-      if (Date.now() > deadline) throw new Error(`${what} timed out`);
+      if (Date.now() > deadline)
+        throw new Error(`${what} timed out${last ? `: ${last}` : ""}`);
       await sleep(500);
     }
   };
@@ -421,7 +428,7 @@ async function login() {
   let bin;
   const dataDirectory = () =>
     JSON.parse(readFileSync(join(state, "launchd", `${label}.json`), "utf8"))
-      .dataDirectory;
+      .configuration.dataDirectory;
   try {
     stage("release-build");
     const out = join(root, "build");
@@ -490,7 +497,7 @@ async function login() {
     // Each request reads the job's current local access: a restart publishes it afresh.
     const access = async () => {
       const material = await until(
-        () => readLocalAccess(dataDirectory(), uid).catch(() => null),
+        () => readLocalAccess(dataDirectory(), uid),
         120_000,
         "local access",
       );
@@ -528,13 +535,18 @@ async function login() {
       )?.status ?? null;
     await job();
     await until(
-      () => api("GET", "/api/operator/readiness").catch(() => null),
+      () => api("GET", "/api/operator/readiness"),
       120_000,
       "service answers",
     );
-    observed.claudeTokenConfigured =
-      (await api("GET", "/api/operator/claude-token").catch(() => null))?.data
-        ?.configured ?? false;
+    // The token route answers 410 once cab token references are retired.
+    observed.claudeTokenConfigured = await api(
+      "GET",
+      "/api/operator/claude-token",
+    ).then(
+      (read) => read.data.configured,
+      (error) => (/: 410 /.test(error.message) ? false : null),
+    );
     const profileId = randomUUID();
     await command({
       type: "profile.create",
@@ -552,7 +564,7 @@ async function login() {
         name,
         pid: print()?.pid ?? null,
         loginModifiedAt: loginModifiedAt(),
-        readiness: await readiness(),
+        readiness: null,
         results: 0,
         waits: [],
         durationMs: null,
@@ -591,6 +603,7 @@ async function login() {
         await sleep(2000);
       }
       phase.durationMs = Date.now() - t0;
+      phase.readiness = await readiness();
       // No later turn of this task: the result waits for review and the project is paused.
       await command({
         type: "project.configure",
@@ -611,7 +624,7 @@ async function login() {
     pids.add(after);
     observed.restart = { pidChanged: before !== after };
     await until(
-      () => api("GET", "/api/operator/readiness").catch(() => null),
+      () => api("GET", "/api/operator/readiness"),
       120_000,
       "service answers after restart",
     );
