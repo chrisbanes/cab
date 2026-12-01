@@ -1652,6 +1652,12 @@ test("Files opens at the repository root with changed files marked from the Bran
   // Markers continue inside folders, and reading them starts no comparison read.
   const reads = s.comparisonRequests.length;
   await src.focus();
+  // The roving tab stop follows focus on the next render; press the key once it has.
+  await page.waitForFunction(
+    () =>
+      document.activeElement?.getAttribute("tabindex") === "0" &&
+      document.activeElement.getAttribute("aria-label")?.startsWith("src, "),
+  );
   await page.keyboard.press("ArrowRight");
   const app = files.getByRole("button", {
     name: /^app, directory, .*, contains changed files$/,
