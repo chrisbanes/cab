@@ -1826,7 +1826,8 @@ setTimeout(() => {
   );
   assert.equal(
     captures.length - before,
-    22,
+    // Two full reads of the 11 projects and the built-in project.
+    24,
     "source fence rebuilds the full read once",
   );
   assert.equal(scopes.size, 4, "each fence attempt owns a fresh scope");

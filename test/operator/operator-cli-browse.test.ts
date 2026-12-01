@@ -161,7 +161,8 @@ test("project, profile and task identities stay distinct across projects", async
     profiles: workspace.profiles,
     runtime: workspace.runtime,
   });
-  assert.equal(workspace.projects.length, 3);
+  // The seeded projects and the built-in project.
+  assert.equal(workspace.projects.length, 4);
 
   // Two tasks share a title but not an identity.
   assert.notEqual(seed.alphaSharedTaskId, seed.betaSharedTaskId);

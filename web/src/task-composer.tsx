@@ -1,3 +1,4 @@
+import { isBuiltInProject } from "../../src/core/project-names.js";
 import { visibleProjects } from "./project-lifecycle-model.js";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CirclePlay, Clock } from "lucide-react";
@@ -85,15 +86,6 @@ export function TaskComposer({
     state.activate(() => render((n) => n + 1));
     return () => state.dispose();
   }, [state]);
-  const recovered = state.recovered,
-    projectId = state.input.projectId;
-  useEffect(() => {
-    if (!workspace || recovered || projectId) return;
-    const projects = visibleProjects(workspace.data.projects);
-    if (projects.length !== 1) return;
-    state.input = { ...state.input, projectId: projects[0]!.id };
-    render((n) => n + 1);
-  }, [workspace, state, recovered, projectId]);
   const [resumed, setResumed] = useState(
       !state.recovered || state.phase === "unknown",
     ),
@@ -395,12 +387,17 @@ export function TaskComposer({
                     setDependencyQuery("");
                   }}
                 >
-                  <option value="">Choose a project</option>
-                  {visibleProjects(workspace?.data.projects ?? []).map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {labels.get(p.id)?.text}
-                    </option>
-                  ))}
+                  {!input.projectId && (
+                    <option value="">Choose a project</option>
+                  )}
+                  {/* The built-in project reads as no project, and comes first. */}
+                  {visibleProjects(workspace?.data.projects ?? [])
+                    .toSorted((a, b) => Number(b.builtIn) - Number(a.builtIn))
+                    .map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.builtIn ? "No project" : labels.get(p.id)?.text}
+                      </option>
+                    ))}
                 </NativeSelect>
                 {error("projectId")}
               </label>
@@ -654,7 +651,9 @@ export function TaskComposer({
                   id="composer-inherited-title"
                   className="metadata muted composer-inherited-title"
                 >
-                  Inherited from {o?.project.name ?? "project"}
+                  {o && isBuiltInProject(o.project.id)
+                    ? "Inherited settings"
+                    : `Inherited from ${o?.project.name ?? "project"}`}
                 </h2>
                 <ResourceStatus
                   state={options.state}

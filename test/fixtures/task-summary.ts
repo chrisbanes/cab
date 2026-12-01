@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { isBuiltInProject } from "../../src/core/project-names.js";
 import {
   taskListSummarySchema,
   type TaskListSummary,
@@ -40,6 +41,7 @@ export function summary(o: Overrides = {}): TaskListSummary {
       paused: o.paused ?? false,
       archived: false,
       leadProfileId: null,
+      builtIn: isBuiltInProject(projectId),
     },
     lead:
       o.lead === undefined || o.lead === null

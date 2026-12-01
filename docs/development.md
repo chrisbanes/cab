@@ -739,7 +739,7 @@ name, version and preview digest. The service rechecks every confirmation atomic
 7. Operating tasks and attention. `inbox list`, `question get` and `approval get`
    work with either scope; the rest need a read/write credential (a read-only one
    exits 3 before anything is sent):
-   - `task create --project ID --title T (--outcome TEXT|- | --outcome-file FILE)
+   - `task create [--project ID] --title T (--outcome TEXT|- | --outcome-file FILE)
      [--ready true|false] [--blocker ID]... [--agent PROFILE_ID]`, `task configure
      TASK_ID [--expected-version N] [--title T] [--outcome TEXT|- | --outcome-file
      FILE] [--ready true|false]` and `task add-dependency|remove-dependency TASK_ID
@@ -747,7 +747,8 @@ name, version and preview digest. The service rechecks every confirmation atomic
      only, until it closes; Ctrl-C cancels), and the inline and file forms are
      mutually exclusive. Outcome and instruction text, however given, is at most
      16,000 Unicode characters (the service's text-field limit); longer text is refused
-     before anything is sent. `task create` is ready unless `--ready false`.
+     before anything is sent. `task create` is ready unless `--ready false`; without
+     `--project` the item belongs to the built-in project.
      `task configure` without `--expected-version` sends the version of the task read
      it already makes; an edit between that read and the send is a `conflict` (exit
      4). `--agent` names the task's agent: the project's default agent or one of its

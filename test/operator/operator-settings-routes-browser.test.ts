@@ -472,7 +472,9 @@ test("each section page reads only what it shows", async (_t, journey) => {
   const { page, web } = await startSettings(journey, "/tasks");
   const config = "/api/operator/projects/:id/configuration";
   const expected: Record<string, string[]> = {
+    // Three seeded projects and the built-in project.
     "/settings/projects": [
+      config,
       config,
       config,
       config,

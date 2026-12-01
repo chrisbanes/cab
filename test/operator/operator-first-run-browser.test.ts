@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { builtInProject } from "../../src/core/project-names.js";
 import type { Locator, Page } from "playwright";
 import type { BrowserJourney } from "../fixtures/browser-diagnostics.js";
 import { browserSuite } from "../fixtures/browser-diagnostics.js";
@@ -200,14 +201,16 @@ async function firstRun(
     assert.equal(await importNow.count(), 0);
     await firstScreen(journey, page, "ready check", [ready, resume]);
   }
-  const importedTasks = f.service
+  // The project setup created, not the built-in project.
+  const project = f.service
     .domain()
-    .tasks(String(f.service.domain().projects()[0]?.id)).length;
+    .projects()
+    .find((p) => p.id !== builtInProject.id);
+  assert.ok(project);
+  const importedTasks = f.service.domain().tasks(String(project.id)).length;
   assert.equal(importedTasks > 0, linked);
   await click(resume);
 
-  const project = f.service.domain().projects()[0];
-  assert.ok(project);
   const composerProject = page.getByLabel("Project", { exact: true }),
     title = page.getByLabel("Item title", { exact: true }),
     outcome = page.getByLabel("Desired outcome", { exact: true }),
@@ -236,7 +239,7 @@ async function firstRun(
   await firstScreen(journey, page, "result", [created, open]);
   assert.equal(interactions, linked ? 8 : 7);
   const domain = f.service.domain();
-  assert.equal(domain.projects().length, 1);
+  assert.equal(domain.projects().length, 2);
   assert.equal(domain.profiles().length, starters ? 3 : 1);
   assert.equal(
     domain.permittedProfiles(String(project.id)).length,

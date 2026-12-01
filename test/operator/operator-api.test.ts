@@ -109,7 +109,8 @@ test("API preserves original durable task receipts independently of current vers
   assert.equal(f.service.domain().tasks(projectId).length, 1);
   await assert.rejects(api.execute({ ...command, title: "Different" }));
   assert.equal(
-    (await api.readWorkspace()).data.projects[0]?.name,
+    (await api.readWorkspace()).data.projects.find((p) => p.id === projectId)
+      ?.name,
     "Real project",
   );
 });

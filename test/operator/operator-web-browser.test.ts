@@ -1,5 +1,6 @@
 import { browserTest } from "../fixtures/browser-engines.js";
 import assert from "node:assert/strict";
+import { builtInProject } from "../../src/core/project-names.js";
 import { randomUUID } from "node:crypto";
 import { access } from "node:fs/promises";
 import { spawn } from "node:child_process";
@@ -221,7 +222,9 @@ for (const viewport of [
           })),
         );
       assert.deepEqual(
-        phoneNavLinks.map(({ href }) => href),
+        phoneNavLinks
+          .map(({ href }) => href)
+          .filter((href) => href !== `/projects/${builtInProject.id}`),
         [
           "/inbox",
           "/search",
@@ -511,7 +514,8 @@ test("browser API guards, absolute expiry, successful logout and restart reject 
     },
   );
   assert.equal(spoof.status(), 403);
-  assert.equal(f.service.domain().projects().length, 0);
+  // Only the built-in project: the spoofed write recorded nothing.
+  assert.equal(f.service.domain().projects().length, 1);
   for (let i = 0; i < 5; i++) {
     f.advanceClock(50000);
     const response = page.waitForResponse((r) =>

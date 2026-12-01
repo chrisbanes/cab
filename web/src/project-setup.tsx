@@ -480,7 +480,9 @@ export function ProjectSetup(
   // keeps its heading and Cancel target for the rest of the visit.
   const firstRunRead = useRef<boolean | null>(null);
   if (firstRunRead.current === null && p.workspace)
-    firstRunRead.current = p.workspace.data.projects.length === 0;
+    firstRunRead.current = !p.workspace.data.projects.some(
+      (project) => !project.builtIn,
+    );
   const firstRun = firstRunRead.current;
   const created = Boolean(recorded);
   const { onHeader } = p;

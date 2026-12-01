@@ -22,6 +22,7 @@ import {
   taskColumnOf,
 } from "../operator/task-presentation.js";
 import { cliFix, type Wait, waitLabels } from "../operator/wait-reasons.js";
+import { builtInProject } from "../core/project-names.js";
 import { uuidArg } from "./browse.js";
 import {
   boolFlag,
@@ -450,7 +451,7 @@ export const taskWriteCommands = new Map<string, WriteCommand>([
     "task create",
     {
       usage:
-        "task create --project ID --title T (--outcome TEXT|- | --outcome-file FILE) [--ready true|false] [--blocker ID]... [--agent PROFILE_ID] [--request-id UUID]",
+        "task create [--project ID] --title T (--outcome TEXT|- | --outcome-file FILE) [--ready true|false] [--blocker ID]... [--agent PROFILE_ID] [--request-id UUID]",
       positionals: 0,
       flags: [
         "project",
@@ -464,7 +465,11 @@ export const taskWriteCommands = new Map<string, WriteCommand>([
       ],
       async run(ctx) {
         const v = ctx.values;
-        const projectId = uuidArg(v.project ?? "", "--project");
+        // Without --project, the item belongs to the built-in project.
+        const projectId =
+          v.project === undefined
+            ? builtInProject.id
+            : uuidArg(v.project, "--project");
         const ready = boolFlag(v.ready, "ready") ?? true;
         if (v.title === undefined)
           throw new CliError("usage", "--title T is required.");

@@ -55,7 +55,7 @@ import {
   ProjectNameTakenError,
   RepositoryVerificationRefusedError,
 } from "./domain-errors.js";
-import { projectNameKey } from "./project-names.js";
+import { builtInProject, projectNameKey } from "./project-names.js";
 import { StatusMappingStore } from "./status-mapping.js";
 import { TaskPublicationStore } from "./task-publication.js";
 import { statusMappingSchema } from "./status-mapping-contracts.js";
@@ -1274,6 +1274,68 @@ export class DomainStore {
       new LeadTextStore(this.db).migrate();
       new WorkspaceLifecycleStore(this.db).migrate();
       new WorkspaceLifecycleStore(this.db).importBindings();
+    });
+  }
+
+  /**
+   * Records the built-in project on a fresh or upgraded installation, as project creation would:
+   * running (nothing can start before the operator sets its default agent or permitted agents),
+   * strict (no sandbox row), with no default agent, sources or repository links. On upgrade it
+   * takes the first free name of "Personal", "Personal 2", ..., so an existing project keeps its
+   * name.
+   */
+  ensureBuiltInProject(): void {
+    const projectId = builtInProject.id;
+    transaction(this.db, () => {
+      if (
+        this.one(
+          "SELECT 1 AS present FROM domain_projects WHERE id = ?",
+          projectId,
+        )
+      )
+        return;
+      const taken = new Set(
+        (
+          this.db.prepare("SELECT name FROM domain_projects").all() as Row[]
+        ).map((row) => projectNameKey(String(row.name))),
+      );
+      let name: string = builtInProject.name;
+      for (let n = 2; taken.has(projectNameKey(name)); n++)
+        name = `${builtInProject.name} ${n}`;
+      this.db
+        .prepare(
+          "INSERT OR IGNORE INTO projects (id, instructions) VALUES (?, '')",
+        )
+        .run(projectId);
+      this.db
+        .prepare(
+          "INSERT INTO domain_projects (id, name, version, paused, leadProfileId, instructionsRevision) VALUES (?, ?, 1, 0, NULL, 1)",
+        )
+        .run(projectId, name);
+      this.db
+        .prepare(
+          "INSERT INTO project_instruction_revisions (projectId, revision, instructions) VALUES (?, 1, '')",
+        )
+        .run(projectId);
+      this.db
+        .prepare(
+          "INSERT INTO project_routing (projectId, version, enabled, guidance, credentialRef, candidateProfileIds) VALUES (?, 1, 0, '', NULL, '[]')",
+        )
+        .run(projectId);
+      this.db
+        .prepare(
+          "INSERT INTO project_task_sources (projectId, provider, instance, version, credentialRef, selections, readiness) VALUES (?, ?, ?, 1, NULL, '[]', 'null')",
+        )
+        .run(
+          projectId,
+          githubIssueTracker.provider,
+          githubIssueTracker.instance,
+        );
+      this.db
+        .prepare(
+          "INSERT INTO project_repository_links (projectId, version, links) VALUES (?, 1, '[]')",
+        )
+        .run(projectId);
     });
   }
 

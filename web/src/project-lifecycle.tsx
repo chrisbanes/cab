@@ -116,6 +116,16 @@ export function ProjectLifecyclePanel(
     await d.reconcile(p.client, p.session.csrfToken);
     if (d.phase === "recorded") refreshed();
   };
+  if (project.builtIn)
+    return (
+      <section className="settings-panel" aria-label="Project lifecycle">
+        <h2>Danger zone</h2>
+        <p>
+          Items created without a project belong here, so it can't be archived
+          or deleted.
+        </p>
+      </section>
+    );
   return (
     <section className="settings-panel" aria-label="Project lifecycle">
       <h2>Danger zone</h2>

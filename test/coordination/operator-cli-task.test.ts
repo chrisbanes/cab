@@ -6,6 +6,7 @@ import { once } from "node:events";
 import { PassThrough } from "node:stream";
 import { test } from "node:test";
 import { closureSuffix } from "../../src/cli/task-write.js";
+import { builtInProject } from "../../src/core/project-names.js";
 import { derivedUuid } from "../../src/cli/write.js";
 import { OperatorApi } from "../../src/standalone/operator-api.js";
 import { completedLead, configure, until } from "../fixtures/completed-lead.js";
@@ -243,6 +244,22 @@ test("task create derives ids from the request key and reports admission", async
           ),
       ),
   );
+});
+
+test("task create without --project creates the item in the built-in project", async (t) => {
+  const { cli, d, file } = await startCliOperator(t);
+  const r = await cli("rw", [
+    "task",
+    "create",
+    "--title",
+    "Loose item",
+    "--outcome-file",
+    file("outcome.md", "Tidy up"),
+  ]);
+  assert.equal(r.code, 0, r.err + r.out);
+  const out = r.json();
+  assert.equal(out.request.scope, `project:${builtInProject.id}`);
+  assert.equal(String(d.task(out.data.taskId).projectId), builtInProject.id);
 });
 
 test("task configure and dependencies send their flags; an imported task's refusal exits 4 with the service's message", async (t) => {

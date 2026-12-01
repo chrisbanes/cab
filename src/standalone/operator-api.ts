@@ -1,4 +1,5 @@
 import { projectDeletePreviewSchema } from "../operator/project-lifecycle-contracts.js";
+import { builtInProject } from "../core/project-names.js";
 import {
   ProjectArchiveBlockedError,
   ProjectArchivedError,
@@ -2085,6 +2086,7 @@ export class OperatorApi {
       archived: Boolean(row.archived),
       leadProfileId:
         row.leadProfileId === null ? null : String(row.leadProfileId),
+      builtIn: row.id === builtInProject.id,
     };
   }
   private profiles(excluded: readonly string[] | undefined) {

@@ -51,7 +51,7 @@ test("Settings pages list projects and profiles from their own reads", async (_t
   const projects = main.locator(".settings-panel", {
     has: page.getByRole("heading", { name: "Projects", exact: true }),
   });
-  await projects.getByText("3 projects · 1 paused", { exact: false }).waitFor();
+  await projects.getByText("4 projects · 1 paused", { exact: false }).waitFor();
   await projects.getByText("Default agent: Mira").waitFor();
   assert.equal(
     await page
@@ -71,8 +71,9 @@ test("Settings pages list projects and profiles from their own reads", async (_t
     /PRIVATE|PVT_atlas|query private/,
   );
   // Relay and Fieldnotes link no repository; only Atlas has a GitHub source.
-  assert.equal(await projects.getByText("None · repository-free").count(), 2);
-  assert.equal(await projects.getByText("No GitHub selections").count(), 2);
+  // Relay, Fieldnotes and the built-in project.
+  assert.equal(await projects.getByText("None · repository-free").count(), 3);
+  assert.equal(await projects.getByText("No GitHub selections").count(), 3);
   await projects
     .getByText(
       "Discovery and readiness never grant repository access; each is listed separately.",
@@ -130,8 +131,9 @@ test("a failed project configuration read marks only that row unavailable", asyn
     await page.getByRole("button", { name: "Retry Atlas" }).first().waitFor();
     await page.getByText("Default agent: Jonas").waitFor();
     await page.getByText("None · repository-free").first().waitFor();
-    // Relay and Fieldnotes only: the failed Atlas read is never shown as repository-free.
-    assert.equal(await page.getByText("None · repository-free").count(), 2);
+    // Relay, Fieldnotes and the built-in project only: the failed Atlas read is never shown
+    // as repository-free.
+    assert.equal(await page.getByText("None · repository-free").count(), 3);
   } finally {
     await page.unroute(route);
   }
@@ -179,6 +181,6 @@ test(
       undefined,
       () => webkit.launch(),
     );
-    await page.getByText("3 projects · 1 paused", { exact: false }).waitFor();
+    await page.getByText("4 projects · 1 paused", { exact: false }).waitFor();
   },
 );

@@ -19,7 +19,7 @@ import {
 } from "../../src/operator/runtime-restart-copy.js";
 import { clockLabel, midSentence } from "./presentation.js";
 import { taskColumnOf } from "./task-overview.js";
-import { nextActor } from "./tasks.js";
+import { nextActor, shownProjectName } from "./tasks.js";
 import { pendingReviews } from "./result-review-presentation.js";
 
 export const requestKindLabel = (kind: InboxItem["kind"]) => kindLabels[kind];
@@ -58,6 +58,7 @@ export function requestHeading(
         | "kind"
         | "headline"
         | "taskTitle"
+        | "projectId"
         | "projectName"
         | "reason"
         | "attentionCode"
@@ -74,9 +75,9 @@ export function requestHeading(
   // Stored headlines may span lines; the queue shows one.
   const title =
       (item.headline ?? item.taskTitle)?.replace(/\s+/g, " ").trim() ?? null,
-    subtitle = (
-      item.headline ? [item.projectName, item.taskTitle] : [item.projectName]
-    )
+    // The built-in project reads as no project.
+    project = shownProjectName(item.projectId, item.projectName, null),
+    subtitle = (item.headline ? [project, item.taskTitle] : [project])
       .filter(Boolean)
       .join(" / ");
   return {

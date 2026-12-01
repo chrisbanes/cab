@@ -228,6 +228,8 @@ export const projectSummarySchema = z
     paused: z.boolean(),
     archived: z.boolean(),
     leadProfileId: uuid.nullable(),
+    /** The built-in project: work created without a project belongs to it. */
+    builtIn: z.boolean(),
   })
   .strict();
 export const profileSummarySchema = z

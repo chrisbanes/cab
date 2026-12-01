@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { builtInProject } from "../../src/core/project-names.js";
 import type {
   DiscoveryStatus,
   Workspace,
@@ -62,6 +63,7 @@ const workspace = (
           version: 2,
           paused: o.project === "paused",
           leadProfileId: (o.lead ?? o.profile) ? profileId : null,
+          builtIn: false,
         },
       ]
     : [],
@@ -103,7 +105,22 @@ const states = (all: ChecklistRow[]) =>
   Object.fromEntries(all.map((row) => [row.id, row.status]));
 
 test("a fresh installation counts three required rows and makes Project the one primary Next", () => {
-  const all = rows(workspace());
+  const fresh = workspace(),
+    // Every installation has the built-in project, running and lead-less; it doesn't count.
+    all = rows({
+      ...fresh,
+      projects: [
+        {
+          id: builtInProject.id,
+          name: builtInProject.name,
+          archived: false,
+          version: 1,
+          paused: false,
+          leadProfileId: null,
+          builtIn: true,
+        },
+      ],
+    });
   assert.deepEqual(
     all.map((r) => r.id),
     ["runtime", "github", "project", "first-task", "claude"],

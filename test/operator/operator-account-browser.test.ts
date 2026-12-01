@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { builtInProject } from "../../src/core/project-names.js";
 import { readinessSchema } from "../../src/operator/readiness.js";
 import {
   browserSuite,
@@ -203,20 +204,22 @@ for (const viewport of viewports)
     assert.equal(await page.getByText(/session expired/i).count(), 0);
     await submitPassword(page, web.password);
     await page.getByRole("heading", { name: "Inbox", exact: true }).waitFor();
-    const optionsUrl = `${web.origin}/api/operator/projects/${projectId}/composer-options`;
-    const initialOptions = page.waitForResponse(optionsUrl);
+    const optionsUrl = (id: string) =>
+      `${web.origin}/api/operator/projects/${id}/composer-options`;
+    // A new item belongs to the built-in project until another is chosen.
+    const initialOptions = page.waitForResponse(optionsUrl(builtInProject.id));
     await page.goto(`${web.origin}/tasks/new`);
     assert.equal((await initialOptions).status(), 200);
     assert.equal(
       await page.getByLabel("Project", { exact: true }).inputValue(),
-      projectId,
+      builtInProject.id,
     );
     const title = page.getByLabel("Item title");
     await title.fill("Private draft title that must not survive expiry");
     f.advanceClock(61_000);
-    // Clearing the sole default reselects it and rereads its options.
-    const expiredOptions = page.waitForResponse(optionsUrl);
-    await page.getByLabel("Project", { exact: true }).selectOption("");
+    // Choosing a project reads its options.
+    const expiredOptions = page.waitForResponse(optionsUrl(projectId));
+    await page.getByLabel("Project", { exact: true }).selectOption(projectId);
     assert.equal((await expiredOptions).status(), 401);
     await page.getByRole("heading", { name: "Sign in", exact: true }).waitFor();
     const notice = page.getByRole("status");

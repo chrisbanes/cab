@@ -138,6 +138,7 @@ const config = (): ProjectConfigurationData =>
       paused: false,
       archived: false,
       leadProfileId: mira,
+      builtIn: false,
     },
     profiles: [
       profile(mira, "Mira"),

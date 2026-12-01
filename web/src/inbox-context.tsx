@@ -1,3 +1,4 @@
+import { shownProjectName } from "./tasks.js";
 import type { TaskInboxItem } from "../../src/operator/contracts.js";
 import { ResourceStatus } from "./components.js";
 import type { useInboxTask } from "./inbox-detail.js";
@@ -43,8 +44,16 @@ export function InboxContext({
           {item.taskTitle ?? "Unavailable item"}
         </a>
         <p className="muted">
-          {item.projectName ?? "Unavailable project"} ·{" "}
-          {context.source ?? "Source unavailable"}
+          {[
+            shownProjectName(
+              item.projectId,
+              item.projectName,
+              "Unavailable project",
+            ),
+            context.source ?? "Source unavailable",
+          ]
+            .filter(Boolean)
+            .join(" · ")}
         </p>
         {context.next && <p className="inbox-context-next">{context.next}</p>}
       </section>

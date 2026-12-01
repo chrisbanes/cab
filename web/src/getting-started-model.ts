@@ -57,11 +57,13 @@ export function checklistRows(input: {
     leads = new Set(profiles.map((p) => p.id)),
     hasLead = (p: { leadProfileId: string | null }) =>
       p.leadProfileId !== null && leads.has(p.leadProfileId),
-    enabledProjects = workspace.projects.filter((p) => !p.paused),
+    // Getting started still steers to creating a project; the built-in project doesn't count.
+    projects = workspace.projects.filter((p) => !p.builtIn),
+    enabledProjects = projects.filter((p) => !p.paused),
     // Done needs an enabled project whose lead can run; a lead-less project waits for one.
     ready = enabledProjects.find(hasLead),
     leadless = enabledProjects[0],
-    paused = workspace.projects.find((p) => p.paused),
+    paused = projects.find((p) => p.paused),
     firstTaskProject = ready ?? leadless ?? paused;
   // A runtime row passes when some runtime is enabled and that runtime's own checks pass; a
   // disabled runtime's checks report not-configured, so they never pass.

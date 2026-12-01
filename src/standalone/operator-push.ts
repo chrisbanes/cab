@@ -1,3 +1,4 @@
+import { isBuiltInProject } from "../core/project-names.js";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { type Database, transaction } from "../core/store.js";
@@ -78,7 +79,10 @@ export function pushPayload(
       ).length;
       return {
         v: 1,
-        title: `${kindLabels[item.kind]} in ${project}: ${waiting} waiting`,
+        // The built-in project reads as no project.
+        title: isBuiltInProject(item.projectId)
+          ? `${kindLabels[item.kind]}: ${waiting} waiting`
+          : `${kindLabels[item.kind]} in ${project}: ${waiting} waiting`,
         url: inboxSelectionHref(item),
         tag,
       };

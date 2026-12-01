@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { builtInProject } from "../../src/core/project-names.js";
 import { randomUUID } from "node:crypto";
 import { insertExternalItem } from "../fixtures/source-rows.js";
 import {
@@ -134,7 +135,7 @@ test("hidden-draft controls preserve provider identities and source facts in Lis
   }
 });
 
-test("composer preselects its sole visible project", async (_t, journey) => {
+test("composer starts in the built-in project, shown as No project, even beside another project", async (_t, journey) => {
   const f = await journey.start("fixture.create", () =>
     createOperatorFixture(undefined, undefined, journey.fixtureOptions),
   );
@@ -182,11 +183,18 @@ test("composer preselects its sole visible project", async (_t, journey) => {
     (id) =>
       document.querySelector<HTMLSelectElement>('[aria-label="Project"]')
         ?.value === id,
-    projectId,
+    builtInProject.id,
   );
   assert.equal(
     await page.getByLabel("Project", { exact: true }).inputValue(),
-    projectId,
+    builtInProject.id,
+  );
+  assert.deepEqual(
+    await page
+      .getByLabel("Project", { exact: true })
+      .locator("option")
+      .allTextContents(),
+    ["No project", "Only visible project"],
   );
   assert.equal(
     await page.evaluate(() => sessionStorage.getItem("cab.ui03.composer.v1")),
@@ -198,11 +206,11 @@ test("composer preselects its sole visible project", async (_t, journey) => {
     (id) =>
       document.querySelector<HTMLSelectElement>('[aria-label="Project"]')
         ?.value === id,
-    projectId,
+    builtInProject.id,
   );
   assert.equal(
     await page.getByLabel("Project", { exact: true }).inputValue(),
-    projectId,
+    builtInProject.id,
   );
   assert.equal(
     await page.getByRole("button", { name: "Resume unfinished input" }).count(),
@@ -230,11 +238,11 @@ test("composer preselects its sole visible project", async (_t, journey) => {
     (id) =>
       document.querySelector<HTMLSelectElement>('[aria-label="Project"]')
         ?.value === id,
-    projectId,
+    builtInProject.id,
   );
   assert.equal(
     await page.getByLabel("Project", { exact: true }).inputValue(),
-    projectId,
+    builtInProject.id,
   );
   assert.equal(
     await page.evaluate(() => sessionStorage.getItem("cab.ui03.composer.v1")),
@@ -1880,11 +1888,10 @@ for (const viewport of [
       );
     }
     f.advanceClock(70000);
-    // Choosing the project again reads its composer options, which finds the expired session.
-    await page.getByLabel("Project", { exact: true }).selectOption("");
+    // Choosing another project reads its composer options, which finds the expired session.
     await page
       .getByLabel("Project", { exact: true })
-      .selectOption(ids.projectId);
+      .selectOption(builtInProject.id);
     await page.getByRole("heading", { name: "Sign in", exact: true }).waitFor();
     assert.equal(
       await page.getByLabel("Item title", { exact: true }).count(),

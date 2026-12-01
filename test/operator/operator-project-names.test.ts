@@ -26,11 +26,11 @@ test("a duplicate project name is refused over HTTP with the field and the exist
       fieldPaths: ["name"],
     },
   });
-  // Nothing was recorded.
+  // Nothing was recorded: the fixture's project and the built-in project remain.
   const workspace = (await (
     await s.sessionGet("/api/operator/workspace")
   ).json()) as { data: { projects: unknown[] } };
-  assert.equal(workspace.data.projects.length, 1);
+  assert.equal(workspace.data.projects.length, 2);
 });
 
 test("a rename into another project's name is refused over HTTP and its own name saves", async (t) => {

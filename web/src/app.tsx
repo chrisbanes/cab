@@ -232,9 +232,6 @@ function ProjectNavigation({
           "Search",
         )}
       <h2 className="nav-heading">Projects</h2>
-      {workspace?.data.projects.length === 0 && (
-        <p className="nav-empty body muted">No projects yet.</p>
-      )}
       {visibleProjects(workspace?.data.projects ?? []).map((p) =>
         link(
           `/projects/${p.id}`,
@@ -1094,7 +1091,8 @@ export function App() {
           ? setupHeader?.created
             ? undefined
             : (setupHeader?.firstRun ??
-                workspace.state.data?.data.projects.length === 0)
+                workspace.state.data?.data.projects.some((p) => !p.builtIn) ===
+                  false)
               ? "No projects yet. A project groups items with a lead, instructions and explicit repository access."
               : "Three short steps. Saving creates a paused project; nothing runs until you resume it."
           : settingsPage?.subtitle;

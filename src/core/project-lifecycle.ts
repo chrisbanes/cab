@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { DomainConflictError, DomainNotFoundError } from "./domain-errors.js";
+import { builtInProject } from "./project-names.js";
 import type { Database } from "./store.js";
 
 const flag = z.union([z.literal(0), z.literal(1)]);
@@ -192,6 +193,7 @@ export function projectLifecycleMatches(
 export const archiveBlockerSchema = z
   .object({
     kind: z.enum([
+      "built-in",
       "not-paused",
       "assignment",
       "execution",
@@ -387,6 +389,11 @@ export function archiveBlockers(
     throw new Error("Archive drain requires a transaction");
   const project = projectLifecycle(db, projectId);
   const blockers: ArchiveBlocker[] = [];
+  if (projectId === builtInProject.id)
+    blockers.push({
+      kind: "built-in",
+      reason: "The built-in project cannot be archived",
+    });
   if (!project.paused)
     blockers.push({
       kind: "not-paused",
