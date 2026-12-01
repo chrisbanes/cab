@@ -175,7 +175,7 @@ export function connectorToolsFlag(
   if (!parsed.success)
     throw new CliError(
       "invalid-input",
-      "--connector-tools takes comma-separated full tool names, each mcp__claude_ai_<connector>__<tool> and listed once, or none.",
+      `--connector-tools takes comma-separated names, each listed once: mcp__claude_ai_<connector>__<tool> for ${executionHarnessLabels.claude} turns, codex:<server> for a server from the service user's ${executionHarnessLabels.codex} configuration; or none.`,
     );
   return parsed.data;
 }
@@ -218,7 +218,7 @@ export const profileWriteCommands = new Map<string, WriteCommand>([
     "profile prepare",
     {
       usage:
-        "profile prepare PROFILE_ID [--out FILE] [--expected-version N] [--name S] [--summary S] [--instructions TEXT|- | --instructions-file PATH | --restore-revision N] [--capabilities-file PATH] [--revoked true|false] [--model NAME|default] [--effort NAME|default] [--avatar EMOJI|INITIALS:COLOUR|none] [--connector-tools TOOL[,TOOL...]|none]",
+        "profile prepare PROFILE_ID [--out FILE] [--expected-version N] [--name S] [--summary S] [--instructions TEXT|- | --instructions-file PATH | --restore-revision N] [--capabilities-file PATH] [--revoked true|false] [--model NAME|default] [--effort NAME|default] [--avatar EMOJI|INITIALS:COLOUR|none] [--connector-tools TOOL|codex:SERVER[,...]|none]",
       positionals: 1,
       expects:
         "--expected-version: the profile's version ('cab profile get PROFILE_ID'); omitted, the version this command reads.",

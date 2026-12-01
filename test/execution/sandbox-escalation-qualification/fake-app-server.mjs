@@ -124,6 +124,8 @@ for await (const line of createInterface({ input: process.stdin })) {
     denied = undefined;
   } else if (message.method === "initialize")
     write({ id: message.id, result: {} });
+  else if (message.method === "mcpServerStatus/list")
+    write({ id: message.id, result: { data: [], nextCursor: null } });
   else if (message.method === "account/read")
     write({ id: message.id, result: { account: { type: "chatgpt" } } });
   else if (message.method === "thread/start")

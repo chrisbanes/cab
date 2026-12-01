@@ -147,6 +147,9 @@ export function fixture(root: string, currentGeneration = generation) {
       };
       runtime.processIdentity = () => processIdentity;
       internals.request = async (method, params, beforeResolve) => {
+        if (method === "mcpServerStatus/list")
+          return { data: [], nextCursor: null };
+        if (method === "thread/unsubscribe") return { status: "unsubscribed" };
         if (method === "turn/start") {
           turnStartRequestCount++;
           if (failTurnStart) throw new Error("Synthetic turn startup failure");

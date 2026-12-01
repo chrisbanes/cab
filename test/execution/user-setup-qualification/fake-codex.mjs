@@ -46,6 +46,8 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   }
   const p = m.params ?? {};
   if (m.method === "initialize") send({ id: m.id, result: {} });
+  else if (m.method === "mcpServerStatus/list")
+    send({ id: m.id, result: { data: [], nextCursor: null } });
   else if (m.method === "account/read")
     send({ id: m.id, result: { account: { type: "chatgpt" } } });
   else if (m.method === "config/read")

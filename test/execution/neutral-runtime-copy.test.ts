@@ -46,6 +46,12 @@ const allowed: Record<string, { reason: string; lines?: string[] }> = {
       '"Codex records each decision with its risk level and rationale. A Codex denial offers an advisory overrule in the Inbox while its turn runs: the agent is told the exact action is approved, and its retry is reviewed again. The overrule is not yet proven against a live denial.",',
     ],
   },
+  [join("src", "core", "connector-tools.ts")]: {
+    reason: "a connector list names a Codex server by its harness",
+    lines: [
+      '"A connector tool is named mcp__claude_ai_<connector>__<tool>, or codex:<server> for a Codex server",',
+    ],
+  },
   [join("src", "core", "execution-runtime.ts")]: {
     reason: "the shared harness label map",
     lines: ['codex: "Codex",'],

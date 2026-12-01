@@ -49,24 +49,23 @@ function forms(word: string): string[] {
   ];
 }
 
-/** Every word after `mcp__claude_ai_<connector>__`, lower-cased, split at `_`, `-` and case changes. */
-function toolWords(name: string): string[] {
-  const rest = name.slice("mcp__claude_ai_".length);
-  return rest
-    .slice(rest.indexOf("__") + 2)
+/** Every word of a tool's own name, lower-cased, split at `_`, `-`, `.` and case changes. */
+function toolWords(tool: string): string[] {
+  return tool
     .replace(/([A-Z]+)([A-Z][a-z])/g, "$1_$2")
     .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
     .toLowerCase()
-    .split(/[_-]+/)
+    .split(/[_.-]+/)
     .filter(Boolean);
 }
 
 /**
- * Whether a connector tool's name says it sends a message, deletes something, or acts for the
- * operator. Name-based: a tool whose name hides what it does is not caught.
+ * Whether a tool's own name (a Codex server's `radarr_delete_queue_item`) says it sends a
+ * message, deletes something, or acts for the operator. Name-based: a tool whose name hides
+ * what it does is not caught.
  */
-export function sendsOrDeletes(name: string): boolean {
-  const words = toolWords(name);
+export function toolSendsOrDeletes(tool: string): boolean {
+  const words = toolWords(tool);
   const has = (set: ReadonlySet<string>) =>
     words.some((word) => forms(word).some((form) => set.has(form)));
   return (
@@ -77,7 +76,29 @@ export function sendsOrDeletes(name: string): boolean {
   );
 }
 
+/** {@link toolSendsOrDeletes} for a claude.ai connector tool's full name. */
+export function sendsOrDeletes(name: string): boolean {
+  const rest = name.slice("mcp__claude_ai_".length);
+  return toolSendsOrDeletes(rest.slice(rest.indexOf("__") + 2));
+}
+
 const namePattern = /^mcp__claude_ai_[A-Za-z0-9_-]+__[A-Za-z0-9_-]+$/;
+/** A server from the service user's Codex configuration; Codex names servers this way. */
+const codexServerPattern = /^codex:[A-Za-z0-9_-]+$/;
+export const codexServerPrefix = "codex:";
+
+/** The Claude tools and the Codex servers in an agent's list, each for its own harness. */
+export function connectorGrants(names: readonly string[]): {
+  claude: string[];
+  codex: string[];
+} {
+  return {
+    claude: names.filter((name) => !name.startsWith(codexServerPrefix)),
+    codex: names
+      .filter((name) => name.startsWith(codexServerPrefix))
+      .map((name) => name.slice(codexServerPrefix.length)),
+  };
+}
 
 /** The well-formed names in a proposed list that send or delete, for a refusal that names them. */
 export function sendOrDeleteTools(names: unknown): string[] {
@@ -96,16 +117,20 @@ export function sendOrDeleteTools(names: unknown): string[] {
 export const sendOrDeleteRefusal = (names: readonly string[]) =>
   `No agent can be given a connector tool that sends or deletes: ${names[0]}${names.length > 1 ? ` and ${names.length - 1} more` : ""}.`;
 
-/** A claude.ai connector tool by its full name, `mcp__claude_ai_<connector>__<tool>`. */
+/**
+ * A claude.ai connector tool by its full name, `mcp__claude_ai_<connector>__<tool>`, for Claude
+ * turns, or `codex:<server>`, a server from the service user's Codex configuration, for Codex
+ * turns. A Codex server's tools that send or delete are withheld when its turn starts.
+ */
 export const connectorToolNameSchema = z
   .string()
   .max(128)
-  .regex(
-    namePattern,
-    "A connector tool is named mcp__claude_ai_<connector>__<tool>",
+  .refine(
+    (name) => namePattern.test(name) || codexServerPattern.test(name),
+    "A connector tool is named mcp__claude_ai_<connector>__<tool>, or codex:<server> for a Codex server",
   )
   .superRefine((name, ctx) => {
-    if (sendsOrDeletes(name))
+    if (namePattern.test(name) && sendsOrDeletes(name))
       ctx.addIssue({
         code: "custom",
         message: sendOrDeleteRefusal([name]),

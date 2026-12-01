@@ -8,6 +8,8 @@ import { randomUUID } from "./browser-crypto.js";
 import type { AgentAvatar } from "../../src/core/agent-avatar.js";
 import { avatarDescription, avatarFromValues } from "./agent-identity.js";
 import {
+  codexServerPrefix,
+  connectorGrants,
   connectorToolListSchema,
   sendOrDeleteRefusal,
   sendOrDeleteTools,
@@ -21,6 +23,7 @@ import type {
 } from "../../src/operator/contracts.js";
 
 import {
+  executionHarnessLabels,
   type ProfileRuntime,
   readinessCommandValue,
 } from "../../src/operator/contracts.js";
@@ -176,33 +179,66 @@ export function profileChanges(
     lines.push(
       `Avatar: ${avatarDescription(data.profile.avatar)} → ${avatar === undefined ? "invalid" : avatarDescription(avatar)}`,
     );
-  if (connectorToolsChanged(data.connectorTools, v))
-    lines.push(
-      `Connector tools: ${connectorToolsDescription(data.connectorTools)} → ${connectorToolsDescription(connectorToolsFromValues(v))}`,
-    );
+  if (connectorToolsChanged(data.connectorTools, v)) {
+    const before = connectorGrants(data.connectorTools);
+    const after = connectorGrants(connectorToolsFromValues(v));
+    if (JSON.stringify(before.claude) !== JSON.stringify(after.claude))
+      lines.push(
+        `${executionHarnessLabels.claude} connector tools: ${connectorToolsDescription(before.claude)} → ${connectorToolsDescription(after.claude)}`,
+      );
+    if (JSON.stringify(before.codex) !== JSON.stringify(after.codex))
+      lines.push(
+        `${executionHarnessLabels.codex} servers: ${connectorToolsDescription(before.codex)} → ${connectorToolsDescription(after.codex)}`,
+      );
+  }
   return lines;
 }
-/** The connector tool list typed one name per line (commas and spaces also separate). */
-export const connectorToolsFromValues = (v: Values) =>
-  String(v.connectorToolsText ?? "")
+const lineNames = (text: unknown) =>
+  String(text ?? "")
     .split(/[\s,]+/)
     .filter(Boolean);
-export const connectorToolsChanged = (tools: readonly string[], v: Values) =>
-  v.connectorToolsText !== undefined &&
-  JSON.stringify(connectorToolsFromValues(v)) !== JSON.stringify(tools);
+/** The form's two fields: Claude tools one name per line, Codex servers one name per line. */
+export const connectorToolValues = (tools: readonly string[]) => {
+  const grants = connectorGrants(tools);
+  return {
+    connectorToolsText: grants.claude.join("\n"),
+    codexServersText: grants.codex.join("\n"),
+  };
+};
+/** The stored list both fields make: Claude tools, then `codex:<server>` for each server. */
+export const connectorToolsFromValues = (v: Values) => [
+  ...lineNames(v.connectorToolsText),
+  ...lineNames(v.codexServersText).map((name) => codexServerPrefix + name),
+];
+export const connectorToolsChanged = (tools: readonly string[], v: Values) => {
+  if (v.connectorToolsText === undefined && v.codexServersText === undefined)
+    return false;
+  const before = connectorGrants(tools);
+  const after = connectorGrants(connectorToolsFromValues(v));
+  return JSON.stringify(before) !== JSON.stringify(after);
+};
 const connectorToolsDescription = (tools: readonly string[]) =>
   tools.length === 0 ? "none" : tools.join(", ");
 /** Shown when the stored list fails the current rule, so no turn gets any of it. */
 export const invalidConnectorToolsNotice = (invalid: readonly string[]) =>
   `The stored list is invalid and grants nothing. The current rule refuses: ${invalid.join(", ")}. Remove them and save.`;
-/** Why a typed connector tool list can't be saved, or undefined. */
+/** Why the typed Claude connector tools can't be saved, or undefined. */
 export function connectorToolsError(v: Values): string | undefined {
-  const names = connectorToolsFromValues(v);
+  const names = lineNames(v.connectorToolsText);
   const refused = sendOrDeleteTools(names);
   if (refused.length > 0) return sendOrDeleteRefusal(refused);
-  return connectorToolListSchema.safeParse(names).success
+  return !names.some((name) => name.startsWith(codexServerPrefix)) &&
+    connectorToolListSchema.safeParse(names).success
     ? undefined
     : "Enter full tool names, each mcp__claude_ai_<connector>__<tool> and listed once.";
+}
+/** Why the typed Codex servers can't be saved, or undefined. */
+export function codexServersError(v: Values): string | undefined {
+  return connectorToolListSchema.safeParse(
+    lineNames(v.codexServersText).map((name) => codexServerPrefix + name),
+  ).success
+    ? undefined
+    : `Enter server names from the service user's ${executionHarnessLabels.codex} configuration, each listed once.`;
 }
 export const avatarChanged = (avatar: AgentAvatar | null, v: Values) =>
   JSON.stringify(avatarFromValues(v) ?? null) !== JSON.stringify(avatar) ||

@@ -2179,8 +2179,8 @@ turns and project drafting runs get no connector tools.
 A list holds full tool names, each `mcp__claude_ai_<connector>__<tool>` (for example
 `mcp__claude_ai_Gmail__search_threads`), at most 200, each once; only claude.ai
 connectors can be listed. The operator edits it in the agent's settings or with
-`profile prepare PROFILE_ID --connector-tools TOOL[,TOOL...]|none`, and `profile get`
-prints it. A change carries the list it was based on; if the stored list has changed
+`profile prepare PROFILE_ID --connector-tools TOOL|codex:SERVER[,...]|none`, and
+`profile get` prints its Claude tools and Codex servers on separate lines. A change carries the list it was based on; if the stored list has changed
 since, the save is refused as a conflict, so a stale edit can't re-grant a tool removed
 meanwhile. The service validates every list and refuses, with nothing saved, any tool
 that sends a message, deletes something or acts for the operator. Such a tool is
@@ -2203,7 +2203,27 @@ rule grew, the agent's turns get none of it; settings and `profile get` say the 
 list is invalid and grants nothing, and name the refused tools. A list change saves no
 agent revision: running assignments don't go stale, and the agent's next Claude turn
 uses the new list. A turn already running keeps the list it started with; the change
-doesn't stop it. Codex turns don't use the list; Codex servers are a later change.
+doesn't stop it.
+
+The same list grants Codex servers, each `codex:<server>` with the server's name from the
+`mcp_servers` table of the service user's Codex configuration (for example `codex:arr`).
+Settings shows these as a separate "Codex servers" field, one name per line; Claude tools
+apply only to Claude turns and Codex servers only to Codex turns. Each time a Codex thread
+starts or resumes, cab lists every server the App Server would give it
+(`mcpServerStatus/list`), then configures the thread so it gets only the granted
+servers: every other configured server is set `enabled = false`, each plugin that brings a
+server is disabled (a plugin server can't be granted, and disabling the plugin also
+removes its skills from that turn), apps are switched off (`features.apps = false`), and
+a granted server's tools that send or delete, by the rule above applied to the tool's own
+name, are set as its `disabled_tools`. With no grant a Codex turn gets no MCP server. cab
+then lists the thread's servers and refuses the turn before it starts if the thread still
+offers a tool from a server that isn't granted, from a plugin, or that sends or deletes.
+A thread still loaded in the App Server keeps the servers it loaded with, so when its
+servers don't match the current grant cab unloads it (`thread/unsubscribe`) and resumes
+it once more before checking. A granted server is otherwise granted whole, and its
+tools are withheld by their names only. Draft turns and project drafting runs get no
+servers. The [live record](evidence/2026-12-01-codex-connectors-live.md) shows a granted
+server's read tool running in a Codex turn and an ungranted server unavailable.
 
 The operator enables or disables each execution runtime for the installation in
 Settings → Runtime or with `cab runtime enable|disable`

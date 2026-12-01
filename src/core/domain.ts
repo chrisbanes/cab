@@ -2437,7 +2437,7 @@ export class DomainStore {
     );
   }
 
-  /** The claude.ai connector tools the agent's turns may call; none when the stored list is invalid. */
+  /** The Claude tools and Codex servers the agent's turns may use; none when the stored list is invalid. */
   profileConnectorTools(profileId: string): string[] {
     const { stored, invalid } = this.profileStoredConnectorTools(profileId);
     return invalid.length > 0 ? [] : stored;

@@ -69,6 +69,8 @@ for await (const line of createInterface({ input: process.stdin })) {
   if (message.method === "initialize") {
     if (message.params.capabilities.experimentalApi !== true) process.exit(4);
     write({ id: message.id, result: {} });
+  } else if (message.method === "mcpServerStatus/list") {
+    write({ id: message.id, result: { data: [], nextCursor: null } });
   } else if (message.method === "account/read") {
     write({
       id: message.id,

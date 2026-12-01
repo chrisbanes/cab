@@ -315,7 +315,21 @@ test("service trims settled snapshots as concurrent failed turn-start owners rel
         method?: string;
         params?: { threadId?: string };
       };
-      if (message.id !== undefined && message.method === "thread/start") {
+      if (
+        message.id !== undefined &&
+        message.method === "mcpServerStatus/list"
+      ) {
+        const id = message.id;
+        queueMicrotask(() =>
+          internals.receive(
+            f.child,
+            JSON.stringify({ id, result: { data: [], nextCursor: null } }),
+          ),
+        );
+      } else if (
+        message.id !== undefined &&
+        message.method === "thread/start"
+      ) {
         const threadId = `retention-release-thread-${threadStartCount++}`;
         queueMicrotask(() =>
           internals.receive(

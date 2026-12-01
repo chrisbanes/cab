@@ -13,9 +13,11 @@ import {
 import { useOperatorResource } from "./resource.js";
 import {
   avatarChanged,
+  codexServersError,
   connectorToolsChanged,
   connectorToolsError,
   connectorToolsFromValues,
+  connectorToolValues,
   invalidConnectorToolsNotice,
   privateField,
   profileChanges,
@@ -355,7 +357,7 @@ export function ProfileConfiguration(p: SettingsProps & { profileId: string }) {
         replaceCapabilities: false,
         revoked: data.profile.revoked,
         ...avatarValues(data.profile.avatar),
-        connectorToolsText: data.connectorTools.join("\n"),
+        ...connectorToolValues(data.connectorTools),
         ...runtimeValues(data.runtime),
         expectedVersion: String(data.profile.version),
       }
@@ -499,6 +501,14 @@ export function ProfileConfiguration(p: SettingsProps & { profileId: string }) {
                               )!,
                             }
                           : {}),
+                        ...(connectorToolsChanged(
+                          data.connectorTools,
+                          d.values,
+                        ) && codexServersError(d.values)
+                          ? {
+                              codexServersText: codexServersError(d.values)!,
+                            }
+                          : {}),
                       },
                       holdSave,
                     )
@@ -560,21 +570,36 @@ export function ProfileConfiguration(p: SettingsProps & { profileId: string }) {
                   <DraftField
                     draft={d}
                     field="connectorToolsText"
-                    label="Connector tools"
+                    label="Claude connector tools"
                     multiline
                   />
+                  <p className="metadata muted">
+                    For {executionHarnessLabels.claude} turns only: the
+                    claude.ai connector tools this agent may call, one full name
+                    per line, such as mcp__claude_ai_Gmail__search_threads.
+                  </p>
+                  <DraftField
+                    draft={d}
+                    field="codexServersText"
+                    label={`${executionHarnessLabels.codex} servers`}
+                    multiline
+                  />
+                  <p className="metadata muted">
+                    For {executionHarnessLabels.codex} turns only: the MCP
+                    servers from the service user's{" "}
+                    {executionHarnessLabels.codex} configuration this agent may
+                    use, one server name per line, such as arr. A server's tools
+                    that send or delete are withheld, and plugin servers and
+                    apps are never offered.
+                  </p>
                   {data.invalidConnectorTools.length > 0 && (
                     <Alert variant="warning">
                       {invalidConnectorToolsNotice(data.invalidConnectorTools)}
                     </Alert>
                   )}
                   <p className="metadata muted">
-                    The claude.ai connector tools this agent's Claude turns may
-                    call, one full name per line, such as
-                    mcp__claude_ai_Gmail__search_threads. Empty means none.
-                    Tools that send or delete can't be added. A change applies
-                    from the agent's next turn. {executionHarnessLabels.codex}{" "}
-                    turns don't use this list.
+                    Empty means none. Tools that send or delete can't be added.
+                    A change applies from the agent's next turn.
                   </p>
                   <p className="metadata muted">
                     Authentication, instructions, skills, plugins, MCP servers
