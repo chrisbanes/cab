@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -215,7 +215,10 @@ for (const [harness, signal, mode] of [
     const evidence =
       process.env.SIGNAL_EVIDENCE_DIR ?? join(tmpdir(), "cab-signal-evidence");
     mkdirSync(evidence, { recursive: true });
-    const root = mkdtempSync(join(evidence, `${harness}-${signal}-${mode}-`));
+    // The service refuses data directories under symlinks such as macOS /var -> /private/var.
+    const root = realpathSync(
+      mkdtempSync(join(evidence, `${harness}-${signal}-${mode}-`)),
+    );
     const trace = join(root, "trace.jsonl");
     writeFileSync(trace, "");
     t.diagnostic(root);
