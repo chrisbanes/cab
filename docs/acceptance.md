@@ -511,7 +511,8 @@ evidence. Per-scenario dispositions for A01–A30 and R01–R10 are in the
 - **Release qualification** (RQ1–RQ3, ADR-1039) — **Passed** within its record's scope: a
   scheduled routine and a late run reached the Inbox with their results, a triage routine created
   three message items in *Needs you* and saved one draft with nothing sent or deleted (on its
-  second attempt; the first found nothing to triage), and a Haze task's agent pushed, opened and
+  second attempt, told to treat every thread it read as needing the operator; its own judgement
+  of what needs the operator is untested), and a Haze task's agent pushed, opened and
   registered [haze#1976](https://github.com/chrisbanes/haze/pull/1976), which cab followed to
   its merge before completing the task. The runs were in-process with power supervision off and
   on Claude only; the installed service, sleep and wake

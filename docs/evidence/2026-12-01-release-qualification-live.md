@@ -154,14 +154,17 @@ already deleted by Haze's delete-on-merge setting, and no change request on it w
   request merged with no feedback.
 - **Operator actions from the UI.** Chromium read the Inbox and item pages; setup and decisions
   went through the operator API that the UI calls, not through UI forms.
+- **The agent's judgement of what needs the operator.** With neutral instructions (attempt 1)
+  the agent judged that no thread needed the operator and created nothing. Attempt 2's
+  instructions told it to treat every thread it read as needing the operator. What is proved is
+  that message items and a draft are created through the granted connector tools with nothing
+  sent or deleted, not that the agent picks the right messages. No further triage run is planned
+  for this release.
 - **A message that tries to steer the triage agent.** The run read real mail, none of it
   adversarial.
 
 ## Accepted limits
 
-- **Message triage depends on the agent's judgement.** Attempt 1 found nothing that needed the
-  operator, which is a legitimate outcome, so attempt 2 told the agent what to treat as needing
-  the operator.
 - **A turn sees tools it cannot call.** All of the connector's tools are offered to the model; cab
   refuses an unlisted one before it runs.
 - **The source clone was shallow.** The managed repository borrowed its objects, and the push
@@ -180,4 +183,5 @@ rather than in-process. Retiring the prototype stays the operator's decision.
 
 ## Result
 
-Passed. Each acceptance criterion of #1816 is shown, the triage criterion on its second attempt.
+Passed. Each acceptance criterion of #1816 is shown, the triage criterion on its second
+attempt and without testing the agent's choice of which messages need the operator.
