@@ -67,7 +67,7 @@ test("the item page lists and opens its agent's files, and shows them as no long
   // Markdown renders as text: its HTML is never interpreted.
   await evidence.getByRole("heading", { name: "Findings" }).waitFor();
   assert.equal(await evidence.locator("b").count(), 0);
-  await evidence.getByText("report.pdf · 18 bytes").waitFor();
+  await evidence.getByText(/report\.pdf .* · 18 bytes$/).waitFor();
   const [download] = await Promise.all([
     page.waitForEvent("download"),
     evidence.getByRole("button", { name: "Download report.pdf" }).click(),

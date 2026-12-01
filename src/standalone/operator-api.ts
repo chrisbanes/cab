@@ -4678,6 +4678,13 @@ export class OperatorApi {
         ),
         workspaceRemoved:
           this.service.resultWorkspace(taskId, r.workId)?.state === "archived",
+        // Type and size only: a file's path stays behind the artifact read.
+        files: (
+          this.service.taskReview().result(taskId, r.resultId)?.metadata
+            .artifacts ?? []
+        ).flatMap(({ artifactId, file }) =>
+          file ? [{ artifactId, mime: file.mime, size: file.size }] : [],
+        ),
       })),
       unresolvedResults: view.unresolvedResults.map((u) => {
         const a = assignments.find((a) => a.id === u.assignmentId);
@@ -6872,13 +6879,9 @@ export class OperatorApi {
               }
             : {}),
           artifacts: result.metadata.artifacts.map((artifact) => {
-            const { file, url, ...rest } = artifact;
+            const { file: _file, url, ...rest } = artifact;
             return {
               ...rest,
-              // The page shows the file's name, size and type; the bytes stay behind the artifact read.
-              ...(file && this.disclosable(file.relativePath, excluded)
-                ? { file }
-                : {}),
               label:
                 this.safe(artifact.label, excluded) ?? "Content unavailable",
               availability:

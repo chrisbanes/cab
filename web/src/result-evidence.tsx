@@ -185,9 +185,8 @@ export function ReviewEvidence({
     (r) => r.resultId === resultId,
   )?.metadata;
   if (!metadata) return null;
-  const removed =
-    data.results.find((r) => r.resultId === resultId)?.workspaceRemoved ??
-    false;
+  const result = data.results.find((r) => r.resultId === resultId),
+    removed = result?.workspaceRemoved ?? false;
   return (
     <>
       {metadata.decisions
@@ -267,6 +266,9 @@ export function ReviewEvidence({
                           key={a.artifactId}
                           taskId={data.task.id}
                           artifact={a}
+                          file={result?.files?.find(
+                            (f) => f.artifactId === a.artifactId,
+                          )}
                           removed={removed}
                           ask={
                             ask &&
@@ -322,6 +324,7 @@ const readArtifact = (src: string) =>
 function Artifact({
   taskId,
   artifact,
+  file,
   removed,
   ask,
 }: {
@@ -329,6 +332,10 @@ function Artifact({
   artifact: NonNullable<
     TaskRead["data"]["review"]
   >["results"][number]["metadata"]["artifacts"][number];
+  /** The referenced file's type and size; absent for a record without a file. */
+  file:
+    | NonNullable<TaskRead["data"]["results"][number]["files"]>[number]
+    | undefined;
   /** The result's workspace was removed: a failed read means the file is gone. */
   removed: boolean;
   ask: (() => void) | undefined;
@@ -337,10 +344,9 @@ function Artifact({
     [retry, setRetry] = useState(0),
     [text, setText] = useState<string>();
   const src = `/api/operator/tasks/${taskId}/artifacts/${artifact.artifactId}`,
-    file = artifact.file,
     // A record without a file keeps the image route, which reports it unavailable.
     view = artifactFileView(file?.mime ?? "image/png"),
-    name = file?.relativePath.split("/").at(-1) ?? artifact.label,
+    name = artifact.label,
     available = artifact.availability === "available";
   // biome-ignore lint/correctness/useExhaustiveDependencies: Retry rereads the file.
   useEffect(() => {
@@ -373,7 +379,7 @@ function Artifact({
       <figcaption>
         {artifact.role}: {artifact.label} · revision {artifact.revision} · pair{" "}
         {artifact.pairId ?? "none recorded"}
-        {file && ` · ${name} · ${fileSizeLabel(file.size)}`}
+        {file && ` · ${fileSizeLabel(file.size)}`}
       </figcaption>
       {available ? (
         <>

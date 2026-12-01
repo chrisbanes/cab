@@ -3033,7 +3033,8 @@ The files an agent produced are the files its results reference: each
 `review.artifacts[].file` names a workspace-relative path, its size (at most
 5,000,000 bytes), SHA-256 and type. cab stores no copy
 ([ADR-1039](adr/1039-one-agent-per-task-behind-one-inbox.md)); the item page's
-Evidence lists each file with its name and size and opens it by type:
+Evidence lists each file with its label and size and opens it by type. The task
+read carries each file's type and size, never its path:
 
 | Type | Shown as |
 | --- | --- |
