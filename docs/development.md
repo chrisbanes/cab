@@ -765,12 +765,17 @@ name, version and preview digest. The service rechecks every confirmation atomic
      true` for a task created not ready). A stale `--expected-version` on a task or
      assignment write is `conflict` (exit 4) naming the current version and the
      read command to run.
-   - `task snooze TASK_ID --until TIME` hides the task from Needs you, and from the
-     actionable `inbox list` and push notifications, until TIME (ISO 8601; a time not in
-     the future is `invalid-input`, exit 2). Nothing is answered or dismissed. `task
-     unsnooze TASK_ID` ends it early; when TIME passes the task returns by itself.
-     `task priority TASK_ID --level low|normal|high|urgent` sets the priority that
-     orders Needs you; an agent can't change a priority set here. Neither takes
+   - `task snooze TASK_ID --until TIME` hides an open task from Needs you, and from the
+     actionable `inbox list` and push notifications, until TIME: ISO 8601 with `Z` or an
+     offset, such as `2026-12-02T09:00:00Z` or `2026-12-02T09:00+01:00` (anything else is a
+     usage error, exit 2; a time not in the future or a closed task is `invalid-input`).
+     Nothing is answered or dismissed. `task unsnooze TASK_ID` ends it early; when TIME
+     passes the task returns by itself. `task list --snoozed` lists snoozed tasks with a
+     `Snoozed until` column; every `task list` shows `Priority`. `inbox dismiss` and
+     `inbox restore` on a snoozed task's request exit 4 (`conflict`) naming the task to
+     unsnooze. `task priority TASK_ID --level low|normal|high|urgent` sets the priority that
+     orders Needs you; an agent can't change a priority set here until `task priority
+     TASK_ID --agent-decides` hands it back, keeping its value. Neither takes
      `--expected-version`: they leave the task's version alone. `task get` prints
      `Priority:` and, while snoozed, `Snoozed: until TIME`.
    - `task message TASK_ID --to ASSIGNMENT_ID --expected-version N --message-file

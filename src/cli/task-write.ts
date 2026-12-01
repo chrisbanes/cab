@@ -647,11 +647,18 @@ export const taskWriteCommands = new Map<string, WriteCommand>([
       flags: ["until", "request-id"],
       async run(ctx) {
         const taskId = uuidArg(ctx.positionals[2] ?? "", "TASK_ID");
-        const until = Date.parse(ctx.values.until ?? "");
+        // A zone is required: Date.parse reads a time without one as local or as UTC.
+        const raw = ctx.values.until ?? "";
+        const until =
+          /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})$/.test(
+            raw,
+          )
+            ? Date.parse(raw)
+            : Number.NaN;
         if (!Number.isSafeInteger(until) || until <= 0)
           throw new CliError(
             "usage",
-            "--until TIME is required: an ISO 8601 time, such as 2026-12-02T09:00:00Z.",
+            "--until TIME is required: an ISO 8601 time with Z or an offset, such as 2026-12-02T09:00:00Z.",
           );
         return domainTaskWrite(
           ctx,
@@ -691,26 +698,36 @@ export const taskWriteCommands = new Map<string, WriteCommand>([
   [
     "task priority",
     {
-      usage: `task priority TASK_ID --level ${taskPriorities.join("|")} [--request-id UUID]`,
+      usage: `task priority TASK_ID (--level ${taskPriorities.join("|")} | --agent-decides) [--request-id UUID]`,
       positionals: 1,
-      flags: ["level", "request-id"],
+      flags: ["level", "agent-decides", "request-id"],
       async run(ctx) {
         const taskId = uuidArg(ctx.positionals[2] ?? "", "TASK_ID");
+        const release = ctx.values["agent-decides"] === true;
         const level = taskPriorities.find((p) => p === ctx.values.level);
-        if (!level)
+        if (
+          release === (ctx.values.level !== undefined) ||
+          (!release && !level)
+        )
           throw new CliError(
             "usage",
-            `--level is required: one of ${taskPriorities.join(", ")}.`,
+            `Pass exactly one of --level (${taskPriorities.join(", ")}) or --agent-decides.`,
           );
         return domainTaskWrite(
           ctx,
           taskId,
           "task.priority.set",
-          { priority: level },
-          `Set task ${taskId} priority to ${level}`,
-          [
-            "Orders Needs you, not which turn runs next. An agent can't change a priority you set.",
-          ],
+          { priority: level ?? null },
+          release
+            ? `Task ${taskId}'s agent can set its priority again`
+            : `Set task ${taskId} priority to ${level}`,
+          release
+            ? [
+                "The priority stays until its agent changes it. Reverse with 'task priority --level'.",
+              ]
+            : [
+                "Orders Needs you, not which turn runs next. An agent can't change a priority you set; 'task priority --agent-decides' hands it back.",
+              ],
           false,
         );
       },

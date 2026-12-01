@@ -282,7 +282,7 @@ admitted like any other, under pause, capacity, dependencies and the execution a
 A task's priority is low, normal (the default), high or urgent. An agent sets it with an
 optional `priority` on `cab_create_task`, and with `cab_set_priority` on its own task or a
 task it created. cab records whether the operator or an agent set it; once the operator has,
-an agent's change is refused, so the operator's choice stands. Priority orders Needs you only:
+an agent's change is refused, so the operator's choice stands until the operator hands it back. Priority orders Needs you only:
 admission and the order turns run in ignore it. Text an agent reads can steer it into raising
 its own priority ([ADR-1039](adr/1039-one-agent-per-task-behind-one-inbox.md#limits)).
 
@@ -1643,14 +1643,19 @@ open items and **Closed** the done and cancelled ones. The service decides each 
 once and returns it as `inboxTab` on the task list read, from the same actionable requests
 the Inbox lists, so dismissing or resolving an item's last one takes it out of Needs you.
 **Snoozed**, beside the tabs at `/inbox?tab=snoozed`, lists the items the operator snoozed and
-when each returns, with End snooze. The request pane snoozes its item until a chosen time
-(09:00 tomorrow is offered first; only a future time is sent) through `task.snooze`, and sets
-its priority through `task.priority.set`. A snoozed item leaves Needs you and the actionable
-attention inbox, and so sends no push notification, without anything being answered or
-dismissed; In progress and Closed are unchanged. The service compares the snooze end with the
-time of each read, so the item returns when that time passes, by the Inbox's poll and the push
-pass already running, and a push announces it again then. End snooze (`task.snooze` with no
-time) returns it early.
+when each returns, with End snooze. The request pane, and the item page's Execution panel for
+an open item, snooze it until a chosen time (09:00 tomorrow is offered first; a time that has
+passed is refused with that reason) through `task.snooze`, and set its priority through
+`task.priority.set`, sent with Set priority. "Let the agent decide" (`priority: null`) keeps
+the priority and lets its agent change it again. Only an open item can be snoozed. A snoozed
+item leaves Needs you and the actionable attention inbox, and so sends no push notification,
+without anything being answered or dismissed; In progress and Closed are unchanged. An Inbox
+read with `snoozed=include` lists its requests too, and the task list read takes
+`snoozed=true` for the Snoozed view. The service compares the snooze end with the time of each
+read, so the item returns when that time passes, by the Inbox's poll and the push pass already
+running. A push announces it again when it returns, and the same holds when End snooze
+(`task.snooze` with no time) returns it early, provided a complete push read ran while it was
+snoozed; with no such read, it is not announced again.
 Tab counts and the Inbox count are items, not requests; the Inbox count also includes the
 pinned problems, which no tab counts. Answering a question from the home
 page takes three interactions: the item, a choice and Submit. Each tab is an address (`/inbox`, `/inbox?tab=in-progress`,

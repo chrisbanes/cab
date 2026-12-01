@@ -377,6 +377,8 @@ export const OPTIONS = {
   "expected-version": { type: "string" },
   total: { type: "string" },
   remove: { type: "boolean" },
+  snoozed: { type: "boolean" },
+  "agent-decides": { type: "boolean" },
   name: { type: "string" },
   summary: { type: "string" },
   instructions: { type: "string" },

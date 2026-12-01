@@ -340,8 +340,10 @@ details:
   the chosen tab when its panel replaces the previous one. Back restores filters, selection and position; Board also restores its
   column.
 - A Needs you row names a priority other than normal in `--fg-2`, high and urgent in
-  medium-weight `--attn`. The request pane's Priority select and Snooze until time sit
-  under the request's identity line; Snoozed rows add when the item returns and End snooze.
+  medium-weight `--attn`. The request pane's Priority select with Set priority, and its
+  Snooze until time with Snooze, sit under the request's identity line, and the item page's
+  Execution panel repeats them for an open item. Controls stay focusable while a command is
+  sent (`aria-disabled`). Snoozed rows add when the item returns and End snooze.
 - Inbox enters at the relevant request and returns to that queue item, keeping its
   request anchor, queue filters, selected item and position. Task → inspection does
   not answer the request.

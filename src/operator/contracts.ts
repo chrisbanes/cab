@@ -1174,6 +1174,8 @@ export const taskListQuerySchema = z
     cursor: uuid.optional(),
     projectId: uuid.optional(),
     state: taskState.optional(),
+    /** Only tasks snoozed now. */
+    snoozed: z.literal("true").optional(),
   })
   .strict();
 export const taskListPageSchema = envelope(
@@ -3201,13 +3203,13 @@ export const operatorCommandSchema = z.discriminatedUnion("type", [
       until: time.nullable(),
     })
     .strict(),
-  // The operator's priority, which no agent can change back.
+  // The operator's priority, which no agent can change back; null hands it back to the agent.
   z
     .object({
       ...domainBase,
       type: z.literal("task.priority.set"),
       taskId: uuid,
-      priority: taskPrioritySchema,
+      priority: taskPrioritySchema.nullable(),
     })
     .strict(),
   z
@@ -4739,8 +4741,9 @@ export const taskInboxItemSchema = z
     taskTitle: safeText,
     /** The agent the task holds. */
     agent: taskAgentSchema.nullable(),
-    /** The task's priority, which orders Needs you. */
+    /** The task's priority, which orders Needs you, and who set it. */
     priority: taskPrioritySchema,
+    prioritySetBy: z.enum(["agent", "operator"]).nullable(),
     requestingAssignmentId: uuid.nullable(),
     requesterName: safeText,
     interactionId: uuid.nullable(),

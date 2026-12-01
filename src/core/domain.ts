@@ -443,7 +443,8 @@ const commandSchema = z.discriminatedUnion("type", [
       type: z.literal("task.priority.set"),
       projectId: id,
       taskId: id,
-      priority: taskPrioritySchema,
+      /** Null, from the operator only, keeps the priority and lets the agent change it again. */
+      priority: taskPrioritySchema.nullable(),
       /** The task whose agent sets it; required when `actor` is `agent`. */
       agentTaskId: id.optional(),
     })
@@ -3813,6 +3814,11 @@ export class DomainStore {
             "invalid-input",
             "Snooze until a time in the future",
           );
+        if (command.until !== null && task.state !== "open")
+          throw new DomainPolicyError(
+            "invalid-input",
+            "Only an open task can be snoozed",
+          );
         this.db
           .prepare("UPDATE domain_tasks SET snoozedUntil = ? WHERE id = ?")
           .run(command.until, command.taskId);
@@ -3841,11 +3847,20 @@ export class DomainStore {
               "The operator set this task's priority; only the operator can change it",
             );
         }
-        this.db
-          .prepare(
-            "UPDATE domain_tasks SET priority = ?, prioritySetBy = ? WHERE id = ?",
-          )
-          .run(command.priority, command.actor, command.taskId);
+        if (command.priority === null) {
+          if (command.actor !== "operator")
+            throw new DomainPolicyError("invalid-input", "Choose a priority");
+          this.db
+            .prepare(
+              "UPDATE domain_tasks SET prioritySetBy = NULL WHERE id = ?",
+            )
+            .run(command.taskId);
+        } else
+          this.db
+            .prepare(
+              "UPDATE domain_tasks SET priority = ?, prioritySetBy = ? WHERE id = ?",
+            )
+            .run(command.priority, command.actor, command.taskId);
         return task;
       }
       case "dependency.add":

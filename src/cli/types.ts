@@ -82,6 +82,8 @@ export type Values = {
   "expected-version"?: string | undefined;
   total?: string | undefined;
   remove?: boolean | undefined;
+  snoozed?: boolean | undefined;
+  "agent-decides"?: boolean | undefined;
   name?: string | undefined;
   summary?: string | undefined;
   "instructions-file"?: string | undefined;

@@ -1,3 +1,4 @@
+import { ItemTriage } from "./item-triage.js";
 import type { ReactNode } from "react";
 import { randomUUID } from "./browser-crypto.js";
 import { taskProjectReadOnly } from "./project-lifecycle-model.js";
@@ -477,6 +478,20 @@ export function TaskExecution({
           </ul>
         )}
       </section>
+      {data.task.state === "open" && (
+        <section aria-labelledby="item-triage-heading">
+          <h4 id="item-triage-heading">Inbox</h4>
+          <ItemTriage
+            item={{ taskId: data.task.id, projectId: data.task.projectId }}
+            priority={data.task.priority}
+            prioritySetBy={data.task.prioritySetBy}
+            snoozedUntil={data.task.snoozedUntil}
+            client={client}
+            session={session}
+            onChanged={onChanged}
+          />
+        </section>
+      )}
       <ExecutionAllowance
         data={data}
         client={client}

@@ -3372,7 +3372,9 @@ export class OperatorApi {
         (query.projectId
           ? t.projectId === query.projectId
           : !this.requireProject(String(t.projectId)).archived) &&
-        (!query.state || t.state === query.state),
+        (!query.state || t.state === query.state) &&
+        (!query.snoozed ||
+          this.domain().taskInbox(String(t.id)).snoozedUntil !== null),
     );
     const catalogFingerprint = createHash("sha256")
       .update(JSON.stringify(catalog.map((t) => [t.id, t.projectId])))
@@ -3967,7 +3969,11 @@ export class OperatorApi {
     return this.readWithExclusionFence(() => this.readInboxOnce(params));
   }
   private async readInboxOnce(params: URLSearchParams) {
-    const allowed = ["cursor", "limit", "kind", "project", "status"];
+    const allowed = ["cursor", "limit", "kind", "project", "status", "snoozed"];
+    // `snoozed=include` also lists snoozed tasks' requests, for a client that names one.
+    const includeSnoozed = params.get("snoozed") === "include";
+    if (params.has("snoozed") && !includeSnoozed)
+      throw new OperatorApiError(400, "invalid-input");
     if (
       [...params.keys()].some((k) => !allowed.includes(k)) ||
       allowed.some((k) => params.getAll(k).length > 1)
@@ -4035,10 +4041,16 @@ export class OperatorApi {
           taskTitle: summary.title,
           agent: summary.lead,
           priority: summary.priority,
+          prioritySetBy: summary.prioritySetBy,
           evidence: `/tasks/${taskId}#conversation`,
         };
         // A snoozed task's requests leave the actionable Inbox, and so its pushes, until it returns.
-        if (status === "actionable" && summary.snoozedUntil !== null) continue;
+        if (
+          status === "actionable" &&
+          !includeSnoozed &&
+          summary.snoozedUntil !== null
+        )
+          continue;
         const episodes = this.service.inboxLifecycle().rows(taskId);
         const conditions = this.service.inboxConditions(taskId);
         for (const row of episodes.filter((r) => r.kind === "intervention")) {

@@ -25,7 +25,8 @@ The operator interface's home page. It lists every task in a project that is not
 item under one of three tabs: Needs you (an open question or an answer cab is still delivering,
 an approval or result review request, or a hold only the operator can clear), In progress
 (other open tasks) and Closed (done and cancelled tasks). Needs you shows one row per task from
-the attention inbox's requests, highest priority first. A snoozed task leaves Needs you and is
+the attention inbox's requests, ordered by urgency (interventions first), then priority, then
+age. A snoozed task leaves Needs you and is
 listed in the Snoozed view beside the tabs. Problems that belong to no task are pinned above the
 tabs.
 _Avoid_: Overview, task list
@@ -39,8 +40,8 @@ _Avoid_: Dismiss, which changes a request's visibility; pause, which holds turns
 
 **Priority**:
 A task's place in Needs you: low, normal (the default), high or urgent. An agent sets it on its
-own task and on tasks it creates; once the operator sets it, no agent can change it. It never
-changes which turn runs next.
+own task and on tasks it creates; once the operator sets it, no agent can change it until the
+operator hands it back. It never changes which turn runs next.
 _Avoid_: Urgency, which orders interventions ahead of questions; scheduling priority
 
 **Item**:

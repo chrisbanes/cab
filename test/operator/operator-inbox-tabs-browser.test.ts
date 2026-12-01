@@ -368,9 +368,15 @@ test("Snooze moves an item from Needs you to Snoozed until a chosen time, End sn
     page.locator(`.inbox-row[data-row-key="item:${taskId}"]`);
   await row(first.taskId).waitFor();
 
-  // Priority: Urgent shows on the row and puts it first.
+  // Priority: chosen, then set; Urgent shows on the row and puts it first. Focus stays put.
   await page.getByLabel("Priority").selectOption("urgent");
+  const setPriority = page.getByRole("button", { name: "Set priority" });
+  await setPriority.click();
   await row(first.taskId).getByText("Urgent priority").waitFor();
+  assert.equal(
+    await setPriority.evaluate((el) => el === document.activeElement),
+    true,
+  );
   assert.equal(
     await page.locator(".inbox-row").first().getAttribute("data-row-key"),
     `item:${first.taskId}`,
@@ -381,10 +387,11 @@ test("Snooze moves an item from Needs you to Snoozed until a chosen time, End sn
     snooze = page.getByRole("button", { name: "Snooze", exact: true });
   const chosen = await until.inputValue();
   await until.fill("2020-01-01T09:00");
-  assert.equal(await snooze.isDisabled(), true);
-  await page.getByText("Choose a time in the future.").waitFor();
+  await snooze.click();
+  await page.getByText(/^That time has passed/).waitFor();
   await until.fill(chosen);
   await snooze.click();
+  await page.getByText(/^Snoozed\. Nothing was answered/).waitFor();
   await page.goto(`${web.origin}/inbox`);
   await row(second.taskId).waitFor();
   assert.equal(await row(first.taskId).count(), 0);

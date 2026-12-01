@@ -29,6 +29,7 @@ import {
   inboxTabOf,
   itemCount,
   legacyHomeUrl,
+  agentDecidesLabel,
   defaultSnoozeUntil,
   priorityLabels,
   snoozedUntilText,
@@ -132,6 +133,7 @@ const item = (
   taskTitle: "T",
   agent: null,
   priority: "normal",
+  prioritySetBy: null,
   requestingAssignmentId: null,
   requesterName: "R",
   interactionId: null,
@@ -1537,6 +1539,9 @@ test("a snooze form offers 09:00 tomorrow and takes only a future local time; pr
   assert.equal(snoozeUntilOf("2026-12-01T15:30", now), null);
   assert.equal(snoozeUntilOf("", now), null);
   assert.match(snoozedUntilText(now), /^Snoozed until /);
+  assert.equal(agentDecidesLabel("high", "agent"), "Agent decides (High)");
+  assert.equal(agentDecidesLabel("normal", null), "Agent decides (Normal)");
+  assert.equal(agentDecidesLabel("low", "operator"), "Let the agent decide");
   assert.deepEqual(Object.values(priorityLabels), [
     "Low",
     "Normal",

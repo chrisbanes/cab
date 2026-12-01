@@ -638,6 +638,7 @@ export function Inbox({
           key={selected.taskId}
           item={selected}
           priority={selected.priority}
+          prioritySetBy={selected.prioritySetBy}
           client={client}
           session={session}
           onChanged={changed}

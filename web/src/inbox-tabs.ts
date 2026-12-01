@@ -86,3 +86,18 @@ export function snoozeUntilOf(value: string, now: number): number | null {
     ? time
     : null;
 }
+
+/**
+ * The priority select's first option: the agent decides. While it does, it names the priority
+ * the agent (or the default) gave; once the operator chose one, it hands the choice back.
+ */
+export const agentDecidesLabel = (
+  priority: TaskPriority,
+  setBy: "agent" | "operator" | null,
+) =>
+  setBy === "operator"
+    ? "Let the agent decide"
+    : `Agent decides (${priorityLabels[priority]})`;
+
+export const snoozePassedText =
+  "That time has passed. Choose a later time to snooze until.";
