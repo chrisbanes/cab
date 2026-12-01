@@ -3491,6 +3491,19 @@ export class DomainStore {
           this.db
             .prepare("DELETE FROM source_completions WHERE taskId = ?")
             .run(command.taskId);
+        // Reopened, a task's merged or withdrawn change requests no longer complete it.
+        if (
+          command.state === "open" &&
+          current.state !== "open" &&
+          this.one(
+            "SELECT 1 AS present FROM sqlite_master WHERE type = 'table' AND name = 'delivery_change_requests'",
+          )
+        )
+          this.db
+            .prepare(
+              "UPDATE delivery_change_requests SET recordJson = json_set(recordJson, '$.settled', json('true')) WHERE taskId = ? AND json_extract(recordJson, '$.observation.state') <> 'OPEN'",
+            )
+            .run(command.taskId);
         for (const taskId of failedDependents)
           if (!this.failedStackedBlocker(taskId))
             this.stackedBlockerCleared?.(

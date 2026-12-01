@@ -4000,9 +4000,11 @@ keeps registering on the guarded path.
   open and at least one has merged, cab completes the task itself, as it completes one whose
   imported issue closed, and the last merge wakes nobody. It completes only while nothing else
   holds the task: no turn is running or held, no publication is being sent, no question,
-  approval or result review request is open, and no delivery blocker applies. Otherwise it
-  completes at the first poll after they clear; it never answers or closes a pending request
-  to do so. A request closed without a merge is withdrawn and no longer counts; the close wakes
+  approval or result review request is open, no wake-up is waiting for the agent, and no
+  delivery blocker applies. Otherwise it completes at the first poll after they clear; it never
+  answers or closes a pending request to do so. When the operator reopens a task, its requests
+  that had already merged or been withdrawn are settled and no longer count, so only requests
+  registered or observed merged afterwards complete it again. A request closed without a merge is withdrawn and no longer counts; the close wakes
   the agent, which decides what to do next. So a task whose registered requests were all
   withdrawn, and a task with none, completes on its agent's request as before, which an open
   registered request holds as `change-request-open`. cab reads the task's open requests again

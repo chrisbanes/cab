@@ -5504,7 +5504,15 @@ export class StandaloneService {
           () =>
             state.taskExecutionSettled(taskId) &&
             !domain.publicationSending(taskId) &&
-            coordination.openInteractionsForCompletion(taskId).length === 0,
+            coordination.openInteractionsForCompletion(taskId).length === 0 &&
+            domain
+              .leadBindings()
+              .filter((b) => String(b.taskId) === taskId)
+              .every(
+                (b) =>
+                  coordination.pendingEvents(String(b.assignmentId)).length ===
+                  0,
+              ),
         );
   }
 

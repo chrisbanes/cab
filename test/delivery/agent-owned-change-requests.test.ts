@@ -278,3 +278,33 @@ test("on GitHub an unreadable request says why it holds completion, and each rep
     await f.close();
   }
 });
+
+test("on GitHub a task the operator reopens after cab completed it on a merge stays open until a new request merges", async () => {
+  const f = await githubAgentOwned();
+  try {
+    const registered = await f.call("cab_register_pr", githubIdentity(f));
+    assert.equal(registered.success, true, registered.text);
+    await f.terminal(1);
+    f.scripted.state.merged = true;
+    await f.service.refreshGitHub();
+    assert.equal(f.service.domain().task(f.taskId).state, "done");
+    f.service.domain().execute({
+      type: "task.configure",
+      actor: "operator",
+      key: randomUUID(),
+      projectId: f.projectId,
+      taskId: f.taskId,
+      expectedVersion: Number(f.service.domain().task(f.taskId).version),
+      state: "open",
+    });
+    await f.service.refreshGitHub();
+    assert.equal(f.service.domain().task(f.taskId).state, "open");
+    assert.equal(
+      f.service.delivery().changeRequests(f.taskId)[0]?.settled,
+      true,
+    );
+    assert.deepEqual(f.service.delivery().mergedChangeRequestTasks(), []);
+  } finally {
+    await f.close();
+  }
+});

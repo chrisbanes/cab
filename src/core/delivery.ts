@@ -917,6 +917,8 @@ export const changeRequestSchema = z
     observedAt: z.number(),
     /** Why the last read failed; the observation is the last successful one. */
     readError: identity.nullable(),
+    /** Merged or withdrawn before its task was reopened, so it no longer completes the task. */
+    settled: z.boolean().optional(),
   })
   .strict();
 export type AgentChangeRequest = z.output<typeof changeRequestSchema>;
@@ -3215,6 +3217,7 @@ export class DeliveryStore {
   mergedChangeRequestTasks(): string[] {
     const merged = new Map<string, boolean>();
     for (const r of this.changeRequests()) {
+      if (r.settled) continue;
       const state = r.observation.state;
       if (state === "OPEN") merged.set(r.taskId, false);
       else if (merged.get(r.taskId) !== false)
