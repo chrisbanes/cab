@@ -121,11 +121,16 @@ export function claudePolicyDisclosure(
       autoReviewCostLine,
       nativeSetupDisclosure,
       "File-editing tools are confined to the same roots by cab's hook, not by the operating system.",
+      claudeConnectorToolsLine,
       taskGitDisclosure(noun),
     ],
     limits: [...policy.limits, ...taskGitLimits(noun), nativeExtensionLimit],
   };
 }
+
+/** What cab enforces on Claude MCP tools (ADR-1039). */
+export const claudeConnectorToolsLine =
+  "A turn can call only the claude.ai connector tools its agent's connector tool list names, which is empty by default. cab's hook refuses every other MCP tool before it runs, including the service user's own MCP servers; cab's own tools are unaffected.";
 
 /** Disclosed with the effective policy; see ADR-1008 and the C0/T1 evidence. */
 export const claudePolicyLimits = (noun: TaskNoun): readonly string[] => [
@@ -136,7 +141,7 @@ export const claudePolicyLimits = (noun: TaskNoun): readonly string[] => [
   "The subprocess environment scrub, off at the escalate levels, is qualified for sandboxed Bash only (#827): Bash saw neither the token variable nor its value, nor its parent's environment through ps. Other ways to read it, and what Claude Code adds to an unscrubbed environment, are untested.",
   "After a service crash, a running Claude CLI process can outlive the service (#827); verify it has exited before recovering the turn.",
   "Only the Claude Code version the pinned SDK declares was qualified. The installed claude is not version-checked, and another version may enforce the sandbox, tool and permission controls differently.",
-  "Native instructions, skills, plugins, MCP servers and hooks are trusted. They can act outside cab tools; shell restrictions do not confine their effects.",
+  "Native instructions, skills, plugins and hooks are trusted and can act outside cab tools. A listed connector tool runs only from a server Claude Code reports as claude.ai, and tools that send or delete are kept off a list by their names only.",
   "Subagents share the turn's tool policy and sandbox and the same recovery boundary.",
   "cab refuses isolation, model, effort and mode overrides in a subagent call; a named agent definition's own settings, including a plugin's agent definitions, are untested.",
   "The service user's HOME and CLAUDE_CONFIG_DIR are preserved. Configuration refresh follows Claude Code's native per-query lifecycle.",

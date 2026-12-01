@@ -11269,6 +11269,12 @@ export class StandaloneService {
       const skipSandbox = level === "unsandboxed";
       const escalate =
         level === "escalate-approval" || level === "escalate-auto-review";
+      // The agent's connector tool list, read per turn so a change applies to the next one.
+      const bound = request.draftTurn ? undefined : this.boundProfile(request);
+      const connectorTools =
+        harness === "claude" && bound
+          ? this.domain().profileConnectorTools(bound.profileId)
+          : [];
       const policy: RuntimeTurnPolicy | undefined = request.draftTurn
         ? { networkAccess: false, access: "read-only" }
         : networkAccess ||
@@ -11276,7 +11282,8 @@ export class StandaloneService {
             localListening ||
             skipSandbox ||
             escalate ||
-            gitWritableRoots.length > 0
+            gitWritableRoots.length > 0 ||
+            connectorTools.length > 0
           ? {
               networkAccess,
               ...(reasoningSummary ? { reasoningSummary: true } : {}),
@@ -11291,6 +11298,7 @@ export class StandaloneService {
                   }
                 : {}),
               ...(gitWritableRoots.length > 0 ? { gitWritableRoots } : {}),
+              ...(connectorTools.length > 0 ? { connectorTools } : {}),
             }
           : undefined;
       submissionStage = "turn";

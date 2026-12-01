@@ -263,7 +263,8 @@ amber, green, teal, blue, violet, pink); cab stores no picture. An agent without
 shows its name's first letter on gray. The operator sets the avatar in the agent's
 settings or with `profile prepare PROFILE_ID --avatar EMOJI|INITIALS:COLOUR|none`;
 the service validates it. An avatar-only change saves no agent revision, so no
-assignment goes stale and running work continues; the last write wins.
+assignment goes stale and running work continues; the last write wins. The same holds
+for the agent's [connector tool list](#connector-tool-list).
 
 There is no delegation and no routing: an agent cannot assign work to another agent,
 and cab chooses no agent for a task. An agent that wants a review or a split creates
@@ -2152,8 +2153,43 @@ user files, old cab homes, personal sessions or unresolved execution ownership.
 Claude retains its in-turn `Agent` tool with the same built-in execution/recovery
 boundary, and rejects isolation, model, effort and mode overrides. Background
 subagents and named-agent settings remain unqualified limits. Native loading grants
-no new background authority. Native MCP tools and hooks are trusted;
-cab cannot promise to confine their external effects through its shell policy.
+no new background authority. Native hooks are trusted; cab cannot promise to confine
+their external effects through its shell policy.
+
+#### Connector tool list
+
+Claude turns run under the service user's own Claude Code login, so the claude.ai
+connectors that login has connected load in every Claude turn
+([live record](evidence/2026-12-01-claude-login-connectors-live.md)). cab sets no Claude
+token: the subscription token stays retired, including for installations that use no
+connectors. Each agent has a connector tool list, empty by default. A Claude turn can
+call only the MCP tools its agent's list names; cab's `PreToolUse` hook refuses every
+other MCP tool before it runs, with the reason "`<tool>` is not in this agent's connector
+tool list", whether it comes from a claude.ai connector or from the service user's or a
+project's own MCP servers. Those servers' tools were callable before the list existed
+and are now always refused. A listed tool runs only when Claude Code reports `claudeai`
+as its server's source, so a project or user server that takes a connector tool's name
+is refused too. cab's own `cab` tools are unaffected, subagent calls get the same
+checks, and the hook fails closed: an error in cab's check, or a hook the CLI cannot
+run, blocks the call. The model still sees unlisted tools; it can't run them. Draft
+turns get no connector tools.
+
+A list holds full tool names, each `mcp__claude_ai_<connector>__<tool>` (for example
+`mcp__claude_ai_Gmail__search_threads`), at most 200, each once; only claude.ai
+connectors can be listed. The operator edits it in the agent's settings or with
+`profile prepare PROFILE_ID --connector-tools TOOL[,TOOL...]|none`, and `profile get`
+prints it. The service validates every list and refuses, with nothing saved, any tool
+that sends a message or deletes something. Such a tool is identified by its name: the
+tool part, split into words at `_`, `-` and case changes, contains one of send,
+forward, reply, respond, post, publish, share, invite, notify, comment, delete, trash,
+remove, erase, purge, destroy, archive, cancel or unsubscribe; or it creates or updates
+a calendar event (a word event or events with create or update), which mails the
+attendees; or it is `request_access`, which mails a file's owner. This is name-based:
+cab does not inspect what a tool does, so a tool whose name hides a send or delete is
+not caught, and a listed tool can still change what it reaches, such as saving a draft
+or a label. A list change saves no agent revision: running assignments don't go stale,
+and the next Claude turn of the agent uses the new list. Codex turns don't use the list;
+Codex servers are a later change.
 
 The operator enables or disables each execution runtime for the installation in
 Settings → Runtime or with `cab runtime enable|disable`
@@ -2207,8 +2243,8 @@ Codex's ([ADR-1008](adr/1008-claude-code-execution-harness.md)):
 
 Each runtime's effective policy lists its disclosed limits. For Claude, the
 subprocess environment scrub is qualified for sandboxed Bash only and is not applied at the
-escalate levels; inherited hooks
-and MCP servers may perform external effects beyond cab tools. A Claude CLI process can outlive a crashed service,
+escalate levels; inherited hooks may perform external effects beyond cab tools, and a
+listed connector tool runs with whatever the connector allows. A Claude CLI process can outlive a crashed service,
 so cab releases the crashed turn only through
 [held-turn release](#execution-and-recovery), normally once it verifies that CLI process
 exited, and the operator continues it with [Start again](#start-again-and-reset-task).

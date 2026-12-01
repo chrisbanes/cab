@@ -1198,6 +1198,7 @@ export const projectDeletionInventory = {
       "runtime",
       "skills",
       "avatar",
+      "connectorTools",
     ],
     ownership: "KEEP",
   },

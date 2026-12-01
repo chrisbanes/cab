@@ -42,6 +42,8 @@ import {
   nextSelectionId,
   parseRows,
   profileChanges,
+  connectorToolsError,
+  connectorToolsFromValues,
   projectChanges,
   privateField,
   removesAllAccess,
@@ -302,7 +304,8 @@ test("project and profile change lists name each change without private values",
     instructionPresent: true,
     instructionRevision: 1,
     capabilities: "Reviews",
-  } as ProfileConfigurationData;
+    connectorTools: [],
+  } as unknown as ProfileConfigurationData;
   assert.deepEqual(
     profileChanges(p, {
       name: "Reviewer",
@@ -356,6 +359,29 @@ test("project and profile change lists name each change without private values",
     avatarText: "MB",
     avatarColor: "teal",
   });
+  // A connector tool list is typed one full name per line; tools that send or delete are refused.
+  assert.deepEqual(profileChanges(p, { ...same, connectorToolsText: "" }), []);
+  const tools =
+    "mcp__claude_ai_Gmail__search_threads\n mcp__claude_ai_Gmail__create_draft\n";
+  assert.deepEqual(profileChanges(p, { ...same, connectorToolsText: tools }), [
+    "Connector tools: none → mcp__claude_ai_Gmail__search_threads, mcp__claude_ai_Gmail__create_draft",
+  ]);
+  assert.deepEqual(connectorToolsFromValues({ connectorToolsText: tools }), [
+    "mcp__claude_ai_Gmail__search_threads",
+    "mcp__claude_ai_Gmail__create_draft",
+  ]);
+  assert.equal(connectorToolsError({ connectorToolsText: tools }), undefined);
+  assert.equal(
+    connectorToolsError({
+      connectorToolsText:
+        "mcp__claude_ai_Gmail__search_threads\nmcp__claude_ai_Gmail__trash_thread",
+    }),
+    "No agent can be given a connector tool that sends or deletes: mcp__claude_ai_Gmail__trash_thread.",
+  );
+  assert.equal(
+    connectorToolsError({ connectorToolsText: "mcp__user__tool" }),
+    "Enter full tool names, each mcp__claude_ai_<connector>__<tool> and listed once.",
+  );
   assert.deepEqual(privateField("instructions", undefined, "OLD"), {});
   assert.deepEqual(privateField("instructions", "NEW", "OLD"), {
     instructions: "NEW",

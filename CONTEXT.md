@@ -337,6 +337,12 @@ An agent's mark beside its name on every item: one emoji, or one or two letters 
 colour. cab stores no picture.
 _Avoid_: Profile picture, icon
 
+**Connector tool list**:
+The claude.ai connector tools an agent's Claude turns may call, by full tool name; empty
+by default and edited by the operator. cab refuses every other MCP tool, and no list
+can hold a tool that sends or deletes.
+_Avoid_: Tool allowlist, MCP grant
+
 **Assignment**:
 A durable unit of an agent's work within a task that can continue across agent conversations.
 Tasks from before delegation was removed can hold delegated assignments; their

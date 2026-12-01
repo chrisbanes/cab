@@ -858,8 +858,14 @@ function restoreDraftingSchema25(db: DatabaseSync) {
     DROP TABLE drafting_runs_new;`);
 }
 
-/** Undo level 50, which added only the message a message item carries. */
+/** Undo level 53, which added only each agent's connector tool list. */
+function undoConnectorTools(db: DatabaseSync) {
+  db.exec("ALTER TABLE profiles DROP COLUMN connectorTools");
+}
+
+/** Undo level 53; levels 52 and 51 changed only data and level 50 added only the message a message item carries. */
 function undoTaskMessages(db: DatabaseSync) {
+  undoConnectorTools(db);
   db.exec("ALTER TABLE domain_tasks DROP COLUMN message");
 }
 
@@ -1134,6 +1140,8 @@ function restoreRequestSchema21(db: DatabaseSync) {
 
 /** The schema digest each migration level created. Append an entry with every level bump. */
 const SCHEMA_PINS: Record<number, string> = {
+  // The connector tool list column on profiles.
+  53: "16869d68e2b47553c1f5cb19d30deea4f76dcb79f7daa1827b1c0865d07ebdbd",
   // Data only: a policy's branch grants and branch prefix are dropped; a refused-push Inbox blocker reads as unpushed.
   52: "af7f74949c83cfff52232c0c47a496f1cc4b79b612e515ef724db4dcf289f98b",
   // Data only: a push an earlier build's workspace removal never finished is settled.
@@ -2507,6 +2515,41 @@ test("message item migration snapshots level 49 and leaves every task without a 
     const after = new DatabaseSync(join(dirs.data, "standalone.sqlite"));
     try {
       assert.equal(new DomainStore(after).taskMessage(taskId), null);
+    } finally {
+      after.close();
+    }
+  } finally {
+    dirs.cleanup();
+  }
+});
+
+test("connector tool list migration snapshots level 52 and gives existing agents an empty list", async () => {
+  const dirs = layout();
+  try {
+    await run(dirs.data, 52);
+    const before = new DatabaseSync(join(dirs.data, "standalone.sqlite"));
+    const profileId = randomUUID();
+    new DomainStore(before).execute({
+      type: "profile.create",
+      key: randomUUID(),
+      actor: "operator",
+      profileId,
+      name: "Existing",
+      instructions: "Work",
+      capabilities: "work",
+    });
+    undoConnectorTools(before);
+    before.close();
+    assert.equal(schemaDigest(dirs.data), SCHEMA_PINS[52]);
+    await run(dirs.data);
+    assert.equal(readStartupState(dirs.data)?.snapshot?.from, 52);
+    assert.equal(schemaDigest(dirs.data), SCHEMA_PINS[MIGRATION_LEVEL]);
+    const after = new DatabaseSync(join(dirs.data, "standalone.sqlite"));
+    try {
+      assert.deepEqual(
+        new DomainStore(after).profileConnectorTools(profileId),
+        [],
+      );
     } finally {
       after.close();
     }

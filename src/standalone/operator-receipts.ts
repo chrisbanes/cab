@@ -89,6 +89,9 @@ export function commandReceipt(
             resourceId: outcome.result.id,
             version: outcome.result.version,
             revoked: outcome.result.revoked === 1,
+            ...(outcome.result.avatarOnly || outcome.result.unrevised
+              ? { unrevised: true as const }
+              : {}),
           },
         };
       case "permitted-agents.configure":
@@ -326,12 +329,20 @@ export function commandReceipt(
       if (outcome.result.version !== 1) throw new ReceiptShapeError();
       break;
     case "profile.create":
-      if (outcome.result.version !== 1 || outcome.result.avatarOnly)
+      if (
+        outcome.result.version !== 1 ||
+        outcome.result.avatarOnly ||
+        outcome.result.unrevised
+      )
         throw new ReceiptShapeError();
       break;
     case "profile.configure":
-      // An avatar-only change keeps the version, so its marker identifies it.
-      if (outcome.result.version === 1 && !outcome.result.avatarOnly)
+      // An unrevised change keeps the version, so its marker identifies it.
+      if (
+        outcome.result.version === 1 &&
+        !outcome.result.avatarOnly &&
+        !outcome.result.unrevised
+      )
         throw new ReceiptShapeError();
       break;
     case "project.configure":

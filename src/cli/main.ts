@@ -433,6 +433,7 @@ export const OPTIONS = {
   blocker: { type: "string", multiple: true },
   agent: { type: "string" },
   avatar: { type: "string" },
+  "connector-tools": { type: "string" },
   at: { type: "string" },
   days: { type: "string" },
   "time-zone": { type: "string" },

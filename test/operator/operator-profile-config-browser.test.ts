@@ -775,3 +775,53 @@ test("Agent configuration uses native extensions and cannot submit retired skill
   assert.equal((await page.innerText("body")).includes("never run"), false);
   await savedOutcome(page);
 });
+
+test("Agent configuration edits the connector tool list, refusing a tool that sends or deletes before sending", async (_t, journey) => {
+  const { f, ids, page } = await startSettings(
+    journey,
+    "/profiles/:reviewer/settings",
+  );
+  const reviewer = ids.profiles.Reviewer as string;
+  const d = f.service.domain();
+  const version = Number(d.profile(reviewer).version);
+  const field = page.getByLabel("Connector tools", { exact: true });
+  assert.equal(await field.inputValue(), "");
+  await page.getByText("Codex turns don't use this list.").waitFor();
+  let sent = 0;
+  page.on("request", (r) => {
+    if (r.url().endsWith("/api/operator/commands")) sent++;
+  });
+  const save = page.getByRole("button", { name: "Save agent", exact: true });
+  await field.fill(
+    "mcp__claude_ai_Gmail__search_threads\nmcp__claude_ai_Gmail__send_message",
+  );
+  await save.click();
+  await page
+    .getByText(
+      "No agent can be given a connector tool that sends or deletes: mcp__claude_ai_Gmail__send_message.",
+    )
+    .waitFor();
+  assert.equal(sent, 0);
+  await field.fill(
+    "mcp__claude_ai_Gmail__search_threads\nmcp__claude_ai_Gmail__create_draft",
+  );
+  await page
+    .getByRole("region", { name: "Changes to save" })
+    .getByText(
+      "Connector tools: none → mcp__claude_ai_Gmail__search_threads, mcp__claude_ai_Gmail__create_draft",
+    )
+    .waitFor();
+  await save.click();
+  await savedOutcome(page);
+  assert.deepEqual(d.profileConnectorTools(reviewer), [
+    "mcp__claude_ai_Gmail__search_threads",
+    "mcp__claude_ai_Gmail__create_draft",
+  ]);
+  // No revision: running assignments keep their agent revision and stay current.
+  assert.equal(Number(d.profile(reviewer).version), version);
+  await page.reload();
+  assert.equal(
+    await page.getByLabel("Connector tools", { exact: true }).inputValue(),
+    "mcp__claude_ai_Gmail__search_threads\nmcp__claude_ai_Gmail__create_draft",
+  );
+});

@@ -142,6 +142,54 @@ test("configuration journey through the CLI and the shared service", async (t) =
     assert.match(refused.out, /--avatar takes one emoji/);
   }
 
+  // A connector tool list replaces the agent's list; it starts empty and refuses, before
+  // connecting, a malformed name or a tool that sends or deletes.
+  assert.match(
+    (await h.run(["profile", "get", seed.profileId, "--connection", "ro"])).out,
+    /^Connector tools \(Claude\): +none$/m,
+  );
+  const connectorDoc = out();
+  r = await ok("ro", [
+    "profile",
+    "prepare",
+    seed.profileId,
+    "--connector-tools",
+    "mcp__claude_ai_Gmail__search_threads, mcp__claude_ai_Gmail__create_draft",
+    "--out",
+    connectorDoc,
+  ]);
+  assert.deepEqual(r.data.document.preview.changes, [
+    {
+      field: "connectorTools",
+      from: "none",
+      to: "mcp__claude_ai_Gmail__search_threads, mcp__claude_ai_Gmail__create_draft",
+    },
+  ]);
+  await ok("rw", ["profile", "apply", "--file", connectorDoc]);
+  assert.match(
+    (await h.run(["profile", "get", seed.profileId, "--connection", "ro"])).out,
+    /^Connector tools \(Claude\): +mcp__claude_ai_Gmail__search_threads, mcp__claude_ai_Gmail__create_draft$/m,
+  );
+  for (const [tools, message] of [
+    [
+      "mcp__claude_ai_Gmail__send_message",
+      /sends or deletes: mcp__claude_ai_Gmail__send_message\./,
+    ],
+    ["mcp__homeassistant__ha_get_state", /--connector-tools takes/],
+  ] as const) {
+    const refused = await cli("ro", [
+      "profile",
+      "prepare",
+      seed.profileId,
+      "--connector-tools",
+      tools,
+      "--out",
+      out(),
+    ]);
+    assert.equal(refused.code, 2, tools);
+    assert.match(refused.out, message);
+  }
+
   // 2. Shared UI: a browser edit at the pre-edit version conflicts as before.
   const stale = await s.sessionPost("/api/operator/commands", {
     type: "profile.configure",
