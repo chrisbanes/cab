@@ -1586,6 +1586,20 @@ export class StandaloneService {
                   binding.acceptedBaseRef !== target.baseRef
                 )
                   reasons.push("merge-target-not-current-delivery");
+                // A PR stacked before stacking was removed targets another task's branch: merging
+                // it would land in that branch, not the repository's.
+                else if (
+                  db
+                    .prepare(
+                      "SELECT 1 FROM delivery_task_branches WHERE repositoryId=? AND branch=? AND taskId<>?",
+                    )
+                    .get(
+                      binding.observation.repositoryId,
+                      binding.acceptedBaseRef,
+                      caller.taskId,
+                    )
+                )
+                  reasons.push("merge-target-is-task-branch");
               } else {
                 const imported = domain.importedTask(caller.taskId);
                 if (

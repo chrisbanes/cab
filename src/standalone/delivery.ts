@@ -1664,6 +1664,21 @@ export class DeliveryCoordinator {
         ) {
           return;
         }
+        // A stacked create whose PR receipt was recorded before stacking was removed: the PR
+        // exists, and only its stack link was unfinished.
+        const stackedReceipt = current.stackLink
+          ? current.observation?.receipt
+          : undefined;
+        if (stackedReceipt) {
+          await this.bindCreatedPr(
+            this.recordPublicationAware(current, {
+              state: "confirmed-success",
+              reason: null,
+              receipt: stackedReceipt,
+            }),
+          );
+          return;
+        }
         let observation: ProviderActionObservation;
         try {
           observation = await this.bounded(

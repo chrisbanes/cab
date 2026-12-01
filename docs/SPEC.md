@@ -404,16 +404,29 @@ removal is settled when cab starts, without a provider call:
 
 - A task stacked on its blocker waits for that blocker to be Done like any other dependent.
   Its workspace stays where it started, on the blocker's head; its agent integrates the
-  blocker's merged change when it resumes. A pending restack is dropped.
+  blocker's merged change by merging it when it resumes. A rebase onto the default branch is
+  refused by push verification. A pending restack is dropped.
 - A dependency that a confirmed Unstack retired stays retired. An Unstack that had not
   finished is left as it was and never resent, so the code host can still show a partly
   removed stack.
 - A stacked-blocker failure in the Inbox resolves as its condition cleared and stays
   readable as resolved.
-- A stacked `pr.create` whose stack link had not finished confirms as a plain change request
-  on its next readback; a recorded stack membership is history and holds nothing.
+- A stacked `pr.create` whose PR receipt was recorded but whose stack link had not finished
+  confirms from that receipt, without a read; a recorded stack membership is history and
+  holds nothing.
+- A `pr.merge` is held as `merge-target-is-task-branch` while the bound change request targets
+  another task's assigned branch, so a change request stacked before the removal never merges
+  into its blocker's branch.
 - The stacking setting, stacked dependencies and the Unstack journal stay as history. Only
   redaction and project deletion read them.
+
+Until guarded delivery itself is removed, these limits remain:
+
+- A change request stacked on a blocker that failed, or one whose unfinished Unstack retarget
+  reached the code host, keeps targeting the blocker's branch. Any other base change is held,
+  so recovery is to retarget it back on the code host.
+- When GitHub rebases a linked stack after the lower PR merges, the rebased head is recorded
+  as an outside change. Force-pushing back to cab's last push recovers it.
 
 External identity includes provider instance and is independent of source query.
 Multiple sources in one project produce one task with multiple memberships.
