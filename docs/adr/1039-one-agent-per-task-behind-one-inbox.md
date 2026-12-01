@@ -119,7 +119,10 @@ sandbox, pushes included. A project that reads messages from other people stays 
 - **Nothing that sends or deletes.** The first release grants no tool that sends a message or
   deletes anything. A mail agent reads and saves drafts, and the operator sends them.
 - **Claude turns use the service user's own login.** claude.ai connectors load under that
-  login and don't load under the separate subscription token.
+  login and don't load under the separate subscription token. That login is the only one: the
+  subscription token is retired, and is reconsidered only if a LaunchDaemon that runs before
+  anyone logs in is needed
+  ([live record](../evidence/2026-12-01-claude-login-installed-repeat-live.md)).
 - **Codex uses its own servers.** A Codex turn can be granted the servers in the service
   user's Codex configuration. A routine that needs a service Codex doesn't have runs on
   Claude.
@@ -210,9 +213,8 @@ external task content already is.
 
 The built-in project's name and how an existing installation gets it, the priority levels,
 whether a project can change the cap, how a schedule's times are
-written, which file types the task page shows, what happens to delegated assignments that are
-open when delegation is removed, and whether the subscription token stays as an option for
-installations that use no connectors.
+written, which file types the task page shows, and what happens to delegated assignments that
+are open when delegation is removed.
 
 ## To qualify
 
@@ -229,12 +231,10 @@ Each of these is shown by a live run before the slices that depend on it:
    ([live record](../evidence/2026-12-01-claude-login-connectors-live.md)).
 3. A Codex turn calls a server from the service user's Codex configuration. This doesn't gate
    the first release.
-4. The background service reads the service user's Claude login reliably. Partly shown: the
-   installed service holds no token, and its own `claude` found a first-party login before and after a
-   restart. No turn under it is shown yet: power supervision held every turn
-   ([#1848](https://github.com/chrisbanes/cab/issues/1848)), and no login refresh happened
-   during the run. Sleep and wake is #1829
-   ([live record](../evidence/2026-12-01-claude-login-connectors-live.md)).
+4. The background service reads the service user's Claude login reliably. Shown: turns under
+   the installed service authenticated with that login after install, after a restart and after
+   the stored login was renewed, with no token in the service. Sleep and wake is #1829
+   ([live record](../evidence/2026-12-01-claude-login-installed-repeat-live.md)).
 
 ## Alternatives not chosen
 

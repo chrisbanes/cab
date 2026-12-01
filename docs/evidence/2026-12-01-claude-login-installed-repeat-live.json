@@ -1,0 +1,118 @@
+{
+  "issue": "https://github.com/chrisbanes/cab/issues/1802",
+  "date": "2026-12-01",
+  "powerPreflight": {
+    "candidate": "7f1aade98",
+    "serviceOptions": "production power supervision, no runtime, no turn",
+    "samples": 9,
+    "intervalSeconds": 10,
+    "admissionHeld": false,
+    "admissionReason": null
+  },
+  "stoppedStart": {
+    "candidate": "16ee505825d0711f647d0776188760d75cc353a8",
+    "stage": "release-build",
+    "reason": "started under a background-command limit of 2 hours, shorter than the 240-minute window; stopped before install, its root removed and no label loaded"
+  },
+  "attempt": {
+    "attempt": 3,
+    "start": "12:42:33",
+    "end": "15:13:13",
+    "candidate": "16ee505825d0711f647d0776188760d75cc353a8",
+    "candidateClean": true,
+    "part": "login",
+    "host": {
+      "platform": "darwin",
+      "release": "27.0.0",
+      "arch": "arm64",
+      "node": "v26.13.1"
+    },
+    "versions": {
+      "sdk": "0.3.319",
+      "installed": "2.1.332 (Claude Code)"
+    },
+    "run": {
+      "label": "local.cab.qual-1802-<hex>",
+      "jobEnvKeys": ["PATH", "CAB_OPERATOR_AUTH_FILE", "CAB_OPERATOR_ORIGIN"],
+      "claudeTokenConfigured": false,
+      "refreshWaitMinutes": 240,
+      "loginModifiedAtStart": "20261201071633",
+      "restart": {
+        "pidChanged": true
+      },
+      "phases": [
+        {
+          "name": "installed",
+          "pid": 75265,
+          "loginModifiedAt": "20261201071633",
+          "readiness": "pass",
+          "results": 1,
+          "waits": [],
+          "executionStates": ["queued", "running"],
+          "durationMs": 10151,
+          "loginModifiedAtAfter": "20261201071633"
+        },
+        {
+          "name": "restarted",
+          "pid": 75934,
+          "loginModifiedAt": "20261201071633",
+          "readiness": "pass",
+          "results": 1,
+          "waits": [],
+          "executionStates": ["queued", "running"],
+          "durationMs": 4106,
+          "loginModifiedAtAfter": "20261201071633"
+        },
+        {
+          "name": "refreshed",
+          "pid": 75934,
+          "loginModifiedAt": "20261201151229",
+          "readiness": "pass",
+          "results": 1,
+          "waits": [],
+          "executionStates": ["queued", "starting", "running"],
+          "durationMs": 8300,
+          "loginModifiedAtAfter": "20261201151229"
+        }
+      ],
+      "refreshWindow": {
+        "minutes": 240,
+        "waitedMs": 8948358,
+        "endedBy": "rewrite"
+      }
+    },
+    "outcomes": {
+      "no-subscription-token": {
+        "outcome": "proved",
+        "reason": "no token in the job environment and none configured"
+      },
+      "job-reads-login": {
+        "outcome": "proved",
+        "reason": "the job's native-login check passed before and after a restart"
+      },
+      "installed-turn": {
+        "outcome": "proved",
+        "reason": "the job's turn reported a result"
+      },
+      "restart-turn": {
+        "outcome": "proved",
+        "reason": "a new job process's turn reported a result"
+      },
+      "refresh-turn": {
+        "outcome": "proved",
+        "reason": "after the stored login was rewritten, the running job's turn reported a result"
+      }
+    },
+    "pass": true,
+    "failure": null,
+    "cleanup": {
+      "uninstalled": true,
+      "labelUnloaded": true,
+      "processesExited": true,
+      "plistRemoved": true,
+      "temporaryReleased": true,
+      "rootRemoved": true,
+      "temporaryOutcomes": []
+    }
+  }
+}

@@ -144,6 +144,14 @@ test("a login run without a rewrite, a new process or a result does not prove it
   unchanged.phases[2]!.loginModifiedAt = "20261201100000";
   assert.equal(classifyLogin(unchanged)["refresh-turn"].outcome, "untested");
 
+  // A rewrite during the last turn, such as the job's own renewal, counts.
+  const duringTurn = loginRun();
+  Object.assign(duringTurn.phases[2]!, {
+    loginModifiedAt: "20261201100000",
+    loginModifiedAtAfter: "20261201120500",
+  });
+  assert.equal(classifyLogin(duringTurn)["refresh-turn"].outcome, "proved");
+
   const sameProcess = loginRun();
   sameProcess.phases[1]!.pid = 1;
   assert.equal(classifyLogin(sameProcess)["restart-turn"].outcome, "untested");
