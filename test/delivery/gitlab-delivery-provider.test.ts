@@ -608,10 +608,6 @@ test("a merge request is observed as the same facts on every unchanged read", as
       ],
       feedback: undefined,
       reviewThreads: undefined,
-      mergeBlockers: ["no-required-checks"],
-      requiredChecks: [],
-      closedIssueNodeIds: [],
-      allowedMethods: ["merge", "squash"],
     },
   );
   // System notes are not feedback; a diff note is a review comment and the body is bounded.
@@ -715,106 +711,4 @@ test("a redirect on a merge request route is refused and nothing carries the tok
     /provider-credential-unavailable/,
   );
   assert.equal(w2.requests.length, 0);
-});
-
-const pipelineOf = (status: string) => ({
-  id: 5,
-  sha: commit,
-  status,
-  started_at: null,
-  finished_at: null,
-});
-/** "Pipelines must succeed": the project requires the head pipeline before a merge. */
-const pipelineRequired = {
-  id: 42,
-  path_with_namespace: "Group/Sub/App",
-  only_allow_merge_if_pipeline_succeeds: true,
-};
-/** A merge request whose required head pipeline passed, so nothing holds its merge. */
-const passing = () => {
-  const w = mergeRequestWorld({ head_pipeline: pipelineOf("success") });
-  w.state.project = pipelineRequired;
-  return w;
-};
-
-test("a merge request is mergeable only when GitLab says so and its required pipeline passed", async () => {
-  const w = passing();
-  const blockers = async (change: Partial<ScriptedMergeRequest>) => {
-    Object.assign(w.state.mergeRequests[0]!, change);
-    return (await w.provider.inspectPr(identity)).mergeBlockers;
-  };
-  assert.deepEqual(await blockers({}), []);
-  for (const status of [
-    "ci_still_running",
-    "not_approved",
-    "discussions_not_resolved",
-    "need_rebase",
-    "checking",
-  ])
-    assert.deepEqual(await blockers({ detailed_merge_status: status }), [
-      `merge-status-${status}`,
-    ]);
-  assert.deepEqual(await blockers({ detailed_merge_status: null }), [
-    "merge-status-unproved",
-  ]);
-  assert.deepEqual(
-    await blockers({ detailed_merge_status: "mergeable", draft: true }),
-    ["pr-draft"],
-  );
-  assert.deepEqual(await blockers({ draft: false, state: "closed" }), [
-    "pr-not-open",
-  ]);
-  // GitLab may call a request mergeable while the required pipeline has not passed.
-  assert.deepEqual(
-    await blockers({ state: "opened", head_pipeline: pipelineOf("running") }),
-    ["check-pipeline-unproved"],
-  );
-  assert.deepEqual(await blockers({ head_pipeline: pipelineOf("failed") }), [
-    "check-pipeline-unproved",
-  ]);
-  w.state.project = { id: 42, path_with_namespace: "Group/Sub/App" };
-  assert.deepEqual(await blockers({ head_pipeline: null }), [
-    "no-required-checks",
-  ]);
-});
-
-test("the project's squash setting decides the allowed merge methods, and rebase is never allowed", async () => {
-  const w = mergeRequestWorld();
-  for (const [squash, methods] of [
-    [undefined, ["merge", "squash"]],
-    [null, ["merge", "squash"]],
-    ["default_off", ["merge", "squash"]],
-    ["always", ["squash"]],
-    ["never", ["merge"]],
-  ] as const) {
-    w.state.project = {
-      id: 42,
-      path_with_namespace: "Group/Sub/App",
-      squash_option: squash,
-    };
-    assert.deepEqual(
-      (await w.provider.inspectPr(identity)).allowedMethods,
-      methods,
-      String(squash),
-    );
-  }
-});
-
-test('"Pipelines must succeed" makes the pipeline a code-host check; without it the merge is held', async () => {
-  const w = passing();
-  const required = await w.provider.inspectPr(identity);
-  assert.deepEqual(required.mergeBlockers, []);
-  assert.deepEqual(required.requiredChecks, [
-    { name: "pipeline", source: "code-host" },
-  ]);
-  // The setting turned off between reads: the next read holds the merge.
-  w.state.project = {
-    id: 42,
-    path_with_namespace: "Group/Sub/App",
-    only_allow_merge_if_pipeline_succeeds: false,
-  };
-  assert.deepEqual((await w.provider.inspectPr(identity)).mergeBlockers, [
-    "no-required-checks",
-  ]);
-  assert.equal(w.requests.filter((r) => r.init.method !== "GET").length, 0);
 });

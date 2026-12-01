@@ -1,69 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import {
-  mergeGateReasons,
-  ProjectFieldChangedRefusal,
-} from "../../src/standalone/github-delivery.js";
-
-test("actual classic queue, strict status, deployments and app identity hold merge", () => {
-  const baseline: Parameters<typeof mergeGateReasons>[0] = {
-    draft: false,
-    merged: false,
-    state: "OPEN",
-    mergeable: "MERGEABLE",
-    mergeStateStatus: "CLEAN",
-    queue: false,
-    reviewDecision: "APPROVED",
-    unresolvedThreads: false,
-    headSha: "1".repeat(40),
-    baseSha: "2".repeat(40),
-    strict: false,
-    deployments: [],
-    requiredEnvironments: [],
-    checks: [
-      { name: "build", appId: 17, sha: "1".repeat(40), status: "success" },
-    ],
-    hostChecks: [{ name: "build", appId: 17 }],
-    unsupportedRules: [],
-    allowedMethods: ["squash"],
-  };
-  assert.deepEqual(mergeGateReasons(baseline), []);
-  assert.deepEqual(mergeGateReasons({ ...baseline, hostChecks: [] }), [
-    "no-required-checks",
-  ]);
-  assert.deepEqual(mergeGateReasons({ ...baseline, queue: true }), [
-    "merge-queue-required",
-  ]);
-  assert.ok(
-    mergeGateReasons({
-      ...baseline,
-      strict: true,
-      mergeStateStatus: "BEHIND",
-    }).includes("strict-head-behind"),
-  );
-  assert.ok(
-    mergeGateReasons({
-      ...baseline,
-      requiredEnvironments: ["production"],
-    }).includes("deployment-production-unproved"),
-  );
-  assert.ok(
-    mergeGateReasons({
-      ...baseline,
-      checks: [
-        { name: "build", appId: 18, sha: "1".repeat(40), status: "success" },
-      ],
-    }).includes("check-build-unproved"),
-  );
-  assert.ok(
-    mergeGateReasons({
-      ...baseline,
-      checks: [
-        { name: "build", appId: 17, sha: "3".repeat(40), status: "success" },
-      ],
-    }).includes("check-build-unproved"),
-  );
-});
+import { ProjectFieldChangedRefusal } from "../../src/standalone/github-delivery.js";
 
 import { randomUUID } from "node:crypto";
 import {
@@ -300,10 +237,6 @@ function prProviderFixture(change: Record<string, unknown> = {}) {
     if (url.pathname === "/graphql") {
       const body = JSON.parse(String(init?.body));
       if (body.query.includes("CabDeliveryPr")) {
-        assert.match(body.query, /isMergeQueueEnabled/);
-        assert.match(body.query, /requiresDeployments/);
-        assert.match(body.query, /requiredDeploymentEnvironments/);
-        assert.match(body.query, /requiresStrictStatusChecks/);
         const after = body.variables.after as string | null;
         return Response.json({
           data: {
@@ -396,179 +329,7 @@ function prProviderFixture(change: Record<string, unknown> = {}) {
     },
   };
 }
-test("HTTP exact-head observation rejects app spoofing, missing data and malformed classic queue", async () => {
-  const f = prProviderFixture();
-  assert.deepEqual((await f.provider.inspectPr(f.identity)).mergeBlockers, []);
-  f.setChecks([
-    {
-      node_id: "CR2",
-      completed_at: "2026-10-01T11:00:00Z",
-      started_at: null,
-      name: "build",
-      head_sha: "1".repeat(40),
-      status: "completed",
-      conclusion: "success",
-      app: { id: 18 },
-    },
-  ]);
-  assert.ok(
-    (await f.provider.inspectPr(f.identity)).mergeBlockers.includes(
-      "check-build-unproved",
-    ),
-  );
-  f.graphPr.isMergeQueueEnabled = null as unknown as boolean;
-  await assert.rejects(() => f.provider.inspectPr(f.identity));
-  assert.equal(f.getWrites(), 0);
-});
 
-test("effective pull-request merge methods and conversation requirements constrain actual merge", async () => {
-  const f = prProviderFixture({
-    reviewThreads: {
-      nodes: [
-        {
-          id: "T1",
-          isResolved: false,
-          firstComment: { nodes: [{ id: "C1" }] },
-          latestComment: { nodes: [{ id: "C1" }] },
-        },
-      ],
-      pageInfo: { hasNextPage: false, endCursor: null },
-    },
-  });
-  assert.ok(
-    !(await f.provider.inspectPr(f.identity)).mergeBlockers.includes(
-      "unresolved-review-thread",
-    ),
-  );
-  f.setRules([
-    {
-      type: "pull_request",
-      parameters: {
-        required_approving_review_count: 0,
-        required_review_thread_resolution: true,
-        allowed_merge_methods: ["squash"],
-      },
-    },
-  ]);
-  const p = await f.provider.inspectPr(f.identity);
-  assert.deepEqual(p.allowedMethods, ["squash"]);
-  assert.ok(p.mergeBlockers.includes("unresolved-review-thread"));
-});
-
-test("a merge with no required checks is held, and a code-host check removed between reads brings the hold back", async () => {
-  const f = prProviderFixture();
-  f.setRules([]);
-  const none = await f.provider.inspectPr(f.identity);
-  assert.deepEqual(none.mergeBlockers, ["no-required-checks"]);
-  assert.deepEqual(none.requiredChecks, []);
-  const ruleset = {
-    type: "required_status_checks",
-    parameters: {
-      strict_required_status_checks_policy: false,
-      required_status_checks: [{ context: "build", integration_id: 17 }],
-    },
-  };
-  f.setRules([ruleset]);
-  const host = await f.provider.inspectPr(f.identity);
-  assert.deepEqual(host.mergeBlockers, []);
-  assert.deepEqual(host.requiredChecks, [
-    { name: "build", appId: 17, source: "code-host" },
-  ]);
-  f.setRules([]);
-  f.setProtection({
-    required_status_checks: {
-      strict: false,
-      checks: [{ context: "build", app_id: 17 }],
-    },
-  });
-  assert.deepEqual((await f.provider.inspectPr(f.identity)).requiredChecks, [
-    { name: "build", appId: 17, source: "code-host" },
-  ]);
-  // Protection removed between reads: the next fresh read holds the merge again.
-  f.setProtection(null);
-  assert.deepEqual((await f.provider.inspectPr(f.identity)).mergeBlockers, [
-    "no-required-checks",
-  ]);
-  assert.equal(f.getWrites(), 0);
-});
-test("a classic protection rule GitHub reports but cab cannot read holds the merge", async () => {
-  // GraphQL shows a classic rule, so the protection read's 404 proves nothing: the gate must not treat it as none.
-  const f = prProviderFixture({
-    baseRef: {
-      target: { oid: "2".repeat(40) },
-      branchProtectionRule: {
-        requiresDeployments: false,
-        requiredDeploymentEnvironments: [],
-        requiresStrictStatusChecks: false,
-      },
-    },
-  });
-  assert.ok(
-    (await f.provider.inspectPr(f.identity)).mergeBlockers.includes(
-      "classic-protection-unproved",
-    ),
-  );
-  assert.equal(f.getWrites(), 0);
-});
-test("a base that advanced blocks only under an up-to-date rule, and a missing base ref blocks", async () => {
-  const advanced = {
-    mergeStateStatus: "BEHIND",
-    baseRef: { target: { oid: "3".repeat(40) }, branchProtectionRule: null },
-  };
-  const clean = prProviderFixture(advanced);
-  assert.deepEqual(
-    (await clean.provider.inspectPr(clean.identity)).mergeBlockers,
-    [],
-  );
-  const classic = prProviderFixture({
-    ...advanced,
-    baseRef: {
-      target: { oid: "3".repeat(40) },
-      branchProtectionRule: {
-        requiresDeployments: false,
-        requiredDeploymentEnvironments: [],
-        requiresStrictStatusChecks: true,
-      },
-    },
-  });
-  classic.setProtection({
-    required_status_checks: { strict: true, checks: [] },
-  });
-  const ruleset = prProviderFixture(advanced);
-  ruleset.setRules([
-    {
-      type: "required_status_checks",
-      parameters: {
-        strict_required_status_checks_policy: true,
-        required_status_checks: [],
-      },
-    },
-  ]);
-  for (const f of [classic, ruleset]) {
-    assert.ok(
-      (await f.provider.inspectPr(f.identity)).mergeBlockers.includes(
-        "strict-head-behind",
-      ),
-    );
-  }
-  const conflicting = prProviderFixture({
-    ...advanced,
-    mergeable: "CONFLICTING",
-    mergeStateStatus: "DIRTY",
-  });
-  assert.deepEqual(
-    (await conflicting.provider.inspectPr(conflicting.identity)).mergeBlockers,
-    ["mergeability-unproved"],
-  );
-  const missing = prProviderFixture({ baseRef: null });
-  assert.ok(
-    (await missing.provider.inspectPr(missing.identity)).mergeBlockers.includes(
-      "base-ref-missing",
-    ),
-  );
-  for (const f of [clean, classic, ruleset, conflicting, missing])
-    assert.equal(f.getWrites(), 0);
-});
 test("fresh closed-issue readback reports the latest ClosedEvent and its closer as facts", async () => {
   let state = "closed";
   let nodes: unknown[] = [];
@@ -725,19 +486,6 @@ test("each issue and Project transport sends to the exact target and settles on 
     ],
   );
   assert.match(JSON.stringify(writes[0]?.body), /cab-operation:/);
-});
-
-test("legacy signature/update restrictions hold and linear history restricts merge method", async () => {
-  const f = prProviderFixture();
-  f.setProtection({
-    required_signatures: { enabled: true },
-    restrictions: { users: [], teams: [], apps: [] },
-    required_linear_history: { enabled: true },
-  });
-  const p = await f.provider.inspectPr(f.identity);
-  assert.ok(p.mergeBlockers.includes("classic-signature-proof-unsupported"));
-  assert.ok(p.mergeBlockers.includes("classic-update-restriction-unproved"));
-  assert.deepEqual(p.allowedMethods, ["squash"]);
 });
 
 function redirectFixture(routes: Record<string, () => Response>) {
@@ -982,8 +730,6 @@ test("pull-request observation lists every paginated review thread with first an
       latestCommentNodeId: "C3",
     },
   ]);
-  // An unresolved thread on a later page still holds the conversation gate.
-  assert.ok(p.mergeBlockers.includes("unresolved-review-thread"));
 });
 
 function issueEditProvider(issue: { title: string; body: string | null }) {

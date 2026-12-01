@@ -6,7 +6,6 @@ import {
   projectLifecycle,
 } from "./project-lifecycle.js";
 import { DeliveryStore, withdrawChangeRequestsOnReopen } from "./delivery.js";
-import type { ReadinessInputs } from "./delivery-readiness.js";
 import { composeIssueBrief, type IssueCommentsRead } from "./issue-brief.js";
 import { LeadTextStore } from "./lead-text.js";
 import { TaskReviewStore } from "./task-review.js";
@@ -290,34 +289,8 @@ function closureReadinessProof(
   rule: Readiness | null,
   facts: Parameters<typeof evaluateReadiness>[1],
   hasStatus: boolean,
-  frozenFields: ReadinessInputs["components"] | null = null,
 ): boolean {
   const readiness = evaluateReadiness(rule, facts);
-  if (frozenFields && rule) {
-    const replacements = new Map(
-      frozenFields.map((c) => [c.id, c.value ?? []]),
-    );
-    const referenced = rule.conditions.filter(
-      (c) => c.kind === "project-field",
-    );
-    const fields = facts.fields.filter(
-      (f) =>
-        !replacements.has(`project-field:${f.projectNodeId}:${f.fieldNodeId}`),
-    );
-    for (const c of referenced) {
-      const options = replacements.get(
-        `project-field:${c.projectNodeId}:${c.fieldNodeId}`,
-      );
-      if (options)
-        for (const optionNodeId of options)
-          fields.push({
-            projectNodeId: c.projectNodeId,
-            fieldNodeId: c.fieldNodeId,
-            optionNodeId,
-          });
-    }
-    if (evaluateReadiness(rule, { ...facts, fields }).satisfied) return true;
-  }
   return (
     readiness.satisfied ||
     (hasStatus && readiness.unmet.every((c) => c.kind === "status"))
@@ -1528,10 +1501,6 @@ export class GitHubSourceStore {
         rule,
         { ...facts, labels: snapshot.labels },
         snapshot.status !== undefined,
-        new DeliveryStore(this.db).closureProjectFields(
-          String(issue.taskId),
-          operationId,
-        ),
       );
       const hold = priorHold;
       if (
@@ -1742,31 +1711,6 @@ export class GitHubSourceStore {
               : "readiness-lost",
         );
       if (Number(row.ready) !== Number(ready)) {
-        const { version } = this.db
-          .prepare("SELECT version FROM domain_tasks WHERE id = ?")
-          .get(taskId) as { version: number };
-        // The readiness the closure itself removed, were the issue still open.
-        const change =
-          closed &&
-          Number(row.ready) === 1 &&
-          memberships > 0 &&
-          closureReadinessProof(
-            parseRule(config.readiness),
-            facts,
-            external.observedStatus != null,
-            new DeliveryStore(this.db).closureProjectFields(taskId),
-          )
-            ? "closed"
-            : !closed && ready
-              ? "reopened-read"
-              : undefined;
-        if (change)
-          new DeliveryStore(this.db).carryClosureVersionWithinTransaction(
-            taskId,
-            nodeId,
-            version,
-            change,
-          );
         this.db
           .prepare(
             "UPDATE domain_tasks SET ready = ?, readinessRule = ?, version = version + 1 WHERE id = ?",
@@ -1778,8 +1722,6 @@ export class GitHubSourceStore {
         this.db
           .prepare("UPDATE domain_tasks SET readinessRule = ? WHERE id = ?")
           .run(String(config.readiness), taskId);
-      // Every committed source write passes here, whether or not it moved Ready.
-      new DeliveryStore(this.db).observeReadinessInputs(taskId);
     };
     if (this.db.isTransaction) update();
     else transaction(this.db, update);

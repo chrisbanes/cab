@@ -23,7 +23,6 @@ import {
 import type {
   CodeHostDeliveryProvider,
   CodeHostProviderFactory,
-  RepositoryRequirements,
 } from "./code-host.js";
 import {
   type AdoptFunction,
@@ -33,13 +32,11 @@ import {
   fetchBranchHead,
 } from "./git-fetch.js";
 import { pushTaskCommit } from "./git-push.js";
-import {
-  type AdoptionContext,
-  type PrIdentity,
-  type PublicationContext,
-  type PushFunction,
-  mergeGateReasons,
-  requiredCheckSources,
+import type {
+  AdoptionContext,
+  PrIdentity,
+  PublicationContext,
+  PushFunction,
 } from "./github-delivery.js";
 import { type GitLabSeams, codeHostToken } from "./gitlab-credentials.js";
 import {
@@ -76,7 +73,6 @@ const mergeRequestSchema = z.object({
   ...mergeRequestFields,
   state: z.enum(["opened", "locked", "merged", "closed"]),
   diff_refs: z.object({ base_sha: sha.nullable() }).nullable(),
-  detailed_merge_status: z.string().nullish(),
   merge_when_pipeline_succeeds: z.boolean().nullish(),
   head_pipeline: z
     .object({
@@ -106,30 +102,11 @@ const discussionSchema = z.object({
   individual_note: z.boolean(),
   notes: z.array(noteSchema).min(1),
 });
-/** The project settings that decide how a merge request may merge. */
+/** The project's identity, which every request and Git transport is checked against. */
 const projectSchema = z.object({
   id: z.number().int(),
   path_with_namespace: z.string(),
-  squash_option: z.string().nullish(),
-  merge_trains_enabled: z.boolean().nullish(),
-  /** "Pipelines must succeed": GitLab then requires the pipeline before merging. */
-  only_allow_merge_if_pipeline_succeeds: z.boolean().nullish(),
 });
-/** What the project's settings require before a merge, and which merge methods they allow. */
-function projectRequirements(
-  project: z.output<typeof projectSchema>,
-): RepositoryRequirements {
-  return {
-    hostChecks: project.only_allow_merge_if_pipeline_succeeds
-      ? [{ name: "pipeline" }]
-      : [],
-    // The project's merge method decides the commit shape; rebase is a separate API cab does not call.
-    allowedMethods: [
-      ...(project.squash_option === "always" ? [] : (["merge"] as const)),
-      ...(project.squash_option === "never" ? [] : (["squash"] as const)),
-    ],
-  };
-}
 type Discussion = z.output<typeof discussionSchema>;
 type MergeRequest = z.output<typeof mergeRequestSchema>;
 
@@ -456,15 +433,11 @@ export class GitLabHttpDeliveryProvider implements CodeHostDeliveryProvider {
         );
   }
   async inspectPr(identity: PrIdentity): Promise<PrDeliveryObservation> {
-    return this.observe(
-      await this.projectInfo(identity.repositoryId),
-      identity,
-    );
+    // The link is verified against the project before the merge request is read.
+    await this.projectInfo(identity.repositoryId);
+    return this.observe(identity);
   }
-  private async observe(
-    project: z.output<typeof projectSchema>,
-    identity: PrIdentity,
-  ): Promise<PrDeliveryObservation> {
+  private async observe(identity: PrIdentity): Promise<PrDeliveryObservation> {
     const id = identity.repositoryId;
     const mr = await this.boundMergeRequest({
       repositoryId: id,
@@ -525,31 +498,6 @@ export class GitLabHttpDeliveryProvider implements CodeHostDeliveryProvider {
           },
         ]
       : [];
-    const { hostChecks, allowedMethods } = projectRequirements(project);
-    // GitLab's own verdict covers approvals, discussions and pipelines.
-    const mergeBlockers = mergeGateReasons({
-      draft: mr.draft,
-      merged: mr.state === "merged",
-      state: mr.state === "opened" ? "OPEN" : "CLOSED",
-      mergeable: "MERGEABLE",
-      mergeStateStatus: "CLEAN",
-      queue: false,
-      reviewDecision: null,
-      unresolvedThreads: false,
-      headSha: mr.sha,
-      baseSha: mr.diff_refs.base_sha,
-      strict: false,
-      deployments: [],
-      requiredEnvironments: [],
-      checks,
-      hostChecks,
-      unsupportedRules: [],
-      allowedMethods,
-    });
-    if (mr.detailed_merge_status !== "mergeable")
-      mergeBlockers.push(
-        `merge-status-${mr.detailed_merge_status ?? "unproved"}`,
-      );
     return prObservationSchema.parse({
       repositoryId: id,
       nodeId: String(mr.id),
@@ -570,10 +518,6 @@ export class GitLabHttpDeliveryProvider implements CodeHostDeliveryProvider {
       checks,
       feedback,
       reviewThreads,
-      mergeBlockers,
-      requiredChecks: requiredCheckSources(hostChecks),
-      closedIssueNodeIds: [],
-      allowedMethods,
     });
   }
   /** The merge request's newest pipeline at its head; null when there is none or it cannot be read. */

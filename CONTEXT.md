@@ -221,13 +221,6 @@ A registered change request that no longer counts toward its task: it closed wit
 merge, its task closed while it was open, or its task was reopened. cab stops reading it and
 never closes it on the code host. Its agent registers it again to bring it back.
 
-**Code-host required checks**:
-The checks a code host itself requires before merging into a repository's base:
-GitHub ruleset and classic branch protection status checks, or GitLab's `pipeline`
-when the project's "Pipelines must succeed" setting is on. cab reads them fresh; a
-project configures no checks, merge method or completion mode of its own.
-_Avoid_: Required checks when only one source is meant
-
 **External reference**:
 The stable identity of a task's corresponding item in an external system, independent of which sources discover it.
 _Avoid_: Source configuration when referring to external task identity

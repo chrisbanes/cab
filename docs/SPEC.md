@@ -586,11 +586,6 @@ names what it waits on, such as "Completes when change request #123 merges or cl
 can still cancel it. Anyone's closure, including collaborators, automation and bots,
 completes the task; the record keeps provider closure distinct from cab or manual
 completion. Provider closure never resolves uncertain execution or clears other holds.
-When proving an own confirmed `issue.close`, a current, complete, uninvalidated settlement
-can also establish the readiness that the close removed by moving a referenced Project
-field from an accepted option set to a different nonempty unaccepted set. The same item
-and rule must still apply, and every other referenced input is compared; attribution,
-membership, execution and independent holds remain subject to their existing gates.
 Reopening returns a provider-completed task to open and recomputes readiness from the
 rule; reopening grants no readiness and keeps any closure hold. A task the operator
 reopens while its issue stays closed is completed again once settled. Changing the
@@ -3495,7 +3490,9 @@ A store migration (startup migration level 48), recorded once in `delivery_migra
 
 `cab delivery configure PROJECT_ID` prepares a `delivery.configure` change document, as the other configuration commands do, and `cab project apply --file` sends it with the shared request ID, dry run, journal and exit codes. `--credential-ref env:NAME|gh:github.com|none` and `--branch-prefix PREFIX | --branch-prefix-default` set the credential and the prefix; the grants, including those the read withholds, are kept. A command that changes nothing writes no document.
 
-Each read of a registered change request still records merge blockers from the code host's requirements (GitHub's ruleset and classic branch protection, or GitLab's own merge status and its `pipeline` check when "Pipelines must succeed" is on). cab takes no merge, so nothing acts on them.
+A read of a registered change request records its state, draft status, head, checks, feedback and review threads. cab takes no merge, so a read no longer records merge blockers, the checks a merge would require, the allowed merge methods or the issues a merge closed; an observation an earlier build recorded keeps them as history. A change in mergeability alone (a conflict, a base that moved, a merge rule) is no longer a new fact, so it does not wake the agent; a change in checks, feedback, review threads, head or state does.
+
+A store migration (startup migration level 49), recorded once in `delivery_migrations`, does two things. It drops those fields from each registered change request's last observation and takes its digest again, keeping the revision, so the first read after the upgrade is not a new fact and wakes no agent (`merge-gate-fields-removed-v1`). And it supersedes every recorded own closure an earlier build's `pr.merge` made, one with a closer change request, so the task's provider closure completes it once its other gates clear: only a recorded `issue.close` with no closer stays cab's own. In the same step, an open task held for proof of an own closure (`closure-read-unavailable` or `closure-attribution-unproved`) with no own `issue.close` is held as `closed`, the provider-closure path, rather than until its issue is reopened (`merge-closures-not-own-v1`). That step runs once the source tables exist, so an older store whose legacy closures move into them during the upgrade is settled too. A change request row that does not parse is left as it is.
 
 cab takes no change request action (`pr.create`, `pr.edit`, `pr.ready`, `pr.merge`, `pr.update-branch`, `pr.thread.reply`, `pr.thread.resolve`), no `issue.labels` and no `issue.close`: a request of one of those kinds is refused when it is parsed, before anything is recorded, and no provider implements them. An action of those kinds an earlier build took stays readable as history in `cab delivery get` and the task's Changes tab; the upgrade past agents' delivery actions settled every one left unfinished, and none is read back or retried. A guarded PR binding is history only: nothing reads it live, refreshes it or completes a task from it.
 
@@ -3531,7 +3528,7 @@ creates retain uncertainty across restart; a missing marker cannot authorize rep
 Only positively confirmed transient no-effect failures receive up to two retries,
 each made by reconciliation once any provider rate-limit resume time has passed.
 
-On a GitLab link cab reads the merge requests an agent registers: the head pipeline is the one check, named `pipeline`; discussions are the feedback and resolvable discussions are the review threads; system notes are not feedback. An unchanged merge request has an unchanged observation, so a poll wakes the lead only for a new fact.
+On a GitLab link cab reads the merge requests an agent registers: the head pipeline is the one check, named `pipeline`; discussions are the feedback and resolvable discussions are the review threads; system notes are not feedback. GitLab clears a merge request's head pipeline when it retargets it after its target branch is removed, so a merge request with none reads its newest pipeline at the head from its pipeline list instead. A merged results pipeline is not a `pipeline` check, because its commit is the merge ref. Approvals are not read: `reviewDecision` stays null. An unchanged merge request has an unchanged observation, so a poll wakes the lead only for a new fact.
 
 A GitLab request that is answered 429 was not processed, so cab sends it again, a write included, after the
 wait the response names: `Retry-After` (seconds, or an HTTP date), otherwise `RateLimit-Reset` (a Unix time)
@@ -3548,17 +3545,6 @@ failed Git push or fetch drops it for the next attempt, and configuring the cred
 `glab auth login` as another account made outside cab can leave delivery acting as the previous account for up to
 those 5 minutes, or until its first 401; Settings and readiness always resolve the login afresh. An `env:` credential is read as it is every time. Merge
 requests, discussions, branches and pipelines are always read fresh, so no decision rests on a kept read.
-
-A GitLab merge request reports no merge blocker only when it is open, not a draft, its
-`detailed_merge_status` is exactly `mergeable`, GitLab allows some merge method, some check is
-required, and every check the code host requires passed on the head commit (the head pipeline,
-named `pipeline`). GitLab clears a merge request's head pipeline when it retargets it after its
-target branch is removed, so a merge request with none reads its newest pipeline at the head from
-its pipeline list instead. Otherwise the observation lists `pr-not-open`, `pr-draft`,
-`no-required-checks`, `merge-method-unavailable`, `check-<name>-unproved` or
-`merge-status-<status>` (`merge-status-unproved` when GitLab reports none). Approvals are not read
-(`reviewDecision` stays null), and a merged results pipeline is not a `pipeline` check because its
-commit is the merge ref.
 
 On a Jira issue the issue actions use the same lifecycle, granted per Jira project: the target is the
 Jira project ID as the repository, the key's number and the issue ID as the node ID. Only

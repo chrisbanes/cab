@@ -5,7 +5,6 @@ import type {
   ExternalAction,
   PrDeliveryObservation,
   ProviderActionObservation,
-  RequiredCheck,
 } from "../core/delivery.js";
 import type { StoredRepositoryLink } from "../core/repository-links.js";
 import type {
@@ -40,10 +39,6 @@ export interface CodeHostDeliveryProvider {
     record: DeliveryActionRecord,
   ): Promise<ProviderActionObservation>;
   inspectPr(identity: PrIdentity): Promise<PrDeliveryObservation>;
-}
-export interface RepositoryRequirements {
-  hostChecks: RequiredCheck[];
-  allowedMethods: PrDeliveryObservation["allowedMethods"];
 }
 /** Builds the provider for a project's repository on `host`. */
 export type CodeHostProviderFactory = (
