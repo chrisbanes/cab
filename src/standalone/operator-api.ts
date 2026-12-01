@@ -3315,7 +3315,8 @@ export class OperatorApi {
     };
     // The Inbox lists a task's request while its episode is actionable and the task isn't
     // snoozed, so the tab reads the same.
-    const inbox = d.taskInbox(taskId);
+    const inbox = d.taskInbox(taskId),
+      message = d.taskMessage(taskId);
     const inboxTabOf = inboxTab(
       String(task.state),
       this.service
@@ -3325,7 +3326,15 @@ export class OperatorApi {
       inbox.snoozedUntil !== null,
     );
     return {
-      summary: { ...summary, inboxTab: inboxTabOf, ...inbox },
+      summary: {
+        ...summary,
+        inboxTab: inboxTabOf,
+        message: message && {
+          sender: this.safe(message.sender, excluded),
+          source: this.safe(message.source, excluded),
+        },
+        ...inbox,
+      },
       view,
       excluded,
     };
@@ -4017,6 +4026,7 @@ export class OperatorApi {
           projectName: summary.project.name,
           taskTitle: summary.title,
           agent: summary.lead,
+          message: summary.message,
           priority: summary.priority,
           prioritySetBy: summary.prioritySetBy,
           evidence: `/tasks/${taskId}#conversation`,
@@ -4492,6 +4502,7 @@ export class OperatorApi {
         .leadBindings()
         .find((b) => String(b.taskId) === taskId)?.assignmentId ?? null;
     const issueBrief = this.service.githubSources().issueBrief(taskId),
+      message = d.taskMessage(taskId),
       repositoryLinks = d.repositoryLinks(projectId).links;
     const data = {
       project: this.project(p, excluded),
@@ -4505,6 +4516,13 @@ export class OperatorApi {
           this.disclosable(t.outcome, excluded),
         issueBrief: this.safe(issueBrief?.text, excluded, issueBriefByteLimit),
         issueBriefTruncated: issueBrief?.truncated ?? false,
+        message: message && {
+          sender: this.safe(message.sender, excluded),
+          source: this.safe(message.source, excluded),
+          // A link redaction changed is withheld, never opened.
+          link: this.exact(message.link, excluded),
+          text: this.safe(message.text, excluded),
+        },
         version: Number(t.version),
         state: t.state,
         ready: Boolean(t.ready),

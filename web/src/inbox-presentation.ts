@@ -635,3 +635,24 @@ export function settleSends<T>(
     refused: states.filter((s) => s !== "recorded" && s !== "unknown").length,
   };
 }
+
+/** Who wrote a message item's message, and where it came from: "From Ann · Gmail". */
+export const messageSenderText = (message: {
+  sender: string | null;
+  source: string | null;
+}) =>
+  `From ${message.sender ?? "an unavailable sender"}${message.source ? ` · ${message.source}` : ""}`;
+
+/** The message's link and the host it opens, when it is http(s); anything else is no link. */
+export function messageLink(
+  link: string | null,
+): { href: string; host: string } | null {
+  try {
+    const url = link ? new URL(link) : null;
+    return url && ["http:", "https:"].includes(url.protocol)
+      ? { href: link!, host: url.host }
+      : null;
+  } catch {
+    return null;
+  }
+}

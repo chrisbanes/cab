@@ -3,6 +3,7 @@ import {
   initializedWorkspaceLifecycle,
 } from "./workspace-lifecycle.js";
 import { taskPrioritySchema } from "./task-priority.js";
+import { type TaskMessage, taskMessageSchema } from "./task-message.js";
 import {
   initializeReasoningSummaryStorage,
   eraseReasoningSummaries,
@@ -284,6 +285,8 @@ const commandSchema = z.discriminatedUnion("type", [
       /** The task whose agent creates this one; required when `actor` is `agent`. */
       agentTaskId: id.optional(),
       priority: taskPrioritySchema.optional(),
+      /** A message from a person the task carries, as untrusted data. */
+      message: taskMessageSchema.optional(),
     })
     .strict(),
   z
@@ -1183,6 +1186,13 @@ export class DomainStore {
             CHECK(prioritySetBy IN ('agent','operator'));
           ALTER TABLE domain_tasks ADD COLUMN snoozedUntil INTEGER;
         `);
+      // Added by ALTER after the priority columns, so dropping it restores the exact level 49 schema.
+      if (
+        !(
+          this.db.prepare("PRAGMA table_info(domain_tasks)").all() as Row[]
+        ).some((column) => column.name === "message")
+      )
+        this.db.exec("ALTER TABLE domain_tasks ADD COLUMN message TEXT");
       // Added by ALTER on every database, so dropping it restores the exact level 42 schema.
       if (
         !(
@@ -2347,6 +2357,17 @@ export class DomainStore {
     };
   }
 
+  /** The message from a person the task carries; null when it has none. */
+  taskMessage(taskId: string): TaskMessage | null {
+    const { message } = this.required(
+      "SELECT message FROM domain_tasks WHERE id = ?",
+      id.parse(taskId),
+    );
+    return message === null
+      ? null
+      : taskMessageSchema.parse(JSON.parse(String(message)));
+  }
+
   profile(profileId: string): Row {
     return this.required(
       "SELECT id, version, name, summary, instructions, capabilities, revoked, avatar FROM profiles WHERE id = ?",
@@ -3172,6 +3193,10 @@ export class DomainStore {
               "UPDATE domain_tasks SET priority = ?, prioritySetBy = ? WHERE id = ?",
             )
             .run(command.priority, command.actor, command.taskId);
+        if (command.message)
+          this.db
+            .prepare("UPDATE domain_tasks SET message = ? WHERE id = ?")
+            .run(JSON.stringify(command.message), command.taskId);
         if (command.agentTaskId)
           this.db
             .prepare(

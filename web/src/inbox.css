@@ -155,6 +155,19 @@
   font-size: var(--type-xs);
   color: var(--fg-2);
 }
+/* The agent, and beside it the person who wrote a message item's message. */
+.inbox-row-people {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-4) var(--space-8);
+  min-width: 0;
+}
+.inbox-row-sender {
+  font-size: var(--type-xs);
+  color: var(--fg-2);
+  overflow-wrap: anywhere;
+}
 .inbox-row-meta {
   font-size: var(--type-xs);
   color: var(--fg-3);

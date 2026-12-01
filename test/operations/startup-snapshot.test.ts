@@ -858,8 +858,14 @@ function restoreDraftingSchema25(db: DatabaseSync) {
     DROP TABLE drafting_runs_new;`);
 }
 
-/** Undo level 47, which added only the schedule tables. */
+/** Undo level 50, which added only the message a message item carries. */
+function undoTaskMessages(db: DatabaseSync) {
+  db.exec("ALTER TABLE domain_tasks DROP COLUMN message");
+}
+
+/** Undo level 50; levels 49 and 48 changed only data and level 47 added only the schedule tables. */
 function undoSchedules(db: DatabaseSync) {
+  undoTaskMessages(db);
   db.exec(
     "DROP TABLE IF EXISTS schedules; DROP TABLE IF EXISTS scheduled_runs;",
   );
@@ -1128,6 +1134,8 @@ function restoreRequestSchema21(db: DatabaseSync) {
 
 /** The schema digest each migration level created. Append an entry with every level bump. */
 const SCHEMA_PINS: Record<number, string> = {
+  // The message a message item carries.
+  50: "af7f74949c83cfff52232c0c47a496f1cc4b79b612e515ef724db4dcf289f98b",
   // Data only: a registered change request's observation drops the merge gate's fields.
   49: "cd3f51440087e7645c650abdb355089c9e29c8f6fcb555a6a9a9093f9a72c81f",
   // Data only: a delivery policy keeps its credential, branch prefix and the grants a project still configures.
@@ -2452,6 +2460,57 @@ test("snooze and priority migration snapshots level 45 and leaves every task at 
   }
 });
 
+test("message item migration snapshots level 49 and leaves every task without a message", async () => {
+  const dirs = layout();
+  const projectId = randomUUID(),
+    profileId = randomUUID(),
+    taskId = randomUUID();
+  try {
+    await run(dirs.data, 49);
+    const before = new DatabaseSync(join(dirs.data, "standalone.sqlite"));
+    const seed = new DomainStore(before);
+    const operator = (body: Record<string, unknown>) =>
+      seed.execute({ key: randomUUID(), actor: "operator", ...body } as never);
+    operator({
+      type: "profile.create",
+      profileId,
+      name: "Lead",
+      instructions: "Work",
+      capabilities: "work",
+    });
+    operator({
+      type: "project.create",
+      projectId,
+      name: "Retained tasks",
+      leadProfileId: profileId,
+    });
+    operator({
+      type: "task.create",
+      projectId,
+      taskId,
+      title: "Existing",
+      outcome: "Do it",
+    });
+    undoTaskMessages(before);
+    before.close();
+    assert.equal(schemaDigest(dirs.data), SCHEMA_PINS[49]);
+    await run(dirs.data);
+    const snapshot = readStartupState(dirs.data)?.snapshot;
+    assert.equal(snapshot?.from, 49);
+    assert.ok(snapshot?.path);
+    assert.equal(schemaDigest(snapshot.path), SCHEMA_PINS[49]);
+    assert.equal(schemaDigest(dirs.data), SCHEMA_PINS[MIGRATION_LEVEL]);
+    const after = new DatabaseSync(join(dirs.data, "standalone.sqlite"));
+    try {
+      assert.equal(new DomainStore(after).taskMessage(taskId), null);
+    } finally {
+      after.close();
+    }
+  } finally {
+    dirs.cleanup();
+  }
+});
+
 test("schedule migration snapshots level 46 and adds the empty schedule tables", async () => {
   const dirs = layout();
   try {
@@ -2461,7 +2520,7 @@ test("schedule migration snapshots level 46 and adds the empty schedule tables",
     before.close();
     await run(dirs.data);
     assert.equal(readStartupState(dirs.data)?.snapshot?.from, 46);
-    assert.equal(schemaDigest(dirs.data), SCHEMA_PINS[47]);
+    assert.equal(schemaDigest(dirs.data), SCHEMA_PINS[MIGRATION_LEVEL]);
   } finally {
     dirs.cleanup();
   }

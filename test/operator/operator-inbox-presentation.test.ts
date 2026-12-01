@@ -21,6 +21,8 @@ import {
   requestKindLabel,
   taskAttentionProjection,
   taskContext,
+  messageLink,
+  messageSenderText,
 } from "../../web/src/inbox-presentation.js";
 import {
   emptyTabText,
@@ -132,6 +134,7 @@ const item = (
   projectName: "P",
   taskTitle: "T",
   agent: null,
+  message: null,
   priority: "normal",
   prioritySetBy: null,
   requestingAssignmentId: null,
@@ -1589,4 +1592,26 @@ test("a visibility change resends only the commands whose reply was lost", () =>
     unconfirmed: [],
     refused: 0,
   });
+});
+
+test("a message item names its sender and source, and links only to an http(s) message", () => {
+  assert.equal(
+    messageSenderText({ sender: "Ann Lee", source: "Slack #team" }),
+    "From Ann Lee · Slack #team",
+  );
+  assert.equal(
+    messageSenderText({ sender: "Ann Lee", source: null }),
+    "From Ann Lee",
+  );
+  assert.equal(
+    messageSenderText({ sender: null, source: "Gmail" }),
+    "From an unavailable sender · Gmail",
+  );
+  assert.deepEqual(messageLink("https://mail.example.com/m/1"), {
+    href: "https://mail.example.com/m/1",
+    host: "mail.example.com",
+  });
+  assert.equal(messageLink("javascript:alert(1)"), null);
+  assert.equal(messageLink("not a url"), null);
+  assert.equal(messageLink(null), null);
 });

@@ -48,6 +48,7 @@ import {
   requestHeading,
   requestIdentity,
   requestKindLabel,
+  messageSenderText,
 } from "./inbox-presentation.js";
 import { clockLabel } from "./presentation.js";
 import { inboxSummaryOf, requestKindIcons } from "./request-presentation.js";
@@ -532,7 +533,14 @@ export function Inbox({
           </span>
         )}
         {isTaskInboxItem(item) && (
-          <AgentChip className="inbox-row-agent" agent={item.agent} />
+          <span className="inbox-row-people">
+            <AgentChip className="inbox-row-agent" agent={item.agent} />
+            {item.message && (
+              <span className="inbox-row-sender">
+                {messageSenderText(item.message)}
+              </span>
+            )}
+          </span>
         )}
         {((isTaskInboxItem(item) && item.requesterName) ||
           item.createdAt !== null) && (

@@ -142,7 +142,11 @@ import {
   type TimelineEntry,
   type TimelineWindow,
 } from "./task-conversation-model.js";
-import { taskAttentionProjection } from "./inbox-presentation.js";
+import {
+  messageLink,
+  messageSenderText,
+  taskAttentionProjection,
+} from "./inbox-presentation.js";
 import { Ellipsis } from "lucide-react";
 import {
   type TaskHeaderReport,
@@ -3053,7 +3057,8 @@ export function TaskWorkspace({
                   changed();
                   requestAnimationFrame(() => reveal("review"));
                 }}
-                open={state.inspectorOpen ?? false}
+                // A message item's message is its main content, so its details start open.
+                open={state.inspectorOpen ?? data.task.message !== null}
                 onToggle={(open) => {
                   if (state.inspectorOpen === open) return;
                   state.inspectorOpen = open;
@@ -3372,6 +3377,38 @@ export function TaskWorkspace({
                     )}
                   </details>
                 </section>
+                {data.task.message && (
+                  <section id="message" aria-labelledby="message-heading">
+                    <h3 id="message-heading" className="section-heading">
+                      Message
+                    </h3>
+                    <p className="metadata muted">
+                      {messageSenderText(data.task.message)}
+                    </p>
+                    <blockquote className="message-quote">
+                      <Literal text={data.task.message.text} />
+                    </blockquote>
+                    {(() => {
+                      const link = messageLink(data.task.message.link);
+                      return (
+                        link && (
+                          <a
+                            href={link.href}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            referrerPolicy="no-referrer"
+                          >
+                            Open message ({link.host})
+                            <span className="sr-only">
+                              {" "}
+                              (opens in a new tab)
+                            </span>
+                          </a>
+                        )
+                      );
+                    })()}
+                  </section>
+                )}
                 {data.task.issueBrief !== null && (
                   <section id="issue-brief">
                     <details

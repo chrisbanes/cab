@@ -67,6 +67,16 @@ export function InboxContext({
       <dl>
         <dt>Lead</dt>
         <dd>{context.lead}</dd>
+        {item.message && (
+          <>
+            <dt>From</dt>
+            <dd>
+              {[item.message.sender ?? "Unavailable", item.message.source]
+                .filter(Boolean)
+                .join(" · ")}
+            </dd>
+          </>
+        )}
         {item.requesterName && (
           <>
             <dt>Requester</dt>

@@ -1601,3 +1601,10 @@ a.task-source-chip:hover {
 [data-blocked-lead] {
   margin-block-end: var(--space-12);
 }
+
+/* A message item's quoted message: the sender's text as written, set off as a quote. */
+.task-workspace .message-quote {
+  margin: 8px 0;
+  padding-left: 12px;
+  border-left: 2px solid var(--line);
+}

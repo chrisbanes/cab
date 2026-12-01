@@ -51,6 +51,7 @@ import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { LeadTextStore } from "../core/lead-text.js";
 import { leadTaskSection, type TaskText } from "./lead-text-prompt.js";
+import { taskMessagePromptSection } from "../core/task-message.js";
 import { z } from "zod";
 import {
   credentialFreeEnvironment,
@@ -10066,6 +10067,11 @@ export class StandaloneService {
   private leadRequestText(request: TurnRequest, text: LeadTurnText): string {
     const coordination = this.started().coordination;
     const parts = [leadTaskSection(text.current, text.confirmed)];
+    // A thread's first turn carries the task's message; later turns already have it.
+    const message = text.confirmed
+      ? null
+      : this.domain().taskMessage(String(request.taskId));
+    if (message) parts.push(taskMessagePromptSection(message));
     // A retry or shutdown requeue carries what its original request had bound.
     const delivery = text.lineage
       .map((workId) => coordination.deliveryForWork(workId))

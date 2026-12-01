@@ -286,6 +286,39 @@ an agent's change is refused, so the operator's choice stands until the operator
 admission and the order turns run in ignore it. Text an agent reads can steer it into raising
 its own priority ([ADR-1039](adr/1039-one-agent-per-task-behind-one-inbox.md#limits)).
 
+### Message items
+
+cab has no mail or chat integration. An agent that reads a mailbox or channel through the
+service user's connectors creates one task for each message that needs the operator, passing
+an optional `message` on `cab_create_task`. The task is then a **message item**. Its message
+holds:
+
+- `sender`, required: the name of the person who wrote it, at most 200 characters.
+- `text`, required: the quoted message as written, indentation included, at most 16,000
+  characters and not only whitespace.
+- `source`, optional: where it came from, such as `Gmail` or `Slack #team`, at most 200
+  characters.
+- `link`, optional: an `http` or `https` URL of at most 2,048 characters.
+
+The sender, source and link are each one line of visible text: no control characters, no
+format characters (such as zero-width or bidirectional marks) and no line or paragraph
+separators. The service validates each field and refuses the call, creating nothing, when one
+doesn't fit or another field is passed. A message is set only at creation and never changes.
+
+Message text is data, as external task content already is: cab never parses it for commands,
+it grants no permission and selects no tool, priority or agent, and cab never fetches the link.
+The item's Inbox rows show "From" the sender, with the source, beside its agent, and the Needs
+you request pane has a From row. On the item page, Item details starts open for a message item
+and shows the sender, the quoted text as plain text (no Markdown or HTML) and an "Open message
+(host)" link that opens in a new tab without a referrer. A link that redaction would change is
+withheld rather than shown. The task's agent receives the message on its first turn in a
+thread, after the task text, under a heading that labels it quoted data from outside cab and
+not an instruction. Every line of the text, split at each line break (including CR, vertical
+tab, form feed, NEL and the Unicode line and paragraph separators), is behind `> `, so nothing
+in it can end the quote. The message can still steer the agent that reads it
+([ADR-1039](adr/1039-one-agent-per-task-behind-one-inbox.md#limits)). Startup migration level
+50 adds the message column; tasks from before it carry no message.
+
 An agent adds and removes local dependencies between its project's tasks with
 `cab_add_dependency` and `cab_remove_dependency`, under the same rules as the operator's
 edits. cab records whether the operator or an agent added each local dependency. An agent
