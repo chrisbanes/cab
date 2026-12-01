@@ -1092,7 +1092,7 @@ export const projectDeletionInventory = {
     ownership: "taskId in T OR workId in W OR assignmentId in A",
   },
   local_dependencies: {
-    columns: ["taskId", "blockerTaskId"],
+    columns: ["taskId", "blockerTaskId", "agentAdded"],
     ownership: "taskId or blockerTaskId in T",
   },
   agent_created_tasks: {
@@ -1100,6 +1100,14 @@ export const projectDeletionInventory = {
     ownership: "taskId, rootTaskId or creatorTaskId in T",
   },
   dependency_resumes: {
+    columns: ["taskId"],
+    ownership: "taskId in T",
+  },
+  dependency_edit_versions: {
+    columns: ["taskId", "version"],
+    ownership: "taskId in T",
+  },
+  creation_cap_refusals: {
     columns: ["taskId"],
     ownership: "taskId in T",
   },

@@ -1520,7 +1520,11 @@ export function deletionOwnedSeedRows(i: DeletionSeedIdentity) {
     {
       shared: false,
       table: "local_dependencies",
-      values: { taskId: i.taskId, blockerTaskId: i.blockerTaskId },
+      values: {
+        taskId: i.taskId,
+        blockerTaskId: i.blockerTaskId,
+        agentAdded: 1,
+      },
     },
     {
       shared: false,
@@ -1534,6 +1538,16 @@ export function deletionOwnedSeedRows(i: DeletionSeedIdentity) {
     {
       shared: false,
       table: "dependency_resumes",
+      values: { taskId: i.taskId },
+    },
+    {
+      shared: false,
+      table: "dependency_edit_versions",
+      values: { taskId: i.taskId, version: 2 },
+    },
+    {
+      shared: false,
+      table: "creation_cap_refusals",
       values: { taskId: i.taskId },
     },
     {

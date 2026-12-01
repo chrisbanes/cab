@@ -942,6 +942,13 @@ export class DomainStore {
         CREATE TABLE IF NOT EXISTS dependency_resumes (
           taskId TEXT PRIMARY KEY REFERENCES domain_tasks(id)
         );
+        CREATE TABLE IF NOT EXISTS dependency_edit_versions (
+          taskId TEXT NOT NULL REFERENCES domain_tasks(id), version INTEGER NOT NULL,
+          PRIMARY KEY(taskId, version)
+        );
+        CREATE TABLE IF NOT EXISTS creation_cap_refusals (
+          taskId TEXT PRIMARY KEY REFERENCES domain_tasks(id)
+        );
         CREATE TABLE IF NOT EXISTS command_receipts (
           scope TEXT NOT NULL, key TEXT NOT NULL, payloadHash TEXT NOT NULL,
           result TEXT NOT NULL, PRIMARY KEY(scope, key)
@@ -1096,6 +1103,17 @@ export class DomainStore {
       if (!profileColumns.some((column) => column.name === "summary"))
         this.db.exec(
           "ALTER TABLE profiles ADD COLUMN summary TEXT NOT NULL DEFAULT ''",
+        );
+      // Added by ALTER on every database, so dropping it restores the exact level 42 schema.
+      if (
+        !(
+          this.db
+            .prepare("PRAGMA table_info(local_dependencies)")
+            .all() as Row[]
+        ).some((column) => column.name === "agentAdded")
+      )
+        this.db.exec(
+          "ALTER TABLE local_dependencies ADD COLUMN agentAdded INTEGER NOT NULL DEFAULT 0",
         );
       // Added by ALTER on every database, so dropping it restores the exact level 41 schema.
       if (!profileColumns.some((column) => column.name === "avatar"))
@@ -1258,8 +1276,15 @@ export class DomainStore {
     });
   }
 
-  execute<C extends DomainCommand>(input: C): DomainCommandResultMap[C["type"]];
-  execute(input: DomainCommand): DomainCommandResultMap[DomainCommand["type"]] {
+  /** `within` runs in the command's transaction, after it applies, on a fresh command only. */
+  execute<C extends DomainCommand>(
+    input: C,
+    within?: () => void,
+  ): DomainCommandResultMap[C["type"]];
+  execute(
+    input: DomainCommand,
+    within?: () => void,
+  ): DomainCommandResultMap[DomainCommand["type"]] {
     const command = parseCommand(input);
     const legacyLinks =
       command.type === "github.configure" && command.repositories !== undefined;
@@ -1285,7 +1310,7 @@ export class DomainStore {
         );
       throw new Error("Linked repositories require asynchronous verification");
     }
-    return this.executeParsed(command).result;
+    return this.executeParsed(command, undefined, within).result;
   }
 
   /** Verifies every link's checkout, then records the project's repository links. */
@@ -1642,6 +1667,7 @@ export class DomainStore {
   private executeParsed(
     command: ParsedCommand,
     verifiedRepositories?: LinkedRepository[],
+    within?: () => void,
   ): DomainCommandOutcome {
     this.preflightOperatorProjectCommand(command);
     const scope = scopeOf(command);
@@ -1695,6 +1721,7 @@ export class DomainStore {
           "INSERT INTO command_receipts (scope, key, payloadHash, result) VALUES (?, ?, ?, ?)",
         )
         .run(scope, command.key, hash, JSON.stringify(result.result));
+      within?.();
       return { outcome: result, recorded: true };
     });
     if (outcome.recorded)
@@ -2945,7 +2972,7 @@ export class DomainStore {
         if (rootTaskId && this.createdBeneath(rootTaskId) >= rootTaskCap)
           throw new DomainPolicyError(
             "forbidden",
-            `Creation cap reached: ${rootTaskCap} tasks were already created beneath this task's root task. The operator was asked to review it.`,
+            `Creation cap reached: ${rootTaskCap} tasks were already created beneath this task's root task.`,
           );
         this.db
           .prepare("INSERT INTO tasks (id, projectId, title) VALUES (?, ?, ?)")
@@ -3661,15 +3688,30 @@ export class DomainStore {
             "invalid-input",
             "Task cannot block itself",
           );
-        if (
-          command.type === "dependency.remove" &&
-          command.agentTaskId === command.taskId
-        )
-          throw new DomainPolicyError(
-            "forbidden",
-            "An agent cannot remove a blocker from its own task",
-          );
+        if (command.type === "dependency.remove" && command.agentTaskId) {
+          if (command.agentTaskId === command.taskId)
+            throw new DomainPolicyError(
+              "forbidden",
+              "An agent cannot remove a blocker from its own task",
+            );
+          if (
+            this.one(
+              "SELECT 1 AS present FROM local_dependencies WHERE taskId = ? AND blockerTaskId = ? AND agentAdded = 0",
+              command.taskId,
+              command.blockerTaskId,
+            )
+          )
+            throw new DomainPolicyError(
+              "forbidden",
+              "Only the operator can remove a dependency the operator added",
+            );
+        }
         if (command.type === "dependency.add") {
+          if (command.agentTaskId && blocker.state === "cancelled")
+            throw new DomainPolicyError(
+              "invalid-input",
+              "A cancelled task can't be a blocker: it will never be done",
+            );
           if (this.importedTask(command.taskId))
             throw new DomainConflictError(
               "Imported dependent cannot own a local dependency edge",
@@ -3688,9 +3730,13 @@ export class DomainStore {
             );
           this.db
             .prepare(
-              "INSERT INTO local_dependencies (taskId, blockerTaskId) VALUES (?, ?)",
+              "INSERT INTO local_dependencies (taskId, blockerTaskId, agentAdded) VALUES (?, ?, ?)",
             )
-            .run(command.taskId, command.blockerTaskId);
+            .run(
+              command.taskId,
+              command.blockerTaskId,
+              Number(command.agentTaskId !== undefined),
+            );
           // Its agent resumes with the blockers' results once none blocks.
           this.db
             .prepare(
@@ -3712,6 +3758,12 @@ export class DomainStore {
         );
         this.db
           .prepare("UPDATE domain_tasks SET version = version + 1 WHERE id = ?")
+          .run(command.taskId);
+        // A never-started first turn takes this version: only its blockers changed.
+        this.db
+          .prepare(
+            "INSERT INTO dependency_edit_versions (taskId, version) SELECT id, version FROM domain_tasks WHERE id = ?",
+          )
           .run(command.taskId);
         return this.task(command.taskId);
       }
@@ -4023,6 +4075,21 @@ export class DomainStore {
       id.parse(taskId),
     );
     return row ? String(row.rootTaskId) : taskId;
+  }
+
+  /** Whether every revision of a task after `version` came from a dependency edit. */
+  onlyDependencyEditsSince(taskId: string, version: number): boolean {
+    const current = Number(this.task(taskId).version);
+    return (
+      Number(
+        this.required(
+          "SELECT count(*) AS n FROM dependency_edit_versions WHERE taskId = ? AND version > ?",
+          id.parse(taskId),
+          version,
+        ).n,
+      ) ===
+      current - version
+    );
   }
 
   /** How many tasks agents created beneath a root task, directly or through tasks they created. */

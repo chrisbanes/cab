@@ -857,9 +857,14 @@ function restoreDraftingSchema25(db: DatabaseSync) {
     DROP TABLE drafting_runs_new;`);
 }
 
-/** Undo level 43, which added only the agent-created task roots and the dependency resumes. */
+/**
+ * Undo level 43, which added only the agent-created task tables (roots, resumes, dependency
+ * edit versions and cap refusals) and who added each local dependency.
+ */
 function undoAgentCreatedTasks(db: DatabaseSync) {
-  db.exec("DROP TABLE agent_created_tasks; DROP TABLE dependency_resumes;");
+  db.exec(`DROP TABLE agent_created_tasks; DROP TABLE dependency_resumes;
+    DROP TABLE dependency_edit_versions; DROP TABLE creation_cap_refusals;
+    ALTER TABLE local_dependencies DROP COLUMN agentAdded;`);
 }
 
 /** Undo level 43; level 42 added only the agent avatar column. */
@@ -1091,7 +1096,7 @@ function restoreRequestSchema21(db: DatabaseSync) {
 /** The schema digest each migration level created. Append an entry with every level bump. */
 const SCHEMA_PINS: Record<number, string> = {
   // The tasks agents created, with their root task, and the dependents to resume.
-  43: "4a8705cc02e6647b8c1237e39aea99522fe6a849e2999f139da02aefbfa3e9c1",
+  43: "1c9f1ea1a9849751d0a41c20e5181b173c1438f4c1d6fe16d69397feefff520c",
   // The agent avatar column on profiles.
   42: "8d78690b43d2b1fa38fd7c70aa3787dd3e003d3f0e06b91c9af3a5c6f8726587",
   // The change requests agents opened themselves and registered.
@@ -2363,7 +2368,12 @@ test("agent-created task migration snapshots level 42 and adds the tables empty"
     assert.equal(schemaDigest(dirs.data), SCHEMA_PINS[MIGRATION_LEVEL]);
     const after = new DatabaseSync(join(dirs.data, "standalone.sqlite"));
     try {
-      for (const table of ["agent_created_tasks", "dependency_resumes"])
+      for (const table of [
+        "agent_created_tasks",
+        "dependency_resumes",
+        "dependency_edit_versions",
+        "creation_cap_refusals",
+      ])
         assert.equal(
           after.prepare(`SELECT count(*) n FROM ${table}`).get()?.n,
           0,

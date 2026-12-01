@@ -3289,18 +3289,20 @@ export class OperatorApi {
         ? 1
         : 0,
     );
-    add(
-      "creation-cap-reached",
-      this.service
-        .inboxLifecycle()
-        .rows(taskId)
-        .filter(
-          (r) =>
-            r.kind === "intervention" &&
-            r.status === "actionable" &&
-            JSON.parse(r.dataJson).code === "creation-cap-reached",
-        ).length,
-    );
+    // Recorded facts the operator may leave in place, so they count only while not dismissed.
+    for (const code of ["creation-cap-reached", "blocker-cancelled"] as const)
+      add(
+        code,
+        this.service
+          .inboxLifecycle()
+          .rows(taskId)
+          .filter(
+            (r) =>
+              r.kind === "intervention" &&
+              r.status === "actionable" &&
+              JSON.parse(r.dataJson).code === code,
+          ).length,
+      );
     return { codes, count };
   }
   /** The summary plus the coordination view and exclusions it was derived from. */

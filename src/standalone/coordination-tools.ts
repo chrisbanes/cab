@@ -113,12 +113,13 @@ export const coordinationTools: readonly RuntimeToolDefinition[] = [
   {
     type: "function",
     name: "cab_create_task",
-    description: `Create a task in this task's project. It is Ready and starts like any other task, under pause, capacity, dependencies and execution limits. \`outcome\` is its brief: what done looks like. Name one of the project's permitted agents in \`agent\` (its name), or omit it for the default agent. To split this task, create the parts, then cab_add_dependency this task on each; when the last is done cab resumes you with their results. At most ${rootTaskCap} tasks are created beneath one root task (one the operator created or an imported issue); at the cap creation is refused and the operator is asked.`,
+    description: `Create a task in this task's project. It is Ready and starts like any other task, under pause, capacity, dependencies and execution limits. \`outcome\` is its brief: what done looks like. Name one of the project's permitted agents in \`agent\` (its name or ID), or omit it for the default agent. \`blockedBy\` lists tasks it waits for. To split this task, create the parts, then cab_add_dependency this task on each; when it is no longer blocked cab resumes you with their results. At most ${rootTaskCap} tasks are created beneath one root task (one the operator created or an imported issue); at the cap creation is refused and the operator is asked.`,
     inputSchema: object(
       {
         title: { type: "string", minLength: 1, maxLength: 512 },
         outcome: text,
         agent: { type: "string", minLength: 1, maxLength: 512 },
+        blockedBy: { type: "array", items: uuid, maxItems: 128 },
       },
       ["title", "outcome"],
     ),
@@ -127,7 +128,7 @@ export const coordinationTools: readonly RuntimeToolDefinition[] = [
     type: "function",
     name: "cab_add_dependency",
     description:
-      "Make a task in this project wait for another (its blocker) until the blocker is done. A task waiting on a blocker doesn't start new turns. An imported issue's dependencies come from its tracker and can't be changed here.",
+      "Make a task in this project wait for another (its blocker) until the blocker is done. A task waiting on a blocker doesn't start new turns. A cancelled task can't be a blocker, and an imported issue's dependencies come from its tracker and can't be changed here.",
     inputSchema: object({ taskId: uuid, blockerTaskId: uuid }, [
       "taskId",
       "blockerTaskId",
@@ -137,7 +138,7 @@ export const coordinationTools: readonly RuntimeToolDefinition[] = [
     type: "function",
     name: "cab_remove_dependency",
     description:
-      "Remove a blocker from a task in this project. You can't remove a blocker from your own task; only the operator can.",
+      "Remove a blocker an agent added from a task in this project. You can't remove a blocker from your own task, or one the operator added; only the operator can.",
     inputSchema: object({ taskId: uuid, blockerTaskId: uuid }, [
       "taskId",
       "blockerTaskId",

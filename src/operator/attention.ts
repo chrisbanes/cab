@@ -20,6 +20,7 @@ export const attentionCodes = [
   "unresolved-result",
   "completion-rejected",
   "creation-cap-reached",
+  "blocker-cancelled",
   "question-delivery",
 ] as const;
 export type AttentionCode = (typeof attentionCodes)[number];
@@ -109,6 +110,13 @@ export const attentionNext: Record<
     action: "review the items its agents created",
     reason:
       "Its agents created the most items allowed beneath it; cab refuses more",
+    inboxAction: "Open item",
+  },
+  "blocker-cancelled": {
+    operator: true,
+    action: "remove or reopen the cancelled blocker",
+    reason:
+      "An item this item waits on was cancelled, so it would wait for ever",
     inboxAction: "Open item",
   },
   "question-delivery": {

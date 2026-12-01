@@ -249,31 +249,45 @@ another task.
 ### Tasks that agents create
 
 An agent creates a task in its own project with `cab_create_task`: a title, an outcome
-(its brief, at most 16,000 characters) and optionally `agent`, the name of the default
-agent or one of the permitted agents. Without one the task gets the default agent; an
-unknown name is refused with the names it may use, and the service refuses an agent the
-project doesn't permit as it does for the operator. The task is Ready and is admitted like
-any other, under pause, capacity, dependencies and the execution allowance.
+(its brief, at most 16,000 characters), optionally `blockedBy`, the tasks it waits for, and
+optionally `agent`, the name or ID of the default agent or one of the permitted agents.
+Without one the task gets the default agent. A name that matches no agent, or more than
+one, is refused with the agents it may use, each as `name (id)`; the service refuses an
+agent the project doesn't permit as it does for the operator. The task is Ready and is
+admitted like any other, under pause, capacity, dependencies and the execution allowance.
 
 An agent adds and removes local dependencies between its project's tasks with
 `cab_add_dependency` and `cab_remove_dependency`, under the same rules as the operator's
-edits. It cannot remove a blocker from its own task; only the operator can. An imported
-issue's dependencies stay with its tracker. There is no parent or child state: an agent
-that splits its task creates the parts and makes its task depend on them. Adding a
-dependency records that the dependent resumes; a turn that ends with its task waiting this
-way needs no result. When none of its local blockers blocks any more, cab sends the
-dependent's agent a `blockers-done` inbox event listing each blocker's title, state and
-latest result summary (each cut to 4,000 characters), which starts its next turn under the
-usual admission. A dependent whose agent has no assignment yet starts on its own brief,
-and a closed dependent is not woken.
+edits. cab records whether the operator or an agent added each local dependency. An agent
+can remove only one an agent added, never one on its own task; the operator can remove any.
+An agent can't add a cancelled task as a blocker, since it will never be Done. An imported
+issue's dependencies stay with its tracker. These rules guard the agent's own task only: an
+agent can still be steered, by text it reads, into removing an agent-added blocker from
+another task ([ADR-1039](adr/1039-one-agent-per-task-behind-one-inbox.md#limits)).
+
+There is no parent or child state: an agent that splits its task creates the parts and makes
+its task depend on them. A dependency edit changes only the dependent's revision, so a
+never-started first turn queued before it waits while the task is blocked and then runs at
+the current revision; a change to the task's own text still refuses it. Adding a dependency
+records that the dependent resumes, and a turn that ends with its task waiting this way
+needs no result. Once none of its local blockers blocks (one was Done or removed), cab sends
+the dependent's agent an `unblocked` inbox event saying it is no longer blocked, with each
+blocker's title, state and latest result summary in the order the dependencies were added.
+Each summary is cut to 4,000 characters, and blockers that don't fit the event's
+15,000-character limit are counted as omitted. The event starts the agent's next turn under
+the usual admission. A dependent whose agent hasn't started a turn gets no event: its first
+turn starts on its brief once it is unblocked. A closed dependent is not woken. If a blocker
+of a dependent waiting this way is cancelled, the dependent shows a **blocker-cancelled**
+intervention until the dependency is removed or the blocker reopens.
 
 A **root task** is one no agent created: one the operator created or an imported issue.
 Each task an agent creates records its root: the creating task's root, or the creating task
 itself when that is a root. At most 20 tasks are created beneath one root, directly or
-through tasks they created, and the cap is fixed for every project. At the cap the service
-refuses creation and records nothing, and the root task shows a **creation-cap-reached**
-intervention in the Inbox, which the operator can dismiss. Every created task counts, open
-or closed.
+through tasks they created, and the cap is fixed for every project. Every created task
+counts, open or closed. At the cap the service refuses creation and creates nothing, and
+records a **creation-cap-reached** intervention on the root task while it is open, or
+otherwise on the task whose agent was refused; the refusal names that task. The operator
+can dismiss it.
 
 ### Delegated assignments from before removal
 

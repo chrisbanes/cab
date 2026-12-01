@@ -456,6 +456,16 @@ export const projectDeletionStatements = [
     sql: "DELETE FROM dependency_resumes WHERE taskId IN (SELECT value FROM json_each(:tasks))",
   },
   {
+    table: "dependency_edit_versions",
+    where: "taskId IN (SELECT value FROM json_each(:tasks))",
+    sql: "DELETE FROM dependency_edit_versions WHERE taskId IN (SELECT value FROM json_each(:tasks))",
+  },
+  {
+    table: "creation_cap_refusals",
+    where: "taskId IN (SELECT value FROM json_each(:tasks))",
+    sql: "DELETE FROM creation_cap_refusals WHERE taskId IN (SELECT value FROM json_each(:tasks))",
+  },
+  {
     table: "local_dependencies",
     where:
       "taskId IN (SELECT value FROM json_each(:tasks)) OR blockerTaskId IN (SELECT value FROM json_each(:tasks))",

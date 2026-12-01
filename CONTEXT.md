@@ -73,18 +73,21 @@ _Avoid_: Readiness filter
 A directed relationship in which a task's work depends on another task or an
 external work item. It is distinct from readiness, source membership, and
 dependencies between assignments within a task. A dependent waits until its blockers
-are Done; when the last of them is Done, cab resumes its agent with their results. The
-operator and agents both manage local dependencies, but an agent cannot remove a blocker
-from its own task, and an imported issue's dependencies stay with its tracker. Tasks stacked before stacking was removed wait the same way, a dependency an
-earlier Unstack retired stays retired, and the stacking records stay as history.
+are Done; once it is no longer blocked, cab resumes its agent with their results. The
+operator and agents both manage local dependencies, but an agent removes only one an
+agent added and never one on its own task, and an imported issue's dependencies stay
+with its tracker. Tasks stacked before stacking was removed wait the same way, a
+dependency an earlier Unstack retired stays retired, and the stacking records stay as
+history.
 _Avoid_: Assignment dependency when referring to a relationship between tasks; stacked
 dependency, restack and Unstack, which were removed
 
 **Root task**:
 A task no agent created: one the operator created or an imported issue. Every task
 created beneath it by an agent, directly or through tasks those agents created, counts
-toward its cap of 20 (fixed, for every project); at the cap cab refuses further creation and
-raises an intervention on the root task.
+toward its cap of 20 (fixed, for every project). At the cap cab refuses further creation
+and raises an intervention on the root task, or on the refused agent's task when the root
+is closed.
 _Avoid_: Parent task; cab keeps no parent or child state
 
 **Project pause**:

@@ -110,7 +110,6 @@ import {
   DomainConflictError,
   DomainPolicyError,
   DomainStore,
-  rootTaskCap,
 } from "../core/domain.js";
 import type {
   SandboxLevel,
@@ -5531,7 +5530,8 @@ export class StandaloneService {
         | "external-action-uncertain"
         | "unresolved-result"
         | "completion-rejected"
-        | "creation-cap-reached";
+        | "creation-cap-reached"
+        | "blocker-cancelled";
       key: string;
       reason: string;
     }> = [];
@@ -5633,12 +5633,19 @@ export class StandaloneService {
           key: `completion:${c.requestId}:${c.revision}`,
           reason: "Completion requires review",
         });
-    // Every task counts once created, so the request stays until the operator dismisses it.
-    if (domain.createdBeneath(taskId) >= rootTaskCap)
+    // Every created task counts for good, so the request stays until the operator dismisses it.
+    if (coordination.creationCapRefused(taskId))
       conditions.push({
         code: "creation-cap-reached",
         key: `creation-cap:${taskId}`,
         reason: attentionNext["creation-cap-reached"].reason,
+      });
+    const cancelled = coordination.cancelledBlockers(taskId);
+    if (cancelled.length)
+      conditions.push({
+        code: "blocker-cancelled",
+        key: `blocker-cancelled:${taskId}:${cancelled.join(",")}`,
+        reason: attentionNext["blocker-cancelled"].reason,
       });
     return conditions;
   }
@@ -10397,7 +10404,7 @@ export class StandaloneService {
     const assignmentId = String(request.assignmentId),
       taskId = String(request.taskId);
     const assignment = this.domain().applyCurrentRevisions(assignmentId);
-    const taskVersion = this.domain().importedTask(taskId)
+    const taskVersion = this.firstTurnTakesTaskVersion(request)
       ? Number(this.domain().task(taskId).version)
       : request.taskVersion;
     if (
@@ -10438,8 +10445,23 @@ export class StandaloneService {
         (reason) =>
           immutableRevisionMismatches.has(reason) ||
           incompleteSourceRead.has(reason) ||
+          // A blocker added after it was queued: it waits, and runs once unblocked.
+          reason === "local-dependency" ||
           (request.draftTurn && reason === "task-unready"),
       );
+  }
+
+  /**
+   * Whether a re-captured first turn takes the task's current revision: source syncs revise an
+   * imported task, and a local task's revision moves without its text when its blockers change.
+   */
+  private firstTurnTakesTaskVersion(request: TurnRequest): boolean {
+    const taskId = String(request.taskId);
+    return (
+      this.domain().importedTask(taskId) !== undefined ||
+      (request.taskVersion !== null &&
+        this.domain().onlyDependencyEditsSince(taskId, request.taskVersion))
+    );
   }
 
   /** The domain's admission refusals for a task turn at its captured revisions. */
@@ -10611,7 +10633,7 @@ export class StandaloneService {
   private firstTurnResolves(request: TurnRequest, reason: string): boolean {
     if (!this.firstTurnRecapturable(request)) return false;
     return reason === "task-revision-changed"
-      ? this.domain().importedTask(String(request.taskId)) !== undefined &&
+      ? this.firstTurnTakesTaskVersion(request) &&
           !this.draftTextChanged(request)
       : reason.startsWith("assignment-");
   }

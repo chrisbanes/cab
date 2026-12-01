@@ -61,6 +61,32 @@ async function project(f: Fixture, globalLimit: number) {
   return { domain, projectId, worker, rootTaskId };
 }
 
+const createdId = (text: string) =>
+  /Created task ([0-9a-f-]{36})/.exec(text)![1]!;
+
+/** Reports a result, requests completion and ends the task's running turn. */
+async function finish(f: Fixture, taskId: string) {
+  const turn = await runningTurn(f, taskId);
+  const call = (callId: string, tool: string, args: unknown) =>
+    f.runtime.callTool({ ...turn, callId, tool, arguments: args as never });
+  const reported = await call(`${taskId}-result`, "cab_report_result", {
+    summary: `RESULT_${taskId}`,
+  });
+  assert.equal(reported.success, true, reported.text);
+  const done = await call(`${taskId}-complete`, "cab_request_completion", {
+    reviewedResultIds: f.service
+      .coordinationView()
+      .readTask(taskId)
+      .results.map((r) => r.resultId),
+  });
+  assert.equal(done.success, true, done.text);
+  f.runtime.complete(Number(turn.turnId.slice("fixture-turn-".length)));
+  await until(
+    () => f.service.domain().task(taskId).state === "done",
+    `${taskId} done`,
+  );
+}
+
 /** The identity of the task's running turn, once its agent is in one. */
 async function runningTurn(f: Fixture, taskId: string) {
   let found: { threadId: string; turnId: string } | undefined;
@@ -99,7 +125,10 @@ test("an agent splits its task into a Ready task for a permitted agent and resum
       agent: "Nobody",
     });
     assert.equal(unknown.success, false);
-    assert.match(unknown.text, /Name one of: Lead, Worker/);
+    assert.match(
+      unknown.text,
+      /Name one of: Lead \([0-9a-f-]{36}\), Worker \(/,
+    );
 
     const created = await call("create", "cab_create_task", {
       title: "Part",
@@ -165,7 +194,7 @@ test("an agent splits its task into a Ready task for a permitted agent and resum
 
     await until(() => f.runtime.hasPending(3), "the root resumes");
     const resumed = f.runtime.prompts[2]!;
-    assert.match(resumed, /blockers-done/);
+    assert.match(resumed, /unblocked: .*no longer blocked/);
     assert.match(resumed, /PART_RESULT_SENTINEL/);
     assert.ok(resumed.includes(partId));
     f.runtime.complete(3);
@@ -247,6 +276,239 @@ test("creation beneath a root task stops at the cap and asks the operator on the
       expectedRevision: request.lifecycle!.revision,
     });
     assert.equal(await tabOf(), "in-progress");
+
+    // With the root closed, the request goes on the task whose agent was refused.
+    assert.ok(
+      (
+        await f.runtime.callTool({
+          ...root,
+          callId: "root-result",
+          tool: "cab_report_result",
+          arguments: { summary: "Done splitting" },
+        })
+      ).success,
+    );
+    f.runtime.complete(1);
+    domain.execute({
+      type: "task.configure",
+      key: randomUUID(),
+      actor: "operator",
+      projectId,
+      taskId: rootTaskId,
+      expectedVersion: Number(domain.task(rootTaskId).version),
+      state: "cancelled",
+    });
+    await until(() => f.runtime.hasPending(2), "a created task's turn");
+    const running = f.service.list().find((w) => w.state === "running")!;
+    const creator = f.service
+      .domain()
+      .leadBindings()
+      .find((b) => running.workId.includes(String(b.assignmentId)))!.taskId;
+    const closedRoot = await f.runtime.callTool({
+      threadId: running.threadId!,
+      turnId: running.turnId!,
+      callId: "closed-root",
+      tool: "cab_create_task",
+      arguments: { title: "More", outcome: "More" },
+    });
+    assert.equal(closedRoot.success, false);
+    assert.ok(closedRoot.text.includes(`review them on task ${creator}`));
+    assert.ok(
+      f.service
+        .inboxConditions(String(creator))
+        .some((c) => c.code === "creation-cap-reached"),
+    );
+    f.runtime.complete(2);
+  } finally {
+    await f.close();
+  }
+});
+
+test("a part waits for the part it depends on, whether named at creation or added while its first turn is queued", async () => {
+  const f = await createOperatorFixture();
+  try {
+    const { domain, rootTaskId } = await project(f, 1);
+    await until(() => f.runtime.hasPending(1));
+    const root = await runningTurn(f, rootTaskId);
+    const call = (callId: string, tool: string, args: unknown) =>
+      f.runtime.callTool({ ...root, callId, tool, arguments: args as never });
+    const first = createdId(
+      (
+        await call("one", "cab_create_task", {
+          title: "One",
+          outcome: "PART_ONE",
+        })
+      ).text,
+    );
+    const second = createdId(
+      (
+        await call("two", "cab_create_task", {
+          title: "Two",
+          outcome: "PART_TWO",
+          blockedBy: [first],
+        })
+      ).text,
+    );
+    const third = createdId(
+      (
+        await call("three", "cab_create_task", {
+          title: "Three",
+          outcome: "PART_THREE",
+        })
+      ).text,
+    );
+    // Its first turn is already queued behind the root's, at the version before the edge.
+    await until(
+      () => f.service.turnRequests().some((r) => r.taskId === third),
+      "the third part's queued first turn",
+    );
+    const added = await call("block-three", "cab_add_dependency", {
+      taskId: third,
+      blockerTaskId: first,
+    });
+    assert.equal(added.success, true, added.text);
+    assert.deepEqual(domain.dependencies(second), [first]);
+    assert.ok(
+      (await call("root-result", "cab_report_result", { summary: "Split" }))
+        .success,
+    );
+    f.runtime.complete(1);
+
+    await until(() => f.runtime.hasPending(2), "the first part's turn");
+    assert.match(f.runtime.prompts[1]!, /PART_ONE/);
+    await finish(f, first);
+    await until(() => f.runtime.hasPending(3), "a waiting part runs");
+    await finish(
+      f,
+      f.runtime.prompts[2]!.includes("PART_TWO") ? second : third,
+    );
+    await until(() => f.runtime.hasPending(4), "the other waiting part runs");
+    const later = f.runtime.prompts.slice(2).join("\n");
+    assert.match(later, /PART_TWO/);
+    assert.match(later, /PART_THREE/);
+    assert.ok(
+      !f.service
+        .turnRequests()
+        .some((r) => r.taskId === third && /refused/i.test(r.reason ?? "")),
+      "the queued first turn waited instead of being refused",
+    );
+  } finally {
+    await f.close();
+  }
+});
+
+test("agents may remove only agent-added dependencies, never on cancelled blockers, and name agents unambiguously", async () => {
+  const f = await createOperatorFixture();
+  try {
+    const { domain, projectId, rootTaskId } = await project(f, 1);
+    await until(() => f.runtime.hasPending(1));
+    const root = await runningTurn(f, rootTaskId);
+    const call = (callId: string, tool: string, args: unknown) =>
+      f.runtime.callTool({ ...root, callId, tool, arguments: args as never });
+    const create = async (title: string) =>
+      createdId(
+        (await call(title, "cab_create_task", { title, outcome: title })).text,
+      );
+    const [a, b, c, d, e] = [
+      await create("A"),
+      await create("B"),
+      await create("C"),
+      await create("D"),
+      await create("E"),
+    ] as [string, string, string, string, string];
+    const operator = (body: Record<string, unknown>) =>
+      domain.execute({
+        key: randomUUID(),
+        actor: "operator",
+        projectId,
+        ...body,
+      } as never);
+
+    operator({
+      type: "dependency.add",
+      taskId: a,
+      blockerTaskId: b,
+      expectedVersion: Number(domain.task(a).version),
+    });
+    const lift = await call("lift-operator", "cab_remove_dependency", {
+      taskId: a,
+      blockerTaskId: b,
+    });
+    assert.equal(lift.success, false);
+    assert.match(lift.text, /Only the operator can remove/);
+    assert.ok(
+      (
+        await call("add-c", "cab_add_dependency", {
+          taskId: a,
+          blockerTaskId: c,
+        })
+      ).success,
+    );
+    const removed = await call("remove-c", "cab_remove_dependency", {
+      taskId: a,
+      blockerTaskId: c,
+    });
+    assert.equal(removed.success, true, removed.text);
+    assert.deepEqual(domain.dependencies(a), [b]);
+
+    operator({
+      type: "task.configure",
+      taskId: d,
+      expectedVersion: Number(domain.task(d).version),
+      state: "cancelled",
+    });
+    const onCancelled = await call("add-d", "cab_add_dependency", {
+      taskId: a,
+      blockerTaskId: d,
+    });
+    assert.equal(onCancelled.success, false);
+    assert.match(onCancelled.text, /cancelled task can't be a blocker/);
+
+    // A waiting dependent whose blocker is cancelled later asks the operator.
+    assert.ok(
+      (
+        await call("add-e", "cab_add_dependency", {
+          taskId: a,
+          blockerTaskId: e,
+        })
+      ).success,
+    );
+    operator({
+      type: "task.configure",
+      taskId: e,
+      expectedVersion: Number(domain.task(e).version),
+      state: "cancelled",
+    });
+    assert.ok(
+      f.service
+        .inboxConditions(a)
+        .some((condition) => condition.code === "blocker-cancelled"),
+    );
+
+    const twin = randomUUID();
+    domain.execute({
+      type: "profile.create",
+      key: randomUUID(),
+      actor: "operator",
+      profileId: twin,
+      name: "worker",
+      instructions: "Work",
+      capabilities: "work",
+    });
+    const permitted = domain.permittedAgents(projectId);
+    operator({
+      type: "permitted-agents.configure",
+      expectedVersion: permitted.version,
+      candidateProfileIds: [...permitted.candidateProfileIds, twin],
+    });
+    const ambiguous = await call("ambiguous", "cab_create_task", {
+      title: "X",
+      outcome: "X",
+      agent: "Worker",
+    });
+    assert.equal(ambiguous.success, false);
+    assert.match(ambiguous.text, /More than one permitted agent/);
+    assert.ok(ambiguous.text.includes(`worker (${twin})`));
     f.runtime.complete(1);
   } finally {
     await f.close();

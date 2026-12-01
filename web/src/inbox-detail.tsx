@@ -230,7 +230,9 @@ export function InterventionDetail({
         <p>
           {item.attentionCode === "creation-cap-reached"
             ? "Its agents created the most items allowed beneath this item, so cab refuses them more. Review what they created; dismiss this when you're done."
-            : "Review the exact execution state before acting."}
+            : item.attentionCode === "blocker-cancelled"
+              ? "An item this item waits on was cancelled. Remove that dependency or reopen the item, or this item waits for ever."
+              : "Review the exact execution state before acting."}
         </p>
         {!leftQueue && item.attentionCode === "execution-uncertain" && (
           <p className="metadata">

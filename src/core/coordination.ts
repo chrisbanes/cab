@@ -291,6 +291,14 @@ const createTaskCallSchema = z
         title: z.string().trim().min(1).max(512),
         outcome: z.string().trim().min(1).max(16000),
         agent: z.string().trim().min(1).max(512).optional(),
+        blockedBy: z
+          .array(uuid)
+          .max(128)
+          .refine(
+            (ids) => new Set(ids).size === ids.length,
+            "Duplicate blocker",
+          )
+          .optional(),
       })
       .strict(),
   })
@@ -4505,51 +4513,89 @@ export class CoordinationStore {
     if (call.arguments.agent !== undefined) {
       const wanted = call.arguments.agent.toLowerCase();
       const agents = [
-        this.domain.project(projectId).leadProfileId,
-        ...this.domain.permittedAgents(projectId).candidateProfileIds,
+        ...new Set(
+          [
+            this.domain.project(projectId).leadProfileId,
+            ...this.domain.permittedAgents(projectId).candidateProfileIds,
+          ].filter((id): id is string => typeof id === "string"),
+        ),
       ]
-        .filter((id): id is string => typeof id === "string")
         .map((id) => this.domain.profile(id))
         .filter((profile) => Number(profile.revoked) === 0);
-      const match = agents.find(
+      const matches = agents.filter(
         (profile) =>
           profile.id === call.arguments.agent ||
           String(profile.name).toLowerCase() === wanted,
       );
-      if (!match)
+      const allowed =
+        agents
+          .map((profile) => `${String(profile.name)} (${String(profile.id)})`)
+          .join(", ") || "none";
+      if (matches.length !== 1)
         return {
           success: false,
-          text: `No permitted agent is named ${call.arguments.agent}. Name one of: ${agents.map((profile) => profile.name).join(", ") || "none"}, or omit agent for the default agent.`,
+          text: `${matches.length ? `More than one permitted agent is named ${call.arguments.agent}; pass its ID` : `No permitted agent is named ${call.arguments.agent}`}. Name one of: ${allowed}, or omit agent for the default agent.`,
         };
-      profileId = String(match.id);
+      profileId = String(matches[0]!.id);
+    }
+    const root = this.domain.rootTaskOf(creatorTaskId);
+    if (this.domain.createdBeneath(root) >= rootTaskCap) {
+      // The request goes on the root while it is open, else on the task whose agent was refused.
+      const asked =
+        this.domain.task(root).state === "open" ? root : creatorTaskId;
+      let requested = false;
+      try {
+        transaction(this.db, () => {
+          assertOwnedTaskWritable(this.db, asked);
+          this.db
+            .prepare(
+              "INSERT OR IGNORE INTO creation_cap_refusals (taskId) VALUES (?)",
+            )
+            .run(asked);
+        });
+        requested = true;
+      } catch {
+        requested = false;
+      }
+      return {
+        success: false,
+        text: `Creation cap reached: ${rootTaskCap} tasks were already created beneath root task ${root}.${requested ? ` The operator was asked to review them on task ${asked}.` : ""}`,
+      };
     }
     const taskId = callUuid(call, "task");
-    this.domain.execute({
-      type: "task.create",
-      key: callUuid(call, "command"),
-      actor: "agent",
-      agentTaskId: creatorTaskId,
-      projectId,
-      taskId,
-      title: call.arguments.title,
-      outcome: call.arguments.outcome,
-      ready: true,
-      ...(profileId
-        ? {
-            initialAssignment: {
-              assignmentId: callUuid(call, "assignment"),
-              profileId,
-            },
-          }
-        : {}),
-    });
-    const root = this.domain.rootTaskOf(taskId);
-    const response = {
-      success: true,
-      text: `Created task ${taskId}; it is Ready. ${this.domain.createdBeneath(root)} of ${rootTaskCap} tasks are created beneath root task ${root}.`,
-    };
-    transaction(this.db, () => this.insertToolReceipt(call, binding, response));
-    return response;
+    let response: CoordinationToolResponse | undefined;
+    this.domain.execute(
+      {
+        type: "task.create",
+        key: callUuid(call, "command"),
+        actor: "agent",
+        agentTaskId: creatorTaskId,
+        projectId,
+        taskId,
+        title: call.arguments.title,
+        outcome: call.arguments.outcome,
+        ready: true,
+        ...(call.arguments.blockedBy?.length
+          ? { blockerTaskIds: call.arguments.blockedBy }
+          : {}),
+        ...(profileId
+          ? {
+              initialAssignment: {
+                assignmentId: callUuid(call, "assignment"),
+                profileId,
+              },
+            }
+          : {}),
+      },
+      () => {
+        response = {
+          success: true,
+          text: `Created task ${taskId}; it is Ready. ${this.domain.createdBeneath(root)} of ${rootTaskCap} tasks are created beneath root task ${root}.`,
+        };
+        this.insertToolReceipt(call, binding, response);
+      },
+    );
+    return response ?? this.requiredReplay(call);
   }
 
   /** An agent's `cab_add_dependency` or `cab_remove_dependency` between its project's tasks. */
@@ -4562,33 +4608,69 @@ export class CoordinationStore {
       throw new Error("Dependency change is not bound to current work");
     const agentTaskId = String(binding.taskId);
     const { taskId, blockerTaskId } = call.arguments;
-    const task = this.domain.task(taskId);
-    this.domain.execute({
-      type:
-        call.tool === "cab_add_dependency"
-          ? "dependency.add"
-          : "dependency.remove",
-      key: callUuid(call, "command"),
-      actor: "agent",
-      agentTaskId,
-      projectId: String(this.domain.task(agentTaskId).projectId),
-      taskId,
-      blockerTaskId,
-      expectedVersion: Number(task.version),
-    });
-    const blocking = this.domain.blockingDependencies(taskId).length;
-    const response = {
-      success: true,
-      text: `${call.tool === "cab_add_dependency" ? "Added" : "Removed"} the dependency; ${blocking} blocker${blocking === 1 ? "" : "s"} of task ${taskId} not done.`,
-    };
-    transaction(this.db, () => this.insertToolReceipt(call, binding, response));
-    return response;
+    let response: CoordinationToolResponse | undefined;
+    this.domain.execute(
+      {
+        type:
+          call.tool === "cab_add_dependency"
+            ? "dependency.add"
+            : "dependency.remove",
+        key: callUuid(call, "command"),
+        actor: "agent",
+        agentTaskId,
+        projectId: String(this.domain.task(agentTaskId).projectId),
+        taskId,
+        blockerTaskId,
+        expectedVersion: Number(this.domain.task(taskId).version),
+      },
+      () => {
+        const blocking = this.domain.blockingDependencies(taskId).length;
+        response = {
+          success: true,
+          text: `${call.tool === "cab_add_dependency" ? "Added" : "Removed"} the dependency; ${blocking} blocker${blocking === 1 ? "" : "s"} of task ${taskId} not done.`,
+        };
+        this.insertToolReceipt(call, binding, response);
+      },
+    );
+    return response ?? this.requiredReplay(call);
+  }
+
+  /** A receipt the call's command wrote with it; a replayed command without one is an error. */
+  private requiredReplay(call: CoordinationCall): CoordinationToolResponse {
+    const replay = this.cachedToolResponse(call);
+    if (!replay)
+      throw new Error("The call's command was recorded without its receipt");
+    return replay;
+  }
+
+  /** Whether an agent's refused creation asked the operator to review this task. */
+  creationCapRefused(taskId: string): boolean {
+    return Boolean(
+      this.one(
+        "SELECT 1 AS present FROM creation_cap_refusals WHERE taskId = ?",
+        uuid.parse(taskId),
+      ),
+    );
+  }
+
+  /** The cancelled blockers of a task waiting to resume; it would otherwise wait for ever. */
+  cancelledBlockers(taskId: string): string[] {
+    return (
+      this.db
+        .prepare(
+          `SELECT d.blockerTaskId FROM local_dependencies d
+          JOIN dependency_resumes resume ON resume.taskId = d.taskId
+          JOIN domain_tasks b ON b.id = d.blockerTaskId
+          WHERE d.taskId = ? AND b.state = 'cancelled' ORDER BY d.rowid`,
+        )
+        .all(uuid.parse(taskId)) as Row[]
+    ).map((row) => String(row.blockerTaskId));
   }
 
   /**
    * Wakes each dependent whose dependencies were added since it last resumed, once no blocker
-   * blocks, with the blockers' latest results. A dependent with no lead assignment yet starts on
-   * its own brief, and a closed one is not woken.
+   * blocks (one was done or removed), with the blockers' latest results. A dependent whose agent
+   * hasn't started a turn starts on its own brief, and a closed one is not woken.
    */
   resumeUnblockedDependents(): InboxEvent[] {
     const events: InboxEvent[] = [];
@@ -4618,33 +4700,52 @@ export class CoordinationStore {
         if (
           row.state !== "open" ||
           !assignmentId ||
+          // An agent that hasn't started starts on its brief once unblocked; an event now would
+          // reach it mid-turn and hold its report.
           !this.one(
-            "SELECT 1 AS present FROM domain_assignments WHERE id = ?",
+            `SELECT 1 AS present FROM task_execution_bindings binding
+            JOIN execution_intents intent ON intent.workId = binding.workId
+            WHERE binding.assignmentId = ?
+              AND (intent.state NOT IN ('ready','capacity-waiting')
+                OR intent.threadId IS NOT NULL)`,
             assignmentId,
           )
         )
           return;
-        const blockers = this.domain.dependencies(taskId).map((id) => {
+        // In the order they were added; the payload stays within the inbox's 16,000 characters.
+        const ids = (
+          this.db
+            .prepare(
+              "SELECT blockerTaskId FROM local_dependencies WHERE taskId = ? ORDER BY rowid",
+            )
+            .all(taskId) as Row[]
+        ).map((r) => String(r.blockerTaskId));
+        const message =
+          "This task is no longer blocked: none of the tasks it depends on blocks it now. Their latest results follow; continue this task.";
+        const blockers: unknown[] = [];
+        let omitted = 0;
+        for (const id of ids) {
           const blocker = this.domain.task(id);
-          const result = this.results(id).at(-1);
-          return {
+          const entry = {
             taskId: id,
-            title: String(blocker.title),
+            title: String(blocker.title).slice(0, 200),
             state: String(blocker.state),
-            result: result ? result.summary.slice(0, 4000) : null,
+            result: this.results(id).at(-1)?.summary.slice(0, 4000) ?? null,
           };
-        });
+          if (
+            JSON.stringify({ message, blockers: [...blockers, entry], omitted })
+              .length > 15_000
+          )
+            omitted++;
+          else blockers.push(entry);
+        }
         events.push(
           this.newEvent(
             taskId,
             assignmentId,
-            "blockers-done",
+            "unblocked",
             null,
-            JSON.stringify({
-              message:
-                "Every task this task depends on is done. Their latest results follow; continue this task.",
-              blockers,
-            }),
+            JSON.stringify({ message, blockers, omitted }),
           ),
         );
       });
