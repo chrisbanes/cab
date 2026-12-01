@@ -149,9 +149,18 @@ export function RemoveWorkspace({
           review={{ label: "Review current state", onClick: close }}
         />
         {unpushed && !uncertain && confirmed && (
-          <p className="body" role="note" id={discardNoteId}>
-            {copy.discardNote}
-          </p>
+          // The discard sends exactly these entries, so every one is shown in full.
+          <div role="note" id={discardNoteId} data-unpushed-list>
+            <h3 className="inspector-label">{copy.discardHeading}</h3>
+            <ul className="body">
+              {unpushed.map((u) => (
+                <li key={u.repositoryId}>
+                  {u.repositoryId} at <code>{u.head}</code>
+                </li>
+              ))}
+            </ul>
+            <p className="body">{copy.discardNote}</p>
+          </div>
         )}
         <div className="stop-dialog-actions">
           {unpushed && !uncertain && confirmed && (

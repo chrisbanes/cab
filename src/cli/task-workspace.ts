@@ -10,6 +10,7 @@ import {
 } from "../operator/workspace-maintenance-copy.js";
 import { uuidArg } from "./browse.js";
 import { CliError } from "./connections.js";
+import { shellWord } from "./remedy.js";
 import { exactCommand } from "./configure.js";
 import {
   connectWrite,
@@ -191,7 +192,10 @@ export const taskWorkspaceCommands = new Map<string, WriteCommand>([
               // A refusal for unpushed work names the exact discard of what it listed.
               if (error instanceof CliError && error.extra.unpushed?.length)
                 error.extra.fix ??= `To discard the listed work for good, run: cab task workspace-remove ${taskId} ${error.extra.unpushed
-                  .map((u) => `--discard-unpushed ${u.repositoryId}=${u.head}`)
+                  .map(
+                    (u) =>
+                      `--discard-unpushed ${shellWord(`${u.repositoryId}=${u.head}`)}`,
+                  )
                   .join(" ")}`;
               throw error;
             });

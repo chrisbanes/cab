@@ -79,24 +79,37 @@ test("Remove workspace confirms what goes and stays, survives a lost reply and n
       ],
       { env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null" } },
     );
-  const source = join(f.directory, "unpushed-source");
-  mkdirSync(source);
-  git(source, "init", "--quiet", "--initial-branch=main");
-  writeFileSync(join(source, "README.md"), "base\n");
-  git(source, "add", ".");
-  git(source, "commit", "--quiet", "-m", "base");
+  // Enough repositories with long IDs that the refusal's 256-character message is truncated.
+  const repositoryIds = Array.from({ length: 6 }, (_, index) =>
+    `R_kgDOLongRepositoryIdentifier${index + 1}`.padEnd(48, "x"),
+  );
+  const sources = repositoryIds.map((repositoryId) => {
+    const source = join(f.directory, `unpushed-${repositoryId}`);
+    mkdirSync(source);
+    git(source, "init", "--quiet", "--initial-branch=main");
+    writeFileSync(join(source, "README.md"), "base\n");
+    git(source, "add", ".");
+    git(source, "commit", "--quiet", "-m", "base");
+    return { repositoryId, path: source, ref: "main" };
+  });
   const unpushed = await seedReviewTask(
     f,
     "Unpushed project",
     "Unpushed task",
     undefined,
-    [{ repositoryId: "R1", path: source, ref: "main" }],
+    sources,
   );
   const unpushedWorkspace = (await f.service.taskWorkspace(unpushed.taskId))!;
+  const heads = unpushedWorkspace.repositories.map((r) => {
+    writeFileSync(join(r.workspacePath, "work.txt"), "work\n");
+    git(r.workspacePath, "add", "work.txt");
+    git(r.workspacePath, "commit", "--quiet", "-m", "work");
+    return {
+      repositoryId: r.repositoryId,
+      head: git(r.workspacePath, "rev-parse", "HEAD").toString().trim(),
+    };
+  });
   const worktree = unpushedWorkspace.repositories[0]!.workspacePath;
-  writeFileSync(join(worktree, "work.txt"), "work\n");
-  git(worktree, "add", "work.txt");
-  git(worktree, "commit", "--quiet", "-m", "work");
   finish(f, unpushed.taskId);
   finish(f, held.taskId);
   f.seedPersistedState((db) =>
@@ -249,36 +262,49 @@ test("Remove workspace confirms what goes and stays, survives a lost reply and n
   assert.equal(existsSync(next.path), true);
   assert.equal((await f.service.taskWorkspace(stale.taskId))?.state, "ready");
 
-  // Unpushed work: the refusal lists it and offers the discard, which only an explicit choice sends.
-  const unpushedHead = git(worktree, "rev-parse", "HEAD").toString().trim();
+  // Unpushed work: the dialog lists every repository and full HEAD the discard would send, even
+  // where the refusal message is truncated, and only an explicit choice sends it.
   await page.goto(`${web.origin}/tasks/${unpushed.taskId}`);
+  const list = dialog(page).locator("[data-unpushed-list]");
   const refuseUnpushed = async () => {
     await trigger(page).click();
     await dialog(page)
       .getByRole("button", { name: "Remove workspace" })
       .click();
     await dialog(page)
-      .getByText(
-        `Workspace not removed: Committed work no change request its agent registered holds: R1 at ${unpushedHead.slice(0, 12)}. Push it and register the change request, or discard it.`,
-      )
+      .getByText(/^Workspace not removed: Committed work no change request/)
       .waitFor();
+    await list.waitFor();
   };
   await refuseUnpushed();
-  const discardNote =
-    "Discarding deletes the commits listed above with the workspace; they cannot be recovered. Cancel keeps the workspace and its work.";
-  await dialog(page).getByText(discardNote).waitFor();
+  assert.match(
+    await dialog(page)
+      .getByText(/^Workspace not removed: Committed work no change request/)
+      .innerText(),
+    /…$/,
+  );
+  assert.deepEqual(
+    await list.locator("li").allInnerTexts(),
+    heads.map((h) => `${h.repositoryId} at ${h.head}`),
+  );
   const discard = dialog(page).getByRole("button", {
     name: "Discard unpushed work and remove",
   });
-  // The warning describes the discard button.
+  // The list and its warning describe the discard button.
   assert.equal(
     await discard.evaluate(
       (b) =>
-        document.getElementById(b.getAttribute("aria-describedby") ?? "")
-          ?.textContent,
+        document
+          .getElementById(b.getAttribute("aria-describedby") ?? "")
+          ?.hasAttribute("data-unpushed-list") ?? false,
     ),
-    discardNote,
+    true,
   );
+  await list
+    .getByText(
+      "Discarding deletes these commits with the workspace; they cannot be recovered. Cancel keeps the workspace and its work.",
+    )
+    .waitFor();
   assert.equal(commands.at(-1)?.discardUnpushed, undefined);
   // Cancel keeps the workspace and its work, and sends nothing more.
   const sentBeforeCancel = commands.length;
@@ -302,7 +328,7 @@ test("Remove workspace confirms what goes and stays, survives a lost reply and n
     key: commands.at(-1)?.key,
     taskId: unpushed.taskId,
     workspaceId: unpushedWorkspace.workspaceId,
-    discardUnpushed: [{ repositoryId: "R1", head: unpushedHead }],
+    discardUnpushed: heads,
   });
   assert.equal(existsSync(worktree), false);
   await dialog(page).getByRole("button", { name: "Close" }).click();

@@ -1170,7 +1170,11 @@ export class WorkspaceManager implements TaskWorkspaceLifecycle {
         return this.retained(binding, reason);
       };
       const plan = await this.inspectRemoval(id, input);
-      if (plan.outcome === "retained") return refuse(plan.binding, plan.reason);
+      // The check under the lock keeps its code and any unpushed list, so a discard stays offered.
+      if (plan.outcome === "retained") {
+        lifecycle.refuseOperation(owner, operationId, plan.reason);
+        return plan;
+      }
       const generation = lifecycle.current(id);
       const operation = lifecycle.operation(owner, operationId);
       if (
@@ -1459,10 +1463,11 @@ export class WorkspaceManager implements TaskWorkspaceLifecycle {
         });
     }
     const baseless = unpushed.filter((u) => !u.base);
-    // A discard names every unpushed repository at its current HEAD, and nothing else is unpushed.
+    // A discard names exactly the unpushed repositories, each at its current HEAD, and nothing else.
     const discarded =
       unpushed.length > 0 &&
       !baseless.length &&
+      input.discardUnpushed?.length === unpushed.length &&
       unpushed.every((u) =>
         input.discardUnpushed?.some(
           (d) => d.repositoryId === u.repositoryId && d.head === u.head,

@@ -35,8 +35,9 @@ export const workspaceRemovalCopy = {
   conflict: "Not removed: the item or its workspace changed since it was read.",
   /** Offered only after cab refused for unpushed work it listed, each repository with a base to return to. */
   discard: "Discard unpushed work and remove",
+  discardHeading: "Unpushed work a discard deletes",
   discardNote:
-    "Discarding deletes the commits listed above with the workspace; they cannot be recovered. Cancel keeps the workspace and its work.",
+    "Discarding deletes these commits with the workspace; they cannot be recovered. Cancel keeps the workspace and its work.",
 } as const;
 
 /**

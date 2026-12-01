@@ -747,8 +747,11 @@ test("the operator discards only the unpushed work a refusal listed, and its rec
     { repositoryId: "R2", head: second },
   ]);
   assert.equal(existsSync(worktree(0)), true);
-  // Naming only some of the unpushed repositories discards nothing either.
+  // Naming only some of the unpushed repositories, or one more, discards nothing either.
   await refusal(remove(moved.unpushed!.slice(0, 1)));
+  await refusal(
+    remove([...moved.unpushed!, { repositoryId: "R9", head: second }]),
+  );
   assert.equal(existsSync(worktree(0)), true);
   const receipt = await remove(moved.unpushed);
   assert.deepEqual(
@@ -776,6 +779,40 @@ test("the operator discards only the unpushed work a refusal listed, and its rec
     git(again.repositories[1]!.workspacePath, "rev-parse", "HEAD"),
     bases[1],
   );
+});
+
+test("a HEAD that moves after the plan is refused under the lock, with the new list to discard", async (t) => {
+  const w = await world(t);
+  const { taskId, binding, worktree } = await w.task();
+  const first = commitFile(worktree(), "work.txt");
+  w.finish(taskId);
+  // Moves HEAD once, after the plan is proved and before the removal's own check.
+  const manager = startedOf(w.f.service).workspaces;
+  const plan = manager.removalPlan.bind(manager);
+  let moved = "";
+  manager.removalPlan = async (...args) => {
+    const proved = await plan(...args);
+    manager.removalPlan = plan;
+    moved = commitFile(worktree(), "late.txt");
+    return proved;
+  };
+  const api = new OperatorApi(w.f.service, [w.f.directory]);
+  const error = await api
+    .execute({
+      type: "task.workspace.remove",
+      key: randomUUID(),
+      taskId,
+      workspaceId: binding.workspaceId,
+      discardUnpushed: [{ repositoryId: "R1", head: first }],
+    })
+    .then(
+      () => assert.fail("removal was not refused"),
+      (e: { unpushed?: unknown; publicMessage?: string }) => e,
+    );
+  assert.match(error.publicMessage ?? "", /changed since it was shown/);
+  assert.deepEqual(error.unpushed, [{ repositoryId: "R1", head: moved }]);
+  assert.equal(existsSync(worktree()), true);
+  assert.equal(w.operations(binding).at(-1)?.state, "refused");
 });
 
 test("a repository with no recorded base commit is never offered a discard", async (t) => {
