@@ -194,9 +194,7 @@ or shutdown settlement retains its identities and fixture data for reconciliatio
 Agents run the full check in their cab-managed task workspaces. A task's checkout
 there is a detached worktree of a bare reftable repository, and its commands run in
 the harness sandbox. CI and developer checkouts use the `files` ref format, so read refs
-through Git commands, never from the checkout's `refs/` or `packed-refs`;
-`test/delivery/stack-source-identity.test.ts` covers the stack qualification in both
-formats and in a cab-shaped worktree. Browser engines do not start in these sandboxes,
+through Git commands, never from the checkout's `refs/` or `packed-refs`. Browser engines do not start in these sandboxes,
 so the check there runs with the service profile: `npm ci`, then
 `npm run typecheck`, `npm run lint` and `npm run format:check`, then
 `npm run build && npm run test:built -- --profile=service`. The workspace needs this
@@ -254,13 +252,6 @@ refuses without a root grant naming the clean head and tree, and it rebuilds
 model-free fake runtimes before a live attempt. These checks do not prove
 physical sleep/wake behavior, operational host-restart recovery or private remote
 Tailscale access.
-
-GitLab stacking on gitlab.com runs, after `npm run build` and with `glab` logged in, as
-`node test/delivery/gitlab-qualification/live-gitlab-stack.mjs --live [--result ABSOLUTE_PATH]`.
-It refuses to start with `GITLAB_TOKEN`, `GITLAB_ACCESS_TOKEN` or `OAUTH_TOKEN` set, writes
-only to the fixture project through its guard (at most 16 writes, two of them real merges
-into its `main`) and cleans up what it created; its offline contract is
-`test/delivery/gitlab-stack-live-harness.test.ts`.
 
 The production service runs the Claude runtime
 ([ADR-1008](adr/1008-claude-code-execution-harness.md)) beside Codex; agents
@@ -366,11 +357,6 @@ Offline signal fixtures exercise real adapter child spawns without model turns;
 real-runtime signal/recovery qualification remains separate from browser coverage.
 
 ## Operator CLI
-
-The stack-recovery CLI inventory includes `task unstack-preview` (filtered read),
-`task unstack` (exact version/hash confirmation), and `task cancel` (separate failed-blocker
-recovery). Their original typed receipts are read through `operation get` under a task
-scope; unknown Unstack recovery never resends a command or chooses a replacement key.
 
 The packaged `cab` executable (`package.json` `bin`, built to
 `dist/src/cli/main.js`) talks only to a running `operator` service. Install it from

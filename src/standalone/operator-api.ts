@@ -1,8 +1,3 @@
-import {
-  unstackReadSchema,
-  unstackReceiptSchema,
-} from "../operator/unstack-contracts.js";
-import type { UnstackRecord } from "../core/unstack.js";
 import { projectDeletePreviewSchema } from "../operator/project-lifecycle-contracts.js";
 import {
   ProjectArchiveBlockedError,
@@ -3189,12 +3184,6 @@ export class OperatorApi {
       }
     };
     add(
-      "stacked-blocker-failed",
-      task.state === "open" && this.domain().failedStackedBlocker(taskId)
-        ? 1
-        : 0,
-    );
-    add(
       "external-action-uncertain",
       task.state === "open" &&
         this.service.delivery().hasUncertainAction(taskId)
@@ -3289,91 +3278,6 @@ export class OperatorApi {
     return { codes, count };
   }
   /** The summary plus the coordination view and exclusions it was derived from. */
-  /** Shared list/detail projection: joins only the recorded same-project dependency. */
-  private stackDeliveryFacts(
-    taskId: string,
-    excluded: readonly string[] | undefined,
-  ) {
-    if (excluded === undefined) return null;
-    const d = this.domain(),
-      task = d.task(taskId),
-      edge = d.stackedDependency(taskId);
-    if (!edge || d.task(edge.blockerTaskId).projectId !== task.projectId)
-      return null;
-    const store = this.service.delivery(),
-      blocker = store.delivery(edge.blockerTaskId);
-    const branch = store.taskBranch(edge.blockerTaskId, edge.repositoryId);
-    const p = blocker?.observation;
-    const repositoryId = this.exact(edge.repositoryId, excluded);
-    const nodeId = p ? this.exact(p.nodeId, excluded) : null;
-    if (!repositoryId || (p && !nodeId)) return null;
-    const blockerPr =
-      blocker?.projectId === task.projectId &&
-      p &&
-      branch &&
-      p.repositoryId === edge.repositoryId &&
-      p.headRef === branch.branch &&
-      repositoryId &&
-      nodeId
-        ? { repositoryId, nodeId, number: p.number }
-        : null;
-    const ownBranch = store.taskBranch(taskId, edge.repositoryId);
-    const bound = store.delivery(taskId);
-    const create = store
-      .actions(taskId)
-      .filter(
-        (a) =>
-          a.stackCreate?.blockerTaskId === edge.blockerTaskId &&
-          a.stackCreate.repositoryId === edge.repositoryId &&
-          a.stackCreate.blockerPrNodeId === blockerPr?.nodeId &&
-          a.stackCreate.blockerPrNumber === blockerPr?.number &&
-          (!bound ||
-            (a.stackLink?.identity.dependentPrNodeId ===
-              bound.observation.nodeId &&
-              a.stackLink.identity.dependentPrNumber ===
-                bound.observation.number)) &&
-          a.request.action.kind === "pr.create" &&
-          a.request.action.target.headRef === ownBranch?.branch,
-      )
-      .at(-1);
-    const own =
-      bound &&
-      bound.projectId === task.projectId &&
-      bound.observation.repositoryId === edge.repositoryId &&
-      bound.observation.headRef === ownBranch?.branch
-        ? bound
-        : null;
-    const membership =
-      own && own.observation.stack !== undefined
-        ? own.observation.stack
-        : (create?.observation?.stack ?? null);
-    const proofText = this.exact(
-      JSON.stringify(own?.rebaseProofs ?? []),
-      excluded,
-    );
-    return {
-      rebaseProofs: proofText ? JSON.parse(proofText) : null,
-      rebaseProofState: (own?.rebaseProofs?.length
-        ? proofText
-          ? "adopted"
-          : "withheld"
-        : "none") as "none" | "adopted" | "withheld",
-      failedBlocker: d.failedStackedBlocker(taskId),
-      blockerPr,
-      membership,
-      membershipKnown: own
-        ? !own.readError && own.observation.stack !== undefined
-        : create?.state === "confirmed-success" &&
-          create.observation?.stack !== undefined,
-      reason:
-        this.safe(
-          create?.observation?.hostReason ??
-            create?.observation?.reason ??
-            null,
-          excluded,
-        )?.slice(0, 500) ?? null,
-    };
-  }
   private async taskSummaryRead(
     taskId: string,
     base?: ExclusionBase,
@@ -3389,7 +3293,6 @@ export class OperatorApi {
     const summary = {
       id: taskId,
       projectId,
-      stackDelivery: this.stackDeliveryFacts(taskId, excluded),
       title: this.safe(task.title, excluded),
       version: Number(task.version),
       state: task.state,
@@ -4669,8 +4572,6 @@ export class OperatorApi {
         };
       }),
       admission,
-      stack: d.stackFacts(taskId),
-      stackDelivery: this.stackDeliveryFacts(taskId, excluded),
       waits: this.taskWaits(t, admission, execution, excluded, view.approvals),
       execution,
       taskHold: this.nonStopTaskHold(taskId, excluded),
@@ -7463,135 +7364,6 @@ export class OperatorApi {
       });
     });
   }
-  /** Filters the full private journal before projecting its bounded public receipt. */
-  private projectUnstackReceipt(
-    record: UnstackRecord,
-    excluded: readonly string[] | undefined,
-  ) {
-    if (
-      this.requireTask(record.identity.taskId).projectId !==
-      record.identity.projectId
-    )
-      throw new OperatorApiError(409, "conflict");
-    if (
-      excluded === undefined ||
-      !this.disclosable(JSON.stringify(record), excluded)
-    )
-      throw new OperatorApiError(503, "unavailable");
-    return unstackReceiptSchema.parse({
-      kind: "task-unstack",
-      key: record.command.key,
-      taskId: record.identity.taskId,
-      recorded: true,
-      expectedVersion: record.command.expectedVersion,
-      materialHash: record.command.materialHash,
-      phase: record.phase,
-      revision: record.revision,
-      reason: record.reason,
-    });
-  }
-  async readUnstack(taskId: string) {
-    return this.readWithExclusionFence(async () => {
-      const visibility = this.visibilityToken(),
-        task = this.requireTask(taskId),
-        projectId = String(task.projectId),
-        project = this.domain().project(projectId),
-        excluded = await this.exclusions(projectId, taskId);
-      const record = this.service.taskUnstackOperations(taskId).at(-1);
-      const operation = record
-        ? this.projectUnstackReceipt(record, excluded)
-        : null;
-      const cancelOperation = this.service.latestTaskCancelReceipt(taskId);
-      if (
-        cancelOperation &&
-        (excluded === undefined ||
-          !this.disclosable(JSON.stringify(cancelOperation), excluded))
-      )
-        throw new OperatorApiError(503, "unavailable");
-      const pending =
-        operation && !["confirmed", "failed"].includes(operation.phase);
-      let preview = null,
-        unavailable:
-          | "archived"
-          | "unproved"
-          | "not-stacked"
-          | "pending"
-          | null = project.archived
-          ? "archived"
-          : pending
-            ? "pending"
-            : !this.domain().activeStackedDependency(taskId)
-              ? "not-stacked"
-              : null;
-      if (!unavailable) {
-        try {
-          const identity = await this.service.previewTaskUnstack(taskId);
-          const link = this.domain()
-            .repositoryLinks(projectId)
-            .links.find((l) => l.repositoryId === identity.repositoryId);
-          // GitLab names a project by its numeric ID, so the preview shows the link's project path.
-          const repository =
-            link?.codeHost === "gitlab"
-              ? link.projectPath
-              : identity.repositoryPath.slice("/repos/".length);
-          if (
-            excluded === undefined ||
-            !link ||
-            !this.disclosable(
-              JSON.stringify({ identity, repository }),
-              excluded,
-            )
-          )
-            unavailable = "unproved";
-          else
-            preview = {
-              taskId,
-              expectedVersion: identity.taskVersion,
-              materialHash: materialDigest(identity),
-              codeHost: link.codeHost,
-              repository,
-              selectedPr: identity.pr.number,
-              stackNumber: identity.stack.number,
-              targetBase: identity.targetBaseRef,
-              members: identity.stack.members.map((m) => ({
-                number: m.number,
-                state: m.state,
-              })),
-            };
-        } catch (error) {
-          if (!(error instanceof DomainConflictError)) throw error;
-          unavailable = "unproved";
-        }
-      }
-      const currentProject = this.domain().project(projectId),
-        currentTask = this.requireTask(taskId);
-      if (
-        visibility !== this.visibilityToken() ||
-        currentTask.version !== task.version ||
-        currentTask.projectId !== task.projectId ||
-        currentProject.version !== project.version ||
-        currentProject.archived !== project.archived
-      )
-        throw new OperatorApiError(409, "conflict");
-      return unstackReadSchema.parse({
-        data: {
-          taskId,
-          readOnly: Boolean(project.archived),
-          failedBlocker: this.domain().failedStackedBlocker(taskId),
-          cancelAvailable:
-            !project.archived &&
-            task.state === "open" &&
-            this.domain().failedStackedBlocker(taskId),
-          preview,
-          operation,
-          available: preview !== null,
-          unavailable,
-          cancelOperation,
-        },
-        observedAt: Date.now(),
-      });
-    });
-  }
   /** Reads back an original receipt by scope, type and key without repeating effects. */
   async readOperation(query: URLSearchParams) {
     const names = ["scope", "type", "key"];
@@ -7634,46 +7406,6 @@ export class OperatorApi {
       return operationReadSchema.parse({
         data: { state: "not-recorded" },
         observedAt: Date.now(),
-      });
-    }
-    if (type.data === "task.unstack") {
-      if (kind !== "task") throw new OperatorApiError(400, "invalid-input");
-      return this.readWithExclusionFence(async () => {
-        const task = this.requireTask(id),
-          excluded = await this.exclusions(String(task.projectId), id);
-        const record = this.service.taskUnstackOperation(id, key.data);
-        return operationReadSchema.parse({
-          data: record
-            ? {
-                state: "recorded",
-                receipt: this.projectUnstackReceipt(record, excluded),
-              }
-            : { state: "not-recorded" },
-          observedAt: Date.now(),
-        });
-      });
-    }
-    if (type.data === "task.cancel") {
-      if (kind !== "task") throw new OperatorApiError(400, "invalid-input");
-      return this.readWithExclusionFence(async () => {
-        this.requireTask(id);
-        const receipt = this.service.taskCancelReceipt(id, key.data);
-        const excluded = await this.exclusions(
-          String(this.requireTask(id).projectId),
-          id,
-        );
-        if (
-          receipt &&
-          (excluded === undefined ||
-            !this.disclosable(JSON.stringify(receipt), excluded))
-        )
-          throw new OperatorApiError(503, "unavailable");
-        return operationReadSchema.parse({
-          data: receipt
-            ? { state: "recorded", receipt }
-            : { state: "not-recorded" },
-          observedAt: Date.now(),
-        });
       });
     }
     if (type.data === "project.delete") {
@@ -7968,7 +7700,6 @@ export class OperatorApi {
         commandNetworkAccess: d.commandNetworkAccess(projectId),
         localListening: d.localListening(projectId),
         sandbox: d.sandboxLevel(projectId),
-        stacking: d.stacking(projectId),
         placements: [
           this.service.githubSources(),
           ...this.service.githubSources().jiraStores(),
@@ -11104,59 +10835,6 @@ export class OperatorApi {
             error.message.slice(0, 256),
           );
         }
-      }
-      if (c.type === "task.unstack") {
-        const task = this.requireTask(c.taskId),
-          prior = this.service.taskUnstackOperation(c.taskId, c.key);
-        if (prior)
-          this.projectUnstackReceipt(
-            prior,
-            await this.exclusions(String(task.projectId), c.taskId),
-          );
-        else {
-          const shown = (await this.readUnstack(c.taskId)).data.preview;
-          if (
-            !shown ||
-            shown.expectedVersion !== c.expectedVersion ||
-            shown.materialHash !== c.materialHash
-          )
-            throw new OperatorApiError(409, "conflict");
-        }
-        const saved = await this.service.unstackTask({
-          key: c.key,
-          taskId: c.taskId,
-          expectedVersion: c.expectedVersion,
-          materialHash: c.materialHash,
-        });
-        const visibility = this.visibilityToken(),
-          current = this.requireTask(c.taskId),
-          excluded = await this.exclusions(String(task.projectId), c.taskId);
-        if (
-          visibility !== this.visibilityToken() ||
-          this.requireTask(c.taskId).version !== current.version
-        )
-          throw new OperatorApiError(409, "conflict");
-        return this.projectUnstackReceipt(saved, excluded);
-      }
-      if (c.type === "task.cancel") {
-        const task = this.requireTask(c.taskId);
-        const receipt = commandReceiptSchema.parse(
-          await this.service.cancelStackedTask(c),
-        );
-        const visibility = this.visibilityToken(),
-          version = this.requireTask(c.taskId).version,
-          excluded = await this.exclusions(String(task.projectId), c.taskId);
-        if (
-          visibility !== this.visibilityToken() ||
-          this.requireTask(c.taskId).version !== version
-        )
-          throw new OperatorApiError(409, "conflict");
-        if (
-          excluded === undefined ||
-          !this.disclosable(JSON.stringify(receipt), excluded)
-        )
-          throw new OperatorApiError(503, "unavailable");
-        return receipt;
       }
       if (c.type === "task.stop" || c.type === "task.resume") {
         this.requireTask(c.taskId);

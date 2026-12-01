@@ -292,8 +292,7 @@ drops captured path/binding payload. No code-host branch/PR or tracker item is r
 
 Core archive/restore commands, durable lifecycle migration, service effect registration,
 store admission and retention-sweep guards, and versioned source-read fences are authored.
-Stack drain validates the persisted create/link journal and its confirmed outcome;
-unknown or pending nested phases refuse archive. The archived-only service deletion
+The archived-only service deletion
 preview and atomic explicit ownership traversal are implemented.
 The traversal checks every table and column against a fixed inventory, captures detached
 receipt keys before removing parents, and retains validated private exclusion strings
@@ -399,145 +398,22 @@ unknown. Unknown or incomplete state holds dispatch even on first
 observation or after prior clearance. Current turns may finish when a new blocker
 appears; results and ownership remain. Clearance rechecks every other control.
 
-A project can turn on stacking (off by default; [ADR-1023](adr/1023-stacked-dependencies.md)).
-In a stacking project, a dependent with exactly one blocker, a task in the same project whose
-change request is in a repository the dependent works in, is a stacked dependency when no other
-dependent of that blocker is stacked (the first recorded edge wins) and the dependent has no
-workspace yet. Its blocker gate is the blocker's open change request whose head is the blocker's
-task branch at its last cab push; an unpublished, unread or outside-moved head keeps it waiting,
-and every other control still applies. Every other shape waits until Done, with the reason shown.
-The decision is fixed when the first workspace is provisioned: it starts at the blocker's last
-pushed commit, and branch proofs check against it. When the blocker's last pushed head moves,
-cab queues a restack for the dependent's lead, published with `branch.force-push` under the
-project's grant; restacks run bottom-up, and the starting point moves once the dependent's push
-lands. Turning stacking off affects only dependents that have not started; merges cannot be
-undone. For a recorded stacked dependency, `pr.create` must name the blocker's assigned
-task branch as `baseRef`. A different base, a missing blocker branch or a repository mismatch
-is refused before provider selection; the recorded dependency and branch are checked again
-at the effect boundary after preflight. On GitHub the same `pr.create` journal freezes the
-blocker's task, branch and PR identity before creating the dependent PR. The marked PR is
-verified by readback and its receipt is persisted before stack linking. cab creates an ordered
-`[blocker, dependent]` stack, or appends only the dependent when an ordered stack read proves
-that the blocker is its current top. Stack calls and stack-bearing PR reads use GitHub API
-version `2026-03-10`. An omitted or null `stack` field on a successful PR read means no
-stack membership. Malformed or inconsistent membership is unknown and holds the action.
+A dependent waits until its blockers are Done. Stacking, restacks and Unstack were removed
+([ADR-1039](adr/1039-one-agent-per-task-behind-one-inbox.md)), and a database from before the
+removal is settled when cab starts, without a provider call:
 
-The stack link has its own durable send boundary inside that journal. Before that boundary,
-recovery may resume after rechecking the original authority and identities; at or after it,
-recovery only reads and never resends either effect. A 409 is reconciled by readback. A 422
-retains the verified PR receipt and a bounded host reason; the action confirms a plain chained
-PR only after a fresh PR read explicitly reports no stack. An unavailable or inconsistent read
-holds the action, preserving its receipt and rejection evidence. A crash after recording link
-intent but before sending can therefore leave an unresolved action even when no write landed;
-absence on a later read does not prove that a possibly sent request cannot land.
-
-Task detail, list and the operator API expose the same recorded blocker PR identity, nullable
-observed stack id/number/position/size, membership-known flag and bounded link reason.
-
-On GitLab a stack is the chain of merge request target branches; GitLab detects it, so there
-is no stack object and no link step. A stacked dependent's `pr.create` targets the blocker's
-task branch, under the same base rule. cab's credential authors every merge request, which
-meets GitLab's same-author rule. A GitLab stack holds at most 20 merge requests: the blocker
-and each recorded lower layer that is not retired or merged count, and a dependent that would
-make the stack exceed 20 is not stacked and waits until its blocker is Done, with the reason
-`gitlab-stack-limit` shown. A dependent already recorded keeps its decision. Merging a
-stacked blocker asks GitLab to remove its source branch (`should_remove_source_branch: true`)
-only when its active stacked dependent has an open, bound merge request whose observed and
-accepted base is the blocker's task branch; GitLab then retargets that merge request to the
-blocker's target, and the retarget is accepted under the rule for bound change requests
-below. Every other merge, including a merge-train merge, sends no removal flag, and cab
-neither requests nor relies on removal by project or merge request defaults. The decision is
-made before preflight, recorded with the attempt and rechecked at the effect boundary. A
-stacked dependent whose lower layers are all merged but whose accepted base is not the base
-the stack's bottom task's workspace resolved to (the base a retarget is accepted against, else
-the repository link's ref) is held before any request as `stacked-pr-retarget-pending`, so it never merges
-into a merged layer's branch; GitLab's retarget or Unstack lifts the hold.
-Unstack is one target-branch edit (below), and the outside-rebase adoption rule applies to a
-GitLab dependent after an accepted retarget. A GitLab dependent's head does not move when
-GitLab retargets it, so normally nothing is adopted and the dependent merges as it is.
-
-For a bound stacked dependent, a refresh can adopt an outside head after the
-exact lower PR is freshly proven merged and the dependent's retarget to the task's
-resolved base is accepted. Cab fetches that head under the existing bounded isolated fetch, proves
-ancestry from the provider's fresh base object, and compares the ordered commit ranges:
-equal nonzero counts, equal stable patch IDs and exact raw commit-message bytes.
-Rehashed commit/tree/blob objects feed deterministic isolated diffs. The durable proof
-contains only object IDs, patch IDs and message digests. Missing, changed, unsupported,
-oversized or stale evidence leaves the outside-change hold and approval-only adoption.
-After fresh PR/ref readback, one lifecycle- and identity-fenced transaction records the
-proof, advances last-pushed and matching edge/workspace base metadata, and queues a
-notice. The workspace HEAD, index and files stay where they are; the lead integrates
-those commits before publishing. The task API's filtered stack facts and CLI task read
-show the accepted proof. This path has offline qualification requirements; the real
-platform journey remains a separate live acceptance gate.
-
-A recorded stacked blocker whose PR is known closed without merging, or whose task is
-cancelled, holds admission and delivery as `stacked-blocker-failed`. A merged PR is not a
-failed blocker; a failed read remains unknown. The operator's `task.cancel` command is
-available for the failed-blocker hold: it records a terminal cancelled task and a
-replayable receipt, requests best-effort interruption through the existing cancellation
-targets, retains unresolved execution ownership and workspace/history, and closes no
-provider issue or PR. Cancel adds no Stop hold.
-
-The service's operator Unstack continuation freezes the selected task, linked repository,
-PR/head/base and full ordered provider stack into one durable command. GitHub's Unstack
-endpoint removes all removable unmerged members of that provider stack, not just the
-selected PR; merged layers remain unaffected. The local recovery retargets only the
-selected PR to the task's resolved base, the base a retarget is accepted against (below). An HTTP 200 can leave members in the stack.
-If any captured unmerged member remains, even after the selected PR was removed, the
-original operation stays unfinished and readback-only: no repeat Unstack, replacement
-operation key, queue cancellation, retarget, accepted-base advancement, edge retirement
-or restack follows. Cab does not infer a queue/lock reason from that partial result.
-Only later validated complete-removal readback under the original identity fences can
-continue. This partial outcome is not successful live acceptance.
-
-GitLab has no stack object: a merge request is stacked because it targets its blocker's
-branch. GitLab Unstack captures the blocker's single unmerged merge request from that branch
-(open, or closed for a failed blocker) and the selected one, with no stack id or number, and
-is one `PUT /projects/:id/merge_requests/:iid {target_branch}` to the task's resolved base
-under the same journal. A read that still shows the blocker's branch is membership, the resolved
-base is removal and its retarget at once, and any other target is an identity change. The
-journal goes from unstack intent through confirmed removal and retarget to confirmation
-without a second edit. The new base SHA is the target branch's tip. Merge requests stacked on
-the selected one stay on its branch. A 400 or 422 is a definite refusal.
-
-Both effects have separate intent and fresh
-identity-bound readback phases. Unknown sends are read back after restart and never
-resent. Every unfinished or unproved phase holds work, archive and deletion, including
-an observed removal whose retarget is still unknown or refused. A definite no-effect
-failure retains a terminal receipt; partial success cannot become failed to release drain.
-If the target branch advances after retarget was observed, fresh complete-removal and
-target-ref readback renews the base SHA under the original identity fences. A later
-matching read is required before confirmation; no provider effect is resent.
-Only confirmed removal and exact target base/SHA permit one transaction to accept the
-base, retire the selected former dependency generation and queue one restack notice.
-The retained workspace HEAD, index and files are not changed. Independent native/local
-blockers, Ready, pause, capacity, ownership and delivery holds remain. Ordinary source
-refresh cannot recreate the retired generation; a deliberate new dependency is separate.
-The journal is explicitly task/project owned, included in private-material traversal and
-captured-task deletion, and retained as audit history until deletion. Terminal receipt
-replay after archive makes no provider request.
-
-The operator API validates `task.unstack {key, taskId, expectedVersion, materialHash}`
-against a freshly fenced preview. `GET /api/operator/tasks/:id/unstack` provides the
-filtered preview, archive/write availability and typed current operation status; raw proof,
-head and member material are not exposed outside the exclusion fences. A `task-unstack`
-receipt means the intent is recorded, not that the provider effects succeeded. The phase
-states whether it remains unfinished, was definitely refused without effect, or confirmed.
-`GET /api/operator/operations?scope=task:ID&type=task.unstack&key=UUID` checks the original
-receipt without sending or reconciling provider effects; Cancel has the same typed lookup
-under `task.cancel`. Unknown receipt checks never pick a new key or POST again.
-The CLI reads `task unstack-preview TASK_ID`, then `task unstack TASK_ID
---expected-version N --material-hash SHA256 --yes`; its existing request journal binds
-the exact body and key before sending. Both normal-stack and failed-blocker task-detail
-entry points use one captured confirmation/status/recovery dialog. Cancel is a separate
-explicit confirmation from Stop. Archived views disable new writes while preserving
-original receipt checks; private/unavailable member details remain withheld without
-throwing away the retained command. The live acceptance journey remains separately gated.
-
-Unknown membership is distinct from a proved plain chain. The CLI and task detail show the
-blocker and observed position; list rows and cards use `stacked on #N` only for a known
-bound blocker PR. Exclusion handling applies to these facts and host reasons too.
+- A task stacked on its blocker waits for that blocker to be Done like any other dependent.
+  Its workspace stays where it started, on the blocker's head; its agent integrates the
+  blocker's merged change when it resumes. A pending restack is dropped.
+- A dependency that a confirmed Unstack retired stays retired. An Unstack that had not
+  finished is left as it was and never resent, so the code host can still show a partly
+  removed stack.
+- A stacked-blocker failure in the Inbox resolves as its condition cleared and stays
+  readable as resolved.
+- A stacked `pr.create` whose stack link had not finished confirms as a plain change request
+  on its next readback; a recorded stack membership is history and holds nothing.
+- The stacking setting, stacked dependencies and the Unstack journal stay as history. Only
+  redaction and project deletion read them.
 
 External identity includes provider instance and is independent of source query.
 Multiple sources in one project produce one task with multiple memberships.
@@ -563,9 +439,8 @@ after import holds the task with reason `closed` under either setting, whatever 
 readiness, and the task completes by provider closure: startup and recurring
 reconciliation complete it once current membership evidence is complete, its execution
 has settled, with no writer, ambiguity or unfinished execution, and its delivery has
-settled. Delivery is settled when the task has no open bound change request (a stacked
-task's own layer included) and no agent or operator delivery action, unstack or stacked
-link with an unknown outcome, such as an unproved push, merge or close. Status-mapping
+settled. Delivery is settled when the task has no open bound change request and no agent
+or operator delivery action with an unknown outcome, such as an unproved push, merge or close. Status-mapping
 writes never wait, and neither does a created change request that was never registered,
 which cab cannot observe. While it waits, the hold keeps reason `closed` and the task
 names what it waits on, such as "Completes when change request #123 merges or closes"; the operator
@@ -1127,8 +1002,7 @@ resolves the checkout's `origin` tracking branch or, with fetching on, the code 
 fetched into the managed repository (`refs/cab/remote/<branch>`); a fetch failure, missing
 branch or unusable credential leaves the workspace provisioning with its reason and never falls
 back to a local branch. The workspace records the resolved branch and commit, which retries and
-later setting changes never move, and the operator's checkout is never written. A stacked
-dependent still starts at its blocker's last pushed commit. A project
+later setting changes never move, and the operator's checkout is never written. A project
 with no links gives a repository-free workspace. An imported task's is created then
 too, holding only its issue's source repository at the project's
 linked path and ref, and only once the turn is otherwise admissible, so a held or
@@ -1346,10 +1220,10 @@ In order, it:
   repository's change request merged at cab's last confirmed push to it, whichever
   expires first (merged on an exact tie). A later push makes that repository unmerged
   again until its change request is observed merged at the new head.
-  A push made by removal does not restart the clock. An adoption of an outside head and
-  an automatic stack rebase each make the new head the task branch's confirmed push.
+  A push made by removal does not restart the clock. An adoption of an outside head
+  makes the new head the task branch's confirmed push.
   Each fact belongs to one workspace generation: a turn end and a confirmed push to the
-  generation the work ran in, a stack rebase to the task's current generation, a
+  generation the work ran in, a
   removal's push to the generation it removed, and a terminal or reopening transition
   to the task's current generation, including one provisioned again that is not yet
   ready. A change request observation belongs to the
@@ -1697,18 +1571,12 @@ no approval was granted, through ordinary scheduling and its existing admission/
 Obsolete requests cannot accept new answers or decisions. Actual refusals retain manual
 Start again under ADR-1031; ordinary capacity waiting continues automatically.
 
-Failed stacked blockers and unresolved external actions with unknown outcomes use
-the existing intervention kind, derived from current state without a recorded
-refusal. Their operator-owned attention codes rank after Not started, before
-approvals and questions. A failed blocker says "Stacked blocker failed; Unstack or
-Cancel this task", with next action "Unstack or Cancel this task". An unknown
-action outcome says "Refresh delivery or check the action". Independent
-status-mapping writes do not raise this intervention. Each intervention clears
-with its condition; a failed provider refresh preserves an observed blocker's
-Inbox episode and dismissal, describing its state as unknown until a confirmed
-read clears it. Clearing wakes an open task's retained lead once with what
-changed, including the existing Unstack restack notice. Cancellation removes the
-intervention without a wake. Delivery tools refused by either typed hold name
+Unresolved external actions with unknown outcomes use the existing intervention kind,
+derived from current state without a recorded refusal. Their operator-owned attention
+code ranks after Not started, before approvals and questions, and says "Refresh delivery
+or check the action". Independent status-mapping writes do not raise this intervention.
+It clears with its condition, and clearing wakes an open task's retained lead once with
+what changed. Delivery tools refused by this typed hold name
 the cause, say the operator was notified in the Inbox, and tell the agent to stop
 and not raise a question. Other refusal guidance is unchanged.
 
@@ -3469,19 +3337,9 @@ The Delivery tab offers every method cab can merge with on the code host (on Git
 
 The merge gate evaluates each repository's settings on the fresh provider read that precedes every merge. The code host's required checks are GitHub's ruleset and classic branch protection status checks, or `pipeline` when the GitLab project's "Pipelines must succeed" setting (`only_allow_merge_if_pipeline_succeeds`) is on. When those plus cab's additional checks are empty, the gate reports `no-required-checks` and holds the merge, so protection removed between saves is caught on the next read. It reports `merge-method-not-configured` when the repository has no merge method or the code host no longer allows it, and a `pr.merge` whose method is not the configured one is held as `provider-preflight-held` before any provider write. A through-merge repository therefore holds merges until the operator sets its method. A base branch that advanced since the PR was last pushed is not itself a blocker; the code host's mergeability (`mergeability-unproved` for a conflict) and its up-to-date rules decide. When GitHub classic protection's strict status checks or a ruleset's `strict_required_status_checks_policy` require an up-to-date branch, the gate reports `strict-head-behind` for a PR that is behind its base, or `strict-head-current-unproved` when GitHub does not report it current. A base branch that is missing or can't be read is `base-ref-missing`. Each PR observation records its required checks with their source (`code-host` or `cab`). `cab delivery get` and the task's delivery view list the bound PR's merge blockers from its last observation. `strict-head-behind` and `base-ref-missing` read in plain words that name the base branch ("Behind main: the branch rules require an up-to-date branch, and this PR is behind main. Update the branch on GitHub, or the lead can request pr.update-branch."); the CLI follows the sentence with the code, and the lead's delivery feedback carries the same sentence.
 
-The bound PR carries an accepted base, the branch its actions are authorised against: the base it was registered on, until a retarget is accepted. A fresh read that finds another base accepts it only when the new base is the task's resolved base (the branch its workspace's remote base resolved to when the workspace was provisioned, which a later move of the code host's default does not change; for a stacked dependent, which starts at its blocker's head, the one its stack's bottom task's workspace resolved to; else, as for an Explicit ref link, the repository link's ref without a leading `refs/heads/`, `refs/remotes/origin/` or `origin/`, where a commit id names none) and the change request it used to target is merged: on GitHub a pull request from that branch in the same repository is merged into the new base and none from it is open, and on GitLab the same of its merge requests. That is how a code host moves a PR onto the stack's trunk when the layer below merges. A failed lookup counts as not merged. Accepting moves the accepted base and the base recorded on the PR's unsettled `pr.*` actions, so their read-back confirms against the new base; the action request and its digest never change. Every other base change is held: `pr.edit`, `pr.ready`, `pr.merge` and thread actions on that PR are refused, with a `pr.merge` also refused as `merge-target-not-current-delivery`, and an action must name the accepted base as its `baseRef`. The hold clears when a later read shows the accepted base again or the retarget becomes acceptable, and has no operator override: it is lifted on the code host. A hold, and its lifting, are a new delivery revision that wakes the lead, and `cab delivery get` and the task's delivery view list a held change as the merge blocker `pr-base-change-held`. A PR bound before this was recorded takes its stored base as accepted.
+The bound PR carries an accepted base, the branch its actions are authorised against: the base it was registered on, until a retarget is accepted. A fresh read that finds another base accepts it only when the new base is the task's resolved base (the branch its workspace's remote base resolved to when the workspace was provisioned, which a later move of the code host's default does not change; else, as for an Explicit ref link, the repository link's ref without a leading `refs/heads/`, `refs/remotes/origin/` or `origin/`, where a commit id names none) and the change request it used to target is merged: on GitHub a pull request from that branch in the same repository is merged into the new base and none from it is open, and on GitLab the same of its merge requests. A failed lookup counts as not merged. Accepting moves the accepted base and the base recorded on the PR's unsettled `pr.*` actions, so their read-back confirms against the new base; the action request and its digest never change. Every other base change is held: `pr.edit`, `pr.ready`, `pr.merge` and thread actions on that PR are refused, with a `pr.merge` also refused as `merge-target-not-current-delivery`, and an action must name the accepted base as its `baseRef`. The hold clears when a later read shows the accepted base again or the retarget becomes acceptable, and has no operator override: it is lifted on the code host. A hold, and its lifting, are a new delivery revision that wakes the lead, and `cab delivery get` and the task's delivery view list a held change as the merge blocker `pr-base-change-held`. A PR bound before this was recorded takes its stored base as accepted.
 
-Before any provider call for `pr.merge`, cab walks the recorded stacked dependency chain in
-the same project and repository. Every lower layer must have an identity-bound PR observed as
-merged, without a read error; missing, mismatched or unmerged records hold the action. The
-same proof is rechecked synchronously after preflight. GitHub merge preflight and the send
-path validate the target's fresh explicit stack membership and ordered stack entries. Every
-lower entry must be merged, proved by its PR identity and fresh state; unknown reads fail
-closed. The async merge still requests only the task's own PR. GitHub supplies no conditional
-stack-snapshot merge, so another actor can change membership between the read and write;
-cab does not claim an atomic host guarantee.
-
-On GitHub every `pr.merge` is one `PUT /repos/{owner}/{repo}/pulls/{number}/merge-async` with the head `sha`, the repository's configured merge method and `bypass_rules: false`, so a stacked layer can merge. A repository with a merge queue stays unsupported: the merge gate holds the merge as `merge-queue-required` before any request is sent. The response carries a status (`pending`, `enqueued`, `merged` or `failed`) and `details`: a pending request's `uuid` with its merge options, or only a `message`, or a `message` with the merge commit's `sha`. So only a pending request has an id; cab records the id when there is one and the last status with the action, and the write response never establishes success. Read-back reads the pull request first: merged at the requested head is confirmed. Otherwise a `pending` or `merged` status with an id is polled at `GET .../merge-async/{id}` and stays unproved as `provider-merge-pending`; a status without an id has nothing to poll and stays unproved as `provider-merge-outcome-unknown` until the pull request shows merged; `failed` is a confirmed failure, `provider-merge-failed`, recording the code host's message (at most 500 characters); an `enqueued` request (read back defensively, since the gate sends no merge for a repository with a queue) is final but not a merge, so it stays unproved as `provider-merge-enqueued` until the pull request shows merged, or is a confirmed failure, `provider-merge-dequeued`, once the pull request is closed unmerged. GitHub keeps a result for 24 hours, so a poll answered 404, or an action with no recorded id, is settled by the pull request alone and otherwise stays unproved as `provider-merge-outcome-unknown`, which holds completion as an action with an unknown outcome until the pull request shows merged. On GitHub, `pr.update-branch` asks the code host to bring a PR branch up to date with its base: one `PUT /repos/{owner}/{repo}/pulls/{number}/update-branch` with `expected_head_sha`. Preflight reads the PR fresh and holds the request as `provider-preflight-held` unless the merge gate reports `strict-head-behind` and no `mergeability-unproved`, so it runs only when an up-to-date rule holds a conflict-free PR. GitHub accepts the request and updates the branch later, so the response proves nothing: read-back confirms it only when the PR head moved to GitHub's merge commit: two parents, the old head first and then a commit on the PR's accepted base branch. While the PR targets another base it stays unproved as `provider-readback-unavailable` until the retarget is accepted or undone, and is then judged against the accepted base. While the head is unchanged it stays unproved as `provider-update-branch-pending`, which holds the task until a later read settles it. Any other head ends it as `provider-update-branch-superseded`, a failure that is not retried. A 422 for a stale head is a confirmed failure. A confirmed update becomes the task branch's last cab push, as a confirmed push does, so the binding follows the new head, and work reviewed or settled at the old head needs review again. While an update is unproved, a read that shows another head on the task branch records no outside change; once it settles, the next read decides, so a head that is not GitHub's update is recorded as an outside change. The lead fetches the task branch once the update is confirmed and before committing on it again, because a push that does not descend from the new head is refused. GitLab refuses the action, like any code-host action it does not support.
+On GitHub every `pr.merge` is one `PUT /repos/{owner}/{repo}/pulls/{number}/merge-async` with the head `sha`, the repository's configured merge method and `bypass_rules: false`. A repository with a merge queue stays unsupported: the merge gate holds the merge as `merge-queue-required` before any request is sent. The response carries a status (`pending`, `enqueued`, `merged` or `failed`) and `details`: a pending request's `uuid` with its merge options, or only a `message`, or a `message` with the merge commit's `sha`. So only a pending request has an id; cab records the id when there is one and the last status with the action, and the write response never establishes success. Read-back reads the pull request first: merged at the requested head is confirmed. Otherwise a `pending` or `merged` status with an id is polled at `GET .../merge-async/{id}` and stays unproved as `provider-merge-pending`; a status without an id has nothing to poll and stays unproved as `provider-merge-outcome-unknown` until the pull request shows merged; `failed` is a confirmed failure, `provider-merge-failed`, recording the code host's message (at most 500 characters); an `enqueued` request (read back defensively, since the gate sends no merge for a repository with a queue) is final but not a merge, so it stays unproved as `provider-merge-enqueued` until the pull request shows merged, or is a confirmed failure, `provider-merge-dequeued`, once the pull request is closed unmerged. GitHub keeps a result for 24 hours, so a poll answered 404, or an action with no recorded id, is settled by the pull request alone and otherwise stays unproved as `provider-merge-outcome-unknown`, which holds completion as an action with an unknown outcome until the pull request shows merged. On GitHub, `pr.update-branch` asks the code host to bring a PR branch up to date with its base: one `PUT /repos/{owner}/{repo}/pulls/{number}/update-branch` with `expected_head_sha`. Preflight reads the PR fresh and holds the request as `provider-preflight-held` unless the merge gate reports `strict-head-behind` and no `mergeability-unproved`, so it runs only when an up-to-date rule holds a conflict-free PR. GitHub accepts the request and updates the branch later, so the response proves nothing: read-back confirms it only when the PR head moved to GitHub's merge commit: two parents, the old head first and then a commit on the PR's accepted base branch. While the PR targets another base it stays unproved as `provider-readback-unavailable` until the retarget is accepted or undone, and is then judged against the accepted base. While the head is unchanged it stays unproved as `provider-update-branch-pending`, which holds the task until a later read settles it. Any other head ends it as `provider-update-branch-superseded`, a failure that is not retried. A 422 for a stale head is a confirmed failure. A confirmed update becomes the task branch's last cab push, as a confirmed push does, so the binding follows the new head, and work reviewed or settled at the old head needs review again. While an update is unproved, a read that shows another head on the task branch records no outside change; once it settles, the next read decides, so a head that is not GitHub's update is recorded as an outside change. The lead fetches the task branch once the update is confirmed and before committing on it again, because a push that does not descend from the new head is refused. GitLab refuses the action, like any code-host action it does not support.
 
 A 409 that names a pending merge request is followed as that request. Any other 405 or 409 is GitHub refusing a merge whose head or base moved after the gate's read: a confirmed failure, `merge-target-moved`, that records GitHub's message, leaves no blocker and is retryable. Its re-attempt runs the merge gate on a fresh read first, so a moved head is refused without another write (`provider-preflight-held`, or `delivery-authority-stale-or-held` with `merge-target-not-current-delivery` once cab has observed the new head), and a PR whose head is unchanged and still passes the gate is merged at that head. The next observation decides what blocks the new head. No read-back, restart or replay sends a merge whose outcome is unproved again.
 
@@ -3525,7 +3383,7 @@ task lead or the same-task
 assignment whose confirmed creation produced that exact repository, number and node
 identity may call `cab_register_pr`. Subsequent creates reuse a freshly verified open
 bound or earlier task-created PR on the same head ref, returning its receipt without
-another provider write; policy, authorization and stack checks still apply.
+another provider write; policy and authorization checks still apply.
 
 Stable operation IDs retain exact material and bound caller revisions, including
 denied outcomes. Intent commits before an effect. Successful write responses alone
@@ -3593,8 +3451,8 @@ ref. The merge methods follow the project's squash setting: `merge` unless it is
 shape. The merge is held as `provider-preflight-held` when a blocker or the method refuses it or the
 head moved. The store alone allows it in through-merge mode and only at the commit cab last pushed to
 the task branch, and the request carries that commit as `sha`, so GitLab refuses a head that moved.
-cab never sets auto-merge: every merge sends `auto_merge: false`, and only a stacked blocker's merge adds
-`should_remove_source_branch: true` (see stacking). When the project uses merge trains,
+cab never sets auto-merge: every merge sends `auto_merge: false`, and never asks GitLab to remove the
+source branch. When the project uses merge trains,
 the request is added to the train instead and the action stays unproved as `provider-merge-train-pending`
 while a car holds it (`idle`, `fresh`, `stale` or `merging`). A later read settles it as merged, or as
 `provider-merge-train-dropped` when the car is gone, merged without the merge request being merged,
@@ -3797,7 +3655,7 @@ recorded last push, which is its lease.
 Before each push, force-push and `pr.create`, cab fetches the change request target afresh and
 checks that the exact commit merges cleanly into it with `git merge-tree`, which writes no
 worktree, `HEAD` or index ([ADR-1016](adr/1016-ensemble-owned-commit-publication.md)). The
-target is the bound change request's accepted base, else the stacked blocker's branch, else the
+target is the bound change request's accepted base, else the
 branch the workspace started from; `pr.create` checks its requested
 base. A demonstrated conflict refuses the write as `publication-target-conflict`, and the lead's
 result names the target branch and commit, the head commit and the conflicting paths (at most
@@ -3808,7 +3666,7 @@ usual approval and is checked again. A check that cannot be made is held as
 `fetch-failed`, `too-large`, `credential-unavailable` or `computation-failed`),
 never reported as a conflict. A workspace started from a link ref that names no branch on the
 code host (a tag, a commit or a local-only branch name) has no target to check, so its pushes
-are held this way until a change request or stacked blocker supplies one. The target can move
+are held this way until a change request supplies one. The target can move
 after the check; the merge-time gate remains the code host's.
 
 On a GitLab link all three branch actions (these two and `branch.adopt`) follow the same

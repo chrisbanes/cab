@@ -363,7 +363,7 @@ test("mixed dependency holds stay attributed in List, Board, Overview and projec
         reasons: [
           heldIds.indexOf(task.id) < 2
             ? "imported-blockers-unknown"
-            : "stacked-blocker-unknown",
+            : "imported-blockers-blocked",
         ],
       };
     }
@@ -383,7 +383,7 @@ test("mixed dependency holds stay attributed in List, Board, Overview and projec
         await reason.innerText(),
         index < 2
           ? "Source dependencies unavailable"
-          : "Blocker's change request unconfirmed",
+          : "Waiting on a source dependency",
         path,
       );
     }

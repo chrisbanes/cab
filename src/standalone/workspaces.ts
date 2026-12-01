@@ -154,7 +154,7 @@ const repositoryInputSchema = z.object({
   repositoryId: z.string().trim().min(1).max(512),
   path: z.string().trim().min(1),
   ref: z.string().trim().min(1).max(512).optional(),
-  /** Starts the worktree at this commit instead of `ref`'s, as a stacked dependent does. */
+  /** Starts the worktree at this commit instead of `ref`'s. */
   commit: z
     .string()
     .regex(/^[0-9a-f]{40}$/)
@@ -675,43 +675,6 @@ export class SqliteWorkspaceBindingStore implements WorkspaceBindingStore {
         .run(JSON.stringify(repositories), new Date().toISOString(), taskId);
       return this.get(taskId) ?? this.invalidRow();
     });
-  }
-
-  /** Advances a proved repository base and its generation in the same transaction. */
-  advanceCommit(taskId: string, repositoryId: string, commit: string): void {
-    const write = () => {
-      assertOwnedTaskWritable(this.db, taskId);
-      const binding = this.get(taskId);
-      if (!binding) return;
-      this.db
-        .prepare(
-          `UPDATE ${this.table} SET repositories = ?, updatedAt = ? WHERE taskId = ?`,
-        )
-        .run(
-          JSON.stringify(
-            binding.repositories.map((repository) =>
-              repository.repositoryId === repositoryId
-                ? { ...repository, commit }
-                : repository,
-            ),
-          ),
-          new Date().toISOString(),
-          taskId,
-        );
-      if (this.table === "task_workspace_bindings") {
-        const current = this.get(taskId)!;
-        const { workspaceId, path, repositories, createdAt } = current;
-        initializedWorkspaceLifecycle(this.db)?.recordBinding({
-          taskId,
-          workspaceId,
-          path,
-          repositories,
-          createdAt,
-        });
-      }
-    };
-    if (this.db.isTransaction) write();
-    else transaction(this.db, write);
   }
 
   update(
@@ -2151,7 +2114,6 @@ export class WorkspaceManager implements TaskWorkspaceLifecycle {
             ? await this.managedRepository(binding.taskId, source.gitCommonDir)
             : undefined;
           // A requested commit must already be in the repository: it never falls back to `ref`.
-          // A stacked dependent's requested commit is its blocker's, in the managed repository.
           const { commit, branch } = repository.commit
             ? {
                 commit: await this.resolveCommit(
@@ -2983,26 +2945,18 @@ function messageOf(error: unknown): string {
 
 /**
  * The repository base a task's change request may target: the branch its workspace's remote base
- * resolved to, or, for a stacked dependent (which starts at its blocker's head), its blocker's,
- * up the stack. Falls back to the repository link's ref, so explicit-ref links are unchanged.
+ * resolved to. Falls back to the repository link's ref, so explicit-ref links are unchanged.
  */
 export function taskRepositoryBase(
   bindings: Pick<WorkspaceBindingStore, "get">,
-  stackedDependency: (
-    taskId: string,
-  ) => { blockerTaskId: string; repositoryId: string } | null,
   taskId: string,
   repositoryId: string,
   linkRef: string | null | undefined,
 ): string | null | undefined {
-  // A stack is short; the bound also ends a cycle a corrupt edge could form.
-  for (let id: string | undefined = taskId, hops = 0; id && hops < 32; hops++) {
-    const base = bindings
-      .get(id)
-      ?.repositories.find((r) => r.repositoryId === repositoryId)?.baseBranch;
-    if (base) return base;
-    const edge = stackedDependency(id);
-    id = edge?.repositoryId === repositoryId ? edge.blockerTaskId : undefined;
-  }
-  return linkRef;
+  return (
+    bindings
+      .get(taskId)
+      ?.repositories.find((r) => r.repositoryId === repositoryId)?.baseBranch ??
+    linkRef
+  );
 }

@@ -236,8 +236,6 @@ export const reasonLabels = {
   "task-unready": "Draft: not Ready",
   "task-not-open": "Task closed",
   "local-dependency": "Waiting on a task dependency",
-  "stacked-blocker-unpublished": "Waiting for the blocker's change request",
-  "stacked-blocker-unknown": "Blocker's change request unconfirmed",
   "imported-blockers-unknown": "Source dependencies unavailable",
   "imported-blockers-blocked": "Waiting on a source dependency",
   "source-held": "Source requires review",
@@ -322,8 +320,6 @@ export function sharedTaskReasons(tasks: readonly TaskListSummary[]) {
   const sharedReason = (reason: string) =>
     reason === reasonLabels["task-unready"] ||
     reason === reasonLabels["local-dependency"] ||
-    reason === reasonLabels["stacked-blocker-unpublished"] ||
-    reason === reasonLabels["stacked-blocker-unknown"] ||
     reason === reasonLabels["imported-blockers-unknown"];
   for (const task of tasks) {
     const rule = task.source?.readiness.rule;
@@ -421,12 +417,4 @@ export function attentionCandidate(tasks: readonly TaskListSummary[]) {
   const active = tasks.filter((t) => isActiveColumn(taskColumn(t)));
   const uncertain = active.find(isUncertain);
   return uncertain ?? active.find((t) => taskColumn(t) === "Stopping") ?? null;
-}
-
-/** A list marker names only an observed, identity-bound blocker PR. */
-export function stackedPrMarker(
-  task: Pick<TaskListSummary, "stackDelivery">,
-): string | null {
-  const number = task.stackDelivery?.blockerPr?.number;
-  return number ? `stacked on #${number}` : null;
 }

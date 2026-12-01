@@ -1,33 +1,7 @@
 import { UnstackStore } from "./unstack.js";
 import type { Database } from "./store.js";
 
-/** Why a dependent does not, or does not yet, start on its blocker's head (ADR-1023). */
-export const stackReasons = [
-  "stacking-off",
-  "multiple-blockers",
-  "sibling-stacked",
-  "cross-repository",
-  "outside-project",
-  "dependent-started",
-  "blocker-unpublished",
-  "blocker-unknown",
-  "blocker-failed",
-  "gitlab-stack-limit",
-] as const;
-export type StackReason = (typeof stackReasons)[number];
-/** GitLab stacks at most this many merge requests. */
-export const gitLabStackLimit = 20;
-
-export interface StackFacts {
-  state: "stacked" | "waiting";
-  reason: StackReason | null;
-  blockerTaskId: string | null;
-  repositoryId: string | null;
-  /** The blocker head the dependent's workspace starts from; null until recorded. */
-  parentHead: string | null;
-  restack: "current" | "pending" | null;
-}
-
+/** Stacking history, written before stacking was removed; nothing writes it now. */
 export const stackingTables = `
   CREATE TABLE IF NOT EXISTS project_stacking (
     projectId TEXT PRIMARY KEY REFERENCES domain_projects(id),
@@ -62,8 +36,9 @@ const nativeEdges = `SELECT bi.taskId AS blockerTaskId FROM imported_tasks d
 
 /**
  * Brings a dependent's edge records in line with its local and native edges, in their
- * order, keeping the sequence of edges that remain. A stacked dependency whose edge is
- * gone is no longer recorded, except retired Unstack audit/generation records. Run inside the caller's transaction.
+ * order, keeping the sequence of edges that remain. An edge a confirmed Unstack retired keeps
+ * its record, so the retirement still applies, unless the operator removes it. Run inside the
+ * caller's transaction.
  */
 export function syncDependencyRecords(
   db: Database,
@@ -79,25 +54,20 @@ export function syncDependencyRecords(
       SELECT ?, blockerTaskId FROM (${nativeEdges} ORDER BY n.blockerExternalId)`,
   ).run(taskId, taskId);
   const journal = new UnstackStore(db);
-  for (const table of ["task_dependency_records", "stacked_dependencies"]) {
-    const gone = db
-      .prepare(
-        `SELECT blockerTaskId FROM ${table} WHERE taskId=? AND blockerTaskId NOT IN (${localEdges} UNION ${nativeEdges})`,
-      )
-      .all(taskId, taskId, taskId) as { blockerTaskId: string }[];
-    for (const { blockerTaskId } of gone) {
-      // Source refresh never forgets a retired generation; a deliberate operator removal may end it.
-      const retain =
-        table === "stacked_dependencies"
-          ? journal.retiredSelected(taskId, blockerTaskId)
-          : blockerTaskId !== explicitlyRemovedBlocker &&
-            journal.retired(taskId, blockerTaskId);
-      if (!retain)
-        db.prepare(
-          `DELETE FROM ${table} WHERE taskId=? AND blockerTaskId=?`,
-        ).run(taskId, blockerTaskId);
-    }
-  }
+  const gone = db
+    .prepare(
+      `SELECT blockerTaskId FROM task_dependency_records WHERE taskId=? AND blockerTaskId NOT IN (${localEdges} UNION ${nativeEdges})`,
+    )
+    .all(taskId, taskId, taskId) as { blockerTaskId: string }[];
+  // Source refresh never forgets a retired generation; a deliberate operator removal may end it.
+  for (const { blockerTaskId } of gone)
+    if (
+      blockerTaskId === explicitlyRemovedBlocker ||
+      !journal.retired(taskId, blockerTaskId)
+    )
+      db.prepare(
+        "DELETE FROM task_dependency_records WHERE taskId=? AND blockerTaskId=?",
+      ).run(taskId, blockerTaskId);
 }
 
 /**

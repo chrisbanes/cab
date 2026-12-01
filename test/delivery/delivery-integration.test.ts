@@ -2558,14 +2558,6 @@ test("delivery failure text caps validation and never echoes values or untyped m
     deliveryToolFailureText(new DeliveryHoldError("Task is held")),
     "Held: Task is held. Once it clears, send the action again with a new operationId; the operator resolves a task hold.",
   );
-  assert.equal(
-    deliveryToolFailureText(
-      new DeliveryHoldError(
-        "Stacked blocker failed; Unstack or Cancel the dependent",
-      ),
-    ),
-    "Held: Stacked blocker failed; Unstack or Cancel the dependent. Once it clears, send the action again with a new operationId; the operator resolves a task hold.",
-  );
   const parsed = z
     .object({ a: z.string(), b: z.string(), c: z.string(), d: z.string() })
     .strict()

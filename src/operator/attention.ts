@@ -60,11 +60,12 @@ export const attentionNext: Record<
       "The task's execution allowance holds a new turn; admitted work continues",
     inboxAction: "Set execution allowance",
   },
+  // History only: raised before stacking was removed, and resolved at upgrade.
   "stacked-blocker-failed": {
     operator: true,
-    action: "Unstack or Cancel this task",
-    reason: "Stacked blocker failed; Unstack or Cancel this task",
-    inboxAction: "Unstack or Cancel",
+    action: "no action; stacking was removed",
+    reason: "A stacked blocker failed before stacking was removed",
+    inboxAction: "Open task",
   },
   "external-action-uncertain": {
     operator: true,

@@ -26,7 +26,7 @@ import {
 import {
   syncDependencyRecords,
   syncDependentsOf,
-} from "./stacked-dependencies.js";
+} from "./dependency-records.js";
 import { transaction, type Database } from "./store.js";
 import {
   type ProjectFieldIds,

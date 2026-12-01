@@ -56,7 +56,6 @@ import {
   rememberTaskFilters,
   capacityNotice,
   taskColumn,
-  stackedPrMarker,
   taskDetailHref,
   taskFiltersUrl,
   isUncertain,
@@ -124,9 +123,6 @@ function TaskFacts({
   const next = nextActor(task.attention.codes, taskColumn(task));
   return (
     <>
-      {stackedPrMarker(task) && (
-        <p className="body muted">{stackedPrMarker(task)}</p>
-      )}
       {taskReasonItems(task)
         .filter((r) => !shared.includes(r.text))
         .map((r) => (

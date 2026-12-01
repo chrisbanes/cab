@@ -16,9 +16,7 @@ export type ClosureWait =
 export const closureWaitClause = (wait: ClosureWait) =>
   wait.kind === "change-request"
     ? `completes when change request #${wait.number} merges or closes`
-    : wait.action === "unstack"
-      ? "completes when its unstack settles"
-      : `completes when the outcome of its ${wait.action} action is known`;
+    : `completes when the outcome of its ${wait.action} action is known`;
 
 /** The same, as a sentence. */
 export const closureWaitText = (wait: ClosureWait) => {

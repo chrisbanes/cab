@@ -3,7 +3,6 @@ import type { GhOptions } from "./gh-credential.js";
 import { credentialFreeEnvironment } from "../core/child-environment.js";
 import {
   absentBranchHead,
-  acceptableBaseRefs,
   isIssueTrackerAction,
   isOperatorAction,
   isRecoveryAction,
@@ -37,7 +36,6 @@ import {
   type PrDeliveryBinding,
   type PrDeliveryObservation,
   type ProviderActionObservation,
-  type StackCreateIdentity,
 } from "../core/delivery.js";
 import type { PushWorkspace } from "./push-verification.js";
 import {
@@ -157,10 +155,6 @@ export interface DeliveryCoordinatorOptions {
     caller: DeliveryCaller,
   ) => boolean;
   taskVersion?: (taskId: string) => number;
-  postMergeRebase?: (
-    taskId: string,
-    provider: CodeHostDeliveryProvider,
-  ) => Promise<void>;
   projectWrite?: <T>(
     taskId: string,
     run: (current: () => boolean) => Promise<T>,
@@ -169,7 +163,6 @@ export interface DeliveryCoordinatorOptions {
   observedPr?: (taskId: string, observation: PrDeliveryObservation) => void;
   /** Return false when no new notice was recorded (for example, a duplicate). */
   feedback?: (taskId: string, reason: string, identity: string) => unknown;
-  failedStackedDependents?: (blockerTaskId: string) => string[];
   /** Offline check of a push's commit in the task worktree; null when it cannot be verified. */
   verifyPush?: (input: {
     taskId: string;
@@ -178,26 +171,8 @@ export interface DeliveryCoordinatorOptions {
     lastPushedSha: string | null;
   }) => Promise<PushVerification | null>;
   /**
-   * A stacked dependent's current parent head in the repository, the base its branch proofs use;
-   * null when the task does not stack there. Read synchronously so the final pre-push check
-   * can refuse a push whose proof base moved during the awaits.
-   */
-  stackedBase?: (taskId: string, repositoryId: string) => string | null;
-  /** Recorded dependency and blocker branch; null only for a non-stacked task. */
-  stackedPrBase?: (
-    taskId: string,
-    repositoryId: string,
-  ) => {
-    blockerTaskId: string;
-    repositoryId: string;
-    branch: string | null;
-    blockerPrNodeId?: string;
-    blockerPrNumber?: number;
-    blockerHeadSha?: string;
-  } | null;
-  /**
    * The branch a task's workspace resolved its remote base to, or null for an explicit ref; read
-   * synchronously so a stack retarget is judged against the base the work started from.
+   * synchronously so a retarget is judged against the base the work started from.
    */
   remoteBaseBranch?: (taskId: string, repositoryId: string) => string | null;
   /** The repository's task worktree and the base it was provisioned at; null when unavailable. */
@@ -273,7 +248,7 @@ export function deliveryToolFailureText(error: unknown): string {
   if (error instanceof DeliveryApprovalRequiredError)
     return `Approval required: ${error.message}. Request approval with cab_request_approval, then send the action again with its approval and a new operationId.`;
   if (error instanceof DeliveryHoldError && error.attentionCode)
-    return `Held: ${error.attentionCode === "stacked-blocker-failed" ? "Stacked blocker failed; Unstack or Cancel this task" : "External action outcome is unknown; Refresh delivery or check the action"}. The operator was notified in the Inbox. Stop and do not raise a question.`;
+    return `Held: External action outcome is unknown; Refresh delivery or check the action. The operator was notified in the Inbox. Stop and do not raise a question.`;
   if (error instanceof DeliveryHoldError)
     return `Held: ${error.message}. Once it clears, send the action again with a new operationId; the operator resolves a task hold.`;
   if (
@@ -364,7 +339,7 @@ export class DeliveryCoordinator {
     }
   }
   /**
-   * The repository base a stacked change request may be retargeted to: the branch the task's
+   * The repository base a change request may be retargeted to: the branch the task's
    * remote base resolved to (the code host's default may differ from the saved ref), else the
    * repository link's ref.
    */
@@ -380,7 +355,7 @@ export class DeliveryCoordinator {
   }
   /**
    * The change request target a publication is checked against: the bound change request's
-   * accepted base, else the stacked blocker's branch, else the branch the workspace started from.
+   * accepted base, else the branch the workspace started from.
    * Null when none names a branch, such as an explicit commit.
    */
   private publicationTargetBranch(
@@ -391,16 +366,8 @@ export class DeliveryCoordinator {
     const bound = this.store.delivery(taskId);
     if (bound?.observation.repositoryId === repositoryId)
       return bound.acceptedBaseRef;
-    const stacked = this.options.stackedPrBase?.(taskId, repositoryId);
-    if (stacked?.repositoryId === repositoryId) return stacked.branch;
     // Never the link's current ref: a bound workspace's target does not move with settings.
     return baseBranch;
-  }
-  /** Internal service wiring; the operator journal owns Unstack authority and every send. */
-  unstackProviderFor(taskId: string): CodeHostDeliveryProvider {
-    const binding = this.store.delivery(taskId);
-    if (!binding) throw new DomainConflictError("Unstack delivery unavailable");
-    return this.provider(binding.projectId, binding.observation.repositoryId);
   }
   private issueTrackerFor(projectId: string): {
     issueTracker: IssueTracker;
@@ -646,43 +613,15 @@ export class DeliveryCoordinator {
       policy = this.store.configuration(caller.projectId);
     const action = record.request.action;
     const target = action.target.repositoryId;
-    // GitLab has no stack object: the merge request's target branch is its stack membership.
     const mergeHost =
       action.kind === "pr.merge"
         ? this.codeHost(caller.projectId, target)
         : null;
-    // The base retarget acceptance resolves, so both agree after the remote default moves.
-    const linkBases =
-      mergeHost?.codeHost === "gitlab"
-        ? acceptableBaseRefs(
-            this.repositoryBase(caller.taskId, caller.projectId, {
-              repositoryId: target,
-            }),
-          )
-        : undefined;
-    const lowerChain =
-      action.kind === "pr.merge"
-        ? this.store.stackMergeGuard(caller.taskId, target, linkBases)
-        : null;
-    // GitLab retargets the next merge request only when the merged branch is removed.
-    const stackedDependent =
-      action.kind === "pr.merge" && linkBases
-        ? this.store.stackedDependentOf(caller.taskId, target)
-        : null;
-    if (lowerChain?.reason)
-      return this.store.recordObservation(record.operationId, {
-        state: "confirmed-failure",
-        reason: lowerChain.reason,
-        receipt: null,
-      });
-    const stackedPrBase = () =>
-      this.options.stackedPrBase?.(caller.taskId, target) ?? null;
     // Only provably unsent/rejected creates may enter preparation again. Recovery with
     // a receipt or any possibly sent attempt belongs to reconcile's readback path.
     if (
       action.kind === "pr.create" &&
-      (record.stackLink ||
-        record.observation?.receipt ||
+      (record.observation?.receipt ||
         this.store.mayHaveLanded(record.operationId))
     )
       return this.store.recordObservation(record.operationId, {
@@ -712,30 +651,11 @@ export class DeliveryCoordinator {
         throw error;
       }
     };
-    let createBase: ReturnType<typeof stackedPrBase> = null;
     let reused: PrDeliveryObservation | undefined;
     try {
       if (action.kind !== "pr.create")
         validatePreparation(() => {
           this.options.authorize(caller, record.operationId, record.request);
-        });
-      createBase =
-        action.kind === "pr.create" ? validatePreparation(stackedPrBase) : null;
-      if (record.stackCreate)
-        validatePreparation(() =>
-          this.validateStackAuthority(record, record.stackCreate!),
-        );
-      if (
-        action.kind === "pr.create" &&
-        createBase &&
-        (createBase.repositoryId !== target ||
-          createBase.branch === null ||
-          action.target.baseRef !== createBase.branch)
-      )
-        return this.store.recordObservation(record.operationId, {
-          state: "confirmed-failure",
-          reason: "stacked-pr-base-must-match-blocker-branch",
-          receipt: null,
         });
       try {
         if (action.kind === "pr.create") {
@@ -801,44 +721,9 @@ export class DeliveryCoordinator {
           receipt: null,
         });
       }
-      if (
-        !reused &&
-        action.kind === "pr.create" &&
-        createBase &&
-        this.codeHost(caller.projectId, target).codeHost === "github"
-      ) {
-        if (
-          !createBase.branch ||
-          !createBase.blockerPrNodeId ||
-          !createBase.blockerPrNumber ||
-          !createBase.blockerHeadSha
-        )
-          return this.store.recordObservation(record.operationId, {
-            state: "confirmed-failure",
-            reason: "stacked-blocker-identity-unproved",
-            receipt: null,
-          });
-        const identity: StackCreateIdentity = {
-          blockerTaskId: createBase.blockerTaskId,
-          repositoryId: createBase.repositoryId,
-          blockerBranch: createBase.branch,
-          blockerPrNodeId: createBase.blockerPrNodeId,
-          blockerPrNumber: createBase.blockerPrNumber,
-          blockerHeadSha: createBase.blockerHeadSha,
-        };
-        record = this.store.prepareStackCreate(
-          record.operationId,
-          identity,
-          () => {
-            validatePreparation(() =>
-              this.validateStackAuthority(record, identity),
-            );
-          },
-        );
-      }
     } catch (error) {
       // Catch only the side-effect-free authority callbacks above, never a failed
-      // journal read/write or an unexpected prepareStackCreate persistence error.
+      // journal read/write.
       if (!validationRefused || error !== validationRefused.error) throw error;
       const refused = this.store.recordObservation(record.operationId, {
         state: "confirmed-failure",
@@ -891,31 +776,11 @@ export class DeliveryCoordinator {
           receipt: null,
         });
     }
-    if (
-      record.stackCreate &&
-      (!("prepareStackLink" in provider) ||
-        !provider.prepareStackLink ||
-        !("performStackLink" in provider) ||
-        !provider.performStackLink ||
-        !("inspectStackLink" in provider) ||
-        !provider.inspectStackLink)
-    )
-      return this.store.recordObservation(record.operationId, {
-        state: "confirmed-failure",
-        reason: "code-host-stacking-unavailable",
-        receipt: null,
-      });
     let publication: PublicationContext | undefined;
     let adoption: AdoptionContext | undefined;
     const assigned = action.kind.startsWith("branch.")
       ? this.store.taskBranch(caller.taskId, action.target.repositoryId)
       : null;
-    // Read before any proof: a proof made against a base that has since moved is refused below.
-    const stackedBase = () =>
-      this.options.stackedBase?.(caller.taskId, action.target.repositoryId) ??
-      null;
-    const provedBase = assigned ? stackedBase() : null;
-    let baseMoved = false;
     if (action.kind === "branch.adopt" && assigned) {
       const workspace = await this.options
         .taskWorkspace?.(caller.taskId, action.target.repositoryId)
@@ -1008,13 +873,7 @@ export class DeliveryCoordinator {
         ? { nodeId: reused.nodeId }
         : await this.bounded(
             caller,
-            provider.preflight(
-              action,
-              policy,
-              publication ?? create,
-              adoption,
-              stackedDependent ? { removeSourceBranch: true } : undefined,
-            ),
+            provider.preflight(action, policy, publication ?? create, adoption),
           );
     } catch (error) {
       // The issue no longer shows the text the operator edit replaces, or the item the Status
@@ -1102,28 +961,6 @@ export class DeliveryCoordinator {
     try {
       const validate = () =>
         validatePreparation(() => {
-          if (
-            action.kind === "pr.create" &&
-            materialDigest(stackedPrBase()) !== materialDigest(createBase)
-          )
-            throw new Error("Stacked PR dependency changed during preflight");
-          if (lowerChain) {
-            const current = this.store.stackMergeGuard(
-              caller.taskId,
-              target,
-              linkBases,
-            );
-            if (
-              current.reason ||
-              current.material !== lowerChain.material ||
-              (linkBases &&
-                this.store.stackedDependentOf(caller.taskId, target) !==
-                  stackedDependent)
-            )
-              throw new Error(
-                "Lower stack chain changed during merge preflight",
-              );
-          }
           if (closureGuard?.().length)
             throw new Error("PR delivery boundary held");
           if (assigned) {
@@ -1137,10 +974,6 @@ export class DeliveryCoordinator {
               current.lastPushedSha !== assigned.lastPushedSha
             )
               throw new Error("Task branch changed during publication");
-            if (stackedBase() !== provedBase) {
-              baseMoved = true;
-              throw new Error("Stacked parent head moved during publication");
-            }
           }
           if (
             this.stopped ||
@@ -1175,23 +1008,12 @@ export class DeliveryCoordinator {
         : this.store.beginAttempt(record.operationId, before, validate);
     } catch (error) {
       if (!validationRefused || validationRefused.error !== error) throw error;
-      // Nothing was sent; a retry proves the commit against the new parent head.
-      const refused = this.store.recordObservation(
-        record.operationId,
-        baseMoved
-          ? {
-              state: "confirmed-failure",
-              reason: "push-base-moved",
-              receipt: null,
-              retryable: true,
-            }
-          : {
-              state: "confirmed-failure",
-              reason: "delivery-authority-stale-or-held",
-              receipt: null,
-              ...heldReasons(error),
-            },
-      );
+      const refused = this.store.recordObservation(record.operationId, {
+        state: "confirmed-failure",
+        reason: "delivery-authority-stale-or-held",
+        receipt: null,
+        ...heldReasons(error),
+      });
       onRefused?.(error);
       return refused;
     }
@@ -1213,13 +1035,7 @@ export class DeliveryCoordinator {
       };
     }
     // A retryable failure waits for reconcile() once its resume time passes.
-    const recorded = record.stackCreate
-      ? await this.continueStackCreate(
-          attempting,
-          provider as CodeHostDeliveryProvider,
-          observation,
-        )
-      : this.recordPublicationAware(record, observation);
+    const recorded = this.recordPublicationAware(record, observation);
     // The PR head moved with the push or the host's update: observe it now, under the task's serialization.
     if (
       (assigned || action.kind === "pr.update-branch") &&
@@ -1229,117 +1045,6 @@ export class DeliveryCoordinator {
       await this.inspectBinding(caller.taskId).catch(() => {});
     await this.bindCreatedPr(recorded);
     return recorded;
-  }
-  /** All second-effect sends recheck the original authority and the frozen blocker. */
-  private validateStackAuthority(
-    record: DeliveryActionRecord,
-    identity: StackCreateIdentity,
-  ): void {
-    if (this.stopped) throw new Error("Delivery coordinator stopped");
-    const policy = this.store.configuration(record.binding.projectId);
-    if (this.options.activationAllowed?.(policy) === false)
-      throw new Error(
-        "Delivery credential activation requires safe runtime restart",
-      );
-    this.options.authorize(record.binding, record.operationId, record.request);
-    this.store.authorize(
-      record.request,
-      record.binding,
-      this.options.approved(record.request, record.binding),
-      record.policyVersion,
-    );
-    const current = this.options.stackedPrBase?.(
-      record.binding.taskId,
-      identity.repositoryId,
-    );
-    if (
-      !current ||
-      current.blockerTaskId !== identity.blockerTaskId ||
-      current.repositoryId !== identity.repositoryId ||
-      current.branch !== identity.blockerBranch ||
-      current.blockerPrNodeId !== identity.blockerPrNodeId ||
-      current.blockerPrNumber !== identity.blockerPrNumber ||
-      current.blockerHeadSha !== identity.blockerHeadSha
-    )
-      throw new Error("Stacked blocker identity changed");
-  }
-  private async continueStackCreate(
-    record: DeliveryActionRecord,
-    provider: CodeHostDeliveryProvider,
-    created?: ProviderActionObservation,
-  ): Promise<DeliveryActionRecord> {
-    const identity = record.stackCreate!;
-    try {
-      if (!record.stackLink) {
-        const observation =
-          created ??
-          (await this.bounded(record.binding, provider.inspectAction(record)));
-        if (observation.state !== "confirmed-success" || !observation.receipt)
-          return this.recordPublicationAware(record, observation);
-        const receipt = observation.receipt;
-        if (!receipt.number) throw new Error("Created PR number is unproved");
-        record = this.store.recordStackReceipt(
-          record.operationId,
-          {
-            blockerTaskId: identity.blockerTaskId,
-            repositoryId: identity.repositoryId,
-            blockerBranch: identity.blockerBranch,
-            blockerPrNodeId: identity.blockerPrNodeId,
-            blockerPrNumber: identity.blockerPrNumber,
-            dependentPrNodeId: receipt.nodeId,
-            dependentPrNumber: receipt.number,
-          },
-          receipt,
-          () => {
-            // Receipt persistence does not authorize a send. Retain it even if authority moved.
-          },
-        );
-      }
-      if (
-        !provider.prepareStackLink ||
-        !provider.performStackLink ||
-        !provider.inspectStackLink
-      )
-        throw new Error("Stack provider unavailable");
-      if (record.stackLink!.phase === "receipt-recorded") {
-        this.validateStackAuthority(record, identity);
-        const target = await this.bounded(
-          record.binding,
-          provider.prepareStackLink(record),
-        );
-        record = this.store.beginStackLink(
-          record.operationId,
-          () => this.validateStackAuthority(record, identity),
-          target,
-        );
-        // The persisted link-attempting state precedes the only POST. A crash, timeout or
-        // rejected response from this point can only lead to readback, including on restart.
-        let sent: ProviderActionObservation;
-        try {
-          sent = await this.bounded(
-            record.binding,
-            provider.performStackLink(record),
-          );
-        } catch {
-          sent = {
-            state: "uncertain",
-            reason: "stack-link-effect-unproved",
-            receipt: null,
-          };
-        }
-        record = this.recordPublicationAware(record, sent);
-      }
-      return this.recordPublicationAware(
-        record,
-        await this.bounded(record.binding, provider.inspectStackLink(record)),
-      );
-    } catch {
-      return this.recordPublicationAware(record, {
-        state: "uncertain",
-        reason: "stack-link-held-or-readback-unavailable",
-        receipt: null,
-      });
-    }
   }
   private actionResolved(
     before: DeliveryActionRecord,
@@ -1637,15 +1342,12 @@ export class DeliveryCoordinator {
         caller.taskId,
         observation,
       );
-      const failedDependents =
-        this.options.failedStackedDependents?.(caller.taskId) ?? [];
       const registered = this.store.registerPrWithinTransaction(
         caller,
         observation,
         lead,
         this.repositoryBase(caller.taskId, caller.projectId, observation),
       );
-      this.failedBlockerCleared(caller.taskId, failedDependents);
       if (outside)
         this.outsidePush(
           caller.taskId,
@@ -1772,19 +1474,16 @@ export class DeliveryCoordinator {
   ) {
     const binding = this.store.delivery(taskId);
     if (!binding) throw new Error("Unknown PR delivery");
-    if (this.store.unstackPending(taskId)) return binding;
     const policy = this.store.configuration(binding.projectId),
       p = binding.observation,
       provider = this.provider(binding.projectId, p.repositoryId, policy);
-    // ProjectWrites tracks lifetime; it does not serialize an Unstack against
-    // this provider await. Renew the journal and CAS fences in each write transaction.
+    // ProjectWrites tracks lifetime; renew the CAS fence in each write transaction.
     const inspectionCurrent = () => {
       const current = this.store.delivery(taskId);
       if (!current)
         throw new DomainConflictError(
           "PR delivery disappeared during inspection",
         );
-      if (this.store.unstackPending(taskId)) return null;
       if (!lifecycleCurrent() || current.revision !== binding.revision)
         throw new DomainConflictError("PR delivery changed during inspection");
       return current;
@@ -1804,10 +1503,7 @@ export class DeliveryCoordinator {
     } catch {
       const failed = this.store.transaction(() => {
         if (!inspectionCurrent()) return false;
-        const failedDependents =
-          this.options.failedStackedDependents?.(taskId) ?? [];
         this.store.recordPrReadFailureWithinTransaction(taskId);
-        this.failedBlockerCleared(taskId, failedDependents);
         return true;
       });
       if (!failed) return this.store.delivery(taskId) ?? binding;
@@ -1816,14 +1512,11 @@ export class DeliveryCoordinator {
     const updated = this.store.transaction(() => {
       const current = inspectionCurrent();
       if (!current) return null;
-      const failedDependents =
-        this.options.failedStackedDependents?.(taskId) ?? [];
       const result = this.store.observePrWithinTransaction(
         taskId,
         observation,
         this.repositoryBase(taskId, current.projectId, observation),
       );
-      this.failedBlockerCleared(taskId, failedDependents);
       this.options.observedPr?.(taskId, observation);
       // One event: an outside head is the more specific notice for a changed PR.
       if (result.outsideHead)
@@ -1844,20 +1537,7 @@ export class DeliveryCoordinator {
       return result.binding;
     });
     if (!updated) return this.store.delivery(taskId) ?? binding;
-    await this.options.postMergeRebase?.(taskId, provider);
     return this.store.delivery(taskId) ?? updated;
-  }
-  private failedBlockerCleared(blockerTaskId: string, before: string[]) {
-    const remaining =
-      this.options.failedStackedDependents?.(blockerTaskId) ?? [];
-    const binding = this.store.delivery(blockerTaskId)!;
-    for (const taskId of before)
-      if (!remaining.includes(taskId))
-        this.options.feedback?.(
-          taskId,
-          `The stacked blocker no longer has a confirmed failure (current state: ${binding.readError ? "unknown" : binding.observation.state}). The failed stacked blocker hold cleared; other admission holds still apply.`,
-          `stacked-blocker-cleared:${blockerTaskId}:${binding.revision}`,
-        );
   }
   async settleHandback(input: unknown) {
     const command = handbackSettlementSchema.parse(input);
@@ -1982,17 +1662,6 @@ export class DeliveryCoordinator {
           this.store.latestSentServiceOperation(current.binding.taskId) !==
             current.operationId
         ) {
-          return;
-        }
-        if (current.stackCreate) {
-          const confirmed = await this.continueStackCreate(
-            current,
-            this.provider(
-              current.binding.projectId,
-              current.request.action.target.repositoryId,
-            ),
-          );
-          await this.bindCreatedPr(confirmed);
           return;
         }
         let observation: ProviderActionObservation;

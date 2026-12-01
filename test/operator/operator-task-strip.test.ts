@@ -86,22 +86,12 @@ test("taskNextActor reads the List's next actor from the same attention codes", 
     [["execution-uncertain"], "idle", "Next: you · inspect execution"],
     [["not-started"], "not-started", "Next: you · start again"],
     [
-      ["stacked-blocker-failed"],
-      "idle",
-      "Next: you · Unstack or Cancel this task",
-    ],
-    [
       ["external-action-uncertain"],
       "idle",
       "Next: you · Refresh delivery or check the action",
     ],
     [
-      ["external-action-uncertain", "approval", "stacked-blocker-failed"],
-      "idle",
-      "Next: you · Unstack or Cancel this task",
-    ],
-    [
-      ["stacked-blocker-failed", "not-started", "external-action-uncertain"],
+      ["not-started", "external-action-uncertain"],
       "idle",
       "Next: you · start again",
     ],

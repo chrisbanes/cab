@@ -40,7 +40,7 @@ test("unexpected HTTP request refuses before credential lookup", async () => {
     beforeDispatch: allowed,
   });
   await assert.rejects(
-    f.provider.readRebaseHead("R1", "upper"),
+    f.provider.repositoryRequirements("R1"),
     /unlisted-request/,
   );
   assert.deepEqual(f.counts(), { lookups: 0, dispatches: 0 });
@@ -54,7 +54,7 @@ test("credential allowance failure cannot reach credential resolver", async () =
     },
     beforeDispatch: allowed,
   });
-  await assert.rejects(f.provider.readRebaseHead("R1", "upper"));
+  await assert.rejects(f.provider.repositoryRequirements("R1"));
   assert.deepEqual(f.counts(), { lookups: 0, dispatches: 0 });
 });
 
@@ -72,7 +72,7 @@ test("post-credential authority failure refuses actual dispatch", async () => {
       throw Error("expired");
     },
   });
-  await assert.rejects(f.provider.readRebaseHead("R1", "upper"), /expired/);
+  await assert.rejects(f.provider.repositoryRequirements("R1"), /expired/);
   assert.deepEqual(order, ["request", "lookup", "dispatch"]);
   assert.deepEqual(f.counts(), { lookups: 1, dispatches: 0 });
 });
@@ -87,11 +87,11 @@ test("cached credential does not bypass a newly closed request boundary", async 
     beforeDispatch: allowed,
   });
   await assert.rejects(
-    f.provider.readRebaseHead("R1", "upper"),
+    f.provider.repositoryRequirements("R1"),
     /offline-transport-stop/,
   );
   open = false;
-  await assert.rejects(f.provider.readRebaseHead("R1", "upper"), /closed/);
+  await assert.rejects(f.provider.repositoryRequirements("R1"), /closed/);
   assert.deepEqual(f.counts(), { lookups: 1, dispatches: 1 });
 });
 

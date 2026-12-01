@@ -20,10 +20,6 @@ import {
   unsandboxedSupersededLine,
 } from "../operator/sandbox-level-copy.js";
 import { sandboxLevelSchema } from "../core/sandbox-level.js";
-import {
-  stackingAppliesNote,
-  stackingDisclosure,
-} from "../operator/stacking-copy.js";
 import { type CoverageGap, uuidArg } from "./browse.js";
 import {
   applyFile,
@@ -65,7 +61,7 @@ export const projectWriteCommands = new Map<string, WriteCommand>([
     "project prepare",
     {
       usage:
-        "project prepare PROJECT_ID [--out FILE] [--expected-version N] [--name S] [--paused true|false] [--lead-profile ID|none] [--diagnostic-capture enhanced|baseline] [--reasoning-summaries true|false] [--command-network-access true|false] [--local-listening true|false] [--sandbox strict|escalate-approval|escalate-auto-review|unsandboxed] [--stacking true|false] [--instructions TEXT|- | --instructions-file PATH | --restore-revision N]",
+        "project prepare PROJECT_ID [--out FILE] [--expected-version N] [--name S] [--paused true|false] [--lead-profile ID|none] [--diagnostic-capture enhanced|baseline] [--reasoning-summaries true|false] [--command-network-access true|false] [--local-listening true|false] [--sandbox strict|escalate-approval|escalate-auto-review|unsandboxed] [--instructions TEXT|- | --instructions-file PATH | --restore-revision N]",
       positionals: 1,
       expects:
         "--expected-version: the project's version ('cab project get PROJECT_ID'); omitted, the version this command reads.",
@@ -80,7 +76,6 @@ export const projectWriteCommands = new Map<string, WriteCommand>([
         "command-network-access",
         "local-listening",
         "sandbox",
-        "stacking",
         "instructions",
         "instructions-file",
         "restore-revision",
@@ -126,7 +121,6 @@ export const projectWriteCommands = new Map<string, WriteCommand>([
             "invalid-input",
             "--sandbox must be strict, escalate-approval, escalate-auto-review or unsandboxed.",
           );
-        const stacking = boolFlag(ctx.values.stacking, "stacking");
         // Read once before connecting: standard input cannot be read again on a retried read.
         const given = await givenInstructions(ctx);
         const session = await ctx.connect([
@@ -270,18 +264,6 @@ export const projectWriteCommands = new Map<string, WriteCommand>([
               notes.push(unsandboxedSupersededLine);
             notes.push(unsandboxedRisk);
           }
-        }
-        const currentStacking = config.data.stacking;
-        if (stacking !== undefined && stacking !== currentStacking) {
-          if (currentStacking === undefined) gaps.push("content-unavailable");
-          command.stacking = stacking;
-          changes.push({
-            field: "stacking",
-            from:
-              currentStacking === undefined ? null : String(currentStacking),
-            to: String(stacking),
-          });
-          notes.push(stackingAppliesNote, stackingDisclosure);
         }
         instructionChange(current, proposed, changes, diff, gaps, notes);
         if (proposed !== undefined) command.instructions = proposed;

@@ -703,13 +703,6 @@ test("sourceHoldReasonText names every hold reason and what a closure hold waits
     }),
     /Completes when the outcome of its pr\.merge action is known\.$/,
   );
-  assert.match(
-    sourceHoldReasonText("closed", {
-      kind: "delivery-action",
-      action: "unstack",
-    }),
-    /Completes when its unstack settles\.$/,
-  );
   // Only a closure hold names a wait.
   assert.equal(
     sourceHoldReasonText("withdrawn", { kind: "change-request", number: 1 }),

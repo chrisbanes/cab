@@ -318,7 +318,7 @@ test("an archived project's proposal is read-only: no Accept, Reject, Redraft or
     `${String(domain.project(projectId).instructions)}\nProposed.`,
   );
   await page.locator("#instruction-final").waitFor();
-  // As in operator-unstack.test.ts: archive directly, since the seeded task still has assignments to drain.
+  // Archive directly, since the seeded task still has assignments to drain.
   (f.service as unknown as { db: import("node:sqlite").DatabaseSync }).db
     .prepare(
       "UPDATE domain_projects SET archived=1,version=version+1 WHERE id=?",
