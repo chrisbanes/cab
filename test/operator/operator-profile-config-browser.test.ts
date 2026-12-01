@@ -776,7 +776,7 @@ test("Agent configuration uses native extensions and cannot submit retired skill
   await savedOutcome(page);
 });
 
-test("Agent configuration edits the connector tool list, refusing a tool that sends or deletes before sending", async (_t, journey) => {
+test("Agent configuration edits Claude connector tools and Codex servers separately, refusing a tool that sends or deletes before sending", async (_t, journey) => {
   const { f, ids, page } = await startSettings(
     journey,
     "/profiles/:reviewer/settings",
@@ -784,9 +784,13 @@ test("Agent configuration edits the connector tool list, refusing a tool that se
   const reviewer = ids.profiles.Reviewer as string;
   const d = f.service.domain();
   const version = Number(d.profile(reviewer).version);
-  const field = page.getByLabel("Connector tools", { exact: true });
+  const field = page.getByLabel("Claude connector tools", { exact: true });
+  const servers = page.getByLabel("Codex servers", { exact: true });
   assert.equal(await field.inputValue(), "");
-  await page.getByText("Codex turns don't use this list.").waitFor();
+  assert.equal(await servers.inputValue(), "");
+  // Each field says which harness's turns it applies to.
+  await page.getByText(/^For Claude turns only:/).waitFor();
+  await page.getByText(/^For Codex turns only:/).waitFor();
   let sent = 0;
   page.on("request", (r) => {
     if (r.url().endsWith("/api/operator/commands")) sent++;
@@ -805,23 +809,32 @@ test("Agent configuration edits the connector tool list, refusing a tool that se
   await field.fill(
     "mcp__claude_ai_Gmail__search_threads\nmcp__claude_ai_Gmail__create_draft",
   );
-  await page
-    .getByRole("region", { name: "Changes to save" })
+  await servers.fill("arr");
+  const changes = page.getByRole("region", { name: "Changes to save" });
+  await changes
     .getByText(
-      "Connector tools: none → mcp__claude_ai_Gmail__search_threads, mcp__claude_ai_Gmail__create_draft",
+      "Claude connector tools: none → mcp__claude_ai_Gmail__search_threads, mcp__claude_ai_Gmail__create_draft",
     )
     .waitFor();
+  await changes.getByText("Codex servers: none → arr").waitFor();
   await save.click();
   await savedOutcome(page);
   assert.deepEqual(d.profileConnectorTools(reviewer), [
     "mcp__claude_ai_Gmail__search_threads",
     "mcp__claude_ai_Gmail__create_draft",
+    "codex:arr",
   ]);
   // No revision: running assignments keep their agent revision and stay current.
   assert.equal(Number(d.profile(reviewer).version), version);
   await page.reload();
   assert.equal(
-    await page.getByLabel("Connector tools", { exact: true }).inputValue(),
+    await page
+      .getByLabel("Claude connector tools", { exact: true })
+      .inputValue(),
     "mcp__claude_ai_Gmail__search_threads\nmcp__claude_ai_Gmail__create_draft",
+  );
+  assert.equal(
+    await page.getByLabel("Codex servers", { exact: true }).inputValue(),
+    "arr",
   );
 });
