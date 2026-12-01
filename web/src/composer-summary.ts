@@ -27,7 +27,7 @@ export function optionalSummary(
   const titles = input.blockerTaskIds.map(
     (id) =>
       options?.dependencies.find((d) => d.id === id)?.title ??
-      "unavailable task",
+      "unavailable item",
   );
   const chips = (
     [

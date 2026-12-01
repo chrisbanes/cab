@@ -93,7 +93,7 @@ test("Setup lists GitLab projects and creates a GitLab link from a picked checko
     .waitFor();
   assert.equal(
     await ready
-      .getByRole("link", { name: "Task source settings" })
+      .getByRole("link", { name: "Item source settings" })
       .getAttribute("href"),
     `/projects/${project?.id}/settings?tab=source`,
   );

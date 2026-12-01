@@ -1,14 +1,11 @@
 # Answer a question
 
-**Status:** built for the three budgeted entry points. The Home card answers a
-single pending single-choice question in place, the Inbox row opens the request in
-the pane, and the task decision card shows the first question's label and opens the
-form on the task page; each records the answer and shows "Answer recorded". The
-budget below is asserted at 1366 × 900 and 390 × 844 by
+**Status:** built for the budgeted entry points. The Inbox row, on the home page's Needs
+you tab, opens the request in the pane, and the task decision card shows the first
+question's label and opens the form on the task page; each records the answer and shows
+"Answer recorded". The budget below is asserted at 1366 × 900 and 390 × 844 by
 `test/operator/operator-answer-question-browser.test.ts` ("answer a question
-budget"), with Home's runtime readiness passing and one paused-project getting-started
-row above the card; each further getting-started row that needs attention pushes the
-Home card down. The browser notification and the operator CLI are outside it.
+budget"). The browser notification and the operator CLI are outside it.
 The Inbox review-session row, each further question after a recorded answer, is
 asserted at 1366 × 900 by `test/operator/operator-inbox-browser.test.ts` ("work
 through the Inbox").
@@ -23,8 +20,7 @@ Recommended and preselected choices remain drafts until explicitly submitted. De
 
 ## Entry points
 
-- Home "Needs you" card.
-- Inbox queue row.
+- Inbox queue row, on the Needs you tab of the home page.
 - Task detail decision card, reached through the strip's operator next-action link.
   An explicit request link opens that request; an untargeted task starts at the latest
   conversation entry with Reply in view.
@@ -37,8 +33,7 @@ Recommended and preselected choices remain drafts until explicitly submitted. De
 1. The list row or card shows the question itself (the first question's label), the
    task and project beneath it, the requester when known, and Answer question.
 2. The form shows the questions in the request's order with their constraints and
-   any recommended option marked as a draft, not an answer. A single-choice question
-   on the Home card is answerable there.
+   any recommended option marked as a draft, not an answer.
 3. Submit answer records the whole group once and shows "Answer recorded" with the
    request still in view. The Inbox does not move to the next request on its own:
    once a fresh complete read shows the request has left the queue, the pane offers
@@ -51,7 +46,6 @@ Recommended and preselected choices remain drafts until explicitly submitted. De
 
 | Entry point | Interactions to a recorded answer | First screen must show |
 | --- | --- | --- |
-| Home card, single choice | 2 (choose, Submit) | the question text and its options |
 | Inbox row | 3 (row, choose, Submit) | the question text in the row |
 | Inbox, each further question after a recorded answer | 3 (Next request or J, choose, Submit) | the next request's question, project and task on the Next request control |
 | Task decision card | 3 (Answer question, choose, Submit), once at the card | explicit request links show the named question; untargeted visits show the latest conversation |

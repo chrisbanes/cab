@@ -276,7 +276,7 @@ test("setup headers follow the first-run and settings frames", () => {
     }) as never;
   assert.deepEqual(settingsHeader("/settings/projects/new", "", workspace(0)), {
     title: "Set up your first project",
-    trail: [{ label: "Overview", href: "/" }, { label: "New project" }],
+    trail: [{ label: "Inbox", href: "/inbox" }, { label: "New project" }],
   });
   assert.deepEqual(
     settingsHeader("/settings/projects/new", "", workspace(1))?.trail.map(
@@ -428,7 +428,7 @@ test("the ready check lists only what would make this lead's work wait", () => {
     const result = readyCheckItems(missing);
     assert.deepEqual(
       result.items.map((i) => i.text),
-      ["No lead agent. Tasks wait for a lead before starting."],
+      ["No lead agent. Items wait for a lead before starting."],
     );
     assert.equal(result.blocked, true);
   }
@@ -698,7 +698,7 @@ test("setup sends the source credential only for a signed-in login and at least 
 test("the ready check states the recorded source credential with a settings link when it cannot sync", () => {
   const id = "p1";
   const link = {
-    label: "Task source settings",
+    label: "Item source settings",
     href: "/projects/p1/settings?tab=source",
   };
   const credential = (
@@ -768,7 +768,7 @@ test("jiraCredentialLine reports the Jira site credential in Jira wording", () =
   const id = randomUUID();
   const site = "fixture.atlassian.net";
   const link = {
-    label: "Task source settings",
+    label: "Item source settings",
     href: `/projects/${id}/settings?tab=source`,
   };
   const configured = { instance: site, credentialConfigured: true };

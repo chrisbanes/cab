@@ -241,7 +241,7 @@ export function taskIdentity(data: {
             : `${s.repositoryName ?? "repository unavailable"}#${s.number ?? "?"}`,
         url: s.url,
       }
-    : { label: "Local task", url: null };
+    : { label: "Local item", url: null };
 }
 
 /** What only a Jira source reports: its site and the issue's status in Jira. */
@@ -276,7 +276,7 @@ export const projectFieldRows = (source: NonNullable<Data["source"]>) =>
 
 const sourceHoldReasons: Record<SourceHoldReason, string> = {
   closed:
-    "The issue was closed after import. The task completes once its work and delivery settle; reopen the issue to keep working on it.",
+    "The issue was closed after import. The item completes once its work and delivery settle; reopen the issue to keep working on it.",
   withdrawn:
     "The issue is no longer selected for this project. Select it again first, then resume.",
   "readiness-lost":
@@ -297,7 +297,7 @@ export const sourceHoldReasonText = (
 ) =>
   reason
     ? `${sourceHoldReasons[reason]}${reason === "closed" && wait ? ` ${closureWaitText(wait)}` : ""}`
-    : "The source holds this task.";
+    : "The source holds this item.";
 
 /** What resuming a source hold does and does not mean. */
 export const sourceHoldResumeCaveat =
@@ -411,7 +411,7 @@ export function stopConsequences(
   ).length;
   const affected = data.lead
     ? `${data.lead.name ?? "Project lead"} (lead) and ${delegated} delegated ${delegated === 1 ? "assignment is" : "assignments are"} affected.`
-    : "This task's assignments are affected.";
+    : "This item's assignments are affected.";
   return { affected, held: data.execution.holds.stop };
 }
 
@@ -462,13 +462,15 @@ export function assignmentRow(a: Assignment, all: readonly Assignment[]) {
 
 /** The view a task was opened from, for the header Back label. */
 export function originLabel(origin: string) {
-  const [pathname, search = ""] = origin.split("?");
-  if (pathname === "/") return "Overview";
-  if (pathname === "/inbox") return "Inbox";
+  const [pathname = "", search = ""] = origin.split("?");
+  // The former home and task list addresses open the Inbox.
+  if (pathname === "/inbox" || pathname === "/" || pathname === "/tasks")
+    return "Inbox";
   if (pathname === "/search") return "Search";
-  if (pathname === "/tasks")
-    return new URLSearchParams(search).get("view") === "board"
-      ? "Board"
-      : "Tasks";
+  if (
+    pathname.startsWith("/projects/") &&
+    new URLSearchParams(search).get("view") === "board"
+  )
+    return "Board";
   return null;
 }

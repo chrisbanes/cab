@@ -561,8 +561,14 @@
   .page-inbox .inbox-empty .inbox-queue {
     border-right: 0;
   }
+  /* At short heights the pinned problems, tabs and filters may outgrow the pane: the queue
+     column then scrolls, and its rows keep room for a few requests. */
+  .page-inbox .inbox-queue {
+    overflow-y: auto;
+  }
   .page-inbox .inbox-rows {
     flex: 1;
+    min-height: 8rem;
   }
 }
 @media (min-width: 1280px) {
@@ -632,6 +638,105 @@
     margin-inline: 0;
   }
   .question-submit button {
+    min-height: 44px;
+  }
+}
+/* Problems that belong to no item, pinned above the tabs. */
+.inbox-pinned {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+}
+.inbox-pinned li:last-child .inbox-row {
+  border-bottom: 0;
+}
+.inbox-pinned .inbox-row-label {
+  color: var(--risk);
+}
+a.inbox-row {
+  text-decoration: none;
+}
+.inbox-tasks {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-12);
+}
+/* Needs you, In progress and Closed: the task page's tab style. */
+.inbox-tabs {
+  display: flex;
+  border-bottom: 1px solid var(--line);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.inbox-tabs [role="tab"] {
+  flex: none;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  min-height: 36px;
+  padding: var(--space-8) 10px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: var(--fg-2);
+  font: inherit;
+  font-size: var(--type-sm);
+  cursor: pointer;
+}
+.inbox-tabs [role="tab"][aria-selected="true"] {
+  border-bottom-color: var(--accent-edge);
+  color: var(--fg);
+  font-weight: var(--weight-medium);
+}
+.inbox-tabs [role="tab"]:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+.inbox-tab-count {
+  font-size: var(--type-xs);
+  color: var(--fg-3);
+}
+.inbox-row-more {
+  font-size: var(--type-xs);
+  color: var(--fg-2);
+}
+/* An item's other requests, above the selected one in the pane. */
+.inbox-item-requests ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0 0 var(--space-12);
+  padding: 0;
+  list-style: none;
+}
+.inbox-item-requests button {
+  min-height: 28px;
+  padding: 2px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: none;
+  color: var(--fg-2);
+  font: inherit;
+  font-size: var(--type-xs);
+  cursor: pointer;
+}
+.inbox-item-requests button[aria-current="true"] {
+  border-color: var(--accent-edge);
+  color: var(--fg);
+}
+.inbox-item-requests button:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+/* Phone tabs are 44px touch targets. */
+@media (max-width: 759px) {
+  .inbox-tabs [role="tab"] {
+    min-height: 44px;
+  }
+  .inbox-item-requests button {
     min-height: 44px;
   }
 }

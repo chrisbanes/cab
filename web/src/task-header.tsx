@@ -236,7 +236,7 @@ export function TaskHeaderActions({
     >
       <summary className="task-header-overflow-toggle">
         <Ellipsis aria-hidden="true" />
-        <span className="sr-only">Task actions</span>
+        <span className="sr-only">Item actions</span>
       </summary>
       <div className="task-header-actions">
         <ActionLink
@@ -439,7 +439,7 @@ export function TaskTabs({
   return (
     <div
       role="tablist"
-      aria-label="Task sections"
+      aria-label="Item sections"
       className="task-tabs"
       onKeyDown={move}
     >
@@ -468,23 +468,23 @@ const holdCopy = {
     trigger: "Stop…",
     title: (t: string) => `Stop ${t}?`,
     body: "Stops new work and asks running turns to end; some effects may still finish, and files, history and results are kept.",
-    confirm: "Stop task",
+    confirm: "Stop item",
     sending: "Stopping…",
     cancel: "Keep running",
     recorded:
       "Stop requested. New turns are held; running turns are asked to end, and some effects may still finish.",
-    conflict: "Not stopped: the task changed since it was read.",
+    conflict: "Not stopped: the item changed since it was read.",
   },
   resume: {
     trigger: "Resume…",
     title: (t: string) => `Resume ${t}?`,
-    body: "Clears only the operator Stop. Writer, capacity, uncertainty and task holds stay until recovery resolves them, and work stopped earlier may still have effects.",
-    confirm: "Resume task",
+    body: "Clears only the operator Stop. Writer, capacity, uncertainty and item holds stay until recovery resolves them, and work stopped earlier may still have effects.",
+    confirm: "Resume item",
     sending: "Resuming…",
     cancel: "Cancel",
     recorded:
       "Resumed. Only the Stop was cleared; any other hold remains until recovery resolves it.",
-    conflict: "Not resumed: the task changed since it was read.",
+    conflict: "Not resumed: the item changed since it was read.",
   },
 } as const;
 

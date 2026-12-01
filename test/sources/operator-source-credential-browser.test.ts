@@ -243,7 +243,7 @@ test("Source settings choose gh explicitly, cancel, retain an unknown Clear and 
   await page.setViewportSize({ width: 390, height: 844 });
   await page
     .getByRole("region", { name: "Next step" })
-    .getByText("Set or change the credential in Task source settings", {
+    .getByText("Set or change the credential in Item source settings", {
       exact: false,
     })
     .waitFor();

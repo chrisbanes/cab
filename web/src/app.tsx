@@ -3,6 +3,8 @@ import { randomUUID } from "./browser-crypto.js";
 import { ProjectDeliveryWarning } from "./project-delivery-warning.js";
 import { visibleProjects } from "./project-lifecycle-model.js";
 import { Inbox, InboxState, loadInbox, type InboxHeader } from "./inbox.js";
+import { InboxTaskTab } from "./inbox-home.js";
+import { inboxTabOf, legacyHomeUrl } from "./inbox-tabs.js";
 import { inboxSummaryOf } from "./request-presentation.js";
 import { useMediaQuery } from "./use-media-query.js";
 import { CommandSends, CommandSendsContext } from "./command-send.js";
@@ -23,7 +25,6 @@ import {
   CirclePause,
   Folder,
   InboxIcon,
-  LayoutDashboard,
   ListChecks,
   LogOut,
   Plus,
@@ -202,12 +203,6 @@ function ProjectNavigation({
   return (
     <nav aria-label="Operator navigation">
       {link(
-        "/",
-        pathname === "/",
-        <LayoutDashboard {...navIcon} />,
-        "Overview",
-      )}
-      {link(
         "/inbox",
         pathname === "/inbox",
         <InboxIcon {...navIcon} />,
@@ -227,12 +222,6 @@ function ProjectNavigation({
                 </>
               ),
             },
-      )}
-      {link(
-        "/tasks",
-        pathname === "/tasks",
-        <ListChecks {...navIcon} />,
-        "Tasks",
       )}
       {/* The sidebar's Search work field is the desktop entry; the drawer hides it, so it keeps this row. */}
       {row &&
@@ -469,10 +458,10 @@ function parentRoute(
             workspace?.data.projects.find((p) => p.id === id)?.name ??
             "Project",
         }
-      : { href: "/tasks", label: "Tasks" };
+      : { href: "/inbox", label: "Inbox" };
   }
   if (/^\/tasks\/[^/]+$/.test(pathname))
-    return { href: "/tasks", label: "Tasks" };
+    return { href: "/inbox", label: "Inbox" };
   if (/^\/assignments\/[^/]+\/recovery$/.test(pathname))
     return { href: settingsSectionHref("runtime"), label: "Runtime" };
   if (
@@ -505,8 +494,6 @@ function knownRoute(pathname: string) {
   const id = "[a-f0-9-]{36}";
   return (
     [
-      "/",
-      "/tasks",
       "/tasks/new",
       "/inbox",
       "/search",
@@ -536,19 +523,22 @@ const ownsState = () => {
 };
 /**
  * The address an in-app link or entry opens: a legacy `/settings#…` address becomes its
- * section page, before anything is recorded or mounted for it.
+ * section page, and the former home and task list become the Inbox, before anything is
+ * recorded or mounted for it.
  */
 function canonicalHref(href: string) {
   const url = new URL(href, location.href);
-  return legacySettingsUrl(url.pathname, url.search, url.hash) ?? href;
-}
-/** Rewrites the current legacy Settings address in place; true when it did. */
-function rewriteLegacyEntry() {
-  const next = legacySettingsUrl(
-    location.pathname,
-    location.search,
-    location.hash,
+  return (
+    legacySettingsUrl(url.pathname, url.search, url.hash) ??
+    legacyHomeUrl(url.pathname, url.search) ??
+    href
   );
+}
+/** Rewrites the current legacy address in place; true when it did. */
+function rewriteLegacyEntry() {
+  const next =
+    legacySettingsUrl(location.pathname, location.search, location.hash) ??
+    legacyHomeUrl(location.pathname, location.search);
   if (next) history.replaceState(history.state, "", next);
   return next !== null;
 }
@@ -828,11 +818,24 @@ export function App() {
     [client],
   );
   // The Inbox route polls its own full read and reports its total, so the shell reads only elsewhere.
-  const onInboxRoute = path.split(/[?#]/)[0] === "/inbox";
+  const onInboxRoute = path.split(/[?#]/)[0] === "/inbox",
+    // Needs you is the getting-started card until a task starts a turn, unless something
+    // already needs the operator or a request is linked; nothing shows before the reads.
+    homeReady =
+      workspace.state.data?.data.gettingStarted.turnStarted === true ||
+      Boolean(
+        workspace.state.data &&
+          (new URLSearchParams(path.split(/[?#]/)[1] ?? "").has("request") ||
+            tasks.state.data?.tasks.some((t) => t.inboxTab === "needs-you")),
+      ),
+    inboxTab = inboxTabOf(path),
+    // Needs you is the request queue, which reads, counts and heads itself.
+    inboxQueue = onInboxRoute && homeReady && inboxTab === "needs-you";
   // At the sidebar shell the Inbox queue header owns the heading, summary and Refresh.
-  const inboxOwnsHeader = useMediaQuery("(min-width: 1121px)") && onInboxRoute;
+  const inboxOwnsHeader = useMediaQuery("(min-width: 1121px)") && inboxQueue;
   // On a phone the header keeps menu, title and count; Refresh moves into the queue's filter row.
-  const inboxPhone = useMediaQuery("(max-width: 760px)") && onInboxRoute;
+  const phoneWidth = useMediaQuery("(max-width: 760px)"),
+    inboxPhone = phoneWidth && inboxQueue;
   const [inboxRouteSummary, setInboxRouteSummary] =
     useState<ReturnType<typeof inboxSummaryOf>>(null);
   const [inboxHeader, setInboxHeader] = useState<InboxHeader | null>(null);
@@ -842,7 +845,7 @@ export function App() {
   const inboxSummary = useOperatorResource(
     session?.authenticated ? session.csrfToken : null,
     inboxLoader,
-    !onInboxRoute,
+    !inboxQueue,
   );
   const taskRefresh = useRef(tasks.poll);
   taskRefresh.current = tasks.poll;
@@ -909,18 +912,18 @@ export function App() {
     document.addEventListener("click", click);
     return () => document.removeEventListener("click", click);
   }, []);
-  const addressPath = path.split(/[?#]/)[0] ?? "/";
-  // A signed-in visit to /login lands on Overview, like the legacy server's redirect.
+  const addressPath = path.split(/[?#]/)[0] ?? "/inbox";
+  // A signed-in visit to /login lands on the Inbox, like the legacy server's redirect.
   const pathname =
-    addressPath === "/login" && session?.authenticated ? "/" : addressPath;
+    addressPath === "/login" && session?.authenticated ? "/inbox" : addressPath;
   useEffect(() => {
     if (pathname !== addressPath) {
       history.replaceState(
-        { ...history.state, entryUrl: absoluteUrl("/") },
+        { ...history.state, entryUrl: absoluteUrl("/inbox") },
         "",
-        "/",
+        "/inbox",
       );
-      setPath("/");
+      setPath("/inbox");
     }
   }, [pathname, addressPath]);
   // `/settings` is a landing, not a page: once the workspace read answers, the entry is
@@ -949,12 +952,12 @@ export function App() {
     heading.focus({ preventScroll: true });
     scrollTo(0, 0);
   }, [path, navigationVersion]);
-  // Until a task starts a turn Home shows only the getting-started card, so a turn started
-  // elsewhere (task page, CLI, another session) is picked up when Home is entered again.
+  // Until a task starts a turn the Inbox shows only the getting-started card, so a turn started
+  // elsewhere (task page, CLI, another session) is picked up when the Inbox is entered again.
   // biome-ignore lint/correctness/useExhaustiveDependencies: re-read on entering Home, not on every refresh of the reads it inspects.
   useEffect(() => {
     if (
-      pathname === "/" &&
+      pathname === "/inbox" &&
       workspace.state.fetchedAt !== null &&
       workspace.state.data?.data.gettingStarted.turnStarted === false
     ) {
@@ -1018,8 +1021,8 @@ export function App() {
         expired={expiredNotice}
         onSignedIn={(next) => {
           if (pathname === "/login") {
-            history.replaceState(null, "", "/");
-            setPath("/");
+            history.replaceState(null, "", "/inbox");
+            setPath("/inbox");
           }
           acceptSession(next);
         }}
@@ -1055,23 +1058,18 @@ export function App() {
         ? "Search"
         : pathname === "/getting-started"
           ? "Getting started"
-          : pathname === "/"
-            ? "Overview"
-            : /^\/tasks\/[^/]+$/.test(pathname) && pathname !== "/tasks/new"
-              ? "Task"
-              : pathname === "/tasks"
-                ? "All tasks"
-                : pathname === "/tasks/new"
-                  ? "Create a task"
-                  : pathname === "/inbox"
-                    ? "Inbox"
-                    : (project?.name ?? "Project");
+          : /^\/tasks\/[^/]+$/.test(pathname) && pathname !== "/tasks/new"
+            ? "Item"
+            : pathname === "/tasks/new"
+              ? "Create an item"
+              : pathname === "/inbox"
+                ? "Inbox"
+                : (project?.name ?? "Project");
   const inboxCount =
-    (onInboxRoute ? inboxRouteSummary : inboxSummaryOf(inboxSummary.state))
+    (inboxQueue ? inboxRouteSummary : inboxSummaryOf(inboxSummary.state))
       ?.count ?? null;
-  // The task views put their intro and the one primary action in the page header.
-  const taskRoute =
-    pathname === "/" || pathname === "/tasks" || Boolean(projectId);
+  // The project page puts its intro and the one primary action in the page header.
+  const taskRoute = Boolean(projectId);
   const newTaskHref = `/tasks/new${projectId ? `?project=${encodeURIComponent(projectId)}` : ""}`;
   const taskHeaderFilters = taskFiltersForPath(
     path,
@@ -1086,7 +1084,6 @@ export function App() {
     ? notFoundSubtitle
     : taskRoute
       ? taskRouteSubtitle(
-          projectId ? "project" : pathname === "/" ? "overview" : "tasks",
           headerTasks,
           workspace.state.data?.data ?? null,
           projectId,
@@ -1098,13 +1095,13 @@ export function App() {
             ? undefined
             : (setupHeader?.firstRun ??
                 workspace.state.data?.data.projects.length === 0)
-              ? "No projects yet. A project groups tasks with a lead, instructions and explicit repository access."
+              ? "No projects yet. A project groups items with a lead, instructions and explicit repository access."
               : "Three short steps. Saving creates a paused project; nothing runs until you resume it."
           : settingsPage?.subtitle;
   // The Inbox route refreshes its own list (and so the count) when the workspace read changes.
   const refreshAll = () => {
     workspace.refresh();
-    if (!onInboxRoute) inboxSummary.refresh();
+    if (!inboxQueue) inboxSummary.refresh();
     if (settingsPage || projectId) setRefreshNonce((n) => n + 1);
   };
   // These pages own a refresh that already re-reads their data, or are create forms with nothing to refresh.
@@ -1113,8 +1110,6 @@ export function App() {
     pathname === "/tasks/new" ||
     pathname === "/settings/projects/new" ||
     pathname === "/settings/profiles/new" ||
-    pathname === "/" ||
-    pathname === "/tasks" ||
     Boolean(projectId) ||
     /^\/tasks\/[^/]+$/.test(pathname) ||
     (pathname === "/search" &&
@@ -1124,7 +1119,7 @@ export function App() {
     : parentRoute(pathname, query, workspace.state.data);
   // The Inbox reports its own subtitle, and on a phone its request-detail header.
   const { detail: inboxDetail, subtitle: inboxSubtitle } =
-    (onInboxRoute && inboxHeader) || {};
+    (inboxQueue && inboxHeader) || {};
   const inboxHeaderProps = inboxDetail
     ? {
         title: inboxDetail.title,
@@ -1204,10 +1199,6 @@ export function App() {
       );
     },
   };
-  // Home is only the getting-started card until a task starts a turn; no read yet shows neither.
-  const showBoard =
-    pathname !== "/" ||
-    workspace.state.data?.data.gettingStarted.turnStarted === true;
   const waitProps = {
     client,
     session,
@@ -1283,7 +1274,7 @@ export function App() {
             action={
               unknownRoute ? undefined : (
                 <ActionLink variant="primary" href={newTaskHref}>
-                  New task
+                  New item
                 </ActionLink>
               )
             }
@@ -1291,7 +1282,7 @@ export function App() {
           <DocumentTitle
             title={settingsPage?.documentTitle ?? (project ? "Project" : title)}
           />
-          <main className={onInboxRoute ? "page page-inbox" : "page"}>
+          <main className={inboxQueue ? "page page-inbox" : "page"}>
             {!inboxOwnsHeader && (
               <PageHeader
                 title={title}
@@ -1301,7 +1292,7 @@ export function App() {
                   ? { shortTitle: settingsPage.shortTitle }
                   : {})}
                 {...(pathname === "/tasks/new"
-                  ? { shortTitle: "New task", compactPhone: true }
+                  ? { shortTitle: "New item", compactPhone: true }
                   : {})}
                 badge={
                   onInboxRoute && inboxCount !== null
@@ -1324,14 +1315,15 @@ export function App() {
                     }
                   : {})}
                 action={
-                  taskRoute ? (
-                    // The top bar carries New task on desktop; this one serves the drawer shell.
+                  // On a phone the home page has no top bar, so its header carries New item.
+                  taskRoute || (onInboxRoute && phoneWidth) ? (
+                    // The top bar carries New item on desktop; this one serves the drawer shell.
                     <ActionLink
                       variant="primary"
                       href={newTaskHref}
                       className="page-header-new-task"
                     >
-                      New task
+                      New item
                     </ActionLink>
                   ) : ownsRefresh || inboxPhone ? undefined : (
                     <Button
@@ -1462,8 +1454,23 @@ export function App() {
                 refresh={workspace.refresh}
                 releaseDraft={releaseDraft}
               />
+            ) : pathname === "/inbox" && !inboxQueue ? (
+              <InboxTaskTab
+                tab={inboxTab}
+                tasks={tasks.state}
+                problems={inboxSummary.state.data?.items ?? []}
+                navigate={navigate}
+                refresh={tasks.refresh}
+                firstRun={<GettingStarted mode="home" {...waitProps} />}
+                notices={
+                  homeReady && <GettingStarted mode="home" {...waitProps} />
+                }
+              />
             ) : pathname === "/inbox" ? (
               <Inbox
+                tasks={tasks.state.data?.tasks}
+                onTasksChanged={tasks.refresh}
+                notices={<GettingStarted mode="home" {...waitProps} />}
                 client={client}
                 session={session}
                 path={path}
@@ -1534,49 +1541,31 @@ export function App() {
               <GettingStarted mode="page" {...waitProps} />
             ) : (
               <>
-                {pathname === "/" && (
-                  <GettingStarted mode="home" {...waitProps} />
-                )}
-                {showBoard &&
-                  (projectId ? (
-                    <ProjectDeliveryWarning
-                      client={client}
-                      projectId={projectId}
-                      scope={session.csrfToken}
-                      refreshNonce={refreshNonce}
-                    />
-                  ) : null)}
-                {showBoard && (
-                  <TaskViews
-                    state={tasks.state}
-                    requests={inboxSummary.state}
-                    refresh={() => {
+                <ProjectDeliveryWarning
+                  client={client}
+                  projectId={projectId ?? ""}
+                  scope={session.csrfToken}
+                  refreshNonce={refreshNonce}
+                />
+                <TaskViews
+                  state={tasks.state}
+                  requests={inboxSummary.state}
+                  refresh={() => {
+                    tasks.refresh();
+                    refreshAll();
+                  }}
+                  workspace={workspace.state.data}
+                  path={path}
+                  navigate={navigate}
+                  projectId={projectId ?? ""}
+                  resume={{
+                    ...waitProps,
+                    onChanged: () => {
                       tasks.refresh();
                       refreshAll();
-                    }}
-                    workspace={workspace.state.data}
-                    path={path}
-                    navigate={navigate}
-                    {...(projectId
-                      ? {
-                          projectId,
-                          resume: {
-                            ...waitProps,
-                            onChanged: () => {
-                              tasks.refresh();
-                              refreshAll();
-                            },
-                          },
-                        }
-                      : {})}
-                    overview={pathname === "/"}
-                    operator={
-                      pathname === "/"
-                        ? { client, session, questions: questionStates.current }
-                        : undefined
-                    }
-                  />
-                )}
+                    },
+                  }}
+                />
               </>
             )}
           </main>

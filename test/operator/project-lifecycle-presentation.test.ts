@@ -18,7 +18,7 @@ test("archived history permits rename, restore and delete preview, with paused r
     label: "Archived",
     readOnly: true,
     notice:
-      "This project is archived. Its tasks and history are available to read. Restore keeps it paused.",
+      "This project is archived. Its items and history are available to read. Restore keeps it paused.",
     rename: true,
     configure: false,
     archive: false,
@@ -54,7 +54,7 @@ test("pickers hide archived projects by default and history includes both withou
 test("a read-only task names an archived project, otherwise the unavailable lifecycle", () => {
   assert.equal(
     taskReadOnlyNotice({ archived: true }),
-    "This project is archived. Tasks and history are read-only.",
+    "This project is archived. Items and history are read-only.",
   );
   for (const project of [{ archived: false }, undefined])
     assert.equal(

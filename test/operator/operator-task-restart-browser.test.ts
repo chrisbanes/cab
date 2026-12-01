@@ -35,7 +35,7 @@ const viewports = {
 };
 
 for (const [name, viewport] of Object.entries(viewports)) {
-  test(`Start again and Reset task are offered from the task page, the Inbox and Home (${name})`, async (_t, j) => {
+  test(`Start again and Reset task are offered from the task page and the Inbox (${name})`, async (_t, j) => {
     const f = await j.start("fixture.create", () =>
       createOperatorFixture(undefined, undefined, j.fixtureOptions),
     );
@@ -47,7 +47,6 @@ for (const [name, viewport] of Object.entries(viewports)) {
     );
     const detail = await refusedTask(f);
     const inbox = await refusedTask(f);
-    const home = await refusedTask(f);
     const held = await refusedTask(f);
     const reset = await refusedTask(f);
     f.seedPersistedState((db) =>
@@ -100,7 +99,7 @@ for (const [name, viewport] of Object.entries(viewports)) {
       Number(f.service.domain().task(detail.taskId).version),
     );
 
-    // Home shows its board once a task has started a turn: let the restarted one run.
+    // Let the restarted turn run, so the Inbox shows its queue.
     configure(f, detail.projectId, false);
     await f.service.configureCapacity({
       key: randomUUID(),
@@ -124,7 +123,7 @@ for (const [name, viewport] of Object.entries(viewports)) {
     // Reset is absent while a held assignment makes it unavailable.
     if (viewport.width < 760)
       await page.locator(".task-header-overflow-toggle").click();
-    const disabledReset = page.getByRole("button", { name: "Reset task…" });
+    const disabledReset = page.getByRole("button", { name: "Reset item…" });
     assert.equal(await disabledReset.count(), 0);
 
     assert.equal(await startAgain().count(), 0);
@@ -140,28 +139,16 @@ for (const [name, viewport] of Object.entries(viewports)) {
     assert.equal(commands.length, 2);
     assert.equal(commands[1]?.workId, inbox.workId);
 
-    // Home's Needs you card offers it in place.
-    await page.goto(`${web.origin}/`);
-    const card = page.locator(
-      `.overview-card[data-request-id="${await refusalId(f, home.taskId)}"]`,
-    );
-    await card
-      .getByRole("button", { name: "Start again", exact: true })
-      .click();
-    await card.getByText(/Queued again\./).waitFor();
-    assert.equal(commands.length, 3);
-    assert.equal(commands[2]?.workId, home.workId);
-
     // Reset task confirms first, says it cannot be undone and sends once on confirm.
     await page.goto(`${web.origin}/tasks/${reset.taskId}`);
     await page.locator("[data-task-strip]").waitFor();
     if (viewport.width < 760)
       await page.locator(".task-header-overflow-toggle").click();
-    await page.getByRole("button", { name: "Reset task…" }).click();
+    await page.getByRole("button", { name: "Reset item…" }).click();
     const dialog = page.getByRole("alertdialog");
     await dialog.getByText(/cannot be undone/).waitFor();
     await dialog.getByRole("button", { name: "Cancel" }).click();
-    assert.equal(commands.length, 3, "Cancel sends nothing");
+    assert.equal(commands.length, 2, "Cancel sends nothing");
     if (
       viewport.width < 760 &&
       !(await page
@@ -169,28 +156,28 @@ for (const [name, viewport] of Object.entries(viewports)) {
         .evaluate((d) => (d as HTMLDetailsElement).open))
     )
       await page.locator(".task-header-overflow-toggle").click();
-    await page.getByRole("button", { name: "Reset task…" }).click();
+    await page.getByRole("button", { name: "Reset item…" }).click();
     await page
       .getByRole("alertdialog")
-      .getByRole("button", { name: "Reset task", exact: true })
+      .getByRole("button", { name: "Reset item", exact: true })
       .click();
     await page
       .getByText(/Reset\. The lead starts a fresh conversation/)
       .waitFor();
-    assert.equal(commands.length, 4);
-    assert.equal(commands[3]?.type, "task.reset");
+    assert.equal(commands.length, 3);
+    assert.equal(commands[2]?.type, "task.reset");
     assert.equal(
-      commands[3]?.expectedVersion,
+      commands[2]?.expectedVersion,
       Number(f.service.domain().task(reset.taskId).version),
     );
 
     // A restarted request refused again (the task changed under it) is a new offer: the page
-    // shows Start again for it, not the earlier confirmation. Made last: Home shows few cards.
+    // shows Start again for it, not the earlier confirmation.
     const again = await refusedTask(f);
     await page.goto(`${web.origin}/tasks/${again.taskId}`);
     await startAgain().click();
     await page.getByText(/Queued again\./).waitFor();
-    assert.equal(commands.length, 5);
+    assert.equal(commands.length, 4);
     const domain = f.service.domain();
     domain.execute({
       type: "task.configure",
@@ -210,7 +197,7 @@ for (const [name, viewport] of Object.entries(viewports)) {
       window.dispatchEvent(new Event("cab-task-changed")),
     );
     await startAgain().waitFor();
-    assert.equal(commands.length, 5);
+    assert.equal(commands.length, 4);
 
     // A command the service recorded but whose reply was lost stays reachable and checkable
     // after a later read changes what is offered: the check resends the same keyed command.
@@ -271,12 +258,12 @@ for (const [name, viewport] of Object.entries(viewports)) {
           .evaluate((d) => (d as HTMLDetailsElement).open))
       )
         await page.locator(".task-header-overflow-toggle").click();
-      await page.getByRole("button", { name: "Reset task…" }).click();
+      await page.getByRole("button", { name: "Reset item…" }).click();
     };
     await openReset();
     await page
       .getByRole("alertdialog")
-      .getByRole("button", { name: "Reset task", exact: true })
+      .getByRole("button", { name: "Reset item", exact: true })
       .click();
     await check().waitFor();
     await page
@@ -323,67 +310,6 @@ for (const [name, viewport] of Object.entries(viewports)) {
     await check().click();
     await page.getByText(/Queued again\./).waitFor();
     sameKeyTwice("task.start-again", lostInbox.taskId);
-
-    // And in Home's card, which re-reads the Inbox as soon as the start is sent.
-    const lostHome = await refusedTask(f);
-    const lostHomeId = await refusalId(f, lostHome.taskId);
-    // Home shows three oldest requests; make this journey's target one of those cards.
-    f.seedPersistedState((db) =>
-      db
-        .prepare("UPDATE inbox_lifecycle SET createdAt=0 WHERE id=?")
-        .run(lostHomeId),
-    );
-    const homeRead = page.waitForResponse(
-      (r) => new URL(r.url()).pathname === "/api/operator/inbox" && r.ok(),
-    );
-    await page.goto(`${web.origin}/`);
-    const homeItems = (await (await homeRead).json()).data.items;
-    await page.locator(".overview-card").first().waitFor();
-    if (
-      !(await page
-        .locator(`.overview-card[data-request-id="${lostHomeId}"]`)
-        .count())
-    )
-      _t.diagnostic(
-        `settled Home Inbox read: ${JSON.stringify({ target: lostHomeId, items: homeItems.map((i: { id: string; createdAt: number }) => ({ id: i.id, createdAt: i.createdAt })), rendered: await page.locator(".overview-card").evaluateAll((cards) => cards.map((c) => c.getAttribute("data-request-id"))) })}`,
-      );
-    const lostCard = page.locator(
-      `.overview-card[data-request-id="${lostHomeId}"]`,
-    );
-    await lostCard
-      .getByRole("button", { name: "Start again", exact: true })
-      .waitFor();
-    // The card must outlive a read that no longer lists the request: hold the Inbox read the
-    // click triggers until the service has recorded the start.
-    let release = () => {};
-    const recorded = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    await page.route("**/api/operator/inbox**", async (route) => {
-      await recorded;
-      await route.fallback();
-    });
-    const dropped = page.waitForResponse(
-      async (r) =>
-        r.url().includes("/api/operator/inbox") &&
-        !(await r.text()).includes(lostHomeId),
-      { timeout: 20000 },
-    );
-    dropped.catch(() => {});
-    await loseNextReply("task.start-again", release);
-    await lostCard
-      .getByRole("button", { name: "Start again", exact: true })
-      .click();
-    await lostCard
-      .getByRole("button", { name: "Check whether it saved" })
-      .waitFor();
-    await dropped;
-    await page.waitForTimeout(300);
-    await lostCard
-      .getByRole("button", { name: "Check whether it saved" })
-      .click();
-    await lostCard.getByText(/Queued again\./).waitFor();
-    sameKeyTwice("task.start-again", lostHome.taskId);
   });
 }
 
@@ -432,9 +358,9 @@ test("an unconfirmed Reset is still checkable from the header after leaving the 
   await page.locator("[data-task-strip]").waitFor();
   // The send never reaches the service, so Reset is still on offer when the task is reopened.
   await page.route("**/api/operator/commands", (route) => route.abort());
-  await page.getByRole("button", { name: "Reset task…" }).click();
+  await page.getByRole("button", { name: "Reset item…" }).click();
   const dialog = page.getByRole("alertdialog");
-  await dialog.getByRole("button", { name: "Reset task", exact: true }).click();
+  await dialog.getByRole("button", { name: "Reset item", exact: true }).click();
   await checkButton(dialog).waitFor();
   await dialog.getByRole("button", { name: "Cancel" }).click();
 
@@ -445,11 +371,11 @@ test("an unconfirmed Reset is still checkable from the header after leaving the 
   await page.waitForURL(/\/inbox/);
   await page.goBack();
   await page.locator("[data-task-strip]").waitFor();
-  await page.getByRole("button", { name: "Reset task…" }).click();
+  await page.getByRole("button", { name: "Reset item…" }).click();
   await checkButton(dialog).waitFor();
   assert.equal(
     await dialog
-      .getByRole("button", { name: "Reset task", exact: true })
+      .getByRole("button", { name: "Reset item", exact: true })
       .count(),
     0,
     "an unconfirmed reset is checked, not sent again",
@@ -503,9 +429,9 @@ test("the header drops Reset task… once the task is no longer open", async (_t
     await route.fetch();
     await route.abort();
   });
-  await page.getByRole("button", { name: "Reset task…" }).click();
+  await page.getByRole("button", { name: "Reset item…" }).click();
   const dialog = page.getByRole("alertdialog");
-  await dialog.getByRole("button", { name: "Reset task", exact: true }).click();
+  await dialog.getByRole("button", { name: "Reset item", exact: true }).click();
   await checkButton(dialog).waitFor();
   await page.unroute("**/api/operator/commands");
   await checkButton(dialog).click();
@@ -537,80 +463,8 @@ test("the header drops Reset task… once the task is no longer open", async (_t
   assert.equal(
     await page
       .locator(".page-header .task-header-actions")
-      .getByRole("button", { name: "Reset task…" })
+      .getByRole("button", { name: "Reset item…" })
       .count(),
     0,
-  );
-});
-
-test("Home counts a kept Start again card once in its N more total", async (_t, j) => {
-  const hold: { browser?: Browser } = {};
-  const { f, page, task, web } = await openRestartPage(j, hold, "/tasks/TASK");
-  // Home shows its Needs you cards once a task has started a turn: let this one run.
-  await page.getByRole("button", { name: "Start again", exact: true }).click();
-  await page.getByText(/Queued again\./).waitFor();
-  configure(f, task.projectId, false);
-  await f.service.configureCapacity({
-    key: randomUUID(),
-    minimumLeadSlots: 0,
-    globalLimit: 8,
-  });
-  await until(() => f.runtime.hasPending(1), "the restarted turn starts");
-
-  // Fix episode times so a new request sorts ahead of the kept card regardless of UUIDs.
-  const [aheadId, ...initial] = [
-    randomUUID(),
-    randomUUID(),
-    randomUUID(),
-    randomUUID(),
-  ].sort((a, b) => a.localeCompare(b));
-  const ids: string[] = [...initial];
-  const requestIds = new Map<string, string>();
-  for (const [index, id] of initial.entries()) {
-    await refusedTask(f, id);
-    const requestId = await refusalId(f, id);
-    requestIds.set(id, requestId);
-    f.seedPersistedState((db) =>
-      db
-        .prepare("UPDATE inbox_lifecycle SET createdAt=? WHERE id=?")
-        .run(2000 + index, requestId),
-    );
-  }
-  const kept = initial.at(-1)!;
-  const card = (taskId: string) =>
-    page.locator(`.overview-card[data-request-id="${requestIds.get(taskId)}"]`);
-  const overflow = page.locator(".overview-overflow");
-  await page.goto(`${web.origin}/`);
-  await card(kept).waitFor();
-  assert.equal(await overflow.count(), 0);
-  // The send never reaches the service, so the request stays listed.
-  await page.route("**/api/operator/commands", (route) => route.abort());
-  await card(kept)
-    .getByRole("button", { name: "Start again", exact: true })
-    .click();
-  await checkButton(card(kept)).waitFor();
-
-  const ahead = (await refusedTask(f, aheadId)).taskId;
-  const aheadRequest = await refusalId(f, ahead);
-  requestIds.set(ahead, aheadRequest);
-  f.seedPersistedState((db) =>
-    db
-      .prepare("UPDATE inbox_lifecycle SET createdAt=? WHERE id=?")
-      .run(1000, aheadRequest),
-  );
-  ids.push(ahead);
-  await page
-    .getByRole("button", { name: "Refresh tasks", exact: true })
-    .click();
-  await card(ahead).waitFor();
-  // The kept card is shown beyond the first three; the count leaves it out.
-  assert.equal(await card(kept).count(), 1);
-  const shown = await page.locator(".overview-card").count();
-  assert.ok(shown > 3, "the kept card is the fourth shown");
-  assert.equal(
-    (await overflow.count()) === 0
-      ? 0
-      : Number((await overflow.innerText()).match(/^(\d+) more/)?.[1]),
-    ids.length - shown,
   );
 });

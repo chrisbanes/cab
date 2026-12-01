@@ -138,7 +138,7 @@ test("notifications: turn on, test, deep links through sign-in, turn off and rev
   await panel.getByRole("button", { name: "Turn on notifications" }).waitFor();
   const copy = await panel.innerText();
   for (const line of [
-    "Kind, project and waiting count, or which runtime is unavailable, with a link. No question text, task content or error details.",
+    "Kind, project and waiting count, or which runtime is unavailable, with a link. No question text, item content or error details.",
     "A new question, approval, problem or runtime whose restarts ran out.",
     "No browsers receive notifications.",
   ])

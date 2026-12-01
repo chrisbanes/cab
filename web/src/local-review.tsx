@@ -955,7 +955,7 @@ export function ReviewComposer({ originKey }: { originKey: string }) {
         Comment on {composer.label} ·{" "}
         {anchor.repositoryId
           ? repositoryName(anchor.repositoryId)
-          : "task workspace"}
+          : "item workspace"}
         /{anchor.path} · lines {anchor.startLine}–{anchor.endLine}
         {anchor.side !== "file"
           ? ` · ${anchor.side === "left" ? "Before" : "After"}`
@@ -1092,7 +1092,7 @@ function AnchorContext({ anchorId }: { anchorId: string }) {
   return (
     <div className="review-anchor-context">
       <p className="file-observation">
-        {a.repositoryId ? repositoryName(a.repositoryId) : "task workspace"}/
+        {a.repositoryId ? repositoryName(a.repositoryId) : "item workspace"}/
         {a.path} · lines {a.startLine}–{a.endLine} · {a.context}
         {a.side !== "file"
           ? ` · ${a.side === "left" ? "Before" : "After"}`

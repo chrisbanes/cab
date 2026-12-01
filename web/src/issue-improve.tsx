@@ -288,7 +288,7 @@ export function useIssueImprove({
       else {
         dropRun(
           result.state === "conflict"
-            ? "The task changed. Try again."
+            ? "The item changed. Try again."
             : "Couldn’t start the draft.",
         );
         // A refused version is out of date: read the task so a retry sends the current one.
@@ -501,7 +501,7 @@ export function useIssueImprove({
         ) {
           if (confirmed.state === "conflict") {
             change({ review: undefined });
-            setMessage("The task changed. Review the changes again.");
+            setMessage("The item changed. Review the changes again.");
           } else if (
             confirmed.state === "rejected" &&
             confirmed.code === "forbidden"
@@ -550,7 +550,7 @@ export function useIssueImprove({
         }
       } else if (sent.state === "conflict") {
         change({ review: undefined });
-        setMessage("The task changed. Review the changes again.");
+        setMessage("The item changed. Review the changes again.");
       } else if (sent.code === "forbidden") {
         change({ review: undefined });
         setMessage(copy.refusedAtSend);
@@ -638,7 +638,7 @@ export function IssueImprovePanel({
 
       {view === "unavailable" && (
         <p className="body" role="status">
-          {policy.reason ?? "Improve with lead isn’t available for this task."}
+          {policy.reason ?? "Improve with lead isn’t available for this item."}
         </p>
       )}
 

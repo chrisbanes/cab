@@ -502,7 +502,7 @@ export function ProfileConfiguration(p: SettingsProps & { profileId: string }) {
                     <p className="metadata muted">
                       {data.profile.revoked
                         ? `Restoring makes ${name} selectable again for new assignments. It does not replay actions that were denied while revoked.`
-                        : `Revoking stops ${name} from being given new tasks. It does not stop, cancel or recover running work.`}
+                        : `Revoking stops ${name} from being given new items. It does not stop, cancel or recover running work.`}
                     </p>
                   </div>
                   <PrivateTextField
@@ -565,7 +565,7 @@ export function ProfileConfiguration(p: SettingsProps & { profileId: string }) {
               <Aside
                 title="Effect of revocation"
                 items={[
-                  `${name} cannot be given new tasks.`,
+                  `${name} cannot be given new items.`,
                   "Permission revocation applies to subsequent actions regardless of captured snapshots.",
                   "Revoking does not stop, cancel or recover running work.",
                 ]}

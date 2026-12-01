@@ -87,11 +87,11 @@ test("a source hold shows its reason and text with only Resume source hold, refu
   // Reason, current source and task text, and the one decision.
   await card.getByText(/The issue was closed after import/).waitFor();
   assert.match(await card.innerText(), /Source title\s+Imported comment task/);
-  assert.match(await card.innerText(), /Task title\s+Imported comment task/);
+  assert.match(await card.innerText(), /Item title\s+Imported comment task/);
   await captureBrowserEvidence(page, "source-hold-desktop", {
     fullPage: false,
   });
-  await card.getByText("Source and task text").click();
+  await card.getByText("Source and item text").click();
   await card.getByText("Supplied GitHub brief").first().waitFor();
   assert.deepEqual(await card.getByRole("button").allInnerTexts(), [
     "Resume source hold",
@@ -99,7 +99,7 @@ test("a source hold shows its reason and text with only Resume source hold, refu
   assert.match(await card.innerText(), /do not confirm runtime admission/);
   // The inspector states the same hold and the Project field values.
   await openTaskDetails(page);
-  const inspector = page.locator('aside[aria-label="Task context"]');
+  const inspector = page.locator('aside[aria-label="Item context"]');
   await inspector.getByText(/Source hold · The issue was closed/).waitFor();
   await inspector.getByText("F1: O1").waitFor();
 

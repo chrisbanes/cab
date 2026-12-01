@@ -88,9 +88,10 @@ owns delivery scope and status.
   through an explicit Start again. Task coordination covers assignments, results, inboxes,
   questions, approvals and lead-gated completion. Each task has one accountable agent,
   its project's default agent; there is no delegation or routing.
-- **Operator UI.** An authenticated React interface at `/` with an attention
-  overview, cross-project and per-project List and Board views, a local task
-  composer, the Inbox, retained search and Settings. The operator listener requires
+- **Operator UI.** An authenticated React interface whose home page is the Inbox: every
+  task, shown as an item, under Needs you, In progress or Closed, with problems that
+  belong to no task pinned above. Per-project List and Board views, a local task
+  composer, retained search and Settings complete it. The operator listener requires
   the built web bundle; legacy HTML pages/forms return not-found, and old `/app/*`
   addresses permanently redirect to the same path at the root.
 - **Draft with lead.** In the task composer, a rough idea goes to the project lead,
@@ -129,7 +130,7 @@ owns delivery scope and status.
   revision. The operator CLI does not offer proposals.
 - **Status mapping.** A project can map four of cab's work events (first turn
   started, PR handed back, stopped or blocked, Done) to options of its linked GitHub
-  Project's Status or to Jira status IDs, both set on the Task source tab. The
+  Project's Status or to Jira status IDs, both set on the Item source tab. The
   service writes them through the delivery lifecycle under the saved
   mapping's own authority, with no delivery grant, only for tasks already Ready (or
   Done once the issue is closed), and skips a write when the card or issue moved since cab

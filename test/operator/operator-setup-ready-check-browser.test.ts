@@ -272,7 +272,7 @@ test("Setup reports full capacity without disabling Resume", async (_t, journey)
   const { ready, resume } = await createProject(page, sentCommands(page));
   await ready
     .getByText(
-      "Capacity is full now, so the first task will wait for capacity.",
+      "Capacity is full now, so the first item will wait for capacity.",
     )
     .waitFor();
   assert.equal(await resume.isEnabled(), true);
@@ -417,7 +417,7 @@ test("Setup blocks Resume for a project created without a lead", async (_t, jour
   const sent = sentCommands(page);
   const { ready, resume } = await createProject(page, sent, "Unconfigured");
   await ready
-    .getByText("No lead agent. Tasks wait for a lead before starting.")
+    .getByText("No lead agent. Items wait for a lead before starting.")
     .waitFor();
   assert.equal(await resume.isDisabled(), true);
   assert.equal(
@@ -576,7 +576,7 @@ test("Setup blocks Resume after a conflict review finds the lead removed", async
     await leadChangedElsewhere(journey, () => null);
   await review();
   await ready
-    .getByText("No lead agent. Tasks wait for a lead before starting.")
+    .getByText("No lead agent. Items wait for a lead before starting.")
     .waitFor();
   assert.equal(await resume.isDisabled(), true);
   assert.equal(domain.project(projectId).paused, 1);
@@ -726,7 +726,7 @@ test("Setup records no source credential without a signed-in GitHub CLI login", 
   await line.waitFor();
   assert.equal(
     await ready
-      .getByRole("link", { name: "Task source settings" })
+      .getByRole("link", { name: "Item source settings" })
       .getAttribute("href"),
     `/projects/${projectId}/settings?tab=source`,
   );
@@ -873,7 +873,7 @@ test("Setup's ready check imports the linked GitHub Project before Resume, then 
     hasText: /Read .* completely at/,
   });
   await read.waitFor(refreshed);
-  const view = t.ready.getByRole("link", { name: "View imported tasks" });
+  const view = t.ready.getByRole("link", { name: "View imported items" });
   assert.equal(
     await view.getAttribute("href"),
     `/projects/${t.projectId}?ready=any`,
@@ -926,7 +926,7 @@ for (const state of ["partial", "never"] as const)
       })
       .waitFor();
     assert.equal(
-      await t.ready.getByRole("link", { name: "View imported tasks" }).count(),
+      await t.ready.getByRole("link", { name: "View imported items" }).count(),
       0,
     );
   });
@@ -946,7 +946,7 @@ test("Setup's ready check resends an unknown preview with the same key, then ref
   assert.deepEqual(t.steps, ["preview"], "no refresh before it is confirmed");
   await check.click();
   await t.ready
-    .getByRole("link", { name: "View imported tasks" })
+    .getByRole("link", { name: "View imported items" })
     .waitFor(refreshed);
   const [one, two] = t.previews();
   assert.equal(t.previews().length, 2);
@@ -968,7 +968,7 @@ test("Setup's ready check offers Refresh again for an unconfirmed refresh withou
   fail = false;
   await warning.getByRole("button", { name: "Refresh again" }).click();
   await t.ready
-    .getByRole("link", { name: "View imported tasks" })
+    .getByRole("link", { name: "View imported items" })
     .waitFor(refreshed);
   assert.deepEqual(t.steps, ["preview", "refresh", "refresh"]);
 });
@@ -1188,7 +1188,7 @@ test("Setup's ready check reviews a source saved elsewhere before importing agai
   await t.importButton.waitFor();
   await t.importButton.click();
   await t.ready
-    .getByRole("link", { name: "View imported tasks" })
+    .getByRole("link", { name: "View imported items" })
     .waitFor(refreshed);
   const [stale, fresh] = t.previews();
   assert.equal(fresh?.expectedVersion, 2);
@@ -1203,7 +1203,7 @@ test("Setup's ready check keeps Preview and import now focusable with the unusab
   await t.importButton.waitFor();
   t.gh.set("not-signed-in");
   await t.ready.getByRole("button", { name: "Check again" }).click();
-  await t.ready.getByRole("link", { name: "Task source settings" }).waitFor();
+  await t.ready.getByRole("link", { name: "Item source settings" }).waitFor();
   assert.equal(await t.importButton.getAttribute("aria-disabled"), "true");
   const reason = await t.importButton.evaluate((el) => {
     const id = el.getAttribute("aria-describedby");
@@ -1216,7 +1216,7 @@ test("Setup's ready check keeps Preview and import now focusable with the unusab
   });
   assert.equal(reason.id, "source-credential-reason");
   assert.match(reason.text, /^GitHub source credential: GitHub CLI\./);
-  assert.equal(reason.link, "Task source settings");
+  assert.equal(reason.link, "Item source settings");
   await t.importButton.click({ force: true });
   await t.page.evaluate(
     () => new Promise((done) => requestAnimationFrame(() => done(null))),

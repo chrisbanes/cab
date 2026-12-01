@@ -85,7 +85,7 @@ test("Task source chooser supports both old aliases and locks all saved selectio
   }
   await page
     .getByRole("navigation", { name: "Project configuration sections" })
-    .getByRole("link", { name: "Task source", exact: true })
+    .getByRole("link", { name: "Item source", exact: true })
     .click();
   assert.equal(new URL(page.url()).search, "?tab=source");
 });
@@ -307,7 +307,7 @@ test("ordinary links stay distinct while styled actions and long controls fit sm
   await signIn(page, web, `/projects/${ids.projectId}/settings`);
 
   const ordinary = page.getByRole("link", {
-    name: "Project tasks",
+    name: "Project items",
     exact: true,
   });
   const ordinaryStyle = await ordinary.evaluate((element) => {
@@ -862,7 +862,7 @@ test("source replacement verifies repositories without diagnostic echo and obser
     0,
   );
   assert.equal(f.service.domain().repositoryLinks(ids.projectId).version, 3);
-  await sections.getByRole("link", { name: "Task source" }).click();
+  await sections.getByRole("link", { name: "Item source" }).click();
   await page
     .getByLabel("Closed issues at import", { exact: true })
     .selectOption("done");
@@ -981,7 +981,7 @@ for (const layout of [
     await page.goto(`${web.origin}/assignments/${ids.assignmentId}/recovery`);
     await page
       .getByText(
-        "1 older recovery record for this assignment omitted; task-wide holds above include verified sibling and omitted generations.",
+        "1 older recovery record for this assignment omitted; item-wide holds above include verified sibling and omitted generations.",
         { exact: false },
       )
       .waitFor();
@@ -999,7 +999,7 @@ for (const layout of [
     assert.equal(
       await page
         .getByRole("link", {
-          name: "View task-wide execution evidence",
+          name: "View item-wide execution evidence",
           exact: true,
         })
         .getAttribute("href"),
@@ -1170,7 +1170,7 @@ test("Runtime Settings records lowered capacity separately from usage and retain
     .waitFor();
   await page
     .getByText(
-      "1 older recovery record for this assignment omitted; task-wide holds above include verified sibling and omitted generations.",
+      "1 older recovery record for this assignment omitted; item-wide holds above include verified sibling and omitted generations.",
       { exact: false },
     )
     .waitFor();
@@ -1483,7 +1483,7 @@ test("mounted reference and placement fields have unique associated controls", a
     name: "Project configuration sections",
   });
   await sections
-    .getByRole("link", { name: "Task source", exact: true })
+    .getByRole("link", { name: "Item source", exact: true })
     .click();
   await page
     .getByRole("button", { name: /(?:Set|Change) source credential/ })
@@ -2037,7 +2037,7 @@ test("initial placement conflict requires explicit loaded revision adoption whil
   assert.equal(d.recordedCommand({ ...first, actor: "operator" }), undefined);
   await page.getByRole("button", { name: "Refresh", exact: true }).click();
   await page
-    .getByText("Conflicting imported task; task version 2.", { exact: true })
+    .getByText("Conflicting imported task; item version 2.", { exact: true })
     .waitFor();
   assert.equal(
     await page.getByLabel("Placement project", { exact: true }).inputValue(),

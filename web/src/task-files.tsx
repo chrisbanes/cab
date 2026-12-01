@@ -461,7 +461,7 @@ const markdownComponents: Components = {
     </span>
   ),
   input: ({ checked }) => (
-    <span role="img" aria-label={checked ? "checked task" : "unchecked task"}>
+    <span role="img" aria-label={checked ? "checked item" : "unchecked item"}>
       {checked ? "[x]" : "[ ]"}
     </span>
   ),
@@ -1225,7 +1225,7 @@ export function TaskFiles({
         Files
       </h3>
       <p>
-        Read workspace and repository files from the selected task. Content is
+        Read workspace and repository files from the selected item. Content is
         shown as text or a bounded, read-only preview.
       </p>
       {state.linkNotice && <p role="alert">{state.linkNotice}</p>}

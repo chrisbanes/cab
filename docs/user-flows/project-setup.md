@@ -76,7 +76,7 @@ note, **Cancel** and then **Create paused project** at every width.
      credential when the project has a repository on any code host: setup records
      the credential only then. A Jira source always shows the Jira credential for its
      chosen site, including "no site chosen". The line is informational and never
-     holds Resume; when it links to Task source settings, **Check again** re-reads it.
+     holds Resume; when it links to Item source settings, **Check again** re-reads it.
    - Lists any item that would make the lead's work wait, from the workspace and
      readiness reads: no lead agent, the lead's runtime unavailable or not enabled,
      a model or reasoning effort the lead's runtime does not accept (Fix opens the
@@ -89,7 +89,7 @@ note, **Cancel** and then **Create paused project** at every width.
    - With a linked GitHub Project, the [Import issues](import-issues.md) panel sits
      between those lines and the actions: **Preview and import now** previews and
      activates the linked source, then refreshes it, and shows the activation line, the
-     read line and **View imported tasks** (which opens in a new tab so the check stays).
+     read line and **View imported items** (which opens in a new tab so the check stays).
      It is optional and explicit: nothing previews or refreshes on arrival, and Resume
      stays available with or without it. Its recoveries are the same as on the GitHub
      source tab; the unusable-credential reason is the credential line above it.
@@ -98,7 +98,7 @@ note, **Cancel** and then **Create paused project** at every width.
      Disabled with the blocking reason while a listed item would make work wait.
    - The primary stays **Resume and create first task**, opening the composer, even
      after an import: imported tasks belong to a paused project and cannot start until
-     it is resumed, so Resume is the one next step either way. **View imported tasks**
+     it is resumed, so Resume is the one next step either way. **View imported items**
      is the secondary route.
    - Capacity changes as other work runs, so it never disables the primary. When
      capacity is full, the check says the first task will wait for capacity.
@@ -121,9 +121,9 @@ note, **Cancel** and then **Create paused project** at every width.
   with no ready check and no leave prompt. A project created in another tab does not
   change the first-project heading until the next visit.
 
-The Task source choice in step 1 defaults to GitHub. Jira Cloud records only the
+The Item source choice in step 1 defaults to GitHub. Jira Cloud records only the
 tracker: setup collects no Jira site, credential or JQL. The ready check links to
-Task source to configure them afterwards and reports the Jira credential line.
+Item source to configure them afterwards and reports the Jira credential line.
 Repository discovery and code hosts remain independent; Jira setup can still link
 GitHub repositories, but does not link a GitHub Project or record a GitHub source
 credential.

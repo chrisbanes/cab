@@ -329,7 +329,7 @@ export function readyCheckItems(input: {
     );
     if (!lead)
       items.push({
-        text: "No lead agent. Tasks wait for a lead before starting.",
+        text: "No lead agent. Items wait for a lead before starting.",
       });
     else {
       const harness = lead.runtime.harness;
@@ -414,8 +414,8 @@ export function setupSourceCredentialCopy(
 ) {
   if (sourceGh === undefined) return "GitHub source credential: checking…";
   return sourceGh?.state === "signed-in"
-    ? `GitHub source credential: GitHub CLI · @${sourceGh.login}. Change or clear it later in the project's Task source settings.`
-    : `GitHub source credential: none. ${sourceGh ? "No usable GitHub CLI login was detected" : "The GitHub CLI login could not be checked"}, so the source starts without a credential and won't sync until one is set in its Task source settings.`;
+    ? `GitHub source credential: GitHub CLI · @${sourceGh.login}. Change or clear it later in the project's Item source settings.`
+    : `GitHub source credential: none. ${sourceGh ? "No usable GitHub CLI login was detected" : "The GitHub CLI login could not be checked"}, so the source starts without a credential and won't sync until one is set in its Item source settings.`;
 }
 
 /** The delivery default guided setup will record, stated before Create. */
@@ -426,7 +426,7 @@ export function setupDeliveryCopy(
   github: boolean,
 ) {
   const level =
-    "Delivery: Open PRs on each repository. cab can push task branches, open and update pull requests and answer review threads; it can't merge, and a force-push needs your approval.";
+    "Delivery: Open PRs on each repository. cab can push item branches, open and update pull requests and answer review threads; it can't merge, and a force-push needs your approval.";
   const later = "Change it later in the project's Delivery settings.";
   if (!github)
     return `${level} GitLab delivery uses the installation's GitLab credential. ${later}`;
@@ -512,7 +512,7 @@ export function sourceCredentialLine(
   if (source === null)
     return { text: "GitHub source credential: status unavailable." };
   const link = {
-    label: "Task source settings",
+    label: "Item source settings",
     href: `/projects/${projectId}/settings?tab=source`,
   };
   const status = source.credential;
@@ -569,7 +569,7 @@ export function jiraCredentialLine(
   if (credentials === undefined) return { text: "Jira credential: checking…" };
   if (credentials === null) return unavailable;
   const link = {
-    label: "Task source settings",
+    label: "Item source settings",
     href: `/projects/${projectId}/settings?tab=source`,
   };
   const site = source.instance;

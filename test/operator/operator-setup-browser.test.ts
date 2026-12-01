@@ -74,7 +74,7 @@ test("Setup's ready check reports the Jira credential and re-reads it on Check a
     jiraFetcher: jira.fetcher,
   });
   await stubReadiness(page);
-  await page.getByLabel("Task source", { exact: true }).selectOption("jira");
+  await page.getByLabel("Item source", { exact: true }).selectOption("jira");
   await addRepository(page);
   const sent = sentCommands(page);
   const { projectId, ready, resume } = await createProject(page, sent);
@@ -85,7 +85,7 @@ test("Setup's ready check reports the Jira credential and re-reads it on Check a
   ).waitFor();
   assert.equal(
     await ready
-      .getByRole("link", { name: "Task source settings" })
+      .getByRole("link", { name: "Item source settings" })
       .getAttribute("href"),
     link,
   );
@@ -112,7 +112,7 @@ test("Setup's ready check reports the Jira credential and re-reads it on Check a
   ).waitFor();
   assert.equal(
     await ready
-      .getByRole("link", { name: "Task source settings" })
+      .getByRole("link", { name: "Item source settings" })
       .getAttribute("href"),
     link,
   );
@@ -120,7 +120,7 @@ test("Setup's ready check reports the Jira credential and re-reads it on Check a
   await check.click();
   await line(`Jira credential: ${site} · Fixture`).waitFor();
   assert.equal(
-    await ready.getByRole("link", { name: "Task source settings" }).count(),
+    await ready.getByRole("link", { name: "Item source settings" }).count(),
     0,
   );
 });
@@ -137,10 +137,10 @@ test("Jira setup persists the tracker and opens Task source with a usable site c
   });
   f.service.jiraJqlErrors = async () => [];
   assert.equal(
-    await page.getByLabel("Task source", { exact: true }).inputValue(),
+    await page.getByLabel("Item source", { exact: true }).inputValue(),
     "github",
   );
-  await page.getByLabel("Task source", { exact: true }).selectOption("jira");
+  await page.getByLabel("Item source", { exact: true }).selectOption("jira");
   assert.equal(
     await page.getByLabel("GitHub Project", { exact: true }).count(),
     0,
@@ -150,7 +150,7 @@ test("Jira setup persists the tracker and opens Task source with a usable site c
   const { projectId, ready } = await createProject(page, sent);
   assert.equal(f.service.domain().jiraConfiguration(projectId)?.instance, "");
   const link = ready.getByRole("link", {
-    name: "Configure Task source",
+    name: "Configure Item source",
     exact: true,
   });
   assert.equal(
@@ -593,7 +593,7 @@ test("Setup falls back to typed entry without discovery and on first run", async
     .locator("main.page h1", { hasText: "Set up your first project" })
     .waitFor();
   const crumbs = page.getByRole("navigation", { name: "Breadcrumb" });
-  await crumbs.getByRole("link", { name: "Overview" }).waitFor();
+  await crumbs.getByRole("link", { name: "Inbox" }).waitFor();
   await crumbs.getByText("New project").waitFor();
   // Without discovery step 3 starts collapsed; one activation reveals the typed fields.
   await page.getByRole("button", { name: "Add a repository" }).click();
@@ -1608,7 +1608,7 @@ test("Setup replaces the form with the ready check, focuses it and keeps the fir
   assert.equal(
     await page
       .getByText(
-        "No projects yet. A project groups tasks with a lead, instructions and explicit repository access.",
+        "No projects yet. A project groups items with a lead, instructions and explicit repository access.",
       )
       .count(),
     0,

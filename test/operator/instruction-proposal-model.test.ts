@@ -93,7 +93,7 @@ test("an agent target names every project using it; existing assignments keep th
   );
   assert.equal(
     lines[1],
-    "1 open-task assignment uses the current revision and keeps it until you choose Apply current instructions on it.",
+    "1 open-item assignment uses the current revision and keeps it until you choose Apply current instructions on it.",
   );
   assert.match(
     impactLines({ ...run, impact: { projects: [], openAssignments: 2 } })[0] ??

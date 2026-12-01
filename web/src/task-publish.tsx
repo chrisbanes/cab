@@ -219,7 +219,7 @@ export function PublishToGitHub({
       {view === "unavailable" && (
         <>
           <p className="body" role="status">
-            {policy.reason ?? "This task can’t be published."}
+            {policy.reason ?? "This item can’t be published."}
           </p>
           <div className="issue-improve-actions">
             <Button type="button" disabled>
@@ -258,7 +258,7 @@ export function PublishToGitHub({
                     className="metadata muted"
                   >
                     {t.enabled
-                      ? `The new issue is selected here, and the task stays ${readyWord(t.predictedReady)}.${t.labels.length ? ` Adds the label ${t.labels.map((l) => l ?? "(hidden)").join(", ")}.` : ""}`
+                      ? `The new issue is selected here, and the item stays ${readyWord(t.predictedReady)}.${t.labels.length ? ` Adds the label ${t.labels.map((l) => l ?? "(hidden)").join(", ")}.` : ""}`
                       : (t.reason ?? "Can’t publish here.")}
                   </span>
                 </span>

@@ -1,11 +1,11 @@
 # Approve an exact action
 
-**Status:** built for the three budgeted entry points. The Review material & decide
+**Status:** built for the budgeted entry points. The Review material & decide
 link opens the approval review on the task's Overview
 (`/tasks/:id?request=<interaction>`), and the recorded decision shows in the same
 panel. The budget is asserted at 1366 × 900 and 390 × 844 by
 `test/operator/operator-approve-action-browser.test.ts` ("approve an exact action
-budget"); its Home cases pin runtime readiness to passing.
+budget").
 
 ## Goal
 
@@ -19,8 +19,7 @@ material invalidates approval".
 
 ## Entry points
 
-- Home "Needs you" card.
-- Inbox queue row.
+- Inbox queue row, on the Needs you tab of the home page.
 - Task detail decision card.
 - Browser notification (opt-in, Settings → Notifications): opens the exact Inbox
   selection after sign-in. It is outside the budget below, and it never approves.
@@ -49,7 +48,6 @@ following the strip's operator action reaches the card in one additional click.
 
 | Entry point | Interactions to a recorded decision | First screen must show |
 | --- | --- | --- |
-| Home card | 2 (Review material & decide, Approve this exact material) | the exact action and the task |
 | Inbox row | 3 (row, Review material & decide, Approve this exact material) | the exact action in the row |
 | Task decision card | 2 (Review material & decide, Approve this exact material) | action, target and material version |
 

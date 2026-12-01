@@ -138,44 +138,6 @@ for (const [label, viewport] of [
   ["1366 x 900", desktop],
   ["390 x 844", phone],
 ] as const) {
-  test(`review a requested result budget: two interactions from the Home card (${label})`, async (_t, journey) => {
-    const s = await start(journey, viewport, () => "/");
-    const card = s.page.locator(
-      `.overview-card[data-request-id="${s.reviewId}"]`,
-    );
-    await card.getByRole("heading", { name: decision, exact: true }).waitFor();
-    let interactions = 0;
-    await card.getByRole("link", { name: "Review result" }).click();
-    interactions++;
-    const panel = s.page.getByRole("region", { name: "Result review" });
-    await assertMaterial(panel);
-    await panel
-      .getByLabel("Note or feedback for the lead")
-      .fill("Keep the old toolbar for keyboard users.");
-    await panel.getByRole("button", { name: "Send feedback" }).click();
-    interactions++;
-    await panel.getByText("Feedback sent to the lead.").waitFor();
-    assert.equal(interactions, 2);
-    const [sent, ...others] = responses(s.posts);
-    assert.equal(others.length, 0);
-    assert.equal(sent?.response, "feedback");
-    assert.equal(sent?.reviewId, s.reviewId);
-    await panel.getByText("Feedback sent", { exact: true }).waitFor();
-    assert.equal(
-      await panel.getByRole("button", { name: "Send feedback" }).count(),
-      0,
-    );
-    // It leaves the actionable queue.
-    assert.equal(
-      s.f.service
-        .inboxLifecycle()
-        .rows(s.taskId)
-        .find((r) => r.id === s.reviewId)?.status,
-      "resolved",
-    );
-    await noPageOverflow(s.page);
-  });
-
   test(`review a requested result budget: two interactions from the Inbox row (${label})`, async (_t, journey) => {
     const s = await start(journey, viewport, () => "/inbox");
     const row = s.page
@@ -305,7 +267,7 @@ test("an archived project's Inbox review reads with no response controls", async
     .first()
     .click();
   await detail
-    .getByText("This project is archived. Tasks and history are read-only.")
+    .getByText("This project is archived. Items and history are read-only.")
     .waitFor();
   // The review stays readable; an archived project serves no artifact preview.
   for (const text of [recommendation, uncertainty])
@@ -318,7 +280,7 @@ test("an archived project's Inbox review reads with no response controls", async
   );
   assert.equal(
     await detail
-      .getByRole("link", { name: "Open task", exact: true })
+      .getByRole("link", { name: "Open item", exact: true })
       .getAttribute("href"),
     `/tasks/${s.taskId}`,
   );

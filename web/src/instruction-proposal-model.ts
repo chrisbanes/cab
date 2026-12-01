@@ -57,8 +57,8 @@ export function impactLines(
   if (!target || !impact) return [];
   const assignments =
     impact.openAssignments === 1
-      ? "1 open-task assignment uses"
-      : `${impact.openAssignments} open-task assignments use`;
+      ? "1 open-item assignment uses"
+      : `${impact.openAssignments} open-item assignments use`;
   const keep = `${assignments} the current revision and keeps it until you choose Apply current instructions on it.`;
   if (target.kind === "project")
     return [

@@ -154,11 +154,11 @@ Review layouts at desktop 1366 wide (at least 768 high), phone 390 × 844, table
 fixed application dimensions.
 
 - **Shell:** a 232px sidebar (cab mark, installation name, Search work field
-  with ⌘K, Overview, Inbox with an amber count, Tasks, the projects list with
+  with ⌘K, Inbox (the home page) with an amber count, the projects list with
   activity meta — a paused project shows the paused symbol and the word "Paused" as that meta,
   and project names stay on one line with an ellipsis, the full name in the link's title — a capacity meter and the account menu), a 48px top bar (`--top-bar-height`)
   (breadcrumb, connection status — Connected, Updates delayed or Disconnected — and
-  New task with its key), then the page. Settings, Getting started, Approval and
+  New item with its key), then the page. Settings, Getting started, Approval and
   delivery forms, the Theme choice and Sign out live in the account menu. Main content uses 20px padding and 12–16px gaps and is at most 1200px wide
   (`--page-max-width`); multi-pane screens run panes edge to edge with hairline
   dividers, and the Board's columns alone use the full width.
@@ -227,7 +227,7 @@ fixed application dimensions.
 | Foundations and controls (`web/src/ui/`) | Buttons, fields, selects, badges, cards, dialogs, sheets and alerts |
 | Domain components | Request row, board card, source identity chip, execution blocker, recorded response, structured answers, phone headers, navigation row, column tabs |
 | Action feedback | Success line, Details toggle and panel, warning and destructive alerts, Copy button (Copy, Copied, Copy unavailable) |
-| Compact progress | Task progress across Overview, List, Board and Inbox entry points |
+| Compact progress | Task progress across Inbox, List and Board entry points |
 | Review components | Criterion rows, local-feedback context, and the result review panel (decision, recommendation, what changed, criteria, evidence and uncertainty in reading order, then one labelled response fieldset) |
 | Inspection components | Observation strip, selectable code line, editor row with separate gutter, marker and source |
 | Conversation components | Pinned attention card (phone: one-line banner), agent text with a per-message menu holding Raw text (or Formatted) and Copy (its trigger always visible on an assignment's latest turn and while open, revealed on hover or focus for earlier ones, always visible on touch; Escape closes it and returns focus to the trigger), working status line (polite, throttled, static under reduced motion), tinted operator message, request card, result card (its destination shown only when unresolved), grouped tool row with per-command output, file-change row, delegation sub-conversation (agent, harness and state in its header, the brief's first sentence, and a Full brief toggle for a longer brief), gap marker, composer, Jump to latest |
@@ -241,7 +241,7 @@ Rules:
 - Phone screens use one of two headers: top-level (menu, title, count badge, one
   icon or outline action) or detail (back with the parent label, centred title and
   mono subtitle, at most one outline action).
-- The Reply destination (Comment on task, Message task lead, Post GitHub comment) is
+- The Reply destination (Comment on item, Message item lead, Post GitHub comment) is
   a segmented radio group named Send to; Send is the only primary button in Reply.
   An unavailable destination stays focusable with `aria-disabled` and its reason;
   Post GitHub comment is hidden when the project doesn't permit issue comments, unless
@@ -261,7 +261,7 @@ Make the next decision obvious, and keep its evidence close:
 
 - **Attention:** show the specific decision/intervention, requester when known,
   reason the operator is needed and available response. Keep relevant evidence
-  close. Use consistent meaning across Overview, Inbox, List/Board and task detail.
+  close. Use consistent meaning across the Inbox, List/Board and task detail.
   A result review request opens the one review panel wherever it is reached; label what
   the lead reported apart from what cab recorded.
 - **Work views:** distinguish work state, next actor and attention without changing
@@ -283,7 +283,7 @@ Make the next decision obvious, and keep its evidence close:
   it wraps instead, in strip order, and nothing in it is truncated. Refresh
   source, Focus mode, Improve with lead and Publish share More task options, an
   icon toggle (32px from 1121px, a 44px target below); on a phone they join the
-  header's Task actions, so the page has one task menu. Focus mode is
+  header's Item actions, so the page has one task menu. Focus mode is
   desktop-only. Delegations read as collapsible sub-conversations in place,
   retaining the task's accountable lead and assignment/conversation identities.
   Use recorded facts and attributed excerpts; add no invented summary
@@ -314,14 +314,14 @@ details:
   explicit Next request control naming the request after its former place (or the
   one before it when it was last) with its project and task. When nothing is left it
   says "No actionable requests remain" ("No more requests in this view" in the history
-  views) with Back to overview, or, under filters with
+  views) with See items in progress, or, under filters with
   other requests loaded, "No more requests match these filters" with Clear filters.
   Previous/Next and J/K continue from the request's former place the same way.
 - Recommended/preselected question options are not submitted answers. Show pending,
   recorded, failed, stale, cancelled, already answered, offline and unsupported
   interactions distinctly. Unsupported requests remain unresolved without a blind
   retry or conversion to ordinary chat.
-- Every question action reads Answer question, in Overview, Inbox, List/Board and
+- Every question action reads Answer question, in the Inbox, List/Board and
   task detail; the question text carries the specifics.
 - Distinguish Message lead, response to a specific question, approval of an exact
   action and Post comment to GitHub. Show destinations and persistence outcomes.
@@ -334,8 +334,10 @@ details:
 
 ### Entry points and return behaviour
 
-- Overview, project/cross-project List and Board share the compact facts and task
-  detail. Back restores filters, selection and position; Board also restores its
+- The Inbox's In progress and Closed tabs and the project List and Board share the
+  compact facts and task detail. The Inbox's Needs you, In progress and Closed are tabs
+  with a roving tab stop: arrow keys, Home and End move between them, and focus stays on
+  the chosen tab when its panel replaces the previous one. Back restores filters, selection and position; Board also restores its
   column.
 - Inbox enters at the relevant request and returns to that queue item, keeping its
   request anchor, queue filters, selected item and position. Task → inspection does

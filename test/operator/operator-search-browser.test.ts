@@ -58,10 +58,10 @@ test("shared Search preserves exact historical target, dates, selected focus and
   });
   j.observe(page);
   page.setDefaultTimeout(5000);
-  await page.goto(`${web.origin}/tasks?view=board&q=Shared`);
+  await page.goto(`${web.origin}/projects/${a.projectId}?view=board&q=Shared`);
   await page.getByLabel("Password").fill(web.password);
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
-  await page.getByRole("heading", { name: "All tasks", exact: true }).waitFor();
+  await page.locator(".work-toolbar").waitFor();
   await openSearchFromSidebar(page);
   const now = new Date(),
     day = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
@@ -122,7 +122,7 @@ test("shared Search preserves exact historical target, dates, selected focus and
   );
   await captureBrowserEvidence(page, "1366-restored-selected-match");
   await page
-    .getByLabel("Search retained task, decision and result records")
+    .getByLabel("Search retained item, decision and result records")
     .fill("Absent record");
   await page
     .getByRole("button", { name: "Search records", exact: true })
@@ -132,7 +132,7 @@ test("shared Search preserves exact historical target, dates, selected focus and
   await page.locator(`[data-search-record="${r.resultId}"]`).waitFor();
   assert.equal(
     await page
-      .getByLabel("Search retained task, decision and result records")
+      .getByLabel("Search retained item, decision and result records")
       .inputValue(),
     "Shared command",
   );
@@ -140,7 +140,7 @@ test("shared Search preserves exact historical target, dates, selected focus and
   await page.getByText(/No permitted retained match/).waitFor();
   assert.equal(
     await page
-      .getByLabel("Search retained task, decision and result records")
+      .getByLabel("Search retained item, decision and result records")
       .inputValue(),
     "Absent record",
   );
@@ -164,8 +164,15 @@ test("shared Search preserves exact historical target, dates, selected focus and
   await page.unroute("**/api/operator/search?*");
   // The board is not a task or an Inbox item, so there is no Back; browser Back still restores it.
   assert.equal(await page.getByRole("button", { name: backName }).count(), 0);
-  await historyUntil(page, "back", (url) => url.pathname === "/tasks");
-  assert.equal(page.url(), `${web.origin}/tasks?view=board&q=Shared`);
+  await historyUntil(
+    page,
+    "back",
+    (url) => url.pathname === `/projects/${a.projectId}`,
+  );
+  assert.equal(
+    page.url(),
+    `${web.origin}/projects/${a.projectId}?view=board&q=Shared`,
+  );
   await page.goto(`${web.origin}/projects/${b.projectId}`);
   await page.getByRole("heading", { name: "Beta", exact: true }).waitFor();
   await page.setViewportSize({ width: 390, height: 844 });
@@ -174,7 +181,7 @@ test("shared Search preserves exact historical target, dates, selected focus and
     .click();
   await page.getByRole("link", { name: "Search", exact: true }).click();
   await page
-    .getByLabel("Search retained task, decision and result records")
+    .getByLabel("Search retained item, decision and result records")
     .fill("Shared command");
   await page
     .getByRole("button", { name: "Search records", exact: true })
@@ -206,7 +213,7 @@ test("shared Search preserves exact historical target, dates, selected focus and
   await page.setViewportSize({ width: 1366, height: 900 });
   await openSearchFromSidebar(page);
   await page
-    .getByLabel("Search retained task, decision and result records")
+    .getByLabel("Search retained item, decision and result records")
     .fill("Shared command");
   await page
     .getByRole("button", { name: "Search records", exact: true })
@@ -238,13 +245,13 @@ test("shared Search preserves exact historical target, dates, selected focus and
   await page.getByLabel("Password").fill(web.password);
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await page
-    .getByLabel("Search retained task, decision and result records")
+    .getByLabel("Search retained item, decision and result records")
     .waitFor();
   release();
   await page.unroute("**/api/operator/search?*");
   assert.equal(
     await page
-      .getByLabel("Search retained task, decision and result records")
+      .getByLabel("Search retained item, decision and result records")
       .inputValue(),
     "",
   );
@@ -272,17 +279,21 @@ test("shared Search preserves exact historical target, dates, selected focus and
     }
     const pathname = new URL(page.url()).pathname;
     assert.ok(
-      ["/search", "/tasks", `/projects/${b.projectId}`].includes(pathname),
+      [
+        "/search",
+        `/projects/${a.projectId}`,
+        `/projects/${b.projectId}`,
+      ].includes(pathname),
       `Unexpected history destination: ${pathname}`,
     );
     if (pathname === "/search") {
       await page
-        .getByLabel("Search retained task, decision and result records")
+        .getByLabel("Search retained item, decision and result records")
         .waitFor();
       assert.equal(new URL(page.url()).search, "");
       assert.equal(
         await page
-          .getByLabel("Search retained task, decision and result records")
+          .getByLabel("Search retained item, decision and result records")
           .inputValue(),
         "",
       );
@@ -290,7 +301,7 @@ test("shared Search preserves exact historical target, dates, selected focus and
     } else {
       await page
         .getByRole("heading", {
-          name: pathname === "/tasks" ? "All tasks" : "Beta",
+          name: pathname === `/projects/${a.projectId}` ? "Alpha" : "Beta",
           exact: true,
         })
         .waitFor();
@@ -322,7 +333,7 @@ test("shared Search preserves exact historical target, dates, selected focus and
   for (const unknown of [false, true]) {
     await openSearchFromSidebar(page, { keepFocus: true });
     await page
-      .getByLabel("Search retained task, decision and result records")
+      .getByLabel("Search retained item, decision and result records")
       .fill("Shared command");
     await page
       .getByRole("button", { name: "Search records", exact: true })
@@ -356,14 +367,14 @@ test("shared Search preserves exact historical target, dates, selected focus and
     await page.getByLabel("Password").fill(web.password);
     await page.getByRole("button", { name: "Sign in", exact: true }).click();
     await page
-      .getByLabel("Search retained task, decision and result records")
+      .getByLabel("Search retained item, decision and result records")
       .waitFor();
     releaseLate();
     await page.unroute("**/api/operator/search?*");
     await page.unroute("**/api/operator/logout");
     assert.equal(
       await page
-        .getByLabel("Search retained task, decision and result records")
+        .getByLabel("Search retained item, decision and result records")
         .inputValue(),
       "",
     );
@@ -371,12 +382,12 @@ test("shared Search preserves exact historical target, dates, selected focus and
     await page.goBack();
     if (new URL(page.url()).pathname === "/search") {
       await page
-        .getByLabel("Search retained task, decision and result records")
+        .getByLabel("Search retained item, decision and result records")
         .waitFor();
       assert.equal(new URL(page.url()).search, "");
       assert.equal(
         await page
-          .getByLabel("Search retained task, decision and result records")
+          .getByLabel("Search retained item, decision and result records")
           .inputValue(),
         "",
       );
@@ -534,8 +545,9 @@ test("same-task historical Search entries preserve manual origin selections and 
     .getByText("Entry ancient result", { exact: true })
     .waitFor();
   await rememberAnyReadiness(page);
-  await page.getByRole("link", { name: "Tasks", exact: true }).click();
-  await page.getByRole("heading", { name: "All tasks", exact: true }).waitFor();
+  // The project page lists its tasks now that the cross-project list is gone.
+  await page.locator(".nav-project").first().click();
+  await page.locator(".work-toolbar").waitFor();
   await page.getByRole("link", { name: "Entry task", exact: true }).click();
   await page
     .locator("#review")
@@ -633,10 +645,9 @@ test("in-flight exact reply becomes original-key reconciliation across same-task
       .getByRole("button", { name: "Send comment", exact: true })
       .click();
     await arrival;
-    await page.getByRole("link", { name: "Tasks", exact: true }).click();
-    await page
-      .getByRole("heading", { name: "All tasks", exact: true })
-      .waitFor();
+    // The project page lists its tasks now that the cross-project list is gone.
+    await page.locator(".nav-project").first().click();
+    await page.locator(".work-toolbar").waitFor();
     await page
       .getByRole("link", { name: "Pending entry task", exact: true })
       .click();
@@ -656,7 +667,7 @@ test("in-flight exact reply becomes original-key reconciliation across same-task
     );
     assert.equal(
       await page
-        .getByRole("radio", { name: "Comment on task", exact: true })
+        .getByRole("radio", { name: "Comment on item", exact: true })
         .isDisabled(),
       true,
     );
@@ -925,7 +936,7 @@ test("Search leads with the field and shows filters beside the result count once
     "the results header holds no button",
   );
   assert.equal(await page.locator("form").getByLabel("Record type").count(), 0);
-  assert.ok((await recordTypes()).includes("Task"));
+  assert.ok((await recordTypes()).includes("Item"));
   const actions = await page
     .locator("[data-search-record]")
     .evaluateAll((rows) =>
@@ -935,7 +946,7 @@ test("Search leads with the field and shows filters beside the result count once
         action: row.querySelector("a")?.textContent?.trim(),
       })),
     );
-  for (const type of ["Task", "Decision", "Result"]) {
+  for (const type of ["Item", "Decision", "Result"]) {
     assert.ok(
       actions.some(
         (row) =>

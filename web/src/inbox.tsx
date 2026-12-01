@@ -17,8 +17,11 @@ import {
   inboxReadSchema,
   type InboxItem,
   type Session,
+  type TaskListSummary,
   type Workspace,
 } from "../../src/operator/contracts.js";
+import { InboxTabs, inboxTabCounts, PinnedProblems } from "./inbox-home.js";
+import { inboxTabHref } from "./inbox-tabs.js";
 import {
   projectLabel,
   workspaceLabels,
@@ -31,6 +34,11 @@ import { useMediaQuery } from "./use-media-query.js";
 import {
   ageLabel,
   filterCounts,
+  itemRows,
+  itemTotal,
+  rowFor,
+  rowKey,
+  settleSends,
   type QueueAnchor,
   queueGroups,
   queueSteps,
@@ -153,6 +161,9 @@ export function Inbox({
   onHeader,
   chrome,
   queueRefresh,
+  tasks,
+  notices,
+  onTasksChanged,
 }: {
   client: OperatorClient;
   session: Session;
@@ -170,6 +181,12 @@ export function Inbox({
   chrome?: { onRefresh: () => void; refreshing: boolean } | undefined;
   /** On a phone the header has no Refresh, so the filter row ends with it. */
   queueRefresh?: { onRefresh: () => void; refreshing: boolean } | undefined;
+  /** The task list read, which counts the items under each tab. */
+  tasks?: readonly TaskListSummary[] | undefined;
+  /** Getting-started rows that need attention, above the pinned problems. */
+  notices?: ReactNode;
+  /** Re-reads the task list, whose tabs a recorded answer or visibility change moves. */
+  onTasksChanged?: () => void;
 }) {
   const requestedStatus =
     new URLSearchParams(path.split("?")[1] ?? "").get("status") ?? "actionable";
@@ -199,6 +216,10 @@ export function Inbox({
     const timer = setInterval(() => poll.current(), 15000);
     return () => clearInterval(timer);
   }, []);
+  const changed = () => {
+    resource.refresh();
+    onTasksChanged?.();
+  };
   const actionableSummary = inboxSummaryOf({
     data: resource.state.data?.actionable ?? null,
     error: resource.state.error,
@@ -256,14 +277,18 @@ export function Inbox({
         : implicit))
     : null;
   // The queue's display order (grouped) is the one order for position, Previous/Next and focus.
-  const rows = queueGroups(
+  // Problems without an item are pinned above the tabs rather than queued.
+  const requests = queueGroups(
     items.filter(
       (item) =>
+        (status !== "actionable" || isTaskInboxItem(item)) &&
         (!state.project ||
           (isTaskInboxItem(item) && item.projectId === state.project)) &&
         (!state.kind || item.kind === state.kind),
     ),
   ).flatMap((group) => group.items);
+  // One row per item: its first request leads, and the pane lists the rest.
+  const rows = itemRows(requests);
   // A sent start is kept only for the selection it was sent from; another selection drops the
   // pane (and its command), so the flag must not describe a later one.
   // biome-ignore lint/correctness/useExhaustiveDependencies: clears exactly when the selection changes.
@@ -327,19 +352,28 @@ export function Inbox({
     if (!single || urlId || !state.returnFocus || !queue.current) return;
     const { id, index } = state.returnFocus,
       list = [...queue.current.querySelectorAll<HTMLElement>(".inbox-row")],
+      // A pinned problem sits above the queue, in the same pane.
       row =
-        list.find((el) => el.dataset.recordId === id) ??
+        queue.current
+          .closest(".inbox-queue")
+          ?.querySelector<HTMLElement>(
+            `.inbox-pinned .inbox-row[data-record-id="${CSS.escape(id)}"]`,
+          ) ??
+        list.find((el) => el.dataset.rowKey === id) ??
         list[Math.min(index, list.length - 1)];
     if (row || resource.state.status === "fresh") state.returnFocus = null;
     row?.focus({ preventScroll: true });
   }, [single, urlId, state, resource.state.status]);
-  const position = selected ? rows.findIndex((r) => r.id === selected.id) : -1;
+  // The selection's row: its item's row while any of the item's requests is queued.
+  const selectedRow = rowFor(rows, selected),
+    position = selectedRow ? rows.indexOf(selectedRow) : -1;
   if (selected && position >= 0)
     state.anchor = {
       id: selected.id,
       index: position,
-      previousId: rows[position - 1]?.id,
-      nextId: rows[position + 1]?.id,
+      // Neighbours by item, so a new request leading a row still finds it.
+      previousId: rows[position - 1] && rowKey(rows[position - 1]!),
+      nextId: rows[position + 1] && rowKey(rows[position + 1]!),
     };
   const anchored = Boolean(selected && state.anchor?.id === selected.id),
     heading = selected
@@ -392,7 +426,7 @@ export function Inbox({
                         variant="secondary"
                         href={`/tasks/${detailTask}`}
                       >
-                        Open task
+                        Open item
                       </ActionLink>
                     ),
                   }
@@ -413,7 +447,8 @@ export function Inbox({
   ]);
   useEffect(() => () => onHeader?.(null), [onHeader]);
   const labels = workspaceLabels(observation);
-  const loaded = items,
+  const loaded =
+      status === "actionable" ? items.filter(isTaskInboxItem) : items,
     counts = filterCounts(loaded),
     projects = [
       ...new Map(
@@ -430,12 +465,10 @@ export function Inbox({
   const now = Date.now();
   const choose = (item: InboxItem) => {
     state.selected = item;
+    const itemRow = rowFor(rows, item);
     state.returnFocus = {
-      id: item.id,
-      index: Math.max(
-        0,
-        rows.findIndex((r) => r.id === item.id),
-      ),
+      id: rowKey(itemRow ?? item),
+      index: Math.max(0, itemRow ? rows.indexOf(itemRow) : 0),
     };
     navigate(
       inboxSelectionHref(item) +
@@ -455,15 +488,20 @@ export function Inbox({
   };
   const row = (item: InboxItem) => {
     const Icon = requestKindIcons[item.kind],
-      heading = requestHeading(item);
+      heading = requestHeading(item),
+      more = isTaskInboxItem(item)
+        ? requests.filter((r) => isTaskInboxItem(r) && r.taskId === item.taskId)
+            .length - 1
+        : 0;
     return (
       <button
         type="button"
         className="inbox-row"
-        key={item.id}
+        key={rowKey(item)}
+        data-row-key={rowKey(item)}
         data-record-id={item.id}
         data-kind={item.kind}
-        aria-pressed={selectedId === item.id}
+        aria-pressed={selectedRow?.id === item.id}
         onClick={() => choose(item)}
       >
         <span className="inbox-row-label">
@@ -471,7 +509,7 @@ export function Inbox({
           {requestKindLabel(item.kind)}
         </span>
         <strong title={heading.title ?? undefined}>
-          {heading.title ?? "Unavailable task"}
+          {heading.title ?? "Unavailable item"}
         </strong>
         {heading.subtitle && (
           <span className="inbox-row-subtitle">{heading.subtitle}</span>
@@ -480,6 +518,11 @@ export function Inbox({
           <span className="inbox-row-reason">{heading.reason}</span>
         )}
         <span className="inbox-row-action">{requestActionLabel(item)} →</span>
+        {more > 0 && (
+          <span className="inbox-row-more">
+            {more} more request{more === 1 ? "" : "s"}
+          </span>
+        )}
         {isTaskInboxItem(item) && (
           <AgentChip className="inbox-row-agent" agent={item.agent} />
         )}
@@ -520,14 +563,33 @@ export function Inbox({
     responseFirst = isQuestion || isReview,
     selectedHeading = selected ? requestHeading(selected) : null,
     KindIcon = selected ? requestKindIcons[selected.kind] : null,
-    { previous, next } = queueSteps(rows, selected?.id ?? null, state.anchor),
+    neighbours = queueSteps(
+      rows.map((row) => ({ id: rowKey(row), row })),
+      selectedRow ? rowKey(selectedRow) : (selected?.id ?? null),
+      state.anchor,
+    ),
+    previous = neighbours.previous?.row,
+    next = neighbours.next?.row,
     continuation = next ?? previous,
     continuationHeading = continuation ? requestHeading(continuation) : null;
   // J and K step like the wide layout's Previous/Next; the moved-to request's heading takes focus.
   const steps = useRef({ previous, next, choose });
   steps.current = { previous, next, choose };
   const focusHeading = useRef(false),
-    detailHeading = useRef<HTMLHeadingElement>(null);
+    detailHeading = useRef<HTMLHeadingElement>(null),
+    selectedRowKey = selectedRow ? rowKey(selectedRow) : undefined,
+    // The selected item's queued requests, and those its visibility change covers.
+    sameItem = (request: InboxItem) =>
+      Boolean(
+        selected &&
+          isTaskInboxItem(selected) &&
+          isTaskInboxItem(request) &&
+          request.taskId === selected.taskId,
+      ),
+    selectedRequests = requests.filter(sameItem),
+    visibilityGroup = selected
+      ? [selected, ...items.filter((i) => sameItem(i) && i.id !== selected.id)]
+      : [];
   useEffect(() => {
     if (single) return;
     const onKey = (event: KeyboardEvent) => {
@@ -549,14 +611,15 @@ export function Inbox({
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, [single]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs when the selection moves, after its row renders.
   useEffect(() => {
     if (!focusHeading.current || !detailHeading.current) return;
     focusHeading.current = false;
     detailHeading.current.focus();
     [...(queue.current?.querySelectorAll<HTMLElement>(".inbox-row") ?? [])]
-      .find((el) => el.dataset.recordId === selectedId)
+      .find((el) => el.dataset.rowKey === selectedRowKey)
       ?.scrollIntoView({ block: "nearest" });
-  }, [selectedId]);
+  }, [selectedId, selectedRowKey]);
   const meta = selected && isTaskInboxItem(selected) && (
     <div className="inbox-detail-meta">
       {requestIdentity(selected) && (
@@ -566,7 +629,7 @@ export function Inbox({
         <div className="inbox-detail-links">
           {selected.evidence && (
             <ActionLink variant="secondary" href={selected.evidence}>
-              Task evidence
+              Item evidence
             </ActionLink>
           )}
           {selected.conversation && (
@@ -598,6 +661,17 @@ export function Inbox({
               </Button>
             </div>
           )}
+          {notices}
+          <PinnedProblems
+            items={resource.state.data?.actionable.items ?? []}
+            selectedId={selectedId}
+            onChoose={choose}
+          />
+          <InboxTabs
+            tab="needs-you"
+            counts={inboxTabCounts(tasks)}
+            navigate={navigate}
+          />
           <div className="inbox-filters">
             <NativeSelect
               aria-label="Inbox status"
@@ -651,13 +725,17 @@ export function Inbox({
               <option value="intervention">
                 Interventions · {counts.kind.intervention ?? 0}
               </option>
-              <option value="runtime">
-                Runtime · {counts.kind.runtime ?? 0}
-              </option>
-              <option value="workspace-maintenance">
-                Workspace maintenance ·{" "}
-                {counts.kind["workspace-maintenance"] ?? 0}
-              </option>
+              {status !== "actionable" && (
+                <>
+                  <option value="runtime">
+                    Runtime · {counts.kind.runtime ?? 0}
+                  </option>
+                  <option value="workspace-maintenance">
+                    Workspace maintenance ·{" "}
+                    {counts.kind["workspace-maintenance"] ?? 0}
+                  </option>
+                </>
+              )}
             </NativeSelect>
             {queueRefresh && (
               <Button
@@ -682,6 +760,9 @@ export function Inbox({
         )}
         <div
           className="inbox-rows"
+          role="tabpanel"
+          id="inbox-tab-panel"
+          aria-labelledby="inbox-tab-needs-you"
           ref={queue}
           onScroll={(e) => {
             state.scrollTop = e.currentTarget.scrollTop;
@@ -702,7 +783,7 @@ export function Inbox({
                   <h2 className="small-heading">No matching requests.</h2>
                   <p className="body muted">
                     Nothing matches these filters. There are still{" "}
-                    {loaded.length} unresolved items across all projects.
+                    {itemTotal(loaded)} unresolved items across all projects.
                   </p>
                   <Button variant="secondary" onClick={clear}>
                     Clear filters
@@ -710,15 +791,16 @@ export function Inbox({
                 </>
               ) : (
                 <>
-                  <h2 className="small-heading">
-                    Nothing needs your attention.
-                  </h2>
+                  <h2 className="small-heading">Nothing needs you.</h2>
                   <p className="body muted">
                     Questions, approvals and execution problems will appear
-                    here. Routine progress and completed work stay in Overview.
+                    here. Other items are in progress or closed.
                   </p>
-                  <ActionLink variant="secondary" href="/">
-                    Back to overview
+                  <ActionLink
+                    variant="secondary"
+                    href={inboxTabHref("in-progress")}
+                  >
+                    See items in progress
                   </ActionLink>
                 </>
               )}
@@ -727,7 +809,7 @@ export function Inbox({
         </div>
         <p className="inbox-caption">
           {status === "actionable"
-            ? "Only items that need your decision or intervention. Routine progress stays in task views."
+            ? "Only items that need your decision or intervention. Routine progress stays in item views."
             : "Inbox history. Dismissed requests do not block completion; no answer, approval or execution release is implied."}
           {!single && " J and K move between requests."}
         </p>
@@ -761,7 +843,7 @@ export function Inbox({
                         className="inbox-open-task"
                         href={`/tasks/${selected.taskId}`}
                       >
-                        Open task
+                        Open item
                       </a>
                     )}
                     {anchored && (
@@ -795,6 +877,29 @@ export function Inbox({
               </header>
             )}
             <div className="inbox-detail-body">
+              {selectedRequests.length > 1 && (
+                <nav
+                  className="inbox-item-requests"
+                  aria-label="Requests on this item"
+                >
+                  <ul>
+                    {selectedRequests.map((request) => (
+                      <li key={request.id}>
+                        <button
+                          type="button"
+                          aria-current={
+                            request.id === selectedId ? "true" : undefined
+                          }
+                          onClick={() => choose(request)}
+                        >
+                          {requestKindLabel(request.kind)} ·{" "}
+                          {requestHeading(request).title ?? "Unavailable"}
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </nav>
+              )}
               {selected && (
                 <div className="inbox-detail-intro">
                   {selectedHeading?.subtitle && (
@@ -825,7 +930,7 @@ export function Inbox({
                           Next request <span aria-hidden="true">→</span>
                         </span>
                         <strong>
-                          {continuationHeading.title ?? "Unavailable task"}
+                          {continuationHeading.title ?? "Unavailable item"}
                         </strong>
                         {continuationHeading.subtitle && (
                           <span className="inbox-row-subtitle">
@@ -845,8 +950,11 @@ export function Inbox({
                         {status === "actionable"
                           ? "No actionable requests remain."
                           : "No more requests in this view."}{" "}
-                        <ActionLink variant="secondary" href="/">
-                          Back to overview
+                        <ActionLink
+                          variant="secondary"
+                          href={inboxTabHref("in-progress")}
+                        >
+                          See items in progress
                         </ActionLink>
                       </p>
                     ))}
@@ -857,9 +965,10 @@ export function Inbox({
                 <InboxVisibility
                   key={`${selected.id}:${selected.lifecycle?.status}`}
                   item={selected}
+                  group={visibilityGroup}
                   client={client}
                   session={session}
-                  onChanged={resource.refresh}
+                  onChanged={changed}
                 />
               )}
               {projectReadOnly && (
@@ -887,7 +996,7 @@ export function Inbox({
                     session={session}
                     task={task.state.data.data}
                     reviewId={selectedId}
-                    onChanged={resource.refresh}
+                    onChanged={changed}
                     // Without its queue item the pane's heading cannot name the decision.
                     showDecision={!selected}
                     drafts={state.reviewDrafts}
@@ -914,7 +1023,7 @@ export function Inbox({
                   taskId={taskId}
                   interactionId={selectedId}
                   states={questions}
-                  onRecorded={resource.refresh}
+                  onRecorded={changed}
                   observedAt={resource.state.fetchedAt}
                   requesterName={selected?.requesterName}
                   compactContext={Boolean(selected)}
@@ -938,7 +1047,7 @@ export function Inbox({
                           client,
                           session,
                           task: task.state.data.data,
-                          onChanged: resource.refresh,
+                          onChanged: changed,
                           onStart: () => setStartSentFor(taskId),
                         }
                       : undefined
@@ -951,9 +1060,10 @@ export function Inbox({
                 <InboxVisibility
                   key={`${selected.id}:${selected.lifecycle?.status}`}
                   item={selected}
+                  group={visibilityGroup}
                   client={client}
                   session={session}
-                  onChanged={resource.refresh}
+                  onChanged={changed}
                 />
               )}
               {responseFirst && meta}
@@ -976,17 +1086,21 @@ export function Inbox({
 
 function InboxVisibility({
   item,
+  group = [item],
   client,
   session,
   onChanged,
 }: {
   item: InboxItem;
+  /** The item's requests in this view, the selected one first: a change covers them all. */
+  group?: readonly InboxItem[];
   client: OperatorClient;
   session: Session;
   onChanged: () => void;
 }) {
   const [note, setNote] = useState(""),
-    [pending, setPending] = useState<OperatorCommand | null>(null),
+    // Commands not yet confirmed; a retry resends each with its own key.
+    [pending, setPending] = useState<OperatorCommand[] | null>(null),
     [message, setMessage] = useState(""),
     [busy, setBusy] = useState(false),
     [recorded, setRecorded] = useState(false),
@@ -997,40 +1111,73 @@ function InboxVisibility({
   const lifecycle = item.lifecycle;
   if (!lifecycle) return null;
   const action = lifecycle.status === "dismissed" ? "restore" : "dismiss";
+  // Dismiss covers the item's dismissible actionable requests; Restore its dismissed ones.
+  const covered = group.filter((request) =>
+    action === "restore"
+      ? request.lifecycle?.status === "dismissed"
+      : request.lifecycle?.status === "actionable" && request.dismissible,
+  );
+  const several = covered.length > 1,
+    // What one change covers, named when it is not the request in view.
+    only = covered[0],
+    covers = several
+      ? `${covered.length} requests`
+      : only && only.id !== item.id
+        ? `the ${requestKindLabel(only.kind).toLowerCase()}`
+        : null;
   const run = async () => {
-    const command = pending ?? {
-      type: `inbox.${action}` as "inbox.dismiss" | "inbox.restore",
-      key: crypto.randomUUID(),
-      itemId: item.id,
-      expectedRevision: lifecycle.revision,
-      ...(action === "dismiss" && note ? { note } : {}),
-    };
-    setPending(command);
+    const commands =
+      pending ??
+      covered.flatMap((request) =>
+        request.lifecycle
+          ? [
+              {
+                type: `inbox.${action}` as "inbox.dismiss" | "inbox.restore",
+                key: crypto.randomUUID(),
+                itemId: request.id,
+                expectedRevision: request.lifecycle.revision,
+                ...(action === "dismiss" && note ? { note } : {}),
+              },
+            ]
+          : [],
+      );
+    setPending(commands);
     setBusy(true);
+    // The message describes what was changed, not the request in view.
+    const kind = only?.kind ?? item.kind;
     try {
-      const result = await client.command(command, session.csrfToken);
-      if (result.state === "recorded") {
+      const states: string[] = [];
+      for (const command of commands)
+        states.push((await client.command(command, session.csrfToken)).state);
+      const { unconfirmed, refused } = settleSends(commands, states);
+      if (!unconfirmed.length && !refused) {
         setRecorded(true);
         setPending(null);
         setMessage(
-          action === "dismiss"
-            ? item.kind === "question" || item.kind === "approval"
-              ? "Dismissed. No answer or agent input was sent. This request is no longer required for completion."
-              : item.kind === "result-review"
-                ? "Dismissed. No response was recorded; the review stays pending."
-                : "Dismissed. Only Inbox visibility changed; the underlying condition is unchanged."
-            : item.kind === "question" || item.kind === "approval"
-              ? "Restored. No work was started. A pending request is required for completion again."
-              : "Restored. No work was started.",
+          several
+            ? action === "dismiss"
+              ? `Dismissed ${commands.length} requests. No answer, decision or agent input was sent.`
+              : `Restored ${commands.length} requests. No work was started.`
+            : action === "dismiss"
+              ? kind === "question" || kind === "approval"
+                ? "Dismissed. No answer or agent input was sent. This request is no longer required for completion."
+                : kind === "result-review"
+                  ? "Dismissed. No response was recorded; the review stays pending."
+                  : "Dismissed. Only Inbox visibility changed; the underlying condition is unchanged."
+              : kind === "question" || kind === "approval"
+                ? "Restored. No work was started. A pending request is required for completion again."
+                : "Restored. No work was started.",
         );
         onChanged();
       } else {
+        // Only unconfirmed commands are resent; recorded and refused ones are settled.
         setMessage(
-          result.state === "unknown"
+          unconfirmed.length
             ? "Reply unavailable. Retry to reconcile the same request."
             : "The item changed or this action is unavailable. Refresh Inbox.",
         );
-        if (result.state !== "unknown") setPending(null);
+        setPending(unconfirmed.length ? unconfirmed : null);
+        if (unconfirmed.length + refused < commands.length) onChanged();
       }
     } finally {
       setBusy(false);
@@ -1049,14 +1196,18 @@ function InboxVisibility({
       {message && <p role="status">{message}</p>}
       {!recorded &&
         lifecycle.status !== "resolved" &&
-        (action === "restore" || item.dismissible) &&
+        covered.length > 0 &&
         (action === "restore" ? (
           <Button
             variant="secondary"
             disabled={busy}
             onClick={() => void run()}
           >
-            {pending ? "Retry visibility change" : "Restore"}
+            {pending
+              ? "Retry visibility change"
+              : covers
+                ? `Restore ${covers}`
+                : "Restore"}
           </Button>
         ) : revealed || pending ? (
           <>
@@ -1079,7 +1230,11 @@ function InboxVisibility({
               disabled={busy}
               onClick={() => void run()}
             >
-              {pending ? "Retry visibility change" : "Dismiss request"}
+              {pending
+                ? "Retry visibility change"
+                : covers
+                  ? `Dismiss ${covers}`
+                  : "Dismiss request"}
             </Button>
             {!pending && (
               <Button

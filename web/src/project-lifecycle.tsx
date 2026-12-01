@@ -238,7 +238,7 @@ export function ProjectLifecyclePanel(
           {value && (
             <>
               <p>
-                {value.counts.tasks} tasks, {value.counts.assignments}{" "}
+                {value.counts.tasks} items, {value.counts.assignments}{" "}
                 assignments, {value.counts.worktrees} worktrees.
               </p>
               <ul>
@@ -342,7 +342,7 @@ export function DeletedProject(
       <h1>{t.name ?? "Deleted project"}</h1>
       <p role="status">Project deleted. There is no undo.</p>
       <p>
-        Deleted {t.deletedAt}. {t.counts.tasks} tasks and {t.counts.assignments}{" "}
+        Deleted {t.deletedAt}. {t.counts.tasks} items and {t.counts.assignments}{" "}
         assignments removed.
       </p>
       <p>

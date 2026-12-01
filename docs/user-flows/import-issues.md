@@ -4,10 +4,10 @@
 
 ## Goal
 
-Choose GitHub or Jira Cloud at the top of the project's **Task source** tab.
+Choose GitHub or Jira Cloud at the top of the project's **Item source** tab.
 The chooser is locked while any saved selection remains, active or inactive;
 imported tasks also prevent changing tracker. Old `?tab=github` links still open
-Task source, including `?tab=github&tracker=jira` for an unused source.
+Item source, including `?tab=github&tracker=jira` for an unused source.
 
 For Jira Cloud, add the site credential, choose the site, enter JQL selections and
 save. The Jira editor previews queries and refreshes its saved selections. Setup
@@ -18,7 +18,7 @@ saved sources and reads them from GitHub, then says which were imported.
 
 ## Entry points
 
-- Task source tab of project configuration, after Save changes: the Import issues
+- Item source tab of project configuration, after Save changes: the Import issues
   panel. It is also offered whenever a saved source is inactive or has never been read,
   so it survives leaving the tab and a lost reply.
 - Ready check after [project setup](project-setup.md) with a linked GitHub Project:
@@ -39,7 +39,7 @@ saved sources and reads them from GitHub, then says which were imported.
    inactive source, in saved order, then one installation-wide refresh.
 3. The activation line comes from the previews' receipts ("Previewed 10:47. acme/atlas
    and Atlas roadmap are active."). The read line comes only from the refresh's state
-   ("Read acme/atlas and Atlas roadmap completely at 10:47.") with View imported tasks.
+   ("Read acme/atlas and Atlas roadmap completely at 10:47.") with View imported items.
    A partial, never or unavailable read says so and claims no import. The refresh
    creates no receipt.
 
@@ -47,8 +47,8 @@ saved sources and reads them from GitHub, then says which were imported.
 
 | Entry point | Interactions to imported tasks | First screen must show |
 | --- | --- | --- |
-| Unsaved source on the Task source tab | 2 (Save changes, Preview and import now) | after Save, the Import issues panel and its action; after the press, the activation line, the read line and View imported tasks |
-| Ready check with a linked GitHub Project | 1 (Preview and import now; creating the project is not part of it) | the panel and its action before Resume; after the press, the activation line, the read line and View imported tasks |
+| Unsaved source on the Item source tab | 2 (Save changes, Preview and import now) | after Save, the Import issues panel and its action; after the press, the activation line, the read line and View imported items |
+| Ready check with a linked GitHub Project | 1 (Preview and import now; creating the project is not part of it) | the panel and its action before Resume; after the press, the activation line, the read line and View imported items |
 
 The journey test asserts the count, that each first screen is in view at 1366 × 900
 and 390 × 844, and that Sync & placement then offers no preview and reads every source

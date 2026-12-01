@@ -643,7 +643,8 @@ async function holdSaves(page: Page, count = 1) {
 /** Leaves the task and opens it again through a new navigation entry. */
 async function reopenTask(page: Page) {
   await rememberAnyReadiness(page);
-  await page.getByRole("link", { name: "Tasks", exact: true }).first().click();
+  // The project page lists its tasks now that the cross-project list is gone.
+  await page.locator(".nav-project").first().click();
   await page.getByRole("link", { name: "Review exact lines" }).first().click();
 }
 

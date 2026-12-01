@@ -215,6 +215,7 @@ import { deriveWaits } from "../operator/wait-reasons.js";
 import {
   type AttentionCode,
   attentionNext,
+  inboxTab,
   isTaskInboxItem,
 } from "../operator/attention.js";
 import { workspaceMaintenanceInboxId } from "../core/inbox-lifecycle.js";
@@ -3318,9 +3319,20 @@ export class OperatorApi {
       source: this.sourceSummary(taskId, excluded, readiness),
       attention: this.taskAttention(task, view, execution, assignments),
     };
-    return { summary, view, excluded };
+    // The Inbox lists a task's request while its episode is actionable, so the tab reads the same.
+    const inboxTabOf = inboxTab(
+      String(task.state),
+      this.service
+        .inboxLifecycle()
+        .rows(taskId)
+        .some((r) => r.status === "actionable"),
+    );
+    return { summary: { ...summary, inboxTab: inboxTabOf }, view, excluded };
   }
   async readTaskListPage(params = new URLSearchParams()) {
+    // The Inbox tab reads request episodes, so a list's first page makes them current as the
+    // Inbox read does; later pages continue that read.
+    if (!params.has("cursor")) this.service.reconcileInbox();
     return this.readWithExclusionFence(() => this.readTaskListPageOnce(params));
   }
   private async readTaskListPageOnce(params = new URLSearchParams()) {

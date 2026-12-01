@@ -72,7 +72,7 @@ test("Settings lands on Projects once a turn has started, replacing its own entr
   assert.equal(path(page), "/settings/projects?from=menu");
   // The landing replaced /settings, so Back leaves Settings without a loop.
   await page.goBack();
-  await page.waitForURL(/\/tasks$/);
+  await page.waitForURL(/\/inbox\?tab=in-progress$/);
 });
 
 test("before the first turn Settings lands on Readiness, but an explicit section stays", async (_t, journey) => {

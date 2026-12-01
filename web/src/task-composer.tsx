@@ -215,7 +215,7 @@ export function TaskComposer({
       >
         <h2 className="section-heading">Unfinished input on this device</h2>
         <p className="body">
-          This input was kept in this tab. It is not a saved cab task.
+          This input was kept in this tab. It is not a saved cab item.
         </p>
         <p className="body">{input.title || "Untitled input"}</p>
         <div className="task-actions">
@@ -242,7 +242,7 @@ export function TaskComposer({
     return (
       <section
         className="composer"
-        aria-label={state.frozen?.ready ? "Task created" : "Draft saved"}
+        aria-label={state.frozen?.ready ? "Item created" : "Draft saved"}
       >
         <ActionOutcome
           tone="success"
@@ -250,7 +250,7 @@ export function TaskComposer({
           details={detailRows(state.details)}
         >
           <ActionLink variant="primary" href={`/tasks/${state.frozen?.taskId}`}>
-            Open task
+            Open item
           </ActionLink>
         </ActionOutcome>
         <h3 className="small-heading">Current execution</h3>
@@ -289,8 +289,8 @@ export function TaskComposer({
             />
           </>
         )}
-        <a className="control" href="/tasks">
-          Back to tasks
+        <a className="control" href="/inbox">
+          Back to Inbox
         </a>
       </section>
     );
@@ -339,7 +339,7 @@ export function TaskComposer({
                   links: blocking.map((d) => ({
                     kind: "task" as const,
                     id: d.id,
-                    label: d.title ?? "Unavailable task",
+                    label: d.title ?? "Unavailable item",
                   })),
                 },
               ]
@@ -352,7 +352,7 @@ export function TaskComposer({
     (f) => state.errors[f],
   );
   return (
-    <section className="composer" aria-label="Task composer">
+    <section className="composer" aria-label="Item composer">
       {state.notice && !outcomeShown && (
         <Alert className="resource-status" role="status">
           {state.notice}
@@ -406,11 +406,11 @@ export function TaskComposer({
               </label>
               <div className="composer-title-cell">
                 <label className="field body" htmlFor="composer-title">
-                  Task title
+                  Item title
                   <Input
                     id="composer-title"
-                    aria-label="Task title"
-                    placeholder="Describe the task"
+                    aria-label="Item title"
+                    placeholder="Describe the item"
                     className="control"
                     value={input.title}
                     onChange={(e) => edit({ title: e.target.value })}
@@ -510,7 +510,7 @@ export function TaskComposer({
                 >
                   <legend className="small-heading">Dependencies</legend>
                   <p className="body muted">
-                    Choose existing tasks in this project. These must finish
+                    Choose existing items in this project. These must finish
                     before execution can begin.
                   </p>
                   <label className="field body" htmlFor="dependency-search">
@@ -561,7 +561,7 @@ export function TaskComposer({
                   </div>
                   {o?.dependencies.length === 0 && (
                     <p className="body muted">
-                      No existing tasks in this project.
+                      No existing items in this project.
                     </p>
                   )}
                   {error("blockerTaskIds")}
@@ -641,7 +641,7 @@ export function TaskComposer({
                     <p className="metadata muted">
                       Created ≠ running. Execution may wait for project state,
                       dependencies, capacity or holds. You'll see the reason on
-                      the task.
+                      the item.
                     </p>
                   )}
                 </section>

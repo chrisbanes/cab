@@ -494,7 +494,7 @@ test("stopConsequences counts unfinished delegated assignments", () => {
   );
   assert.equal(
     stopConsequences(data([], false)).affected,
-    "This task's assignments are affected.",
+    "This item's assignments are affected.",
   );
   assert.equal(stopConsequences(data([], true, true)).held, true);
 });
@@ -588,11 +588,12 @@ test("assignmentRow names requester, destination, wait and short id", () => {
 });
 
 test("originLabel names the originating view", () => {
-  assert.equal(originLabel("/tasks?view=board"), "Board");
-  assert.equal(originLabel("/"), "Overview");
-  assert.equal(originLabel("/inbox"), "Inbox");
+  assert.equal(originLabel("/inbox?tab=closed"), "Inbox");
+  assert.equal(originLabel("/"), "Inbox");
+  assert.equal(originLabel("/tasks?view=board"), "Inbox");
   assert.equal(originLabel("/search?query=x"), "Search");
-  assert.equal(originLabel("/tasks"), "Tasks");
+  assert.equal(originLabel("/projects/p?view=board&ready=any"), "Board");
+  assert.equal(originLabel("/projects/p"), null);
   assert.equal(originLabel("/settings"), null);
 });
 
@@ -664,7 +665,7 @@ test("sourceFacts reports the latest successful sync across every selection", ()
       state: "open",
       memberships,
     }) as unknown as NonNullable<Data["source"]>;
-  assert.equal(taskIdentity({ source: null }).label, "Local task");
+  assert.equal(taskIdentity({ source: null }).label, "Local item");
   assert.equal(
     sourceFacts(
       source([
@@ -709,7 +710,7 @@ test("sourceHoldReasonText names every hold reason and what a closure hold waits
     sourceHoldReasonText("withdrawn"),
   );
   assert.match(sourceHoldReasonText("readiness-lost"), /ready/);
-  assert.equal(sourceHoldReasonText(null), "The source holds this task.");
+  assert.equal(sourceHoldReasonText(null), "The source holds this item.");
   // Neither a provider's name nor the hold code leaks into the wording.
   assert.doesNotMatch(texts.join(" "), /GitHub|Jira|source-held/);
   assert.match(sourceHoldResumeCaveat, /do not confirm runtime admission/);

@@ -72,14 +72,14 @@ export function TaskInspector({
     selectResult(resultId);
   };
   return (
-    <aside className="task-inspector" aria-label="Task context">
+    <aside className="task-inspector" aria-label="Item context">
       {latest}
       <details
         className="inspector-fold"
         open={open}
         onToggle={(event) => onToggle(event.currentTarget.open)}
       >
-        <summary>Task details</summary>
+        <summary>Item details</summary>
         {children}
         {source && (
           <>
@@ -169,7 +169,7 @@ export function TaskInspector({
                 </ul>
               ) : source.identity.tracker === "jira" ? (
                 <p className="muted">
-                  Not read from Jira yet, so this task cannot start.
+                  Not read from Jira yet, so this item cannot start.
                 </p>
               ) : (
                 <p className="muted">None</p>

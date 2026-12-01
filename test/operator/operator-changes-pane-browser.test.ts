@@ -104,7 +104,7 @@ async function start(
 
 const t0 = 1_700_000_000_000;
 const filePath = (page: Page, name: string) =>
-  page.getByRole("log", { name: "Task conversation" }).getByRole("button", {
+  page.getByRole("log", { name: "Item conversation" }).getByRole("button", {
     name,
     exact: true,
   });

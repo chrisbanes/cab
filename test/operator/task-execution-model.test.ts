@@ -187,14 +187,14 @@ test("only terminal, effect-free, unheld recovery records collapse as settled", 
 test("admission and revision staleness wording", () => {
   assert.equal(
     admissionLine({ eligible: true, reasons: [] }),
-    "Task admission gates are clear",
+    "Item admission gates are clear",
   );
   assert.equal(
     admissionLine({
       eligible: false,
       reasons: ["project-paused", "local-dependency"],
     }),
-    "Task admission blocked: Project paused, Waiting on a task dependency",
+    "Item admission blocked: Project paused, Waiting on an item dependency",
   );
   const row = {
     instructionsRevision: 1,
@@ -227,7 +227,7 @@ test("without the task-wide recovery read a quiet status still says older holds 
     status.note,
     "Holds from older records can't be read here; open each assignment's recovery.",
   );
-  assert.match(evidenceNotice(undefined) ?? "", /withheld for this task/);
+  assert.match(evidenceNotice(undefined) ?? "", /withheld for this item/);
   // A leftover hold the task read itself reports keeps both sentences.
   assert.match(
     executionStatus(execution("idle", { writer: true })).note ?? "",

@@ -178,10 +178,8 @@ for (const viewport of viewports)
       assert.equal(await field.inputValue(), web.password);
       await captureBrowserEvidence(page, `${viewport.name}-signin-pending`);
       release();
-      await page
-        .getByRole("heading", { name: "Overview", exact: true })
-        .waitFor();
-      assert.equal(new URL(page.url()).pathname, "/");
+      await page.getByRole("heading", { name: "Inbox", exact: true }).waitFor();
+      assert.equal(new URL(page.url()).pathname, "/inbox");
     } finally {
       release();
     }
@@ -204,9 +202,7 @@ for (const viewport of viewports)
     await page.getByRole("heading", { name: "Sign in", exact: true }).waitFor();
     assert.equal(await page.getByText(/session expired/i).count(), 0);
     await submitPassword(page, web.password);
-    await page
-      .getByRole("heading", { name: "All tasks", exact: true })
-      .waitFor();
+    await page.getByRole("heading", { name: "Inbox", exact: true }).waitFor();
     const optionsUrl = `${web.origin}/api/operator/projects/${projectId}/composer-options`;
     const initialOptions = page.waitForResponse(optionsUrl);
     await page.goto(`${web.origin}/tasks/new`);
@@ -215,7 +211,7 @@ for (const viewport of viewports)
       await page.getByLabel("Project", { exact: true }).inputValue(),
       projectId,
     );
-    const title = page.getByLabel("Task title");
+    const title = page.getByLabel("Item title");
     await title.fill("Private draft title that must not survive expiry");
     f.advanceClock(61_000);
     // Clearing the sole default reselects it and rereads its options.
@@ -235,7 +231,7 @@ for (const viewport of viewports)
       .waitFor();
     await notice
       .getByText(
-        "Unfinished task input is offered for recovery on this device.",
+        "Unfinished item input is offered for recovery on this device.",
       )
       .waitFor();
     assert.equal(new URL(page.url()).pathname, "/tasks/new");
@@ -248,7 +244,7 @@ for (const viewport of viewports)
       .getByRole("button", { name: "Discard unfinished input", exact: true })
       .click();
     assert.equal(new URL(page.url()).pathname, "/tasks/new");
-    assert.equal(await page.getByLabel("Task title").inputValue(), "");
+    assert.equal(await page.getByLabel("Item title").inputValue(), "");
     assert.equal(await page.getByText(/session expired/i).count(), 0);
   });
 
@@ -296,42 +292,34 @@ for (const viewport of viewports)
       "no horizontal scroll",
     );
     await captureBrowserEvidence(page, `${viewport.name}-not-found`);
-    await page
-      .getByRole("link", { name: "Go to Overview", exact: true })
-      .click();
-    await page
-      .getByRole("heading", { name: "Overview", exact: true })
-      .waitFor();
-    assert.equal(new URL(page.url()).pathname, "/");
-    assert.equal(await page.title(), "Overview · cab");
+    await page.getByRole("link", { name: "Go to Inbox", exact: true }).click();
+    await page.getByRole("heading", { name: "Inbox", exact: true }).waitFor();
+    assert.equal(new URL(page.url()).pathname, "/inbox");
+    assert.equal(await page.title(), "Inbox · cab");
 
     // A well-formed address for a task that does not exist names the task, not projects.
     await page.goto(`${web.origin}/tasks/${randomUUID()}`);
-    await page.getByText("Task not found.", { exact: true }).waitFor();
-    assert.equal(await page.title(), "Task · cab");
+    await page.getByText("Item not found.", { exact: true }).waitFor();
+    assert.equal(await page.title(), "Item · cab");
 
     // Signed in, /login lands on Overview.
     await page.goto(`${web.origin}/login`);
-    await page
-      .getByRole("heading", { name: "Overview", exact: true })
-      .waitFor();
-    assert.equal(new URL(page.url()).pathname, "/");
+    await page.getByRole("heading", { name: "Inbox", exact: true }).waitFor();
+    assert.equal(new URL(page.url()).pathname, "/inbox");
   });
 
 test("a malformed project id renders Page not found without a task action", async (_t, journey) => {
   const { web, page } = await launch(journey, viewports[0]);
   await page.goto(`${web.origin}/`);
   await submitPassword(page, web.password);
-  await page.getByRole("heading", { name: "Overview", exact: true }).waitFor();
+  await page.getByRole("heading", { name: "Inbox", exact: true }).waitFor();
   await page.goto(`${web.origin}/projects/not-a-uuid`);
   await page
     .getByRole("heading", { name: "Page not found", exact: true })
     .waitFor();
-  await page
-    .getByRole("link", { name: "Go to Overview", exact: true })
-    .waitFor();
+  await page.getByRole("link", { name: "Go to Inbox", exact: true }).waitFor();
   assert.equal(
-    await page.getByRole("link", { name: "New task", exact: true }).count(),
+    await page.getByRole("link", { name: "New item", exact: true }).count(),
     0,
   );
 });
@@ -340,7 +328,7 @@ test("an unknown settings address keeps the phone menu header, not a detail head
   const { web, page } = await launch(journey, viewports[1]);
   await page.goto(`${web.origin}/`);
   await submitPassword(page, web.password);
-  await page.getByRole("heading", { name: "Overview", exact: true }).waitFor();
+  await page.getByRole("heading", { name: "Inbox", exact: true }).waitFor();
   await page.goto(`${web.origin}/settings/typo`);
   await page
     .getByRole("heading", { name: "Page not found", exact: true })
@@ -356,7 +344,7 @@ test("desktop account menu: pointer, keyboard, pending and unknown-outcome sign-
   const { web, page } = await launch(journey, viewports[0]);
   await page.goto(`${web.origin}/`);
   await submitPassword(page, web.password);
-  await page.getByRole("heading", { name: "Overview", exact: true }).waitFor();
+  await page.getByRole("heading", { name: "Inbox", exact: true }).waitFor();
   const sidebar = page.locator(".sidebar");
   const trigger = page.getByRole("button", {
     name: "Operator account",
@@ -579,7 +567,7 @@ test("phone drawer shows the account group with Settings, Getting started and Si
   const { web, page } = await launch(journey, viewports[1]);
   await page.goto(`${web.origin}/`);
   await submitPassword(page, web.password);
-  await page.getByRole("heading", { name: "Overview", exact: true }).waitFor();
+  await page.getByRole("heading", { name: "Inbox", exact: true }).waitFor();
   const open = () =>
     page.getByRole("button", { name: "Projects and navigation" }).click();
   await open();
@@ -750,7 +738,7 @@ test("Getting started: menu entry, Dismiss and its undo, and Home after the firs
     key: randomUUID(),
     projectId,
     taskId,
-    title: "First task",
+    title: "First item",
     outcome: "Probe",
     ready: false,
   });
@@ -768,9 +756,9 @@ test("Getting started: menu entry, Dismiss and its undo, and Home after the firs
   while (f.runtime.turns < 1 && Date.now() < deadline)
     await new Promise((resolve) => setTimeout(resolve, 20));
   assert.equal(f.runtime.turns, 1);
-  await page.goto(`${web.origin}/`);
-  await page.getByRole("heading", { name: "Overview", exact: true }).waitFor();
-  await page.getByRole("link", { name: "First task" }).first().waitFor();
+  await page.goto(`${web.origin}/inbox?tab=in-progress`);
+  await page.getByRole("heading", { name: "Inbox", exact: true }).waitFor();
+  await page.getByRole("link", { name: "First item" }).first().waitFor();
   assert.equal(await checklist.count(), 0);
 
   // A failed native login brings Claude back as Needs attention.
@@ -837,21 +825,36 @@ async function routeReadiness(
 async function assertOnlyCard(page: Page) {
   const card = page.getByRole("region", { name: "Get cab running" });
   await card.waitFor();
+  // The Inbox is the page; its Needs you panel holds the card and nothing else.
   assert.deepEqual(
     await page.evaluate(() =>
       [...(document.querySelector("main.page")?.children ?? [])]
         .filter((el) => !el.matches("header, .page-header"))
         .map((el) => el.getAttribute("aria-label")),
     ),
+    ["Inbox"],
+  );
+  assert.deepEqual(
+    await page.evaluate(() =>
+      [...(document.querySelector("#inbox-tab-panel")?.children ?? [])].map(
+        (el) => el.getAttribute("aria-label"),
+      ),
+    ),
     ["Get cab running"],
   );
-  for (const region of ["Needs you", "Across your projects"])
+  assert.equal(
+    await page
+      .getByRole("tab", { name: /^Needs you/ })
+      .getAttribute("aria-selected"),
+    "true",
+  );
+  for (const region of ["Action Inbox", "Project items"])
     assert.equal(await page.getByRole("region", { name: region }).count(), 0);
   assert.equal(
-    await page.getByRole("button", { name: "Refresh tasks" }).count(),
+    await page.getByRole("button", { name: "Refresh items" }).count(),
     0,
   );
-  assert.equal(await page.getByText("Nothing needs your attention").count(), 0);
+  assert.equal(await page.getByText("Nothing needs you.").count(), 0);
   return card;
 }
 const row = (card: import("playwright").Locator, name: string) =>
@@ -871,8 +874,8 @@ for (const viewport of viewports)
         .getAttribute("href"),
       "/settings/projects/new",
     );
-    const first = row(card, "First task").getByRole("button", {
-      name: "Create task",
+    const first = row(card, "First item").getByRole("button", {
+      name: "Create item",
     });
     assert.equal(await first.getAttribute("aria-disabled"), "true");
     assert.equal(
@@ -903,11 +906,11 @@ for (const viewport of viewports)
     );
     // Playwright treats aria-disabled as not actionable; force the click a pointer user makes.
     await first.click({ force: true });
-    assert.equal(new URL(page.url()).pathname, "/");
+    assert.equal(new URL(page.url()).pathname, "/inbox");
     // The action sits below its explanation on a phone and nothing scrolls sideways.
     const boxes = await page.evaluate(() => {
       const li = document.querySelector<HTMLElement>(
-        '[aria-label="First task"]',
+        '[aria-label="First item"]',
       );
       const rect = (selector: string) =>
         li?.querySelector(selector)?.getBoundingClientRect();
@@ -923,7 +926,7 @@ for (const viewport of viewports)
     await captureBrowserEvidence(page, `${viewport.width}-home-first-run`);
   });
 
-test("Home keeps the card until a task starts a turn, then shows the board", async (_t, journey) => {
+test("Home keeps the card until a task starts a turn, then shows the request queue", async (_t, journey) => {
   const { f, web, page } = await launch(journey, viewports[0]);
   await routeReadiness(page, { pass: true });
   await page.goto(`${web.origin}/`);
@@ -936,8 +939,8 @@ test("Home keeps the card until a task starts a turn, then shows the board", asy
   let card = await assertOnlyCard(page);
   await row(card, "Project").getByText("Done", { exact: true }).waitFor();
   assert.equal(
-    await row(card, "First task")
-      .getByRole("link", { name: "Create task" })
+    await row(card, "First item")
+      .getByRole("link", { name: "Create item" })
       .getAttribute("href"),
     `/tasks/new?project=${firstProject}`,
   );
@@ -951,19 +954,17 @@ test("Home keeps the card until a task starts a turn, then shows the board", asy
   await page.reload();
   await assertOnlyCard(page);
 
-  // A turn starts elsewhere; entering Home again swaps the card for the board without a reload.
+  // A turn starts elsewhere; entering the Inbox again swaps the card for the request queue
+  // without a reload.
   await startFirstTurn(f, firstProject, taskId);
   await reenterHome(page);
-  await page
-    .getByRole("region", { name: "Across your projects" })
-    .getByRole("link", { name: "Never started" })
-    .waitFor();
+  await page.getByRole("region", { name: "Action Inbox" }).waitFor();
   assert.equal(
     await page.getByRole("region", { name: "Get cab running" }).count(),
     0,
   );
 
-  // Another session and a reload both get the board.
+  // Another session and a reload both get the queue.
   const other = await (page.context().browser() as Browser).newPage({
     viewport: viewports[0],
   });
@@ -972,13 +973,13 @@ test("Home keeps the card until a task starts a turn, then shows the board", asy
   await routeReadiness(other, { pass: true });
   await other.goto(`${web.origin}/`);
   await submitPassword(other, web.password);
-  await other.getByRole("region", { name: "Across your projects" }).waitFor();
+  await other.getByRole("region", { name: "Action Inbox" }).waitFor();
   assert.equal(
     await other.getByRole("region", { name: "Get cab running" }).count(),
     0,
   );
   await page.reload();
-  await page.getByRole("region", { name: "Across your projects" }).waitFor();
+  await page.getByRole("region", { name: "Action Inbox" }).waitFor();
   await f.service.stopTask(taskId);
 });
 
@@ -1118,7 +1119,7 @@ test("Home first run follows readiness and project changes", async (_t, journey)
   await away();
   await row(card, "Runtime").getByText("Done", { exact: true }).waitFor();
   await row(card, "Project").getByText("Done", { exact: true }).waitFor();
-  await row(card, "First task").getByText("Next", { exact: true }).waitFor();
+  await row(card, "First item").getByText("Next", { exact: true }).waitFor();
   codex.pass = false;
   await away();
   await row(card, "Runtime")
@@ -1148,7 +1149,7 @@ test("System theme follows the OS before the first render and live, with no inli
   });
   await page.goto(`${web.origin}/`);
   await submitPassword(page, web.password);
-  await page.getByRole("heading", { name: "Overview", exact: true }).waitFor();
+  await page.getByRole("heading", { name: "Inbox", exact: true }).waitFor();
   assert.deepEqual(await themeState(page), {
     dark: true,
     colorScheme: "dark",
@@ -1177,7 +1178,7 @@ test("account menu Theme: keyboard choice overrides the OS, persists and System 
   const { web, page } = await launch(journey, viewports[0], "dark");
   await page.goto(`${web.origin}/`);
   await submitPassword(page, web.password);
-  await page.getByRole("heading", { name: "Overview", exact: true }).waitFor();
+  await page.getByRole("heading", { name: "Inbox", exact: true }).waitFor();
   const trigger = page.getByRole("button", {
     name: "Operator account",
     exact: true,
@@ -1218,7 +1219,7 @@ test("account menu Theme: keyboard choice overrides the OS, persists and System 
   });
 
   await page.reload();
-  await page.getByRole("heading", { name: "Overview", exact: true }).waitFor();
+  await page.getByRole("heading", { name: "Inbox", exact: true }).waitFor();
   assert.equal((await themeState(page)).dark, false);
   await trigger.click();
   assert.equal(await radio("Light").getAttribute("aria-checked"), "true");
@@ -1243,7 +1244,7 @@ test("phone drawer Theme group sets, stores and keeps the choice", async (_t, jo
   const { web, page } = await launch(journey, viewports[1], "light");
   await page.goto(`${web.origin}/`);
   await submitPassword(page, web.password);
-  await page.getByRole("heading", { name: "Overview", exact: true }).waitFor();
+  await page.getByRole("heading", { name: "Inbox", exact: true }).waitFor();
   const open = async () => {
     await page.getByRole("button", { name: "Projects and navigation" }).click();
     return page.getByRole("dialog").getByRole("group", { name: "Theme" });
@@ -1266,6 +1267,6 @@ test("phone drawer Theme group sets, stores and keeps the choice", async (_t, jo
   assert.equal(chosen.dark, true);
   assert.equal(chosen.stored, "dark");
   await page.reload();
-  await page.getByRole("heading", { name: "Overview", exact: true }).waitFor();
+  await page.getByRole("heading", { name: "Inbox", exact: true }).waitFor();
   assert.equal((await themeState(page)).dark, true);
 });

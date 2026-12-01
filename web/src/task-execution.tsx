@@ -170,8 +170,8 @@ function Dependencies({
               <span className="metadata muted">{b.state}</span>
               <ConfirmCommand
                 trigger="Remove"
-                title={`Remove ${b.title ?? "this task"} as a blocker?`}
-                description="This task no longer waits for it. You can add it again."
+                title={`Remove ${b.title ?? "this item"} as a blocker?`}
+                description="This item no longer waits for it. You can add it again."
                 confirm="Remove dependency"
                 disabled={busy}
                 onConfirm={() => change("dependency.remove", b.id)}
@@ -180,13 +180,13 @@ function Dependencies({
           ))}
         </ul>
       ) : (
-        <p>No local task blockers.</p>
+        <p>No local item blockers.</p>
       )}
       {candidates === undefined ? (
         <p className="muted">Dependency choices are unavailable.</p>
       ) : data.source ? (
         <p className="muted">
-          An imported task follows its source's dependencies; local blockers
+          An imported item follows its source's dependencies; local blockers
           cannot be added.
         </p>
       ) : candidates.length ? (
@@ -197,7 +197,7 @@ function Dependencies({
             value={choice}
             onChange={(event) => setChoice(event.target.value)}
           >
-            <option value="">Choose a task</option>
+            <option value="">Choose an item</option>
             {candidates.map((c) => (
               <option key={c.id} value={c.id}>
                 {c.title ?? "Title unavailable"} · {c.state}
@@ -206,15 +206,15 @@ function Dependencies({
           </NativeSelect>
           <ConfirmCommand
             trigger="Add dependency…"
-            title={`Wait for ${chosen?.title ?? "this task"}?`}
-            description="New execution of this task waits until the blocker is done. You can remove it again."
+            title={`Wait for ${chosen?.title ?? "this item"}?`}
+            description="New execution of this item waits until the blocker is done. You can remove it again."
             confirm="Add dependency"
             disabled={busy || !chosen}
             onConfirm={() => chosen && change("dependency.add", chosen.id)}
           />
         </div>
       ) : (
-        <p className="muted">No other task in this project can be added.</p>
+        <p className="muted">No other item in this project can be added.</p>
       )}
       <SendFeedback
         entry={entry}
@@ -224,7 +224,7 @@ function Dependencies({
             ? "Dependency added."
             : "Dependency removed."
         }
-        conflict="Not changed: the task changed since it was read."
+        conflict="Not changed: the item changed since it was read."
         check={() => void send()}
         review={{ label: "Review current dependencies", onClick: clear }}
       />
@@ -403,7 +403,7 @@ export function TaskExecution({
             ? `${project.name ?? "Name unavailable"} · ${project.paused ? "Paused" : "Active"}`
             : "Project state unavailable"}
         </dd>
-        <dt>Task</dt>
+        <dt>Item</dt>
         <dd>
           {data.task.state} · {data.task.ready ? "Ready" : "Not ready"}
         </dd>
@@ -420,7 +420,7 @@ export function TaskExecution({
                   <a
                     href={`/tasks/${taskId}?assignment=${data.leadAssignmentId}`}
                   >
-                    Task-scoped lead execution
+                    Item-scoped lead execution
                   </a>
                 </>
               )}

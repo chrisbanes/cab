@@ -277,7 +277,7 @@ async function retainedJourney(j: BrowserJourney, counterpart: boolean) {
     .getByLabel("Reply", { exact: true })
     .fill("Retained exact old draft");
   // The conversation pages back through every retained turn omission, newest page first.
-  const log = page.getByRole("log", { name: "Task conversation" });
+  const log = page.getByRole("log", { name: "Item conversation" });
   const omissionRecords = log.locator(".conv-gap", {
     hasText: "capture buffer",
   });

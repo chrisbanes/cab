@@ -423,7 +423,7 @@ test("turning off a runtime that tasks use confirms first; Keep leaves it on and
   await dialog.getByText("Turn off Claude?").waitFor();
   await dialog
     .getByText(
-      "1 task uses Claude. Running turns finish; their next turns wait until Claude is enabled again.",
+      "1 item uses Claude. Running turns finish; their next turns wait until Claude is enabled again.",
       { exact: true },
     )
     .waitFor();
@@ -442,7 +442,7 @@ test("turning off a runtime that tasks use confirms first; Keep leaves it on and
   assert.deepEqual(posts, [], "Cancel sends nothing");
 
   await control.click();
-  await dialog.getByText("1 task uses Claude.", { exact: false }).waitFor();
+  await dialog.getByText("1 item uses Claude.", { exact: false }).waitFor();
   // A task bound while the dialog is open: the confirmation no longer covers it.
   f.seedPersistedState((db) => {
     db.exec("PRAGMA foreign_keys = OFF");
@@ -456,7 +456,7 @@ test("turning off a runtime that tasks use confirms first; Keep leaves it on and
   await dialog.getByRole("button", { name: "Turn off Claude" }).click();
   await dialog
     .getByText(
-      "2 tasks use Claude. Running turns finish; their next turns wait until Claude is enabled again.",
+      "2 items use Claude. Running turns finish; their next turns wait until Claude is enabled again.",
       { exact: true },
     )
     .waitFor();
@@ -939,13 +939,13 @@ for (const [name, viewport] of [
     assert.ok(at("Add Claude") >= 0, "Add Claude is listed");
     assert.ok(at("Add Claude") < at("Execution runtimes"));
     assert.ok(at("Execution runtimes") < at("Capacity"));
-    assert.ok(at("Capacity") < at("Task recovery destinations"));
+    assert.ok(at("Capacity") < at("Item recovery destinations"));
     const tops = await page.evaluate(() =>
       [
         "Add Claude",
         "Execution runtimes",
         "Capacity",
-        "Task recovery destinations",
+        "Item recovery destinations",
       ].map(
         (title) =>
           [...document.querySelectorAll(".settings-page h2")]

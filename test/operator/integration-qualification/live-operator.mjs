@@ -384,7 +384,7 @@ async function run() {
   );
   await page.getByRole("button", { name: "Stop…", exact: true }).click();
   const stopDialog = page.getByRole("alertdialog");
-  await stopDialog.getByRole("button", { name: "Stop task" }).click();
+  await stopDialog.getByRole("button", { name: "Stop item" }).click();
   const stop = await stopResponse;
   assert.equal(stop.status(), 200);
   assert.equal((await stop.json()).kind, "task-stop");

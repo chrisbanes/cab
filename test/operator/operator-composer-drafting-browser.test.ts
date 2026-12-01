@@ -148,7 +148,7 @@ for (const [name, viewport] of viewports) {
     const { f, page, commands, open } = await launch(j, viewport);
     await open();
     await openPanel(page);
-    await page.getByLabel("Task title").fill("My own title");
+    await page.getByLabel("Item title").fill("My own title");
     await panel(page).getByLabel("Rough idea").fill(idea);
     await draftButton(page).click();
     const first = await runningRun(f);
@@ -166,14 +166,14 @@ for (const [name, viewport] of viewports) {
       proposal.outcome,
     );
     assert.equal(
-      await page.getByLabel("Task title").inputValue(),
+      await page.getByLabel("Item title").inputValue(),
       "My own title",
     );
     assert.equal(f.service.readDrafting(first)?.state, "proposed");
     await choice.getByRole("button", { name: "Keep mine" }).click();
     await until(() => f.service.readDrafting(first)?.state === "accepted");
     assert.equal(
-      await page.getByLabel("Task title").inputValue(),
+      await page.getByLabel("Item title").inputValue(),
       "My own title",
     );
 
@@ -194,7 +194,7 @@ for (const [name, viewport] of viewports) {
       .getByRole("button", { name: "Keep mine" })
       .click();
     assert.equal(
-      await page.getByLabel("Task title").inputValue(),
+      await page.getByLabel("Item title").inputValue(),
       second.title,
     );
     assert.equal(
@@ -230,7 +230,7 @@ for (const [name, viewport] of viewports) {
     const { f, page, open } = await launch(j, viewport);
     await open();
     await openPanel(page);
-    await page.getByLabel("Task title").fill("Typed title");
+    await page.getByLabel("Item title").fill("Typed title");
     await page.getByLabel("Desired outcome").fill("Typed outcome");
     await panel(page).getByLabel("Rough idea").fill(idea);
     await draftButton(page).click();
@@ -248,7 +248,7 @@ for (const [name, viewport] of viewports) {
       .getByText("You stopped the draft", { exact: true })
       .waitFor();
     assert.equal(
-      await page.getByLabel("Task title").inputValue(),
+      await page.getByLabel("Item title").inputValue(),
       "Typed title",
     );
     assert.equal(
@@ -290,7 +290,7 @@ for (const [name, viewport] of viewports.slice(0, 1)) {
     const other = await seedDraftingProject(f, { name: "Relay" });
     await open();
     await openPanel(page);
-    await page.getByLabel("Task title").fill("Typed title");
+    await page.getByLabel("Item title").fill("Typed title");
     await panel(page).getByLabel("Rough idea").fill(idea);
     await draftButton(page).click();
     const runId = await runningRun(f);
@@ -308,7 +308,7 @@ for (const [name, viewport] of viewports.slice(0, 1)) {
     await until(() => f.service.readDrafting(runId)?.state === "interrupted");
     await page.waitForTimeout(2500);
     assert.equal(
-      await page.getByLabel("Task title").inputValue(),
+      await page.getByLabel("Item title").inputValue(),
       "Typed title",
     );
     assert.equal(await page.getByLabel("Desired outcome").inputValue(), "");
@@ -394,7 +394,7 @@ for (const [name, viewport] of viewports.slice(0, 1)) {
     await panel(page)
       .getByText(/holds text that cannot be shown/)
       .waitFor();
-    assert.equal(await page.getByLabel("Task title").inputValue(), "");
+    assert.equal(await page.getByLabel("Item title").inputValue(), "");
     assert.equal(await page.getByLabel("Desired outcome").inputValue(), "");
     assert.equal(f.service.readDrafting(runId)?.state, "proposed");
     await panel(page).getByRole("button", { name: "Discard draft" }).click();
@@ -429,7 +429,7 @@ for (const [name, viewport] of viewports.slice(0, 1)) {
     const { f, page, open } = await launch(j, viewport);
     await open();
     await openPanel(page);
-    await page.getByLabel("Task title").fill("Typed title");
+    await page.getByLabel("Item title").fill("Typed title");
     await panel(page).getByLabel("Rough idea").fill(idea);
     await draftButton(page).click();
     const runId = await runningRun(f);
@@ -441,7 +441,7 @@ for (const [name, viewport] of viewports.slice(0, 1)) {
     await choice.getByRole("button", { name: "Keep mine" }).click();
     await panel(page).getByText("That draft is no longer available").waitFor();
     assert.equal(
-      await page.getByLabel("Task title").inputValue(),
+      await page.getByLabel("Item title").inputValue(),
       "Typed title",
     );
   });

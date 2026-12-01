@@ -146,7 +146,7 @@ for (const engine of ["chromium", "webkit"] as const)
       assert.deepEqual(commands[0]?.recipients, []);
       assert.equal(await box.inputValue(), "");
       assert.equal(messagesOf(f, a.taskId).length, events);
-      const log = page.getByRole("log", { name: "Task conversation" });
+      const log = page.getByRole("log", { name: "Item conversation" });
       await log.getByText("@lead please look. Just noting this.").waitFor();
       assert.equal(
         await log.getByText("@lead please look. Just noting this.").count(),
@@ -154,7 +154,7 @@ for (const engine of ["chromium", "webkit"] as const)
       );
       assert.match(
         await log.locator("[data-comment-id] header").first().innerText(),
-        /recorded for the task only/,
+        /recorded for the item only/,
       );
 
       // The picker by keyboard: open, Escape back to the trigger, open again and choose.
@@ -301,8 +301,9 @@ test("a lost response is checked against the stored receipt first, and a mismatc
   assert.equal(operations.length, 0);
 
   // The page can be left and reopened; the frozen command and draft survive.
-  await page.getByRole("link", { name: "Tasks", exact: true }).first().click();
-  await page.getByRole("heading", { name: "All tasks", exact: true }).waitFor();
+  // The project page lists its tasks now that the cross-project list is gone.
+  await page.locator(".nav-project").first().click();
+  await page.locator(".work-toolbar").waitFor();
   await page
     .getByRole("link", { name: "Share a conversation" })
     .first()
@@ -398,7 +399,7 @@ test("a refused send keeps the whole draft and selection and says who cannot rec
   );
   await sendButton(page).click();
   await page
-    .getByText("This task changed since you opened it. Your draft is kept.")
+    .getByText("This item changed since you opened it. Your draft is kept.")
     .waitFor();
   assert.equal(commands.length, 1);
   assert.equal(await box.inputValue(), "Two of you, please.");
@@ -432,21 +433,21 @@ test("contextual feedback and the draft turn stay their own destinations, and as
   const { f, a, page, commands } = await open(j, "chromium");
   // "Ask lead about …" is lead-only feedback with its exact reference, sent through `message`.
   await page
-    .getByRole("radio", { name: "Message task lead" })
+    .getByRole("radio", { name: "Message item lead" })
     .waitFor({ state: "detached" });
   const ask = page.getByRole("button", { name: "Ask lead", exact: true });
   await ask.waitFor();
   await ask.click();
   await page.getByText(/^Immutable reference:/).waitFor();
   assert.equal(await page.locator(".recipient-chip").count(), 0);
-  await page.getByRole("button", { name: "Send to task lead" }).click();
+  await page.getByRole("button", { name: "Send to item lead" }).click();
   await page.getByText(/^Sent to /).waitFor();
   const direct = commands.at(-1) as { type: string; reference?: unknown };
   assert.equal(direct.type, "message");
   assert.ok(direct.reference);
 
   // Assignment Reply selects exactly that assignment in the shared composer.
-  const log = page.getByRole("log", { name: "Task conversation" });
+  const log = page.getByRole("log", { name: "Item conversation" });
   const delegation = log.locator(
     `[data-record-id="delegation:${a.pendingId}"]`,
   );

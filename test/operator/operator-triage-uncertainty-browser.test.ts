@@ -102,29 +102,6 @@ for (const [label, viewport] of [
   ["1366 x 900", desktop],
   ["390 x 844", phone],
 ] as const) {
-  test(`triage an uncertain execution budget: two interactions from the Home card (${label})`, async (_t, journey) => {
-    const s = await start(journey, viewport, () => "/");
-    const card = s.page.locator(".overview-card[data-kind='intervention']");
-    const inspect = card.getByRole("link", {
-      name: "Inspect execution",
-      exact: true,
-    });
-    await assertInView(s.page, [
-      card.getByRole("heading", { name: uncertain, exact: true }),
-      card.getByText("Ownership stays held", { exact: true }),
-      inspect,
-    ]);
-    let interactions = 0;
-    await inspect.click();
-    interactions++;
-    const link = holdLink(s.page.locator("section#decisions")).first();
-    await assertInView(s.page, [link], true);
-    await link.click();
-    interactions++;
-    await assertRecovery(s);
-    assert.equal(interactions, 2);
-  });
-
   test(`triage an uncertain execution budget: three interactions from the Inbox row (${label})`, async (_t, journey) => {
     const s = await start(journey, viewport, () => "/inbox");
     const row = s.page.locator(".inbox-row[data-kind='intervention']");

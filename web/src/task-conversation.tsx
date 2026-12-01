@@ -489,7 +489,7 @@ export function TaskConversation({
         Conversation
       </h3>
       <p className="metadata muted">
-        {lead ? `Led by ${lead.name} · ${lead.state}.` : "No task lead yet."}
+        {lead ? `Led by ${lead.name} · ${lead.state}.` : "No item lead yet."}
       </p>
       {timeline.error && (
         <p role="alert" className="conversation-status">
@@ -520,7 +520,7 @@ export function TaskConversation({
       )}
       <div
         role="log"
-        aria-label="Task conversation"
+        aria-label="Item conversation"
         aria-live={following ? "polite" : "off"}
         className="conversation-log"
       >
@@ -528,7 +528,7 @@ export function TaskConversation({
           <p className="muted">Reading the conversation…</p>
         )}
         {timeline.window && items.length === 0 && (
-          <p className="muted">Nothing has been captured for this task yet.</p>
+          <p className="muted">Nothing has been captured for this item yet.</p>
         )}
         <Items items={items} ctx={ctx} />
       </div>
@@ -679,7 +679,7 @@ function Entry({
             <span className="muted">
               {" "}
               ·{" "}
-              {to.length ? `to ${to.join(", ")}` : "recorded for the task only"}
+              {to.length ? `to ${to.join(", ")}` : "recorded for the item only"}
             </span>
           </header>
           <p className="conv-text">{entry.text}</p>

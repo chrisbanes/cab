@@ -36,11 +36,11 @@ export function InboxContext({
         )
       : [];
   return (
-    <aside className="inbox-context" aria-label="Task context">
+    <aside className="inbox-context" aria-label="Item context">
       <section>
-        <h2>Task</h2>
+        <h2>Item</h2>
         <a className="inbox-context-task" href={`/tasks/${item.taskId}`}>
-          {item.taskTitle ?? "Unavailable task"}
+          {item.taskTitle ?? "Unavailable item"}
         </a>
         <p className="muted">
           {item.projectName ?? "Unavailable project"} ·{" "}
@@ -52,7 +52,7 @@ export function InboxContext({
         <ResourceStatus
           state={resource.state}
           retry={resource.refresh}
-          label="Task details"
+          label="Item details"
         />
       )}
       <dl>
@@ -88,7 +88,7 @@ export function InboxContext({
       {(item.evidence || item.conversation) && (
         <section className="inbox-context-evidence">
           <h3>Evidence</h3>
-          {item.evidence && <a href={item.evidence}>Task evidence</a>}
+          {item.evidence && <a href={item.evidence}>Item evidence</a>}
           {item.conversation && (
             <a href={item.conversation}>Requesting conversation</a>
           )}

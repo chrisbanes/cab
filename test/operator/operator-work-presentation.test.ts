@@ -5,7 +5,6 @@ import {
   taskSourceSummarySchema,
   type InboxItem,
   type TaskInboxItem,
-  type TaskListSummary,
 } from "../../src/operator/contracts.js";
 import {
   activeColumns,
@@ -378,38 +377,15 @@ test("route subtitles count filtered tasks and name the accountable lead", () =>
     summary({ projectId: b }),
     summary({ projectId: b, state: "done" }),
   ];
-  const visible = filterTasks(tasks, defaultTaskFilters);
   assert.equal(
-    taskRouteSubtitle("tasks", visible, workspace),
-    "3 tasks shown · 2 projects",
+    taskRouteSubtitle(filterTasks(tasks, defaultTaskFilters, a), workspace, a),
+    "2 items shown · accountable lead Mira Chen",
   );
   assert.equal(
-    taskRouteSubtitle("tasks", [tasks[0] as TaskListSummary], {
-      ...workspace,
-      projects: [workspace.projects[0] as never],
-    }),
-    "1 task shown · 1 project",
+    taskRouteSubtitle(filterTasks(tasks, defaultTaskFilters, b), workspace, b),
+    "1 item shown · no accountable lead",
   );
-  assert.equal(
-    taskRouteSubtitle(
-      "project",
-      filterTasks(tasks, defaultTaskFilters, a),
-      workspace,
-      a,
-    ),
-    "2 tasks shown · accountable lead Mira Chen",
-  );
-  assert.equal(
-    taskRouteSubtitle(
-      "project",
-      filterTasks(tasks, defaultTaskFilters, b),
-      workspace,
-      b,
-    ),
-    "1 task shown · no accountable lead",
-  );
-  assert.equal(taskRouteSubtitle("tasks", undefined, workspace), undefined);
-  assert.equal(taskRouteSubtitle("overview", undefined, null), undefined);
+  assert.equal(taskRouteSubtitle(undefined, workspace, a), undefined);
 });
 
 test("the attention summary prefers uncertain ownership, then Stopping, and ignores terminal work", () => {

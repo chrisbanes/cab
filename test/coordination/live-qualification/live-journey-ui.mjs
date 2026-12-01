@@ -693,7 +693,7 @@ async function headerHoldCommand(page, kind) {
   const dialog = page.getByRole("alertdialog");
   await dialog
     .getByRole("button", {
-      name: kind === "stop" ? "Stop task" : "Resume task",
+      name: kind === "stop" ? "Stop item" : "Resume item",
     })
     .click();
   const result = await response;
@@ -3041,7 +3041,7 @@ async function runLocalDependencyJourney(
   ).innerText();
   required(
     openTaskText.includes("open · Ready") &&
-      openTaskText.includes("Waiting on a task dependency"),
+      openTaskText.includes("Waiting on an item dependency"),
     "ready-dependent-visible-with-local-blocker-reason",
   );
   const openBlockerNoTurn = await assertNoTaskTurn(
@@ -3194,7 +3194,7 @@ async function runLocalDependencyJourney(
       await openExecutionTab(page, current.origin, dependentTaskId)
     ).innerText();
     required(
-      releasedTaskText.includes("Task admission gates are clear") &&
+      releasedTaskText.includes("Item admission gates are clear") &&
         releasedTaskText.includes("Operator Stop") &&
         current.service.taskHold(dependentTaskId) !== undefined,
       "released-dependency-remains-held-by-stop-in-operator-view",

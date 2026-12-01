@@ -89,7 +89,7 @@ export function Login({
             <p className="body">Private state cleared</p>
             <p className="metadata muted">
               Unsent local drafts and private reading/navigation state were
-              cleared under the existing session rules. Unfinished task input is
+              cleared under the existing session rules. Unfinished item input is
               offered for recovery on this device.
             </p>
           </Alert>

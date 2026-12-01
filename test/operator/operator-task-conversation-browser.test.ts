@@ -326,7 +326,7 @@ for (const [label, viewport] of [
     });
     await stubReadiness(page);
     await signIn(page, web, `/tasks/${s.taskId}`);
-    const log = page.getByRole("log", { name: "Task conversation" });
+    const log = page.getByRole("log", { name: "Item conversation" });
     await log.getByText("Second: all steps ran.").waitFor();
 
     // A superseded read is not a stale conversation.
@@ -364,7 +364,7 @@ for (const [label, viewport] of [
       );
     assert.deepEqual(
       await page
-        .getByRole("tablist", { name: "Task sections" })
+        .getByRole("tablist", { name: "Item sections" })
         .getByRole("tab")
         .allTextContents(),
       ["Overview", "Files", "Changes", "Review", "Execution"],
@@ -527,7 +527,7 @@ for (const [label, viewport] of [
       exact: true,
     });
     if (viewport === desktop) {
-      await page.getByLabel("More task options").click();
+      await page.getByLabel("More item options").click();
       await focusMode.click();
     }
     await opener.click();
@@ -880,7 +880,7 @@ test("the conversation and the composer heading are readable on first load when 
     height: 800,
   });
   await signIn(page, web, `/tasks/${s.taskId}`);
-  await page.getByRole("log", { name: "Task conversation" }).waitFor();
+  await page.getByRole("log", { name: "Item conversation" }).waitFor();
   for (const name of ["Conversation", "Reply"]) {
     const heading = page.getByRole("heading", { name, exact: true });
     await heading.scrollIntoViewIfNeeded();
@@ -891,7 +891,7 @@ test("the conversation and the composer heading are readable on first load when 
     });
     assert.equal(uncovered, true, `${name} heading is not covered`);
   }
-  assert.equal(await page.title(), "Task · cab");
+  assert.equal(await page.title(), "Item · cab");
 });
 
 for (const destination of ["reply", "request"] as const)
@@ -955,7 +955,7 @@ for (const destination of ["reply", "request"] as const)
 test("every former History link lands at its place in the conversation", async (_t, j) => {
   const { f, s, web, page } = await openFixture(j);
   await signIn(page, web, `/tasks/${s.taskId}`);
-  const log = page.getByRole("log", { name: "Task conversation" });
+  const log = page.getByRole("log", { name: "Item conversation" });
   await log.getByText("Second: all steps ran.").waitFor();
   const question = f.service.coordinationView().readTask(s.taskId).questions[0];
   assert.ok(question);
@@ -1069,7 +1069,7 @@ test("a link to a nested delegation lands even when the frame callback runs befo
     };
   });
   await signIn(page, web, `/tasks/${s.taskId}`);
-  const log = page.getByRole("log", { name: "Task conversation" });
+  const log = page.getByRole("log", { name: "Item conversation" });
   await log.getByText("Second: all steps ran.").waitFor();
   await page.goto(`${web.origin}/tasks/${s.taskId}?assignment=${s.nested}`);
   const delegation = (id: string) =>
@@ -1090,7 +1090,7 @@ test("a link to a record beyond the ten-page bound stops at the conversation's t
   // 560 older notes put the elder delegation 11 pages below the newest.
   const { s, web, page } = await openFixture(j, 560);
   await signIn(page, web, `/tasks/${s.taskId}`);
-  const log = page.getByRole("log", { name: "Task conversation" });
+  const log = page.getByRole("log", { name: "Item conversation" });
   await log.getByText("Second: all steps ran.").waitFor();
   const earlierReads: string[] = [];
   page.on("request", (request) => {
@@ -1155,7 +1155,7 @@ test("a delegate is replied to from its sub-conversation header through the shar
       reads.push(`${sent.length}`);
   });
   await signIn(page, web, `/tasks/${s.taskId}`);
-  const log = page.getByRole("log", { name: "Task conversation" });
+  const log = page.getByRole("log", { name: "Item conversation" });
   await log.getByText("Second: all steps ran.").waitFor();
   // The older direct form is gone: Reply is the only entry, and it never holds a second composer.
   const waiter = log.locator(`[data-record-id="delegation:${s.waiter}"]`);
@@ -1228,7 +1228,7 @@ for (const colorScheme of ["light", "dark"] as const)
     page.setDefaultTimeout(5000);
     await stubReadiness(page);
     await signIn(page, web, `/tasks/${s.taskId}`);
-    const log = page.getByRole("log", { name: "Task conversation" });
+    const log = page.getByRole("log", { name: "Item conversation" });
     await log.getByText("Second: all steps ran.").waitFor();
     await log
       .getByRole("button", { name: "Ran 3 commands · 1 failed · 4s" })
@@ -1275,7 +1275,7 @@ for (const colorScheme of ["light", "dark"] as const)
     page.setDefaultTimeout(5000);
     await stubReadiness(page);
     await signIn(page, web, `/tasks/${a.taskId}`);
-    await page.getByRole("log", { name: "Task conversation" }).waitFor();
+    await page.getByRole("log", { name: "Item conversation" }).waitFor();
     const heading = page.getByRole("heading", { name: "Agent's plan" });
     assert.equal(await heading.count(), 0, "no card without a plan");
 
@@ -1358,7 +1358,7 @@ for (const colorScheme of ["light", "dark"] as const)
 
     // The conversation's plan line reveals the current plan.
     const line = page
-      .getByRole("log", { name: "Task conversation" })
+      .getByRole("log", { name: "Item conversation" })
       .getByRole("button", { name: "Plan updated · 1/3 done" });
     await line.click();
     assert.equal(await line.getAttribute("aria-expanded"), "true");
@@ -1405,7 +1405,7 @@ async function openWith<S extends { taskId: string }>(
   page.setDefaultTimeout(5000);
   await stubReadiness(page);
   await signIn(page, web, `/tasks/${s.taskId}`);
-  const log = page.getByRole("log", { name: "Task conversation" });
+  const log = page.getByRole("log", { name: "Item conversation" });
   return { f, s, web, page, log };
 }
 
@@ -1922,7 +1922,7 @@ test("conversation-first viewport evidence", async (_t, j) => {
     await stubReadiness(page);
     await signIn(page, web, `/tasks/${s.taskId}`);
     await page
-      .getByRole("log", { name: "Task conversation" })
+      .getByRole("log", { name: "Item conversation" })
       .getByText("Second: all steps ran.")
       .waitFor();
     await assertConversationViewport(page);
@@ -1993,7 +1993,7 @@ for (const mode of ["running", "ready"] as const)
       await stubReadiness(page);
       await signIn(page, web, `/tasks/${s.taskId}`);
       await page
-        .getByRole("log", { name: "Task conversation" })
+        .getByRole("log", { name: "Item conversation" })
         .getByText("Newest viewport marker.")
         .waitFor();
       assert.equal(

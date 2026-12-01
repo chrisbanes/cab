@@ -67,7 +67,7 @@ async function start(
   await signIn(page, web, options.path ?? `/tasks/${task.taskId}`);
   // A phone has no strip menu: its task options are in the header's Task actions.
   if ((options.viewport ?? desktop).width >= 760)
-    await page.getByLabel("More task options").click();
+    await page.getByLabel("More item options").click();
   return { page, errors, task, other, web };
 }
 
@@ -81,7 +81,7 @@ async function showTools(page: Page) {
   const menu = page.locator("details.task-tools");
   await menu.waitFor();
   if ((await menu.getAttribute("open")) === null)
-    await page.getByLabel("More task options").click();
+    await page.getByLabel("More item options").click();
 }
 const pressed = (page: Page) =>
   page
@@ -185,7 +185,7 @@ test("editable fields keep the backslash", async (_t, j) => {
 test("leaving focus mode restores the inspector fold as it was", async (_t, j) => {
   const { page } = await start(j);
   await readyPage(page);
-  const summary = page.getByText("Task details", { exact: true });
+  const summary = page.getByText("Item details", { exact: true });
   await page.locator(".inspector-fold:not([open])").waitFor();
   await toggle(page).click();
   await toggle(page).click();

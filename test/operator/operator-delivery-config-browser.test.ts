@@ -177,7 +177,7 @@ test("project warning clears after fixing delivery needs and returns when the ho
     0,
   );
   hostAvailable = false;
-  await read(page, "Refresh tasks");
+  await read(page, "Refresh items");
   await page
     .getByRole("link", { name: "Fix delivery setup", exact: true })
     .waitFor();

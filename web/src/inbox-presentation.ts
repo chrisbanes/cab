@@ -121,8 +121,8 @@ export interface HoldNotice {
 
 /** Reasons with no dedicated notice still say what holds execution. */
 const heldLabels: Partial<Record<string, string>> = {
-  "task-unready": "task not ready",
-  "task-not-open": "task not open",
+  "task-unready": "item not ready",
+  "task-not-open": "item not open",
   "project-lead-unconfigured": "project lead not configured",
   "project-lead-revoked": "project lead revoked",
   "admission-blocked": "waiting to start",
@@ -195,7 +195,7 @@ export function holdNotices(
         title: "Execution blocked by dependency",
         items: task.localDependencies
           .filter((dependency) => dependency.state !== "done")
-          .map((dependency) => dependency.title ?? "Unavailable task"),
+          .map((dependency) => dependency.title ?? "Unavailable item"),
         detail: "Dependency hold. Approval does not clear it.",
       });
     else if (code === "project-paused")
@@ -527,7 +527,7 @@ export const taskContext = (
     ? null
     : task.source
       ? `${task.source.repositoryName ?? "repository unavailable"}#${task.source.number ?? "?"}`
-      : "Local task",
+      : "Local item",
   // Lead accountability stays visible, in the task views' wording when there is none.
   lead: !task
     ? "Unavailable"
@@ -578,4 +578,59 @@ export function queueSteps<T extends { id: string }>(
         : rows[Math.min(anchor.index, rows.length) - 1]);
   // With every row above it gone, the row that slid into its place is only Next.
   return { previous: previous === next ? undefined : previous, next };
+}
+
+/**
+ * Needs you's rows: one per item (task), led by its first request in queue order, so the most
+ * urgent and then the oldest. A problem that belongs to no item is its own row.
+ */
+export function itemRows<
+  T extends Pick<InboxItem, "id" | "kind"> & { taskId?: string },
+>(requests: readonly T[]): T[] {
+  const seen = new Set<string>();
+  return requests.filter((request) => {
+    if (!isTaskInboxItem(request) || request.taskId === undefined) return true;
+    if (seen.has(request.taskId)) return false;
+    seen.add(request.taskId);
+    return true;
+  });
+}
+
+/** The row that holds a request: its item's row, or its own when it belongs to no item. */
+export function rowFor<
+  T extends Pick<InboxItem, "id" | "kind"> & { taskId?: string },
+>(rows: readonly T[], request: T | null): T | undefined {
+  if (!request) return undefined;
+  return rows.find((row) =>
+    isTaskInboxItem(request) && isTaskInboxItem(row)
+      ? row.taskId === request.taskId
+      : row.id === request.id,
+  );
+}
+
+/** How many rows a set of requests makes: one per item, plus each problem without one. */
+export const itemTotal = (
+  requests: readonly (Pick<InboxItem, "id" | "kind"> & { taskId?: string })[],
+) => itemRows(requests).length;
+
+/**
+ * A row's identity: its item, so the row stays the same element while the request leading it
+ * changes (requests created in the same second order by id), or its own id without an item.
+ */
+export const rowKey = (
+  row: Pick<InboxItem, "id" | "kind"> & { taskId?: string },
+) => (row.taskId === undefined ? row.id : `item:${row.taskId}`);
+
+/**
+ * After sending an item's visibility commands in order: the ones whose reply was lost, to resend
+ * with their own keys, and how many the service refused. Recorded ones are settled.
+ */
+export function settleSends<T>(
+  commands: readonly T[],
+  states: readonly ("recorded" | "unknown" | string)[],
+) {
+  return {
+    unconfirmed: commands.filter((_, i) => states[i] === "unknown"),
+    refused: states.filter((s) => s !== "recorded" && s !== "unknown").length,
+  };
 }

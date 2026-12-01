@@ -61,7 +61,7 @@ export function CriteriaRows({
         onToggle: (event: SyntheticEvent<HTMLDetailsElement>) => void;
       })
     | undefined;
-  /** The "N more" disclosure's open state, kept on the history entry like the Overview cards. */
+  /** The "N more" disclosure's open state, kept on the history entry like the task Overview's cards. */
   more: {
     open: boolean;
     onToggle: (event: SyntheticEvent<HTMLDetailsElement>) => void;

@@ -6,6 +6,11 @@ import {
   assignmentChain,
   filterCounts,
   holdNotices,
+  itemRows,
+  itemTotal,
+  rowFor,
+  rowKey,
+  settleSends,
   holdNoticesBesideRequests,
   queueGroups,
   queueSteps,
@@ -16,6 +21,14 @@ import {
   taskAttentionProjection,
   taskContext,
 } from "../../web/src/inbox-presentation.js";
+import {
+  emptyTabText,
+  inboxTabHref,
+  inboxTabLabels,
+  inboxTabOf,
+  itemCount,
+  legacyHomeUrl,
+} from "../../web/src/inbox-tabs.js";
 import type {
   RuntimeInboxItem,
   TaskInboxItem,
@@ -782,8 +795,8 @@ test("hold notices name each independent hold and what approval does not clear",
 
 test("every other admission reason still produces a hold notice", () => {
   for (const [reason, label] of [
-    ["task-unready", "task not ready"],
-    ["task-not-open", "task not open"],
+    ["task-unready", "item not ready"],
+    ["task-not-open", "item not open"],
     ["project-lead-unconfigured", "project lead not configured"],
     ["project-lead-revoked", "project lead revoked"],
     ["admission-blocked", "waiting to start"],
@@ -1082,8 +1095,8 @@ test("answering a question words each hold notice for answers, with the same tit
     ],
   ];
   for (const [reason, label] of [
-    ["task-unready", "task not ready"],
-    ["task-not-open", "task not open"],
+    ["task-unready", "item not ready"],
+    ["task-not-open", "item not open"],
     ["project-lead-unconfigured", "project lead not configured"],
     ["project-lead-revoked", "project lead revoked"],
     ["admission-blocked", "waiting to start"],
@@ -1312,7 +1325,7 @@ test("task context reads the source, lead and the task's next actor", () => {
       ["approval"],
     );
   assert.deepEqual(taskContext(local, item("question", "p"), true), {
-    source: "Local task",
+    source: "Local item",
     lead: "Mira",
     next: "Next: you · answer question",
   });
@@ -1456,4 +1469,70 @@ test("Previous/Next continue from the selection's former place once it leaves th
   for (const queue of [rows("a", "c"), rows("c"), rows("a"), []])
     for (const step of Object.values(queueSteps(queue, "b", middle)))
       assert.notEqual(step?.id, "b");
+});
+
+test("Inbox tabs name items, open from their address and take the former home and task list addresses", () => {
+  assert.deepEqual(Object.values(inboxTabLabels), [
+    "Needs you",
+    "In progress",
+    "Closed",
+  ]);
+  assert.equal(inboxTabOf("/inbox"), "needs-you");
+  assert.equal(inboxTabOf("/inbox?tab=closed"), "closed");
+  assert.equal(inboxTabOf("/inbox?tab=unknown"), "needs-you");
+  assert.equal(inboxTabHref("needs-you"), "/inbox");
+  assert.equal(inboxTabHref("in-progress"), "/inbox?tab=in-progress");
+  assert.equal(legacyHomeUrl("/", "?q=atlas"), "/inbox");
+  assert.equal(legacyHomeUrl("/tasks", ""), "/inbox?tab=in-progress");
+  assert.equal(legacyHomeUrl("/tasks", "?state=Done"), "/inbox?tab=closed");
+  assert.equal(
+    legacyHomeUrl("/tasks", "?state=Cancelled&ready=any"),
+    "/inbox?tab=closed",
+  );
+  assert.equal(legacyHomeUrl("/tasks/new", ""), null);
+  assert.equal(legacyHomeUrl("/inbox", "?request=x"), null);
+  assert.equal(itemCount(1), "1 item");
+  assert.equal(itemCount(0), "0 items");
+  assert.equal(emptyTabText["in-progress"], "No items in progress.");
+});
+
+test("Needs you rows are one per item, led by its first request, with problems without an item on their own", () => {
+  const request = (
+    id: string,
+    taskId: string,
+    kind: "question" | "intervention" = "question",
+  ) => ({ id, kind, taskId });
+  const runtime = { id: "runtime:codex:1", kind: "runtime" } as const;
+  const requests = [
+    request("i1", "a", "intervention"),
+    runtime,
+    request("q1", "b"),
+    request("q2", "a"),
+  ];
+  assert.deepEqual(
+    itemRows(requests).map((r) => r.id),
+    ["i1", "runtime:codex:1", "q1"],
+  );
+  assert.equal(itemTotal(requests), 3);
+  assert.equal(rowFor(itemRows(requests), requests[3]!)?.id, "i1");
+  assert.equal(rowFor(itemRows(requests), runtime)?.id, runtime.id);
+  assert.equal(rowFor(itemRows(requests), null), undefined);
+  // A row is its item's whichever request leads it; a problem without one keeps its id.
+  assert.equal(rowKey(requests[0]!), "item:a");
+  assert.equal(rowKey(requests[3]!), "item:a");
+  assert.equal(rowKey(runtime), runtime.id);
+});
+
+test("a visibility change resends only the commands whose reply was lost", () => {
+  assert.deepEqual(
+    settleSends(
+      ["a", "b", "c", "d"],
+      ["recorded", "unknown", "conflict", "unknown"],
+    ),
+    { unconfirmed: ["b", "d"], refused: 1 },
+  );
+  assert.deepEqual(settleSends(["a"], ["recorded"]), {
+    unconfirmed: [],
+    refused: 0,
+  });
 });

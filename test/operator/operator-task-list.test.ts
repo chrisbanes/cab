@@ -9,6 +9,12 @@ import {
 } from "../../src/standalone/operator-api.js";
 import { createOperatorFixture } from "../fixtures/operator-web.js";
 import { uniqueProjectName } from "../fixtures/project-names.js";
+import {
+  seedOwnApproval,
+  seedOwnIntervention,
+  seedOwnQuestion,
+} from "../fixtures/questions.js";
+import { seedReviewTask } from "../fixtures/task-review.js";
 
 test("task catalog pages exclude private retained revisions and classify dependency waits separately from attention", async (t) => {
   const f = await createOperatorFixture();
@@ -888,4 +894,71 @@ test("task summaries name an open GitHub blocker by its imported task's title", 
       url: "https://github.com/acme/atlas/issues/9",
     },
   ]);
+});
+test("each task lists under one Inbox tab: a task with an actionable Inbox request needs you, dismissal and state decide the rest", async (t) => {
+  const f = await createOperatorFixture();
+  t.after(() => f.close());
+  const question = await seedOwnQuestion(f),
+    approval = await seedOwnApproval(f),
+    held = await seedOwnIntervention(f),
+    reviewed = await seedReviewTask(f, "Review project", "Reviewed result"),
+    ids = await projectFixture(f),
+    draft = createTask(f, ids.projectId, "Draft"),
+    done = createTask(f, ids.projectId, "Done"),
+    cancelled = createTask(f, ids.projectId, "Cancelled"),
+    d = f.service.domain();
+  reviewed.result("Toolbar behind a flag", undefined, undefined, {
+    decision: "Should the new toolbar ship behind the beta flag?",
+    recommendation: "Ship behind the flag.",
+  });
+  for (const [taskId, state] of [
+    [done, "done"],
+    [cancelled, "cancelled"],
+  ] as const)
+    d.execute({
+      type: "task.configure",
+      actor: "operator",
+      key: randomUUID(),
+      projectId: ids.projectId,
+      taskId,
+      expectedVersion: 1,
+      state,
+    });
+  const api = new OperatorApi(f.service, [f.directory]);
+  const tabs = async () =>
+    Object.fromEntries(
+      (await api.readTaskListPage()).data.tasks.map((t) => [t.id, t.inboxTab]),
+    );
+  assert.deepEqual(await tabs(), {
+    [question.taskId]: "needs-you",
+    [approval.taskId]: "needs-you",
+    [held.taskId]: "needs-you",
+    [reviewed.taskId]: "needs-you",
+    [draft]: "in-progress",
+    [done]: "closed",
+    [cancelled]: "closed",
+  });
+  // Each task in Needs you is exactly a task the actionable Inbox lists.
+  const listed = new Set(
+    (await api.readInbox()).data.items.flatMap((i) =>
+      "taskId" in i ? [i.taskId] : [],
+    ),
+  );
+  assert.deepEqual(
+    [...listed].sort(),
+    Object.entries(await tabs())
+      .filter(([, tab]) => tab === "needs-you")
+      .map(([id]) => id)
+      .sort(),
+  );
+  const item = (await api.readInbox()).data.items.find(
+    (i) => i.id === question.interactionId,
+  )!;
+  await api.execute({
+    type: "inbox.dismiss",
+    key: randomUUID(),
+    itemId: item.id,
+    expectedRevision: item.lifecycle!.revision,
+  });
+  assert.equal((await tabs())[question.taskId], "in-progress");
 });

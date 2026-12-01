@@ -41,7 +41,7 @@ import {
   taskCommentUnavailableReasons,
 } from "../core/task-comments.js";
 import { waitCodes, waitSchema } from "./wait-reasons.js";
-import { attentionCodes, attentionCodeSchema } from "./attention.js";
+import { attentionCodes, attentionCodeSchema, inboxTabs } from "./attention.js";
 import {
   discoveryCredentialReference,
   envCredentialReference,
@@ -1156,6 +1156,8 @@ export const taskListSummarySchema = z
         count: time,
       })
       .strict(),
+    /** The Inbox tab the task is listed under, by `inboxTab`. */
+    inboxTab: z.enum(inboxTabs),
   })
   .strict();
 export const taskListQuerySchema = z

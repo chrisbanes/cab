@@ -388,7 +388,7 @@ test("a check settles as refused only on a definite refusal, and a new session s
   await page.unroute("**/api/operator/commands");
   await check(page).click();
   await page
-    .getByText("This task changed since you opened it. Your draft is kept.")
+    .getByText("This item changed since you opened it. Your draft is kept.")
     .waitFor();
   assert.equal(await box.inputValue(), "Also cover toolbar launch.");
   assert.equal(await box.isEditable(), true);

@@ -389,7 +389,7 @@ const unknownMessage = (type: OperatorCommand["type"]) =>
 const rejectedMessage = (type: OperatorCommand["type"], code: string) =>
   `${writeCopy(type).failed}: ${failureCause(code)}. Your draft is kept.`;
 const changedMessage =
-  "This task changed since you opened it. Your draft is kept.";
+  "This item changed since you opened it. Your draft is kept.";
 /** The reply tab's description when GitHub comments are unavailable. */
 const githubReasonId = "github-comment-reason";
 
@@ -1730,13 +1730,13 @@ export function TaskWorkspace({
         <ResourceStatus
           state={resource.state}
           retry={refreshAll}
-          label="Task"
+          label="Item"
         />
         <p>
-          Task material is unavailable. Exact historical targets are not
+          Item material is unavailable. Exact historical targets are not
           replaced with current records.
         </p>
-        <ActionLink href="/tasks">All tasks</ActionLink>
+        <ActionLink href="/inbox">Inbox</ActionLink>
       </section>
     );
   const review = data.review,
@@ -2340,7 +2340,7 @@ export function TaskWorkspace({
               changed();
             }}
           />
-          <span>Comment on task</span>
+          <span>Comment on item</span>
         </label>
         {(draftTurn || state.leadInUse || destination === "lead") && (
           <label className="reply-destination-option">
@@ -2355,7 +2355,7 @@ export function TaskWorkspace({
               }}
             />
             <span>
-              {draftTurn ? draftTurnHeading(leadName) : "Message task lead"}
+              {draftTurn ? draftTurnHeading(leadName) : "Message item lead"}
             </span>
           </label>
         )}
@@ -2490,7 +2490,7 @@ export function TaskWorkspace({
               : destination === "lead"
                 ? draftTurn
                   ? draftTurnStart
-                  : "Send to task lead"
+                  : "Send to item lead"
                 : "Post comment"}
         </Button>
       )}
@@ -2741,7 +2741,7 @@ export function TaskWorkspace({
         ) && (
           <div className="decision">
             <p>
-              The lead's completion request was rejected at this task version.
+              The lead's completion request was rejected at this item version.
               The lead continues on its next turn.
             </p>
             {data.completionRequests
@@ -2926,11 +2926,11 @@ export function TaskWorkspace({
           : null
       }
     >
-      <article className="task-workspace" aria-label="Task workspace">
+      <article className="task-workspace" aria-label="Item workspace">
         <ResourceStatus
           state={resource.state}
           retry={refreshAll}
-          label="Task"
+          label="Item"
         />
         {projectReadOnly && (
           <p role="status">
@@ -2944,7 +2944,7 @@ export function TaskWorkspace({
           {/* A phone has one task menu: these options are in the header's Task actions. */}
           {!phone && (
             <details className="task-tools">
-              <summary aria-label="More task options">
+              <summary aria-label="More item options">
                 <Ellipsis aria-hidden="true" />
               </summary>
               <div className="task-actions">
@@ -3420,7 +3420,7 @@ export function TaskWorkspace({
                         (a) => a.assignmentId === inspectedAssignment,
                       ) && (
                         <p role="status" className="body">
-                          The linked assignment is unavailable in this task.
+                          The linked assignment is unavailable in this item.
                         </p>
                       )}
                     <AssignmentRows
@@ -3560,7 +3560,7 @@ export function TaskWorkspace({
                     ))
                   ) : (
                     <p>
-                      No retained context capture for this legacy task. Current
+                      No retained context capture for this legacy item. Current
                       settings are not reconstructed as history.
                     </p>
                   )}
@@ -3850,7 +3850,7 @@ function Changes({
           {d.binding.state === "MERGED" && (
             <p>
               {d.binding.codeHost === "gitlab" ? "Merge request" : "PR"} merged;
-              task completion still requires its recorded completion workflow.
+              item completion still requires its recorded completion workflow.
             </p>
           )}
         </>

@@ -749,14 +749,14 @@ export function TaskWorkspaceChanges({
       {state.target !== "last-turn" && !repositoryId && (
         <p role="status">
           {directory?.state === "ready" && repositories.length === 0
-            ? "No repository is bound to this task. Branch and Uncommitted are unavailable; Last turn remains available."
+            ? "No repository is bound to this item. Branch and Uncommitted are unavailable; Last turn remains available."
             : directory?.state
               ? workspaceStateText(
                   "Repository listing",
                   directory.state,
                   "repository identity is unavailable",
                 )
-              : "Loading this task's bound repositories…"}
+              : "Loading this item's bound repositories…"}
         </p>
       )}
       {current && (

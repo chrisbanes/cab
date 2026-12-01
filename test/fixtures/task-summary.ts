@@ -3,6 +3,7 @@ import {
   taskListSummarySchema,
   type TaskListSummary,
 } from "../../src/operator/contracts.js";
+import type { InboxTab } from "../../src/operator/attention.js";
 
 export type Overrides = {
   title?: string;
@@ -20,6 +21,7 @@ export type Overrides = {
   projectUsage?: number;
   projectName?: string | null;
   openBlockers?: object[];
+  inboxTab?: InboxTab;
 };
 /** A parsed task-list summary with only the facts a presentation test names. */
 export function summary(o: Overrides = {}): TaskListSummary {
@@ -84,5 +86,7 @@ export function summary(o: Overrides = {}): TaskListSummary {
             openBlockers: o.openBlockers ?? [],
           },
     attention: { codes: o.codes ?? [], count: o.codes?.length ?? 0 },
+    inboxTab:
+      o.inboxTab ?? ((o.state ?? "open") === "open" ? "in-progress" : "closed"),
   });
 }

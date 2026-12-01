@@ -4,14 +4,13 @@
 sits beside the conversation on desktop and follows it on phones, with its summary and
 the first three criterion outcomes; further criteria sit behind "N more". No
 criterion-to-evidence relationship is recorded, so the evidence is the Evidence
-card, one click away on desktop and phone. Evidence opens independently of Task details.
-The Recent results strip on Home is not built; Home reaches
-results through Completed work. The budget below is asserted by
+card, one click away on desktop and phone. Evidence opens independently of Item details.
+The Inbox's Closed tab reaches results of done items. The budget below is asserted by
 `test/operator/operator-review-result-browser.test.ts`.
 
 A lead that needs a decision about its result requests a review
 ([ADR-1035](../adr/1035-result-review-requests.md)). That result becomes one Inbox item,
-and the Inbox, Home and the task's attention card open the same review panel. Its review
+and the Inbox and the task's attention card open the same review panel. Its review
 budget is asserted by `test/operator/operator-result-review-browser.test.ts`.
 
 ## Goal
@@ -25,11 +24,11 @@ Current workspace comparisons stay fixed until refreshed; Last turn is a separat
 
 ## Entry points
 
-- Home Completed work.
+- Inbox Closed tab.
 - Task detail Overview (Latest result beside or after the conversation).
 - Inbox request pane evidence links.
 - Operator CLI `result` reads.
-- For a requested review: the Inbox row, Home's Needs you card ("Review result") and the
+- For a requested review: the Inbox row on the Needs you tab and the
   task's attention card ("Review result", or a `?request=` link). Latest result shows a
   requested review's state with "Open review".
 
@@ -73,8 +72,7 @@ labelled as recorded by cab. Open conversation stays in the panel's footer.
 | Entry point | Desktop interactions | Phone interactions | First screen must show |
 | --- | --- | --- | --- |
 | Fresh task detail | 1 (Evidence) | 1 (Evidence) | latest conversation and Reply; Latest result follows on a phone |
-| Home Completed work | 2 (the task, Evidence) | 2 (the task, Evidence) | the task in Completed work (below the first screen on a phone); after the first interaction, the latest conversation on the task page |
-| Review request, Home card | 2 (Review result, a response) | 2 (Review result, a response) | the decision on the card; after the first interaction, the review panel in the Inbox |
+| Inbox Closed tab | 3 (Closed, the item, Evidence) | 3 (Closed, the item, Evidence) | the item in the Closed tab; after the item, the latest conversation on the task page |
 | Review request, Inbox row | 2 (the row, a response) | 2 (the row, a response) | the decision in the row |
 | Review request, task attention card | 2 (Review result, a response) | 2 (Review result, a response) | the decision in the attention card |
 
@@ -84,17 +82,16 @@ for the same entry point.
 Explicit result, source, record and section links keep their named target. Returning
 to a task preserves reading position, expanded criteria and unfinished replies.
 An explicit Evidence section link opens Evidence, so it needs no extra opening click;
-already-open Evidence is left open. The phone's Task details stays closed.
+already-open Evidence is left open. The phone's Item details stays closed.
 
-Home's Completed work lists the task title only, so the summary is not on Home. On a
-phone the panel sits below Home's first screen; scrolling is not an interaction.
+The Closed tab lists the item's row only, so the summary is not on the Inbox.
 
 An Inbox evidence link lands on the task's conversation in one interaction; it does not
 name a single result.
 
 Assignments and results use the redacted agent name with supplied responsibility,
 summary or recorded time. Exact identities stay in local Details on the result, criterion
-and brief; assignment identities stay in Assignment facts. Task details starts closed at
+and brief; assignment identities stay in Assignment facts. Item details starts closed at
 all widths. An explicit target or a retained disclosure choice wins.
 The summary, criteria and Evidence remain outside that fold. Opening local Details to
 inspect provenance is a separate interaction, outside the evidence-access budget.

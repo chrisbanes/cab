@@ -48,7 +48,7 @@ export const projectTabs = [
   { id: "general", label: "General" },
   { id: "permitted-agents", label: "Permitted agents" },
   { id: "repositories", label: "Repositories" },
-  { id: "source", label: "Task source" },
+  { id: "source", label: "Item source" },
   { id: "delivery", label: "Delivery" },
   { id: "sync", label: "Sync & placement" },
   { id: "instruction-proposals", label: "Instruction proposals" },
@@ -115,7 +115,7 @@ export function settingsHeader(
     return (firstRunOverride ?? workspace?.data.projects.length === 0)
       ? {
           title: "Set up your first project",
-          trail: [{ label: "Overview", href: "/" }, { label: "New project" }],
+          trail: [{ label: "Inbox", href: "/inbox" }, { label: "New project" }],
         }
       : {
           title: "Create project",
@@ -342,7 +342,7 @@ export const diagnosticCaptureAppliesNote =
   "A change applies to executions started afterwards and erases no stored diagnostics.";
 
 export const readinessNextStep =
-  "Check the readiness conditions in Task source settings.";
+  "Check the readiness conditions in Item source settings.";
 
 /** Phone summary of one project's configuration: what is true now and the next step. */
 export function projectStateSummary(
@@ -392,16 +392,16 @@ export function projectStateSummary(
       : [`No ${c.source.tracker === "jira" ? "Jira" : "GitHub"} selections`]),
     ...c.placements.map(
       (p) =>
-        `${p.title ?? "A task"} held: choose its project (${p.choices.map(choiceText).join(" or ")})`,
+        `${p.title ?? "An item"} held: choose its project (${p.choices.map(choiceText).join(" or ")})`,
     ),
     ...unsettled.map(() => "A placement outcome is unknown"),
   ];
   const next = unsettled.length
     ? "Check what was saved for the unknown placement in Sync & placement."
     : c.placements.length
-      ? `Choose the project for ${c.placements[0]?.title ?? "the conflicting task"} in Sync & placement.`
+      ? `Choose the project for ${c.placements[0]?.title ?? "the conflicting item"} in Sync & placement.`
       : c.source.selections.length && c.source.credential?.usable === false
-        ? "Set or change the credential in Task source settings, then preview this source version."
+        ? "Set or change the credential in Item source settings, then preview this source version."
         : observed?.selections.some((o) =>
               zeroMatchWarning(
                 o.counts,
@@ -438,7 +438,7 @@ export function holdPills(h: {
   });
   return [
     pill("Operator Stop", h.stop, "Active", "Not active"),
-    pill("Task hold", h.task, "Active", "Not recorded"),
+    pill("Item hold", h.task, "Active", "Not recorded"),
     pill("Writer ownership", h.writer, "Held", "None reported"),
     pill("Capacity", h.capacity, "Held", "None reported"),
     pill("Uncertainty", h.uncertainty, "Active", "None reported"),

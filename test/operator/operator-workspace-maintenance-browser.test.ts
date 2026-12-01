@@ -97,8 +97,10 @@ test("the installation maintenance item lists blocking workspaces, links to thei
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await page.locator("main.page h1").waitFor();
   const detail = page.getByRole("region", { name: "Selected request" }),
-    kind = page.getByLabel("Request kind", { exact: true }),
-    row = page.locator('.inbox-row[data-kind="workspace-maintenance"]'),
+    // The item belongs to no task, so it is pinned above the tabs.
+    row = page
+      .getByRole("list", { name: "Problems without an item" })
+      .locator('.inbox-row[data-kind="workspace-maintenance"]'),
     optional = page
       .getByRole("region", { name: "Exact question response" })
       .getByRole("textbox", { name: "Your answer: Optional", exact: true }),
@@ -109,7 +111,6 @@ test("the installation maintenance item lists blocking workspaces, links to thei
     .click();
   await optional.fill(draft);
 
-  await kind.selectOption("workspace-maintenance");
   await row.click();
   await page.waitForURL(
     (url) => url.searchParams.get("request") === "workspace-maintenance",
@@ -147,14 +148,13 @@ test("the installation maintenance item lists blocking workspaces, links to thei
   );
   await page.locator("main.page h1").waitFor();
   assert.equal(await page.getByRole("alertdialog").count(), 0);
-  // Back returns to the same selection and filter.
+  // Back returns to the same selection.
   await page.goBack();
   await page.waitForURL(
     (url) => url.searchParams.get("request") === "workspace-maintenance",
   );
   await overLimit.waitFor();
-  assert.equal(await kind.inputValue(), "workspace-maintenance");
-  await kind.selectOption("");
+  assert.equal(await row.getAttribute("aria-pressed"), "true");
   await page
     .locator(`.inbox-row[data-record-id="${question.interactionId}"]`)
     .click();

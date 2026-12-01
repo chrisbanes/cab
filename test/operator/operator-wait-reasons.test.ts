@@ -576,15 +576,15 @@ test("hold lines state what clears each hold, list Stop once and follow the reco
     {
       kind: "stop",
       label: "Operator Stop",
-      clears: "Clears when the task's Stop is resumed.",
+      clears: "Clears when the item's Stop is resumed.",
       name: "Operator Stop",
     },
     {
       kind: "task",
-      label: "Task hold",
+      label: "Item hold",
       clears:
         "Archival is awaiting review. Recovery stays blocked while it remains.",
-      name: "task hold",
+      name: "item hold",
     },
     {
       kind: "writer",

@@ -46,7 +46,7 @@ The operator CLI keeps its receipt output.
 | Changed elsewhere      | One warning alert with one action                                       | "A newer version was saved elsewhere. **Review changes**"                                |
 | Blocked by active work | One error alert; the project status above refreshes with its blockers   | "Couldn't archive: work is still active. Check the status above and try again."          |
 | Unknown                | One warning alert with one action; other edits stay blocked             | "We couldn't confirm the save. **Check whether it saved**"                               |
-| Succeeded, will wait   | The success line plus the wait reason and its Fix, never a second alert | "Task created. It will wait: fixture-app is Paused. **Resume project**"                  |
+| Succeeded, will wait   | The success line plus the wait reason and its Fix, never a second alert | "Item created. It will wait: fixture-app is Paused. **Resume project**"                  |
 
 - One message per action. The shared save control owns it; pages and panels do not
   add their own copy of the same outcome.

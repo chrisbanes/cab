@@ -48,7 +48,7 @@ export function AttentionBar({
         variant="secondary"
         href={(uncertain ? taskDecisionHref : taskDetailHref)(task)}
       >
-        {uncertain ? "Inspect execution" : "Open task"}
+        {uncertain ? "Inspect execution" : "Open item"}
       </ActionLink>
       <a className="control work-link" href="/inbox">
         Inbox{count === undefined ? "" : ` · ${count}`}{" "}

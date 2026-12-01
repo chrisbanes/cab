@@ -223,7 +223,7 @@ for (const mode of ["reviewable-pr", "through-merge"] as const) {
       await openTask();
       await changes
         .getByText(
-          "PR merged; task completion still requires its recorded completion workflow.",
+          "PR merged; item completion still requires its recorded completion workflow.",
           { exact: true },
         )
         .waitFor();
@@ -307,10 +307,12 @@ async function sharedDestinations(
   projectId: string,
   done = false,
 ) {
-  // The delivery task is not Ready, so each surface asks for Any readiness.
-  for (const route of ["/", "/tasks", `/projects/${projectId}`]) {
-    await page.goto(`${origin}${route}?ready=any`);
-    if (done)
+  // The Inbox lists the item under its tab; the project page is not Ready by default, so it
+  // asks for Any readiness.
+  const inbox = `/inbox?tab=${done ? "closed" : "in-progress"}`;
+  for (const route of [inbox, `/projects/${projectId}?ready=any`]) {
+    await page.goto(`${origin}${route}`);
+    if (done && route !== inbox)
       await page.getByLabel("State", { exact: true }).selectOption("Done");
     const task = page.locator(`[data-task-id="${taskId}"]`).first();
     await task
@@ -318,7 +320,7 @@ async function sharedDestinations(
       .waitFor();
     assert.match(await task.innerText(), /org\/repo#1/);
     if (done) assert.match(await task.innerText(), /Done/);
-    if (route !== "/") {
+    if (route !== inbox) {
       await page.getByRole("button", { name: "Board", exact: true }).click();
       // The column chips exist only below the shell breakpoint; wider boards show every column.
       if ((page.viewportSize()?.width ?? 0) < 1121) {
@@ -390,7 +392,7 @@ test("uncertain effect and independent Stop remain visible after restart; expire
     f.projectId,
   );
   await page
-    .getByLabel("Task title", { exact: true })
+    .getByLabel("Item title", { exact: true })
     .fill("Retain the exact composer input");
   await page
     .getByLabel("Desired outcome", { exact: true })
@@ -410,7 +412,7 @@ test("uncertain effect and independent Stop remain visible after restart; expire
     .getByRole("button", { name: "Resume unfinished input", exact: true })
     .click();
   assert.equal(
-    await page.getByLabel("Task title", { exact: true }).inputValue(),
+    await page.getByLabel("Item title", { exact: true }).inputValue(),
     "Retain the exact composer input",
   );
   assert.equal(
@@ -431,7 +433,7 @@ test("uncertain effect and independent Stop remain visible after restart; expire
   // for the header to render.
   await page.locator(".task-header-overflow-toggle").click();
   await page.getByRole("button", { name: "Stop…", exact: true }).click();
-  await page.getByRole("button", { name: "Stop task", exact: true }).click();
+  await page.getByRole("button", { name: "Stop item", exact: true }).click();
   await until(
     () => !f.service.list().some((i) => i.state === "running"),
     "Stop observed",
@@ -509,7 +511,7 @@ test("a pull request in another repository is named by number only, never by the
     .getByRole("heading", { name: "Release delivery", exact: true })
     .waitFor();
   await openTaskDetails(page);
-  const inspector = page.locator('aside[aria-label="Task context"]');
+  const inspector = page.locator('aside[aria-label="Item context"]');
   await inspector
     .getByText("Reviewable PR · PR #7 · open", { exact: true })
     .waitFor();

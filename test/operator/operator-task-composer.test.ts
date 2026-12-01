@@ -367,7 +367,7 @@ test("failed frozen readback sends no POST and reconciliation also requires stor
   assert.equal(unknown.failed, false);
   assert.match(
     unknown.notice,
-    /^We couldn't check whether the task was created/,
+    /^We couldn't check whether the item was created/,
   );
   assert.equal(unknown.details.requestKey, unknown.frozen?.key);
 });
@@ -759,7 +759,7 @@ test("every creation outcome reads in plain words and keeps the receipt fields f
     });
   const ready = await run(true, created(true));
   assert.equal(ready.phase, "recorded");
-  assert.equal(ready.notice, "Task created.");
+  assert.equal(ready.notice, "Item created.");
   assert.equal(ready.details.command, "task.create");
   assert.equal(ready.details.version, 1);
   assert.equal(ready.details.requestKey, ready.frozen?.key);
@@ -776,7 +776,7 @@ test("every creation outcome reads in plain words and keeps the receipt fields f
   assert.equal(refused.failed, true);
   assert.equal(
     refused.notice,
-    "Couldn't create the task: you don't have permission. Your input is still here.",
+    "Couldn't create the item: you don't have permission. Your input is still here.",
   );
   assert.equal(refused.details.code, "forbidden");
   const unknown = await run(false, () => Response.error());

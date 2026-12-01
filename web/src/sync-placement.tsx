@@ -46,7 +46,7 @@ export interface ObservationResource {
 
 /** The one saved line of a recorded placement, in plain words. */
 const placedLine = (d: ConfigurationDraft) =>
-  `Saved. ${d.values.placementTitle || "The task"} now belongs to ${d.values.placementProject || "the chosen project"}.`;
+  `Saved. ${d.values.placementTitle || "The item"} now belongs to ${d.values.placementProject || "the chosen project"}.`;
 
 export function SyncTab(p: TabProps & { observations: ObservationResource }) {
   const { data } = p,
@@ -103,7 +103,7 @@ export function SyncTab(p: TabProps & { observations: ObservationResource }) {
         {data.placements.length === 0 && unsettled.length === 0 && (
           <Panel
             title="Source placement"
-            description="No task is matched by more than one project, and no placement outcome is waiting to be checked."
+            description="No item is matched by more than one project, and no placement outcome is waiting to be checked."
           />
         )}
       </div>
@@ -235,8 +235,8 @@ function UnsettledPlacement(
   return (
     <Panel title="Placement outcome">
       <p className="body">
-        Original project {p.command.projectId}, task {p.command.taskId},
-        submitted task version {p.command.expectedVersion}, chosen project{" "}
+        Original project {p.command.projectId}, item {p.command.taskId},
+        submitted item version {p.command.expectedVersion}, chosen project{" "}
         {p.command.chosenProjectId}. The current source state can't confirm this
         placement.
       </p>
@@ -280,7 +280,7 @@ function PlacementConfiguration(
   return (
     <Panel
       title="Conflicting source placement"
-      description={`${c.title ?? "Task title unavailable"}; task version ${c.version}.`}
+      description={`${c.title ?? "Item title unavailable"}; item version ${c.version}.`}
     >
       <p className="body">
         Matched by {c.choices.map(choiceText).join(" and ")}. New work is held

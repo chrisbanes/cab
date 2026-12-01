@@ -23,12 +23,12 @@ import { searchOmissionText } from "./presentation.js";
 import { NativeSelect } from "./ui/native-select.js";
 import "./search.css";
 const typeLabel: Record<string, string> = {
-  task: "Task",
+  task: "Item",
   decision: "Decision",
   result: "Result",
 };
 const destination = {
-  task: "Open task",
+  task: "Open item",
   decision: "Open decision",
   result: "Open result",
 };
@@ -250,7 +250,7 @@ export function Search({
         <div className="search-query-row">
           <label className="search-work search-query" htmlFor="retained-query">
             <span className="sr-only">
-              Search retained task, decision and result records
+              Search retained item, decision and result records
             </span>
             <SearchIcon aria-hidden="true" size={16} />
             <input

@@ -13,7 +13,7 @@ export type TaskTabName =
  */
 export async function openTaskTab(page: Page, name: TaskTabName) {
   const tab = page
-    .getByRole("tablist", { name: "Task sections" })
+    .getByRole("tablist", { name: "Item sections" })
     .getByRole("tab", { name, exact: true });
   if ((await tab.getAttribute("aria-selected")) !== "true") await tab.click();
   await page.locator(`#${await tab.getAttribute("aria-controls")}`).waitFor();

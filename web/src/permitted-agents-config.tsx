@@ -32,7 +32,7 @@ export function PermittedAgentsTab(p: TabProps) {
   return (
     <Panel
       title="Permitted agents"
-      description="These are the agents a task in this project may be given, besides its default agent."
+      description="These are the agents an item in this project may be given, besides its default agent."
     >
       <form
         onSubmit={(e) =>

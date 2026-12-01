@@ -107,7 +107,7 @@ test("a selection that left the task is shown and blocks the send", () => {
   const gone = randomUUID();
   const lines = previewLines([lead], [lead.assignmentId, gone]);
   assert.equal(lines[1]?.blocked, true);
-  assert.match(lines[1]?.effect ?? "", /no longer in this task/);
+  assert.match(lines[1]?.effect ?? "", /no longer in this item/);
 });
 
 test("input and resume are worded differently, and a record-only send reports no wake", () => {

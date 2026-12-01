@@ -440,7 +440,7 @@ export function ImportPanel(
             }
           >
             <a href={`/projects/${projectId}?ready=any`} {...tab}>
-              View imported tasks
+              View imported items
             </a>
           </ActionOutcome>
         )}

@@ -103,12 +103,12 @@ export function EditTask({
       }}
     >
       <DialogTrigger asChild>
-        <Button variant="secondary">Edit task…</Button>
+        <Button variant="secondary">Edit item…</Button>
       </DialogTrigger>
       <DialogContent className="stop-dialog">
-        <DialogTitle>Edit task</DialogTitle>
+        <DialogTitle>Edit item</DialogTitle>
         <DialogDescription className="body">
-          Changes the title, desired outcome and Ready for this local task.
+          Changes the title, desired outcome and Ready for this local item.
           Ready makes it eligible for future admission; it does not start work.
         </DialogDescription>
         <form
@@ -166,7 +166,7 @@ export function EditTask({
             entry={entry}
             outcome={outcome}
             recorded="Saved."
-            conflict="Not saved: the task changed, or cannot be edited right now. The latest values are shown."
+            conflict="Not saved: the item changed, or cannot be edited right now. The latest values are shown."
             check={() => void send()}
             review={{ label: "Dismiss", onClick: clear }}
           />

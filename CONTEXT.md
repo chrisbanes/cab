@@ -20,6 +20,19 @@ requirement, without answering it, granting approval or releasing execution owne
 the actionable view.
 _Avoid_: Notification feed or conversation history
 
+**Inbox**:
+The operator interface's home page. It lists every task in a project that is not archived as an
+item under one of three tabs: Needs you (an open question or an answer cab is still delivering,
+an approval or result review request, or a hold only the operator can clear), In progress
+(other open tasks) and Closed (done and cancelled tasks). Needs you shows one row per task from
+the attention inbox's requests. Problems that belong to no task are pinned above the tabs.
+_Avoid_: Overview, task list
+
+**Item**:
+The operator interface's word for a task. Code, the operator CLI, the API and this glossary
+say task.
+_Avoid_: Item in code, CLI output or API names
+
 **Request headline**:
 The one-line, plain-language statement of what an Inbox question or approval asks the operator to decide, written without identifiers. Background stays as collapsed context; each option states what choosing it causes.
 _Avoid_: Title or prompt when referring to the decision line

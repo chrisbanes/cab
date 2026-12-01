@@ -94,7 +94,7 @@ test("Task source is canonical and old GitHub links keep their destination", () 
     assert.equal(projectTab(query), "source");
   assert.deepEqual(
     projectTabs.find((t) => t.id === "source"),
-    { id: "source", label: "Task source" },
+    { id: "source", label: "Item source" },
   );
 });
 
@@ -997,7 +997,7 @@ test("settings headers, saved lines, state cards and hold pills", () => {
         { label: "Settings", href: "/settings" },
         { label: "Projects", href: "/settings/projects" },
         { label: "Atlas", href: `/projects/${projectId}/settings` },
-        { label: "Task source" },
+        { label: "Item source" },
       ],
     },
   );
@@ -1077,7 +1077,7 @@ test("settings headers, saved lines, state cards and hold pills", () => {
     settingsHeader("/settings/projects/new", "", workspace, true),
     {
       title: "Set up your first project",
-      trail: [{ label: "Overview", href: "/" }, { label: "New project" }],
+      trail: [{ label: "Inbox", href: "/inbox" }, { label: "New project" }],
     },
   );
   const receipt = {
@@ -1122,7 +1122,7 @@ test("settings headers, saved lines, state cards and hold pills", () => {
   );
   assert.equal(
     unusable.next,
-    "Set or change the credential in Task source settings, then preview this source version.",
+    "Set or change the credential in Item source settings, then preview this source version.",
   );
   assert.deepEqual(
     holdPills({
@@ -1134,7 +1134,7 @@ test("settings headers, saved lines, state cards and hold pills", () => {
     }).map((h) => `${h.label}: ${h.value}`),
     [
       "Operator Stop: Not active",
-      "Task hold: Not recorded",
+      "Item hold: Not recorded",
       "Writer ownership: Held",
       "Capacity: None reported",
       "Uncertainty: Active",

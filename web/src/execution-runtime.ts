@@ -49,7 +49,7 @@ export const disableConfirmation = (
   tasks: number,
 ) => {
   const label = executionHarnessLabels[harness];
-  return `${tasks === 1 ? "1 task uses" : `${tasks} tasks use`} ${label}. Running turns finish; their next turns wait until ${label} is enabled again.`;
+  return `${tasks === 1 ? "1 item uses" : `${tasks} items use`} ${label}. Running turns finish; their next turns wait until ${label} is enabled again.`;
 };
 
 /** Shell alert copy; the server-rendered Runtime page repeats it. */
@@ -185,7 +185,7 @@ export function waitRoute(a: Assignment): ExecutionNoticeModel | null {
   const label = executionHarnessLabels[harness];
   if (reason === `${label} runtime is not configured`)
     return {
-      message: `The ${label} runtime is not enabled on this service. ${notEnabledAdvice(harness)} This work waits and never falls back to another runtime; Stop the task from its header to end it, or change the agent's runtime for new conversations.`,
+      message: `The ${label} runtime is not enabled on this service. ${notEnabledAdvice(harness)} This work waits and never falls back to another runtime; Stop the item from its header to end it, or change the agent's runtime for new conversations.`,
       routes: [
         {
           label: "Edit agent",

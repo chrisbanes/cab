@@ -793,7 +793,7 @@ export function SourceTab(p: TabProps & { observations: ObservationResource }) {
           <Aside
             title="Source boundary"
             items={[
-              "Saving replaces configuration only. It imports no tasks, activates no selection and resumes no work.",
+              "Saving replaces configuration only. It imports no items, activates no selection and resumes no work.",
               "Preview and import now previews and activates the saved sources, then refreshes them from GitHub. Sync & placement keeps later refreshes and placement, and offers Preview and import now again after a later save.",
               "GitHub Project filters stay hidden; remove a source and add a new one to change them.",
             ]}
@@ -926,7 +926,7 @@ function SourceCredential({
           )}
           {d.values.referenceMode === "clear" && (
             <p className="body">
-              Clear keeps source definitions and task history. Source knowledge
+              Clear keeps source definitions and item history. Source knowledge
               becomes incomplete until a credential is set and fresh reads
               succeed.
             </p>

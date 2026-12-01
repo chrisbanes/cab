@@ -524,7 +524,7 @@ export function RuntimeSettings(p: SettingsProps) {
               aria-labelledby="recovery-destinations"
             >
               <h2 id="recovery-destinations" className="settings-panel-title">
-                Task recovery destinations
+                Item recovery destinations
               </h2>
               {data.projects.flatMap((r) =>
                 r.tasks.map((task) => (
@@ -532,7 +532,7 @@ export function RuntimeSettings(p: SettingsProps) {
                     <div className="settings-row-heading">
                       <h3 className="small-heading">
                         <ProjectName label={labelOf(r)} id={r.project.id} /> ·{" "}
-                        {task.title ?? "Task title unavailable"}
+                        {task.title ?? "Item title unavailable"}
                       </h3>
                       <StatusBadge
                         tone={task.held ? "warning" : "idle"}
@@ -556,13 +556,13 @@ export function RuntimeSettings(p: SettingsProps) {
                         variant="secondary"
                         href={`/tasks/${task.taskId}`}
                       >
-                        Task detail
+                        Item detail
                       </ActionLink>
                       <ActionLink
                         variant="secondary"
                         href={`/tasks/${task.taskId}?section=execution`}
                       >
-                        Task controls
+                        Item controls
                       </ActionLink>
                     </div>
                     <ul className="settings-links body">
@@ -579,7 +579,7 @@ export function RuntimeSettings(p: SettingsProps) {
                 )),
               )}
               {data.projects.every((r) => r.tasks.length === 0) && (
-                <p className="body muted">No task recovery destinations.</p>
+                <p className="body muted">No item recovery destinations.</p>
               )}
             </section>
           </div>
@@ -675,7 +675,7 @@ type RecoveryOptions = ReturnType<typeof recoveryOptionsSchema.parse>["data"];
 type ReleaseCommand = Extract<OperatorCommand, { type: "recovery.release" }>;
 
 const releasedMessage =
-  "Released. Writer and capacity are free and the task offers Start again. No work was started.";
+  "Released. Writer and capacity are free and the item offers Start again. No work was started.";
 
 /** One recovery-options read shared by the Release and Start again panels. */
 function useRecoveryOptions(p: SettingsProps & { assignmentId: string }) {
@@ -731,7 +731,7 @@ function ReleaseRecovery(
   return (
     <Panel
       title="Release a generation that never sent a turn"
-      description="cab saves a thread before it starts a turn. A held generation with no saved thread or turn never sent one, so it can be released: writer and capacity are freed and the task offers Start again. Release cannot be undone and starts nothing."
+      description="cab saves a thread before it starts a turn. A held generation with no saved thread or turn never sent one, so it can be released: writer and capacity are freed and the item offers Start again. Release cannot be undone and starts nothing."
     >
       <ResourceStatus
         label="Release eligibility"
@@ -951,7 +951,7 @@ function ReleaseForm(
           <DialogTitle>Release this generation permanently?</DialogTitle>
           <DialogDescription>
             It is refused as never having sent a turn. Writer and capacity are
-            freed and the task offers Start again. An idle thread may exist that
+            freed and the item offers Start again. An idle thread may exist that
             cab never saw. This can't be undone and starts nothing.
           </DialogDescription>
           <div className="stop-dialog-actions">
@@ -1011,7 +1011,7 @@ function RestartRecovery(
       title="Start again"
       description={
         unsavedTurn ??
-        "cab interrupts a held turn and releases its writer and capacity when the runtime reports the turn ended, its process is verified to have exited, or 30 minutes pass with no event for it. Start again then continues the task's conversation."
+        "cab interrupts a held turn and releases its writer and capacity when the runtime reports the turn ended, its process is verified to have exited, or 30 minutes pass with no event for it. Start again then continues the item's conversation."
       }
     >
       {restart?.releasePending ? (
@@ -1107,7 +1107,7 @@ export function AssignmentRecovery(
           )}
           <div className="settings-phone-cards">
             <Aside
-              title="Task-wide holds"
+              title="Item-wide holds"
               items={pills.map((h) => `${h.label}: ${h.value.toLowerCase()}`)}
             />
             <section className="settings-aside" aria-label="Next step">
@@ -1115,11 +1115,11 @@ export function AssignmentRecovery(
               <p className="body">
                 {data.assignment.requestRefusal
                   ? requestRefusalText(data.assignment.requestRefusal)
-                  : "cab interrupts a held turn and releases it on its own; then Start again continues the task. Release a generation that never sent a turn below."}
+                  : "cab interrupts a held turn and releases it on its own; then Start again continues the item. Release a generation that never sent a turn below."}
               </p>
               {data.assignment.requestRefusal && (
                 <ActionLink href={`/tasks/${data.taskId}`} variant="secondary">
-                  Review Start again on task
+                  Review Start again on item
                 </ActionLink>
               )}
             </section>
@@ -1136,7 +1136,7 @@ export function AssignmentRecovery(
                       href={`/tasks/${data.taskId}`}
                       variant="secondary"
                     >
-                      Review Start again on task
+                      Review Start again on item
                     </ActionLink>
                   </>
                 )}
@@ -1145,7 +1145,7 @@ export function AssignmentRecovery(
                   Accountable project lead: {taskFacts?.lead}.
                 </p>
                 {taskFacts && taskFacts.taskHold !== null && (
-                  <p className="body">Task hold: {taskFacts.taskHold}.</p>
+                  <p className="body">Item hold: {taskFacts.taskHold}.</p>
                 )}
                 <p className="body">{facts?.lifecycle}</p>
                 <p className="body">
@@ -1160,7 +1160,7 @@ export function AssignmentRecovery(
                 <p className="body">{resumeWarning}</p>
                 <p className="body">{evidenceWarning}</p>
                 <ActionLink href={`/tasks/${data.taskId}?section=execution`}>
-                  View task-wide execution evidence
+                  View item-wide execution evidence
                 </ActionLink>
                 <p className="metadata muted">
                   Other advanced identities and runtime reasons are available
@@ -1168,8 +1168,8 @@ export function AssignmentRecovery(
                 </p>
               </Panel>
               <Panel
-                title="Task-wide holds"
-                description="Aggregated across all verified task records, including omitted generations."
+                title="Item-wide holds"
+                description="Aggregated across all verified item records, including omitted generations."
                 className="settings-desktop"
               >
                 <ul className="settings-pills">
@@ -1222,7 +1222,7 @@ export function AssignmentRecovery(
                 title="Selected assignment evidence"
                 description={
                   data.omittedCount > 0
-                    ? `${plural(data.omittedCount, "older recovery record")} for this assignment omitted; task-wide holds above include verified sibling and omitted generations.`
+                    ? `${plural(data.omittedCount, "older recovery record")} for this assignment omitted; item-wide holds above include verified sibling and omitted generations.`
                     : undefined
                 }
               >
@@ -1265,7 +1265,7 @@ export function AssignmentRecovery(
               <Panel title="Next supported step">
                 <p className="body">
                   Start again once cab has released the held turn. Remaining
-                  task and project holds require a separate explicit action.
+                  item and project holds require a separate explicit action.
                 </p>
                 <ActionLink href={inspect} className="settings-wide">
                   Inspect execution
@@ -1275,7 +1275,7 @@ export function AssignmentRecovery(
                 title="Advanced destinations · desktop-first"
                 items={[
                   <a key="b" href={`/tasks/${data.taskId}?section=execution`}>
-                    Task Stop, Resume and dependencies
+                    Item Stop, Resume and dependencies
                   </a>,
                   <a
                     key="c"
@@ -1284,7 +1284,7 @@ export function AssignmentRecovery(
                     Assignment conversation
                   </a>,
                   <a key="d" href={inspect}>
-                    Task detail
+                    Item detail
                   </a>,
                 ]}
               />

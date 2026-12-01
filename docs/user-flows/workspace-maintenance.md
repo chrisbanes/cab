@@ -16,13 +16,13 @@ and can later see when and why a workspace was removed or trimmed.
 
 ## Entry points
 
-- Task header: Remove workspace… beside Edit task… from 760px; in Task actions on a
+- Task header: Remove workspace… beside Edit item… from 760px; in Item actions on a
   phone. Offered while a done or cancelled task has a workspace that is not removed.
 - Operator CLI: `cab task workspace-remove TASK_ID [--request-id UUID]`.
-- Records: Task details on Overview (Workspace), `cab task show TASK_ID` or
+- Records: Item details on Overview (Workspace), `cab task show TASK_ID` or
   `cab task get TASK_ID`.
-- Automatic: the Inbox's Workspace maintenance item (Request kind: Workspace
-  maintenance), the Overview card that leads to it, a browser notification once per
+- Automatic: the Inbox's Workspace maintenance item, pinned above the Inbox tabs, a
+  browser notification once per
   active episode, and `cab inbox list`.
 
 ## Steps
@@ -36,7 +36,7 @@ and can later see when and why a workspace was removed or trimmed.
    checks again, pushes committed but unpushed work to the task branch through normal
    delivery, and only then deletes.
 3. On success the dialog says the workspace was removed and Close returns focus to the
-   header. Task details shows "Workspace removed TIME (manual)" with each repository's
+   header. Item details shows "Workspace removed TIME (manual)" with each repository's
    pushed branch and commit, or "no task commits beyond" its base. Files and Changes say
    the workspace was removed; results and the conversation stay readable.
 4. A later turn, or a reopened task, gets a new workspace at each repository's recorded
@@ -47,7 +47,7 @@ and can later see when and why a workspace was removed or trimmed.
 | Entry point | Interactions to removal | First screen must show |
 | --- | --- | --- |
 | Task header (desktop) | 2 (Remove workspace…, Remove workspace) | what goes, what stays and that it cannot be undone |
-| Task actions (phone) | 3 (Task actions, Remove workspace…, Remove workspace) | the same confirmation |
+| Item actions (phone) | 3 (Item actions, Remove workspace…, Remove workspace) | the same confirmation |
 
 The operator CLI is outside the budget: it has no screens.
 

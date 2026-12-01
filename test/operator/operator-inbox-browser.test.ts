@@ -116,7 +116,9 @@ test("queue rows are request cards with kind, action and relative age; filters a
     0,
   );
   await page.getByRole("region", { name: "Action Inbox" }).waitFor();
-  const project = page.getByLabel("Project", { exact: true }),
+  const project = page
+      .locator(".inbox-filters")
+      .getByLabel("Project", { exact: true }),
     kind = page.getByLabel("Request kind", { exact: true });
   assert.equal(
     await project.evaluate(
@@ -144,8 +146,6 @@ test("queue rows are request cards with kind, action and relative age; filters a
       "Approvals · 0",
       "Result reviews · 0",
       "Interventions · 0",
-      "Runtime · 0",
-      "Workspace maintenance · 0",
     ],
   );
   // Filters are compact controls, not full-width labelled fields.
@@ -193,7 +193,7 @@ test("queue rows are request cards with kind, action and relative age; filters a
   await captureBrowserEvidence(page, "1366-inbox-queue", { fullPage: false });
 });
 
-test("a long stored headline is one line in the Inbox row and Overview card, and in full in the pane", async (_t, j) => {
+test("a long stored headline is one line in the Inbox row, and in full in the pane", async (_t, j) => {
   const long =
     `Please provide the provider validation detail ${"for the failed pull request ".repeat(10)}`.trim();
   assert.ok(long.length >= 300);
@@ -201,7 +201,7 @@ test("a long stored headline is one line in the Inbox row and Overview card, and
     j,
     1,
     { width: 1366, height: 900 },
-    "/",
+    "/inbox",
     async (f) =>
       f.seedPersistedState((db) =>
         db
@@ -222,15 +222,9 @@ test("a long stored headline is one line in the Inbox row and Overview card, and
         overflows: el.scrollWidth > el.clientWidth,
       };
     });
-  const card = page.locator(
-    `.overview-card[data-request-id="${seeded[0]!.interactionId}"] h3`,
+  const row = page.locator(
+    `.inbox-row[data-record-id="${seeded[0]!.interactionId}"] strong`,
   );
-  await card.filter({ hasText: long }).waitFor();
-  const cardBox = await oneLine(card);
-  assert.ok(cardBox.height <= cardBox.line + 2, JSON.stringify(cardBox));
-  assert.ok(cardBox.overflows, JSON.stringify(cardBox));
-  await page.goto(new URL("/inbox", page.url()).href);
-  const row = page.locator(".inbox-row strong").first();
   await row.filter({ hasText: long }).waitFor();
   const rowBox = await oneLine(row);
   assert.ok(rowBox.height <= rowBox.line + 2, JSON.stringify(rowBox));
@@ -269,22 +263,39 @@ test("filtered-empty and all-empty states explain themselves and offer the way o
   );
 });
 
-test("an Inbox with nothing unresolved says so and links to Overview", async (_t, j) => {
-  const { page } = await openInbox(j, 0, { width: 1366, height: 900 });
-  await page
-    .getByText("Nothing needs your attention.", { exact: true })
-    .waitFor();
+test("an Inbox with nothing unresolved says so and links to the items in progress", async (_t, j) => {
+  // A dismissed question leaves nothing actionable once a turn has run.
+  const { page } = await openInbox(
+    j,
+    0,
+    { width: 1366, height: 900 },
+    "/inbox",
+    async (f) => {
+      const { interactionId } = await seedOwnQuestion(f);
+      const api = new OperatorApi(f.service, [f.directory]);
+      const item = (await api.readInbox()).data.items.find(
+        (i) => i.id === interactionId,
+      )!;
+      await api.execute({
+        type: "inbox.dismiss",
+        key: randomUUID(),
+        itemId: item.id,
+        expectedRevision: item.lifecycle!.revision,
+      });
+    },
+  );
+  await page.getByText("Nothing needs you.", { exact: true }).waitFor();
   await page
     .getByText(
-      "Questions, approvals and execution problems will appear here. Routine progress and completed work stay in Overview.",
+      "Questions, approvals and execution problems will appear here. Other items are in progress or closed.",
       { exact: true },
     )
     .waitFor();
   assert.equal(
     await page
-      .getByRole("link", { name: "Back to overview", exact: true })
+      .getByRole("link", { name: "See items in progress", exact: true })
       .getAttribute("href"),
-    "/",
+    "/inbox?tab=in-progress",
   );
   assert.equal(
     await page.locator(".inbox-summary").textContent(),
@@ -328,7 +339,9 @@ test("phone: the Inbox header has the title and count only, and the filter row h
     filters = page.locator(".inbox-filters"),
     refresh = page.getByRole("button", { name: "Refresh", exact: true }),
     rows = page.locator(".inbox-row"),
-    project = page.getByLabel("Project", { exact: true }),
+    project = page
+      .locator(".inbox-filters")
+      .getByLabel("Project", { exact: true }),
     kind = page.getByLabel("Request kind", { exact: true });
   await rows.nth(3).waitFor();
   await page.evaluate(() => document.fonts.ready);
@@ -425,7 +438,7 @@ test("phone: the Inbox header has the title and count only, and the filter row h
     .getByRole("link", { name: "Back to Inbox", exact: true })
     .waitFor();
   assert.equal(
-    await header.getByRole("link", { name: "Open task" }).count(),
+    await header.getByRole("link", { name: "Open item" }).count(),
     1,
   );
   assert.equal(await refresh.count(), 0);
@@ -533,7 +546,7 @@ test("phone: the options are above the sticky submit bar on first view and the e
     );
   }
   const field = (await detail.locator("fieldset").last().boundingBox())!;
-  for (const link of ["Task evidence", "Requesting conversation"]) {
+  for (const link of ["Item evidence", "Requesting conversation"]) {
     const box = (await detail
       .getByRole("link", { name: link, exact: true })
       .boundingBox())!;
@@ -660,7 +673,7 @@ test("a wide Inbox opens the first request by itself without navigating, and kee
   // Selection state is not navigation; the header reads Question · 1 of 3 with one Open task link.
   await detail.getByText("Question", { exact: true }).first().waitFor();
   await detail.getByText("1 of 3", { exact: true }).waitFor();
-  const open = detail.getByRole("link", { name: "Open task" });
+  const open = detail.getByRole("link", { name: "Open item" });
   assert.match((await open.getAttribute("href"))!, /^\/tasks\/[0-9a-f-]{36}$/);
   assert.equal(
     await page.getByRole("button", { name: "Back to queue" }).count(),
@@ -688,12 +701,18 @@ test("a wide Inbox opens the first request by itself without navigating, and kee
   await page
     .getByLabel("Request kind", { exact: true })
     .selectOption("question");
-  await page.getByLabel("Project", { exact: true }).selectOption({ index: 1 });
+  await page
+    .locator(".inbox-filters")
+    .getByLabel("Project", { exact: true })
+    .selectOption({ index: 1 });
   assert.equal(
     await detail.getByRole("heading", { level: 2 }).textContent(),
     firstTitle,
   );
-  await page.getByLabel("Project", { exact: true }).selectOption({ index: 0 });
+  await page
+    .locator(".inbox-filters")
+    .getByLabel("Project", { exact: true })
+    .selectOption({ index: 0 });
   await rows.nth(2).waitFor();
   assert.equal(await page.evaluate(() => history.length), entries);
   assert.equal(new URL(page.url()).search, "");
@@ -1027,7 +1046,7 @@ test("phone: queue to detail to queue restores the anchor and focus without sele
     /^(Atlas|Relay|Fieldnotes)( \d+)?$/,
   );
   assert.equal(
-    await header.getByRole("link", { name: "Open task" }).count(),
+    await header.getByRole("link", { name: "Open item" }).count(),
     1,
   );
   assert.equal(
@@ -1071,7 +1090,10 @@ test("sign-out clears the Inbox filters and in-memory selection; the header is n
   const { page, web } = await openInbox(j, 3, { width: 1366, height: 900 });
   const rows = page.locator(".inbox-row");
   await rows.nth(2).waitFor();
-  await page.getByLabel("Project", { exact: true }).selectOption({ index: 1 });
+  await page
+    .locator(".inbox-filters")
+    .getByLabel("Project", { exact: true })
+    .selectOption({ index: 1 });
   await rows.nth(0).waitFor();
   assert.equal(await rows.count(), 1);
   await rows.first().click();
@@ -1087,7 +1109,10 @@ test("sign-out clears the Inbox filters and in-memory selection; the header is n
   // The URL still names the request, so it reopens; the filter and header start fresh.
   await rows.nth(2).waitFor();
   assert.equal(
-    await page.getByLabel("Project", { exact: true }).inputValue(),
+    await page
+      .locator(".inbox-filters")
+      .getByLabel("Project", { exact: true })
+      .inputValue(),
     "",
   );
   await page.getByText(/^\d of 3$/).waitFor();
@@ -1281,7 +1306,7 @@ test("an approval shows its exact action, target and independent holds, and deci
   // The open approval rereads its holds when the Inbox refreshes, without reselecting it.
   await page.getByRole("button", { name: "Refresh", exact: true }).click();
   await detail
-    .getByText("Execution held (task not ready)", { exact: true })
+    .getByText("Execution held (item not ready)", { exact: true })
     .waitFor();
   assert.equal(
     await detail.getByText("Execution blocked by dependency").count(),
@@ -1303,7 +1328,7 @@ test("an approval shows its exact action, target and independent holds, and deci
     )
     .waitFor();
   await detail
-    .getByText("Execution held (task not ready)", { exact: true })
+    .getByText("Execution held (item not ready)", { exact: true })
     .waitFor();
   await page.unroute(taskUrl);
 
@@ -1404,7 +1429,7 @@ test("an intervention shows its recorded reason and links to the execution", asy
   );
   await row.getByText("Still waiting on Task lead").waitFor();
   // The episode has a recorded time but no requester; no unknown identity is invented.
-  const aside = page.getByRole("complementary", { name: "Task context" });
+  const aside = page.getByRole("complementary", { name: "Item context" });
   await aside.waitFor();
   for (const text of [
     await page.locator(".inbox-row").innerText(),
@@ -1535,9 +1560,12 @@ test("returning to the Inbox restores the request the operator chose, not the on
     chosenId = await chosen.getAttribute("data-record-id");
   await chosen.click();
   await page.getByText("2 of 3", { exact: true }).waitFor();
-  await page.getByRole("link", { name: "Overview", exact: true }).click();
-  await page.getByRole("heading", { name: "Overview", exact: true }).waitFor();
-  await page.getByRole("link", { name: "Inbox", exact: true }).click();
+  await page.getByRole("link", { name: "New project", exact: true }).click();
+  await page.waitForURL("**/settings/projects/new");
+  await page
+    .getByRole("navigation", { name: "Operator navigation" })
+    .getByRole("link", { name: "Inbox", exact: true })
+    .click();
   await rows.nth(2).waitFor();
   await page.getByText("2 of 3", { exact: true }).waitFor();
   assert.equal(
@@ -1895,7 +1923,7 @@ test("the request pane shows kind, position, identities and a sticky response ba
   await detail.getByText(/^\d of 4$/).waitFor();
   assert.equal(await detail.getByText("Approval", { exact: true }).count(), 1);
   assert.equal(
-    await detail.getByRole("link", { name: "Open task" }).getAttribute("href"),
+    await detail.getByRole("link", { name: "Open item" }).getAttribute("href"),
     `/tasks/${approval.taskId}`,
   );
   assert.match(
@@ -2017,7 +2045,7 @@ test("the inspector lists task, lead, requester, assignment chain, holds and evi
     seedOwnApproval(f),
   );
   const taskUrl = await serveSourceHold(page, approval.taskId);
-  const aside = page.getByRole("complementary", { name: "Task context" }),
+  const aside = page.getByRole("complementary", { name: "Item context" }),
     row = page.locator('.inbox-row[data-kind="approval"]');
   await row.click();
   await aside.getByText("Execution blocked by dependency").waitFor();
@@ -2078,17 +2106,17 @@ test("the inspector lists task, lead, requester, assignment chain, holds and evi
   assert.equal(await aside.getByText(/Reported by/).count(), 0);
   assert.match(
     (await aside
-      .getByRole("link", { name: "Task evidence" })
+      .getByRole("link", { name: "Item evidence" })
       .getAttribute("href")) ?? "",
     /#conversation$/,
   );
   // Evidence links appear once on the page, in the inspector.
   assert.equal(
-    await page.getByRole("link", { name: "Task evidence" }).count(),
+    await page.getByRole("link", { name: "Item evidence" }).count(),
     1,
   );
   assert.equal(
-    await aside.getByRole("link", { name: "Task evidence" }).count(),
+    await aside.getByRole("link", { name: "Item evidence" }).count(),
     1,
   );
   assert.equal(
@@ -2125,7 +2153,7 @@ test("the inspector lists task, lead, requester, assignment chain, holds and evi
   await aside.getByRole("link", { name: item.taskTitle }).waitFor();
   await aside.getByText(item.requesterName, { exact: true }).first().waitFor();
   assert.equal(
-    await aside.getByRole("link", { name: "Task evidence" }).count(),
+    await aside.getByRole("link", { name: "Item evidence" }).count(),
     1,
   );
   await page.unroute(taskUrl);
@@ -2134,11 +2162,11 @@ test("the inspector lists task, lead, requester, assignment chain, holds and evi
   await page.setViewportSize({ width: 1024, height: 768 });
   await page
     .getByRole("region", { name: "Selected request" })
-    .getByRole("link", { name: "Task evidence" })
+    .getByRole("link", { name: "Item evidence" })
     .waitFor();
   assert.equal(await aside.count(), 0);
   assert.equal(
-    await page.getByRole("link", { name: "Task evidence" }).count(),
+    await page.getByRole("link", { name: "Item evidence" }).count(),
     1,
   );
 });
@@ -2159,25 +2187,25 @@ test("the Evidence block and its links are omitted when the request has none", a
     await route.fulfill({ response, json: body });
   });
   await page.getByRole("button", { name: "Refresh", exact: true }).click();
-  const aside = page.getByRole("complementary", { name: "Task context" });
+  const aside = page.getByRole("complementary", { name: "Item context" });
   await page.locator(".inbox-row").click();
-  await aside.getByRole("heading", { name: "Task", exact: true }).waitFor();
+  await aside.getByRole("heading", { name: "Item", exact: true }).waitFor();
   // The refreshed read has landed once the inspector's evidence link is gone.
   await aside
-    .getByRole("link", { name: "Task evidence" })
+    .getByRole("link", { name: "Item evidence" })
     .waitFor({ state: "detached" });
   assert.equal(
     await aside.getByRole("heading", { name: "Evidence" }).count(),
     0,
   );
   assert.equal(
-    await page.getByRole("link", { name: "Task evidence" }).count(),
+    await page.getByRole("link", { name: "Item evidence" }).count(),
     0,
   );
   await page.setViewportSize({ width: 1024, height: 768 });
   await page.getByRole("region", { name: "Selected request" }).waitFor();
   assert.equal(
-    await page.getByRole("link", { name: "Task evidence" }).count(),
+    await page.getByRole("link", { name: "Item evidence" }).count(),
     0,
   );
 });
@@ -2199,7 +2227,7 @@ test("an intervention's inspector lists a pending approval on its task as a hold
     await route.fulfill({ response, json: body });
   });
   await page.locator('.inbox-row[data-kind="intervention"]').click();
-  const aside = page.getByRole("complementary", { name: "Task context" });
+  const aside = page.getByRole("complementary", { name: "Item context" });
   await aside.getByText("Holds · 1", { exact: true }).waitFor();
   await aside
     .getByText("Execution held (approval needs a decision)", { exact: true })
@@ -2232,7 +2260,7 @@ test("an approval's inspector keeps another open approval on its task as a hold,
       taskSchema.parse(body);
       await route.fulfill({ response, json: body });
     });
-  const aside = page.getByRole("complementary", { name: "Task context" }),
+  const aside = page.getByRole("complementary", { name: "Item context" }),
     hold = aside.getByText("Execution held (approval needs a decision)", {
       exact: true,
     });
@@ -2263,7 +2291,7 @@ test("the inspector drops the next action once the answer is recorded, and alway
     "/inbox",
     seedHeldQuestions("Recorded question"),
   );
-  const aside = page.getByRole("complementary", { name: "Task context" }),
+  const aside = page.getByRole("complementary", { name: "Item context" }),
     form = page.getByRole("region", { name: "Exact question response" });
   await page.locator(".inbox-row", { hasText: "Recorded question" }).click();
   await aside.getByText(/^Next: you/).waitFor();
@@ -2312,7 +2340,7 @@ test("without a task read the inspector says the source is unavailable, and an i
     }),
   );
   await page.locator('.inbox-row[data-kind="intervention"]').click();
-  const aside = page.getByRole("complementary", { name: "Task context" });
+  const aside = page.getByRole("complementary", { name: "Item context" });
   await aside.getByRole("button", { name: "Try again" }).waitFor();
   await aside.getByText(/ · Source unavailable$/).waitFor();
   assert.equal(await aside.locator("dt", { hasText: /^Chain$/ }).count(), 0);
@@ -2322,7 +2350,7 @@ for (const [name, viewport] of [
   ["1366", { width: 1366, height: 900 }],
   ["390", { width: 390, height: 844 }],
 ] as const)
-  test(`a runtime item leads Intervention, opens its detail with Open runtime settings, and hides under a project filter at ${name}`, async (_t, j) => {
+  test(`a runtime item is pinned above the tabs, opens its detail with Open runtime settings, and stays outside the queue's filters at ${name}`, async (_t, j) => {
     const exhaustion = exhaustibleRuntime();
     const phoneLayout = viewport.width < 760;
     const { page } = await openInbox(
@@ -2334,9 +2362,12 @@ for (const [name, viewport] of [
       false,
       exhaustion,
     );
-    const rows = page.locator(".inbox-row");
-    await rows.nth(2).waitFor();
-    const runtimeRow = rows.first();
+    const rows = page.locator(".inbox-rows .inbox-row");
+    await rows.nth(1).waitFor();
+    // It belongs to no item, so it is pinned above the tabs rather than queued.
+    const runtimeRow = page
+      .getByRole("list", { name: "Problems without an item" })
+      .locator(".inbox-row");
     assert.equal(await runtimeRow.getAttribute("data-kind"), "runtime");
     const rowText = (await runtimeRow.textContent()) ?? "";
     for (const expected of [
@@ -2346,8 +2377,8 @@ for (const [name, viewport] of [
       "Open runtime settings",
     ])
       assert.ok(rowText.includes(expected), `${expected} in ${rowText}`);
-    // Its group leads and the sidebar total includes it.
-    assert.equal(await page.locator(".inbox-queue .inbox-group").count(), 2);
+    // The queue holds the questions alone; the sidebar total includes the runtime.
+    assert.equal(await page.locator(".inbox-queue .inbox-group").count(), 1);
     assert.equal(
       await page
         .locator(phoneLayout ? ".page-header-count" : ".inbox-summary")
@@ -2361,13 +2392,11 @@ for (const [name, viewport] of [
           [...(select as HTMLSelectElement).options].map((o) => o.text),
         ),
       [
-        "All request types · 3",
+        "All request types · 2",
         "Questions · 2",
         "Approvals · 0",
         "Result reviews · 0",
         "Interventions · 0",
-        "Runtime · 1",
-        "Workspace maintenance · 0",
       ],
     );
 
@@ -2375,6 +2404,8 @@ for (const [name, viewport] of [
     page.on("request", (r) => {
       if (r.url().includes("/api/operator/tasks/")) taskReads.push(r.url());
     });
+    // A phone shows the pane alone once a request is open, so read the id first.
+    const runtimeId = await runtimeRow.getAttribute("data-record-id");
     await runtimeRow.click();
     const detail = page.getByRole("region", { name: "Selected request" });
     await detail
@@ -2385,10 +2416,7 @@ for (const [name, viewport] of [
       url.searchParams.get("request")!,
       /^runtime:codex:[0-9a-f-]{36}$/,
     );
-    assert.equal(
-      url.searchParams.get("request"),
-      await runtimeRow.getAttribute("data-record-id"),
-    );
+    assert.equal(url.searchParams.get("request"), runtimeId);
     assert.equal(url.searchParams.has("task"), false);
     assert.ok(url.search.includes("request=runtime%3Acodex"), url.search);
 
@@ -2427,7 +2455,7 @@ for (const [name, viewport] of [
 
     // It has no task: nothing to open, no inspector, and no task was read.
     assert.equal(
-      await page.getByRole("link", { name: "Open task" }).count(),
+      await page.getByRole("link", { name: "Open item" }).count(),
       0,
     );
     assert.equal(await page.locator(".inbox-context").count(), 0);
@@ -2439,10 +2467,7 @@ for (const [name, viewport] of [
 
     if (phoneLayout) {
       const header = page.locator("header.page-header");
-      assert.equal(
-        await header.locator("h1").textContent(),
-        "Runtime · 1 of 3",
-      );
+      assert.equal(await header.locator("h1").textContent(), "Runtime");
       assert.equal(
         await header.locator("a, button").count(),
         1,
@@ -2460,16 +2485,14 @@ for (const [name, viewport] of [
       );
     }
 
-    // A project filter hides it: the item belongs to no project.
+    // A project filter narrows the queue; the pinned problem belongs to no project and stays.
     if (!phoneLayout) {
       await page
+        .locator(".inbox-filters")
         .getByLabel("Project", { exact: true })
         .selectOption({ index: 1 });
       await settle(page);
-      assert.equal(
-        await page.locator('.inbox-row[data-kind="runtime"]').count(),
-        0,
-      );
+      assert.equal(await runtimeRow.count(), 1);
       assert.equal(await rows.count(), 1);
     }
   });
@@ -2510,10 +2533,18 @@ test("an Inbox holding only an exhausted runtime counts it without naming projec
     false,
     exhaustion,
   );
-  await page.locator('.inbox-row[data-kind="runtime"]').waitFor();
+  // Before any turn, Needs you is the getting-started card; the problem stays pinned above it.
+  await page
+    .getByRole("list", { name: "Problems without an item" })
+    .locator('.inbox-row[data-kind="runtime"]')
+    .waitFor();
+  const count = page.locator('.sidebar a[href="/inbox"] .nav-count');
+  await count.waitFor();
+  assert.equal(await count.textContent(), "1");
   assert.equal(
-    await page.locator(".inbox-summary").textContent(),
-    "1 unresolved",
+    await page.locator(".page-header-title p").count(),
+    0,
+    "no projects are named",
   );
 });
 
@@ -2636,12 +2667,13 @@ test("a completion rejection links to dismissal of its exact withheld request wi
   );
   const turns = f.runtime.turns;
   await page.getByRole("button", { name: "Dismiss", exact: true }).click();
+  // Dismiss covers the item's requests: the question and its completion intervention.
   await page
-    .getByRole("button", { name: "Dismiss request", exact: true })
+    .getByRole("button", { name: "Dismiss 2 requests", exact: true })
     .click();
   await page
     .getByText(
-      "Dismissed. No answer or agent input was sent. This request is no longer required for completion.",
+      "Dismissed 2 requests. No answer, decision or agent input was sent.",
       { exact: true },
     )
     .waitFor();
@@ -2728,7 +2760,7 @@ test("Inbox in-app links carry no external-link icon", async (_t, j) => {
   await page.locator(".inbox-context-evidence a").first().waitFor();
   for (const link of [
     page.locator(".inbox-context-task"),
-    page.getByRole("link", { name: "Task evidence", exact: true }),
+    page.getByRole("link", { name: "Item evidence", exact: true }),
     page.getByRole("link", { name: "Requesting conversation", exact: true }),
     page.locator(".inbox-open-task"),
   ])
@@ -2828,7 +2860,7 @@ test("an answered request keeps its confirmation and offers the next request; th
   await answerChoice(page);
   await detail.getByText("No actionable requests remain.").waitFor();
   await detail
-    .getByRole("link", { name: "Back to overview", exact: true })
+    .getByRole("link", { name: "See items in progress", exact: true })
     .waitFor();
   assert.equal(await next.count(), 0);
   // Only the three Submit actions sent anything.
@@ -2838,7 +2870,7 @@ test("an answered request keeps its confirmation and offers the next request; th
   );
 });
 
-test("a filtered queue emptied by an answer offers Clear filters, not Overview (desktop)", async (_t, j) => {
+test("a filtered queue emptied by an answer offers Clear filters, not the In progress link (desktop)", async (_t, j) => {
   const { page } = await openInbox(
     j,
     0,
@@ -2849,7 +2881,10 @@ test("a filtered queue emptied by an answer offers Clear filters, not Overview (
   const rows = page.locator(".inbox-row"),
     detail = page.getByRole("region", { name: "Selected request" });
   await rows.nth(1).waitFor();
-  await page.getByLabel("Project", { exact: true }).selectOption({ index: 1 });
+  await page
+    .locator(".inbox-filters")
+    .getByLabel("Project", { exact: true })
+    .selectOption({ index: 1 });
   await page.waitForFunction(
     () => document.querySelectorAll(".inbox-row").length === 1,
   );
@@ -2861,7 +2896,10 @@ test("a filtered queue emptied by an answer offers Clear filters, not Overview (
     .click();
   await detail.getByRole("button", { name: continueTo }).waitFor();
   assert.equal(
-    await page.getByLabel("Project", { exact: true }).inputValue(),
+    await page
+      .locator(".inbox-filters")
+      .getByLabel("Project", { exact: true })
+      .inputValue(),
     "",
   );
 });
@@ -3002,7 +3040,9 @@ test("work through the Inbox: drafts, filters and position survive key moves, ap
     form = page.getByRole("region", { name: "Exact question response" }),
     position = detail.locator(".inbox-position"),
     kind = page.getByLabel("Request kind", { exact: true }),
-    project = page.getByLabel("Project", { exact: true }),
+    project = page
+      .locator(".inbox-filters")
+      .getByLabel("Project", { exact: true }),
     queue = page.locator(".inbox-rows"),
     request = () => new URL(page.url()).searchParams.get("request"),
     rowOf = (id: string) => page.locator(`.inbox-row[data-record-id="${id}"]`),
@@ -3057,7 +3097,7 @@ test("work through the Inbox: drafts, filters and position survive key moves, ap
   // (2) The task and Back: the filter, position, queue scroll and draft are as they were.
   const scrolled = await scrollQueue();
   assert.ok(scrolled > 0, "the queue scrolls");
-  await detail.getByRole("link", { name: "Open task", exact: true }).click();
+  await detail.getByRole("link", { name: "Open item", exact: true }).click();
   await page.waitForURL((url) => url.pathname === `/tasks/${more.a.taskId}`);
   await page.goBack();
   await position.getByText(place, { exact: true }).waitFor();
@@ -3174,7 +3214,7 @@ test("an archived project's Inbox question and refused request offer no response
   const posts = commandPosts(page),
     detail = page.locator(".inbox-detail"),
     notice = detail.getByText(
-      "This project is archived. Tasks and history are read-only.",
+      "This project is archived. Items and history are read-only.",
     );
   const archiveAndRefresh = async (projectId: string) => {
     f.seedPersistedState((db) =>
