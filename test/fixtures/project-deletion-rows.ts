@@ -1524,6 +1524,20 @@ export function deletionOwnedSeedRows(i: DeletionSeedIdentity) {
     },
     {
       shared: false,
+      table: "agent_created_tasks",
+      values: {
+        taskId: i.blockerTaskId,
+        rootTaskId: i.taskId,
+        creatorTaskId: i.taskId,
+      },
+    },
+    {
+      shared: false,
+      table: "dependency_resumes",
+      values: { taskId: i.taskId },
+    },
+    {
+      shared: false,
       table: "lead_text_confirmed",
       values: { assignmentId: i.assignmentId, workId: i.workId },
     },

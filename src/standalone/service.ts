@@ -110,6 +110,7 @@ import {
   DomainConflictError,
   DomainPolicyError,
   DomainStore,
+  rootTaskCap,
 } from "../core/domain.js";
 import type {
   SandboxLevel,
@@ -5529,7 +5530,8 @@ export class StandaloneService {
         | "allowance-exhausted"
         | "external-action-uncertain"
         | "unresolved-result"
-        | "completion-rejected";
+        | "completion-rejected"
+        | "creation-cap-reached";
       key: string;
       reason: string;
     }> = [];
@@ -5631,6 +5633,13 @@ export class StandaloneService {
           key: `completion:${c.requestId}:${c.revision}`,
           reason: "Completion requires review",
         });
+    // Every task counts once created, so the request stays until the operator dismisses it.
+    if (domain.createdBeneath(taskId) >= rootTaskCap)
+      conditions.push({
+        code: "creation-cap-reached",
+        key: `creation-cap:${taskId}`,
+        reason: attentionNext["creation-cap-reached"].reason,
+      });
     return conditions;
   }
 
@@ -9846,6 +9855,7 @@ export class StandaloneService {
       );
     }
 
+    coordination.resumeUnblockedDependents();
     for (const recipientAssignmentId of coordination.pendingEventRecipients()) {
       if (
         coordination

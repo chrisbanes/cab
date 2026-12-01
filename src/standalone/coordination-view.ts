@@ -797,6 +797,7 @@ export class CoordinationView {
         };
       case "approval-superseded":
       case "source-hold-released":
+      case "blockers-done":
       case "delegate-withdrawn":
         return {
           ...base,

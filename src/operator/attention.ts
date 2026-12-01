@@ -19,6 +19,7 @@ export const attentionCodes = [
   "result-review",
   "unresolved-result",
   "completion-rejected",
+  "creation-cap-reached",
   "question-delivery",
 ] as const;
 export type AttentionCode = (typeof attentionCodes)[number];
@@ -102,6 +103,13 @@ export const attentionNext: Record<
     action: "review rejected completion",
     reason: "Completion requires review",
     inboxAction: "Inspect execution",
+  },
+  "creation-cap-reached": {
+    operator: true,
+    action: "review the items its agents created",
+    reason:
+      "Its agents created the most items allowed beneath it; cab refuses more",
+    inboxAction: "Open item",
   },
   "question-delivery": {
     operator: false,

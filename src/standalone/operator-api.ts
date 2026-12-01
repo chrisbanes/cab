@@ -3289,6 +3289,18 @@ export class OperatorApi {
         ? 1
         : 0,
     );
+    add(
+      "creation-cap-reached",
+      this.service
+        .inboxLifecycle()
+        .rows(taskId)
+        .filter(
+          (r) =>
+            r.kind === "intervention" &&
+            r.status === "actionable" &&
+            JSON.parse(r.dataJson).code === "creation-cap-reached",
+        ).length,
+    );
     return { codes, count };
   }
   /** The summary plus the coordination view and exclusions it was derived from. */

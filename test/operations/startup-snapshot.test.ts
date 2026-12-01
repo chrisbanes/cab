@@ -857,8 +857,14 @@ function restoreDraftingSchema25(db: DatabaseSync) {
     DROP TABLE drafting_runs_new;`);
 }
 
-/** Undo level 42, which added only the agent avatar column. */
+/** Undo level 43, which added only the agent-created task roots and the dependency resumes. */
+function undoAgentCreatedTasks(db: DatabaseSync) {
+  db.exec("DROP TABLE agent_created_tasks; DROP TABLE dependency_resumes;");
+}
+
+/** Undo level 43; level 42 added only the agent avatar column. */
 function undoAgentAvatar(db: DatabaseSync) {
+  undoAgentCreatedTasks(db);
   db.exec("ALTER TABLE profiles DROP COLUMN avatar");
 }
 
@@ -1084,6 +1090,8 @@ function restoreRequestSchema21(db: DatabaseSync) {
 
 /** The schema digest each migration level created. Append an entry with every level bump. */
 const SCHEMA_PINS: Record<number, string> = {
+  // The tasks agents created, with their root task, and the dependents to resume.
+  43: "4a8705cc02e6647b8c1237e39aea99522fe6a849e2999f139da02aefbfa3e9c1",
   // The agent avatar column on profiles.
   42: "8d78690b43d2b1fa38fd7c70aa3787dd3e003d3f0e06b91c9af3a5c6f8726587",
   // The change requests agents opened themselves and registered.
@@ -2047,7 +2055,7 @@ test("withdrawn-state migration rebuilds level 28 assignments and keeps every ro
       before.exec(`UPDATE domain_assignments SET state = 'running' WHERE id = '${children[0]}';
         UPDATE domain_assignments SET state = 'completed' WHERE id = '${children[1]}';
         UPDATE domain_assignments SET state = 'held' WHERE id = '${children[2]}';`);
-      undoAgentAvatar(before);
+      before.exec("ALTER TABLE profiles DROP COLUMN avatar");
     } finally {
       before.close();
     }
@@ -2333,6 +2341,35 @@ test("completed-recipient migration refuses an unknown CHECK atomically", async 
       assert.equal(schemaState(dirs.data), before);
     } finally {
       db.close();
+    }
+  } finally {
+    dirs.cleanup();
+  }
+});
+
+test("agent-created task migration snapshots level 42 and adds the tables empty", async () => {
+  const dirs = layout();
+  try {
+    await run(dirs.data, 42);
+    const before = new DatabaseSync(join(dirs.data, "standalone.sqlite"));
+    undoAgentCreatedTasks(before);
+    before.close();
+    assert.equal(schemaDigest(dirs.data), SCHEMA_PINS[42]);
+    await run(dirs.data);
+    const snapshot = readStartupState(dirs.data)?.snapshot;
+    assert.equal(snapshot?.from, 42);
+    assert.ok(snapshot?.path);
+    assert.equal(schemaDigest(snapshot.path), SCHEMA_PINS[42]);
+    assert.equal(schemaDigest(dirs.data), SCHEMA_PINS[MIGRATION_LEVEL]);
+    const after = new DatabaseSync(join(dirs.data, "standalone.sqlite"));
+    try {
+      for (const table of ["agent_created_tasks", "dependency_resumes"])
+        assert.equal(
+          after.prepare(`SELECT count(*) n FROM ${table}`).get()?.n,
+          0,
+        );
+    } finally {
+      after.close();
     }
   } finally {
     dirs.cleanup();

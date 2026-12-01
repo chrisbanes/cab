@@ -128,6 +128,9 @@ export {
   TaskNotOpenError,
 } from "./domain-errors.js";
 
+/** Tasks agents may create beneath one root task; fixed for every project. */
+export const rootTaskCap = 20;
+
 const id = z.string().uuid();
 const label = z.string().trim().min(1).max(512);
 const prose = z.string().max(16000);
@@ -274,6 +277,8 @@ const commandSchema = z.discriminatedUnion("type", [
         .object({ assignmentId: id, profileId: id })
         .strict()
         .optional(),
+      /** The task whose agent creates this one; required when `actor` is `agent`. */
+      agentTaskId: id.optional(),
     })
     .strict(),
   z
@@ -427,6 +432,8 @@ const commandSchema = z.discriminatedUnion("type", [
       taskId: id,
       blockerTaskId: id,
       expectedVersion: z.number().int().positive(),
+      /** The task whose agent changes the edge; required when `actor` is `agent`. */
+      agentTaskId: id.optional(),
     })
     .strict(),
   z
@@ -437,6 +444,8 @@ const commandSchema = z.discriminatedUnion("type", [
       taskId: id,
       blockerTaskId: id,
       expectedVersion: z.number().int().positive(),
+      /** The task whose agent changes the edge; required when `actor` is `agent`. */
+      agentTaskId: id.optional(),
     })
     .strict(),
   z
@@ -923,6 +932,15 @@ export class DomainStore {
         CREATE TABLE IF NOT EXISTS local_dependencies (
           taskId TEXT NOT NULL REFERENCES domain_tasks(id), blockerTaskId TEXT NOT NULL REFERENCES domain_tasks(id),
           PRIMARY KEY(taskId, blockerTaskId), CHECK(taskId != blockerTaskId)
+        );
+        CREATE TABLE IF NOT EXISTS agent_created_tasks (
+          taskId TEXT PRIMARY KEY REFERENCES domain_tasks(id),
+          rootTaskId TEXT NOT NULL REFERENCES domain_tasks(id),
+          creatorTaskId TEXT NOT NULL REFERENCES domain_tasks(id)
+        );
+        CREATE INDEX IF NOT EXISTS agent_created_tasks_root ON agent_created_tasks(rootTaskId);
+        CREATE TABLE IF NOT EXISTS dependency_resumes (
+          taskId TEXT PRIMARY KEY REFERENCES domain_tasks(id)
         );
         CREATE TABLE IF NOT EXISTS command_receipts (
           scope TEXT NOT NULL, key TEXT NOT NULL, payloadHash TEXT NOT NULL,
@@ -2918,8 +2936,17 @@ export class DomainStore {
         return this.project(command.projectId);
       }
       case "task.create": {
-        this.operator(command);
+        this.operatorOrAgent(command);
         this.project(command.projectId);
+        // Every task an agent creates counts toward its root's cap; a task no agent created is a root.
+        const rootTaskId = command.agentTaskId
+          ? this.rootTaskOf(command.agentTaskId)
+          : undefined;
+        if (rootTaskId && this.createdBeneath(rootTaskId) >= rootTaskCap)
+          throw new DomainPolicyError(
+            "forbidden",
+            `Creation cap reached: ${rootTaskCap} tasks were already created beneath this task's root task. The operator was asked to review it.`,
+          );
         this.db
           .prepare("INSERT INTO tasks (id, projectId, title) VALUES (?, ?, ?)")
           .run(command.taskId, command.projectId, command.title);
@@ -2942,8 +2969,19 @@ export class DomainStore {
             taskId: command.taskId,
             blockerTaskId,
             expectedVersion: Number(this.task(command.taskId).version),
+            agentTaskId: command.agentTaskId,
           });
         }
+        if (command.agentTaskId)
+          this.db
+            .prepare(
+              "INSERT INTO agent_created_tasks (taskId, rootTaskId, creatorTaskId) VALUES (?, ?, ?)",
+            )
+            .run(
+              command.taskId,
+              rootTaskId ?? command.agentTaskId,
+              command.agentTaskId,
+            );
         // A named agent becomes the task's one agent; without one, the default agent binds
         // when the task first starts.
         if (command.initialAssignment) {
@@ -3612,7 +3650,7 @@ export class DomainStore {
       }
       case "dependency.add":
       case "dependency.remove": {
-        this.operator(command);
+        this.operatorOrAgent(command);
         const task = this.task(command.taskId);
         const blocker = this.task(command.blockerTaskId);
         this.projectMatch(task, command.projectId);
@@ -3622,6 +3660,14 @@ export class DomainStore {
           throw new DomainPolicyError(
             "invalid-input",
             "Task cannot block itself",
+          );
+        if (
+          command.type === "dependency.remove" &&
+          command.agentTaskId === command.taskId
+        )
+          throw new DomainPolicyError(
+            "forbidden",
+            "An agent cannot remove a blocker from its own task",
           );
         if (command.type === "dependency.add") {
           if (this.importedTask(command.taskId))
@@ -3645,6 +3691,12 @@ export class DomainStore {
               "INSERT INTO local_dependencies (taskId, blockerTaskId) VALUES (?, ?)",
             )
             .run(command.taskId, command.blockerTaskId);
+          // Its agent resumes with the blockers' results once none blocks.
+          this.db
+            .prepare(
+              "INSERT OR IGNORE INTO dependency_resumes (taskId) VALUES (?)",
+            )
+            .run(command.taskId);
         } else
           this.db
             .prepare(
@@ -3949,6 +4001,38 @@ export class DomainStore {
   private operator(command: { actor: "operator" | "agent" }): void {
     if (command.actor !== "operator")
       throw new DomainPolicyError("forbidden", "Operator authority required");
+  }
+
+  /** The operator, or an agent acting for a task in the command's project. */
+  private operatorOrAgent(command: {
+    actor: "operator" | "agent";
+    projectId: string;
+    agentTaskId?: string | undefined;
+  }): void {
+    if (command.actor === "operator" && command.agentTaskId === undefined)
+      return;
+    if (command.actor !== "agent" || command.agentTaskId === undefined)
+      throw new DomainPolicyError("forbidden", "Operator authority required");
+    this.projectMatch(this.task(command.agentTaskId), command.projectId);
+  }
+
+  /** The root a task's creation counts toward: itself unless an agent created it. */
+  rootTaskOf(taskId: string): string {
+    const row = this.one(
+      "SELECT rootTaskId FROM agent_created_tasks WHERE taskId = ?",
+      id.parse(taskId),
+    );
+    return row ? String(row.rootTaskId) : taskId;
+  }
+
+  /** How many tasks agents created beneath a root task, directly or through tasks they created. */
+  createdBeneath(rootTaskId: string): number {
+    return Number(
+      this.required(
+        "SELECT count(*) AS n FROM agent_created_tasks WHERE rootTaskId = ?",
+        id.parse(rootTaskId),
+      ).n,
+    );
   }
 
   private version(row: Row, expected: number): void {

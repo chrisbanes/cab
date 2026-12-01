@@ -1095,6 +1095,14 @@ export const projectDeletionInventory = {
     columns: ["taskId", "blockerTaskId"],
     ownership: "taskId or blockerTaskId in T",
   },
+  agent_created_tasks: {
+    columns: ["taskId", "rootTaskId", "creatorTaskId"],
+    ownership: "taskId, rootTaskId or creatorTaskId in T",
+  },
+  dependency_resumes: {
+    columns: ["taskId"],
+    ownership: "taskId in T",
+  },
   operator_cli_credentials: {
     columns: [
       "id",
