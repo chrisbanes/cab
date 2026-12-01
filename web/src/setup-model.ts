@@ -525,7 +525,7 @@ export function sourceCredentialLine(
   const kind = status.source === "gh" ? "GitHub CLI" : "environment variable";
   if (!status.usable)
     return {
-      text: `GitHub source credential: ${kind}. ${sourceCredentialExplanation(status.reason ?? "missing-credential")}`,
+      text: `GitHub source credential: ${kind}. ${sourceCredentialExplanation(status.reason ?? "missing-credential", "item")}`,
       link,
     };
   return {

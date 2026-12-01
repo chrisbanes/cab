@@ -130,7 +130,7 @@ const recoveryGet: BrowseCommand = {
     const id = uuidArg(ctx.positionals[2] ?? "", "ASSIGNMENT_ID");
     const read = await readOptions(await ctx.connect(), id);
     const d = read.data;
-    const unsavedTurn = unsavedTurnHoldText(d.records);
+    const unsavedTurn = unsavedTurnHoldText(d.records, "task");
     return browseOutput(ctx, {
       data: d,
       observedAt: read.observedAt,
@@ -150,7 +150,7 @@ const recoveryGet: BrowseCommand = {
         ...(d.requestRefusal
           ? [
               "",
-              requestRefusalText(d.requestRefusal),
+              requestRefusalText(d.requestRefusal, "task"),
               `Task: cab task get ${d.taskId}`,
             ]
           : []),
@@ -422,7 +422,7 @@ async function retire(ctx: Parameters<WriteCommand["run"]>[0]) {
         "",
         `Digest: ${d.digest}`,
         d.refusal
-          ? `Not retirable: ${leftoverRetireRefusalText[d.refusal]}`
+          ? `Not retirable: ${leftoverRetireRefusalText("task")[d.refusal]}`
           : `Retire with: cab recovery retire ${taskId} --confirm ${d.digest} --reason TEXT`,
         "Nothing was written.",
         leftoverRetireNote,

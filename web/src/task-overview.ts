@@ -190,7 +190,7 @@ export function taskReadiness(data: Omit<StatusData, "lead">) {
                 : blocker
                   ? `Ready · waiting on ${blocker.label}`
                   : reason
-                    ? `Ready · ${reason === "capacity" ? "waiting for capacity" : midSentence(waitLabels[reason])}`
+                    ? `Ready · ${reason === "capacity" ? "waiting for capacity" : midSentence(waitLabels("item")[reason])}`
                     : execution.state === "idle"
                       ? "Ready"
                       : `Ready · ${execution.state}`;
@@ -199,7 +199,7 @@ export function taskReadiness(data: Omit<StatusData, "lead">) {
 /** Who acts next, from the task read's attention codes by the List's rule (`nextActor`). */
 export const taskNextActor = (
   data: Pick<Data, "task" | "execution" | "admission" | "source" | "attention">,
-) => nextActor(data.attention.codes, taskColumnOf(data));
+) => nextActor(data.attention.codes, taskColumnOf(data), "item");
 
 /** Strip repeats the state badge and shows at most one distinct reason. */
 export function taskStripReason(data: Omit<StatusData, "lead">) {
@@ -448,7 +448,7 @@ export function assignmentRow(a: Assignment, all: readonly Assignment[]) {
         ?.split("; ")
         .map(
           (r) =>
-            waitLabels[r as WaitCode] ??
+            waitLabels("item")[r as WaitCode] ??
             reasonLabels[r as keyof typeof reasonLabels] ??
             r,
         )

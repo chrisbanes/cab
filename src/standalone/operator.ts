@@ -219,7 +219,7 @@ function apiFailure(
           : {}),
         message:
           error instanceof OperatorApiError && error.credentialReason
-            ? sourceCredentialExplanation(error.credentialReason)
+            ? sourceCredentialExplanation(error.credentialReason, "task")
             : error instanceof OperatorApiError && error.publicMessage
               ? error.publicMessage
               : publicMessage(code),

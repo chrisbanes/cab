@@ -54,7 +54,7 @@ export const taskHeldLabels = (data: {
 
 /** Who acts next, by the UI's rule, without the web's `Next: ` prefix. */
 export function nextText(codes: readonly AttentionCode[], column: TaskColumn) {
-  const { text, operator } = nextActor(codes, column);
+  const { text, operator } = nextActor(codes, column, "task");
   return { text: text.replace(/^Next: /, ""), operator };
 }
 

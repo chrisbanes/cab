@@ -46,7 +46,7 @@ async function closedWorld(t: { after(fn: () => unknown): void }) {
     return {
       execution: data.execution,
       column,
-      next: nextActor(data.attention.codes, column).text,
+      next: nextActor(data.attention.codes, column, "task").text,
       codes: data.attention.codes,
     };
   };

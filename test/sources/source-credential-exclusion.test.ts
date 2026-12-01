@@ -619,7 +619,10 @@ test("JSON exposes actionable source credential refusals", async (t) => {
     assert.equal(json.status, 409);
     const body = await json.json();
     assert.equal(body.error.credentialReason, reason);
-    assert.equal(body.error.message, sourceCredentialExplanation(reason));
+    assert.equal(
+      body.error.message,
+      sourceCredentialExplanation(reason, "task"),
+    );
     assert.equal(JSON.stringify(body).includes(fakeGhToken), false);
   }
 });

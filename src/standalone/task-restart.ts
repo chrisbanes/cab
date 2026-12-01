@@ -102,12 +102,12 @@ export function resetAvailability(facts: ResetFacts): ResetAvailability {
 /** A definite refusal: nothing was recorded. */
 export class StartAgainUnavailableError extends Error {
   constructor(readonly reason: StartAgainReason) {
-    super(startAgainUnavailableText(reason));
+    super(startAgainUnavailableText(reason, "task"));
   }
 }
 
 export class ResetUnavailableError extends Error {
   constructor(readonly reason: ResetReason) {
-    super(resetUnavailableText(reason));
+    super(resetUnavailableText(reason, "task"));
   }
 }

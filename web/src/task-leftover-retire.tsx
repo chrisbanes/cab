@@ -154,7 +154,7 @@ export function RetireLeftovers({
         {failed && <p className="body">{leftoverRetireCopy.unavailable}</p>}
         {shown?.refusal && (
           <p className="body" data-leftover-refusal>
-            {leftoverRetireRefusalText[shown.refusal]}
+            {leftoverRetireRefusalText("item")[shown.refusal]}
           </p>
         )}
         {shown && (

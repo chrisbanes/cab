@@ -296,7 +296,7 @@ test("taskReadiness states recorded state and wait", () => {
   // The header names the first wait in the flow's order.
   assert.equal(
     line({ waits: [{ code: "local-dependency" }, { code: "capacity" }] }),
-    "Ready · blocked by a task dependency",
+    "Ready · blocked by an item dependency",
   );
   assert.equal(
     line({ execution: { state: "stopping", holds: { ...holds, stop: true } } }),

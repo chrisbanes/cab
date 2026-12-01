@@ -365,7 +365,7 @@ test("the allowance section says its state, held work and exclusions without bud
     assert.deepEqual(section, {
       summary,
       excluded:
-        "Direct work and project drafting runs are not charged to a task.",
+        "Direct work and project drafting runs are not charged to an item.",
       canSet,
       canRemove,
     });

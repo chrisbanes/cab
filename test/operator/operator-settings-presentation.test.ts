@@ -1339,7 +1339,7 @@ test("source failure copy matches JSON and advanced HTML without provider detail
   ] as const)
     assert.equal(
       sourceCredentialCopy(reason),
-      sourceCredentialExplanation(reason),
+      sourceCredentialExplanation(reason, "item"),
     );
 });
 
@@ -1742,14 +1742,14 @@ test("command network access reads the saved setting, what applies and what it e
 test("local listening reads the saved setting, what applies and each turn's admission", () => {
   assert.equal(
     projectLocalListeningLine(false),
-    "Local listening is disabled for this project's Claude Code task turns; Codex turns can listen only with command network access.",
+    "Local listening is disabled for this project's Claude Code item turns; Codex turns can listen only with command network access.",
   );
   assert.equal(
     projectLocalListeningLine(true),
-    "Local listening is enabled for this project's Claude Code task turns; Codex turns can listen only with command network access.",
+    "Local listening is enabled for this project's Claude Code item turns; Codex turns can listen only with command network access.",
   );
   assert.equal(
-    localListeningAppliesNote,
+    localListeningAppliesNote("task"),
     "Applies to Claude Code task turns admitted after the change; running turns keep their policy.",
   );
   assert.equal(
@@ -1783,7 +1783,7 @@ test("the sandbox level reads the saved level, what applies and each turn's admi
     projectSandboxLevelLine("escalate-auto-review"),
     /escalate-auto-review.*both harnesses/,
   );
-  assert.match(sandboxLevelAppliesNote, /admitted after the change/);
+  assert.match(sandboxLevelAppliesNote("task"), /admitted after the change/);
   assert.match(
     unsandboxedSupersededLine,
     /^Superseded while the sandbox level is unsandboxed/,

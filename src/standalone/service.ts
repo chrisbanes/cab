@@ -1831,9 +1831,11 @@ export class StandaloneService {
       let refusedAfter = 0;
       for (;;) {
         const page = db
-          .prepare(`SELECT sequence,workId FROM turn_requests
+          .prepare(
+            `SELECT sequence,workId FROM turn_requests
           WHERE sequence>? AND state='held' AND kind='assignment' AND draftTurn=0
-          ORDER BY sequence LIMIT 100`)
+          ORDER BY sequence LIMIT 100`,
+          )
           .all(refusedAfter) as Array<{ sequence: number; workId: string }>;
         if (!page.length) break;
         for (const request of page) {
@@ -3895,7 +3897,7 @@ export class StandaloneService {
       // An empty listing retires nothing and still records its receipt.
       if (shown.refusal && shown.refusal !== "nothing-to-retire")
         throw new DomainConflictError(
-          `${shown.refusal}: ${leftoverRetireRefusalText[shown.refusal]}`,
+          `${shown.refusal}: ${leftoverRetireRefusalText("task")[shown.refusal]}`,
         );
       if (leftoverDigest(shown) !== command.digest)
         throw new DomainConflictError(
@@ -5456,7 +5458,7 @@ export class StandaloneService {
         conditions.push({
           code: "external-action-uncertain",
           key: `external-action:${action.operationId}:${action.attempts}`,
-          reason: attentionNext["external-action-uncertain"].reason,
+          reason: attentionNext("task")["external-action-uncertain"].reason,
         });
     const held: string[] = [];
     const assignments = withoutWithdrawn(domain.assignments(taskId));
@@ -5503,7 +5505,7 @@ export class StandaloneService {
         // Stable while the same request waits, whatever other wait it shows; a recurrence after an
         // admission, a new total or a new first held request is a new episode, never one resolved.
         key: `allowance-exhausted:${taskId}:${allowance.version}:${allowance.charged + allowance.corrected}:${allowance.heldWorkIds[0]}`,
-        reason: attentionNext["allowance-exhausted"].reason,
+        reason: attentionNext("task")["allowance-exhausted"].reason,
       });
     if (this.hasNonStopTaskHold(taskId))
       held.push(`task hold: ${this.nonStopTaskHoldReason(taskId)}`);
@@ -5551,14 +5553,14 @@ export class StandaloneService {
       conditions.push({
         code: "creation-cap-reached",
         key: capRequest,
-        reason: attentionNext["creation-cap-reached"].reason,
+        reason: attentionNext("task")["creation-cap-reached"].reason,
       });
     const cancelled = coordination.cancelledBlockers(taskId);
     if (cancelled.length)
       conditions.push({
         code: "blocker-cancelled",
         key: `blocker-cancelled:${taskId}:${cancelled.join(",")}`,
-        reason: attentionNext["blocker-cancelled"].reason,
+        reason: attentionNext("task")["blocker-cancelled"].reason,
       });
     return conditions;
   }

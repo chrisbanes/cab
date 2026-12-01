@@ -26,17 +26,16 @@ const allowed: Record<string, { reason: string; lines?: string[] }> = {
       "the setting applies only to Claude Code turns because Codex has no loopback-only control",
     lines: [
       '"Codex has no loopback-only control: commands can listen on local ports, on any interface, only when command network access is enabled. The local listening setting does not change Codex turns.";',
-      '? "Local listening is enabled for this project\'s Claude Code task turns; Codex turns can listen only with command network access."',
-      ': "Local listening is disabled for this project\'s Claude Code task turns; Codex turns can listen only with command network access.";',
+      '`Local listening is ${enabled ? "enabled" : "disabled"} for this project\'s Claude Code item turns; Codex turns can listen only with command network access.`;',
     ],
   },
   [join("src", "operator", "sandbox-level-copy.ts")]: {
     reason:
       "the Codex grant lines of the unsandboxed and escalate sandbox levels",
     lines: [
-      '"A project at the unsandboxed level runs its Codex task turns with sandbox policy dangerFullAccess; the approval policy stays never. Draft, read-only and unbound turns stay strict.";',
-      '"A project at the escalate-approval level keeps its Codex task turns sandboxed, with an approval policy that allows only sandbox escalation: a turn can ask to run one command outside the sandbox. Draft, read-only and unbound turns stay strict.";',
-      '"A project at the escalate-auto-review level keeps its Codex task turns sandboxed, with an approval policy that allows only sandbox escalation, and reviewer auto_review decides each request instead of the operator. Draft, read-only and unbound turns stay strict.";',
+      "`A project at the unsandboxed level runs its Codex ${taskWords(noun).task} turns with sandbox policy dangerFullAccess; the approval policy stays never. Draft, read-only and unbound turns stay strict.`;",
+      "`A project at the escalate-approval level keeps its Codex ${taskWords(noun).task} turns sandboxed, with an approval policy that allows only sandbox escalation: a turn can ask to run one command outside the sandbox. Draft, read-only and unbound turns stay strict.`;",
+      "`A project at the escalate-auto-review level keeps its Codex ${taskWords(noun).task} turns sandboxed, with an approval policy that allows only sandbox escalation, and reviewer auto_review decides each request instead of the operator. Draft, read-only and unbound turns stay strict.`;",
       '"Codex records each decision with its risk level and rationale. A Codex denial offers an advisory overrule in the Inbox while its turn runs: the agent is told the exact action is approved, and its retry is reviewed again. The overrule is not yet proven against a live denial.",',
     ],
   },

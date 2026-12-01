@@ -141,8 +141,8 @@ export function executionHoldLines(
  */
 export function allowanceSection(a: ExecutionAllowance) {
   return {
-    summary: allowanceSummary(a),
-    excluded: allowanceExcludedText,
+    summary: allowanceSummary(a, "item"),
+    excluded: allowanceExcludedText("item"),
     canSet: a.state !== "history-unavailable",
     canRemove: a.total !== null,
   };

@@ -1441,7 +1441,7 @@ test("Task detail lists waits in order: Resume project confirms and sends one co
   const list = waits.locator(".wait-list li");
   assert.deepEqual(await list.locator("> span:first-child").allInnerTexts(), [
     "Project has no lead",
-    "Blocked by a task dependency",
+    "Blocked by an item dependency",
   ]);
   assert.equal(
     await list
@@ -1510,7 +1510,7 @@ test("Task detail lists waits in order: Resume project confirms and sends one co
   assert.equal(await waits.getByText("Project paused").count(), 0);
   // The dependency hold remains: Resume clears only the pause.
   assert.deepEqual(await list.locator("> span:first-child").allInnerTexts(), [
-    "Blocked by a task dependency",
+    "Blocked by an item dependency",
   ]);
   assert.deepEqual(d.dependencies(taskId), [blocker]);
   assert.equal(d.project(projectId).paused, 0);

@@ -356,7 +356,10 @@ test("the sandbox level is strict by default, operator-only and versioned throug
   const notes = JSON.stringify(
     (JSON.parse(readFileSync(on.out, "utf8")) as Json).preview.notes,
   );
-  for (const line of [...unsandboxedGrantLines, unsandboxedSupersededLine])
+  for (const line of [
+    ...unsandboxedGrantLines("task"),
+    unsandboxedSupersededLine,
+  ])
     assert.ok(notes.includes(line), line);
 
   // Choosing escalate-approval states each harness's grant, the Claude timeout limit and its risks.
@@ -368,7 +371,7 @@ test("the sandbox level is strict by default, operator-only and versioned throug
     { field: "sandbox", from: "strict", to: "escalate-approval" },
   ]);
   const escalateNotes = JSON.stringify(escalateDoc.preview.notes);
-  for (const line of escalateApprovalLines)
+  for (const line of escalateApprovalLines("task"))
     assert.ok(escalateNotes.includes(line), line);
   assert.equal(escalateNotes.includes(unsandboxedSupersededLine), false);
   r = await cli("rw", ["project", "apply", "--file", escalate.out]);
@@ -385,7 +388,7 @@ test("the sandbox level is strict by default, operator-only and versioned throug
     { field: "sandbox", from: "escalate-approval", to: "escalate-auto-review" },
   ]);
   const reviewedNotes = JSON.stringify(reviewedDoc.preview.notes);
-  for (const line of escalateAutoReviewLines)
+  for (const line of escalateAutoReviewLines("task"))
     assert.ok(reviewedNotes.includes(line), line);
   r = await cli("rw", ["project", "apply", "--file", reviewed.out]);
   assert.equal(r.code, 0, r.err + r.out);

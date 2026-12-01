@@ -195,7 +195,9 @@ export function WaitReasons({
                 <span className="wait-index" aria-hidden="true">
                   {i + 1}
                 </span>
-                <span className="wait-label">{waitLabels[wait.code]}</span>
+                <span className="wait-label">
+                  {waitLabels("item")[wait.code]}
+                </span>
                 <span className="wait-actions">
                   <WaitAction
                     wait={wait}
@@ -231,7 +233,7 @@ export function WaitReasons({
         <div className="wait-primary">
           <p className="small-heading">
             {prefix}
-            {waitLabels[first.code]}
+            {waitLabels("item")[first.code]}
           </p>
           <div className="wait-actions">
             <WaitAction
@@ -252,7 +254,7 @@ export function WaitReasons({
         <ul className="wait-list" aria-label="Also waiting on">
           {rest.map((wait) => (
             <li key={wait.code}>
-              <span>{waitLabels[wait.code]}</span>
+              <span>{waitLabels("item")[wait.code]}</span>
               <span className="wait-actions">
                 <WaitAction
                   wait={wait}

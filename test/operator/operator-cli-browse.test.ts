@@ -757,8 +757,8 @@ test("assignment get states the admitted sandbox level for both harnesses", asyn
   });
   const on = (await h.run(["assignment", "get", codexId])).out;
   assert.ok(on.includes("Admitted at the unsandboxed sandbox level."), on);
-  assert.ok(on.includes(codexUnsandboxedLine), on);
-  assert.ok(!on.includes(claudeUnsandboxedLine), on);
+  assert.ok(on.includes(codexUnsandboxedLine("task")), on);
+  assert.ok(!on.includes(claudeUnsandboxedLine("task")), on);
   assert.ok(on.includes(unsandboxedSupersededLine), on);
   // A strict admission states its level and no grant.
   s.f.seedPersistedState((db) => {
@@ -768,7 +768,7 @@ test("assignment get states the admitted sandbox level for both harnesses", asyn
   });
   const strict = (await h.run(["assignment", "get", codexId])).out;
   assert.ok(strict.includes("Admitted at the strict sandbox level."), strict);
-  assert.ok(!strict.includes(codexUnsandboxedLine), strict);
+  assert.ok(!strict.includes(codexUnsandboxedLine("task")), strict);
   assert.ok(!strict.includes(unsandboxedSupersededLine), strict);
   // An escalate-approval admission states the Codex escalation grant and supersedes nothing.
   s.f.seedPersistedState((db) => {
@@ -781,7 +781,7 @@ test("assignment get states the admitted sandbox level for both harnesses", asyn
     escalate.includes("Admitted at the escalate-approval sandbox level."),
     escalate,
   );
-  assert.ok(escalate.includes(codexEscalateApprovalLine), escalate);
+  assert.ok(escalate.includes(codexEscalateApprovalLine("task")), escalate);
   assert.ok(!escalate.includes(unsandboxedSupersededLine), escalate);
 });
 
@@ -793,7 +793,7 @@ test("project get shows the sandbox level and marks network access and local lis
   let out = await get();
   assert.match(row(out, "Sandbox level"), /:\s+Strict$/);
   assert.doesNotMatch(out, /superseded/i);
-  assert.ok(!out.includes(codexUnsandboxedLine));
+  assert.ok(!out.includes(codexUnsandboxedLine("task")));
   d.execute({
     type: "project.configure",
     actor: "operator",
@@ -807,8 +807,8 @@ test("project get shows the sandbox level and marks network access and local lis
   assert.match(row(out, "Command network access"), /superseded/);
   assert.match(row(out, "Local listening"), /superseded/);
   assert.match(out, /full filesystem, process, network and credential access/);
-  assert.ok(out.includes(codexUnsandboxedLine));
-  assert.ok(out.includes(claudeUnsandboxedLine));
+  assert.ok(out.includes(codexUnsandboxedLine("task")));
+  assert.ok(out.includes(claudeUnsandboxedLine("task")));
   // Escalate with approval states its lines, Claude staying strict, and supersedes nothing.
   d.execute({
     type: "project.configure",
@@ -821,8 +821,9 @@ test("project get shows the sandbox level and marks network access and local lis
   out = await get();
   assert.match(row(out, "Sandbox level"), /:\s+Escalate with approval$/);
   assert.doesNotMatch(out, /superseded/i);
-  for (const line of escalateApprovalLines) assert.ok(out.includes(line), line);
-  assert.ok(!out.includes(codexUnsandboxedLine));
+  for (const line of escalateApprovalLines("task"))
+    assert.ok(out.includes(line), line);
+  assert.ok(!out.includes(codexUnsandboxedLine("task")));
 });
 
 test("task get names the agent's assignment, execution and who acts next", async (t) => {

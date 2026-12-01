@@ -119,7 +119,7 @@ test("taskNextActor reads the List's next actor from the same attention codes", 
     assert.equal(read.text, text, JSON.stringify(codes));
     assert.equal(
       read.text,
-      nextActor(row.attention.codes, taskColumn(row)).text,
+      nextActor(row.attention.codes, taskColumn(row), "task").text,
     );
     assert.equal(read.operator, operatorNext(row));
   }
@@ -129,7 +129,10 @@ test("taskNextActor reads the List's next actor from the same attention codes", 
   ] as const) {
     const read = taskNextActor(data({ task: { state, version: 3 } }));
     assert.equal(read.text, text);
-    assert.equal(read.text, nextActor([], taskColumn(summary({ state }))).text);
+    assert.equal(
+      read.text,
+      nextActor([], taskColumn(summary({ state })), "task").text,
+    );
   }
 });
 

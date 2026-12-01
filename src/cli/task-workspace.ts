@@ -41,7 +41,7 @@ export function workspaceRecordLines(data: TaskRead["data"]): string[] {
           `Workspace: ${removalRecordText(records.removal, iso(records.removal.at))}`,
           ...records.removal.repositories.map(
             (r) =>
-              `  ${removalEvidenceText(r, names.get(r.repositoryId) ?? r.repositoryId)}`,
+              `  ${removalEvidenceText(r, names.get(r.repositoryId) ?? r.repositoryId, "task")}`,
           ),
         ]
       : []),
@@ -214,7 +214,7 @@ export const taskWorkspaceCommands = new Map<string, WriteCommand>([
               )
             : receipt.repositories.map(
                 (r) =>
-                  `  ${removalEvidenceText({ ...r, branch: null }, r.repositoryId)}`,
+                  `  ${removalEvidenceText({ ...r, branch: null }, r.repositoryId, "task")}`,
               );
         return writeOutput({
           request,

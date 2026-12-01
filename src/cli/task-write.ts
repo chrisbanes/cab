@@ -179,7 +179,10 @@ export function taskStatusLines(task: TaskData): [string, string][] {
       "Waiting",
       task.waits.length
         ? task.waits
-            .map((w) => waitLabels[w.code] + (w.detail ? ` (${w.detail})` : ""))
+            .map(
+              (w) =>
+                waitLabels("task")[w.code] + (w.detail ? ` (${w.detail})` : ""),
+            )
             .join(", ")
         : "none",
     ],
@@ -191,7 +194,7 @@ export function taskStatusLines(task: TaskData): [string, string][] {
 /** One `Waiting:` line per wait in the flow's order, then its detail, its Fix command or path, or what blocks it. */
 export function waitLines(waits: readonly Wait[], taskId: string): string[] {
   return waits.flatMap((w) => [
-    `Waiting: ${waitLabels[w.code]}`,
+    `Waiting: ${waitLabels("task")[w.code]}`,
     ...(w.detail ? [`  ${w.detail}`] : []),
     ...(w.fix ? cliFix(w.fix).map((line) => `  ${fixLine(line)}`) : []),
     ...w.links.map((link) =>
@@ -869,11 +872,12 @@ export const taskWriteCommands = new Map<string, WriteCommand>([
         if (!workId)
           throw new CliError(
             "conflict",
-            startAgainUnavailableText(refusal || "nothing-refused"),
+            startAgainUnavailableText(refusal || "nothing-refused", "task"),
             {
               fix: `${restartFix(
                 taskId,
-                startAgainUnavailable[refusal || "nothing-refused"].destination,
+                startAgainUnavailable("task")[refusal || "nothing-refused"]
+                  .destination,
               )} To replay a request whose reply was lost, repeat it with --work WORK and the same --request-id.`,
             },
           );
@@ -905,12 +909,16 @@ export const taskWriteCommands = new Map<string, WriteCommand>([
         );
         const refusal = task.reset;
         if (!reused && refusal && !refusal.available && refusal.reason)
-          throw new CliError("conflict", resetUnavailableText(refusal.reason), {
-            fix: restartFix(
-              taskId,
-              resetUnavailable[refusal.reason].destination,
-            ),
-          });
+          throw new CliError(
+            "conflict",
+            resetUnavailableText(refusal.reason, "task"),
+            {
+              fix: restartFix(
+                taskId,
+                resetUnavailable("task")[refusal.reason].destination,
+              ),
+            },
+          );
         const { receipt, request } = await withConflictRemedy(
           () =>
             sendCommand(ctx, session, {
@@ -1029,7 +1037,7 @@ export const taskWriteCommands = new Map<string, WriteCommand>([
           ],
           notes: [
             "Gates only new admissions; admitted work continues. Raising the total re-attempts held requests; nothing new is queued.",
-            allowanceExcludedText,
+            allowanceExcludedText("task"),
           ],
           data: {
             total: set?.total ?? null,

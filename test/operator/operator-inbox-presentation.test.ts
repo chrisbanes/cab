@@ -102,7 +102,7 @@ test("kind and action labels cover every request kind", () => {
   }
   for (const [code, action] of [
     ["execution-uncertain", "Inspect execution"],
-    ["stacked-blocker-failed", "Open task"],
+    ["stacked-blocker-failed", "Open item"],
     ["external-action-uncertain", "Refresh delivery or check the action"],
     ["unresolved-result", "Inspect execution"],
     ["completion-rejected", "Inspect execution"],
@@ -117,7 +117,7 @@ test("kind and action labels cover every request kind", () => {
       kind: "question",
       attentionCode: "question-delivery",
     }),
-    "View task",
+    "View item",
   );
 });
 

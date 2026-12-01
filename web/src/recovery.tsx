@@ -998,6 +998,7 @@ function RestartRecovery(
   const offered = task.state.data?.data.startAgain;
   const unsavedTurn = unsavedTurnHoldText(
     p.resource.state.data?.data.records ?? [],
+    "item",
   );
   if (
     !restart?.releasePending &&
@@ -1114,7 +1115,7 @@ export function AssignmentRecovery(
               <h2 className="small-heading">Next step</h2>
               <p className="body">
                 {data.assignment.requestRefusal
-                  ? requestRefusalText(data.assignment.requestRefusal)
+                  ? requestRefusalText(data.assignment.requestRefusal, "item")
                   : "cab interrupts a held turn and releases it on its own; then Start again continues the item. Release a generation that never sent a turn below."}
               </p>
               {data.assignment.requestRefusal && (
@@ -1130,7 +1131,10 @@ export function AssignmentRecovery(
                 {data.assignment.requestRefusal && (
                   <>
                     <p className="body">
-                      {requestRefusalText(data.assignment.requestRefusal)}
+                      {requestRefusalText(
+                        data.assignment.requestRefusal,
+                        "item",
+                      )}
                     </p>
                     <ActionLink
                       href={`/tasks/${data.taskId}`}

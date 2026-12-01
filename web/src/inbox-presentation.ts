@@ -39,7 +39,7 @@ export const requestActionLabel = (
         ? runtimeSettingsAction
         : item.kind === "workspace-maintenance"
           ? "Review blocking workspaces"
-          : attentionNext[
+          : attentionNext("item")[
               item.attentionCode ??
                 (item.kind === "intervention"
                   ? "execution-uncertain"
@@ -227,7 +227,7 @@ export function holdNotices(
       const about = task.waits.find((wait) => wait.code === code)?.detail;
       notices.push({
         id: code,
-        title: `Execution held (${heldLabels[code] ?? midSentence(waitLabels[code as WaitCode])})`,
+        title: `Execution held (${heldLabels[code] ?? midSentence(waitLabels("item")[code as WaitCode])})`,
         items: about ? [about] : [],
         detail: "Approving does not clear it.",
       });
@@ -326,7 +326,7 @@ export function taskAttentionProjection(
       .filter((hold) => !notices.some((notice) => notice.id === hold.kind)),
     attentionCodes = task.attention.codes.filter(
       (code) =>
-        attentionNext[code].operator &&
+        attentionNext("item")[code].operator &&
         code !== "question" &&
         code !== "approval" &&
         code !== "result-review" &&
@@ -355,7 +355,7 @@ export function taskAttentionProjection(
   )
     actions.push({
       id: "execution-uncertain",
-      title: attentionNext["execution-uncertain"].reason,
+      title: attentionNext("item")["execution-uncertain"].reason,
       kind: "action",
     });
   if (
@@ -375,13 +375,13 @@ export function taskAttentionProjection(
     )
       actions.push({
         id: code,
-        title: attentionNext[code].reason,
+        title: attentionNext("item")[code].reason,
         kind: "action",
       });
   for (const item of unresolvedResults)
     actions.push({
       id: `unresolved-result:${item.resultId}`,
-      title: attentionNext["unresolved-result"].reason,
+      title: attentionNext("item")["unresolved-result"].reason,
       kind: "action",
     });
   for (const request of completionPending)
@@ -539,9 +539,9 @@ export const taskContext = (
   next: !open
     ? null
     : task
-      ? nextActor(task.attention.codes, taskColumnOf(task)).text
+      ? nextActor(task.attention.codes, taskColumnOf(task), "item").text
       : item.attentionCode
-        ? (nextAttention([item.attentionCode])?.text ?? null)
+        ? (nextAttention([item.attentionCode], "item")?.text ?? null)
         : `Next: you · ${midSentence(requestActionLabel(item))}`,
 });
 

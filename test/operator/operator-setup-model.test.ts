@@ -743,7 +743,7 @@ test("the ready check states the recorded source credential with a settings link
       credential: credential({ usable: false, reason: "gh-not-signed-in" }),
     }),
     {
-      text: `GitHub source credential: GitHub CLI. ${sourceCredentialExplanation("gh-not-signed-in")}`,
+      text: `GitHub source credential: GitHub CLI. ${sourceCredentialExplanation("gh-not-signed-in", "item")}`,
       link,
     },
   );

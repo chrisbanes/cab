@@ -706,7 +706,7 @@ test("shared task reasons retain all current interventions and deduplicate uncer
       attention: { codes: [code], count: 1 },
     };
     assert.ok(
-      taskReasons(task).includes(attentionNext[code].reason),
+      taskReasons(task).includes(attentionNext("task")[code].reason),
       `current ${code} action is legible`,
     );
   }
@@ -721,7 +721,7 @@ test("shared task reasons retain all current interventions and deduplicate uncer
   };
   assert.ok(
     taskReasons(runtimeUnconfirmed).includes(
-      attentionNext["execution-uncertain"].reason,
+      attentionNext("task")["execution-uncertain"].reason,
     ),
   );
   const uncertainStop = {
@@ -735,7 +735,7 @@ test("shared task reasons retain all current interventions and deduplicate uncer
   };
   assert.equal(
     taskReasons(uncertainStop).filter(
-      (r) => r === attentionNext["execution-uncertain"].reason,
+      (r) => r === attentionNext("task")["execution-uncertain"].reason,
     ).length,
     1,
   );
@@ -752,7 +752,7 @@ test("shared task reasons retain all current interventions and deduplicate uncer
   };
   assert.equal(
     taskReasons(normalStop).includes(
-      attentionNext["execution-uncertain"].reason,
+      attentionNext("task")["execution-uncertain"].reason,
     ),
     false,
   );
@@ -774,7 +774,9 @@ test("shared task reasons retain all current interventions and deduplicate uncer
       },
     };
     for (const code of codes)
-      assert.ok(taskReasons(terminal).includes(attentionNext[code].reason));
+      assert.ok(
+        taskReasons(terminal).includes(attentionNext("task")[code].reason),
+      );
     assert.equal(
       taskReasons(terminal).some((r) =>
         /Draft: not Ready|dependency|Capacity is full/.test(r),
@@ -783,7 +785,7 @@ test("shared task reasons retain all current interventions and deduplicate uncer
     );
     assert.equal(
       taskReasons(terminal).filter(
-        (r) => r === attentionNext["execution-uncertain"].reason,
+        (r) => r === attentionNext("task")["execution-uncertain"].reason,
       ).length,
       1,
     );

@@ -1655,6 +1655,17 @@ views, with the list as the initial default.
 Keep known state and uncertainty legible and retain unfinished drafts across
 transient failures.
 
+The operator interface calls a task an item (ADR-1039); the CLI, the API and text the
+service writes keep task. Copy in `src/operator` that both the web and the CLI show takes the
+noun as an argument (`TaskNoun`): the web asks for item and the CLI and service for task.
+Copy only the web shows says item. Text the service writes into an API field, such as an
+Inbox reason, hold or refusal text, or a policy disclosure, says task, because the CLI prints
+the same JSON. The web says item for such a field only by writing its own sentence from a
+code the read already carries (an Inbox item's `attentionCode`, a refusal's reason code),
+never by rewriting the field's text, and a field that can carry text a user, an agent or a
+provider wrote is always shown as written. A cab-written field without a code is shown as the
+service wrote it.
+
 The operator UI is a React application at `/`, served with same-origin
 `/api/operator` JSON by the production `operator` command. Approval decisions, handback
 settlement, result-destination reconciliation and messages to delegated assignments
