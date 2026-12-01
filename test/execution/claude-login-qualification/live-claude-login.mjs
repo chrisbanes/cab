@@ -626,6 +626,8 @@ async function login() {
       }
       phase.durationMs = Date.now() - t0;
       phase.readiness = await readiness();
+      // A rewrite during the turn may be the job's own `claude` renewing the login.
+      phase.loginModifiedAtAfter = loginModifiedAt();
       // No later turn of this task: the result waits for review and the project is paused.
       await command({
         type: "project.configure",
@@ -651,11 +653,17 @@ async function login() {
       "service answers after restart",
     );
     await turn("restarted");
-    const restartedAt = observed.phases.at(-1).loginModifiedAt;
+    const restartedAt = observed.phases.at(-1).loginModifiedAtAfter;
     stage(`refresh window: ${refreshWaitMinutes} min`);
-    const refreshDeadline = Date.now() + refreshWaitMinutes * 60_000;
+    const windowStart = Date.now();
+    const refreshDeadline = windowStart + refreshWaitMinutes * 60_000;
     while (Date.now() < refreshDeadline && loginModifiedAt() === restartedAt)
       await sleep(30_000);
+    observed.refreshWindow = {
+      minutes: refreshWaitMinutes,
+      waitedMs: Date.now() - windowStart,
+      endedBy: loginModifiedAt() === restartedAt ? "deadline" : "rewrite",
+    };
     await turn("refreshed");
   } catch (error) {
     evidence.failure = String(error?.message ?? error).slice(0, 500);

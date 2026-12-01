@@ -184,11 +184,13 @@ export function classifyLogin(run) {
         : noTurn(restarted, "the restarted job");
 
   const refreshed = phase("refreshed");
+  // Rewritten while the restarted job ran: before the last turn, or during it.
   const changed =
-    refreshed?.loginModifiedAt &&
+    refreshed?.pid === restarted?.pid &&
     restarted?.loginModifiedAt &&
-    refreshed.loginModifiedAt > restarted.loginModifiedAt &&
-    refreshed.pid === restarted.pid;
+    [refreshed?.loginModifiedAt, refreshed?.loginModifiedAtAfter].some(
+      (at) => at && at > restarted.loginModifiedAt,
+    );
   out["refresh-turn"] = !refreshed
     ? cell("untested", "no turn after a refresh window")
     : !changed
