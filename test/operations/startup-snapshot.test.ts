@@ -857,11 +857,17 @@ function restoreDraftingSchema25(db: DatabaseSync) {
     DROP TABLE drafting_runs_new;`);
 }
 
+/** Level 41 added only the agent-owned change request table. */
+function undoAgentChangeRequests(db: DatabaseSync) {
+  db.exec("DROP TABLE delivery_change_requests");
+}
+
 /**
- * Level 40 removed routing and delegation: it dropped the routing wake indexes and lets cab
- * record a withdrawal. Restoring both gives the level 39 DDL verbatim.
+ * Undo level 41; level 40 removed routing and delegation: it dropped the routing wake indexes
+ * and lets cab record a withdrawal. Restoring both gives the level 39 DDL verbatim.
  */
 function undoDelegationRemoval(db: DatabaseSync) {
+  undoAgentChangeRequests(db);
   widenCheck(
     db,
     "assignment_withdrawals",
@@ -1072,10 +1078,12 @@ function restoreRequestSchema21(db: DatabaseSync) {
 
 /** The schema digest each migration level created. Append an entry with every level bump. */
 const SCHEMA_PINS: Record<number, string> = {
+  // The change requests agents opened themselves and registered.
+  41: "PENDING",
   // Routing and delegation removed: no routing wake indexes; cab records a withdrawal.
   40: "dd01ad5c3ca50de8ca9ee7ecfc8edb1ac3dc023e07c61a9072edf53e032a285d",
   // What settled a closed task's leftover execution.
-  39: "91072a8a756cf16a2a674c846cafc826b93d11bc54b213dba5b1166ca3708e95",
+  39: "21085732faa0bfd27c31f4bc8248245b775a894c3e93b7ea50ad68e94915b5c0",
   // The workspace generation, lifecycle event and maintenance operation tables, and the
   // archival hold's owner token.
   38: "b309bded2b802f5d286db17450407f99b2e11d800432b1671772d69549965464",
@@ -2314,6 +2322,35 @@ test("completed-recipient migration refuses an unknown CHECK atomically", async 
       assert.equal(schemaState(dirs.data), before);
     } finally {
       db.close();
+    }
+  } finally {
+    dirs.cleanup();
+  }
+});
+
+test("agent change request migration snapshots level 40 and adds the table empty", async () => {
+  const dirs = layout();
+  try {
+    await run(dirs.data, 40);
+    const before = new DatabaseSync(join(dirs.data, "standalone.sqlite"));
+    undoAgentChangeRequests(before);
+    before.close();
+    assert.equal(schemaDigest(dirs.data), SCHEMA_PINS[40]);
+    await run(dirs.data);
+    const snapshot = readStartupState(dirs.data)?.snapshot;
+    assert.equal(snapshot?.from, 40);
+    assert.ok(snapshot?.path);
+    assert.equal(schemaDigest(snapshot.path), SCHEMA_PINS[40]);
+    assert.equal(schemaDigest(dirs.data), SCHEMA_PINS[MIGRATION_LEVEL]);
+    const after = new DatabaseSync(join(dirs.data, "standalone.sqlite"));
+    try {
+      assert.equal(
+        after.prepare("SELECT count(*) n FROM delivery_change_requests").get()
+          ?.n,
+        0,
+      );
+    } finally {
+      after.close();
     }
   } finally {
     dirs.cleanup();

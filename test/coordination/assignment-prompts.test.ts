@@ -579,7 +579,7 @@ test("project lead prompt states each linked repository's delivery level and fol
       line(leadPrompt, ids.c!),
       /once the PR has no merge blockers, perform pr\.merge/,
     );
-    assert.match(line(leadPrompt, ids.d!), /no code-host actions are granted/);
+    assert.match(line(leadPrompt, ids.d!), /Not set up: cab grants no code-host actions here, so you deliver yourself/);
     assert.match(line(leadPrompt, ids.e!), /branch\.push \(allow\)/);
     assert.equal(
       leadPrompt.match(/three unsuccessful repairs of the same failure/g)
