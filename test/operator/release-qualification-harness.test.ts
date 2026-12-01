@@ -10,6 +10,7 @@ const {
   classifyTriage,
   classifyHaze,
   approvableCommand,
+  keepForMerge,
   passed,
   sendOrDeleteName,
 } = await import(pathToFileURL(resolve(directory, "outcomes.mjs")).href);
@@ -237,4 +238,20 @@ test("a resume that finds the change request still open leaves the merge unteste
     ].outcome,
     "untested",
   );
+});
+
+test("a Haze run keeps its root for the merge only when it should resume", () => {
+  const run = {
+    part: "haze",
+    phase: "awaiting-merge",
+    resumed: false,
+    pass: true,
+  };
+  assert.ok(keepForMerge(run));
+  // A failed initial run cleans up its own change request and branch.
+  assert.equal(keepForMerge({ ...run, pass: false }), false);
+  // A resumed run whose deadline passed stays resumable, though it failed.
+  assert.ok(keepForMerge({ ...run, resumed: true, pass: false }));
+  assert.equal(keepForMerge({ ...run, phase: "finished" }), false);
+  assert.equal(keepForMerge({ ...run, part: "triage" }), false);
 });

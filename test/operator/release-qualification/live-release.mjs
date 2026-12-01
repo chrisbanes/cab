@@ -37,7 +37,12 @@ import { createServer } from "node:net";
 import { arch, homedir, release, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { approvableCommand, classify, passed } from "./outcomes.mjs";
+import {
+  approvableCommand,
+  classify,
+  keepForMerge,
+  passed,
+} from "./outcomes.mjs";
 
 const args = process.argv.slice(2);
 const option = (name) =>
@@ -906,7 +911,12 @@ evidence.pass =
     part === "haze" ? ["cab followed it to merge and the task completed"] : [],
   );
 
-const keep = part === "haze" && state.phase === "awaiting-merge";
+const keep = keepForMerge({
+  part,
+  phase: state.phase,
+  resumed: Boolean(resumeRoot),
+  pass: evidence.pass,
+});
 if (keep) {
   state.observed = observed;
   saveState();

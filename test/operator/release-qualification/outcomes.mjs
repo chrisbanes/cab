@@ -248,3 +248,11 @@ export function passed(outcomes, optional = []) {
       (value.outcome === "untested" && optional.includes(key)),
   );
 }
+
+/**
+ * Whether a Haze run keeps its root for a resume: an initial run only when every other cell
+ * passed, and a resumed run whose merge deadline passed with the change request still open.
+ * Anything else is cleaned up, which closes the run's own draft and deletes its branch.
+ */
+export const keepForMerge = ({ part, phase, resumed, pass }) =>
+  part === "haze" && phase === "awaiting-merge" && (resumed || pass);

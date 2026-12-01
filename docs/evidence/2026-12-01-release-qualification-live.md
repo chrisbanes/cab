@@ -43,7 +43,8 @@ escalation reached the operator, so the earlier approval filter never decided an
 - **A resume deadline.** A resume whose deadline passes with the change request still open
   keeps the root for another resume and fails.
 - **Cleanup after a failure.** A failed run closes its own open draft change request and
-  deletes its branch.
+  deletes its branch. That includes an initial Haze run that opened and registered its change
+  request but failed another cell; only a passing initial run waits for the merge.
 
 ## Attempts
 
