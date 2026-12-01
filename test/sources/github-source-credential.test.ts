@@ -145,10 +145,14 @@ test("every resolution failure is safe, incomplete and makes no provider request
       { complete: false, blockers: [], reason },
       { status: "unknown", reason },
     ]);
-    const text = JSON.stringify(results) + sourceCredentialExplanation(reason);
+    const text =
+      JSON.stringify(results) + sourceCredentialExplanation(reason, "task");
     assert.equal(text.includes(fakeGhToken), false);
     assert.equal(text.includes("keyring failed"), false);
-    assert.match(sourceCredentialExplanation(reason), /Task source settings/);
+    assert.match(
+      sourceCredentialExplanation(reason, "task"),
+      /Task source settings/,
+    );
   }
 });
 

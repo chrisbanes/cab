@@ -770,7 +770,7 @@ export function SourceTab(p: TabProps & { observations: ObservationResource }) {
                 </option>
               ))}
             </DraftField>
-            <p className="metadata muted">{closureCompletionNote}</p>
+            <p className="metadata muted">{closureCompletionNote("item")}</p>
           </Panel>
         </div>
         <div className="settings-column">

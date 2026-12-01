@@ -286,14 +286,14 @@ const projectGet: BrowseCommand = {
         commandNetworkDisclosure,
         ...(d.sandbox === "unsandboxed"
           ? [
-              ...unsandboxedGrantLines,
+              ...unsandboxedGrantLines("task"),
               unsandboxedSupersededLine,
-              unsandboxedRisk,
+              unsandboxedRisk("task"),
             ]
           : d.sandbox === "escalate-approval"
-            ? escalateApprovalLines
+            ? escalateApprovalLines("task")
             : d.sandbox === "escalate-auto-review"
-              ? escalateAutoReviewLines
+              ? escalateAutoReviewLines("task")
               : []),
         "",
         d.profiles.length

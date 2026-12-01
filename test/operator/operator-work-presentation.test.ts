@@ -68,11 +68,11 @@ test("closure and dependency copy remains accurate for either issue tracker", ()
     );
     assert.doesNotMatch(taskReasons(task).join(" "), /GitHub|Jira/);
     assert.equal(
-      waitLabels["imported-blockers-blocked"],
+      waitLabels("task")["imported-blockers-blocked"],
       "Blocked by a source dependency",
     );
     assert.equal(
-      waitLabels["imported-blockers-unknown"],
+      waitLabels("task")["imported-blockers-unknown"],
       "Source dependencies unconfirmed",
     );
   }
@@ -212,7 +212,7 @@ test("columns follow the design order and Active tasks hides only terminal work"
 test("the next actor is derived from recorded attention and state only", () => {
   const next = (o: Overrides) => {
     const task = summary(o);
-    return nextActor(task.attention.codes, taskColumn(task)).text;
+    return nextActor(task.attention.codes, taskColumn(task), "task").text;
   };
   assert.equal(next({ codes: ["question"] }), "Next: you · answer question");
   assert.equal(
@@ -483,14 +483,17 @@ test("request-only refusal copy names Start again or its independent blocker", a
     reason: "Prepared against older revisions and never ran.",
   };
   assert.match(
-    requestRefusalText({ ...request, startAgain: { available: true } }),
+    requestRefusalText({ ...request, startAgain: { available: true } }, "task"),
     /never ran.*Start again is available/,
   );
   assert.match(
-    requestRefusalText({
-      ...request,
-      startAgain: { available: false, reason: "source-held" },
-    }),
+    requestRefusalText(
+      {
+        ...request,
+        startAgain: { available: false, reason: "source-held" },
+      },
+      "task",
+    ),
     /source.*held/,
   );
 });
@@ -501,7 +504,7 @@ test("a held turn with no saved turn ID says quiet time won't release it and nam
   );
   const held = { intentState: "held", threadId: "thread-1", turnId: null };
   assert.match(
-    unsavedTurnHoldText([held]) ?? "",
+    unsavedTurnHoldText([held], "task") ?? "",
     /quiet time won't release it.*reports the turn's ID and its end, or its process is verified to have exited.*end the runtime process.*Stop only keeps the task from continuing/,
   );
   // A saved turn keeps the quiet-period release; no saved thread never sent a turn.
@@ -510,7 +513,7 @@ test("a held turn with no saved turn ID says quiet time won't release it and nam
     { ...held, threadId: null },
     { ...held, intentState: "resolved-failed" },
   ])
-    assert.equal(unsavedTurnHoldText([record]), null);
+    assert.equal(unsavedTurnHoldText([record], "task"), null);
 });
 
 test("the built-in project reads as no project in names and the Inbox's project count", () => {

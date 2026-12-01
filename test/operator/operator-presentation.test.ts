@@ -297,7 +297,7 @@ test("every wait label reads right mid-sentence, keeping proper nouns", () => {
       "assignment agent not permitted · edit Permitted agents in project Settings",
     "assignment-held": "assignment held",
     "assignment-recovery-unresolved": "assignment recovery unresolved",
-    "local-dependency": "blocked by a task dependency",
+    "local-dependency": "blocked by an item dependency",
     "imported-blockers-blocked": "blocked by a source dependency",
     "imported-blockers-unknown": "source dependencies unconfirmed",
     "source-held": "held by the source",
@@ -306,7 +306,7 @@ test("every wait label reads right mid-sentence, keeping proper nouns", () => {
     capacity: "capacity full",
   };
   for (const code of waitCodes)
-    assert.equal(midSentence(waitLabels[code]), expected[code], code);
+    assert.equal(midSentence(waitLabels("item")[code]), expected[code], code);
   // A word that merely starts like a proper noun is not one.
   assert.equal(midSentence("Githubless"), "githubless");
   assert.equal(midSentence("Claude"), "Claude");

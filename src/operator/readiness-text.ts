@@ -4,6 +4,7 @@ import type {
   selectionCountsSchema,
   taskReadinessSchema,
 } from "./contracts.js";
+import { type TaskNoun, taskWords } from "./task-noun.js";
 
 /**
  * The one wording of readiness counts, the zero-match warning and unmet reasons, shared
@@ -140,6 +141,7 @@ export function selectionCountsText(counts: Counts, rule: RuleView) {
 
 /** Only a complete read with open items and none matching a known rule warns. */
 export function zeroMatchWarning(
+  noun: TaskNoun,
   counts: Counts | null,
   rule: RuleView,
   projectSelections?: readonly ProjectSelection[],
@@ -157,8 +159,8 @@ export function zeroMatchWarning(
     ? projectFieldSelectionGap(rule.conditions, projectSelections, true)
     : null;
   return gap
-    ? `No open item matches the readiness rule (${ruleText(rule)}); ${projectFieldSelectionSummaryCause(rule.mode, gap)} Imported tasks stay Draft until one does.`
-    : `No open item matches the readiness rule (${ruleText(rule)}); imported tasks stay Draft until one does.`;
+    ? `No open item matches the readiness rule (${ruleText(rule)}); ${projectFieldSelectionSummaryCause(rule.mode, gap)} Imported ${taskWords(noun).tasks} stay Draft until one does.`
+    : `No open item matches the readiness rule (${ruleText(rule)}); imported ${taskWords(noun).tasks} stay Draft until one does.`;
 }
 
 /** "needs label `ready`" or "needs any of …"; null unless the rule is known and unmet. */

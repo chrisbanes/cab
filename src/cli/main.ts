@@ -948,7 +948,7 @@ async function run(
         `Execution: ${read.data.execution.state}${held.length ? `; held: ${held.join(", ")}` : ""}`,
         ...(read.data.executionAllowance
           ? [
-              `Allowance: ${allowanceSummary(read.data.executionAllowance)} (version ${read.data.executionAllowance.version}; ${allowanceExcludedText})`,
+              `Allowance: ${allowanceSummary(read.data.executionAllowance, "task")} (version ${read.data.executionAllowance.version}; ${allowanceExcludedText("task")})`,
             ]
           : []),
         `Next:    ${next.text}${next.operator ? ` (cab inbox list --project ${task.projectId})` : ""}`,

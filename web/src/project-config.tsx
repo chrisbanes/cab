@@ -598,7 +598,7 @@ function GeneralTab(p: TabProps) {
                 />
                 <p className="metadata muted">
                   {projectLocalListeningLine(data.localListening)}{" "}
-                  {localListeningAppliesNote} {localListeningLimit}
+                  {localListeningAppliesNote("item")} {localListeningLimit}
                   {unsandboxed && ` ${unsandboxedSupersededLine}`}
                 </p>
               </>
@@ -614,9 +614,11 @@ function GeneralTab(p: TabProps) {
                 </DraftField>
                 <p className="metadata muted">
                   {projectSandboxLevelLine(data.sandbox)}{" "}
-                  {sandboxLevelAppliesNote} {unsandboxedGrantLines.join(" ")}{" "}
-                  {unsandboxedRisk} {escalateApprovalLines.join(" ")}{" "}
-                  {escalateAutoReviewLines.join(" ")}
+                  {sandboxLevelAppliesNote("item")}{" "}
+                  {unsandboxedGrantLines("item").join(" ")}{" "}
+                  {unsandboxedRisk("item")}{" "}
+                  {escalateApprovalLines("item").join(" ")}{" "}
+                  {escalateAutoReviewLines("item").join(" ")}
                 </p>
               </>
             )}
@@ -702,7 +704,7 @@ function GeneralTab(p: TabProps) {
                 Run this project's item turns unsandboxed?
               </DialogTitle>
               <DialogDescription className="body">
-                {unsandboxedRisk} {sandboxLevelAppliesNote}
+                {unsandboxedRisk("item")} {sandboxLevelAppliesNote("item")}
               </DialogDescription>
               <div className="stop-dialog-actions">
                 <Button

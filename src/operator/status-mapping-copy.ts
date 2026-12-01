@@ -3,7 +3,8 @@ import { projectFieldChangedReason } from "./github-reasons.js";
 
 /**
  * The one wording for the status mapping (SPEC "Status mapping"). The server refusal, the web
- * editor and the task's delivery actions import it, so every surface reads the same.
+ * editor and the task's delivery actions import it, so every surface reads the same. Copy only
+ * the web reads says item (ADR-1039).
  */
 export const statusEventLabels: Record<StatusMappingEvent, string> = {
   turnStarted: "First turn started",
@@ -13,10 +14,10 @@ export const statusEventLabels: Record<StatusMappingEvent, string> = {
 };
 
 export const statusEventHints: Record<StatusMappingEvent, string> = {
-  turnStarted: "In flight: the Status must still make the task Ready.",
-  handedBack: "In flight: the Status must still make the task Ready.",
-  held: "May remove readiness: the task then waits until it is Ready again.",
-  done: "Written while the task is Ready, or once it is done and its issue is closed. May remove readiness.",
+  turnStarted: "In flight: the Status must still make the item Ready.",
+  handedBack: "In flight: the Status must still make the item Ready.",
+  held: "May remove readiness: the item then waits until it is Ready again.",
+  done: "Written while the item is Ready, or once it is done and its issue is closed. May remove readiness.",
 };
 
 /** Why a mapped option cannot be saved, naming the event and the option. */
@@ -78,24 +79,24 @@ export const statusMappingAuthorityLine = (
 /** What the mapping does and does not do, beside its editor. */
 export const statusMappingBoundary = [
   "cab writes the Status, not an agent. Saving the mapping is the authority for these writes; no delivery grant is needed.",
-  "It writes only for tasks that are already Ready, or Done once the task is done and its issue is closed, and never makes a task Ready. In-flight events must name an option the readiness rule accepts.",
-  "Immediately before writing it reads the Status again. If the card moved on GitHub since cab last saw it, the write is skipped and the task says so.",
-  "A write whose result is not proved shows on the task but does not hold it or block the next write.",
+  "It writes only for items that are already Ready, or Done once the item is done and its issue is closed, and never makes an item Ready. In-flight events must name an option the readiness rule accepts.",
+  "Immediately before writing it reads the Status again. If the card moved on GitHub since cab last saw it, the write is skipped and the item says so.",
+  "A write whose result is not proved shows on the item but does not hold it or block the next write.",
 ];
 
 /** The Jira variant of the boundary. */
 export const jiraStatusMappingBoundary = [
   "cab moves the issue, not an agent. Saving the mapping is the authority for these writes; no delivery grant is needed.",
-  "It writes only for tasks that are already Ready, or Done once the task is done and its issue is closed, and never makes a task Ready. In-flight events must name a status the readiness rule accepts.",
-  "Immediately before writing it reads the issue and its transitions. The write is skipped, and the task says so, if the status changed in Jira since cab last saw it, the issue is already there, or not exactly one transition reaches the status.",
-  "A write whose result is not proved shows on the task but does not hold it or block the next write.",
+  "It writes only for items that are already Ready, or Done once the item is done and its issue is closed, and never makes an item Ready. In-flight events must name a status the readiness rule accepts.",
+  "Immediately before writing it reads the issue and its transitions. The write is skipped, and the item says so, if the status changed in Jira since cab last saw it, the issue is already there, or not exactly one transition reaches the status.",
+  "A write whose result is not proved shows on the item but does not hold it or block the next write.",
 ];
 
 export const statusMappingCaveat =
-  "cab writes only for tasks that are already Ready, except Done on a closed issue. If a Project filter excludes an in-flight Status, the task leaves the source on the next sync and is held.";
+  "cab writes only for items that are already Ready, except Done on a closed issue. If a Project filter excludes an in-flight Status, the item leaves the source on the next sync and is held.";
 
 export const jiraStatusMappingCaveat =
-  "cab writes only for tasks that are already Ready, except Done on a closed issue. If a query excludes an in-flight status, the task leaves the source on the next sync and is held.";
+  "cab writes only for items that are already Ready, except Done on a closed issue. If a query excludes an in-flight status, the item leaves the source on the next sync and is held.";
 
 /** The label of a task's status-mapping write; the board is reflected, not driven. */
 export const statusMappingActionLabel = "Status mapping";

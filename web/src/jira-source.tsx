@@ -494,7 +494,7 @@ export function JiraSourceTab(
                 </option>
               ))}
             </DraftField>
-            <p className="metadata muted">{closureCompletionNote}</p>
+            <p className="metadata muted">{closureCompletionNote("item")}</p>
             <div className="settings-actions">
               <Button
                 type="button"

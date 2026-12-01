@@ -73,6 +73,7 @@ export function workspaceRecordRows(
               removalEvidenceText(
                 r,
                 names.get(r.repositoryId) ?? r.repositoryId,
+                "item",
               ),
             ),
           },

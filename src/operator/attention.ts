@@ -5,6 +5,7 @@ import type {
   TaskInboxItem,
   WorkspaceMaintenanceInboxItem,
 } from "./contracts.js";
+import { type TaskNoun, taskWords } from "./task-noun.js";
 
 /** A task's attention codes, in the precedence that names who acts next. */
 export const attentionCodes = [
@@ -32,99 +33,101 @@ export const attentionCodeSchema = z.enum(attentionCodes);
  * the rest, and only those raise Inbox interventions. A recorded answer still keeps its Inbox
  * question item, labelled from this table.
  */
-export const attentionNext: Record<
+export const attentionNext = (
+  noun: TaskNoun,
+): Record<
   AttentionCode,
   { operator: boolean; action: string; reason: string; inboxAction: string }
-> = {
-  "execution-uncertain": {
-    operator: true,
-    action: "inspect execution",
-    reason: "Execution ownership is uncertain",
-    inboxAction: "Inspect execution",
-  },
-  "execution-not-settled": {
-    operator: true,
-    action: "retire leftover execution",
-    reason: "Leftover execution is not settled",
-    inboxAction: "Retire leftover execution",
-  },
-  "not-started": {
-    operator: true,
-    action: "start again",
-    reason:
-      "Refused before it ran, or its held turn was released; Start again queues it",
-    inboxAction: "Start again",
-  },
-  "allowance-exhausted": {
-    operator: true,
-    action: "set the execution allowance",
-    reason:
-      "The task's execution allowance holds a new turn; admitted work continues",
-    inboxAction: "Set execution allowance",
-  },
-  // History only: raised before stacking was removed, and resolved at upgrade.
-  "stacked-blocker-failed": {
-    operator: true,
-    action: "no action; stacking was removed",
-    reason: "A stacked blocker failed before stacking was removed",
-    inboxAction: "Open task",
-  },
-  "external-action-uncertain": {
-    operator: true,
-    action: "Refresh delivery or check the action",
-    reason: "External action outcome is unknown",
-    inboxAction: "Refresh delivery or check the action",
-  },
-  approval: {
-    operator: true,
-    action: "review material & decide",
-    reason: "Approval needs a decision",
-    inboxAction: "Review material & decide",
-  },
-  question: {
-    operator: true,
-    action: "answer question",
-    reason: "Question needs an answer",
-    inboxAction: "Answer question",
-  },
-  "result-review": {
-    operator: true,
-    action: "review result",
-    reason: "Result needs your review",
-    inboxAction: "Review result",
-  },
-  "unresolved-result": {
-    operator: true,
-    action: "resolve result destination",
-    reason: "Result destination needs attention",
-    inboxAction: "Inspect execution",
-  },
-  "completion-rejected": {
-    operator: true,
-    action: "review rejected completion",
-    reason: "Completion requires review",
-    inboxAction: "Inspect execution",
-  },
-  "creation-cap-reached": {
-    operator: true,
-    action: "review the items its agents created",
-    reason:
-      "Its agents created the most items allowed beneath it; cab refuses more",
-    inboxAction: "Open item",
-  },
-  "blocker-cancelled": {
-    operator: true,
-    action: "remove or reopen the cancelled blocker",
-    reason:
-      "An item this item waits on was cancelled, so it would wait for ever",
-    inboxAction: "Open item",
-  },
-  "question-delivery": {
-    operator: false,
-    action: "delivering answer",
-    reason: "Answer recorded; delivery to the agent is pending",
-    inboxAction: "View task",
-  },
+> => {
+  const w = taskWords(noun);
+  return {
+    "execution-uncertain": {
+      operator: true,
+      action: "inspect execution",
+      reason: "Execution ownership is uncertain",
+      inboxAction: "Inspect execution",
+    },
+    "execution-not-settled": {
+      operator: true,
+      action: "retire leftover execution",
+      reason: "Leftover execution is not settled",
+      inboxAction: "Retire leftover execution",
+    },
+    "not-started": {
+      operator: true,
+      action: "start again",
+      reason:
+        "Refused before it ran, or its held turn was released; Start again queues it",
+      inboxAction: "Start again",
+    },
+    "allowance-exhausted": {
+      operator: true,
+      action: "set the execution allowance",
+      reason: `The ${w.task}'s execution allowance holds a new turn; admitted work continues`,
+      inboxAction: "Set execution allowance",
+    },
+    // History only: raised before stacking was removed, and resolved at upgrade.
+    "stacked-blocker-failed": {
+      operator: true,
+      action: "no action; stacking was removed",
+      reason: "A stacked blocker failed before stacking was removed",
+      inboxAction: `Open ${w.task}`,
+    },
+    "external-action-uncertain": {
+      operator: true,
+      action: "Refresh delivery or check the action",
+      reason: "External action outcome is unknown",
+      inboxAction: "Refresh delivery or check the action",
+    },
+    approval: {
+      operator: true,
+      action: "review material & decide",
+      reason: "Approval needs a decision",
+      inboxAction: "Review material & decide",
+    },
+    question: {
+      operator: true,
+      action: "answer question",
+      reason: "Question needs an answer",
+      inboxAction: "Answer question",
+    },
+    "result-review": {
+      operator: true,
+      action: "review result",
+      reason: "Result needs your review",
+      inboxAction: "Review result",
+    },
+    "unresolved-result": {
+      operator: true,
+      action: "resolve result destination",
+      reason: "Result destination needs attention",
+      inboxAction: "Inspect execution",
+    },
+    "completion-rejected": {
+      operator: true,
+      action: "review rejected completion",
+      reason: "Completion requires review",
+      inboxAction: "Inspect execution",
+    },
+    "creation-cap-reached": {
+      operator: true,
+      action: `review the ${w.tasks} its agents created`,
+      reason: `Its agents created the most ${w.tasks} allowed beneath it; cab refuses more`,
+      inboxAction: `Open ${w.task}`,
+    },
+    "blocker-cancelled": {
+      operator: true,
+      action: "remove or reopen the cancelled blocker",
+      reason: `${w.ATask} this ${w.task} waits on was cancelled, so it would wait for ever`,
+      inboxAction: `Open ${w.task}`,
+    },
+    "question-delivery": {
+      operator: false,
+      action: "delivering answer",
+      reason: "Answer recorded; delivery to the agent is pending",
+      inboxAction: `View ${w.task}`,
+    },
+  };
 };
 
 /**
@@ -133,6 +136,7 @@ export const attentionNext: Record<
  */
 export function nextAttention(
   codes: readonly AttentionCode[],
+  noun: TaskNoun,
   uncertainColumn = false,
 ) {
   const code = attentionCodes.find(
@@ -140,7 +144,7 @@ export function nextAttention(
       codes.includes(c) || (c === "execution-uncertain" && uncertainColumn),
   );
   if (!code) return undefined;
-  const next = attentionNext[code];
+  const next = attentionNext(noun)[code];
   return {
     code,
     operator: next.operator,
@@ -158,7 +162,7 @@ export const interventionCode = (codes: readonly AttentionCode[]) =>
       c !== "question" &&
       c !== "approval" &&
       c !== "result-review" &&
-      attentionNext[c].operator &&
+      attentionNext("task")[c].operator &&
       codes.includes(c),
   );
 

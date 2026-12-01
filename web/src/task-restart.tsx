@@ -104,7 +104,7 @@ export function StartAgainAction({
     offer?.available && offer.workId !== sentFor && !uncertain ? null : outcome;
   const unavailable =
     offer && !offer.available && offer.reason
-      ? startAgainUnavailable[offer.reason]
+      ? startAgainUnavailable("item")[offer.reason]
       : undefined;
   return (
     <div className="decision" data-start-again>
@@ -213,7 +213,9 @@ export function ResetTask({
     },
   );
   if (!offer) return null;
-  const unavailable = offer.reason ? resetUnavailable[offer.reason] : undefined;
+  const unavailable = offer.reason
+    ? resetUnavailable("item")[offer.reason]
+    : undefined;
   // An open dialog stays: a recorded reset makes the offer unavailable under its confirmation,
   // and so does an unconfirmed one, which must stay reachable to be checked.
   // Closed, the header only says why in a tooltip; the Execution link beside it leads to recovery.

@@ -177,7 +177,10 @@ const sourcesCommand: BrowseCommand = {
                   ? [
                       [
                         "Credential reason",
-                        sourceCredentialExplanation(source.credential.reason),
+                        sourceCredentialExplanation(
+                          source.credential.reason,
+                          "task",
+                        ),
                       ] as [string, string],
                     ]
                   : []),
@@ -194,7 +197,7 @@ const sourcesCommand: BrowseCommand = {
           ["Readiness", readinessText(source.readiness)],
           ["Closed issues at import", closedIssueLabels[source.closedIssues]],
         ] as [string, string][]),
-        closureCompletionNote,
+        closureCompletionNote("task"),
         "",
         source.selections.length
           ? table(
@@ -226,7 +229,12 @@ const sourcesCommand: BrowseCommand = {
             )
           : "No selections.",
         ...observations.flatMap((o) => {
-          const warning = zeroMatchWarning(o.counts, rule, source.selections);
+          const warning = zeroMatchWarning(
+            "task",
+            o.counts,
+            rule,
+            source.selections,
+          );
           return warning
             ? [
                 `${unavailable(o.selectionId)}: ${warning} Change readiness with 'cab project prepare-source'.`,
@@ -725,7 +733,7 @@ export const sourceWriteCommands = new Map<string, WriteCommand>([
             const reason = source.credential?.reason ?? "missing-credential";
             throw new CliError(
               "conflict",
-              sourceCredentialExplanation(reason),
+              sourceCredentialExplanation(reason, "task"),
               {
                 fix: `Fix the credential as described above, then run 'cab project preview-source ${projectId}' again.`,
               },
@@ -753,7 +761,7 @@ export const sourceWriteCommands = new Map<string, WriteCommand>([
           )
             throw new CliError(
               "conflict",
-              sourceCredentialExplanation(error.extra.credentialReason),
+              sourceCredentialExplanation(error.extra.credentialReason, "task"),
               {
                 ...error.extra,
                 fix: `Fix the credential as described above, then run 'cab project preview-source ${projectId}' again.`,

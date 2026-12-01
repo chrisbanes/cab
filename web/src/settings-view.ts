@@ -406,6 +406,7 @@ export function projectStateSummary(
         ? "Set or change the credential in Item source settings, then preview this source version."
         : observed?.selections.some((o) =>
               zeroMatchWarning(
+                "item",
                 o.counts,
                 observed.readiness,
                 c.source.selections,
@@ -477,7 +478,7 @@ export function sourceCredentialCopy(reason: string | null | undefined) {
     case "gh-not-installed":
     case "gh-not-signed-in":
     case "gh-unreadable":
-      return sourceCredentialExplanation(reason);
+      return sourceCredentialExplanation(reason, "item");
     default:
       return "Source credential status is unavailable. Reload before previewing.";
   }

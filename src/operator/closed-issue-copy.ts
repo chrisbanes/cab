@@ -1,3 +1,4 @@
+import { type TaskNoun, taskWords } from "./task-noun.js";
 /** The closed-issue setting's options; the setting decides only first import. */
 export const closedIssueLabels = {
   skip: "Skip",
@@ -5,8 +6,8 @@ export const closedIssueLabels = {
 } as const;
 
 /** What happens to an imported task when its issue closes, whatever the import setting. */
-export const closureCompletionNote =
-  "An imported task completes when its issue closes, once its work and delivery have settled.";
+export const closureCompletionNote = (noun: TaskNoun) =>
+  `An imported ${taskWords(noun).task} completes when its issue closes, once its work and delivery have settled.`;
 
 export type ClosureWait =
   | { kind: "change-request"; number: number }

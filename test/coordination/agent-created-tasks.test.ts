@@ -267,7 +267,7 @@ test("creation beneath a root task stops at the cap and asks the operator on the
     );
     assert.ok(request && request.kind === "intervention");
     assert.equal(request.attentionCode, "creation-cap-reached");
-    assert.match(request.reason ?? "", /most items allowed/);
+    assert.match(request.reason ?? "", /most tasks allowed/);
     assert.equal(request.dismissible, true);
     await api.execute({
       type: "inbox.dismiss",

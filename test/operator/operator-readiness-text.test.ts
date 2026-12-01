@@ -83,7 +83,11 @@ test("selection counts name observed, open and matching items for every rule kin
     /readiness match unknown until the selection is previewed and read again/,
   );
   assert.equal(
-    zeroMatchWarning(counts({ matching: null }), rule("all", label("a"))),
+    zeroMatchWarning(
+      "task",
+      counts({ matching: null }),
+      rule("all", label("a")),
+    ),
     null,
   );
   assert.match(
@@ -95,18 +99,23 @@ test("selection counts name observed, open and matching items for every rule kin
 test("the zero-match warning needs a complete read, open items, no match and a known rule", () => {
   const ready = rule("all", label("ready"));
   assert.equal(
-    zeroMatchWarning(counts(), ready),
+    zeroMatchWarning("task", counts(), ready),
     "No open item matches the readiness rule (label `ready`); imported tasks stay Draft until one does.",
   );
-  assert.equal(zeroMatchWarning(counts({ complete: false }), ready), null);
-  assert.equal(zeroMatchWarning(counts({ open: 0 }), ready), null);
-  assert.equal(zeroMatchWarning(counts({ matching: 1 }), ready), null);
-  assert.equal(zeroMatchWarning(counts(), { kind: "none" }), null);
   assert.equal(
-    zeroMatchWarning(counts({ matching: null }), { kind: "unavailable" }),
+    zeroMatchWarning("task", counts({ complete: false }), ready),
     null,
   );
-  assert.equal(zeroMatchWarning(null, ready), null);
+  assert.equal(zeroMatchWarning("task", counts({ open: 0 }), ready), null);
+  assert.equal(zeroMatchWarning("task", counts({ matching: 1 }), ready), null);
+  assert.equal(zeroMatchWarning("task", counts(), { kind: "none" }), null);
+  assert.equal(
+    zeroMatchWarning("task", counts({ matching: null }), {
+      kind: "unavailable",
+    }),
+    null,
+  );
+  assert.equal(zeroMatchWarning("task", null, ready), null);
 });
 
 test("missing Project selections describe all and any conditions accurately", () => {
@@ -191,22 +200,27 @@ test("zero-match context names missing or inactive Project selections without gu
     "a matching Project in the draft counts before activation",
   );
   assert.match(
-    zeroMatchWarning(counts(), rule("all", field), [
+    zeroMatchWarning("task", counts(), rule("all", field), [
       { kind: "repository", descriptor: "R_1", active: true },
     ]) ?? "",
     /Project field condition references GitHub Project P_1 with no active selection/,
   );
   assert.match(
-    zeroMatchWarning(counts(), rule("any", field), [
+    zeroMatchWarning("task", counts(), rule("any", field), [
       { kind: "project", descriptor: "P_1", active: false },
     ]) ?? "",
     /Project field condition references inactive GitHub Project P_1/,
   );
   assert.equal(
-    zeroMatchWarning(counts({ complete: false }), rule("all", field), []),
+    zeroMatchWarning(
+      "task",
+      counts({ complete: false }),
+      rule("all", field),
+      [],
+    ),
     null,
   );
-  assert.equal(zeroMatchWarning(null, rule("all", field), []), null);
+  assert.equal(zeroMatchWarning("task", null, rule("all", field), []), null);
   assert.equal(
     projectFieldSelectionGap(
       rule("all", label("ready")).conditions,

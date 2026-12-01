@@ -115,7 +115,7 @@ function TaskFacts({
   hideOperatorNext?: boolean;
 }) {
   // The Next line names who acts; a task nobody must act on shows none (the task strip still says so).
-  const next = nextActor(task.attention.codes, taskColumn(task));
+  const next = nextActor(task.attention.codes, taskColumn(task), "item");
   return (
     <>
       {taskReasonItems(task)

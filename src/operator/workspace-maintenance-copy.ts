@@ -1,5 +1,6 @@
 import type { WorkspaceMaintenanceReason } from "../core/inbox-lifecycle.js";
 import type { TaskWorkspaceRecords } from "./contracts.js";
+import { type TaskNoun, taskWords } from "./task-noun.js";
 
 type Removal = NonNullable<TaskWorkspaceRecords["removal"]>;
 type Trim = NonNullable<TaskWorkspaceRecords["trim"]>;
@@ -32,13 +33,14 @@ export function removalEvidenceText(
     "kind" | "commit" | "branch"
   > & { discardedHead?: string | undefined },
   name: string,
+  noun: TaskNoun,
 ): string {
   const branch = repository.branch ?? "[branch unavailable]";
   return repository.kind === "pushed"
     ? `${name}: pushed to ${branch} at ${repository.commit}`
     : repository.kind === "discarded"
       ? `${name}: unpushed work${repository.discardedHead ? ` at ${repository.discardedHead}` : ""} discarded by the operator; reprovisions at ${branch} ${repository.commit}`
-      : `${name}: no task commits beyond ${branch} at ${repository.commit}`;
+      : `${name}: no ${taskWords(noun).task} commits beyond ${branch} at ${repository.commit}`;
 }
 
 /** Each maintenance blocker's reason, as the Inbox, CLI and notifications name it. */

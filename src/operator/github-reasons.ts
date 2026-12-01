@@ -12,7 +12,8 @@ export {
 
 /**
  * Why a task's issue comment cannot be posted, as the server decides it. Shared by the task
- * read's schema and the web, like `wait-reasons.ts`. The state of a source's last read has its
+ * read's schema and the web, like `wait-reasons.ts`. Only the web shows these sentences, so
+ * they say item (ADR-1039). The state of a source's last read has its
  * own record below (`sourceStates`); it does not widen `CommentReasonCode`.
  */
 export const commentReasonCodes = [
@@ -24,9 +25,9 @@ export const commentReasonCodes = [
 export type CommentReasonCode = (typeof commentReasonCodes)[number];
 
 export const commentReasonSentences: Record<CommentReasonCode, string> = {
-  "no-source-issue": "This task has no issue to comment on.",
+  "no-source-issue": "This item has no issue to comment on.",
   "no-comment-grant": "This project doesn't permit issue comments.",
-  held: "Comments wait while the task's admission or delivery is held.",
+  held: "Comments wait while the item's admission or delivery is held.",
   "no-delivery-credential": "This project has no delivery credential set.",
 };
 
@@ -56,7 +57,7 @@ export function commentAvailability(
         : undefined) ??
       (policy?.reason
         ? `${policy.reason}.`
-        : "Comments aren't available for this task."),
+        : "Comments aren't available for this item."),
   };
 }
 

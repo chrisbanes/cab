@@ -1486,7 +1486,7 @@ test("Sync and GitHub source show stored readiness counts and a zero-match warni
   await f.service.refreshGitHub();
   const counts = "3 observed · 3 open · 0 match label `ready`";
   const warning =
-    "No open item matches the readiness rule (label `ready`); imported tasks stay Draft until one does.";
+    "No open item matches the readiness rule (label `ready`); imported items stay Draft until one does.";
   await page.goto(
     web.origin + resolve("/projects/:atlas/settings?tab=sync", ids),
   );

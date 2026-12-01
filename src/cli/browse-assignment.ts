@@ -209,16 +209,19 @@ const assignmentGet: BrowseCommand = {
               ...(g?.sandbox === "unsandboxed"
                 ? [
                     (g.harness ?? a.runtime.harness) === "codex"
-                      ? codexUnsandboxedLine
-                      : claudeUnsandboxedLine,
+                      ? codexUnsandboxedLine("task")
+                      : claudeUnsandboxedLine("task"),
                     unsandboxedSupersededLine,
-                    unsandboxedRisk,
+                    unsandboxedRisk("task"),
                   ]
                 : g?.sandbox === "escalate-approval"
-                  ? [codexEscalateApprovalLine, ...escalateApprovalRiskLines]
+                  ? [
+                      codexEscalateApprovalLine("task"),
+                      ...escalateApprovalRiskLines,
+                    ]
                   : g?.sandbox === "escalate-auto-review"
                     ? [
-                        codexEscalateAutoReviewLine,
+                        codexEscalateAutoReviewLine("task"),
                         ...escalateAutoReviewRiskLines,
                       ]
                     : []),

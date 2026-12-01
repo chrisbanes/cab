@@ -52,7 +52,7 @@ async function output(
       deleted
         ? "Project deleted. There is no undo."
         : result?.commandType === "project.archive"
-          ? archivedProjectNotice
+          ? archivedProjectNotice("task")
           : "Project restored and paused.",
       state?.state === "deleted"
         ? `Cleanup: ${state.tombstone.cleanup.state} (${state.tombstone.cleanup.pending} pending).`
@@ -224,7 +224,7 @@ export const projectLifecycleCommands = new Map<string, WriteCommand>([
             human: [
               `Delete preview: ${p.name ?? "name unavailable"} (${p.projectId}), version ${p.version}`,
               `${p.counts.tasks} tasks, ${p.counts.assignments} assignments, ${p.counts.worktrees} worktrees.`,
-              projectDeletionWarning,
+              projectDeletionWarning("task"),
               ...p.worktrees.map(
                 (w) =>
                   `${w.kind} worktree: dirty ${w.dirty}, unpushed ${w.unpushed}, inspection ${w.inspection}.`,

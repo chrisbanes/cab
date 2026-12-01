@@ -349,7 +349,7 @@ test("the allowance section says its state, held work and exclusions without bud
     ],
     [
       { state: "history-unavailable", total: null, remaining: null },
-      "Off; it cannot be turned on because this task has admissions from before cab recorded charges",
+      "Off; it cannot be turned on because this item has admissions from before cab recorded charges",
       false,
       false,
     ],
@@ -365,7 +365,7 @@ test("the allowance section says its state, held work and exclusions without bud
     assert.deepEqual(section, {
       summary,
       excluded:
-        "Direct work and project drafting runs are not charged to a task.",
+        "Direct work and project drafting runs are not charged to an item.",
       canSet,
       canRemove,
     });

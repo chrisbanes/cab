@@ -242,7 +242,7 @@ export const projectWriteCommands = new Map<string, WriteCommand>([
               currentListening === undefined ? null : String(currentListening),
             to: String(listening),
           });
-          notes.push(localListeningAppliesNote, localListeningLimit);
+          notes.push(localListeningAppliesNote("task"), localListeningLimit);
         }
         const currentSandbox = config.data.sandbox;
         if (sandbox !== undefined && sandbox !== currentSandbox) {
@@ -253,16 +253,16 @@ export const projectWriteCommands = new Map<string, WriteCommand>([
             from: currentSandbox ?? null,
             to: sandbox,
           });
-          notes.push(sandboxLevelAppliesNote);
+          notes.push(sandboxLevelAppliesNote("task"));
           if (sandbox === "escalate-approval")
-            notes.push(...escalateApprovalLines);
+            notes.push(...escalateApprovalLines("task"));
           else if (sandbox === "escalate-auto-review")
-            notes.push(...escalateAutoReviewLines);
+            notes.push(...escalateAutoReviewLines("task"));
           else {
-            notes.push(...unsandboxedGrantLines);
+            notes.push(...unsandboxedGrantLines("task"));
             if (sandbox === "unsandboxed")
               notes.push(unsandboxedSupersededLine);
-            notes.push(unsandboxedRisk);
+            notes.push(unsandboxedRisk("task"));
           }
         }
         instructionChange(current, proposed, changes, diff, gaps, notes);

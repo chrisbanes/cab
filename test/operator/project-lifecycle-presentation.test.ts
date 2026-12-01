@@ -111,8 +111,11 @@ test("delete confirmation holds exact case, version, project and original previe
 });
 
 test("shared deletion wording describes loss of local work and retention of external state without inventing cleanup success", () => {
-  assert.match(projectDeletionWarning, /dirty, untracked and unpushed work/);
-  assert.match(projectDeletionWarning, /There is no undo/);
+  assert.match(
+    projectDeletionWarning("task"),
+    /dirty, untracked and unpushed work/,
+  );
+  assert.match(projectDeletionWarning("task"), /There is no undo/);
   assert.match(projectExternalRetention, /Cleanup can remain pending/);
   assert.equal(
     retainedProjectLine({

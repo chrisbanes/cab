@@ -2708,7 +2708,7 @@ export function TaskWorkspace({
                 variant="secondary"
                 href={`/tasks/${taskId}?section=execution-allowance`}
               >
-                {attentionNext["allowance-exhausted"].inboxAction}
+                {attentionNext("item")["allowance-exhausted"].inboxAction}
               </ActionLink>
             </p>
           ))}

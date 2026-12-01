@@ -266,7 +266,7 @@ export function taskReasonItems(task: TaskListSummary): TaskReason[] {
   const terminal = task.state === "done" || task.state === "cancelled";
   const reasons: TaskReason[] = [
     ...task.attention.codes.map((code) => ({
-      text: attentionNext[code].reason,
+      text: attentionNext("item")[code].reason,
     })),
     ...(terminal ? [] : task.admission.reasons)
       // A closure-held task is Paused, never Draft.
@@ -300,7 +300,7 @@ export function taskReasonItems(task: TaskListSummary): TaskReason[] {
     task.execution.holds.uncertainty ||
     task.execution.reasonCodes.includes("runtime-unconfirmed")
   )
-    first(attentionNext["execution-uncertain"].reason);
+    first(attentionNext("item")["execution-uncertain"].reason);
   const seen = new Set<string>();
   return reasons.filter((r) => !seen.has(r.text) && seen.add(r.text));
 }
@@ -382,7 +382,7 @@ export const isUncertain = (task: TaskListSummary) =>
   taskColumn(task) === "Uncertain";
 /** One rule for "Next: you": the row and card text and the card's attention tone. */
 export const operatorNext = (task: TaskListSummary) =>
-  nextActor(task.attention.codes, taskColumn(task)).operator;
+  nextActor(task.attention.codes, taskColumn(task), "item").operator;
 /** Ready work that admission holds (dependency, blocker, lead), shown in Waiting with its Ready label. */
 export const readyButBlocked = (task: TaskListSummary) =>
   taskColumn(task) === "Waiting" && task.ready && !task.admission.eligible;

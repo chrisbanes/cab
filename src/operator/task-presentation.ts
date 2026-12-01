@@ -1,4 +1,5 @@
 import { nextAttention, type AttentionCode } from "./attention.js";
+import type { TaskNoun } from "./task-noun.js";
 import type { TaskListSummary, TaskRead } from "./contracts.js";
 
 /** The task State/Next rules, shared by the operator UI and the CLI. */
@@ -43,8 +44,9 @@ export function taskColumn(task: TaskListSummary): TaskColumn {
 export function nextActor(
   codes: readonly AttentionCode[],
   column: TaskColumn,
+  noun: TaskNoun,
 ): { code?: AttentionCode; text: string; operator: boolean } {
-  const next = nextAttention(codes, column === "Uncertain");
+  const next = nextAttention(codes, noun, column === "Uncertain");
   if (next) return next;
   const text =
     column === "Done"

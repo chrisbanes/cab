@@ -523,7 +523,7 @@ test("Composer predicts start or wait before submission from the same waits", as
   await page.getByText(/^Optional settings/).click();
   await page.getByLabel("Command menu task").check();
   await verdict("Will wait");
-  assert.deepEqual(await labels(), ["Blocked by a task dependency"]);
+  assert.deepEqual(await labels(), ["Blocked by an item dependency"]);
   await reasons
     .first()
     .getByRole("link", { name: "Command menu task" })
@@ -555,7 +555,7 @@ test("Composer predicts start or wait before submission from the same waits", as
   ]);
   assert.deepEqual(await labels(), [
     "Project paused",
-    "Blocked by a task dependency",
+    "Blocked by an item dependency",
   ]);
   assert.equal(await reasons.first().getAttribute("data-primary"), "true");
   const fix = reasons
@@ -591,7 +591,7 @@ test("Composer predicts start or wait before submission from the same waits", as
   await reasons.first().waitFor();
   assert.equal(
     await labels().then((l) => l[0]),
-    "Blocked by a task dependency",
+    "Blocked by an item dependency",
   );
   const afterFix = commands;
   // Save draft is unchanged by the prediction.

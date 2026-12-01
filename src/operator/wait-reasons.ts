@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { type TaskNoun, taskWords } from "./task-noun.js";
 
 /**
  * Why a task would not start a turn now, in the fixed order of the first-task flow
@@ -78,7 +79,7 @@ export type Wait = z.infer<typeof waitSchema>;
 export type WaitFix = z.infer<typeof waitFixSchema>;
 export type WaitLink = z.infer<typeof waitLinkSchema>;
 
-export const waitLabels: Record<WaitCode, string> = {
+export const waitLabels = (noun: TaskNoun): Record<WaitCode, string> => ({
   "project-paused": "Project paused",
   "project-lead-unconfigured": "Project has no lead",
   "project-lead-revoked": "Project lead revoked",
@@ -94,14 +95,14 @@ export const waitLabels: Record<WaitCode, string> = {
     "Assignment agent not permitted · edit Permitted agents in project Settings",
   "assignment-held": "Assignment held",
   "assignment-recovery-unresolved": "Assignment recovery unresolved",
-  "local-dependency": "Blocked by a task dependency",
+  "local-dependency": `Blocked by ${taskWords(noun).aTask} dependency`,
   "imported-blockers-blocked": "Blocked by a source dependency",
   "imported-blockers-unknown": "Source dependencies unconfirmed",
   "source-held": "Held by the source",
   approval: "Approval needs a decision",
   "admission-blocked": "Waiting to start",
   capacity: "Capacity full",
-};
+});
 
 export const fixLabels: Record<WaitFix["kind"], string> = {
   "resume-project": "Resume project",

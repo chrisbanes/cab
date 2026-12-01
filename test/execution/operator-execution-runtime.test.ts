@@ -439,31 +439,34 @@ test("both harnesses' disclosures state the unsandboxed grant and risks within t
   assert.deepEqual(policyDisclosureSchema.parse(shared), shared);
   const codex = codexPolicyDisclosure();
   assert.match(
-    codexUnsandboxedLine,
+    codexUnsandboxedLine("task"),
     /dangerFullAccess.*approval policy stays never/,
   );
-  assert.match(claudeUnsandboxedLine, /sandbox disabled/);
-  assert.ok(claude.lines.includes(claudeUnsandboxedLine));
-  assert.ok(codex.lines.includes(codexUnsandboxedLine));
+  assert.match(claudeUnsandboxedLine("task"), /sandbox disabled/);
+  assert.ok(claude.lines.includes(claudeUnsandboxedLine("task")));
+  assert.ok(codex.lines.includes(codexUnsandboxedLine("task")));
   // The escalate-approval level: each harness states its grant and the shared risks; Claude also
   // states that its classifier can still refuse an approved call and that timeouts background.
-  assert.match(codexEscalateApprovalLine, /allows only sandbox escalation/);
-  assert.doesNotMatch(claudeEscalateApprovalLine, /strict level/);
-  assert.match(claudeEscalateApprovalLine, /auto permission mode/);
   assert.match(
-    claudeEscalateApprovalLine,
+    codexEscalateApprovalLine("task"),
+    /allows only sandbox escalation/,
+  );
+  assert.doesNotMatch(claudeEscalateApprovalLine("task"), /strict level/);
+  assert.match(claudeEscalateApprovalLine("task"), /auto permission mode/);
+  assert.match(
+    claudeEscalateApprovalLine("task"),
     /classifier can still refuse an approved call/,
   );
   assert.match(claudeBashTimeoutLine, /60 minutes.*keeps running/);
   // The escalate levels run without the subprocess scrub, and the disclosure says why.
   assert.match(
-    claudeEscalateScrubLine,
+    claudeEscalateScrubLine("task"),
     /without the subprocess environment scrub.*auto mode.*Sandboxed Bash can then read/,
   );
-  assert.ok(codex.lines.includes(codexEscalateApprovalLine));
+  assert.ok(codex.lines.includes(codexEscalateApprovalLine("task")));
   for (const line of [
-    claudeEscalateApprovalLine,
-    claudeEscalateScrubLine,
+    claudeEscalateApprovalLine("task"),
+    claudeEscalateScrubLine("task"),
     claudeBashTimeoutLine,
     ...escalateApprovalRiskLines,
   ])
@@ -472,18 +475,21 @@ test("both harnesses' disclosures state the unsandboxed grant and risks within t
     assert.ok(codex.lines.includes(risk), risk);
   assert.ok(
     [
-      codexEscalateApprovalLine,
-      claudeEscalateApprovalLine,
-      claudeEscalateScrubLine,
+      codexEscalateApprovalLine("task"),
+      claudeEscalateApprovalLine("task"),
+      claudeEscalateScrubLine("task"),
       claudeBashTimeoutLine,
       ...escalateApprovalRiskLines,
     ].every((line) => line.length <= 300),
   );
   // The escalate-auto-review level: the reviewer, its cost and limits, and the advisory overrule.
-  assert.match(codexEscalateAutoReviewLine, /reviewer auto_review decides/);
-  assert.doesNotMatch(claudeEscalateAutoReviewLine, /strict level/);
   assert.match(
-    claudeEscalateAutoReviewLine,
+    codexEscalateAutoReviewLine("task"),
+    /reviewer auto_review decides/,
+  );
+  assert.doesNotMatch(claudeEscalateAutoReviewLine("task"), /strict level/);
+  assert.match(
+    claudeEscalateAutoReviewLine("task"),
     /classifier decides each Bash call/,
   );
   // Claude's decisions carry no risk level or overrule, a denial keeps Claude Code's reason, and
@@ -492,11 +498,11 @@ test("both harnesses' disclosures state the unsandboxed grant and risks within t
     claudeAutoReviewEvidenceLine,
     /with Claude Code's reason.*Neither has a risk level or overrule.*untested/,
   );
-  assert.ok(codex.lines.includes(codexEscalateAutoReviewLine));
+  assert.ok(codex.lines.includes(codexEscalateAutoReviewLine("task")));
   for (const risk of escalateAutoReviewRiskLines)
     assert.ok(codex.lines.includes(risk), risk);
   for (const line of [
-    claudeEscalateAutoReviewLine,
+    claudeEscalateAutoReviewLine("task"),
     claudeAutoReviewEvidenceLine,
     autoReviewCostLine,
   ])
@@ -515,18 +521,18 @@ test("both harnesses' disclosures state the unsandboxed grant and risks within t
     assert.match(reviewer, word);
   assert.ok(
     [
-      codexEscalateAutoReviewLine,
-      claudeEscalateAutoReviewLine,
+      codexEscalateAutoReviewLine("task"),
+      claudeEscalateAutoReviewLine("task"),
       claudeAutoReviewEvidenceLine,
       ...escalateAutoReviewRiskLines,
     ].every((line) => line.length <= 300),
   );
   for (const disclosure of [claude, codex]) {
-    for (const risk of unsandboxedRiskLines)
+    for (const risk of unsandboxedRiskLines("task"))
       assert.ok(disclosure.lines.includes(risk));
     assert.deepEqual(policyDisclosureSchema.parse(disclosure), disclosure);
   }
-  const risks = unsandboxedRiskLines.join(" ");
+  const risks = unsandboxedRiskLines("task").join(" ");
   for (const word of [
     /full filesystem, process, network and credential access/,
     /issue and pull request bodies/,

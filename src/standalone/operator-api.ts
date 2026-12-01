@@ -4058,7 +4058,7 @@ export class OperatorApi {
             revision: null,
             reason: this.safe(
               conditions.find((c) => c.key === row.sourceKey)?.reason ??
-                attentionNext[code].reason,
+                attentionNext("task")[code].reason,
               excluded,
             ),
             attentionCode: code,
@@ -4137,7 +4137,7 @@ export class OperatorApi {
               : null,
             interactionId: null,
             revision: r.revision,
-            reason: attentionNext["result-review"].reason,
+            reason: attentionNext("task")["result-review"].reason,
             attentionCode: null,
             destination: `/tasks/${taskId}?request=${r.reviewId}`,
             conversation: `/tasks/${taskId}?assignment=${r.requestingAssignmentId}`,

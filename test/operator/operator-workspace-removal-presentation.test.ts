@@ -108,7 +108,7 @@ test("records name the time and trigger, and tell a pushed branch from an untouc
         text: "Workspace removed T5 (manual)",
         evidence: [
           `acme/app: pushed to cab/ship at ${pushed}`,
-          `R2: no task commits beyond main at ${base}`,
+          `R2: no item commits beyond main at ${base}`,
           `R3: pushed to [branch unavailable] at ${pushed}`,
         ],
       },

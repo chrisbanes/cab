@@ -100,7 +100,7 @@ const inboxNext = (item: InboxItem) =>
         ? "Open runtime settings"
         : item.kind === "workspace-maintenance"
           ? "Open the listed tasks"
-          : attentionNext[
+          : attentionNext("task")[
               item.attentionCode ??
                 (item.kind === "intervention"
                   ? "execution-uncertain"

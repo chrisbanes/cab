@@ -93,7 +93,7 @@ test("Start again names the refused request and the first reason that blocks it"
     { available: false, reason: "submission-interrupted" },
   );
   assert.match(
-    startAgainUnavailableText("source-held"),
+    startAgainUnavailableText("source-held", "task"),
     /^Start again unavailable: .*source review/,
   );
 });
@@ -137,5 +137,8 @@ test("Reset is available only on an open, Ready task with a started lead and not
       available: false,
       reason,
     });
-  assert.match(resetUnavailableText("task-held"), /^Reset unavailable: /);
+  assert.match(
+    resetUnavailableText("task-held", "task"),
+    /^Reset unavailable: /,
+  );
 });

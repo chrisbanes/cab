@@ -152,9 +152,9 @@ test("comment policy: delivery get keeps its three policy fields and no reason c
 
 test("comment policy: every code has a sentence and an absent code falls back to the reason", () => {
   const sentences: Record<CommentReasonCode, string> = {
-    "no-source-issue": "This task has no issue to comment on.",
+    "no-source-issue": "This item has no issue to comment on.",
     "no-comment-grant": "This project doesn't permit issue comments.",
-    held: "Comments wait while the task's admission or delivery is held.",
+    held: "Comments wait while the item's admission or delivery is held.",
     "no-delivery-credential": "This project has no delivery credential set.",
   };
   assert.deepEqual(commentReasonSentences, sentences);
@@ -186,7 +186,7 @@ test("comment policy: every code has a sentence and an absent code falls back to
     }),
     { postable: false, sentence: "No project grant for issue comments." },
   );
-  const generic = "Comments aren't available for this task.";
+  const generic = "Comments aren't available for this item.";
   assert.deepEqual(commentAvailability({ available: false, reason: null }), {
     postable: false,
     sentence: generic,

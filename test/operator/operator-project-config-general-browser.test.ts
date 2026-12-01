@@ -2129,7 +2129,7 @@ test("local listening is a switch with its disclosure that saves as a versioned 
   assert.equal(await listening.isChecked(), false);
   await page
     .getByText(
-      "Local listening is disabled for this project's Claude Code task turns; Codex turns can listen only with command network access.",
+      "Local listening is disabled for this project's Claude Code item turns; Codex turns can listen only with command network access.",
     )
     .waitFor();
   await page
@@ -2149,7 +2149,7 @@ test("local listening is a switch with its disclosure that saves as a versioned 
   assert.equal(d.localListening(ids.atlas), true);
   await page
     .getByText(
-      "Local listening is enabled for this project's Claude Code task turns; Codex turns can listen only with command network access.",
+      "Local listening is enabled for this project's Claude Code item turns; Codex turns can listen only with command network access.",
     )
     .waitFor();
 
@@ -2231,7 +2231,7 @@ test("the sandbox level asks for confirmation when made unsandboxed and saves st
   // Escalate with approval saves at once and states that it applies in both harnesses.
   await page
     .getByText(
-      /runs its Claude Code task turns sandboxed in auto permission mode/,
+      /runs its Claude Code item turns sandboxed in auto permission mode/,
     )
     .first()
     .waitFor();
@@ -2244,7 +2244,7 @@ test("the sandbox level asks for confirmation when made unsandboxed and saves st
   assert.equal(d.sandboxLevel(ids.atlas), "escalate-approval");
   await page
     .getByText(
-      "The sandbox level is escalate-approval for this project's task turns in both harnesses.",
+      "The sandbox level is escalate-approval for this project's item turns in both harnesses.",
     )
     .waitFor();
   // Leaving it for unsandboxed still asks.
@@ -2268,7 +2268,7 @@ test("the sandbox level asks for confirmation when made unsandboxed and saves st
   assert.equal(d.sandboxLevel(ids.atlas), "escalate-auto-review");
   await page
     .getByText(
-      "The sandbox level is escalate-auto-review for this project's task turns in both harnesses.",
+      "The sandbox level is escalate-auto-review for this project's item turns in both harnesses.",
     )
     .waitFor();
   for (const line of [

@@ -38,7 +38,7 @@ export function ObservationCounts({
   projectSelections?: readonly ProjectSelection[];
 }) {
   if (!counts) return null;
-  const warning = zeroMatchWarning(counts, rule, projectSelections);
+  const warning = zeroMatchWarning("item", counts, rule, projectSelections);
   return (
     <>
       {!warningOnly && (

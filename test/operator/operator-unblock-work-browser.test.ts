@@ -90,7 +90,7 @@ const entries: Record<string, Entry> = {
       waits(page).getByRole("button", { name: "Fix: Resume project" }),
     async result(page) {
       const reason = waits(page).getByText(
-        "Waiting · Blocked by a task dependency",
+        "Waiting · Blocked by an item dependency",
         { exact: true },
       );
       await reason.waitFor();

@@ -48,7 +48,7 @@ const assignment = (reasons: readonly string[], profileName = "Worker") => ({
   reasons,
 });
 assert.match(
-  waitLabels["assignment-profile-not-permitted"],
+  waitLabels("task")["assignment-profile-not-permitted"],
   /Permitted agents/,
 );
 const one = (facts: Partial<Parameters<typeof deriveWaits>[0]>) =>

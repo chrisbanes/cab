@@ -129,7 +129,7 @@ export function ProjectLifecyclePanel(
   return (
     <section className="settings-panel" aria-label="Project lifecycle">
       <h2>Danger zone</h2>
-      {project.archived && <p role="status">{archivedProjectNotice}</p>}
+      {project.archived && <p role="status">{archivedProjectNotice("item")}</p>}
       {!project.archived && !p.data.lifecycle.archiveEligible && (
         <div>
           <p>Pause and drain the project before archiving.</p>
@@ -229,7 +229,7 @@ export function ProjectLifecyclePanel(
       )}
       {(project.archived || deletion.phase === "unknown") && (
         <div>
-          <p>{projectDeletionWarning}</p>
+          <p>{projectDeletionWarning("item")}</p>
           <p>{projectExternalRetention}</p>
           <Button
             type="button"
