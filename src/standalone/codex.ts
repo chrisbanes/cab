@@ -805,6 +805,11 @@ export interface RuntimeTurnPolicy {
    * (ADR-1034).
    */
   sandboxEscalation?: "approval" | "auto-review";
+  /**
+   * The claude.ai connector tools the turn's agent may call (Claude only; Codex ignores it).
+   * Absent means none.
+   */
+  connectorTools?: readonly string[];
 }
 
 /**

@@ -24,6 +24,7 @@ import {
 } from "./project-lifecycle-contracts.js";
 import { z } from "zod";
 import { agentAvatarSchema } from "../core/agent-avatar.js";
+import { connectorToolListSchema } from "../core/connector-tools.js";
 import { taskPrioritySchema } from "../core/task-priority.js";
 import { scheduleTimingSchema } from "../core/schedules.js";
 import {
@@ -3487,6 +3488,9 @@ export const operatorCommandSchema = z.discriminatedUnion("type", [
       runtime: profileRuntimeSchema.optional(),
       skills: profileSkillsSchema.optional(),
       avatar: agentAvatarSchema.nullable().optional(),
+      connectorTools: connectorToolListSchema.optional(),
+      /** The stored list the change was based on (`connectorTools` in the read). */
+      expectedConnectorTools: z.array(z.string().max(128)).max(200).optional(),
     })
     .strict(),
   z
@@ -4092,6 +4096,8 @@ export const configurationReceiptSchema = z
           resourceId: uuid,
           version: revision,
           revoked: z.boolean(),
+          /** A change to only the avatar or connector tool list, which keeps the version. */
+          unrevised: z.literal(true).optional(),
         })
         .strict(),
       z
@@ -4521,6 +4527,10 @@ export const profileConfigurationSchema = envelope(
       runtime: profileRuntimeSchema,
       /** Historical selections, retained for compatibility; native configuration controls execution. */
       skills: profileSkillsSchema,
+      /** The stored connector tool list; empty by default. */
+      connectorTools: z.array(z.string().max(128)).max(200),
+      /** Stored names the current rule refuses; when any are, the list grants nothing. */
+      invalidConnectorTools: z.array(z.string().max(128)).max(200),
     })
     .strict(),
 );

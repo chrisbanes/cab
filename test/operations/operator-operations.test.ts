@@ -499,3 +499,136 @@ test("read-only credentials cannot send source or delivery commands", async (t) 
   assert.equal(databaseDigest(s.f), before);
   assert.equal(reads, 0);
 });
+
+test("an agent's connector tool list starts empty, saves no revision, and refuses tools that send or delete", async (t) => {
+  const s = await startCliService(t);
+  const write = (await s.issue("read-write", "connectors-rw")).token;
+  const profileId = randomUUID();
+  const post = (command: Json) =>
+    s.bearer(write, "/api/operator/commands", {
+      method: "POST",
+      body: { key: randomUUID(), ...command },
+    });
+  const configuration = async () =>
+    (
+      (await (
+        await s.bearer(
+          write,
+          `/api/operator/profiles/${profileId}/configuration`,
+        )
+      ).json()) as Json
+    ).data;
+  assert.equal(
+    (
+      await post({
+        type: "profile.create",
+        profileId,
+        name: "Mail",
+        instructions: "Triage mail",
+        capabilities: "mail",
+      })
+    ).status,
+    200,
+  );
+  assert.deepEqual((await configuration()).connectorTools, []);
+  const listed = [
+    "mcp__claude_ai_Gmail__search_threads",
+    "mcp__claude_ai_Gmail__create_draft",
+    "mcp__claude_ai_Google_Calendar__list_events",
+  ];
+  const saved = await post({
+    type: "profile.configure",
+    profileId,
+    expectedVersion: 1,
+    connectorTools: listed,
+    expectedConnectorTools: [],
+  });
+  assert.equal(saved.status, 200);
+  // A security control applied per turn, not a revision: running work never goes stale.
+  assert.equal(((await saved.json()) as Json).result.version, 1);
+  assert.deepEqual((await configuration()).connectorTools, listed);
+
+  for (const [tools, message] of [
+    [
+      [
+        "mcp__claude_ai_Gmail__search_threads",
+        "mcp__claude_ai_Gmail__send_message",
+      ],
+      "No agent can be given a connector tool that sends or deletes: mcp__claude_ai_Gmail__send_message.",
+    ],
+    [
+      [
+        "mcp__claude_ai_Gmail__trash_thread",
+        "mcp__claude_ai_Google_Calendar__delete_event",
+        "mcp__claude_ai_Google_Drive__share_file",
+      ],
+      "No agent can be given a connector tool that sends or deletes: mcp__claude_ai_Gmail__trash_thread and 2 more.",
+    ],
+    [
+      ["mcp__claude_ai_Google_Calendar__create_event"],
+      "No agent can be given a connector tool that sends or deletes: mcp__claude_ai_Google_Calendar__create_event.",
+    ],
+  ] as const) {
+    const r = await post({
+      type: "profile.configure",
+      profileId,
+      expectedVersion: 1,
+      connectorTools: tools,
+      expectedConnectorTools: listed,
+    });
+    assert.equal(r.status, 400);
+    const body = (await r.json()) as Json;
+    assert.equal(body.error.code, "invalid-input");
+    assert.equal(body.error.message, message);
+  }
+  // Only full claude.ai connector tool names, each once.
+  for (const tools of [
+    ["mcp__homeassistant__ha_get_state"],
+    ["search_threads"],
+    ["mcp__claude_ai_Gmail__get_thread", "mcp__claude_ai_Gmail__get_thread"],
+  ]) {
+    const r = await post({
+      type: "profile.configure",
+      profileId,
+      expectedVersion: 1,
+      connectorTools: tools,
+      expectedConnectorTools: listed,
+    });
+    assert.equal(r.status, 400, JSON.stringify(tools));
+  }
+  assert.deepEqual((await configuration()).connectorTools, listed);
+  assert.equal(
+    (
+      await post({
+        type: "profile.configure",
+        profileId,
+        expectedVersion: 1,
+        connectorTools: [],
+        expectedConnectorTools: listed,
+      })
+    ).status,
+    200,
+  );
+  assert.deepEqual((await configuration()).connectorTools, []);
+  // A save based on the list before that change conflicts.
+  assert.equal(
+    (
+      await post({
+        type: "profile.configure",
+        profileId,
+        expectedVersion: 1,
+        connectorTools: listed,
+        expectedConnectorTools: listed,
+      })
+    ).status,
+    409,
+  );
+  // A stored list the current rule refuses reads as invalid, naming the refused tools.
+  const spawn = "mcp__claude_ai_Notion__notion-spawn-session";
+  (s.f.service as unknown as { db: import("node:sqlite").DatabaseSync }).db
+    .prepare("UPDATE profiles SET connectorTools = ? WHERE id = ?")
+    .run(JSON.stringify([listed[0], spawn]), profileId);
+  const invalid = await configuration();
+  assert.deepEqual(invalid.connectorTools, [listed[0], spawn]);
+  assert.deepEqual(invalid.invalidConnectorTools, [spawn]);
+});

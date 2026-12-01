@@ -137,6 +137,7 @@ export type Values = {
   blocker?: string[] | undefined;
   agent?: string | undefined;
   avatar?: string | undefined;
+  "connector-tools"?: string | undefined;
   at?: string | undefined;
   days?: string | undefined;
   "time-zone"?: string | undefined;

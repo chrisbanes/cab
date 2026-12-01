@@ -72,6 +72,8 @@ export const profileCommandResultSchema = z
     avatar: z.string().nullable().optional(),
     // An avatar-only change, which saves no revision.
     avatarOnly: z.literal(1).optional(),
+    // A change to only the avatar or connector tool list, which saves no revision.
+    unrevised: z.literal(1).optional(),
   })
   .strict();
 

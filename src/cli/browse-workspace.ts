@@ -36,7 +36,11 @@ import {
   uuidArg,
 } from "./browse.js";
 import { CliError } from "./connections.js";
-import { avatarText, describeSkills } from "./configure-profile.js";
+import {
+  avatarText,
+  connectorToolsText,
+  describeSkills,
+} from "./configure-profile.js";
 import { nextLine, nextText } from "./remedy.js";
 import { closureSuffix } from "./task-write.js";
 import { isoTime, keyValues, oneLine, table, unavailable } from "./render.js";
@@ -330,6 +334,12 @@ const profileGet: BrowseCommand = {
         ["Name", unavailable(d.profile.name)],
         ["Summary", unavailable(d.profile.summary)],
         ["Avatar", avatarText(d.profile.avatar)],
+        [
+          "Connector tools (Claude)",
+          d.invalidConnectorTools.length > 0
+            ? `invalid, grants nothing (refused: ${d.invalidConnectorTools.join(", ")}); stored: ${connectorToolsText(d.connectorTools)}`
+            : connectorToolsText(d.connectorTools),
+        ],
         ["Version", String(d.profile.version)],
         ["Revoked", d.profile.revoked ? "yes" : "no"],
         ["Runtime", harnessLine(d.runtime)],

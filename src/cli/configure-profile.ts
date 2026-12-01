@@ -5,6 +5,7 @@ import {
   profileRuntimeSchema,
 } from "../core/execution-runtime.js";
 import {
+  executionHarnessLabels,
   profileConfigurationSchema,
   profileInstructionsSchema,
 } from "../operator/contracts.js";
@@ -13,6 +14,11 @@ import {
   agentAvatarColors,
   agentAvatarSchema,
 } from "../core/agent-avatar.js";
+import {
+  connectorToolListSchema,
+  sendOrDeleteRefusal,
+  sendOrDeleteTools,
+} from "../core/connector-tools.js";
 import { type CoverageGap, uuidArg } from "./browse.js";
 import {
   applyFile,
@@ -154,6 +160,29 @@ export function avatarFlag(
   return parsed.data;
 }
 
+/** `--connector-tools A,B` or `--connector-tools none`; validated before connecting. */
+export function connectorToolsFlag(
+  value: string | undefined,
+): string[] | undefined {
+  if (value === undefined) return undefined;
+  const text = value.trim();
+  const names =
+    text === "none" ? [] : text.split(",").map((name) => name.trim());
+  const refused = sendOrDeleteTools(names);
+  if (refused.length > 0)
+    throw new CliError("invalid-input", sendOrDeleteRefusal(refused));
+  const parsed = connectorToolListSchema.safeParse(names);
+  if (!parsed.success)
+    throw new CliError(
+      "invalid-input",
+      "--connector-tools takes comma-separated full tool names, each mcp__claude_ai_<connector>__<tool> and listed once, or none.",
+    );
+  return parsed.data;
+}
+
+export const connectorToolsText = (names: readonly string[]) =>
+  names.length === 0 ? "none" : names.join(", ");
+
 export const avatarText = (avatar: AgentAvatar | null) =>
   avatar === null
     ? "none"
@@ -189,7 +218,7 @@ export const profileWriteCommands = new Map<string, WriteCommand>([
     "profile prepare",
     {
       usage:
-        "profile prepare PROFILE_ID [--out FILE] [--expected-version N] [--name S] [--summary S] [--instructions TEXT|- | --instructions-file PATH | --restore-revision N] [--capabilities-file PATH] [--revoked true|false] [--model NAME|default] [--effort NAME|default] [--avatar EMOJI|INITIALS:COLOUR|none]",
+        "profile prepare PROFILE_ID [--out FILE] [--expected-version N] [--name S] [--summary S] [--instructions TEXT|- | --instructions-file PATH | --restore-revision N] [--capabilities-file PATH] [--revoked true|false] [--model NAME|default] [--effort NAME|default] [--avatar EMOJI|INITIALS:COLOUR|none] [--connector-tools TOOL[,TOOL...]|none]",
       positionals: 1,
       expects:
         "--expected-version: the profile's version ('cab profile get PROFILE_ID'); omitted, the version this command reads.",
@@ -206,10 +235,14 @@ export const profileWriteCommands = new Map<string, WriteCommand>([
         "model",
         "effort",
         "avatar",
+        "connector-tools",
       ],
       async run(ctx) {
         const id = uuidArg(ctx.positionals[2] ?? "", "PROFILE_ID");
         const avatar = avatarFlag(ctx.values.avatar);
+        const connectorTools = connectorToolsFlag(
+          ctx.values["connector-tools"],
+        );
         checkOut(ctx);
         const expected = positiveIntFlag(
           ctx.values["expected-version"],
@@ -335,6 +368,21 @@ export const profileWriteCommands = new Map<string, WriteCommand>([
             from: avatarText(p.profile.avatar),
             to: avatarText(avatar),
           });
+        }
+        if (
+          connectorTools !== undefined &&
+          JSON.stringify(connectorTools) !== JSON.stringify(p.connectorTools)
+        ) {
+          command.connectorTools = connectorTools;
+          command.expectedConnectorTools = p.connectorTools;
+          changes.push({
+            field: "connectorTools",
+            from: connectorToolsText(p.connectorTools),
+            to: connectorToolsText(connectorTools),
+          });
+          notes.push(
+            `The connector tool list applies to the agent's ${executionHarnessLabels.claude} turns from its next turn; ${executionHarnessLabels.codex} turns don't use it.`,
+          );
         }
         instructionChange(current, proposed, changes, diff, gaps, notes);
         if (proposed !== undefined) command.instructions = proposed;

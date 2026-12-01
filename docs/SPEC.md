@@ -263,7 +263,8 @@ amber, green, teal, blue, violet, pink); cab stores no picture. An agent without
 shows its name's first letter on gray. The operator sets the avatar in the agent's
 settings or with `profile prepare PROFILE_ID --avatar EMOJI|INITIALS:COLOUR|none`;
 the service validates it. An avatar-only change saves no agent revision, so no
-assignment goes stale and running work continues; the last write wins.
+assignment goes stale and running work continues; the last write wins. The same holds
+for the agent's [connector tool list](#connector-tool-list).
 
 There is no delegation and no routing: an agent cannot assign work to another agent,
 and cab chooses no agent for a task. An agent that wants a review or a split creates
@@ -2152,8 +2153,57 @@ user files, old cab homes, personal sessions or unresolved execution ownership.
 Claude retains its in-turn `Agent` tool with the same built-in execution/recovery
 boundary, and rejects isolation, model, effort and mode overrides. Background
 subagents and named-agent settings remain unqualified limits. Native loading grants
-no new background authority. Native MCP tools and hooks are trusted;
-cab cannot promise to confine their external effects through its shell policy.
+no new background authority. Native hooks are trusted; cab cannot promise to confine
+their external effects through its shell policy.
+
+#### Connector tool list
+
+Claude turns run under the service user's own Claude Code login, so the claude.ai
+connectors that login has connected load in every Claude turn
+([live record](evidence/2026-12-01-claude-login-connectors-live.md)). The installed
+service reads that login across a restart and a login refresh
+([live record](evidence/2026-12-01-claude-login-installed-repeat-live.md)). That login is
+the only one: the subscription token is retired, including for installations that use no
+connectors. Each agent has a connector tool list, empty by default. A Claude turn can
+call only the MCP tools its agent's list names; cab's `PreToolUse` hook refuses every
+other MCP tool before it runs, with the reason "`<tool>` is not in this agent's connector
+tool list", whether it comes from a claude.ai connector or from the service user's or a
+project's own MCP servers. Those servers' tools were callable before the list existed
+and are now always refused. A listed tool runs only when Claude Code reports `claudeai`
+as its server's source, so a project or user server that takes a connector tool's name
+is refused too. cab's own `cab` tools are unaffected, subagent calls get the same
+checks, and the hook fails closed: an error in cab's check, or a hook the CLI cannot
+run, blocks the call. The model still sees unlisted tools; it can't run them. Draft
+turns and project drafting runs get no connector tools.
+
+A list holds full tool names, each `mcp__claude_ai_<connector>__<tool>` (for example
+`mcp__claude_ai_Gmail__search_threads`), at most 200, each once; only claude.ai
+connectors can be listed. The operator edits it in the agent's settings or with
+`profile prepare PROFILE_ID --connector-tools TOOL[,TOOL...]|none`, and `profile get`
+prints it. A change carries the list it was based on; if the stored list has changed
+since, the save is refused as a conflict, so a stale edit can't re-grant a tool removed
+meanwhile. The service validates every list and refuses, with nothing saved, any tool
+that sends a message, deletes something or acts for the operator. Such a tool is
+identified by its name. Every word after `mcp__claude_ai_<connector>__` is taken,
+split at `_`, `-` and case changes (`SENDMessage` is send, message), and compared
+without a trailing s, es, d, ed or ing and without a leading re (`deleted` is delete,
+`resend` is send). A tool is refused when a word is one of send, forward, reply,
+respond, post, publish, share, unshare, invite, notify, comment, schedule, meeting,
+spawn, delete, trash, remove, erase, purge, destroy, archive, cancel, revoke or
+unsubscribe (so `notion-spawn-session` is refused); when it changes labels (label or
+unlabel, unless the tool starts with list, get, search or read), because removing a
+mail's inbox label archives it and a label can trash it; when it creates, updates or
+inserts an event or calendar item, which mails the attendees; or when its words join
+to request access (`request_access`, `requestAccess`), which mails a file's owner. The
+rule refuses some read-only tools too, such as one that lists posts or comments. It
+is name-based: cab does not inspect what a tool does, so a tool whose name hides a
+send or delete is not caught, and a listed tool can still change what it reaches, such
+as saving a draft. When a stored list fails the current rule, for example after the
+rule grew, the agent's turns get none of it; settings and `profile get` say the stored
+list is invalid and grants nothing, and name the refused tools. A list change saves no
+agent revision: running assignments don't go stale, and the agent's next Claude turn
+uses the new list. A turn already running keeps the list it started with; the change
+doesn't stop it. Codex turns don't use the list; Codex servers are a later change.
 
 The operator enables or disables each execution runtime for the installation in
 Settings → Runtime or with `cab runtime enable|disable`
@@ -2207,8 +2257,8 @@ Codex's ([ADR-1008](adr/1008-claude-code-execution-harness.md)):
 
 Each runtime's effective policy lists its disclosed limits. For Claude, the
 subprocess environment scrub is qualified for sandboxed Bash only and is not applied at the
-escalate levels; inherited hooks
-and MCP servers may perform external effects beyond cab tools. A Claude CLI process can outlive a crashed service,
+escalate levels; inherited hooks may perform external effects beyond cab tools, and a
+listed connector tool runs with whatever the connector allows. A Claude CLI process can outlive a crashed service,
 so cab releases the crashed turn only through
 [held-turn release](#execution-and-recovery), normally once it verifies that CLI process
 exited, and the operator continues it with [Start again](#start-again-and-reset-task).

@@ -7,6 +7,11 @@ import { randomUUID } from "./browser-crypto.js";
  */
 import type { AgentAvatar } from "../../src/core/agent-avatar.js";
 import { avatarDescription, avatarFromValues } from "./agent-identity.js";
+import {
+  connectorToolListSchema,
+  sendOrDeleteRefusal,
+  sendOrDeleteTools,
+} from "../../src/core/connector-tools.js";
 import type { z } from "zod";
 import type {
   profileConfigurationSchema,
@@ -171,7 +176,33 @@ export function profileChanges(
     lines.push(
       `Avatar: ${avatarDescription(data.profile.avatar)} → ${avatar === undefined ? "invalid" : avatarDescription(avatar)}`,
     );
+  if (connectorToolsChanged(data.connectorTools, v))
+    lines.push(
+      `Connector tools: ${connectorToolsDescription(data.connectorTools)} → ${connectorToolsDescription(connectorToolsFromValues(v))}`,
+    );
   return lines;
+}
+/** The connector tool list typed one name per line (commas and spaces also separate). */
+export const connectorToolsFromValues = (v: Values) =>
+  String(v.connectorToolsText ?? "")
+    .split(/[\s,]+/)
+    .filter(Boolean);
+export const connectorToolsChanged = (tools: readonly string[], v: Values) =>
+  v.connectorToolsText !== undefined &&
+  JSON.stringify(connectorToolsFromValues(v)) !== JSON.stringify(tools);
+const connectorToolsDescription = (tools: readonly string[]) =>
+  tools.length === 0 ? "none" : tools.join(", ");
+/** Shown when the stored list fails the current rule, so no turn gets any of it. */
+export const invalidConnectorToolsNotice = (invalid: readonly string[]) =>
+  `The stored list is invalid and grants nothing. The current rule refuses: ${invalid.join(", ")}. Remove them and save.`;
+/** Why a typed connector tool list can't be saved, or undefined. */
+export function connectorToolsError(v: Values): string | undefined {
+  const names = connectorToolsFromValues(v);
+  const refused = sendOrDeleteTools(names);
+  if (refused.length > 0) return sendOrDeleteRefusal(refused);
+  return connectorToolListSchema.safeParse(names).success
+    ? undefined
+    : "Enter full tool names, each mcp__claude_ai_<connector>__<tool> and listed once.";
 }
 export const avatarChanged = (avatar: AgentAvatar | null, v: Values) =>
   JSON.stringify(avatarFromValues(v) ?? null) !== JSON.stringify(avatar) ||

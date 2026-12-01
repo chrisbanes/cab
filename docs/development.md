@@ -480,7 +480,9 @@ name, version and preview digest. The service rechecks every confirmation atomic
 5. Configuration changes, with a read/write credential to apply:
    - `profile prepare PROFILE_ID` (`--avatar EMOJI|INITIALS:COLOUR|none` sets the
      agent's avatar: one emoji, or one or two letters or digits with a colour such as
-     `MB:teal`; anything else is refused before sending), `profile prepare-create`, `project prepare
+     `MB:teal`; anything else is refused before sending; `--connector-tools
+     TOOL[,TOOL...]|none` replaces the agent's connector tool list, refusing a malformed
+     name or a tool that sends or deletes before sending), `profile prepare-create`, `project prepare
      PROJECT_ID`, `project prepare-create`, `project prepare-permitted-agents PROJECT_ID`
      (`--permitted-agents ID,ID|none`), and
      `capacity prepare` read the current state and write a change document with mode

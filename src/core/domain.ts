@@ -48,6 +48,10 @@ import {
 } from "./delivery.js";
 import { agentAvatarSchema } from "./agent-avatar.js";
 import {
+  connectorToolListSchema,
+  storedConnectorTools,
+} from "./connector-tools.js";
+import {
   DomainConflictError,
   DomainNotFoundError,
   DomainOperationError,
@@ -336,8 +340,12 @@ const commandSchema = z.discriminatedUnion("type", [
       revoked: z.boolean().optional(),
       runtime: profileRuntimeSchema.optional(),
       skills: profileSkillsSchema.optional(),
-      // Null clears it. Alone, it changes no revision; see `avatarOnly`.
+      // Null clears it. Alone, it changes no revision; see `unrevised`.
       avatar: agentAvatarSchema.nullable().optional(),
+      // Never in a revision: a change applies from the agent's next Claude turn.
+      connectorTools: connectorToolListSchema.optional(),
+      // The stored list the change was based on; a different stored list is a conflict.
+      expectedConnectorTools: z.array(z.string().max(128)).max(200).optional(),
     })
     .strict(),
   z
@@ -669,8 +677,8 @@ export function migrateCapacityLimits(db: Database): void {
 type ParsedCommand = z.output<typeof commandSchema>;
 type Row = Record<string, string | number | null>;
 
-/** A `profile.configure` that changes only the avatar. */
-function avatarOnly(
+/** A `profile.configure` that changes only the avatar or the connector tool list. */
+function unrevised(
   command: Extract<DomainCommand, { type: "profile.configure" }>,
 ): boolean {
   const {
@@ -680,10 +688,13 @@ function avatarOnly(
     profileId: _profileId,
     expectedVersion: _expectedVersion,
     avatar,
+    connectorTools,
+    expectedConnectorTools: _expectedConnectorTools,
     ...rest
   } = command;
   return (
-    avatar !== undefined && Object.values(rest).every((v) => v === undefined)
+    (avatar !== undefined || connectorTools !== undefined) &&
+    Object.values(rest).every((v) => v === undefined)
   );
 }
 
@@ -1207,6 +1218,11 @@ export class DomainStore {
       // Added by ALTER on every database, so dropping it restores the exact level 41 schema.
       if (!profileColumns.some((column) => column.name === "avatar"))
         this.db.exec("ALTER TABLE profiles ADD COLUMN avatar TEXT");
+      // Added by ALTER on every database, so dropping it restores the exact level 52 schema.
+      if (!profileColumns.some((column) => column.name === "connectorTools"))
+        this.db.exec(
+          "ALTER TABLE profiles ADD COLUMN connectorTools TEXT NOT NULL DEFAULT '[]'",
+        );
       // Profiles written before runtime selection all ran on Codex.
       for (const table of ["profiles", "profile_revisions"])
         if (
@@ -2408,6 +2424,25 @@ export class DomainStore {
     return profileRuntimeSchema.parse(JSON.parse(String(row.runtime)));
   }
 
+  /** The agent's stored connector tool list and the names the current rule refuses. */
+  profileStoredConnectorTools(profileId: string): {
+    stored: string[];
+    invalid: string[];
+  } {
+    return storedConnectorTools(
+      this.required(
+        "SELECT connectorTools FROM profiles WHERE id = ?",
+        id.parse(profileId),
+      ).connectorTools,
+    );
+  }
+
+  /** The claude.ai connector tools the agent's turns may call; none when the stored list is invalid. */
+  profileConnectorTools(profileId: string): string[] {
+    const { stored, invalid } = this.profileStoredConnectorTools(profileId);
+    return invalid.length > 0 ? [] : stored;
+  }
+
   /** The skill plugins the profile enables, or those of one immutable revision. */
   profileSkills(profileId: string, revision?: number): ProfileSkills {
     const row =
@@ -3364,16 +3399,34 @@ export class DomainStore {
         this.operator(command);
         const current = this.profile(command.profileId);
         this.version(current, command.expectedVersion);
-        if (avatarOnly(command)) {
-          // Presentation only: no revision, so no bound assignment goes stale. Last write wins.
-          this.db
-            .prepare("UPDATE profiles SET avatar = ? WHERE id = ?")
-            .run(
-              command.avatar ? canonical(command.avatar) : null,
-              command.profileId,
+        // Outside revisions, so running work never goes stale; the next turn reads it.
+        if (command.connectorTools !== undefined) {
+          // A save based on an older list must not re-grant a tool removed since.
+          if (
+            command.expectedConnectorTools === undefined ||
+            JSON.stringify(command.expectedConnectorTools) !==
+              JSON.stringify(
+                this.profileStoredConnectorTools(command.profileId).stored,
+              )
+          )
+            throw new DomainConflictError(
+              "The agent's connector tool list changed; review the current list",
             );
+          this.db
+            .prepare("UPDATE profiles SET connectorTools = ? WHERE id = ?")
+            .run(JSON.stringify(command.connectorTools), command.profileId);
+        }
+        if (unrevised(command)) {
+          // No revision, so no bound assignment goes stale. Last write wins.
+          if (command.avatar !== undefined)
+            this.db
+              .prepare("UPDATE profiles SET avatar = ? WHERE id = ?")
+              .run(
+                command.avatar ? canonical(command.avatar) : null,
+                command.profileId,
+              );
           // Marks the receipt: its version can't tell it from a creation's.
-          return { ...this.profile(command.profileId), avatarOnly: 1 };
+          return { ...this.profile(command.profileId), unrevised: 1 };
         }
         this.db
           .prepare(

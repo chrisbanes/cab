@@ -484,9 +484,14 @@ function effectNote(document: ChangeDocument): string[] {
     ...((c.type === "profile.configure" &&
       Object.keys(c).some(
         (k) =>
-          !["type", "key", "profileId", "expectedVersion", "avatar"].includes(
-            k,
-          ),
+          ![
+            "type",
+            "key",
+            "profileId",
+            "expectedVersion",
+            "avatar",
+            "connectorTools",
+          ].includes(k),
       )) ||
     (c.type === "project.configure" && c.instructions !== undefined)
       ? [

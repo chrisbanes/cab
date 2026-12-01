@@ -707,6 +707,81 @@ test("a native Claude assignment completes with its bound coordination callback"
   assert.equal(JSON.stringify(codexEnvironment).includes(T6_TOKEN), false);
 });
 
+test("a Claude turn calls only the connector tools its agent's list names, read when the turn starts", {
+  skip: slashTmpDenied(),
+}, async (t) => {
+  const listed = "mcp__claude_ai_Google_Calendar__list_calendars";
+  const unlisted = "mcp__claude_ai_Google_Calendar__list_events";
+  const decisions: unknown[] = [];
+  const run = await claudeServiceRun(t, [
+    async function* (session) {
+      yield init(sessionOf(session));
+      decisions.push(
+        await session.hook(listed, {}, "toolu_listed"),
+        await session.hook(unlisted, {}, "toolu_unlisted"),
+        await session.hook(
+          "mcp__homeassistant__ha_get_state",
+          {},
+          "toolu_user",
+        ),
+      );
+      const args = { summary: "Read the calendar" };
+      await session.hook("mcp__cab__cab_report_result", args, "toolu_cab");
+      await session.callTool("cab_report_result", args);
+      yield result(sessionOf(session));
+    },
+  ]);
+  const { projectId, worker } = run.setup();
+  // A list that sends or deletes is refused, with nothing saved.
+  assert.throws(() =>
+    run.execute({
+      type: "profile.configure",
+      profileId: worker,
+      expectedVersion: 1,
+      connectorTools: [listed, "mcp__claude_ai_Gmail__send_message"],
+      expectedConnectorTools: [],
+    }),
+  );
+  run.execute({
+    type: "profile.configure",
+    profileId: worker,
+    expectedVersion: 1,
+    connectorTools: [listed],
+    expectedConnectorTools: [],
+  });
+  // No revision: the agent's assignments stay current.
+  assert.equal(Number(run.service.domain().profile(worker).version), 1);
+  const { workId } = await run.claudeTask(projectId, worker);
+  await waitUntil(
+    () => run.intent(workId)?.state === "completed",
+    run.describe,
+  );
+  {
+    const base = run.intent(workId)?.workspace;
+    t.after(() => releaseTemporaryBase(base));
+  }
+  const decision = (index: number) =>
+    (
+      decisions[index] as {
+        hookSpecificOutput?: {
+          permissionDecision: string;
+          permissionDecisionReason?: string;
+        };
+      }
+    ).hookSpecificOutput;
+  assert.equal(decision(0)?.permissionDecision, "allow");
+  for (const [index, name] of [
+    [1, unlisted],
+    [2, "mcp__homeassistant__ha_get_state"],
+  ] as const) {
+    assert.equal(decision(index)?.permissionDecision, "deny");
+    assert.equal(
+      decision(index)?.permissionDecisionReason,
+      `${name} is not in this agent's connector tool list`,
+    );
+  }
+});
+
 test("native execution ignores unavailable historical plugin selections and records no new selected-plugin evidence", {
   skip: slashTmpDenied(),
 }, async (t) => {

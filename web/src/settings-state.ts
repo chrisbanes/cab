@@ -125,6 +125,13 @@ export function matchesConfigurationReceipt(
   if (!("version" in result)) return false;
   if (c.type === "project.create" || c.type === "profile.create")
     return result.version === 1;
+  // An avatar or connector tool list change saves no revision.
+  if (
+    c.type === "profile.configure" &&
+    "unrevised" in result &&
+    result.unrevised
+  )
+    return result.version === c.expectedVersion;
   return "expectedVersion" in c && result.version === c.expectedVersion + 1;
 }
 

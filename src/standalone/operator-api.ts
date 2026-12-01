@@ -329,6 +329,10 @@ import {
 } from "./task-review.js";
 import type { TaskChangeIds } from "./task-change-feed.js";
 import { type AgentAvatar, storedAvatar } from "../core/agent-avatar.js";
+import {
+  sendOrDeleteRefusal,
+  sendOrDeleteTools,
+} from "../core/connector-tools.js";
 import { nextDueAt } from "../core/schedules.js";
 import {
   compareRepository,
@@ -7678,6 +7682,10 @@ export class OperatorApi {
         capabilities: this.safe(row.capabilities, excluded),
         runtime,
         skills: this.domain().profileSkills(profileId),
+        ...(({ stored, invalid }) => ({
+          connectorTools: stored,
+          invalidConnectorTools: invalid,
+        }))(this.domain().profileStoredConnectorTools(profileId)),
       },
       observedAt: Date.now(),
     });
@@ -10219,6 +10227,22 @@ export class OperatorApi {
   async execute(input: unknown, reviewSession?: OperatorReviewSessionContext) {
     const parsed = operatorCommandSchema.safeParse(input);
     if (!parsed.success) {
+      const refused =
+        input &&
+        typeof input === "object" &&
+        "type" in input &&
+        input.type === "profile.configure" &&
+        "connectorTools" in input
+          ? sendOrDeleteTools(input.connectorTools)
+          : [];
+      if (refused.length > 0)
+        throw new OperatorApiError(
+          400,
+          "invalid-input",
+          ["connectorTools"],
+          undefined,
+          sendOrDeleteRefusal(refused),
+        );
       if (
         input &&
         typeof input === "object" &&

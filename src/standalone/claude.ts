@@ -110,10 +110,8 @@ export interface ClaudeRuntimeOptions {
   /** Bounds a turn's admission checks; defaults to the 30 s settings-read bound. */
   admissionTimeoutMs?: number;
   /**
-   * The claude.ai connector tools a turn may call, by full tool name. When set, cab's
-   * PreToolUse hook refuses, before it runs, every other non-cab MCP tool and any listed name
-   * a server other than claude.ai provides; unset, native MCP tools stay trusted. The
-   * per-agent list is not built yet (ADR-1039).
+   * The connector tool list for a turn started with no policy; unset, such a turn may call
+   * none. The service passes each agent's own list in the turn policy (ADR-1039).
    */
   connectorTools?: readonly string[];
   /** Model-free check that Seatbelt can start in the turn's spawn context. */
@@ -662,6 +660,12 @@ interface ClaudeEscalation {
 
 interface ClaudeTurn {
   reasoningSummary: boolean;
+  /**
+   * The claude.ai connector tools this turn may call, by full tool name. cab's PreToolUse hook
+   * refuses, before it runs, every other non-cab MCP tool and any listed name a server other
+   * than claude.ai provides. Empty means no native MCP tool runs.
+   */
+  connectorTools: readonly string[];
   threadId: string;
   turnId: string;
   abort: AbortController;
@@ -1220,6 +1224,10 @@ export class ClaudeRuntime implements Runtime {
       release = resolve;
     });
     const turn: ClaudeTurn = {
+      // A policy without a list grants none; the runtime option covers only policy-less turns.
+      connectorTools: policy
+        ? (policy.connectorTools ?? [])
+        : (this.options.connectorTools ?? []),
       reasoningSummary:
         policy?.reasoningSummary === true && policy.access !== "read-only",
       threadId,
@@ -1903,11 +1911,10 @@ export class ClaudeRuntime implements Runtime {
       turn.pendingToolUses.set(key, queue);
       turn.pendingCount++;
     } else if (name.startsWith("mcp__")) {
-      const listed = this.options.connectorTools;
-      if (listed && !listed.includes(name))
+      if (!turn.connectorTools.includes(name))
         return refuse(`${name} is not in this agent's connector tool list`);
       // A project or user server can take a listed connector's name; only claude.ai's counts.
-      if (listed && input.data.mcp_server?.source !== "claudeai")
+      if (input.data.mcp_server?.source !== "claudeai")
         return refuse(`${name} is not from a claude.ai connector`);
       // Native deny/ask rules still apply after this hook's approval.
       return {

@@ -2172,3 +2172,59 @@ test("runtime enablement persists per harness, replays its receipt and sets the 
     f.close();
   }
 });
+
+test("a connector tool list save based on an older list conflicts, and a stored list the rule now refuses grants nothing", () => {
+  const f = fixture();
+  try {
+    run(f.domain, {
+      type: "profile.create",
+      actor: "operator",
+      profileId: profile,
+      name: "Mail",
+      instructions: "Triage",
+      capabilities: "mail",
+    });
+    const search = "mcp__claude_ai_Gmail__search_threads";
+    const draft = "mcp__claude_ai_Gmail__create_draft";
+    // Two saves from the same empty base: the first removes nothing, the second would
+    // overwrite it with a list built before the first landed.
+    const save = (connectorTools: string[], expectedConnectorTools: string[]) =>
+      run(f.domain, {
+        type: "profile.configure",
+        actor: "operator",
+        profileId: profile,
+        expectedVersion: 1,
+        connectorTools,
+        expectedConnectorTools,
+      });
+    save([search, draft], []);
+    assert.throws(() => save([search], []), DomainConflictError);
+    assert.throws(
+      () =>
+        run(f.domain, {
+          type: "profile.configure",
+          actor: "operator",
+          profileId: profile,
+          expectedVersion: 1,
+          connectorTools: [search],
+        }),
+      DomainConflictError,
+    );
+    assert.deepEqual(f.domain.profileConnectorTools(profile), [search, draft]);
+    save([search], [search, draft]);
+    assert.deepEqual(f.domain.profileConnectorTools(profile), [search]);
+
+    // A list stored before the rule grew refuses nothing at write time but grants nothing now.
+    const spawn = "mcp__claude_ai_Notion__notion-spawn-session";
+    f.db
+      .prepare("UPDATE profiles SET connectorTools = ? WHERE id = ?")
+      .run(JSON.stringify([search, spawn]), profile);
+    assert.deepEqual(f.domain.profileConnectorTools(profile), []);
+    assert.deepEqual(f.domain.profileStoredConnectorTools(profile), {
+      stored: [search, spawn],
+      invalid: [spawn],
+    });
+  } finally {
+    f.close();
+  }
+});

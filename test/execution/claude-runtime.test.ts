@@ -204,6 +204,7 @@ function fixture(
     skipSandbox?: boolean,
     sandboxEscalation?: "approval" | "auto-review",
     reasoningSummary?: boolean,
+    connectorTools?: readonly string[],
   ) => {
     const turnSettings = {
       ...settings,
@@ -230,7 +231,8 @@ function fixture(
         localListening ||
         skipSandbox ||
         sandboxEscalation ||
-        reasoningSummary
+        reasoningSummary ||
+        connectorTools
         ? {
             networkAccess: false,
             ...(reasoningSummary ? { reasoningSummary } : {}),
@@ -239,6 +241,7 @@ function fixture(
             ...(localListening ? { localListening } : {}),
             ...(skipSandbox ? { skipSandbox } : {}),
             ...(sandboxEscalation ? { sandboxEscalation } : {}),
+            ...(connectorTools ? { connectorTools } : {}),
           }
         : undefined,
     );
@@ -983,11 +986,107 @@ test("the PreToolUse hook allows calls inside policy and denies the rest", {
       ).hookSpecificOutput;
     assert.deepEqual(decisions[0], {});
     assert.deepEqual(decisions[7], {});
-    assert.equal(denied(8)?.permissionDecision, "allow");
-    for (const index of [1, 2, 3, 4, 5, 6]) {
+    // A native MCP tool no connector tool list names is refused.
+    for (const index of [1, 2, 3, 4, 5, 6, 8]) {
       assert.equal(denied(index)?.permissionDecision, "deny");
       assert.ok(denied(index)?.permissionDecisionReason);
     }
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test("a turn policy without a connector tool list grants none, even when the runtime has a default", async () => {
+  const decisions: unknown[] = [];
+  const f = fixture({
+    connectorTools: ["mcp__claude_ai_Gmail__search_threads"],
+    scripts: [
+      async function* (session) {
+        yield init(sessionOf(session));
+        decisions.push(
+          await session.hook("mcp__claude_ai_Gmail__search_threads", {}, "t0"),
+        );
+        yield result(sessionOf(session));
+      },
+    ],
+  });
+  try {
+    await f.runtime.start();
+    const threadId = await f.runtime.startThread(f.workspace, []);
+    // A writable turn whose policy (local listening) carries no list.
+    const turnId = await f.turn(
+      threadId,
+      undefined,
+      undefined,
+      undefined,
+      true,
+    );
+    assert.equal(await f.runtime.waitForTurn(threadId, turnId), "completed");
+    assert.equal(
+      (
+        decisions[0] as {
+          hookSpecificOutput?: { permissionDecision: string };
+        }
+      ).hookSpecificOutput?.permissionDecision,
+      "deny",
+    );
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test("a turn with no connector tool list may call no native MCP tool, and a turn's own list replaces the default", async () => {
+  const decisions: unknown[] = [];
+  const f = fixture({
+    scripts: [
+      async function* (session) {
+        yield init(sessionOf(session));
+        decisions.push(
+          await session.hook("mcp__claude_ai_Gmail__search_threads", {}, "t0"),
+          await session.hook("mcp__user__tool", {}, "t1"),
+          await session.hook("mcp__cab__cab_report_result", {}, "t2"),
+        );
+        yield result(sessionOf(session));
+      },
+      async function* (session) {
+        yield init(sessionOf(session));
+        decisions.push(
+          await session.hook("mcp__claude_ai_Gmail__search_threads", {}, "t3"),
+        );
+        yield result(sessionOf(session));
+      },
+    ],
+  });
+  try {
+    await f.runtime.start();
+    const threadId = await f.runtime.startThread(f.workspace, []);
+    assert.equal(
+      await f.runtime.waitForTurn(threadId, await f.turn(threadId)),
+      "completed",
+    );
+    const listed = await f.runtime.startThread(f.workspace, []);
+    const turnId = await f.turn(
+      listed,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      ["mcp__claude_ai_Gmail__search_threads"],
+    );
+    assert.equal(await f.runtime.waitForTurn(listed, turnId), "completed");
+    const decision = (index: number) =>
+      (
+        decisions[index] as {
+          hookSpecificOutput?: { permissionDecision: string };
+        }
+      ).hookSpecificOutput?.permissionDecision;
+    assert.equal(decision(0), "deny");
+    assert.equal(decision(1), "deny");
+    assert.equal(decision(2), undefined);
+    assert.equal(decision(3), "allow");
   } finally {
     await f.cleanup();
   }
@@ -1783,6 +1882,8 @@ test("file changes and allowlisted tools record a relative path or target, never
           ["toolCall", "started", "Glob", "**/*.ts", undefined],
           ["toolCall", "started", "Agent", "explore", undefined],
           ["toolCall", "started", "mcp__kb__search", "kb/search", undefined],
+          // No connector tool list names it, so cab refuses it and the call ends at once.
+          ["toolCall", "completed", "mcp__kb__search", "kb/search", undefined],
           ["toolCall", "started", "Skill", undefined, undefined],
         ],
       );

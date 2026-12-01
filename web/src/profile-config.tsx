@@ -13,6 +13,10 @@ import {
 import { useOperatorResource } from "./resource.js";
 import {
   avatarChanged,
+  connectorToolsChanged,
+  connectorToolsError,
+  connectorToolsFromValues,
+  invalidConnectorToolsNotice,
   privateField,
   profileChanges,
   runtimeChanged,
@@ -351,6 +355,7 @@ export function ProfileConfiguration(p: SettingsProps & { profileId: string }) {
         replaceCapabilities: false,
         revoked: data.profile.revoked,
         ...avatarValues(data.profile.avatar),
+        connectorToolsText: data.connectorTools.join("\n"),
         ...runtimeValues(data.runtime),
         expectedVersion: String(data.profile.version),
       }
@@ -410,6 +415,12 @@ export function ProfileConfiguration(p: SettingsProps & { profileId: string }) {
         : {}),
       ...(avatarChanged(data.profile.avatar, v)
         ? { avatar: avatarFromValues(v) }
+        : {}),
+      ...(connectorToolsChanged(data.connectorTools, v)
+        ? {
+            connectorTools: connectorToolsFromValues(v),
+            expectedConnectorTools: data.connectorTools,
+          }
         : {}),
     };
   };
@@ -478,6 +489,16 @@ export function ProfileConfiguration(p: SettingsProps & { profileId: string }) {
                                 "Enter one emoji, or one or two letters or digits.",
                             }
                           : {}),
+                        ...(connectorToolsChanged(
+                          data.connectorTools,
+                          d.values,
+                        ) && connectorToolsError(d.values)
+                          ? {
+                              connectorToolsText: connectorToolsError(
+                                d.values,
+                              )!,
+                            }
+                          : {}),
                       },
                       holdSave,
                     )
@@ -536,6 +557,25 @@ export function ProfileConfiguration(p: SettingsProps & { profileId: string }) {
                     />
                   )}
                   <RuntimeFields draft={d} workspace={p.workspace} />
+                  <DraftField
+                    draft={d}
+                    field="connectorToolsText"
+                    label="Connector tools"
+                    multiline
+                  />
+                  {data.invalidConnectorTools.length > 0 && (
+                    <Alert variant="warning">
+                      {invalidConnectorToolsNotice(data.invalidConnectorTools)}
+                    </Alert>
+                  )}
+                  <p className="metadata muted">
+                    The claude.ai connector tools this agent's Claude turns may
+                    call, one full name per line, such as
+                    mcp__claude_ai_Gmail__search_threads. Empty means none.
+                    Tools that send or delete can't be added. A change applies
+                    from the agent's next turn. {executionHarnessLabels.codex}{" "}
+                    turns don't use this list.
+                  </p>
                   <p className="metadata muted">
                     Authentication, instructions, skills, plugins, MCP servers
                     and hooks come from the service user's native harness setup.
@@ -576,6 +616,7 @@ export function ProfileConfiguration(p: SettingsProps & { profileId: string }) {
                 items={[
                   "Authentication, instructions, skills, plugins, MCP servers and hooks use the service user's native harness setup.",
                   "Configured extensions are trusted and may act outside cab's tools. Command restrictions do not confine every extension effect.",
+                  `${executionHarnessLabels.claude} turns call only the connector tools in this agent's list; cab refuses every other MCP tool, including the service user's own servers.`,
                   `Restart ${executionHarnessLabels.codex} after changing its configuration. ${executionHarnessLabels.claude} loads native settings for each query.`,
                 ]}
               />
