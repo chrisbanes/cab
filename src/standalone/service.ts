@@ -3040,9 +3040,10 @@ export class StandaloneService {
         ...domain.projects().flatMap((project) => {
           const id = String(project.id);
           return [
-            ...[domain.deliveryCredentialReference(id)].flatMap((ref) =>
-              credentialReferenceValues(ref),
-            ),
+            ...[
+              domain.routingCredentialReference(id),
+              domain.deliveryCredentialReference(id),
+            ].flatMap((ref) => credentialReferenceValues(ref)),
             ...domain
               .repositoryLinks(id)
               .links.flatMap((repo) => [repo.path, repo.gitCommonDirectory]),
@@ -12437,9 +12438,10 @@ export class StandaloneService {
         ...fixtureValues,
         ...domain.projects().flatMap((p) => {
           const id = String(p.id);
-          return credentialReferenceValues(
+          return [
+            domain.routingCredentialReference(id),
             this.current?.deliveryStore.configuration(id).credentialRef,
-          );
+          ].flatMap((ref) => credentialReferenceValues(ref));
         }),
       ];
       return this.redactionExclusions(values);

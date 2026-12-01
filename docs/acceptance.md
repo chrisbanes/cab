@@ -397,7 +397,7 @@ denial.
 | ID | Given / when | Required observable result | Layer |
 | --- | --- | --- | --- |
 | C5-1 | Claude lead on a disposable repository | The lead asks a question through `cab_ask_question`, receives the operator's answer, reports a result and requests completion, and the task finalizes | Service + Claude runtime |
-| C5-2 | A Codex lead and a task's named Claude agent | The Claude agent's result reaches the Codex lead, which requests completion; each assignment keeps its runtime | Service + Codex + Claude runtime |
+| C5-2 | Codex lead on a disposable repository | The Codex lead reports a result and requests completion, and the task finalizes | Service + Codex runtime |
 | C5-3 | Stop a running Claude turn; separately, kill the service mid-turn and restart | Stop is observed or the hold stays visible with the writer hold. After the crash and restart, no turn starts on its own: until held-turn release ([ADR-1032](adr/1032-cab-proves-operator-confirms.md)) the task reads `uncertain` with `turn-release-pending` and the crashed turn keeps its writer and capacity holds, which are released only when the runtime reports the turn ended, cab verifies the exit of the turn's own Claude CLI process (process ID, start time and boot ID) or 30 minutes pass with no runtime event or callback for it; a restart alone releases nothing. The crashed turn's request stays held until an explicit Start again, which resumes the latest completed turn's session and delivers the crashed batch exactly once; nothing retries automatically | Service + Claude runtime |
 | C5-4 | Sandboxed Bash in a Claude turn reads its environment | The subprocess token scrub is qualified, or any residual exposure is recorded as a disclosed limit | Claude runtime |
 

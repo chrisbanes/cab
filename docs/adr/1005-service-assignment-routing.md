@@ -27,7 +27,6 @@ as retained by ADR-1004. It does not introduce required development stages or
 weaken admission, permission, writer, completion or recovery rules. TypeSafe access
 requires configured credentials and explicit project opt-in; it does not replace
 Codex's existing operator login. Routing belongs in the first standalone release.
-The [specification](../SPEC.md), [routing design](../design/assignment-routing.md)
-and [acceptance plan](../acceptance.md) define the behavior and required evidence.
+The [specification](../SPEC.md) and [acceptance plan](../acceptance.md) define the behavior and required evidence.
 This decision does not authorize enabling API access, running paid inference or
 altering the installed prototype.

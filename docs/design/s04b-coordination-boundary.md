@@ -95,39 +95,19 @@ leaves the assignment active. Failure and uncertain execution retain the existin
 ownership holds even when a result was saved. A result-free worker turn follows the
 bounded reporting-repair and hold path instead.
 
-## Routing and admission boundary
+## Admission boundary
 
-Routing inference and routing disposition are separate durable records. The
-`routing_attempt_operations` table records recommendation lifecycle and bounded
-provenance; `routing_operations` remains the atomic domain disposition for an
-actual route or fallback. A stale recommendation does not create a domain
-operation, inbox event, or assignment. The final routing transaction evaluates
-the caller-supplied service hold validator under the same SQLite write lock as
-revision checks and writes. If Stop wins first, the attempt becomes stale with no
-dispatch; if routing commits first, the scheduler's ordinary admission recheck
-still prevents a held turn from starting.
-
-TypeSafe is called only through an injected narrow client and explicit project
-opt-in. Routing remains disabled when credentials/client are unavailable, so the
-deterministic contract needs neither credentials nor a paid provider call. The
-deterministic fake proves routing contracts, not provider quality, calibration,
-or cost.
+Routing was removed by [ADR-1039](../adr/1039-one-agent-per-task-behind-one-inbox.md).
+A Ready task gets its lead assignment directly, and the scheduler's ordinary
+admission recheck still prevents a held turn from starting. Routing records from
+earlier builds stay as history.
 
 ## Operator-facing boundary and evidence
 
 `CoordinationView` returns task-scoped DTOs and validates operator commands. It
-does not own HTTP, authentication, sessions, or shared navigation. The
-`test/coordination/routing-qualification/local-view.mjs` probe starts a read-only ephemeral loopback server with
-a disposable database and fake runtime; it is test-only and does not add a
-production route. Authentication, sessions and shared navigation belong to the
-operator HTTP layer ([S04c](s04c-operator-ui.md)); the production runtime and
-coordination routes are assembled in [S04d](s04d-operator-integration.md).
-
-The opt-in `npm run routing:live` probe uses the real Codex App Server, a temporary
-service database/workspace, disabled routing, and no TypeSafe client. It records
-outer callback identity and outcome, scheduler/work state, durable result/event
-identities, dynamic-tool registration on resumed threads, process-exit
-verification, and fixture cleanup without logging callback arguments. It must be
-run with the exact pinned Node/npm toolchain, and only a recorded run establishes
-the tested runtime boundary. It does not establish Tailscale/authentication,
-physical sleep/wake, detached-child containment, or paid routing behavior.
+does not own HTTP, authentication, sessions, or shared navigation. Authentication,
+sessions and shared navigation belong to the operator HTTP layer
+([S04c](s04c-operator-ui.md)); the production runtime and coordination routes are
+assembled in [S04d](s04d-operator-integration.md). The earlier `routing:view` and
+`routing:live` probes were removed with routing; their recorded runs stay in
+`docs/evidence/`.

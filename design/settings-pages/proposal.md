@@ -25,8 +25,7 @@ The source audit includes all href helpers and literal Settings callers, push pa
 ## Recommendation
 
 Keep the nine existing sections and their order. Give each a page with persistent
-Settings navigation. Keep Routing separate: it is a useful cross-project entry
-point, even though its controls remain in each project's Routing tab. Keep the
+Settings navigation. Keep the
 three credential pages separate: GitHub discovery, GitLab host credentials and CLI
 credentials have different authority and lifecycle. Combining them would save two
 navigation rows but load unrelated credentials and obscure those boundaries.

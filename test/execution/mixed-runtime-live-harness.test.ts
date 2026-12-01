@@ -280,19 +280,16 @@ test("the skill and subagent facets are accepted, and their briefs name the tool
     assert.equal(parseArgs(["--live", "--facet", facet]), facet);
     assert.equal(FACETS[facet].codex, 0, facet);
   }
-  assert.match(
-    facetOutcome("claude-skill", { workerProfileId: "w", nonce: "n" }),
-    /Skill tool/,
-  );
+  assert.match(facetOutcome("claude-skill", { nonce: "n" }), /Skill tool/);
   assert.equal(
-    facetOutcome("claude-subagent-stop", { workerProfileId: "w", nonce: "n" }),
+    facetOutcome("claude-subagent-stop", { nonce: "n" }),
     subagentSleep,
   );
   // A Codex-only facet reserves no Claude turn.
   assert.equal(parseArgs(["--live", "--facet", "codex-skill"]), "codex-skill");
   assert.equal(FACETS["codex-skill"].claude, 0);
   assert.match(
-    facetOutcome("codex-skill", { workerProfileId: "w", nonce: "n" }),
+    facetOutcome("codex-skill", { nonce: "n" }),
     /skill probe-skill/,
   );
   // The nested-skill facets run one turn on their own harness and name the nested skill.
@@ -303,10 +300,7 @@ test("the skill and subagent facets are accepted, and their briefs name the tool
     assert.equal(parseArgs(["--live", "--facet", facet]), facet);
     assert.equal(FACETS[facet][own], 1);
     assert.equal(FACETS[facet][other], 0);
-    assert.match(
-      facetOutcome(facet, { workerProfileId: "w", nonce: "n" }),
-      /skill grilling/,
-    );
+    assert.match(facetOutcome(facet, { nonce: "n" }), /skill grilling/);
   }
   // The decision-question facets run one turn; the brief names the decisions, not the form.
   for (const [facet, own, other] of [
@@ -316,7 +310,7 @@ test("the skill and subagent facets are accepted, and their briefs name the tool
     assert.equal(parseArgs(["--live", "--facet", facet]), facet);
     assert.equal(FACETS[facet][own], 1);
     assert.equal(FACETS[facet][other], 0);
-    const brief = facetOutcome(facet, { workerProfileId: "w", nonce: "n" });
+    const brief = facetOutcome(facet, { nonce: "n" });
     assert.match(brief, /git metadata/);
     assert.match(brief, /listening ports/);
     assert.doesNotMatch(brief, /\bform\b/i);
@@ -329,7 +323,7 @@ test("the skill and subagent facets are accepted, and their briefs name the tool
     assert.equal(parseArgs(["--live", "--facet", facet]), facet);
     assert.equal(FACETS[facet][own], 3);
     assert.equal(FACETS[facet][other], 0);
-    const brief = facetOutcome(facet, { workerProfileId: "w", nonce: "n" });
+    const brief = facetOutcome(facet, { nonce: "n" });
     assert.match(brief, /skill cab-probe-phrase/);
     assert.match(brief, tool);
   }
@@ -347,7 +341,7 @@ test("facet turns that follow their brief need no repair turn, and the crash fol
     );
   // The bundled CLI refuses a command whose first part is `sleep N`, N >= 25.
   for (const brief of [
-    facetOutcome("stop", { workerProfileId: "w", nonce: "n" }),
+    facetOutcome("stop", { nonce: "n" }),
     shellOnly(SLEEP),
     shellOnly(CRASH_SLEEP),
   ])

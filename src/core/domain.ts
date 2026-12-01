@@ -2374,6 +2374,18 @@ export class DomainStore {
     );
   }
 
+  /**
+   * The TypeSafe credential reference saved before routing was removed. Nothing uses it; it is
+   * read only so its value stays redacted.
+   */
+  routingCredentialReference(projectId: string): string | null {
+    const row = this.required(
+      "SELECT credentialRef FROM project_routing WHERE projectId = ?",
+      id.parse(projectId),
+    );
+    return row.credentialRef === null ? null : String(row.credentialRef);
+  }
+
   /** The project's permitted agents that are not revoked. */
   permittedProfiles(projectId: string): Row[] {
     return this.permittedAgents(projectId)

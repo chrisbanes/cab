@@ -787,6 +787,7 @@ export class OperatorApi {
         ...d
           .projects()
           .flatMap((p) => [
+            d.routingCredentialReference(String(p.id)),
             d.githubConfiguration(String(p.id)).credentialRef,
             d.deliveryCredentialReference(String(p.id)),
           ]),
@@ -906,7 +907,10 @@ export class OperatorApi {
           covered.add(`project:${id}:${revision}`);
         }
         const links = d.repositoryLinks(id).links;
-        for (const ref of [d.deliveryCredentialReference(id)])
+        for (const ref of [
+          d.routingCredentialReference(id),
+          d.deliveryCredentialReference(id),
+        ])
           if (ref?.startsWith("env:")) {
             const envKey = ref.slice(4);
             add(ref, envKey);

@@ -20,13 +20,13 @@ command key stable for a logical retry.
 ## Authority and configuration
 
 Operator-only commands create and configure projects, tasks, and agents; change
-project routing settings; apply current instruction/agent revisions to an
+a project's Permitted agents; apply current instruction/agent revisions to an
 assignment; and edit local dependencies. Assignment creation may come from a
 scoped agent, but its task and project identities must match and its agent must
 be the project lead or an operator-configured permitted candidate. A nested
 assignment must remain on its requester's task; an explicit lead allocation may
-omit the requester. Local tasks start unready, projects start paused, and neither
-routing opt-in nor an assignment record grants execution admission. Agent
+omit the requester. Local tasks start unready, projects start paused, and an
+assignment record grants no execution admission. Agent
 revocation is checked against current agent state even when an assignment
 retains older revision snapshots. A draft project may have no lead, but it cannot
 admit work until its configured lead agent exists and is active; the
@@ -43,27 +43,17 @@ permission holds at effective admission. Imported-blocker `unknown` is persisted
 and holds execution after restart. Live GitHub blocker observations come from the
 source integration.
 
-## Routing operations
+## Routing history
 
-`recordRouting` persists one operation per project/task work version. The
-identity, candidate/agent revisions, guidance revision, model/question,
-judgment, disposition, assignment identity, and result destination remain
-readable after restart. Same-payload retries replay; competing operation IDs or
-changed payloads conflict. An `assigned` disposition requires assignment details;
-`recordRouting` checks current task, guidance, candidate, opt-in and admission
-state for every new disposition. A delayed fallback after a task, routing or hold
-change is refused rather than recorded as actionable; a matching retry of an
-already committed operation still replays its receipt. An assigned disposition
-creates the pending assignment in the same transaction as the operation. A stale
-or held decision creates neither record. `recordRouting` does not call TypeSafe or
-consume model responses. Downstream routing rechecks admission before launch.
-A routing operation is not an execution intent. When routing is disabled, an
-explicit lead allocation can still use the scoped `assignment.create` command
-without a routing operation.
+Routing was removed by [ADR-1039](../adr/1039-one-agent-per-task-behind-one-inbox.md):
+no command records a routing operation and nothing calls TypeSafe. `routing_operations`
+and the routing attempt tables keep what earlier builds recorded, and project deletion
+still clears them. A task is given its project's default agent as lead, or the permitted
+agent its creator named through `task.create`'s initial assignment.
 
 ## Operator forms
 
-`LocalOperatorUi` supplies project, task, agent and routing forms plus HTML read
+`LocalOperatorUi` supplies project, task and agent forms plus HTML read
 views over the same commands. The authenticated `LocalOperatorHttp` mounts on
 `127.0.0.1` only; the `operator` CLI mode starts it while the standalone runtime
 is active. Its web allowlist does not expose assignment, dependency or

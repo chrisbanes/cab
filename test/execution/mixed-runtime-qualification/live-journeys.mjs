@@ -1019,8 +1019,6 @@ async function coordination(current, ids, check) {
       true,
     );
   const leadHarness = facet === "mixed" ? "codex" : "claude";
-  const delegate = await tool("cab_delegate", leadHarness);
-  if (!delegate.success) throw new ComplianceError("cab_delegate was rejected");
   if (facet === "claude-only") {
     const question = await waitUntil(
       () => {
@@ -1029,7 +1027,7 @@ async function coordination(current, ids, check) {
           .questions[0];
       },
       TURN_MS,
-      "worker question",
+      "lead question",
       true,
     );
     await current.service.coordinationView().answerQuestion({
@@ -1040,7 +1038,7 @@ async function coordination(current, ids, check) {
       answer: "ready",
     });
   }
-  const report = await tool("cab_report_result", "claude");
+  const report = await tool("cab_report_result", leadHarness);
   if (!report.success)
     throw new ComplianceError("cab_report_result was rejected");
   await waitUntil(
