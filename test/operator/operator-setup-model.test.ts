@@ -872,7 +872,7 @@ test("setup states the delivery default and its credential before Create", () =>
   const signedIn = { state: "signed-in" as const, login: "octo" };
   assert.match(
     setupDeliveryCopy(signedIn, true),
-    /^Delivery: each task's agent pushes its branch and opens its own change request\. cab's own writes, such as comments, need grants in Delivery settings\..*Delivery credential: GitHub CLI · @octo\./,
+    /^Delivery: each item's agent pushes its branch and opens its own change request\. cab's own writes, such as comments, need grants in Delivery settings\..*Delivery credential: GitHub CLI · @octo\./,
   );
   assert.match(
     setupDeliveryCopy(undefined, true),

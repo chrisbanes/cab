@@ -5,6 +5,7 @@ import {
   type RuntimeRestart,
   type RuntimeRestartFailure,
 } from "./contracts.js";
+import { type TaskNoun, taskWords } from "./task-noun.js";
 
 /**
  * The one wording for a runtime that is unavailable and its automatic restarts (SPEC runtime
@@ -83,3 +84,8 @@ export const runtimeInboxHeadline = (harness: Harness) =>
 export const runtimeInboxReason = "Restart retries exhausted";
 export const runtimeSettingsPath = "/settings/runtime";
 export const runtimeSettingsAction = "Open runtime settings";
+
+/** Readiness fixes the service writes with task; the web says them again with item. */
+export const readinessTaskFixes = (noun: TaskNoun) => ({
+  harnessSettings: `Run a Claude ${taskWords(noun).task}; supported models are read before its first turn, then run the check again`,
+});

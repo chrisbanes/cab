@@ -23,6 +23,8 @@ import type { z } from "zod";
 import { unavailableAlert } from "./execution-runtime.js";
 import { addClaudeHref } from "./settings-sections.js";
 import type { RepositoryBaseMode } from "../../src/core/github-source-contracts.js";
+import { readinessTaskFixes } from "../../src/operator/runtime-restart-copy.js";
+import { sayAgain } from "../../src/operator/task-noun.js";
 
 /** A setup row's base fields, sent only when the operator chose a base other than the default. */
 export const linkBaseOf = (r: {
@@ -319,7 +321,7 @@ export function readyCheckItems(input: {
   if (noRuntime?.reason && noRuntime.fix)
     items.push({
       text: noRuntime.reason,
-      fix: noRuntime.fix,
+      fix: sayAgain(readinessTaskFixes, noRuntime.fix, "item"),
       link: runtimeLink,
     });
   if (workspace) {
@@ -381,7 +383,7 @@ export function readyCheckItems(input: {
           )
             items.push({
               text: c.reason,
-              fix: c.fix,
+              fix: sayAgain(readinessTaskFixes, c.fix, "item"),
               ...(c.id === "claude-token"
                 ? {
                     link: {
@@ -425,7 +427,7 @@ export function setupDeliveryCopy(
   github: boolean,
 ) {
   const level =
-    "Delivery: each task's agent pushes its branch and opens its own change request. cab's own writes, such as comments, need grants in Delivery settings.";
+    "Delivery: each item's agent pushes its branch and opens its own change request. cab's own writes, such as comments, need grants in Delivery settings.";
   const later = "Change it later in the project's Delivery settings.";
   if (!github)
     return `${level} GitLab delivery uses the installation's GitLab credential. ${later}`;

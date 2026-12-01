@@ -664,7 +664,7 @@ test("Setup states and records the delivery default with the signed-in GitHub CL
   const sent = sentCommands(page);
   await page.getByLabel("Project name", { exact: true }).fill("Atlas");
   const line = page.getByText(
-    /^Delivery: each task's agent pushes its branch and opens its own change request\. cab's own writes, such as comments, need grants in Delivery settings\..*Delivery credential: GitHub CLI · @octo\. /,
+    /^Delivery: each item's agent pushes its branch and opens its own change request\. cab's own writes, such as comments, need grants in Delivery settings\..*Delivery credential: GitHub CLI · @octo\. /,
   );
   assert.equal(await line.count(), 0);
   await addRepository(page);
@@ -699,7 +699,7 @@ test("Setup records no source credential without a signed-in GitHub CLI login", 
   await page.getByText(/^GitHub source credential: none\. /).waitFor();
   await page
     .getByText(
-      /^Delivery: each task's agent pushes its branch .*Delivery credential: none\. No usable GitHub CLI login was detected/,
+      /^Delivery: each item's agent pushes its branch .*Delivery credential: none\. No usable GitHub CLI login was detected/,
     )
     .waitFor();
   const { ready, projectId, resume } = await createProject(page, sent);

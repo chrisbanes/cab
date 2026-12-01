@@ -64,6 +64,7 @@ import { normalizePlan } from "./agent-plan.js";
 import { resolveOnPath } from "./executable-path.js";
 import { isWithin } from "./workspace-inspection.js";
 import { maxToolPathChars } from "../operator/tool-limits.js";
+import { claudePolicyLimits as claudePolicyLimitLines } from "../operator/policy-disclosure.js";
 import {
   PreviousHarnessHomeError,
   startedUnderPreviousHarnessHome,
@@ -538,25 +539,7 @@ async function withinRoots(
 }
 
 /** Disclosed with the effective policy; see ADR-1008 and the C0/T1 evidence. */
-export const claudePolicyLimits: readonly string[] = [
-  "File-editing tools are confined by cab's PreToolUse hook, not by the OS sandbox.",
-  "A sandbox that stops working mid-turn shows only as failed commands (exit 126), not a failed turn.",
-  "The sandbox self-test proves Seatbelt can start, not the exact profile Claude Code applies.",
-  "Untested: inertness of model-written Claude configuration (C0 F5.5), a missing sandbox-exec binary (F6.4), and whether Claude's auto-mode classifier also decides a call the operator approved; it can still refuse one, which then records no exit code.",
-  "The subprocess environment scrub, off at the escalate levels, is qualified for sandboxed Bash only (#827): Bash saw neither the token variable nor its value, nor its parent's environment through ps. Other ways to read it, and what Claude Code adds to an unscrubbed environment, are untested.",
-  "After a service crash, a running Claude CLI process can outlive the service (#827); verify it has exited before recovering the turn.",
-  "Only the Claude Code version the pinned SDK declares was qualified. The installed claude is not version-checked, and another version may enforce the sandbox, tool and permission controls differently.",
-  "Native instructions, skills, plugins, MCP servers and hooks are trusted. They can act outside cab tools; shell restrictions do not confine their effects.",
-  "Subagents share the turn's tool policy and sandbox and the same recovery boundary.",
-  "cab refuses isolation, model, effort and mode overrides in a subagent call; a named agent definition's own settings, including a plugin's agent definitions, are untested.",
-  "The service user's HOME and CLAUDE_CONFIG_DIR are preserved. Configuration refresh follows Claude Code's native per-query lifecycle.",
-  "Background subagents are untested against Stop and resume; a turn resumed after a crash during a subagent did not complete in two attempts (undiagnosed).",
-  "Whether processes started by sandboxed Bash keep the per-task temporary directory is untested.",
-  "The sandboxed agent can write the per-task temporary directory; cab checks only its top-level entries before each turn.",
-  "The per-task temporary directory has a predictable name under /tmp; another local user who creates it first makes Claude work wait, but never shares it.",
-  "If the sandboxed agent changes the per-task temporary directory's permissions, the task's Claude work waits as not private until the operator repairs or removes it.",
-  "Plan capture relies on the undocumented CLAUDE_CODE_ENABLE_TASKS and CLAUDE_CODE_ENABLE_TODO_TOOLS gates, as qualified on Claude Code 2.1.318; another version may not offer TodoWrite, and then no Claude plan appears.",
-];
+export const claudePolicyLimits = claudePolicyLimitLines("task");
 
 async function readBounded(path: string, limit: number): Promise<string> {
   const file = await open(path, "r");

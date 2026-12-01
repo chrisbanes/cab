@@ -44,12 +44,11 @@ export function removalEvidenceText(
 }
 
 /** Each maintenance blocker's reason, as the Inbox, CLI and notifications name it. */
-export const maintenanceReasonLabels: Record<
-  WorkspaceMaintenanceReason,
-  string
-> = {
-  "task-open": "The task is open, so its workspace can only be trimmed",
-  unsettled: "Task execution is not settled or the workspace is held",
+export const maintenanceReasonLabels = (
+  noun: TaskNoun,
+): Record<WorkspaceMaintenanceReason, string> => ({
+  "task-open": `The ${taskWords(noun).task} is open, so its workspace can only be trimmed`,
+  unsettled: `${taskWords(noun).Task} execution is not settled or the workspace is held`,
   uncommitted:
     "Uncommitted work remains: modified tracked files or untracked files that are not ignored",
   "pending-result":
@@ -65,8 +64,8 @@ export const maintenanceReasonLabels: Record<
     "Its idle or retention time predates cab's records, so cab does not remove or rank it",
   unmeasured: "Its disk usage could not be measured",
   "removal-off": "Automatic removal is off: both retention limits are off",
-  refused: "cab refused; the task page has the details",
-};
+  refused: `cab refused; the ${taskWords(noun).task} page has the details`,
+});
 
 export const maintenanceInboxHeadline = "Workspace maintenance needs attention";
 
@@ -81,10 +80,11 @@ export function maintenanceInboxReason(
     condition: "disk-cap" | "retention";
     reason: WorkspaceMaintenanceReason;
   }[],
+  noun: TaskNoun,
 ): string {
   const parts = [
     usage
-      ? `Task workspaces use ${gigabytes(usage.measuredBytes)}, over the ${gigabytes(usage.capBytes)} disk limit`
+      ? `${taskWords(noun).Task} workspaces use ${gigabytes(usage.measuredBytes)}, over the ${gigabytes(usage.capBytes)} disk limit`
       : blockers.some((b) => b.reason === "unmeasured")
         ? "the disk usage of some workspaces could not be measured, so the disk limit is unconfirmed"
         : null,

@@ -3,6 +3,8 @@ import type {
   PublicationTargetReasonCode,
 } from "../core/task-publication-contracts.js";
 
+import { type TaskNoun, taskWords } from "./task-noun.js";
+
 export {
   publicationReasonCodes,
   publicationTargetReasonCodes,
@@ -103,44 +105,45 @@ export const issueChangedReason = "provider-issue-changed";
 /** The delivery reason recorded when a status-mapping write finds the item's Status changed on GitHub. */
 export const projectFieldChangedReason = "provider-project-field-changed";
 
-export const issueEditReasonSentences: Record<IssueEditReasonCode, string> = {
+export const issueEditReasonSentences = (
+  noun: TaskNoun,
+): Record<IssueEditReasonCode, string> => ({
   "issue-tracker-unsupported":
     "Improve with lead isn’t available for Jira issues yet.",
-  "no-source-issue": "This task isn’t imported from a GitHub issue.",
-  "task-not-open": "Improve with lead needs an open task.",
+  "no-source-issue": `This ${taskWords(noun).task} isn’t imported from a GitHub issue.`,
+  "task-not-open": `Improve with lead needs an open ${taskWords(noun).task}.`,
   "no-edit-grant":
     "This repository doesn’t allow cab to edit issues. Allow issue edits in project configuration.",
   "no-project-lead":
     "Improve with lead needs a project lead. Choose a lead in project configuration.",
-  "action-unresolved":
-    "An earlier GitHub action on this task has an unknown outcome. Resolve it first.",
+  "action-unresolved": `An earlier GitHub action on this ${taskWords(noun).task} has an unknown outcome. Resolve it first.`,
   "no-delivery-credential":
     "No GitHub credential is available for delivery. Add one in project configuration.",
-};
+});
 
 /** Why a local task cannot be published to GitHub at all. */
-export const publicationReasonSentences: Record<PublicationReasonCode, string> =
-  {
-    "issue-tracker-unsupported": "cab can’t publish tasks to Jira yet.",
-    "task-imported": "This task already is a GitHub issue.",
-    "task-not-open": "Only an open task can be published.",
-    "task-started":
-      "Work has already started on this task, so it can no longer be published.",
-    "local-dependencies":
-      "This task waits on other tasks here, and a GitHub issue follows GitHub dependencies only. Remove its dependencies to publish it.",
-    "publication-unresolved":
-      "An earlier publish of this task has not finished. Resolve it first.",
+export const publicationReasonSentences = (
+  noun: TaskNoun,
+): Record<PublicationReasonCode, string> => {
+  const w = taskWords(noun);
+  return {
+    "issue-tracker-unsupported": `cab can’t publish ${w.tasks} to Jira yet.`,
+    "task-imported": `This ${w.task} already is a GitHub issue.`,
+    "task-not-open": `Only an open ${w.task} can be published.`,
+    "task-started": `Work has already started on this ${w.task}, so it can no longer be published.`,
+    "local-dependencies": `This ${w.task} waits on other ${w.tasks} here, and a GitHub issue follows GitHub dependencies only. Remove its dependencies to publish it.`,
+    "publication-unresolved": `An earlier publish of this ${w.task} has not finished. Resolve it first.`,
     "no-github-source":
       "This project has no GitHub source and linked repository to publish to. Set them up in project configuration.",
     "no-delivery-credential":
       "No GitHub credential is available for delivery. Add one in project configuration.",
   };
+};
 
 /** Why one target cannot take the publication. */
-export const publicationTargetReasonSentences: Record<
-  PublicationTargetReasonCode,
-  string
-> = {
+export const publicationTargetReasonSentences = (
+  noun: TaskNoun,
+): Record<PublicationTargetReasonCode, string> => ({
   "selection-unpredictable":
     "cab can't tell whether a new issue would match this selection, so it can't publish here.",
   "no-create-grant":
@@ -149,8 +152,17 @@ export const publicationTargetReasonSentences: Record<
     "This project doesn't allow adding issues to this GitHub Project. Allow it in project configuration.",
   "no-field-grant":
     "This project doesn't allow setting the Project field the readiness rule needs. Allow it in project configuration.",
-  "readiness-unsatisfiable":
-    "Publishing here can't make the new issue meet the readiness rule: it needs a Project field this target can't set, or its labels and fields contradict each other. Change the readiness rule, or choose another target or a Draft task.",
-  "would-become-ready":
-    "A new issue here would already meet the readiness rule, so it would make a Draft task Ready. Mark the task Ready or change the readiness rule.",
-};
+  "readiness-unsatisfiable": `Publishing here can't make the new issue meet the readiness rule: it needs a Project field this target can't set, or its labels and fields contradict each other. Change the readiness rule, or choose another target or a Draft ${taskWords(noun).task}.`,
+  "would-become-ready": `A new issue here would already meet the readiness rule, so it would make a Draft ${taskWords(noun).task} Ready. Mark the ${taskWords(noun).task} Ready or change the readiness rule.`,
+});
+
+/**
+ * The web's sentence for a reason code the read carries, so it can say item (ADR-1039) where the
+ * service's text says task; the service's text when the code is absent or unknown.
+ */
+export const reasonFromCode = <C extends string>(
+  sentences: Record<C, string>,
+  code: C | null | undefined,
+  text: string | null | undefined,
+): string | null =>
+  (code && Object.hasOwn(sentences, code) ? sentences[code] : text) ?? null;

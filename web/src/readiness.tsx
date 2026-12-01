@@ -17,6 +17,8 @@ import {
   type SettingsProps,
 } from "./settings.js";
 import { useTargetLanding } from "./settings-sections.js";
+import { readinessTaskFixes } from "../../src/operator/runtime-restart-copy.js";
+import { sayAgain } from "../../src/operator/task-noun.js";
 
 const status = {
   pass: { label: "Pass", tone: "success" },
@@ -191,7 +193,11 @@ export function ReadinessPanel(
                 )}
               </>
             ) : (
-              c.fix && <p className="identifier">{c.fix}</p>
+              c.fix && (
+                <p className="identifier">
+                  {sayAgain(readinessTaskFixes, c.fix, "item")}
+                </p>
+              )
             )}
             {discoveryRow && (
               <DraftMessage

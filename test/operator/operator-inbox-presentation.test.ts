@@ -2,7 +2,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { randomUUID } from "node:crypto";
 import { builtInProject } from "../../src/core/project-names.js";
-import type { AttentionCode } from "../../src/operator/attention.js";
+import {
+  type AttentionCode,
+  attentionNext,
+  tableReasonCodes,
+} from "../../src/operator/attention.js";
 import {
   ageLabel,
   assignmentChain,
@@ -287,6 +291,7 @@ const maintenanceItem = (): WorkspaceMaintenanceInboxItem => ({
   reason: maintenanceInboxReason(
     { measuredBytes: 12_300_000_000, capBytes: 10_000_000_000 },
     [{ condition: "retention", reason: "unsettled" }],
+    "task",
   ),
   usage: { measuredBytes: 12_300_000_000, capBytes: 10_000_000_000 },
   blockers: [],
@@ -302,24 +307,28 @@ test("the maintenance item is named by its kind, says what is unresolved and bel
   assert.deepEqual(requestHeading(maintenance), {
     title: "Workspace maintenance needs attention",
     subtitle: null,
-    reason:
-      "Task workspaces use 12.3 GB, over the 10.0 GB disk limit; a workspace past its retention was not removed.",
+    // Rebuilt from the item's usage and listed blockers, with item wording, not the service's text.
+    reason: "Item workspaces use 12.3 GB, over the 10.0 GB disk limit.",
   });
   assert.equal(
-    maintenanceInboxReason(null, [
-      { condition: "retention", reason: "unsettled" },
-    ]),
+    maintenanceInboxReason(
+      null,
+      [{ condition: "retention", reason: "unsettled" }],
+      "task",
+    ),
     "A workspace past its retention was not removed.",
   );
   // An unknown size never reads as resolved, and an emptied list still reads truthfully.
   assert.equal(
-    maintenanceInboxReason(null, [
-      { condition: "disk-cap", reason: "unmeasured" },
-    ]),
+    maintenanceInboxReason(
+      null,
+      [{ condition: "disk-cap", reason: "unmeasured" }],
+      "task",
+    ),
     "The disk usage of some workspaces could not be measured, so the disk limit is unconfirmed.",
   );
   assert.equal(
-    maintenanceInboxReason(null, []),
+    maintenanceInboxReason(null, [], "task"),
     "No blocking workspace remains; the next pass resolves this item.",
   );
   // Blockers beyond the stored bound are counted, never silently cut.
@@ -1639,6 +1648,26 @@ test("a cab-written intervention reason is rendered from its code with item word
     item("blocker-cancelled", "ignored").reason,
     "An item this item waits on was cancelled, so it would wait for ever",
   );
+  assert.equal(
+    item(
+      "allowance-exhausted",
+      attentionNext("task")["allowance-exhausted"].reason,
+    ).reason,
+    "The item's execution allowance holds a new turn; admitted work continues",
+  );
+  assert.equal(
+    item(
+      "external-action-uncertain",
+      attentionNext("task")["external-action-uncertain"].reason,
+    ).reason,
+    "External action outcome is unknown",
+  );
+  // The web renders exactly the codes whose reason the API always writes from the table.
+  for (const code of tableReasonCodes)
+    assert.equal(
+      item(code, attentionNext("task")[code].reason).reason,
+      attentionNext("item")[code].reason,
+    );
   // Execution-uncertain reasons can name agents and holds, so the service's text is kept.
   assert.equal(
     item("execution-uncertain", "task hold: the agent's task broke").reason,

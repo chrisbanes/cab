@@ -14,7 +14,10 @@ import type {
   HarnessStatus,
   RuntimeRestart,
 } from "../operator/contracts.js";
-import { readinessFix } from "../operator/runtime-restart-copy.js";
+import {
+  readinessFix,
+  readinessTaskFixes,
+} from "../operator/runtime-restart-copy.js";
 import {
   type ClaudeTokenCheckResult,
   claudeTokenCheckSchema,
@@ -138,8 +141,7 @@ const fixes = {
   codexPolicy:
     "Set Codex's approval policy to never and its sandbox mode to workspace-write, then restart the service",
   harness: "Restart the service, or edit the agent's model or reasoning effort",
-  harnessSettings:
-    "Run a Claude task; supported models are read before its first turn, then run the check again",
+  harnessSettings: readinessTaskFixes("task").harnessSettings,
   unknown: "Run the check again, or restart the service",
   runtimeEnabled: "Enable a runtime in Settings → Runtime",
   runtimeBinary:

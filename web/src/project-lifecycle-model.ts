@@ -70,6 +70,18 @@ export function taskReadOnlyNotice(project: { archived: boolean } | undefined) {
     : "Project lifecycle is unavailable; writes are disabled.";
 }
 
+/**
+ * One archive blocker's line, from its kind where cab's fixed sentence names a task: the service
+ * writes "Task archival has an unresolved hold" for every `archival-hold`.
+ */
+export const projectBlockerText = (b: {
+  kind: string;
+  reason: string | null;
+}) =>
+  b.kind === "archival-hold"
+    ? "Item archival has an unresolved hold"
+    : (b.reason ?? "Work remains unresolved.");
+
 /** Public consequences have no private item IDs. Combine identical rows without losing their count. */
 export function groupProjectConsequences<T>(rows: readonly T[]) {
   const groups = new Map<string, { key: string; row: T; count: number }>();

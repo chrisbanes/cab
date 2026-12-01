@@ -120,7 +120,7 @@ test("the installation maintenance item lists blocking workspaces, links to thei
     .waitFor();
   await detail
     .getByText(
-      "Task workspaces use 2.0 GB, over the 1.0 GB disk limit; a workspace past its retention was not removed.",
+      "Item workspaces use 2.0 GB, over the 1.0 GB disk limit; a workspace past its retention was not removed.",
     )
     .waitFor();
   const overLimit = detail.getByRole("region", { name: "Over the disk limit" }),
@@ -128,10 +128,10 @@ test("the installation maintenance item lists blocking workspaces, links to thei
       name: "Past retention, not removed",
     });
   await overLimit
-    .getByText("The task is open, so its workspace can only be trimmed")
+    .getByText("The item is open, so its workspace can only be trimmed")
     .waitFor();
   await pastRetention
-    .getByText("Task execution is not settled or the workspace is held")
+    .getByText("Item execution is not settled or the workspace is held")
     .waitFor();
   // Not dismissible while unresolved.
   assert.equal(
@@ -175,7 +175,7 @@ test("the installation maintenance item lists blocking workspaces, links to thei
   await pastRetention.waitFor({ state: "detached" });
   await overLimit.waitFor();
   await detail
-    .getByText("Task workspaces use 2.0 GB, over the 1.0 GB disk limit.", {
+    .getByText("Item workspaces use 2.0 GB, over the 1.0 GB disk limit.", {
       exact: true,
     })
     .waitFor();

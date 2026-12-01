@@ -22,3 +22,17 @@ export const taskWords = (noun: TaskNoun) =>
         aTask: "a task",
         ATask: "A task",
       };
+
+/**
+ * Says a sentence the service wrote with task again with `noun`, when it is exactly one of the
+ * table's task sentences; any other text, which may be another writer's, is kept as written.
+ */
+export function sayAgain<K extends string>(
+  table: (noun: TaskNoun) => Record<K, string>,
+  text: string,
+  noun: TaskNoun,
+): string {
+  const written = table("task");
+  const key = (Object.keys(written) as K[]).find((k) => written[k] === text);
+  return key === undefined ? text : table(noun)[key];
+}

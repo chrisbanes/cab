@@ -131,6 +131,24 @@ export const attentionNext = (
 };
 
 /**
+ * Codes whose Inbox reason is always this table's: the operator API writes
+ * `attentionNext("task")[code].reason` for them, and the web renders `attentionNext("item")`.
+ */
+export const tableReasonCodes: ReadonlySet<AttentionCode> = new Set([
+  "allowance-exhausted",
+  "creation-cap-reached",
+  "blocker-cancelled",
+  "external-action-uncertain",
+]);
+
+/** Why a `not-started` intervention was raised, by cause; the service writes it with task. */
+export const notStartedReasons = (noun: TaskNoun) => ({
+  unsettled: "Refused request is waiting for execution ownership to settle",
+  released: `cab interrupted the held turn and released it; Start again continues the ${taskWords(noun).task}`,
+  refused: "Refused before it started; nothing ran",
+});
+
+/**
  * The leading code and its "Next:" text. `uncertainColumn` adds `execution-uncertain` for a task
  * in the Uncertain column, the List's uncertainty rule.
  */

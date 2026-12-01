@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { type TaskNoun, taskWords } from "./task-noun.js";
+import { sayAgain, type TaskNoun, taskWords } from "./task-noun.js";
 
 /**
  * Why a task would not start a turn now, in the fixed order of the first-task flow
@@ -295,6 +295,15 @@ export function deriveWaits(f: WaitFacts): Wait[] {
   return orderWaits(waits);
 }
 
+/**
+ * The task hold reasons cab writes with task: the fallback for a hold without a recorded reason,
+ * and the operator Stop. Other hold reasons are kept as written.
+ */
+export const taskHoldReasons = (noun: TaskNoun) => ({
+  unrecorded: `${taskWords(noun).Task} held`,
+  stopped: `${taskWords(noun).Task} stopped`,
+});
+
 /** A hold that outlasts Resume project: what it is, what clears it, and what the Fix confirmation calls it. */
 export interface HoldLine {
   kind: "stop" | "task" | "writer" | "capacity" | "uncertainty";
@@ -333,7 +342,7 @@ export function holdLines(
     lines.push({
       kind: "task",
       label: "Item hold",
-      clears: `${sentence(taskHold.reason?.trim() || "No reason recorded.")} Recovery stays blocked while it remains.`,
+      clears: `${sentence((taskHold.reason && sayAgain(taskHoldReasons, taskHold.reason.trim(), "item")) || "No reason recorded.")} Recovery stays blocked while it remains.`,
       name: "item hold",
     });
   if (holds.writer)

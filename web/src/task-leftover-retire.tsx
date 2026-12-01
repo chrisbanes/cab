@@ -11,6 +11,7 @@ import {
   leftoverItemText,
   leftoverRetireNote,
   leftoverRetireRefusalText,
+  retireConflictText,
 } from "../../src/operator/leftover-retire-copy.js";
 import type { OperatorClient } from "./api.js";
 import { useCommandSend } from "./command-send.js";
@@ -83,7 +84,7 @@ export function RetireLeftovers({
     setRefusal(null);
     const settled = await send(command);
     if (settled?.result.state === "conflict" && settled.result.message)
-      setRefusal(settled.result.message);
+      setRefusal(retireConflictText(settled.result.message, "item"));
   };
   const load = async () => {
     setFailed(false);
@@ -167,7 +168,7 @@ export function RetireLeftovers({
                     : `${item.hold}:${item.reason}`
                 }
               >
-                {leftoverItemText(item)}
+                {leftoverItemText(item, "item")}
               </li>
             ))}
           </ul>

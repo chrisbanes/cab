@@ -17,7 +17,7 @@ import {
   type ClosedTaskLeftovers,
   type LeftoverSelection,
 } from "./closed-task-leftovers.js";
-import { attentionNext } from "../operator/attention.js";
+import { attentionNext, notStartedReasons } from "../operator/attention.js";
 import { commandReceiptSchema } from "../operator/contracts.js";
 import { UnstackStore, unstackPrivateValues } from "../core/unstack.js";
 import { ProjectDeletionCleanup } from "./project-deletion-cleanup.js";
@@ -845,10 +845,6 @@ function harnessForWork(
 ): ExecutionHarness {
   return state.workHarness(workId);
 }
-
-/** What a released held turn offers: the operator confirms Start again once. */
-const heldTurnReleasedReason =
-  "cab interrupted the held turn and released it; Start again continues the task";
 
 /** The writer and successors whose ownership a terminal conflict or survivor retracts. */
 
@@ -5432,11 +5428,11 @@ export class StandaloneService {
         conditions.push({
           code: "not-started",
           key: `refused:${request.workId}`,
-          reason: !notStarted
-            ? "Refused request is waiting for execution ownership to settle"
-            : released
-              ? heldTurnReleasedReason
-              : "Refused before it started; nothing ran",
+          // A released held turn offers Start again; the operator confirms it once.
+          reason:
+            notStartedReasons("task")[
+              !notStarted ? "unsettled" : released ? "released" : "refused"
+            ],
         });
     }
     const allowance = state.taskAllowance(taskId);

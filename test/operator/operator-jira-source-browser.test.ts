@@ -616,7 +616,7 @@ test("a project is set up on Jira: credential, rejected and previewed JQL, sync,
     .getByRole("button", { name: /Publish/ })
     .first()
     .click();
-  await page.getByText("cab can’t publish tasks to Jira yet.").waitFor();
+  await page.getByText("cab can’t publish items to Jira yet.").waitFor();
 });
 
 test("a Jira readiness rule is edited in settings, explains a Draft task, and a blocker links to Jira", async (_t, journey) => {

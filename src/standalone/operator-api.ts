@@ -220,6 +220,7 @@ import {
   attentionNext,
   inboxTab,
   isTaskInboxItem,
+  tableReasonCodes,
 } from "../operator/attention.js";
 import { workspaceMaintenanceInboxId } from "../core/inbox-lifecycle.js";
 import {
@@ -3926,7 +3927,7 @@ export class OperatorApi {
         ...b,
         taskTitle: this.safe(task.title, named),
         projectName: this.safe(this.domain().project(projectId).name, named),
-        reasonText: maintenanceReasonLabels[b.reason],
+        reasonText: maintenanceReasonLabels("task")[b.reason],
         destination: `/tasks/${b.taskId}`,
       });
     }
@@ -3937,7 +3938,7 @@ export class OperatorApi {
         urgency: 0 as const,
         createdAt: row.createdAt,
         headline: maintenanceInboxHeadline,
-        reason: maintenanceInboxReason(attention.usage, blockers),
+        reason: maintenanceInboxReason(attention.usage, blockers, "task"),
         usage: attention.usage,
         blockers,
         moreBlockers:
@@ -4053,7 +4054,8 @@ export class OperatorApi {
             interactionId: null,
             revision: null,
             reason: this.safe(
-              conditions.find((c) => c.key === row.sourceKey)?.reason ??
+              (!tableReasonCodes.has(code) &&
+                conditions.find((c) => c.key === row.sourceKey)?.reason) ||
                 attentionNext("task")[code].reason,
               excluded,
             ),
@@ -6481,7 +6483,7 @@ export class OperatorApi {
     return {
       available,
       reasonCode,
-      reason: reasonCode ? issueEditReasonSentences[reasonCode] : null,
+      reason: reasonCode ? issueEditReasonSentences("task")[reasonCode] : null,
       latest: latest
         ? {
             operationId: latest.operationId,
@@ -6502,7 +6504,7 @@ export class OperatorApi {
       available: availability.available,
       reasonCode: availability.reasonCode,
       reason: availability.reasonCode
-        ? publicationReasonSentences[availability.reasonCode]
+        ? publicationReasonSentences("task")[availability.reasonCode]
         : null,
       targets: availability.available
         ? availability.targets.map((t) => ({
@@ -6512,7 +6514,7 @@ export class OperatorApi {
             enabled: t.enabled,
             reasonCode: t.reasonCode,
             reason: t.reasonCode
-              ? publicationTargetReasonSentences[t.reasonCode]
+              ? publicationTargetReasonSentences("task")[t.reasonCode]
               : null,
             labels: t.labels.map((l) => this.safe(l, excluded)),
             projectFields: this.fieldNames(t.projectFields, excluded),

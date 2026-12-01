@@ -15,6 +15,9 @@ const allowed: Record<string, { reason: string; lines?: string[] }> = {
   [join("src", "standalone", "execution-policy.ts")]: {
     reason: "Codex-specific execution policy disclosure",
   },
+  [join("src", "operator", "policy-disclosure.ts")]: {
+    reason: "Codex-specific execution policy disclosure",
+  },
   [join("src", "operator", "command-network-copy.ts")]: {
     reason: "the setting applies only to Codex turns",
     lines: [

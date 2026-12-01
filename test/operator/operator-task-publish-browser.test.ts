@@ -120,11 +120,12 @@ for (const [name, viewport] of viewports) {
     const project = targets.filter({ hasText: "GitHub Project" }).first();
     assert.equal(await project.locator("input").isDisabled(), true);
     await project
-      .getByText(publicationTargetReasonSentences["no-item-grant"])
+      .getByText(publicationTargetReasonSentences("item")["no-item-grant"])
       .waitFor();
     await targets
       .filter({
-        hasText: publicationTargetReasonSentences["selection-unpredictable"],
+        hasText:
+          publicationTargetReasonSentences("item")["selection-unpredictable"],
       })
       .first()
       .waitFor();
@@ -303,7 +304,7 @@ test("a task with local dependencies says why it cannot be published", async (_t
   await open();
   await openPanel(page);
   await panel(page)
-    .getByText(publicationReasonSentences["local-dependencies"])
+    .getByText(publicationReasonSentences("item")["local-dependencies"])
     .waitFor();
   assert.equal(
     await panel(page).getByRole("button", { name: "Review" }).isDisabled(),
