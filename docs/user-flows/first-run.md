@@ -34,8 +34,8 @@ each screen leading to the next and nothing to look up.
    `cab doctor` through local CLI access (no token or login) and opens the
    sign-in page. The `tar -xzf` line before the command only makes the tarball's own
    `cab` runnable ([operations](../operations/standalone-macos.md#install)).
-2. Sign in. Home shows the getting-started card and nothing else until the first
-   turn.
+2. Sign in. The Inbox, the home page, shows the getting-started card under Needs you
+   until the first turn.
 3. Project setup creates the lead inline (name and runtime), optionally with the
    prechecked Implementer and Reviewer bundle, then the project;
    the ready check replaces the form and offers Resume and create first task. With a
@@ -50,7 +50,7 @@ each screen leading to the next and nothing to look up.
 | Entry point | Interactions to a created task | First screen must show |
 | --- | --- | --- |
 | Fresh sign-in, no project | 7 (Create project, fill setup, Create agent, Create paused project, Resume and create first task, fill, Create and start) | the getting-started card with Create project in the first view |
-| Fresh sign-in, no project, with a repository and linked GitHub Project | 8 (as above, plus Preview and import now before Resume) | the ready check's Preview and import now in the first view; after the press, the activation line, the read line and View imported tasks |
+| Fresh sign-in, no project, with a repository and linked GitHub Project | 8 (as above, plus Preview and import now before Resume) | the ready check's Preview and import now in the first view; after the press, the activation line, the read line and View imported items |
 
 Count clicks and key presses after sign-in; one screen's form fill (one or more
 fields before that screen's next action) counts as one. Install and service start are

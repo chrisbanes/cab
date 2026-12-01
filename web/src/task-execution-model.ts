@@ -150,8 +150,8 @@ export function allowanceSection(a: ExecutionAllowance) {
 
 export const admissionLine = (admission: Data["admission"]) =>
   admission.eligible
-    ? "Task admission gates are clear"
-    : `Task admission blocked: ${admission.reasons.map((r) => reasonLabels[r]).join(", ")}`;
+    ? "Item admission gates are clear"
+    : `Item admission blocked: ${admission.reasons.map((r) => reasonLabels[r]).join(", ")}`;
 
 export const evidenceWarning =
   "Recovery records do not confirm that execution has ended or released its holds.";
@@ -161,9 +161,9 @@ export const resumeWarning =
 /** What the evidence list says above its records: unavailable, none, or how many are omitted. */
 export function evidenceNotice(recovery: Recovery | undefined): string | null {
   if (!recovery)
-    return "Recovery evidence is withheld for this task (its history can't be shown safely) or the service does not report it.";
+    return "Recovery evidence is withheld for this item (its history can't be shown safely) or the service does not report it.";
   if (!recovery.evidenceAvailable)
-    return "No recovery records are recorded for this task. That is not evidence of release.";
+    return "No recovery records are recorded for this item. That is not evidence of release.";
   return recovery.omittedCount
     ? `Showing the newest ${recovery.records.length} of ${recovery.records.length + recovery.omittedCount} recorded recovery records; ${recovery.omittedCount} older ${recovery.omittedCount === 1 ? "record is" : "records are"} omitted.`
     : null;

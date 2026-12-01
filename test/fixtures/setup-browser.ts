@@ -248,7 +248,7 @@ export const sentCommands = (page: Page) => {
   return sent;
 };
 
-export const resumeLabel = "Resume and create first task";
+export const resumeLabel = "Resume and create first item";
 /** Add the verified acme/atlas checkout as the project's repository. */
 export async function addRepository(page: Page) {
   await chooseRepository(page, "acme/atlas");

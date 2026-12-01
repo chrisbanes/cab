@@ -325,15 +325,15 @@ export function holdLines(
     lines.push({
       kind: "stop",
       label: "Operator Stop",
-      clears: "Clears when the task's Stop is resumed.",
+      clears: "Clears when the item's Stop is resumed.",
       name: "Operator Stop",
     });
   if (taskHold)
     lines.push({
       kind: "task",
-      label: "Task hold",
+      label: "Item hold",
       clears: `${sentence(taskHold.reason?.trim() || "No reason recorded.")} Recovery stays blocked while it remains.`,
-      name: "task hold",
+      name: "item hold",
     });
   if (holds.writer)
     lines.push({

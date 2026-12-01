@@ -54,7 +54,7 @@ test("every review state is worded, and a pending review has no banner", () => {
   );
   assert.equal(
     reviewStatus(review({ status: "closed" })),
-    "Closed with the task",
+    "Closed with the item",
   );
 });
 

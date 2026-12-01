@@ -27,7 +27,7 @@ for (const [name, viewport] of Object.entries(viewports)) {
     );
     const api = new OperatorApi(f.service, []);
     const domain = f.service.domain();
-    const open = await seedReviewTask(f, "Open project", "Open task");
+    const open = await seedReviewTask(f, "Open project", "Open item");
     const done = await seedReviewTask(f, "Done project", "Done task");
     const noLead = await seedReviewTask(f, "No lead project", "No lead task");
     const active = await seedReviewTask(f, "Active project", "Active task");
@@ -94,7 +94,7 @@ for (const [name, viewport] of Object.entries(viewports)) {
       [
         done,
         "Done task",
-        /Draft turns need an open task\. This task is Done\./,
+        /Draft turns need an open item\. This item is Done\./,
       ],
       [active, "Active task", /already queued, held or running/],
     ] as const) {
@@ -116,7 +116,7 @@ for (const [name, viewport] of Object.entries(viewports)) {
     assert.equal(await startButton().count(), 0);
     assert.deepEqual(commands, []);
 
-    // A project pause holds the queued turn; the page still reads the task.
+    // A project pause holds the queued turn; the page still reads the item.
     await visit(paused.taskId, "Paused task");
     await page
       .getByText(/Project paused|project is paused/i)
@@ -124,9 +124,9 @@ for (const [name, viewport] of Object.entries(viewports)) {
       .waitFor();
 
     // The available entry point posts exactly one command and shows the sent line.
-    await visit(open.taskId, "Open task");
+    await visit(open.taskId, "Open item");
     await chooseDraftTurn();
-    await page.getByText(/Read-only: Task lead reads the task/).waitFor();
+    await page.getByText(/Read-only: Task lead reads the item/).waitFor();
     assert.equal(await startButton().isDisabled(), true);
     await page.locator("#workspace-reply").fill("Why is the check flaky?");
     await startButton().click();

@@ -113,7 +113,7 @@ export function StartAgainAction({
           <p className="small-heading">Your decision · released</p>
           <p>
             cab interrupted the held turn and released it. Start again queues
-            the request at the current task, agent and instructions revisions,
+            the request at the current item, agent and instructions revisions,
             in the same workspace, and continues the conversation.
           </p>
         </>
@@ -122,7 +122,7 @@ export function StartAgainAction({
           <p className="small-heading">Your decision · not started</p>
           <p>
             This request was refused before it ran, so nothing ran. Start again
-            queues it at the current task, agent and instructions revisions, in
+            queues it at the current item, agent and instructions revisions, in
             the same workspace. Nothing is sent to the lead.
           </p>
         </>
@@ -166,7 +166,7 @@ export function StartAgainAction({
         entry={entry}
         outcome={sent}
         recorded="Queued again. It is admitted under the current checks."
-        conflict="Not started again: the task changed since it was read."
+        conflict="Not started again: the item changed since it was read."
         check={() => void send()}
         review={{ label: "Review current state", onClick: clear }}
       />
@@ -224,7 +224,7 @@ export function ResetTask({
         disabled
         title={unavailable && `Not offered: ${unavailable.text}`}
       >
-        Reset task…
+        Reset item…
       </Button>
     );
   return (
@@ -238,7 +238,7 @@ export function ResetTask({
       }}
     >
       <DialogTrigger asChild>
-        <Button variant="secondary">Reset task…</Button>
+        <Button variant="secondary">Reset item…</Button>
       </DialogTrigger>
       <DialogContent role="alertdialog" className="stop-dialog">
         <DialogTitle>Reset {title}?</DialogTitle>
@@ -255,7 +255,7 @@ export function ResetTask({
           entry={entry}
           outcome={outcome}
           recorded="Reset. The lead starts a fresh conversation in the same workspace."
-          conflict="Not reset: the task changed since it was read."
+          conflict="Not reset: the item changed since it was read."
           check={() => void send()}
           review={{ label: "Review current state", onClick: clear }}
         />
@@ -275,7 +275,7 @@ export function ResetTask({
                 );
               }}
             >
-              {sending ? "Resetting…" : "Reset task"}
+              {sending ? "Resetting…" : "Reset item"}
             </Button>
           )}
           <DialogClose asChild>

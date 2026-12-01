@@ -1486,8 +1486,8 @@ access off; the same disclosure applies, and cab's own refusals cover its tools.
 
 Make the next decision obvious, and keep its evidence close.
 
-Provide project/task lists, task detail, conversations and execution history,
-configuration and a shared attention inbox. Show capacity, source health, the lead, assignees,
+Provide the Inbox as the home page, project task lists, task detail, conversations and
+execution history, and configuration. Show capacity, source health, the lead, assignees,
 results and artifacts. Distinguish empty, loading, stale, failed, paused, waiting,
 stopping, disconnected and uncertain states. Provide both list and Kanban board
 views, with the list as the initial default.
@@ -1498,9 +1498,9 @@ The operator UI is a React application at `/`, served with same-origin
 `/api/operator` JSON by the production `operator` command. Approval decisions, handback
 settlement, result-destination reconciliation and messages to delegated assignments
 are task-view controls, and the CLI offers the same commands. A local task's title, outcome
-and Ready are edited from Edit task… in the task header, and an imported task's active source hold
+and Ready are edited from Edit item… in the task header, and an imported task's active source hold
 is resumed from the decision card in its Overview, through the receipted `task.configure` and
-`source.review` JSON commands. Edit task… is offered only for a local task whose title and outcome
+`source.review` JSON commands. Edit item… is offered only for a local task whose title and outcome
 the task read discloses exactly (`task.textExact`); text the service redacts or withholds is never
 offered for editing or written back, and the dialog sends only the fields the operator changed. A
 task with redacted text changes Ready through `cab task configure TASK_ID --ready true|false`.
@@ -1550,11 +1550,31 @@ budget the interface must meet: [first run to first task](user-flows/first-run.m
 [triage an uncertain execution](user-flows/triage-uncertainty.md). A flow's
 budget never overrides the rules in this specification; it bounds the path to them.
 
-Open on an attention-first overview, with actionable items above a compact
-cross-project work list and recent results shown separately. Keep projects in the
-desktop sidebar. Present task activity, assignments, dependencies, results and
-relevant controls together in task detail. Cover attention needed, normal work in
-progress and first-project/first-task experiences.
+Open on the Inbox at `/inbox`, the home page. `/` and the former cross-project task list
+`/tasks` open it: `/tasks?state=Done` or `?state=Cancelled` opens Closed and any other task
+list address In progress, so no old link, notification or push subscription is left dead.
+The Inbox lists every task, which the operator interface calls an item, under one of three
+tabs. **Needs you** holds the items for which the attention inbox described below lists an
+actionable request: an open question (or an answer cab is still delivering), approval or
+result review request, or an intervention for a hold only the operator can clear. It shows
+one row per item, led by its most urgent and then oldest request, and the request pane lists
+the item's other requests; Previous/Next and J and K move between items. Dismiss on an item
+dismisses its dismissible actionable requests and Restore restores its dismissed ones, each
+through its own `inbox.dismiss` or `inbox.restore` command. **In progress** holds the other
+open items and **Closed** the done and cancelled ones. The service decides each task's tab
+once and returns it as `inboxTab` on the task list read, from the same actionable requests
+the Inbox lists, so dismissing or resolving an item's last one takes it out of Needs you.
+Tab counts and the Inbox count are items, not requests; the Inbox count also includes the
+pinned problems, which no tab counts. Answering a question from the home
+page takes three interactions: the item, a choice and Submit. Each tab is an address (`/inbox`, `/inbox?tab=in-progress`,
+`/inbox?tab=closed`), so links, Back and reloads keep it, and the tabs follow the ARIA tabs
+pattern: arrow keys, Home and End move between them and focus stays on the chosen tab.
+Problems that belong to no item, such as an execution runtime whose automatic restarts are
+exhausted or workspace maintenance, are pinned above the tabs on every tab and open their
+detail, which leads to the fix. Keep projects in the desktop sidebar, each with its own
+List/Board page. Present task activity, assignments, dependencies, results and relevant
+controls together in task detail. Cover attention needed, normal work in progress and
+first-project/first-task experiences.
 
 The attention inbox contains unresolved questions, approvals, result review requests and
 problems requiring operator intervention, including an execution runtime whose automatic
@@ -1610,7 +1630,7 @@ and not raise a question. Other refusal guidance is unchanged.
 Each attention item explains the decision or intervention needed, its requester
 when known, why the operator is needed, and the available response. Keep relevant
 evidence beside the response or directly accessible within the task context.
-Use the same meaning and action wording in Overview, Inbox, List/Board and task
+Use the same meaning and action wording in the Inbox, project List/Board and task
 detail. Returning from a request preserves the previous filters and position.
 
 Distinguish work progress, the next actor and operator attention. Derive them from
@@ -1622,7 +1642,7 @@ waiting is normal progress unless a separate intervention is required.
 
 ### Kanban board
 
-Provide a List/Board switch for cross-project and project task views. Both views
+Provide a List/Board switch for project task views. Both views
 show the same tasks and respect the current project and task filters. Switching
 views preserves those filters and does not change task state. The browser
 remembers the filters per device and restores them on a task view opened without
@@ -1691,10 +1711,11 @@ Start again or Reset task. A Fix never clears
 holds or grants access by implication. These controls must preserve existing
 readiness and admission rules.
 
-Until a task has started a turn, Home shows a getting-started checklist derived
-from current service state: runtime readiness, GitHub discovery, lead agent,
-an enabled project and the first task, with Claude optional. Afterwards Home shows
-only rows that need attention. The account menu opens the checklist until the
+Until a task has started a turn, the Inbox's Needs you tab shows a getting-started
+checklist derived from current service state: runtime readiness, GitHub discovery, lead
+agent, an enabled project and the first task, with Claude optional, in place of the request
+queue, unless an item already needs the operator. Afterwards Needs you lists the items, and
+only the checklist rows that need attention show above the Inbox tabs. The account menu opens the checklist until the
 operator dismisses it for the installation; Show getting started undoes that. A readiness check,
 shared by Settings and the operator CLI, reports what the running service can use
 and one fix per problem. The [user flows](user-flows/) define these journeys.
@@ -1711,11 +1732,11 @@ typed values and says so. The service lists folders only under the operator's ho
 repository is recorded with a provisional identity until discovery can name it.
 Advanced external source configuration can follow later.
 Task tracker defaults to GitHub. Jira Cloud records the chosen tracker without a site,
-credential or selections; the ready check links to Task source to configure them
+credential or selections; the ready check links to Item source to configure them
 and shows the informational Jira credential line for the chosen site.
 Repository/code-host setup remains independent of the task tracker. Jira setup never
 links a GitHub Project or records a GitHub source credential.
-The Task source tab configures either tracker and shows a top-level chooser, locked
+The Item source tab configures either tracker and shows a top-level chooser, locked
 while any saved selection remains (including inactive selections). Imported tasks also
 prevent changing tracker. Old `?tab=github` links, including `tracker=jira`, remain aliases.
 A project name is unique after trimming and Unicode default case folding after
@@ -2331,8 +2352,8 @@ card lists open questions and approvals, pending result review requests, executi
 uncertainty or Stop, active source holds, interventions, wait reasons and operator-action
 recovery. A review link (`?request=` naming a review) opens the review panel in the card:
 the decision, the lead's recommendation, what changed, criteria, evidence and remaining
-uncertainty, then Mark reviewed or Send feedback. The same panel serves the Inbox and is
-reached from Home; conversation stays one link away. Normal writer and
+uncertainty, then Mark reviewed or Send feedback. The same panel serves the Inbox;
+conversation stays one link away. Normal writer and
 capacity holds while a turn starts or runs stay on Execution, and waiting for capacity
 is named by the strip, never pinned. Beneath the card the lead's conversation runs oldest
 to newest. First arrival shows the newest entry with Reply docked at the bottom of
@@ -2341,7 +2362,7 @@ position. Explicit section, record, request and legacy conversation links keep t
 targets. An opened question or approval owns the reading area: its form scrolls
 without the docked Reply covering its controls. Reply resumes docking when the
 interaction ends or is left; retained receipts alone do not undock it. On phones,
-Latest result and Task details follow the conversation. Task details starts closed at
+Latest result and Item details follow the conversation. Item details starts closed at
 all widths; explicit targets and retained disclosure choices win. Results and assignments
 use redacted names and supplied summaries or responsibility. Local Details retains exact
 result, assignment, work and source identities, revisions and provenance. Revision pickers
@@ -2425,7 +2446,7 @@ harness does not capture are inline gaps, and an absent tool row is not evidence
 that no tool ran. This presentation adds no terminal, embedded browser or
 complete-transcript capability.
 
-Every entry point that opens a task (Overview, List/Board, Inbox, Search, recovery
+Every entry point that opens a task (the Inbox, project List/Board, Search, recovery
 links and assignment links) reaches the same task workspace at `/tasks/:id`. There
 is no History tab: a link that names the conversation (`#conversation`), an assignment
 (`?assignment=`) or a request (`?request=` with `#conversation`) opens the Overview at
@@ -2519,7 +2540,7 @@ only by [held-turn release](#execution-and-recovery); until then it stays held.
   conversation revision unchanged, so the new request resumes the last completed turn's
   thread, or starts a thread when none completed; no conversation replacement, receipt or
   operator message is involved. The task read reports it as `not-started` with
-  `held-turn-released`. The task page, Inbox, Home, the recovery page and
+  `held-turn-released`. The task page, Inbox, the recovery page and
   `cab recovery restart ASSIGNMENT_ID --yes` (the same `task.start-again` as
   `cab task start-again`) offer it after one confirmation.
   Task and recovery reads name the refusal and Start again or its independent blocker.
@@ -2554,9 +2575,9 @@ only by [held-turn release](#execution-and-recovery); until then it stays held.
   refused with `task-not-open`, `task-not-ready`, `lead-unconfigured`, `nothing-to-reset`,
   `execution-unresolved` or `task-held`. It cannot be undone: there is no restore, and
   the operator UI and CLI say so before sending.
-- **Entry points.** The task page's decisions, the Inbox intervention and Home's Needs
-  you card offer **Start again** for the `not-started` attention code; the task header
-  offers **Reset task…** behind a confirmation. `cab task start-again TASK_ID
+- **Entry points.** The task page's decisions and the Inbox intervention offer
+  **Start again** for the `not-started` attention code; the task header
+  offers **Reset item…** behind a confirmation. `cab task start-again TASK_ID
   --expected-version N [--work WORK] [--request-id UUID]` and `cab task reset
   TASK_ID --expected-version N [--request-id UUID]` send the same commands and print
   the same reason text.
@@ -2587,7 +2608,7 @@ evidence together:
 - **Compact progress across tasks.** Summarize the current work state, known wait
   reason and latest available result using source-faithful text. Keep ordinary
   progress and dependency waiting separate from decisions needing the operator.
-  List, Board, overview and attention entry points must lead to a consistent task
+  List, Board and Inbox entry points must lead to a consistent task
   experience without losing project or source context.
 - **Criterion outcomes.** Summarise acceptance criteria using their recorded
   evidence relationships. Distinguish supported, failed, unverified and stale
@@ -3180,7 +3201,7 @@ recommended option stays optional. A plain question may carry background as
 its input, and writes nothing. `cab_request_approval` applies the same rules to an
 `action` that is not a known delivery action kind; a known kind keeps its exact
 `action` for approval and shows a headline written by cab. Questions from the
-runtime's own question tool are not validated. Every Inbox and Overview headline is
+runtime's own question tool are not validated. Every Inbox headline is
 shown on one line with the full text in the request pane. Background in a cab form
 question's description or a plain question's context sits behind a collapsed Details
 disclosure; a native question's text and option descriptions stay visible.

@@ -31,6 +31,7 @@ import {
   DialogTrigger,
 } from "./ui/dialog.js";
 import { waitFixHref } from "./wait-fix-href.js";
+import { inboxTabHref } from "./inbox-tabs.js";
 import "./wait-reasons.css";
 
 export interface WaitProps {
@@ -52,7 +53,7 @@ const linkHref = (link: WaitLink, taskId: string | null) =>
         ? link.url
         : link.kind === "recovery"
           ? `/assignments/${link.assignmentId}/recovery`
-          : "/tasks?state=Running&ready=any";
+          : inboxTabHref("in-progress");
 
 /** One wait's Fix, or the links to what blocks it; holds never get a Fix. */
 function WaitAction({
@@ -454,7 +455,7 @@ export function ProjectPausedBanner({
             </p>
             <p className="metadata muted">
               Running turns finish. Messages queue for the lead. Resume doesn't
-              clear stop, task or writer holds.
+              clear stop, item or writer holds.
             </p>
           </div>
           <ResumeProjectFix

@@ -175,7 +175,7 @@ test("taskIdentity reads GitHub numbers, Jira keys and unavailable keys, or Loca
     label: "Jira issue · key unavailable",
     url: jira.url,
   });
-  assert.deepEqual(taskIdentity(data()), { label: "Local task", url: null });
+  assert.deepEqual(taskIdentity(data()), { label: "Local item", url: null });
 });
 
 test("sourceFacts keeps the latest successful sync and names a sync failure", () => {

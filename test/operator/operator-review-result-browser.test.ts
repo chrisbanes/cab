@@ -82,20 +82,6 @@ const settle = (page: Page) =>
       ),
   );
 
-/** Every target is wholly in the first viewport together, with nothing scrolled. */
-async function assertFirstScreen(page: Page, targets: Locator[]) {
-  for (const target of targets) await target.waitFor();
-  await settle(page);
-  for (const target of targets)
-    assert.equal(
-      await inFirstViewport(page, target),
-      true,
-      `in the first view ${JSON.stringify(await target.boundingBox())}`,
-    );
-  assert.equal(await page.evaluate(() => scrollY), 0, "nothing scrolled");
-  await noPageOverflow(page);
-}
-
 /** The conversation the link scrolled to is in view; the link lands on its newest entry, not the page top. */
 async function settleOn(page: Page, target: Locator) {
   await settle(page);
@@ -113,15 +99,6 @@ const seedFourCriteria = (f: Fixture) =>
     "Atlas",
     "Ship an accessible command menu",
     "- [ ] Restore focus\n- [ ] Retain drafts\n- [ ] Announce results\n- [ ] Keep tab order",
-  );
-
-const markDone = (s: { f: Fixture; taskId: string }) =>
-  s.f.seedPersistedState((db) =>
-    db
-      .prepare(
-        "UPDATE domain_tasks SET state='done', version=version+1 WHERE id=?",
-      )
-      .run(s.taskId),
   );
 
 /** Opens Evidence by its summary and shows its records in the viewport. */
@@ -159,7 +136,7 @@ for (const [label, viewport] of [
     );
     await settleOn(
       s.page,
-      s.page.getByRole("log", { name: "Task conversation" }),
+      s.page.getByRole("log", { name: "Item conversation" }),
     );
     await settleOn(
       s.page,
@@ -239,36 +216,6 @@ for (const [label, viewport] of [
     assert.match(await metadata.innerText(), new RegExp(s.resultId));
   });
 
-  test(`review a result budget: two interactions from Home Completed work (${label})`, async (_t, journey) => {
-    const s = await start(journey, viewport, seedFourCriteria, () => "/");
-    markDone(s);
-    await s.page.reload();
-    const link = s.page
-      .getByRole("region", { name: "Completed work" })
-      .getByRole("link", { name: "Ship an accessible command menu" });
-    // Home's Completed work lists only the task; the summary is on the task page. The task is
-    // on Home's first screen at desktop; on the phone Home puts the panel below the fold
-    // (scrolling is not an interaction, and Home's layout is outside this budget).
-    await link.waitFor();
-    if (viewport === desktop) await assertFirstScreen(s.page, [link]);
-    else await noPageOverflow(s.page);
-    let interactions = 0;
-    await link.click();
-    interactions++;
-    await s.page.waitForURL(new RegExp(`/tasks/${s.taskId}`));
-    await settleOn(
-      s.page,
-      s.page.getByRole("heading", { name: "Reply", exact: true }),
-    );
-    interactions += await openEvidence(s.page);
-    assert.equal(interactions, 2);
-    assert.equal(
-      (await s.page.locator("details.inspector-fold").getAttribute("open")) !==
-        null,
-      false,
-    );
-  });
-
   test(`an explicit evidence link needs no extra disclosure click (${label})`, async (_t, journey) => {
     const s = await start(
       journey,
@@ -303,7 +250,7 @@ for (const [label, viewport] of [
         `/inbox?request=${interactionId}&task=${taskId}`,
       "delegated",
     );
-    const link = s.page.getByRole("link", { name: "Task evidence" });
+    const link = s.page.getByRole("link", { name: "Item evidence" });
     await link.waitFor({ state: "attached" });
     assert.equal(await link.count(), 1);
     let interactions = 0;
@@ -414,9 +361,7 @@ test("review a result: an open N more, its scroll and the focus in it survive le
     a.click();
     a.remove();
   });
-  await s.page
-    .getByRole("heading", { name: "All tasks", exact: true })
-    .waitFor();
+  await s.page.getByRole("heading", { name: "Inbox", exact: true }).waitFor();
   await s.page.goBack();
   await s.page.locator("#review .criteria-more[open]").waitFor();
   await s.page.waitForFunction(

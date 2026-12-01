@@ -511,7 +511,7 @@ export function NotificationsSection(p: SettingsProps) {
       <div className="settings-notify-info body muted">
         <p>
           <strong>What it says.</strong> Kind, project and waiting count, or
-          which runtime is unavailable, with a link. No question text, task
+          which runtime is unavailable, with a link. No question text, item
           content or error details.
         </p>
         <p>

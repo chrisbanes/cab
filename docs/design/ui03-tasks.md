@@ -1,11 +1,34 @@
 # UI03 task views and composer
 
-The React operator provides the `/` attention overview, `/tasks` and
-`/projects/:id` List/Board views, and the `/tasks/new` composer. One
-complete aggregate feeds both presentations and their shared URL filters. Rows and
-cards open the task workspace at `/tasks/:id`; Inbox is `/inbox`. Project
-controls, local task configuration, Runtime and Coordination remain reachable at
-their retained destinations.
+The React operator provides the Inbox home page at `/inbox`, the `/projects/:id`
+List/Board views and the `/tasks/new` composer. `/` and `/tasks` open the Inbox. One
+complete task list aggregate feeds the Inbox's In progress and Closed tabs, the tab counts
+and the project presentations with their shared URL filters. Rows and cards open the task
+workspace at `/tasks/:id`. Project controls, local task configuration, Runtime and
+Coordination remain reachable at their retained destinations.
+
+## Inbox home page
+
+The Inbox lists every task, called an item in the interface, under Needs you, In progress
+or Closed. Each task list summary carries `inboxTab`, which the service computes with
+`inboxTab` in `src/operator/attention.ts`: `needs-you` while the task has an actionable Inbox
+episode (a question, including an answer cab is still delivering, an approval, a result
+review or an intervention), the same requests the Inbox lists; otherwise `in-progress` for an
+open task and `closed` for a done or cancelled one. A task list read's first page reconciles
+the episodes first, as the Inbox read does. Needs you reuses the request queue and request
+pane, grouped by item: one row per item led by its first request in queue order, the item's
+other requests listed in the pane, Previous/Next and J/K moving between items, and Dismiss
+and Restore sending the existing per-request command for each of the item's requests, each
+with its own key for a retry. Deep links still select one request. In progress and Closed
+list the task list rows of their tab.
+The tab is the `tab` query parameter, and each tab shows its item count from the task list.
+The tabs follow the ARIA tabs pattern with a roving tab stop; the chosen tab keeps focus
+when its panel replaces the previous one. Runtime and workspace maintenance items are
+pinned above the tabs: on Needs you they select their detail in place, elsewhere they link
+to it, and they leave the queue and its J/K order. Until a task starts a turn, unless an
+item already needs the operator or a request is linked, Needs you shows the
+getting-started card instead of the queue; afterwards its rows that need attention sit
+above the pinned problems on every tab.
 
 The [operator interface requirements](../SPEC.md#operator-interface-and-human-requests)
 call for evidence-backed next actors, separate attention and work state, and
@@ -37,7 +60,7 @@ Projections reuse global retained-revision and task-specific private exclusions,
 
 ## Attention and Board
 
-Attention derives from open questions/approvals, pending result review requests, unresolved result destinations, current-version rejected completion, actual unresolved execution uncertainty, and current-version lead review without an assignment. Current intervention labels appear on the same shared Overview/List/Board/project cards, including terminal cards; uncertainty is deduplicated when multiple current facts describe it. Historical fallback alone is not urgent. A normal Stop observation belongs in Work; actual underlying uncertainty or a current action request remains attention even when execution displays Stopping. Dependency, capacity and project-pause waits are progress.
+Attention derives from open questions/approvals, pending result review requests, unresolved result destinations, current-version rejected completion, actual unresolved execution uncertainty, and current-version lead review without an assignment. Current intervention labels appear on the same shared Inbox and project List/Board rows and cards, including terminal cards; uncertainty is deduplicated when multiple current facts describe it. Historical fallback alone is not urgent. A normal Stop observation belongs in Work; actual underlying uncertainty or a current action request remains attention even when execution displays Stopping. Dependency, capacity and project-pause waits are progress.
 
 Column priority is Stopping, Uncertain, Running/Starting, Done, Cancelled, Paused, Draft, Waiting, Ready. Ready-but-blocked stays Ready and appears in Waiting with its reason. Selected and queued are explicit observations. Source status never determines grouping, with one exception: a task closed on GitHub without its own delivery (`source.closure: held`) is Paused, never Draft, Waiting or Ready, with the reason "Held · closed on GitHub". A task completed by provider closure (`source.closure: completed`) is Done with the fact "Closed on GitHub, not delivered by cab"; List, Board, detail (`Held · closed on GitHub`, `Done · closed on GitHub`), the HTML fallback and the CLI all render that one field. An imported open Draft task whose project's readiness rule it does not meet (`source.readiness.outcome: unmet`) reads ``Not Ready: needs label `ready` `` (any-mode: ``needs any of …``) instead of "Draft: not Ready", and detail reads ``Draft · needs label `ready` ``; the reason implies nothing about admission once met. An open GitHub blocker imported as a task in the same project reads `Waiting on <title> (<owner/repo#n>)` and links to that task; any other blocker, or one whose title the exclusions withhold, reads "Waiting on a GitHub dependency". Terminal cards retain domain/readiness, current intervention and execution facts while omitting inapplicable prospective admission/capacity reasons. Capacity observations use each project’s effective override (above or below the default), shared by catalog cards and composer options. Task-read freshness uses one plain observation range. Named keyboard controls expose every column: on a phone, column tabs with name and count wrap in their own row, and choosing one shows that column; no drag mutation is provided.
 

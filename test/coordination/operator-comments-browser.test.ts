@@ -254,7 +254,7 @@ async function approvalModeJourney(_t: TestContext, j: BrowserJourney) {
     .getByLabel("Reply", { exact: true })
     .fill("Exact operator comment body");
   await page
-    .getByRole("radio", { name: "Comment on task", exact: true })
+    .getByRole("radio", { name: "Comment on item", exact: true })
     .click();
   await page
     .getByLabel("Reply", { exact: true })
@@ -286,7 +286,7 @@ async function approvalModeJourney(_t: TestContext, j: BrowserJourney) {
     "Exact operator comment body",
   );
   await page
-    .getByRole("radio", { name: "Comment on task", exact: true })
+    .getByRole("radio", { name: "Comment on item", exact: true })
     .click();
   assert.equal(
     await page.getByLabel("Reply", { exact: true }).inputValue(),
@@ -805,7 +805,7 @@ async function approvalModeJourney(_t: TestContext, j: BrowserJourney) {
                 .locator("details.task-tools")
                 .getAttribute("open")) === null
             )
-              await page.getByLabel("More task options").click();
+              await page.getByLabel("More item options").click();
             await page
               .getByRole("button", {
                 name:

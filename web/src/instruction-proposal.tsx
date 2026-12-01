@@ -591,7 +591,7 @@ export function InstructionProposalsTab(p: TabProps) {
                         />
                         <span>
                           <span className="metadata muted">
-                            {kindLabel[item.kind]} · {item.taskTitle ?? "Task"}{" "}
+                            {kindLabel[item.kind]} · {item.taskTitle ?? "Item"}{" "}
                             · to {item.recipientName ?? "an agent"} ·{" "}
                             {when(item.createdAt)}
                           </span>
@@ -916,7 +916,7 @@ function Review(
                     <p className="metadata muted">
                       {evidenceUseLabel[entry.use]} ·{" "}
                       {item
-                        ? `${kindLabel[item.kind]} · ${item.taskTitle ?? "Task"} · to ${item.recipientName ?? "an agent"} · ${when(item.createdAt)}`
+                        ? `${kindLabel[item.kind]} · ${item.taskTitle ?? "Item"} · to ${item.recipientName ?? "an agent"} · ${when(item.createdAt)}`
                         : "Unknown item"}
                     </p>
                     <p className="body instruction-text">

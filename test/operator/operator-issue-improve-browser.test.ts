@@ -467,7 +467,7 @@ test("a Redraft refused as out of date keeps the operator's text and works once 
     return route.continue();
   });
   await panel(page).getByRole("button", { name: "Redraft" }).click();
-  await panel(page).getByText("The task changed. Try again.").waitFor();
+  await panel(page).getByText("The item changed. Try again.").waitFor();
   assert.equal(
     await page.locator("#issue-improve-title").inputValue(),
     "My own edit",
@@ -482,7 +482,7 @@ test("a Redraft refused as out of date keeps the operator's text and works once 
   assert.equal(commands("issue.draft.start").length, 3);
 });
 
-test("a review refused because the task moved reads the task again so Redraft starts from the current version", async (_t, j) => {
+test("a review refused because the task moved reads the item again so Redraft starts from the current version", async (_t, j) => {
   const ctx = await launch(j, desktop);
   const { page, f, commands, open, set } = ctx;
   await open();

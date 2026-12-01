@@ -678,15 +678,15 @@ export function ProjectSetup(
             </h2>
             <div className="settings-fields">
               <DraftField draft={d} field="name" label="Project name" />
-              <DraftField draft={d} field="tracker" label="Task source">
+              <DraftField draft={d} field="tracker" label="Item source">
                 <option value="github">GitHub</option>
                 <option value="jira">Jira Cloud</option>
               </DraftField>
               {values.tracker === "jira" && (
                 <p className="metadata muted">
                   Configure the Jira site, credentials and JQL selections in
-                  Task source after creating this project. Repository access
-                  below is independent of the task tracker.
+                  Item source after creating this project. Repository access
+                  below is independent of the item tracker.
                 </p>
               )}
               {!inlineProfile && (
@@ -718,7 +718,7 @@ export function ProjectSetup(
               <fieldset className="settings-candidates" disabled={disabled}>
                 <legend className="small-heading">Permitted agents</legend>
                 <p className="metadata muted">
-                  Agents a task in this project may be given, besides its
+                  Agents an item in this project may be given, besides its
                   default agent.
                 </p>
                 {profiles.map((r) => {
@@ -795,7 +795,7 @@ export function ProjectSetup(
               >
                 <p className="metadata muted">
                   No agents yet. Create one here, or leave this blank and choose
-                  a default agent later; tasks wait for one before starting.
+                  a default agent later; items wait for one before starting.
                 </p>
                 <div className="settings-fields">
                   <DraftField draft={inline} field="name" label="Agent name" />

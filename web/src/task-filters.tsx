@@ -19,7 +19,6 @@ export function TaskToolbar({
   update,
   workspace,
   projectId,
-  overview,
   count,
   total,
   eligible,
@@ -37,7 +36,6 @@ export function TaskToolbar({
   update: (patch: Partial<TaskFilters>) => void;
   workspace: Workspace | null;
   projectId: string | undefined;
-  overview: boolean;
   count: number;
   eligible: number;
   hiddenDrafts: number;
@@ -65,7 +63,7 @@ export function TaskToolbar({
   const hasMore = hiddenActive > 0;
   const [open, setOpen] = useState(hasMore);
   const switchView = (
-    <div className="work-switch" role="toolbar" aria-label="Task presentation">
+    <div className="work-switch" role="toolbar" aria-label="Item presentation">
       {(["list", "board"] as const).map((view) => (
         <Button
           key={view}
@@ -102,8 +100,8 @@ export function TaskToolbar({
           value={filters.state}
           onChange={(e) => update({ state: e.target.value })}
         >
-          <option value="">Active tasks</option>
-          <option value="all">All tasks</option>
+          <option value="">Active items</option>
+          <option value="all">All items</option>
           {columns.map((c) => (
             <option key={c}>{c}</option>
           ))}
@@ -114,14 +112,14 @@ export function TaskToolbar({
   const countLine = (
     <p className="metadata muted work-count">
       {loaded && total === 0
-        ? "No tasks"
+        ? "No items"
         : loaded && count === 0
-          ? "No tasks match these filters"
+          ? "No items match these filters"
           : filters.ready === "yes"
             ? taskVisibilityText(count, eligible)
-            : `${count} task${count === 1 ? "" : "s"}`}
+            : `${count} item${count === 1 ? "" : "s"}`}
       {hiddenDrafts > 0 && ` · ${hiddenDrafts} drafts hidden`}
-      {hiddenOther > 0 && ` · ${hiddenOther} other not-Ready tasks hidden`}
+      {hiddenOther > 0 && ` · ${hiddenOther} other not-Ready items hidden`}
     </p>
   );
   const showDrafts =
@@ -131,7 +129,7 @@ export function TaskToolbar({
         className="work-reset"
         onClick={() => update({ ready: "any" })}
       >
-        Show {hiddenDrafts + hiddenOther} hidden tasks
+        Show {hiddenDrafts + hiddenOther} hidden items
       </Button>
     ) : null;
   const resetButton =
@@ -150,7 +148,7 @@ export function TaskToolbar({
           className="work-reset"
           onClick={() => update({ state: "all", ready: "any" })}
         >
-          Show all tasks
+          Show all items
         </Button>
       )
     );
@@ -164,8 +162,8 @@ export function TaskToolbar({
       className="control work-refresh"
       onClick={refresh}
       disabled={pending}
-      aria-label="Refresh tasks"
-      title="Refresh tasks"
+      aria-label="Refresh items"
+      title="Refresh items"
     >
       <RotateCw
         aria-hidden="true"
@@ -182,14 +180,8 @@ export function TaskToolbar({
   }, [hasMore]);
   return (
     <div className="work-toolbar-block">
-      <div
-        className="work-toolbar"
-        data-surface={overview ? "overview" : "tasks"}
-        data-view={filters.view}
-      >
-        <h2 className="section-heading work-heading">
-          {projectId ? "Project tasks" : "Across your projects"}
-        </h2>
+      <div className="work-toolbar" data-view={filters.view}>
+        <h2 className="section-heading work-heading">Project items</h2>
         {phone ? (
           <>
             <div className="work-filters">
@@ -228,7 +220,7 @@ export function TaskToolbar({
       </div>
       <div id="task-more-fields" className="work-more-fields" hidden={!open}>
         <label className="field body" htmlFor="task-search">
-          Filter tasks
+          Filter items
           <Input
             id="task-search"
             value={filters.q}

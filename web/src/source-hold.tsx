@@ -80,7 +80,7 @@ export function SourceHoldCard({
           <dl className="inspector-facts">
             <dt>Source title</dt>
             <dd>{source.title ?? unavailable}</dd>
-            <dt>Task title</dt>
+            <dt>Item title</dt>
             <dd>{task.task.title ?? unavailable}</dd>
           </dl>
           <p className="muted">{sourceHoldResumeCaveat}</p>
@@ -113,16 +113,16 @@ export function SourceHoldCard({
         // The confirmation of an earlier hold is not this hold's.
         outcome={outcome?.kind === "recorded" && !resolve ? null : outcome}
         recorded="Source hold resumed. Only that hold was cleared; other holds remain."
-        conflict="Not resumed: the task or its source changed, or the source is not open and ready yet."
+        conflict="Not resumed: the item or its source changed, or the source is not open and ready yet."
         check={() => void send()}
         review={{ label: "Review current state", onClick: clear }}
       />
       {!resolve && source && (
         <details>
-          <summary>Source and task text</summary>
+          <summary>Source and item text</summary>
           <p className="small-heading">Source body</p>
           <pre className="literal-text">{source.body ?? unavailable}</pre>
-          <p className="small-heading">Task outcome</p>
+          <p className="small-heading">Item outcome</p>
           <pre className="literal-text">{task.task.outcome ?? unavailable}</pre>
         </details>
       )}

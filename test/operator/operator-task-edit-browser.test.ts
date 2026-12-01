@@ -52,7 +52,7 @@ async function signIn(
 }
 
 const trigger = (page: Page) =>
-  page.getByRole("button", { name: "Edit task…", exact: true });
+  page.getByRole("button", { name: "Edit item…", exact: true });
 /** Radix restores focus in a timer after the dialog unmounts, so wait for it. */
 const triggerFocused = async (page: Page) =>
   page.waitForFunction(
@@ -65,7 +65,7 @@ test("a local task is edited from its header with version fencing and a conflict
   const task = await seedReviewTask(
     f,
     "Edit project",
-    "Local task",
+    "Local item",
     "Old outcome",
   );
   const { web, page } = await open();
@@ -79,9 +79,9 @@ test("a local task is edited from its header with version fencing and a conflict
   });
 
   await trigger(page).click();
-  const dialog = page.getByRole("dialog", { name: "Edit task" });
+  const dialog = page.getByRole("dialog", { name: "Edit item" });
   await dialog.waitFor();
-  assert.equal(await dialog.getByLabel("Title").inputValue(), "Local task");
+  assert.equal(await dialog.getByLabel("Title").inputValue(), "Local item");
   assert.equal(
     await dialog.getByLabel("Desired outcome").inputValue(),
     "Old outcome",
@@ -114,7 +114,7 @@ test("a local task is edited from its header with version fencing and a conflict
   await page.waitForTimeout(300);
   await dialog.getByLabel("Title").fill("My title");
   await dialog.getByRole("button", { name: "Save", exact: true }).click();
-  await dialog.getByText(/Not saved: the task changed/).waitFor();
+  await dialog.getByText(/Not saved: the item changed/).waitFor();
   assert.equal(configures.at(-1)?.expectedVersion, version);
   await page.waitForFunction(
     () =>
@@ -160,7 +160,7 @@ test("Edit task… is keyboard operable and Escape closes it without saving", as
 
   await trigger(page).focus();
   await page.keyboard.press("Enter");
-  const dialog = page.getByRole("dialog", { name: "Edit task" });
+  const dialog = page.getByRole("dialog", { name: "Edit item" });
   await dialog.waitFor();
   // A task keeps a title and an outcome: Save waits for both.
   await dialog.getByLabel("Desired outcome").fill("");
@@ -205,7 +205,7 @@ test("an imported task has no Edit task… and a phone keeps it in Task actions"
   assert.equal(await trigger(page).isVisible(), false);
   await header.locator(".task-header-overflow-toggle").click();
   await trigger(page).click();
-  const dialog = page.getByRole("dialog", { name: "Edit task" });
+  const dialog = page.getByRole("dialog", { name: "Edit item" });
   await dialog.waitFor();
   const box = await dialog.boundingBox();
   assert.ok(
@@ -261,7 +261,7 @@ test("a title or outcome the read redacts is never offered for editing, and Read
   });
   await page.goto(`${web.origin}/tasks/${plain.taskId}`);
   await trigger(page).click();
-  const dialog = page.getByRole("dialog", { name: "Edit task" });
+  const dialog = page.getByRole("dialog", { name: "Edit item" });
   // Nothing changed yet: there is nothing to save.
   assert.equal(
     await dialog

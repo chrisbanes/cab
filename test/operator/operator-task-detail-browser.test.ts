@@ -120,7 +120,7 @@ const noHorizontalScroll = (page: Page) =>
 
 const taskTab = (page: Page, name: string) =>
   page
-    .getByRole("tablist", { name: "Task sections" })
+    .getByRole("tablist", { name: "Item sections" })
     .getByRole("tab", { name, exact: true });
 const selectedTab = (page: Page) =>
   page
@@ -185,7 +185,7 @@ test("Task detail shows the designed header, two columns and C1/C2 criteria", as
       .evaluateAll((els) => els.map((e) => [e.tagName, e.textContent])),
     [
       ["A", "Execution"],
-      ["BUTTON", "Edit task…"],
+      ["BUTTON", "Edit item…"],
       ["BUTTON", "Stop…"],
     ],
   );
@@ -204,7 +204,7 @@ test("Task detail shows the designed header, two columns and C1/C2 criteria", as
   );
   // Five tabs without counts; Overview is selected.
   const tabs = page
-    .getByRole("tablist", { name: "Task sections" })
+    .getByRole("tablist", { name: "Item sections" })
     .getByRole("tab");
   assert.deepEqual(await tabs.allTextContents(), [
     "Overview",
@@ -271,7 +271,7 @@ test("Task detail shows the designed header, two columns and C1/C2 criteria", as
     review.y + review.height <= brief.y,
     "the brief follows the result",
   );
-  const inspector = await box('aside[aria-label="Task context"]');
+  const inspector = await box('aside[aria-label="Item context"]');
   assert.ok(
     conversation.x + conversation.width <= inspector.x,
     "inspector is beside",
@@ -454,7 +454,7 @@ test("Task detail shows the designed header, two columns and C1/C2 criteria", as
     );
   }
   // The phone inspector follows the entire conversation column, including Reply's normal-flow space.
-  const phoneInspector = await box('aside[aria-label="Task context"]'),
+  const phoneInspector = await box('aside[aria-label="Item context"]'),
     phoneMain = await box(".task-columns"),
     phoneReply = await box("section#reply");
   assert.ok(phoneMain.y + phoneMain.height <= phoneInspector.y);
@@ -484,7 +484,12 @@ test("Task detail Back returns to the originating Board entry", async (_t, j) =>
   });
   j.observe(page);
   page.setDefaultTimeout(5000);
-  await signIn(page, web.origin, web.password, "/tasks?view=board&ready=any");
+  await signIn(
+    page,
+    web.origin,
+    web.password,
+    `/projects/${a.projectId}?view=board&ready=any`,
+  );
   const card = page.locator(`[data-task-id="${a.taskId}"] .task-title`);
   await card.waitFor();
   // Columns keep a 240px floor, so the board scrolls at this width.
@@ -520,7 +525,9 @@ test("Task detail Back returns to the originating Board entry", async (_t, j) =>
   const length = await page.evaluate(() => history.length);
   await back.click();
   await page.waitForURL(
-    (u) => u.pathname === "/tasks" && u.search === "?view=board&ready=any",
+    (u) =>
+      u.pathname === `/projects/${a.projectId}` &&
+      u.search === "?view=board&ready=any",
   );
   assert.equal(await page.evaluate(() => history.length), length);
   await card.waitFor();
@@ -585,7 +592,7 @@ test("Task detail Back returns to the originating Board entry", async (_t, j) =>
     await page.getByLabel("Password").fill(web.password);
     await page.getByRole("button", { name: "Sign in", exact: true }).click();
     await page
-      .getByRole("heading", { name: "Task", exact: true, level: 1 })
+      .getByRole("heading", { name: "Item", exact: true, level: 1 })
       .waitFor();
   } finally {
     release();
@@ -645,7 +652,7 @@ test("An empty local task says so honestly", async (_t, j) => {
   );
   assert.equal(
     await page.locator("[data-task-strip] .task-source-chip").textContent(),
-    "Local task",
+    "Local item",
   );
   assert.equal(await page.locator("details.task-outcome").count(), 0);
   await openOverviewCard(page, "assignments");
@@ -663,7 +670,7 @@ test("An empty local task says so honestly", async (_t, j) => {
     /Lead ·/,
   );
   await page
-    .locator('aside[aria-label="Task context"]')
+    .locator('aside[aria-label="Item context"]')
     .getByText("No results yet.", { exact: true })
     .waitFor();
   assert.ok(await noHorizontalScroll(page));
@@ -1038,7 +1045,7 @@ for (const [label, viewport] of [
       await inspectorFold.locator(":scope > summary").click();
     await page.getByText("Decisions and holds · 1", { exact: true }).waitFor();
     await page
-      .locator('aside[aria-label="Task context"]')
+      .locator('aside[aria-label="Item context"]')
       .getByText("Uncertainty", { exact: true })
       .waitFor();
     await decisions.getByText("Uncertainty", { exact: true }).waitFor();
@@ -1064,19 +1071,19 @@ for (const [label, viewport] of [
     if ((await inspectorFold.getAttribute("open")) === null)
       await inspectorFold.locator(":scope > summary").click();
     await page
-      .locator('aside[aria-label="Task context"]')
+      .locator('aside[aria-label="Item context"]')
       .getByText("Decisions and holds · 3", { exact: true })
       .waitFor();
-    const inspector = page.locator('aside[aria-label="Task context"]');
+    const inspector = page.locator('aside[aria-label="Item context"]');
     await openTaskDetails(page);
     await inspector
-      .getByText("Execution held (task not ready)", { exact: true })
+      .getByText("Execution held (item not ready)", { exact: true })
       .waitFor();
     await inspector
       .getByText("Completion requires review", { exact: true })
       .waitFor();
     await decisions
-      .getByText("Execution held (task not ready)", { exact: true })
+      .getByText("Execution held (item not ready)", { exact: true })
       .waitFor();
     await decisions.getByRole("link", { name: "Message the lead" }).waitFor();
   });
@@ -1123,7 +1130,7 @@ for (const [label, viewport] of [
       await decisions.getByText(/Writer ownership|Capacity/).count(),
       0,
     );
-    const inspector = page.locator('aside[aria-label="Task context"]');
+    const inspector = page.locator('aside[aria-label="Item context"]');
     await openTaskDetails(page);
     const inspectorFold = inspector.locator(".inspector-fold");
     if ((await inspectorFold.getAttribute("open")) === null)
@@ -1231,7 +1238,7 @@ for (const engine of [
         fullPage: false,
       });
 
-      await dialog.getByRole("button", { name: "Stop task" }).dblclick();
+      await dialog.getByRole("button", { name: "Stop item" }).dblclick();
       await dialog.getByText(/^Stop requested\. New turns are held/).waitFor();
       // One keyed `task.stop`, without a version fence.
       assert.equal(stops.length, 1);
@@ -1260,7 +1267,7 @@ for (const engine of [
       await page.waitForFunction(
         () => document.activeElement?.textContent === "Cancel",
       );
-      await resume.getByRole("button", { name: "Resume task" }).click();
+      await resume.getByRole("button", { name: "Resume item" }).click();
       await resume.getByText(/^Resumed\. Only the Stop was cleared/).waitFor();
       assert.equal(f.service.isTaskStopped(a.taskId), false);
       await resume.getByRole("button", { name: "Close" }).click();
@@ -1623,8 +1630,8 @@ test("Holds stay listed beneath Fix: Resume project with what clears them and Ex
     .waitFor();
   const held = waits.getByRole("list", { name: "Also held", exact: true });
   const expectedLines = [
-    "Operator Stop Clears when the task's Stop is resumed. Execution details",
-    "Task hold Archival is awaiting review. Recovery stays blocked while it remains. Execution details",
+    "Operator Stop Clears when the item's Stop is resumed. Execution details",
+    "Item hold Archival is awaiting review. Recovery stays blocked while it remains. Execution details",
   ];
   const lines = async () =>
     (await held.locator("li").allInnerTexts()).map((t) =>
@@ -1654,7 +1661,7 @@ test("Holds stay listed beneath Fix: Resume project with what clears them and Ex
   const dialog = page.getByRole("alertdialog");
   await dialog.getByText("Holds and access are unchanged.").waitFor();
   await dialog
-    .getByText("The Operator Stop and task hold stay.", { exact: true })
+    .getByText("The Operator Stop and item hold stay.", { exact: true })
     .waitFor();
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await dialog.waitFor({ state: "hidden" });
@@ -2210,7 +2217,7 @@ for (const engine of ["chromium", "webkit"] as const)
       const { web, page, commands } = await fixture.launch();
       await signIn(page, web.origin, web.password, `/tasks/${a.taskId}`);
       const tabs = page
-        .getByRole("tablist", { name: "Task sections" })
+        .getByRole("tablist", { name: "Item sections" })
         .getByRole("tab");
       await tabs.first().waitFor();
       const before = await page.evaluate(() => history.length);
@@ -2253,11 +2260,11 @@ for (const engine of ["chromium", "webkit"] as const)
       // Switching tabs reads nothing new into history and sends no command.
       assert.equal(await page.evaluate(() => history.length), before);
       assert.deepEqual(commands, []);
-      // A local task shows "Local task" and no source chip; no raw UUID is shown.
+      // A local task shows "Local item" and no source chip; no raw UUID is shown.
       const strip = page.locator("[data-task-strip]");
       assert.equal(
         await strip.locator(".task-source-chip").innerText(),
-        "Local task",
+        "Local item",
       );
       assert.equal(await strip.locator("a.task-source-chip").count(), 0);
       assert.doesNotMatch(
@@ -2338,7 +2345,7 @@ test("Tab switches, Refresh task and polls keep the reply, expansions and each t
         await page.getByRole("link", { name: tool, exact: true }).count(),
         0,
       );
-    assert.ok(await page.getByLabel("More task options").isVisible());
+    assert.ok(await page.getByLabel("More item options").isVisible());
     assert.equal(
       await page
         .getByRole("button", { name: "Refresh task", exact: true })
@@ -2346,7 +2353,7 @@ test("Tab switches, Refresh task and polls keep the reply, expansions and each t
       0,
     );
     assert.equal(
-      await page.locator('aside[aria-label="Task context"]').isVisible(),
+      await page.locator('aside[aria-label="Item context"]').isVisible(),
       name === "Overview",
     );
   }
@@ -2424,10 +2431,16 @@ test("Tab switches, Refresh task and polls keep the reply, expansions and each t
 
   // Leaving for another view and coming Back restores the tab and its scroll.
   await page
-    .getByRole("link", { name: "Overview", exact: true })
+
+    .getByRole("navigation", { name: "Operator navigation" })
+
+    .getByRole("link", { name: "Inbox", exact: true })
+
     .first()
+
     .click();
-  await page.getByRole("heading", { name: "Overview", level: 1 }).waitFor();
+
+  await page.getByRole("heading", { name: "Inbox", level: 1 }).waitFor();
   await page.goBack();
   await page
     .locator(".assignment-facts[open]")
@@ -2452,7 +2465,7 @@ test("Tab switches, Refresh task and polls keep the reply, expansions and each t
         ),
     a.taskId,
   );
-  const inspector = page.locator('aside[aria-label="Task context"]');
+  const inspector = page.locator('aside[aria-label="Item context"]');
   await openTaskDetails(page);
   const links = inspector
     .locator(".inspector-group")
@@ -2585,9 +2598,9 @@ test("An open approval leads Overview and stays reachable from every tab in Deci
       stacked[i - 1]!.y + stacked[i - 1]!.height <= stacked[i]!.y,
       String(beside[i]),
     );
-  const inspector = page.locator('aside[aria-label="Task context"]');
+  const inspector = page.locator('aside[aria-label="Item context"]');
   await openTaskDetails(page);
-  const aside = await box('aside[aria-label="Task context"]');
+  const aside = await box('aside[aria-label="Item context"]');
   assert.ok(boxes[0]!.x + boxes[0]!.width <= aside.x);
   assert.ok(aside.width <= 320);
   assert.ok(await noHorizontalScroll(page));
@@ -2621,7 +2634,7 @@ test("An open approval leads Overview and stays reachable from every tab in Deci
   await captureBrowserEvidence(page, "1366-task-detail", { fullPage: false });
 
   await page.setViewportSize({ width: 1024, height: 900 });
-  const tablet = await box('aside[aria-label="Task context"]'),
+  const tablet = await box('aside[aria-label="Item context"]'),
     tabletMain = await box(".task-columns");
   assert.ok(tabletMain.x + tabletMain.width <= tablet.x, "beside at 1024");
 
@@ -2632,7 +2645,7 @@ test("An open approval leads Overview and stays reachable from every tab in Deci
   await page.locator(".task-tools").waitFor({ state: "detached" });
   await page.evaluate(() => scrollTo(0, 0));
   const phoneCard = await box("section#decisions"),
-    phoneAside = await box('aside[aria-label="Task context"]'),
+    phoneAside = await box('aside[aria-label="Item context"]'),
     phoneConversation = await box("section#conversation"),
     phoneReply = await box("section#reply");
   assert.ok(phoneCard.y + phoneCard.height <= phoneConversation.y);
@@ -2670,7 +2683,7 @@ test("An open approval leads Overview and stays reachable from every tab in Deci
   const reply = page.locator("section#reply");
   await reply.locator("#workspace-reply").focus();
   for (const shown of [
-    reply.getByRole("radio", { name: "Comment on task" }),
+    reply.getByRole("radio", { name: "Comment on item" }),
     reply.locator(".comment-recipients"),
     reply.getByRole("button", { name: "Send comment" }),
   ])
@@ -2710,9 +2723,9 @@ test("An open approval leads Overview and stays reachable from every tab in Deci
     el.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     (document.activeElement as HTMLElement).blur();
   });
-  const lead = reply.getByRole("radio", { name: "Message task lead" });
+  const lead = reply.getByRole("radio", { name: "Message item lead" });
   assert.ok(
-    await reply.getByRole("radio", { name: "Comment on task" }).isVisible(),
+    await reply.getByRole("radio", { name: "Comment on item" }).isVisible(),
     "the radios stay visible after a non-focusing tap",
   );
   if (await lead.count()) {
@@ -2738,7 +2751,7 @@ test("An open approval leads Overview and stays reachable from every tab in Deci
     "nothing in the dock took focus",
   );
   for (const shown of [
-    dock.getByRole("radio", { name: "Comment on task" }),
+    dock.getByRole("radio", { name: "Comment on item" }),
     dock.getByRole("button", { name: "Send comment" }),
   ])
     assert.ok(
@@ -2759,7 +2772,7 @@ test("An open approval leads Overview and stays reachable from every tab in Deci
   const before = (await box("section#reply")).height;
   // Pin the element: a lazy locator would resolve to another summary once the layout shifts.
   const fold = await page
-    .locator('aside[aria-label="Task context"] details > summary:visible')
+    .locator('aside[aria-label="Item context"] details > summary:visible')
     .last()
     .elementHandle();
   assert.ok(fold, "an outside control is visible");
@@ -2792,7 +2805,7 @@ test("An open approval leads Overview and stays reachable from every tab in Deci
   assert.ok(await noHorizontalScroll(page));
   assert.ok(
     await page
-      .getByRole("tablist", { name: "Task sections" })
+      .getByRole("tablist", { name: "Item sections" })
       .evaluate((e) => e.scrollWidth <= e.clientWidth + 1),
     "the tab list fits at 390",
   );
@@ -2843,7 +2856,7 @@ test("An imported task separates read-only GitHub source from cab execution", as
     /Requirements · GitHub/i,
   );
 
-  const inspector = page.locator('aside[aria-label="Task context"]');
+  const inspector = page.locator('aside[aria-label="Item context"]');
   await openTaskDetails(page);
   const github = inspector.locator(".inspector-group").first();
   assert.equal(
@@ -2938,7 +2951,7 @@ test("An imported task separates read-only GitHub source from cab execution", as
 
   // A local task shows neither the GitHub group nor its note.
   await page.goto(`${web.origin}/tasks/${ids.ready}`);
-  await page.locator('aside[aria-label="Task context"]').waitFor();
+  await page.locator('aside[aria-label="Item context"]').waitFor();
   assert.equal(
     await page.getByText("GitHub owns the issue.", { exact: false }).count(),
     0,
@@ -3008,7 +3021,7 @@ test("A question opened on the task page keeps the holds an answer does not clea
   assert.equal(await holds.count(), 1);
   assert.match(await holds.innerText(), /Answering does not clear it\./);
   // The approval is a "Your decision" row and an inspector row already, so it is not also a hold.
-  const aside = page.getByRole("complementary", { name: "Task context" });
+  const aside = page.getByRole("complementary", { name: "Item context" });
   await openTaskDetails(page);
   await aside.getByText("Approval pending").waitFor();
   assert.equal(await aside.getByText(/approval needs a decision/).count(), 0);
@@ -3064,7 +3077,7 @@ test("The decision card and inspector do not repeat open approvals as merged hol
     `/tasks/${a.taskId}?request=${a.interactionId}`,
   );
   const holds = page.locator("section#decisions .question-holds"),
-    aside = page.getByRole("complementary", { name: "Task context" }),
+    aside = page.getByRole("complementary", { name: "Item context" }),
     card = page.locator("section#decisions");
   await holds.getByText("Project paused", { exact: true }).waitFor();
   assert.equal(
@@ -3122,7 +3135,7 @@ test("A local task without a repository shows no GitHub reply or delivery lines"
   const a = await seedReviewTask(
     fixture.f,
     "Fieldnotes",
-    "Local task",
+    "Local item",
     "Write the guide.",
   );
   a.result("Guide drafted");
@@ -3131,7 +3144,7 @@ test("A local task without a repository shows no GitHub reply or delivery lines"
   await page
     .getByRole("heading", { name: "Latest result", level: 3 })
     .waitFor();
-  const inspector = page.locator('aside[aria-label="Task context"]');
+  const inspector = page.locator('aside[aria-label="Item context"]');
   await openTaskDetails(page);
   const delivery = inspector.locator("dt", { hasText: /^Delivery$/ });
   const github = page.getByRole("radio", { name: "Post GitHub comment" });
@@ -3204,7 +3217,7 @@ test("The reply box has one sentence above it", async (_t, j) => {
   const a = await seedReviewTask(
     fixture.f,
     "Fieldnotes",
-    "Local task",
+    "Local item",
     "Write the guide.",
   );
   a.result("Guide drafted");
@@ -3265,7 +3278,7 @@ test("The reply box has one sentence above it", async (_t, j) => {
     `P:${leadUnavailableNotice("Task lead")}`,
   ]);
   assert.equal(
-    await page.getByRole("button", { name: "Send to task lead" }).isDisabled(),
+    await page.getByRole("button", { name: "Send to item lead" }).isDisabled(),
     true,
   );
   await openTaskTab(page, "Overview");
@@ -3303,7 +3316,7 @@ test("A project without a lead says so above the reply box", async (_t, j) => {
   await signIn(page, web.origin, web.password, `/tasks/${taskId}`);
   await page.getByLabel("Reply", { exact: true }).waitFor();
   assert.deepEqual(await sentencesAboveReply(page), [`P:${commentNote}`]);
-  // With no lead, nothing is selected: the comment is recorded for the task only.
+  // With no lead, nothing is selected: the comment is recorded for the item only.
   await page.getByText(recordOnlyText).waitFor();
   assert.equal(
     await page.getByRole("radio", { name: "Post GitHub comment" }).count(),
@@ -3320,10 +3333,10 @@ test("The GitHub reply says what posting does in one sentence and keeps its draf
   const group = page.getByRole("group", { name: "Send to" });
   assert.equal(await group.getByRole("radio").count(), 2);
   assert.equal(
-    await group.getByRole("radio", { name: "Comment on task" }).isChecked(),
+    await group.getByRole("radio", { name: "Comment on item" }).isChecked(),
     true,
   );
-  await group.getByRole("radio", { name: "Comment on task" }).focus();
+  await group.getByRole("radio", { name: "Comment on item" }).focus();
   await page.keyboard.press("ArrowRight");
   assert.equal(
     await group.getByRole("radio", { name: "Post GitHub comment" }).isChecked(),
@@ -3373,7 +3386,7 @@ test("The GitHub reply says what posting does in one sentence and keeps its draf
   assert.deepEqual(commands, []);
 
   // Leaving GitHub without a grant hides the option; the grant's return brings it back.
-  await group.getByRole("radio", { name: "Comment on task" }).check();
+  await group.getByRole("radio", { name: "Comment on item" }).check();
   await page.waitForFunction(
     () =>
       ![...document.querySelectorAll(".reply-destination-option")].some((e) =>
@@ -3439,7 +3452,7 @@ test("The GitHub reply says what posting does in one sentence and keeps its draf
 
 /** The inspector's GitHub group text and the tab's accessible reason, for one sentence. */
 const unavailableComment = async (page: Page, sentence: string) => {
-  const inspector = page.locator('aside[aria-label="Task context"]');
+  const inspector = page.locator('aside[aria-label="Item context"]');
   await openTaskDetails(page);
   await inspector.getByText(sentence, { exact: true }).waitFor();
   assert.match(
@@ -3500,9 +3513,9 @@ test("An unavailable GitHub comment gives its reason in the inspector and on a f
   _t.after(a.restoreCredential);
   const { web, page, commands } = await fixture.launch();
   await signIn(page, web.origin, web.password, `/tasks/${a.taskId}`);
-  const lead = page.getByRole("radio", { name: "Comment on task" });
+  const lead = page.getByRole("radio", { name: "Comment on item" });
   await lead.waitFor();
-  const inspector = page.locator('aside[aria-label="Task context"]');
+  const inspector = page.locator('aside[aria-label="Item context"]');
   await openTaskDetails(page);
   await inspector.getByText("GitHub commenting permitted").waitFor();
   assert.equal(
@@ -3564,7 +3577,7 @@ test("The viewing reference appears only once a result exists", async (_t, j) =>
   const a = await seedReviewTask(
     fixture.f,
     "Fieldnotes",
-    "Local task",
+    "Local item",
     "Write the guide.",
   );
   const { web, page } = await fixture.launch();
@@ -3610,7 +3623,7 @@ test("A viewing reference the service refuses while the task page is away says s
   const a = await seedReviewTask(
     fixture.f,
     "Fieldnotes",
-    "Local task",
+    "Local item",
     "Write the guide.",
   );
   a.result("Guide drafted");
@@ -3647,11 +3660,11 @@ test("A viewing reference the service refuses while the task page is away says s
   await page.waitForTimeout(300);
   await page.goBack();
   await review
-    .getByText("This task changed since you opened it. Your draft is kept.")
+    .getByText("This item changed since you opened it. Your draft is kept.")
     .waitFor();
   await review.getByRole("button", { name: "Review current state" }).click();
   await review
-    .getByText("This task changed since you opened it. Your draft is kept.")
+    .getByText("This item changed since you opened it. Your draft is kept.")
     .waitFor({ state: "detached" });
   await view.waitFor();
   assert.equal(await view.isEnabled(), true);
@@ -4107,7 +4120,7 @@ test("The delivery block links the PR, says its state and blockers in words, and
     "acme/app#12 (opens GitHub) Merged head 11111111",
   );
   await changes
-    .getByText("PR merged; task completion still requires", { exact: false })
+    .getByText("PR merged; item completion still requires", { exact: false })
     .waitFor();
 
   // The assigned task branch reads with its last push and, when set, an outside push.
@@ -4273,7 +4286,7 @@ test("Delivery feedback leaves with the delivery controls and returns with them"
   const a = await seedReviewTask(
     fixture.f,
     "Fieldnotes",
-    "Local task",
+    "Local item",
     "Write the guide.",
   );
   a.result("Guide drafted");
@@ -4315,7 +4328,7 @@ test("An unconfirmed delivery refresh stays checkable after delivery stops apply
   const a = await seedReviewTask(
     fixture.f,
     "Fieldnotes",
-    "Local task",
+    "Local item",
     "Write the guide.",
   );
   a.result("Guide drafted");
@@ -4409,7 +4422,7 @@ test("A task that loses its GitHub source mid-edit moves to the lead with the le
     },
   );
   await refreshTask(page, a.taskId);
-  await page.getByRole("button", { name: "Send to task lead" }).waitFor();
+  await page.getByRole("button", { name: "Send to item lead" }).waitFor();
   assert.equal(
     await page.getByRole("radio", { name: "Post GitHub comment" }).count(),
     0,
@@ -4419,7 +4432,7 @@ test("A task that loses its GitHub source mid-edit moves to the lead with the le
     `P:${leadReceivesNotice("Task lead")}`,
   ]);
   // Choosing the destination that is already selected changes nothing.
-  await page.getByRole("radio", { name: "Message task lead" }).click();
+  await page.getByRole("radio", { name: "Message item lead" }).click();
   assert.equal(await box.inputValue(), leadText);
 
   // The source returns: the GitHub draft is as it was, and editing it withdraws its approval.
@@ -4438,7 +4451,7 @@ test("A task that loses its GitHub source mid-edit moves to the lead with the le
   // Lost again: Send posts the lead message with the lead text and its own reference.
   hasSource = false;
   await refreshTask(page, a.taskId);
-  await page.getByRole("button", { name: "Send to task lead" }).click();
+  await page.getByRole("button", { name: "Send to item lead" }).click();
   await page.getByText(/^Sent/).first().waitFor();
   const sent = commands as {
     type: string;
@@ -5003,7 +5016,7 @@ for (const engine of ["chromium", "webkit"] as const)
       // The inspector's result link opens that result in place and keeps the cards as they are.
       await overviewCard(page, "brief").locator("> summary").click();
       await page
-        .locator('aside[aria-label="Task context"]')
+        .locator('aside[aria-label="Item context"]')
         .locator(`a[href="?result=${older.resultId}#review"]`)
         .click();
       await page.waitForFunction(
@@ -5110,10 +5123,16 @@ for (const engine of ["chromium", "webkit"] as const)
       const top = () => anchor.evaluate((e) => e.getBoundingClientRect().top);
       const anchorTop = await top();
       await page
-        .getByRole("link", { name: "Overview", exact: true })
+
+        .getByRole("navigation", { name: "Operator navigation" })
+
+        .getByRole("link", { name: "Inbox", exact: true })
+
         .first()
+
         .click();
-      await page.getByRole("heading", { name: "Overview", level: 1 }).waitFor();
+
+      await page.getByRole("heading", { name: "Inbox", level: 1 }).waitFor();
       await page.goBack();
       await page.locator("#brief > details[open]").waitFor();
       await settle(page);
@@ -5188,9 +5207,7 @@ for (const engine of ["chromium", "webkit"] as const)
 
       // Leaving the task and pressing Back restores the card, the scroll and the focus.
       await followInApp(page, "/tasks");
-      await page
-        .getByRole("heading", { name: "All tasks", exact: true })
-        .waitFor();
+      await page.getByRole("heading", { name: "Inbox", exact: true }).waitFor();
       await page.goBack();
       await page.locator("#result-evidence > details[open]").waitFor();
       await page.waitForFunction(
@@ -5324,7 +5341,7 @@ test("Phone task header is Back, title, identity subtitle and one Task actions c
           .filter((e) => e.checkVisibility())
           .map((e) => e.getAttribute("aria-label") ?? e.textContent?.trim()),
       ),
-    ["Back to Atlas", "Task actions"],
+    ["Back to Atlas", "Item actions"],
   );
   const toggleBox = await toggle.boundingBox();
   assert.ok(toggleBox && toggleBox.width >= 44 && toggleBox.height >= 44);
@@ -5341,7 +5358,7 @@ test("Phone task header is Back, title, identity subtitle and one Task actions c
     page.evaluate(
       () =>
         [...document.querySelectorAll("summary, button, a")].filter((e) =>
-          ["Task actions", "More task options"].includes(
+          ["Item actions", "More item options"].includes(
             (e.getAttribute("aria-label") ?? e.textContent ?? "").trim(),
           ),
         ).length,
@@ -5355,7 +5372,7 @@ test("Phone task header is Back, title, identity subtitle and one Task actions c
   await page.keyboard.press("Tab");
   await activeIs("Execution");
   await page.keyboard.press("Tab");
-  await activeIs("Edit task…");
+  await activeIs("Edit item…");
   await page.keyboard.press("Tab");
   await activeIs("Publish to GitHub");
   await page.keyboard.press("Tab");
@@ -5466,7 +5483,7 @@ test("Phone task header is Back, title, identity subtitle and one Task actions c
       .evaluateAll((els) => els.map((e) => [e.tagName, e.textContent])),
     [
       ["A", "Execution"],
-      ["BUTTON", "Edit task…"],
+      ["BUTTON", "Edit item…"],
       ["BUTTON", "Remove workspace…"],
       ["BUTTON", "Publish to GitHub"],
     ],
@@ -5500,7 +5517,7 @@ test("Phone task header is Back, title, identity subtitle and one Task actions c
   // Below 1121px the strip's options toggle is a 44px target, like the strip's other controls.
   await page.setViewportSize({ width: 800, height: 768 });
   await settle(page);
-  const touch = await page.getByLabel("More task options").boundingBox();
+  const touch = await page.getByLabel("More item options").boundingBox();
   assert.ok(touch && touch.width >= 44 && touch.height >= 44);
   await page.setViewportSize({ width: 1366, height: 850 });
   await settle(page);
@@ -5510,7 +5527,7 @@ test("Phone task header is Back, title, identity subtitle and one Task actions c
   // The strip's options toggle is a compact icon button in line with the identity chip.
   const middle = (box: { y: number; height: number } | null) =>
     box ? box.y + box.height / 2 : Number.NaN;
-  const options = await page.getByLabel("More task options").boundingBox(),
+  const options = await page.getByLabel("More item options").boundingBox(),
     chip = await page.locator(".task-strip .task-source-chip").boundingBox();
   assert.ok(options && options.width <= 32 && options.height <= 32);
   assert.ok(Math.abs(middle(options) - middle(chip)) <= 2);
@@ -5559,7 +5576,7 @@ for (const engine of ["chromium", "webkit"] as const)
         await page.goto("about:blank");
         await page.goto(`${web.origin}/tasks`);
         await page
-          .getByRole("heading", { name: "All tasks", exact: true })
+          .getByRole("heading", { name: "Inbox", exact: true })
           .waitFor();
         await followInApp(page, hit.href);
         await page.locator(`#${sectionOf(card)} > details[open]`).waitFor();
@@ -5571,7 +5588,7 @@ for (const engine of ["chromium", "webkit"] as const)
         await settle(page);
         await page.goBack();
         await page
-          .getByRole("heading", { name: "All tasks", exact: true })
+          .getByRole("heading", { name: "Inbox", exact: true })
           .waitFor();
         await page.goForward();
         await taskTab(page, "Overview").waitFor();
@@ -5601,7 +5618,7 @@ for (const engine of ["chromium", "webkit"] as const)
         await page.evaluate(() => scrollTo(0, 0));
         await followInApp(page, "/tasks");
         await page
-          .getByRole("heading", { name: "All tasks", exact: true })
+          .getByRole("heading", { name: "Inbox", exact: true })
           .waitFor();
         await page.goBack();
         await taskTab(page, "Overview").waitFor();

@@ -227,12 +227,12 @@ export function ReadyCheck({
           <li>Nothing has run.</li>
           {created.tracker === "jira" && (
             <li>
-              Task source: Jira Cloud.{" "}
+              Item source: Jira Cloud.{" "}
               <ActionLink
                 variant="secondary"
                 href={`/projects/${projectId}/settings?tab=source`}
               >
-                Configure Task source
+                Configure Item source
               </ActionLink>{" "}
               to add a Jira site, credentials and JQL selections.
             </li>
@@ -331,7 +331,7 @@ export function ReadyCheck({
           >
             {resume.phase === "pending"
               ? "Resuming…"
-              : "Resume and create first task"}
+              : "Resume and create first item"}
           </Button>
         )}
         <ActionLink
@@ -399,7 +399,7 @@ export function ReadyCheck({
         )}
         {capacityFull && (
           <p className="metadata muted">
-            Capacity is full now, so the first task will wait for capacity.
+            Capacity is full now, so the first item will wait for capacity.
           </p>
         )}
       </div>

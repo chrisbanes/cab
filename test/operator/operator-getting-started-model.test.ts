@@ -130,7 +130,7 @@ test("a fresh installation counts three required rows and makes Project the one 
   assert.equal(first?.detail, "Needs a project first.");
   assert.deepEqual(first?.action, {
     kind: "unavailable",
-    label: "Create task",
+    label: "Create item",
   });
 });
 
@@ -153,7 +153,7 @@ test("Project is not Done when the enabled project has no lead", () => {
   assert.equal(all.project?.primary, true);
   assert.equal(
     all.project?.detail,
-    "fixture-app has no lead agent. Tasks wait for a lead.",
+    "fixture-app has no lead agent. Items wait for a lead.",
   );
   assert.deepEqual(all.project?.action, {
     kind: "link",
@@ -162,7 +162,7 @@ test("Project is not Done when the enabled project has no lead", () => {
   });
   assert.deepEqual(all["first-task"]?.action, {
     kind: "link",
-    label: "Create task",
+    label: "Create item",
     href: `/tasks/new?project=${projectId}`,
   });
 });

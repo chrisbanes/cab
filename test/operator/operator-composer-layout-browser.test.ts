@@ -115,7 +115,10 @@ test("Composer shows the inherited panel, one Optional settings panel and the st
   assert.equal(await page.getByText(/Unfinished input saved/).count(), 0);
 
   // (a) Heading, subtitle and the panels to the right; no private instructions.
-  assert.equal(await page.locator("main.page h1").innerText(), "Create a task");
+  assert.equal(
+    await page.locator("main.page h1").innerText(),
+    "Create an item",
+  );
   await page
     .getByText(
       "Describe the result you want. The project lead stays accountable.",
@@ -172,10 +175,10 @@ test("Composer shows the inherited panel, one Optional settings panel and the st
     await details.evaluate((d) => (d as HTMLDetailsElement).open),
     false,
   );
-  await page.getByLabel("Task title").fill("Publish a keyboard guide");
+  await page.getByLabel("Item title").fill("Publish a keyboard guide");
   assert.equal(
-    await page.getByLabel("Task title").getAttribute("placeholder"),
-    "Describe the task",
+    await page.getByLabel("Item title").getAttribute("placeholder"),
+    "Describe the item",
   );
   await page.getByLabel("Desired outcome").fill("Publish the guide.");
   await summary.focus();
@@ -314,7 +317,7 @@ test("Composer shows the inherited panel, one Optional settings panel and the st
   assert.equal(await page.getByText(/Unfinished input saved/).count(), 0);
 });
 
-test("phone composer header is Back and a centred New task with no Refresh or wrapped subtitle", async (_t, j) => {
+test("phone composer header is Back and a centred New item with no Refresh or wrapped subtitle", async (_t, j) => {
   const f = await j.start("fixture.create", () =>
     createOperatorFixture(undefined, undefined, j.fixtureOptions),
   );
@@ -348,7 +351,7 @@ test("phone composer header is Back and a centred New task with no Refresh or wr
     await page.setViewportSize({ width: 390, height });
     await page.evaluate(() => document.fonts.ready);
     const title = header.locator("h1");
-    assert.equal(await title.innerText(), "New task");
+    assert.equal(await title.innerText(), "New item");
     assert.equal(
       await header.getByRole("link", { name: back, exact: true }).count(),
       1,
@@ -378,10 +381,10 @@ test("phone composer header is Back and a centred New task with no Refresh or wr
   );
   await check("Back to Atlas", 480);
 
-  // (2) Without ?project= Back names Tasks.
+  // (2) Without ?project= Back names the Inbox.
   await page.goto(`${web.origin}/tasks/new`);
   await page.locator("main.page h1").waitFor();
-  await check("Back to Tasks", 844);
+  await check("Back to Inbox", 844);
   assert.ok(
     (await box(page, "Project")).y + (await box(page, "Project")).height <= 844,
   );
@@ -389,7 +392,7 @@ test("phone composer header is Back and a centred New task with no Refresh or wr
   // (3) Tablet and desktop keep the full title and subtitle.
   for (const width of [760, 1024, 1366]) {
     await page.setViewportSize({ width, height: 900 });
-    assert.equal(await header.locator("h1").innerText(), "Create a task");
+    assert.equal(await header.locator("h1").innerText(), "Create an item");
     await page.getByText(subtitle).waitFor();
   }
 
@@ -428,7 +431,7 @@ test("Composer never claims on-device saving when storage fails", async (_t, j) 
     };
   });
   await open(page, web.origin, web.password, projectId);
-  await page.getByLabel("Task title").fill("Unsaved");
+  await page.getByLabel("Item title").fill("Unsaved");
   await page.getByText(/^Couldn't keep your edits on this device/).waitFor();
   assert.equal(
     await page.getByText("Unfinished input saved on this device").count(),
@@ -592,7 +595,7 @@ test("Composer predicts start or wait before submission from the same waits", as
   );
   const afterFix = commands;
   // Save draft is unchanged by the prediction.
-  await page.getByLabel("Task title").fill("Predicted draft");
+  await page.getByLabel("Item title").fill("Predicted draft");
   await page.getByLabel("Desired outcome").fill("Probe");
   await page.getByRole("button", { name: "Save draft", exact: true }).click();
   await page.getByText("Draft saved.", { exact: true }).waitFor();
@@ -671,12 +674,12 @@ test("Composer, post-create line and task detail show a power-supervision hold",
   await page.getByLabel("Agent", { exact: true }).selectOption("");
 
   // The post-create line shows the same hold.
-  await page.getByLabel("Task title").fill("Held by power");
+  await page.getByLabel("Item title").fill("Held by power");
   await page.getByLabel("Desired outcome").fill("Probe");
   await page
     .getByRole("button", { name: "Create and start", exact: true })
     .click();
-  await page.getByText("Task created.", { exact: true }).waitFor();
+  await page.getByText("Item created.", { exact: true }).waitFor();
   const created = page.locator(".wait-reasons");
   await created
     .getByText("It will wait: Held by power supervision", { exact: true })
@@ -684,7 +687,7 @@ test("Composer, post-create line and task detail show a power-supervision hold",
   await created.getByText(reason, { exact: true }).waitFor();
 
   // Task detail lists it as the primary wait, again with no Fix.
-  await page.getByRole("link", { name: "Open task", exact: true }).click();
+  await page.getByRole("link", { name: "Open item", exact: true }).click();
   const waits = page.locator(".wait-reasons");
   await waits
     .getByText("Waiting · Held by power supervision", { exact: true })
@@ -736,7 +739,7 @@ for (const [engineName, engine] of [
 
       // Desktop: Project beside Title, and the panels level with that row.
       let project = await box(page, "Project"),
-        title = await box(page, "Task title");
+        title = await box(page, "Item title");
       assert.ok(title.x >= project.x + project.width, "title beside project");
       assert.ok(Math.abs(title.y - project.y) <= 4, "one row");
       const panel = (await prediction.boundingBox())!;
@@ -758,7 +761,7 @@ for (const [engineName, engine] of [
       // Phone: stacked fields, then the panels after Optional settings.
       await page.setViewportSize({ width: 390, height: 844 });
       project = await box(page, "Project");
-      title = await box(page, "Task title");
+      title = await box(page, "Item title");
       assert.ok(title.y >= project.y + project.height, "title below project");
       await prediction.scrollIntoViewIfNeeded();
       const stacked = (await prediction.boundingBox())!;
@@ -819,7 +822,7 @@ test("Composer bar keeps drafts, refused creation and admission distinct", async
   });
   await open(page, web.origin, web.password, projectId);
   const fill = async (title: string) => {
-    await page.getByLabel("Task title").fill(title);
+    await page.getByLabel("Item title").fill(title);
     await page.getByLabel("Desired outcome").fill("Probe");
   };
   const button = (name: string) =>
@@ -844,10 +847,10 @@ test("Composer bar keeps drafts, refused creation and admission distinct", async
     }),
   );
   await button("Create and start").click();
-  const refused = page.getByText(/^Couldn't create the task/);
+  const refused = page.getByText(/^Couldn't create the item/);
   await refused.waitFor();
   await page.unroute("**/api/operator/commands");
-  assert.equal(await page.getByLabel("Task title").inputValue(), "Refused");
+  assert.equal(await page.getByLabel("Item title").inputValue(), "Refused");
   assert.ok(await button("Create and start").isEnabled());
   assert.ok(await button("Save draft").isEnabled());
   assert.ok(
@@ -868,7 +871,7 @@ test("Composer bar keeps drafts, refused creation and admission distinct", async
   await page.goto(`${web.origin}/tasks/new?project=${projectId}`);
   await fill("Created");
   await button("Create and start").click();
-  const created = page.getByText("Task created.", { exact: true });
+  const created = page.getByText("Item created.", { exact: true });
   await created.waitFor();
   const waiting = page
     .locator(".wait-reasons")
@@ -1026,7 +1029,7 @@ test("Composer shows the brief-limit note only within 10% of the limit or over i
   await note.waitFor();
 
   // Resume shows it on first render; Discard removes it.
-  await page.getByLabel("Task title").fill("Long brief");
+  await page.getByLabel("Item title").fill("Long brief");
   await page.reload();
   await page
     .getByRole("button", { name: "Resume unfinished input", exact: true })
@@ -1042,7 +1045,7 @@ test("Composer shows the brief-limit note only within 10% of the limit or over i
 
   // Over the combined limit the note stays and nothing is posted.
   await page.getByLabel("Project", { exact: true }).selectOption(projectId);
-  await page.getByLabel("Task title").fill("Too long");
+  await page.getByLabel("Item title").fill("Too long");
   await outcome.fill("x".repeat(15000));
   await page.getByText(/^Optional settings/).click();
   await page.getByLabel("Optional context").fill("c".repeat(1001));
@@ -1063,22 +1066,22 @@ test("Composer shows the brief-limit note only within 10% of the limit or over i
 // project page; the top bar on a page without a project is the one entry that must pick it.
 for (const [entry, path, scoped] of [
   ["a project page", "/projects/:atlas", true],
-  ["the tasks overview", "/", false],
+  ["the Inbox", "/inbox?tab=in-progress", false],
 ] as const)
   for (const [label, viewport] of [
     ["1366 x 900", desktop],
     ["390 x 844", phone],
   ] as const)
-    test(`create a task budget: three interactions from New task on ${entry} (${label})`, async (_t, journey) => {
+    test(`create a task budget: three interactions from New item on ${entry} (${label})`, async (_t, journey) => {
       const { page, ids } = await startSettings(journey, path, viewport);
       let interactions = 0;
       await page
-        .getByRole("link", { name: "New task", exact: true })
+        .getByRole("link", { name: "New item", exact: true })
         .filter({ visible: true })
         .click();
       interactions++;
       const project = page.getByLabel("Project", { exact: true }),
-        title = page.getByLabel("Task title", { exact: true }),
+        title = page.getByLabel("Item title", { exact: true }),
         outcome = page.getByLabel("Desired outcome", { exact: true }),
         verdict = page.getByRole("region", { name: "If you create it now" }),
         badge = verdict.getByText(/^(Will wait|Starts now)$/);
@@ -1104,9 +1107,9 @@ for (const [entry, path, scoped] of [
         .getByRole("button", { name: "Create and start", exact: true })
         .click();
       interactions++;
-      const created = page.getByRole("region", { name: "Task created" });
+      const created = page.getByRole("region", { name: "Item created" });
       await created.waitFor();
-      const open = created.getByRole("link", { name: "Open task" });
+      const open = created.getByRole("link", { name: "Open item" });
       for (const target of [created, open])
         assert.equal(
           await inFirstViewport(page, target),

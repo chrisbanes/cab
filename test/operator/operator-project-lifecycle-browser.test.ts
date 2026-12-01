@@ -46,7 +46,7 @@ for (const engine of ["chromium", "webkit"] as const) {
       await page.goto(`${web.origin}/tasks/${f.taskId}?section=execution`);
       await page
         .getByText(
-          "This project is archived. Tasks and history are read-only.",
+          "This project is archived. Items and history are read-only.",
           { exact: false },
         )
         .waitFor();

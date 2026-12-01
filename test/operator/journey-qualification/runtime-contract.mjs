@@ -671,7 +671,7 @@ export async function runQualification(options = {}) {
       await page.getByRole("button", { name: "Sign in", exact: true }).click();
       await page.getByLabel("Project", { exact: true }).selectOption(projectId);
       await page
-        .getByLabel("Task title", { exact: true })
+        .getByLabel("Item title", { exact: true })
         .fill("UI07 native answer qualification");
       await page
         .getByLabel("Desired outcome", { exact: true })
@@ -682,7 +682,7 @@ export async function runQualification(options = {}) {
       await page
         .getByRole("button", { name: "Create and start", exact: true })
         .click();
-      await page.getByRole("link", { name: "Open task", exact: true }).click();
+      await page.getByRole("link", { name: "Open item", exact: true }).click();
     }, "browser-create-task");
     assert.ok(taskId);
     assert.equal(commands.filter((c) => c.type === "task.create").length, 1);

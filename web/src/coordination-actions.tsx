@@ -204,7 +204,7 @@ function HandbackSettlementCard({
             <strong>
               Reviewable {gitlab ? "merge request" : "PR"} handed back.
             </strong>{" "}
-            The task completes only after you settle head{" "}
+            The item completes only after you settle head{" "}
             <ShortId value={b.headSha} />. Settling does not merge, close or
             comment on {codeHostName(b.codeHost)}.
           </p>
@@ -321,7 +321,7 @@ export function ResultDestination({
         )
       ) : (
         <p className="muted">
-          No lead or requester on this task can receive it; the result stays
+          No lead or requester on this item can receive it; the result stays
           undelivered.
         </p>
       )}

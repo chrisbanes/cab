@@ -169,13 +169,13 @@ async function firstRun(
 
   const ready = page.getByRole("region", { name: "Ready check" });
   const resume = ready.getByRole("button", {
-    name: "Resume and create first task",
+    name: "Resume and create first item",
     exact: true,
   });
   await ready.waitFor();
   await ready.getByText("Checking readiness…").waitFor({ state: "detached" });
   assert.equal(await resume.isEnabled(), true);
-  const imported = ready.getByRole("link", { name: "View imported tasks" });
+  const imported = ready.getByRole("link", { name: "View imported items" });
   const importNow = ready.getByRole("button", {
     name: "Preview and import now",
     exact: true,
@@ -209,14 +209,14 @@ async function firstRun(
   const project = f.service.domain().projects()[0];
   assert.ok(project);
   const composerProject = page.getByLabel("Project", { exact: true }),
-    title = page.getByLabel("Task title", { exact: true }),
+    title = page.getByLabel("Item title", { exact: true }),
     outcome = page.getByLabel("Desired outcome", { exact: true }),
     verdict = page.getByRole("region", { name: "If you create it now" }),
     badge = verdict.getByText(/^(Will wait|Starts now)$/),
     start = button("Create and start");
   await title.waitFor();
   assert.equal(await composerProject.inputValue(), String(project.id));
-  await title.fill("First task");
+  await title.fill("First item");
   await outcome.fill("The first task is created.");
   interactions++;
   await badge.waitFor();
@@ -230,8 +230,8 @@ async function firstRun(
   ]);
   await click(start);
 
-  const created = page.getByRole("region", { name: "Task created" });
-  const open = created.getByRole("link", { name: "Open task" });
+  const created = page.getByRole("region", { name: "Item created" });
+  const open = created.getByRole("link", { name: "Open item" });
   await created.waitFor();
   await firstScreen(journey, page, "result", [created, open]);
   assert.equal(interactions, linked ? 8 : 7);

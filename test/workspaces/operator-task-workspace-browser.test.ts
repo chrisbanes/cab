@@ -167,7 +167,7 @@ test("production workspace retains literal captured text, pending request, focus
     .locator("#decisions")
     .getByText("Which focus target?", { exact: true });
   assert.equal(await question.count(), 1);
-  const log = page.getByRole("log", { name: "Task conversation" });
+  const log = page.getByRole("log", { name: "Item conversation" });
   // Each assignment's captured text sits in its own sub-conversation, closed until opened.
   for (const id of [r.assignmentId, responsibilityAssignmentId])
     await log
@@ -504,7 +504,7 @@ test("production workspace retains literal captured text, pending request, focus
   await page.getByLabel("Reply", { exact: true }).focus();
   assert.ok(
     await page
-      .getByRole("button", { name: "Send to task lead", exact: true })
+      .getByRole("button", { name: "Send to item lead", exact: true })
       .isEnabled(),
   );
   await captureBrowserEvidence(page, "390-keyboard-reply", { fullPage: false });
@@ -517,7 +517,7 @@ test("production workspace retains literal captured text, pending request, focus
     window.dispatchEvent(new Event("cab-task-changed")),
   );
   await page
-    .getByRole("button", { name: "Send to task lead", exact: true })
+    .getByRole("button", { name: "Send to item lead", exact: true })
     .waitFor();
   let lost = true;
   const replyRequests: string[] = [];
@@ -540,7 +540,7 @@ test("production workspace retains literal captured text, pending request, focus
   });
   const taskBefore = f.service.domain().task(a.taskId).version;
   await page
-    .getByRole("button", { name: "Send to task lead", exact: true })
+    .getByRole("button", { name: "Send to item lead", exact: true })
     .click();
   // One warning, in plain words: the draft is kept, the code is only in Details, and the
   // single action is the exact-request check.
@@ -552,7 +552,7 @@ test("production workspace retains literal captured text, pending request, focus
   assert.equal(await outcome.getByRole("button").count(), 1);
   assert.doesNotMatch(await outcome.locator("p").innerText(), serviceWords);
   assert.equal(
-    await page.getByRole("button", { name: "Send to task lead" }).count(),
+    await page.getByRole("button", { name: "Send to item lead" }).count(),
     0,
   );
   assert.equal(
@@ -748,7 +748,7 @@ test("production workspace retains literal captured text, pending request, focus
   assert.ok(await page.getByLabel("Reply", { exact: true }).isEditable());
   assert.equal(
     await page
-      .getByRole("button", { name: "Send to task lead", exact: true })
+      .getByRole("button", { name: "Send to item lead", exact: true })
       .isEnabled(),
     true,
   );
@@ -1087,9 +1087,7 @@ test("mounted Inbox discovers new requests and holds through timer and header re
   await page.goto(`${web.origin}/inbox`);
   await page.getByLabel("Password").fill(web.password);
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
-  await page
-    .getByText("Nothing needs your attention.", { exact: true })
-    .waitFor();
+  await page.getByText("Nothing needs you.", { exact: true }).waitFor();
   const question = async (prompt: string) => {
     assert.equal(
       (
@@ -1113,9 +1111,8 @@ test("mounted Inbox discovers new requests and holds through timer and header re
   const firstQuestion = f.service.coordinationView().readTask(a.taskId)
     .questions[0];
   assert.ok(firstQuestion);
-  const firstLink = page.locator(
-    `.inbox-row[data-record-id="${firstQuestion.interactionId}"]`,
-  );
+  // The row is the item's: it stays the same element whichever request leads it.
+  const firstLink = page.locator(`.inbox-row[data-row-key="item:${a.taskId}"]`);
   await firstLink.waitFor();
   // The queue row leads with the question (a plain question's headline is its prompt).
   assert.equal(
@@ -1127,9 +1124,9 @@ test("mounted Inbox discovers new requests and holds through timer and header re
   await page
     .getByRole("button", { name: "Refresh", exact: true })
     .evaluate((el) => (el as HTMLElement).click());
-  await page.waitForFunction(
-    () => document.querySelectorAll(".inbox-row").length === 2,
-  );
+  // The item's second request joins its row rather than adding one.
+  await firstLink.getByText("1 more request", { exact: true }).waitFor();
+  assert.equal(await page.locator(".inbox-rows .inbox-row").count(), 1);
   assert.equal(
     await firstLink.evaluate((el) => document.activeElement === el),
     true,
@@ -1205,9 +1202,7 @@ test("mounted Inbox discovers new requests and holds through timer and header re
       });
   });
   await page.getByRole("button", { name: "Refresh", exact: true }).click();
-  await page
-    .getByText("Nothing needs your attention.", { exact: true })
-    .waitFor();
+  await page.getByText("Nothing needs you.", { exact: true }).waitFor();
   f.seedPersistedState((db) =>
     new ExecutionState(db).hold(wa.id, "Fixture ownership unknown"),
   );

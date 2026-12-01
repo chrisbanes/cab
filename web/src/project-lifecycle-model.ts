@@ -4,7 +4,7 @@ export function projectLifecyclePresentation(archived: boolean) {
     label: archived ? "Archived" : "Active",
     readOnly: archived,
     notice: archived
-      ? "This project is archived. Its tasks and history are available to read. Restore keeps it paused."
+      ? "This project is archived. Its items and history are available to read. Restore keeps it paused."
       : null,
     rename: true,
     configure: !archived,
@@ -66,7 +66,7 @@ export function taskProjectReadOnly(
 /** Why a task's writes are disabled, once `taskProjectReadOnly` holds. */
 export function taskReadOnlyNotice(project: { archived: boolean } | undefined) {
   return project?.archived
-    ? "This project is archived. Tasks and history are read-only."
+    ? "This project is archived. Items and history are read-only."
     : "Project lifecycle is unavailable; writes are disabled.";
 }
 

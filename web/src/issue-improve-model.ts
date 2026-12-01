@@ -292,7 +292,7 @@ export const issueImproveCopy = {
   access:
     "The lead reads this project’s linked repositories in a throwaway copy with network off. This is not a read-only sandbox: reads keep the runtime’s normal host access. Nothing is sent to GitHub until you review and send it.",
   capacity:
-    "Counts toward capacity and stops by itself after 10:00 of running. It also works while the task has work running.",
+    "Counts toward capacity and stops by itself after 10:00 of running. It also works while the item has work running.",
   irreversible:
     "Sending replaces the title and body on GitHub, and cab cannot undo it. The current text stays in this review, but there is no restore action.",
   guard:

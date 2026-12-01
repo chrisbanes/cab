@@ -391,7 +391,7 @@ test("saved source imports through Preview and import now", async (_t, journey) 
   assert.equal(new Set(seen.previews.map((p) => p.key)).size, 4);
   assert.equal(
     await page
-      .getByRole("link", { name: "View imported tasks" })
+      .getByRole("link", { name: "View imported items" })
       .getAttribute("href"),
     `/projects/${ids.atlas}?ready=any`,
   );
@@ -417,7 +417,7 @@ for (const state of ["complete", "partial", "never", "unavailable"] as const)
     const { page } = await start(journey);
     await refreshAs(page, state);
     await importButton(page).click();
-    const imported = page.getByRole("link", { name: "View imported tasks" });
+    const imported = page.getByRole("link", { name: "View imported items" });
     if (state === "complete") {
       await imported.waitFor(refreshed);
       return;
@@ -457,7 +457,7 @@ test("step 1 succeeds and step 2 fails", async (_t, journey) => {
   fail = false;
   await warning.getByRole("button", { name: "Refresh again" }).click();
   await page
-    .getByRole("link", { name: "View imported tasks" })
+    .getByRole("link", { name: "View imported items" })
     .waitFor(refreshed);
   assert.equal(seen.refreshes(), 2, "one refresh, no preview again");
   assert.equal(seen.previews.length, 3);
@@ -487,12 +487,12 @@ test("a preview that never reached the service is checked with the same key", as
   await page.getByRole("link", { name: "Sync & placement" }).click();
   await page.getByRole("heading", { name: "Source sync" }).waitFor();
   await check.waitFor();
-  await page.getByRole("link", { name: "Task source" }).click();
+  await page.getByRole("link", { name: "Item source" }).click();
   await check.waitFor();
   assert.equal(seen.previews.length, 1);
   await check.click();
   await page
-    .getByRole("link", { name: "View imported tasks" })
+    .getByRole("link", { name: "View imported items" })
     .waitFor(refreshed);
   assert.equal(seen.previews[1]?.key, seen.previews[0]?.key);
   assert.deepEqual(seen.steps, [
@@ -531,7 +531,7 @@ test("a preview whose reply was lost reads as active and is not sent again", asy
   assert.equal(seen.refreshes(), 0);
   await importButton(page).click();
   await page
-    .getByRole("link", { name: "View imported tasks" })
+    .getByRole("link", { name: "View imported items" })
     .waitFor(refreshed);
   assert.deepEqual(seen.steps, [
     "preview S-1",
@@ -559,12 +559,12 @@ test("a lost refresh reply that never reached the service is offered again after
   drop = false;
   await page.getByRole("link", { name: "Sync & placement" }).click();
   await page.getByRole("heading", { name: "Source sync" }).waitFor();
-  await page.getByRole("link", { name: "Task source" }).click();
+  await page.getByRole("link", { name: "Item source" }).click();
   await importPanel(page).waitFor();
   const before = seen.previews.length;
   await importButton(page).click();
   await page
-    .getByRole("link", { name: "View imported tasks" })
+    .getByRole("link", { name: "View imported items" })
     .waitFor(refreshed);
   assert.equal(
     seen.previews.length,
@@ -590,7 +590,7 @@ test("a lost refresh reply that reached the service leaves nothing to import aft
     .waitFor(refreshed);
   await page.getByRole("link", { name: "Sync & placement" }).click();
   await page.getByRole("heading", { name: "Source sync" }).waitFor();
-  await page.getByRole("link", { name: "Task source" }).click();
+  await page.getByRole("link", { name: "Item source" }).click();
   await row(page, "acme/atlas")
     .getByText(/^Synced \d\d:\d\d/)
     .waitFor();
@@ -626,7 +626,7 @@ test("Refresh again reports on the sources of the press it continues", async (_t
   await page.getByText("Refreshing from GitHub…").waitFor();
   gate.release();
   await page
-    .getByRole("link", { name: "View imported tasks" })
+    .getByRole("link", { name: "View imported items" })
     .waitFor(refreshed);
   await outcomeMessages(page)
     .filter({ hasText: /^Previewed/ })
@@ -689,7 +689,7 @@ test("double click sends each step once", async (_t, journey) => {
   await button.click({ force: true });
   gate.release();
   await page
-    .getByRole("link", { name: "View imported tasks" })
+    .getByRole("link", { name: "View imported items" })
     .waitFor(refreshed);
   assert.equal(seen.previews.length, 3);
   assert.equal(seen.refreshes(), 1);
@@ -732,7 +732,7 @@ test("source edited between save and import", async (_t, journey) => {
   );
   await importButton(page).click();
   await page
-    .getByRole("link", { name: "View imported tasks" })
+    .getByRole("link", { name: "View imported items" })
     .waitFor(refreshed);
   const fresh = seen.previews.at(-1);
   assert.equal(fresh?.expectedVersion, (stale?.expectedVersion ?? 0) + 1);
@@ -783,7 +783,7 @@ test("private query never leaves the session view", async (_t, journey) => {
   await row(page, query).first().waitFor();
   await importButton(page).click();
   await page
-    .getByRole("link", { name: "View imported tasks" })
+    .getByRole("link", { name: "View imported items" })
     .waitFor(refreshed);
   assert.equal(page.url().includes("PRIVATE"), false);
   assert.deepEqual(leaks, []);
@@ -865,7 +865,7 @@ test("Sync & placement after Preview and import now needs no action", async (_t,
   await addAndSave(page);
   await importButton(page).click();
   await page
-    .getByRole("link", { name: "View imported tasks" })
+    .getByRole("link", { name: "View imported items" })
     .waitFor(refreshed);
   const config = await page.request.get(
     `${web.origin}/api/operator/projects/${ids.atlas}/configuration`,
@@ -896,7 +896,7 @@ test("Sync & placement asks again only after a source save", async (_t, journey)
   await addAndSave(page);
   await importButton(page).click();
   await page
-    .getByRole("link", { name: "View imported tasks" })
+    .getByRole("link", { name: "View imported items" })
     .waitFor(refreshed);
   await saveElsewhere(s);
   await page.getByRole("link", { name: "Sync & placement" }).click();
@@ -958,7 +958,7 @@ for (const [label, viewport] of [
     const read = outcomeMessages(page).filter({
       hasText: /Read .* completely/,
     });
-    const link = page.getByRole("link", { name: "View imported tasks" });
+    const link = page.getByRole("link", { name: "View imported items" });
     await link.waitFor(refreshed);
     for (const target of [activation, read, link])
       assert.equal(

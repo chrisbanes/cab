@@ -146,6 +146,22 @@ export const interventionCode = (codes: readonly AttentionCode[]) =>
       codes.includes(c),
   );
 
+/** The Inbox home page's tabs, in display order. */
+export const inboxTabs = ["needs-you", "in-progress", "closed"] as const;
+export type InboxTab = (typeof inboxTabs)[number];
+
+/**
+ * The one rule for a task's Inbox tab. A task needs the operator while the Inbox lists an
+ * actionable request for it: a question (including an answer cab is still delivering),
+ * approval, result review or intervention for a hold only the operator can clear. Dismissing
+ * or resolving its last one takes it out. Otherwise an open task is in progress and a done or
+ * cancelled one is closed.
+ */
+export function inboxTab(state: string, actionableRequest: boolean): InboxTab {
+  if (actionableRequest) return "needs-you";
+  return state === "open" ? "in-progress" : "closed";
+}
+
 /** One label per Inbox kind; the record keeps every kind visible if the enum grows. */
 export const kindLabels: Record<InboxItem["kind"], string> = {
   question: "Question",

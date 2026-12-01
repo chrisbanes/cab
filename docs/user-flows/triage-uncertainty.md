@@ -21,8 +21,8 @@ Recorded identities, observations, receipts and dispositions are evidence; they 
 
 ## Entry points
 
-- Home "Needs you" card (execution uncertainty first).
-- Inbox intervention row.
+- Inbox intervention row, on the Needs you tab of the home page (execution uncertainty
+  first).
 - Task detail's pinned Decisions and holds card and compact status strip. Ordinary
   writer or capacity holds while a turn starts or runs remain in Execution, and
   waiting for capacity is named by the strip, never pinned.
@@ -31,8 +31,8 @@ Recorded identities, observations, receipts and dispositions are evidence; they 
 
 ## Steps
 
-1. The card or row says what is uncertain and names the task. The Home card, or
-   the Inbox's request pane once the row is selected, also says that ownership stays
+1. The card or row says what is uncertain and names the task. The Inbox's request
+   pane, once the row is selected, also says that ownership stays
    held and offers Inspect execution. It shows no last-observed time.
 2. Inspect execution opens the task's decision card, where each hold line links
    the assignment recovery page: "Recovery evidence" for one assignment,
@@ -52,7 +52,6 @@ beside the state:
 
 - Task detail, in the decisions beside the task: **Start again**.
 - Inbox intervention: the request pane's **Start again**.
-- Home "Needs you" card: **Start again** in the card.
 - `cab task start-again TASK_ID --expected-version N`.
 
 Start again re-captures the request at the current task, agent and instructions
@@ -79,7 +78,6 @@ following the strip's operator action reaches the card in one additional click.
 
 | Entry point | Interactions to the recovery page | First screen must show |
 | --- | --- | --- |
-| Home card | 2 (Inspect execution, then the hold line) | what is uncertain and "Ownership stays held" |
 | Inbox row | 3 (row, Inspect execution, then the hold line) | what is uncertain and "Ownership stays held" |
 | Task detail | 1 (the hold line) | the hold named with a recovery link |
 

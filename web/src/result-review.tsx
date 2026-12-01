@@ -244,7 +244,7 @@ export function ResultReviewPanel({
           />
           <p id={helpId} className="metadata muted">
             A note is optional when marking reviewed. Neither response approves,
-            merges or completes the task.
+            merges or completes the item.
           </p>
           <div className="result-review-actions">
             <Button

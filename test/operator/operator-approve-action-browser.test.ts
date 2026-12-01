@@ -146,26 +146,6 @@ for (const [label, viewport] of [
   ["1366 x 900", desktop],
   ["390 x 844", phone],
 ] as const) {
-  test(`approve an exact action budget: two interactions from the Home card (${label})`, async (_t, journey) => {
-    const s = await start(journey, viewport, () => "/");
-    const card = s.page.locator(
-      `.overview-card[data-request-id="${s.interactionId}"]`,
-    );
-    const open = card.getByRole("link", { name: review, exact: true });
-    await assertFirstScreen(s.page, [
-      card.getByRole("heading", { name: action, exact: true }),
-      card.locator(".overview-card-place").filter({ hasText: task }),
-      open,
-    ]);
-    let interactions = 0;
-    await open.click();
-    interactions++;
-    const { item, approve } = await arriveAtApproval(s);
-    await approveOnce(s, item, approve);
-    interactions++;
-    assert.equal(interactions, 2);
-  });
-
   test(`approve an exact action budget: three interactions from the Inbox row (${label})`, async (_t, journey) => {
     const s = await start(journey, viewport, () => "/inbox");
     const row = s.page.locator(".inbox-row").filter({ hasText: task });

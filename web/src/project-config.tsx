@@ -316,8 +316,8 @@ function TaskSourceTab(
   return (
     <>
       <Panel
-        title="Task source"
-        description="Choose the issue tracker that supplies this project's tasks. Repository code hosts are configured separately."
+        title="Item source"
+        description="Choose the issue tracker that supplies this project's items. Repository code hosts are configured separately."
       >
         <label className="field body" htmlFor={trackerId}>
           <span>Issue tracker</span>
@@ -341,8 +341,8 @@ function TaskSourceTab(
         </label>
         <p id="tracker-choice-note" className="metadata muted">
           {locked
-            ? `Current tracker: ${saved === "jira" ? "Jira Cloud" : "GitHub"}. Remove all saved selections, including inactive ones, before changing tracker. Imported tasks also prevent a tracker change.`
-            : "The tracker is recorded when you save its source configuration. Imported tasks prevent a tracker change."}
+            ? `Current tracker: ${saved === "jira" ? "Jira Cloud" : "GitHub"}. Remove all saved selections, including inactive ones, before changing tracker. Imported items also prevent a tracker change.`
+            : "The tracker is recorded when you save its source configuration. Imported items prevent a tracker change."}
         </p>
       </Panel>
       {tracker === "jira" ? <JiraSourceTab {...p} /> : <SourceTab {...p} />}
@@ -359,7 +359,7 @@ function statusLine(
   const saved = (key: string, version: number) =>
     savedLine(version, p.drafts.saved(`${key}:${p.projectId}`));
   const admission = data.project.paused
-    ? "Paused: new tasks wait to start."
+    ? "Paused: new items wait to start."
     : "Existing start rules still apply.";
   const withSaved = (line: string, savedAt: string | null) =>
     savedAt ? `${line} ${savedAt}.` : line;
@@ -699,7 +699,7 @@ function GeneralTab(p: TabProps) {
           >
             <DialogContent role="alertdialog" className="stop-dialog">
               <DialogTitle>
-                Run this project's task turns unsandboxed?
+                Run this project's item turns unsandboxed?
               </DialogTitle>
               <DialogDescription className="body">
                 {unsandboxedRisk} {sandboxLevelAppliesNote}
@@ -747,7 +747,7 @@ function GeneralTab(p: TabProps) {
           title="Related"
           items={[
             <a key="tasks" href={`/projects/${projectId}`}>
-              Project tasks
+              Project items
             </a>,
           ]}
         />
@@ -862,11 +862,11 @@ function CredentialReferences({
       description="GitHub sources accept a GitHub CLI login or env:NAME; Jira uses site credentials. Values stay server-side."
     >
       {row(
-        `Task source · ${data.source.tracker === "jira" ? "Jira Cloud" : "GitHub"}`,
+        `Item source · ${data.source.tracker === "jira" ? "Jira Cloud" : "GitHub"}`,
         sourceCredentialSummary(data.source),
         source,
         `${page}?tab=source`,
-        "Change in Task source",
+        "Change in Item source",
       )}
       {row(
         "Delivery policy, authority grants and required checks",

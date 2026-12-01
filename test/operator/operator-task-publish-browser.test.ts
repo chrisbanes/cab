@@ -132,7 +132,7 @@ for (const [name, viewport] of viewports) {
       .filter({ hasText: "org/repo · Repository" })
       .first();
     assert.equal(await repository.locator("input").isChecked(), true);
-    await repository.getByText(/the task stays Ready/).waitFor();
+    await repository.getByText(/the item stays Ready/).waitFor();
     assert.equal(await noOverflow(page), true);
 
     await panel(page).getByRole("button", { name: "Review" }).click();
@@ -154,7 +154,7 @@ for (const [name, viewport] of viewports) {
       .getByRole("button", { name: "Publish to org/repo" })
       .click();
     await panel(page)
-      .getByText("Published. The task is now the GitHub issue below.")
+      .getByText("Published. The item is now the GitHub issue below.")
       .waitFor();
     assert.equal(commands("task.publish.review").length, 1);
     assert.equal(commands("task.publish.confirm").length, 1);
@@ -208,7 +208,7 @@ test("an unknown outcome stays held across a reload, offers Link, and Abandon wa
   // Abandon asks first and says a duplicate may exist.
   await panel(page).getByRole("button", { name: "Abandon…" }).click();
   await panel(page)
-    .getByText(/a duplicate|second, unrelated task/)
+    .getByText(/a duplicate|second, unrelated item/)
     .first()
     .waitFor();
   assert.equal(commands("task.publish.abandon").length, 0);
@@ -216,7 +216,7 @@ test("an unknown outcome stays held across a reload, offers Link, and Abandon wa
     .getByRole("button", { name: "Abandon and accept a possible duplicate" })
     .click();
   await panel(page)
-    .getByText(/Abandoned\. The task is local again/)
+    .getByText(/Abandoned\. The item is local again/)
     .waitFor();
   assert.equal(commands("task.publish.abandon").length, 1);
   assert.equal(gh.posts, 1);
@@ -244,7 +244,7 @@ test("a publication whose create is still being resolved links to the issue that
   await panel(page).getByLabel("Issue number").fill(String(real.number));
   await panel(page).getByRole("button", { name: "Link issue" }).click();
   await panel(page)
-    .getByText("Published. The task is now the GitHub issue below.")
+    .getByText("Published. The item is now the GitHub issue below.")
     .waitFor();
   assert.equal(
     String(f.service.domain().importedTask(taskId)?.nodeId),
@@ -256,7 +256,7 @@ test("a publication whose create is still being resolved links to the issue that
 test("the panel is operable from the keyboard", async (_t, j) => {
   const { page, open } = await launch(j, desktop, { ready: false });
   await open();
-  const options = page.getByLabel("More task options");
+  const options = page.getByLabel("More item options");
   await options.focus();
   await page.keyboard.press("Enter"); // Close the fixture's open menu.
   await page.keyboard.press("Enter");
@@ -323,7 +323,7 @@ test(
       .getByRole("button", { name: "Publish to org/repo" })
       .click();
     await panel(page)
-      .getByText("Published. The task is now the GitHub issue below.")
+      .getByText("Published. The item is now the GitHub issue below.")
       .waitFor();
     assert.equal(gh.posts, 1);
     assert.equal(await noOverflow(page), true);

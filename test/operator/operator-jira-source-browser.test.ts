@@ -592,7 +592,7 @@ test("a project is set up on Jira: credential, rejected and previewed JQL, sync,
     .getByText(`${site} · Issue open (To Do)`, { exact: false })
     .first()
     .waitFor();
-  await page.getByLabel("More task options").click();
+  await page.getByLabel("More item options").click();
   await page.getByRole("button", { name: "Improve with lead" }).click();
   await page
     .getByText("Improve with lead isn’t available for Jira issues yet.")
@@ -611,7 +611,7 @@ test("a project is set up on Jira: credential, rejected and previewed JQL, sync,
     ready: false,
   });
   await page.goto(`${web.origin}/tasks/${localId}`);
-  await page.getByLabel("More task options").click();
+  await page.getByLabel("More item options").click();
   await page
     .getByRole("button", { name: /Publish/ })
     .first()

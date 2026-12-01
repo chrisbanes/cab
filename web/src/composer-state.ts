@@ -182,14 +182,14 @@ function matchesCreationReceipt(
 }
 /** The plain outcome copy of a creation; Details, not these lines, carry the codes. */
 export const creationCopy = {
-  created: "Task created.",
+  created: "Item created.",
   drafted: "Draft saved.",
   unknown: (ready: boolean) =>
-    `We couldn't confirm the ${ready ? "task was created" : "draft was saved"}. Your input is kept until you check.`,
+    `We couldn't confirm the ${ready ? "item was created" : "draft was saved"}. Your input is kept until you check.`,
   unsafeToCheck: (ready: boolean) =>
-    `We couldn't check whether the ${ready ? "task was created" : "draft was saved"}: this browser can't keep your input safe. Your input is kept until you check.`,
+    `We couldn't check whether the ${ready ? "item was created" : "draft was saved"}: this browser can't keep your input safe. Your input is kept until you check.`,
   refused: (ready: boolean, cause: string, kept = true) =>
-    `Couldn't ${ready ? "create the task" : "save the draft"}: ${cause}. ${
+    `Couldn't ${ready ? "create the item" : "save the draft"}: ${cause}. ${
       kept
         ? "Your input is still here."
         : "Your input is still here, but reloading may lose it."
@@ -255,7 +255,7 @@ export class ComposerState {
         this.details = this.describe(saved.command);
       } else
         this.notice =
-          "On-device unfinished input recovered. This is not a saved cab task.";
+          "On-device unfinished input recovered. This is not a saved cab item.";
     }
   }
   private publish() {

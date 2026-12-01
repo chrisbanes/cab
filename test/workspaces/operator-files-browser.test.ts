@@ -1694,10 +1694,16 @@ test("Files first-open location yields to a link and does not repeat", async (_t
   await openTaskTab(page, "Files");
   await s.list("Workspace").waitFor();
   await page
-    .getByRole("link", { name: "Overview", exact: true })
+
+    .getByRole("navigation", { name: "Operator navigation" })
+
+    .getByRole("link", { name: "Inbox", exact: true })
+
     .first()
+
     .click();
-  await page.getByRole("heading", { name: "Overview", level: 1 }).waitFor();
+
+  await page.getByRole("heading", { name: "Inbox", level: 1 }).waitFor();
   await page.goBack();
   await openTaskTab(page, "Files");
   await s.list("Workspace").waitFor();

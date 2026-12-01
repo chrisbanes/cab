@@ -164,7 +164,7 @@ export function ApprovalReview({
             Compare on {compareHostName}
             <span className="sr-only"> (opens {compareHostName})</span>
           </a>
-          {" · the outside change on the task branch"}
+          {" · the outside change on the item branch"}
         </p>
       )}
       {!approval.materialUnavailable && (

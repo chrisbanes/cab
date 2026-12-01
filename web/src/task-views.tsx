@@ -34,13 +34,6 @@ import { Card } from "./ui/card.js";
 import type { ResourceState } from "./resource.js";
 import { requestActionLabel, requestHref } from "./request-presentation.js";
 import { updatedLabel } from "./presentation.js";
-import {
-  CompletedPanel,
-  NeedsYou,
-  OverviewStats,
-  ProjectsPanel,
-  type OverviewOperator,
-} from "./overview-attention.js";
 import { AttentionBar, type Requests } from "./task-attention.js";
 import { TaskToolbar } from "./task-filters.js";
 import { useMediaQuery } from "./use-media-query.js";
@@ -394,7 +387,7 @@ export function TaskBoard({
             id={`column-${column.name}`}
             className={`board-column ${selected === index ? "selected-column" : ""}`}
             data-empty={counts[column.name] ? undefined : "true"}
-            aria-label={`${column.name} tasks`}
+            aria-label={`${column.name} items`}
           >
             <h2 className="board-column-heading">
               <ColumnMark
@@ -425,7 +418,7 @@ export function TaskBoard({
                 <p className="metadata muted">
                   {column.name === "Ready"
                     ? "None ready. Held Ready work is in Waiting."
-                    : "No tasks"}
+                    : "No items"}
                 </p>
               )}
             </div>
@@ -443,8 +436,6 @@ export function TaskViews({
   path,
   navigate,
   projectId,
-  overview = false,
-  operator,
   resume,
 }: {
   state: ResourceState<TaskAggregate>;
@@ -454,9 +445,6 @@ export function TaskViews({
   path: string;
   navigate: (path: string, options?: { replace?: boolean }) => void;
   projectId?: string;
-  overview?: boolean;
-  /** Overview only: what its request cards read and answer with. */
-  operator?: OverviewOperator | undefined;
   /** Project page only: what the paused banner's Resume project reads and sends with. */
   resume?: WaitProps | undefined;
 }) {
@@ -526,21 +514,14 @@ export function TaskViews({
   const [slot, setSlot] = useState<HTMLElement | null>(null);
   const work = (
     <section
-      aria-label={projectId ? "Project tasks" : "Across your projects"}
-      className={
-        overview
-          ? "overview-panel"
-          : filters.view === "board"
-            ? "board-page"
-            : undefined
-      }
+      aria-label="Project items"
+      className={filters.view === "board" ? "board-page" : undefined}
     >
       <TaskToolbar
         filters={filters}
         update={update}
         workspace={workspace}
         projectId={projectId}
-        overview={overview}
         count={tasks.length}
         total={inScope}
         eligible={eligible.length}
@@ -567,17 +548,15 @@ export function TaskViews({
           {sharedTaskReasonText(count, reason)}
         </p>
       ))}
-      {/* Home with no project shows the getting-started checklist instead. */}
       {state.data &&
         !tasks.length &&
-        !(overview && !workspace?.data.projects.length) &&
-        // Tasks and project pages say "no matches" in the toolbar's count line, which the phone Board only reads aloud.
-        !(inScope && !overview && !(phone && filters.view === "board")) && (
+        // Project pages say "no matches" in the toolbar's count line, which the phone Board only reads aloud.
+        !(inScope && !(phone && filters.view === "board")) && (
           <p className="body empty-state">
             {inScope ? (
-              "No tasks match these filters."
+              "No items match these filters."
             ) : workspace?.data.projects.length ? (
-              "Ready for your first task. Create an outcome or save a draft."
+              "Ready for your first item. Create an outcome or save a draft."
             ) : (
               <>
                 No projects yet.{" "}
@@ -599,36 +578,20 @@ export function TaskViews({
           columnsTarget={phone && filters.view === "board" ? slot : null}
         />
       ) : (
-        <>
-          {overview && tasks.length > 0 && (
-            <div className="overview-columns metadata muted" aria-hidden="true">
-              <span>Task</span>
-              <span>State</span>
-              <span>Next</span>
-              <span>Lead</span>
-            </div>
-          )}
-          <div
-            className="task-list"
-            data-density={overview ? "compact" : undefined}
-          >
-            {tasks.map((t) => (
-              <TaskRow
-                key={t.id}
-                task={t}
-                shared={sharedReasons.map(([reason]) => reason)}
-              />
-            ))}
-          </div>
-        </>
+        <div className="task-list">
+          {tasks.map((t) => (
+            <TaskRow
+              key={t.id}
+              task={t}
+              shared={sharedReasons.map(([reason]) => reason)}
+            />
+          ))}
+        </div>
       )}
     </section>
   );
   return (
     <>
-      {overview && (
-        <OverviewStats tasks={state.data?.tasks} requests={requests} />
-      )}
       {projectId && resume && (
         <ProjectPausedBanner
           p={resume}
@@ -642,32 +605,13 @@ export function TaskViews({
         </p>
       )}
       {state.status !== "fresh" && (
-        <ResourceStatus state={state} retry={refresh} label="Tasks" />
+        <ResourceStatus state={state} retry={refresh} label="Items" />
       )}
-      {overview ? (
-        <NeedsYou
-          requests={requests}
-          retry={refresh}
-          tasks={state.data?.tasks}
-          operator={operator}
-        />
-      ) : (
-        <AttentionBar
-          tasks={all.filter((t) => !scope || t.projectId === scope)}
-          requests={requests}
-        />
-      )}
-      {overview ? (
-        <div className="overview-work">
-          {work}
-          <div className="overview-side">
-            <ProjectsPanel workspace={workspace} tasks={state.data?.tasks} />
-            <CompletedPanel tasks={all} project={filters.project} />
-          </div>
-        </div>
-      ) : (
-        work
-      )}
+      <AttentionBar
+        tasks={all.filter((t) => !scope || t.projectId === scope)}
+        requests={requests}
+      />
+      {work}
     </>
   );
 }

@@ -234,8 +234,8 @@ export const reasonLabels = {
   "project-lead-unconfigured": "Configure a project lead",
   "project-lead-revoked": "Project lead revoked",
   "task-unready": "Draft: not Ready",
-  "task-not-open": "Task closed",
-  "local-dependency": "Waiting on a task dependency",
+  "task-not-open": "Item closed",
+  "local-dependency": "Waiting on an item dependency",
   "imported-blockers-unknown": "Source dependencies unavailable",
   "imported-blockers-blocked": "Waiting on a source dependency",
   "source-held": "Source requires review",
@@ -346,11 +346,11 @@ export function sharedTaskReasons(tasks: readonly TaskListSummary[]) {
   return [...counts].filter(([, count]) => count > 1);
 }
 export const taskVisibilityText = (visible: number, eligible: number) =>
-  `${visible} Ready of ${eligible} eligible tasks`;
+  `${visible} Ready of ${eligible} eligible items`;
 export const sharedTaskReasonText = (count: number, reason: string) =>
   reason === "Draft: not Ready"
-    ? `${count} tasks are not Ready.`
-    : `${count} tasks: ${reason}.`;
+    ? `${count} items are not Ready.`
+    : `${count} items: ${reason}.`;
 /**
  * Capacity is stated once for the visible work, not on every task it holds: a sentence when an open
  * task waits on the global limit, or else on a project's, otherwise null.
@@ -384,8 +384,8 @@ export const operatorNext = (task: TaskListSummary) =>
 export const readyButBlocked = (task: TaskListSummary) =>
   taskColumn(task) === "Waiting" && task.ready && !task.admission.eligible;
 const plural = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
+/** The project page's subtitle: what it shows and who is accountable. */
 export function taskRouteSubtitle(
-  kind: "overview" | "tasks" | "project",
   tasks: readonly TaskListSummary[] | undefined,
   workspace: {
     projects: readonly { id: string; leadProfileId: string | null }[];
@@ -393,11 +393,8 @@ export function taskRouteSubtitle(
   } | null,
   projectId?: string,
 ) {
-  if (kind === "overview") return undefined;
   if (!tasks) return undefined;
-  const count = `${plural(tasks.length, "task")} shown`;
-  if (kind === "tasks")
-    return `${count} · ${plural(workspace?.projects.length ?? new Set(tasks.map((t) => t.projectId)).size, "project")}`;
+  const count = `${plural(tasks.length, "item")} shown`;
   const leadId = workspace?.projects.find(
     (p) => p.id === projectId,
   )?.leadProfileId;

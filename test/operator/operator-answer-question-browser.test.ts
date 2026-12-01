@@ -121,25 +121,6 @@ for (const [label, viewport] of [
   ["1366 x 900", desktop],
   ["390 x 844", phone],
 ] as const) {
-  test(`answer a question budget: two interactions from the Home card (${label})`, async (_t, journey) => {
-    const s = await start(journey, viewport, () => "/");
-    const card = s.page.locator(
-      `.overview-card[data-request-id="${s.interactionId}"]`,
-    );
-    await assertFirstScreen(s.page, [
-      card.getByRole("heading", { name: question, exact: true }),
-      card.getByRole("radio", { name: /^Every new member/ }),
-      choose(card),
-    ]);
-    let interactions = 0;
-    await choose(card).click();
-    interactions++;
-    await submit(card).click();
-    interactions++;
-    await assertRecorded(s, card);
-    assert.equal(interactions, 2);
-  });
-
   test(`answer a question budget: three interactions from the Inbox row (${label})`, async (_t, journey) => {
     const s = await start(journey, viewport, () => "/inbox");
     const row = s.page.locator(".inbox-row").filter({ hasText: "Guide task" });

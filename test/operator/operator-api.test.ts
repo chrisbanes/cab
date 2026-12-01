@@ -2685,6 +2685,12 @@ test("an answered native question awaiting delivery is cab's, not an operator qu
     "question-delivery",
     "execution-uncertain",
   ]);
+  // The Inbox still lists the delivering answer, so the task stays in Needs you.
+  assert.equal(
+    (await api.readTaskListPage()).data.tasks.find((t) => t.id === task.taskId)
+      ?.inboxTab,
+    "needs-you",
+  );
   // The answer remains cab's delivery; its unconfirmed native turn retains ownership.
   assert.equal(
     (await api.readTask(task.taskId)).data.execution.holds.uncertainty,

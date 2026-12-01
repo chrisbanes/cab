@@ -16,12 +16,12 @@ export async function openSearchFromSidebar(
     );
   else await field.press("Enter");
   await page
-    .getByLabel("Search retained task, decision and result records")
+    .getByLabel("Search retained item, decision and result records")
     .waitFor();
 }
 
 export const searchFieldLabel =
-  "Search retained task, decision and result records";
+  "Search retained item, decision and result records";
 
 /** The local-day bounds Search puts in the URL for a YYYY-MM-DD date. */
 export const searchDayStart = (day: string) =>

@@ -14,7 +14,7 @@ import { agentLabel, avatarFace } from "../../web/src/agent-identity.js";
 import { summary } from "../fixtures/task-summary.js";
 
 test("task visibility and shared readiness copy stay concise", () => {
-  assert.equal(taskVisibilityText(5, 34), "5 Ready of 34 eligible tasks");
+  assert.equal(taskVisibilityText(5, 34), "5 Ready of 34 eligible items");
   assert.equal(activeFilterCount(defaultTaskFilters), 0);
   assert.equal(activeFilterCount({ ...defaultTaskFilters, ready: "no" }), 1);
   assert.equal(activeFilterCount({ ...defaultTaskFilters, ready: "any" }), 1);
@@ -36,7 +36,7 @@ test("task visibility and shared readiness copy stay concise", () => {
   ]);
   assert.equal(
     sharedTaskReasonText(2, "Draft: not Ready"),
-    "2 tasks are not Ready.",
+    "2 items are not Ready.",
   );
   assert.deepEqual(
     taskReasonItems(first).map((reason) => reason.text),

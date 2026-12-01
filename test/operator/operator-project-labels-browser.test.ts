@@ -50,7 +50,7 @@ async function options(page: Page, label: string) {
     )) as [string, string][];
 }
 
-test("same-named projects stay distinguishable in the sidebar, selects and Inbox, and selections stay by id", async (_t, j) => {
+test("same-named projects stay distinguishable in the sidebar, selects and Inbox", async (_t, j) => {
   const f = await j.start("fixture.create", () =>
     createOperatorFixture(undefined, undefined, j.fixtureOptions),
   );
@@ -132,7 +132,7 @@ test("same-named projects stay distinguishable in the sidebar, selects and Inbox
   });
   j.observe(page);
   page.setDefaultTimeout(5000);
-  await signIn(page, web.origin, web.password, "/tasks?ready=any");
+  await signIn(page, web.origin, web.password, "/search?query=request");
 
   // The sidebar: id order, id hrefs, distinct accessible names.
   await sidebarLinks(page).first().waitFor();
@@ -152,32 +152,9 @@ test("same-named projects stay distinguishable in the sidebar, selects and Inbox
       text,
     );
 
-  // Selects offer the same distinct texts and choose by id.
+  // Selects offer the same distinct texts.
   const project = (rows: [string, string][]) =>
     rows.filter(([, text]) => text.startsWith("Atlas"));
-  assert.deepEqual(
-    project(await options(page, "Project")),
-    expected.map(([value, text]) => [value, text]),
-  );
-  await page
-    .getByRole("combobox", { name: "Project", exact: true })
-    .selectOption(third);
-  await page.waitForURL(`**/tasks?*project=${third}*`);
-  await page.getByText("Third task", { exact: true }).first().waitFor();
-  await page.reload();
-  await page.getByText("Third task", { exact: true }).first().waitFor();
-  assert.equal(
-    await page
-      .getByRole("combobox", { name: "Project", exact: true })
-      .inputValue(),
-    third,
-  );
-  assert.equal(
-    await page.getByText("First request", { exact: true }).count(),
-    0,
-  );
-
-  await page.goto(`${web.origin}/search?query=request`);
   await page.getByRole("combobox", { name: "Project", exact: true }).waitFor();
   assert.deepEqual(
     project(await options(page, "Project")),
@@ -216,9 +193,8 @@ test("same-named projects stay distinguishable in the sidebar, selects and Inbox
     );
   }
 
-  // Every other project list reads the same labels: Overview Projects, Settings and Runtime.
+  // Every other project list reads the same labels: Settings and Runtime.
   for (const [path, heading] of [
-    ["/", ".overview-project-name"],
     ["/settings", ".settings-row-heading h3"],
     ["/settings/runtime", ".settings-row-heading h3"],
   ] as const) {
@@ -240,7 +216,7 @@ test("same-named projects stay distinguishable in the sidebar, selects and Inbox
     );
   }
 
-  await page.goto(`${web.origin}/tasks`);
+  await page.goto(`${web.origin}/inbox`);
   // Phone: the drawer carries the same labels without horizontal overflow.
   await page.setViewportSize({ width: 375, height: 812 });
   await page
@@ -280,7 +256,7 @@ test("same-named projects stay distinguishable in the sidebar, selects and Inbox
     expectedVersion: Number(d.project(second.projectId).version),
     name: "Atlas Second",
   });
-  await page.goto(`${web.origin}/tasks`);
+  await page.goto(`${web.origin}/inbox`);
   await sidebarLinks(page).first().waitFor();
   assert.deepEqual((await sidebar(page)).map(([, text]) => text).sort(), [
     "Atlas",
@@ -341,7 +317,7 @@ test("same-named projects whose ids share their first eight characters stay dist
   });
   j.observe(page);
   page.setDefaultTimeout(5000);
-  await signIn(page, web.origin, web.password, "/tasks");
+  await signIn(page, web.origin, web.password, "/search?query=x");
   await sidebarLinks(page).first().waitFor();
   assert.deepEqual(
     await sidebar(page),
@@ -391,7 +367,7 @@ test("same-named projects whose ids differ only by letter case are numbered in t
   });
   j.observe(page);
   page.setDefaultTimeout(5000);
-  await signIn(page, web.origin, web.password, "/tasks");
+  await signIn(page, web.origin, web.password, "/search?query=x");
   await sidebarLinks(page).first().waitFor();
   assert.deepEqual(
     await sidebar(page),

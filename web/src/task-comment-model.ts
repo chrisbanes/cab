@@ -98,7 +98,7 @@ const reasonText: Record<
   NonNullable<CommentRecipientFact["reason"]>,
   string
 > = {
-  "task-closed": "the task is not open",
+  "task-closed": "the item is not open",
   held: "it is held",
   cancelled: "it was cancelled",
   "no-resumable-result":
@@ -136,7 +136,7 @@ export function previewLines(
       return {
         assignmentId,
         label: `Assignment ${shortAssignmentId(assignmentId)}`,
-        effect: "is no longer in this task",
+        effect: "is no longer in this item",
         blocked: true,
       };
     return {
@@ -156,7 +156,7 @@ export const hasBlockedRecipient = (
 
 /** The one sentence above the box for a shared comment. */
 export const commentNote =
-  "Shared in the task conversation; only the recipients below receive it.";
+  "Shared in the item conversation; only the recipients below receive it.";
 
 /** The rest of the rules, behind the composer's "How sending works" disclosure. */
 export const commentRulesText =
@@ -167,7 +167,7 @@ export const commentUnavailableNote =
 
 /** Why no `@lead` chip is shown: the task has no lead assignment, and nobody is substituted. */
 export const noLeadText =
-  "This task has no lead assignment, so no lead is selected. Add another assignment, or send with no recipients.";
+  "This item has no lead assignment, so no lead is selected. Add another assignment, or send with no recipients.";
 
 export const recordOnlyText =
   "No recipients: this comment is recorded in the conversation and wakes no assignment.";

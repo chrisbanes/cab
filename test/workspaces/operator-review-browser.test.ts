@@ -389,12 +389,12 @@ test("exact S1 R2 R3 S2 review retains scoped outcomes, captured context, compar
   );
   assert.match(await reply.inputValue(), /^Please review /);
   await page
-    .getByRole("radio", { name: "Comment on task", exact: true })
+    .getByRole("radio", { name: "Comment on item", exact: true })
     .click();
   assert.equal(await reply.inputValue(), "Unfinished ordinary comment");
   assert.equal(await page.getByText(/^Immutable reference:/).count(), 0);
   await page
-    .getByRole("radio", { name: "Message task lead", exact: true })
+    .getByRole("radio", { name: "Message item lead", exact: true })
     .click();
   await reply.fill("");
   await criterionAsk.click();
@@ -456,10 +456,10 @@ test("exact S1 R2 R3 S2 review retains scoped outcomes, captured context, compar
     await route.fulfill({ response });
   });
   await page
-    .getByRole("button", { name: "Send to task lead", exact: true })
+    .getByRole("button", { name: "Send to item lead", exact: true })
     .click();
   await page
-    .getByText("This task changed since you opened it. Your draft is kept.", {
+    .getByText("This item changed since you opened it. Your draft is kept.", {
       exact: true,
     })
     .waitFor();
@@ -483,7 +483,7 @@ test("exact S1 R2 R3 S2 review retains scoped outcomes, captured context, compar
   );
   await page.unroute("**/api/operator/commands");
   await page
-    .getByRole("button", { name: "Send to task lead", exact: true })
+    .getByRole("button", { name: "Send to item lead", exact: true })
     .click();
   await page.getByText("Sent to Task lead.", { exact: true }).waitFor();
   const message = f.service
@@ -909,7 +909,7 @@ test("every lead composer shows the same resume line for a completed lead and ke
   const line = page.getByText(expected, { exact: true });
   const reply = page.getByLabel("Reply", { exact: true });
   const sendButton = page.getByRole("button", {
-    name: "Send to task lead",
+    name: "Send to item lead",
     exact: true,
   });
   // The contextual drafts from the result and the artifact are lead feedback (the task composer's
@@ -941,7 +941,7 @@ test("every lead composer shows the same resume line for a completed lead and ke
     sendButton.click(),
   ]);
   await page
-    .getByText("This task changed since you opened it. Your draft is kept.", {
+    .getByText("This item changed since you opened it. Your draft is kept.", {
       exact: true,
     })
     .waitFor();
@@ -969,7 +969,7 @@ test("every lead composer shows the same resume line for a completed lead and ke
     sendButton.click(),
   ]);
   await page
-    .getByText("This task changed since you opened it. Your draft is kept.", {
+    .getByText("This item changed since you opened it. Your draft is kept.", {
       exact: true,
     })
     .waitFor();

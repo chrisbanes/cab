@@ -551,7 +551,7 @@ export function JiraSourceTab(
         {saved && (
           <Panel
             title="Sync"
-            description="cab reads Jira on a schedule. Imported tasks wait for their blockers to be read before they can start."
+            description="cab reads Jira on a schedule. Imported items wait for their blockers to be read before they can start."
             action={
               <Button
                 type="button"

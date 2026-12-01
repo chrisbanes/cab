@@ -22,18 +22,18 @@ export const workspaceRemovalCopy = {
     "The workspace's Claude temporary directory",
   ],
   stays: [
-    "The task branch at its pushed commit in each repository",
+    "The item branch at its pushed commit in each repository",
     "Change requests",
     "Results, readable from their commits",
-    "Conversations and task records",
+    "Conversations and item records",
   ],
   irreversible:
     "Removal cannot be undone. cab checks again before deleting anything and refuses if work could be lost. A later turn gets a new workspace.",
   confirm: "Remove workspace",
   sending: "Removing…",
   recorded:
-    "Workspace removed. The task branch, results and conversations remain.",
-  conflict: "Not removed: the task or its workspace changed since it was read.",
+    "Workspace removed. The item branch, results and conversations remain.",
+  conflict: "Not removed: the item or its workspace changed since it was read.",
 } as const;
 
 /**

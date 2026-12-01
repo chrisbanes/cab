@@ -43,10 +43,10 @@ test("the removal confirmation states exactly what goes, what stays and that it 
     "The workspace's Claude temporary directory",
   ]);
   assert.deepEqual(workspaceRemovalCopy.stays, [
-    "The task branch at its pushed commit in each repository",
+    "The item branch at its pushed commit in each repository",
     "Change requests",
     "Results, readable from their commits",
-    "Conversations and task records",
+    "Conversations and item records",
   ]);
   assert.equal(
     workspaceRemovalCopy.irreversible,

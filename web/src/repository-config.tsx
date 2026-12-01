@@ -602,7 +602,7 @@ export function RepositoryTab(p: TabProps) {
               />
             )}
             <p className="metadata muted">
-              Saving verifies every checkout and changes no task source.
+              Saving verifies every checkout and changes no item source.
             </p>
           </ChangeList>
           <Aside

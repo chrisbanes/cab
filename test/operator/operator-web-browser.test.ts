@@ -152,11 +152,9 @@ for (const viewport of [
     await page.getByLabel("Password", { exact: true }).fill(web.password);
     await page.getByRole("button", { name: "Sign in", exact: true }).click();
     await page.getByText("Loading projects…", { exact: true }).waitFor();
-    await page
-      .getByRole("heading", { name: "Overview", exact: true })
-      .waitFor();
+    await page.getByRole("heading", { name: "Inbox", exact: true }).waitFor();
     const primaryAction = await page
-      .getByRole("link", { name: "New task", exact: true })
+      .getByRole("link", { name: "New item", exact: true })
       .evaluate((el) => {
         const style = getComputedStyle(el);
         return { foreground: style.color, background: style.backgroundColor };
@@ -225,9 +223,7 @@ for (const viewport of [
       assert.deepEqual(
         phoneNavLinks.map(({ href }) => href),
         [
-          "/",
           "/inbox",
-          "/tasks",
           "/search",
           `/projects/${projectId}`,
           "/settings/projects/new",
@@ -292,7 +288,7 @@ for (const viewport of [
       }),
     );
     await page
-      .getByRole("button", { name: "Refresh tasks", exact: true })
+      .getByRole("button", { name: "Refresh items", exact: true })
       .click();
     await page
       .getByText("Refresh failed. Showing the last fetched data.", {
@@ -304,7 +300,7 @@ for (const viewport of [
     await page.unroute("**/api/operator/workspace");
     await page.getByRole("button", { name: "Try again", exact: true }).click();
     await page
-      .getByRole("button", { name: "Refresh tasks", exact: true })
+      .getByRole("button", { name: "Refresh items", exact: true })
       .waitFor();
     assert.equal(
       await page.evaluate(
@@ -441,9 +437,7 @@ for (const viewport of [
       })
       .waitFor();
     await page.goto(`${web.origin}/`);
-    await page
-      .getByRole("heading", { name: "Overview", exact: true })
-      .waitFor();
+    await page.getByRole("heading", { name: "Inbox", exact: true }).waitFor();
     await page.route("**/api/operator/logout", (route) => route.abort());
     // Sign out lives in the sidebar footer, or in the drawer below 1121px.
     if (viewport.width <= 1120) {
@@ -490,7 +484,7 @@ test("browser API guards, absolute expiry, successful logout and restart reject 
   await page.goto(`${web.origin}/`);
   await page.getByLabel("Password", { exact: true }).fill(web.password);
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
-  await page.getByRole("heading", { name: "Overview", exact: true }).waitFor();
+  await page.getByRole("heading", { name: "Inbox", exact: true }).waitFor();
   const session = (await (
     await context.request.get(`${web.origin}/api/operator/session`)
   ).json()) as { csrfToken: string };
@@ -550,7 +544,8 @@ test("browser API guards, absolute expiry, successful logout and restart reject 
   );
   await page.getByLabel("Password", { exact: true }).fill(web.password);
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
-  await page.getByRole("heading", { name: "Overview", exact: true }).waitFor();
+  // Sign-in returns to the address the expiry kept, whichever page re-entering reached.
+  await page.locator("main.page h1").waitFor();
   await signOutFromSidebar(page);
   await page.getByRole("heading", { name: "Sign in", exact: true }).waitFor();
   assert.equal(
@@ -561,7 +556,7 @@ test("browser API guards, absolute expiry, successful logout and restart reject 
   );
   await page.getByLabel("Password", { exact: true }).fill(web.password);
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
-  await page.getByRole("heading", { name: "Overview", exact: true }).waitFor();
+  await page.locator("main.page h1").waitFor();
   const oldOrigin = web.origin;
   const authenticatedState = await context.storageState();
   assert.ok(
@@ -642,7 +637,7 @@ test("React shell announces an unavailable Codex runtime without a reload", asyn
   await page.goto(`${web.origin}/login`);
   await page.getByLabel("Password", { exact: true }).fill(web.password);
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
-  await page.getByRole("heading", { name: "Overview", exact: true }).waitFor();
+  await page.getByRole("heading", { name: "Inbox", exact: true }).waitFor();
   const banner = page.getByRole("alert").filter({
     hasText: `Codex runtime unavailable — Restarting · attempt 1 of 3 · next at ${clockLabel(restartClock.wall + 30_000)}`,
   });
@@ -685,7 +680,7 @@ test("React shell Inbox poll surfaces a runtime failure on its own", async (_t, 
   await page.goto(`${web.origin}/login`);
   await page.getByLabel("Password", { exact: true }).fill(web.password);
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
-  await page.getByRole("heading", { name: "Overview", exact: true }).waitFor();
+  await page.getByRole("heading", { name: "Inbox", exact: true }).waitFor();
   const loaded = page.waitForResponse((r) =>
     r.url().endsWith("/api/operator/workspace"),
   );

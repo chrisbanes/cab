@@ -83,15 +83,15 @@ for (const engine of [
         .waitFor();
       assert.match(page.url(), /\?section=execution$/);
       const execution = page.locator("section#execution");
-      await execution.getByText("Task admission blocked:").waitFor();
+      await execution.getByText("Item admission blocked:").waitFor();
       assert.ok(
         await execution
-          .getByRole("link", { name: "Task-scoped lead execution" })
+          .getByRole("link", { name: "Item-scoped lead execution" })
           .getAttribute("href")
           .then((h) => h === `/tasks/${a.taskId}?assignment=${a.assignmentId}`),
       );
       await execution
-        .getByText("No recovery records are recorded for this task.", {
+        .getByText("No recovery records are recorded for this item.", {
           exact: false,
         })
         .waitFor();
@@ -127,7 +127,7 @@ for (const engine of [
         .getByRole("link", { name: "Blocker task", exact: true })
         .waitFor();
       await execution
-        .getByText("No other task in this project can be added.")
+        .getByText("No other item in this project can be added.")
         .waitFor();
 
       // Remove is the counterpart; a lost reply is checked with the same key, never resent anew.
@@ -158,7 +158,7 @@ for (const engine of [
       assert.equal(removes.length, 2);
       assert.equal(removes[0]?.key, removes[1]?.key);
       await page.unroute("**/api/operator/commands");
-      await execution.getByText("No local task blockers.").waitFor();
+      await execution.getByText("No local item blockers.").waitFor();
       await execution.getByLabel("Local blocker").selectOption(blockerId);
       await execution.getByRole("button", { name: "Add dependency…" }).click();
       await dialog.getByRole("button", { name: "Add dependency" }).click();
@@ -249,7 +249,7 @@ for (const engine of [
       const stop = page.getByRole("alertdialog", {
         name: "Stop Execution task?",
       });
-      await stop.getByRole("button", { name: "Stop task" }).click();
+      await stop.getByRole("button", { name: "Stop item" }).click();
       await stop
         .getByRole("button", { name: "Check whether it saved" })
         .waitFor();
@@ -372,7 +372,7 @@ for (const engine of [
 
       // Resume from the header clears only the Stop.
       await page.getByRole("button", { name: "Resume…", exact: true }).click();
-      await page.getByRole("button", { name: "Resume task" }).click();
+      await page.getByRole("button", { name: "Resume item" }).click();
       await page.getByRole("button", { name: "Close" }).click();
       await page.getByRole("button", { name: "Stop…", exact: true }).waitFor();
       for (const hold of ["Writer ownership", "Capacity", "Uncertainty"])
@@ -540,7 +540,7 @@ for (const engine of [
       await page.locator("#assignments").waitFor();
       assert.equal(
         await page
-          .getByText("The linked assignment is unavailable in this task.")
+          .getByText("The linked assignment is unavailable in this item.")
           .count(),
         0,
       );
@@ -553,7 +553,7 @@ for (const engine of [
           `${web.origin}/tasks/${a.taskId}?section=assignments&inspectAssignment=${id}`,
         );
         await page
-          .getByText("The linked assignment is unavailable in this task.")
+          .getByText("The linked assignment is unavailable in this item.")
           .waitFor();
         assert.equal(
           await page.locator("details.assignment-facts[open]").count(),
@@ -573,7 +573,7 @@ for (const engine of [
       assert.ok(await noHorizontalScroll(page));
       await page.goto(web.origin + recovery);
       await page
-        .getByRole("link", { name: "View task-wide execution evidence" })
+        .getByRole("link", { name: "View item-wide execution evidence" })
         .click();
       await page
         .getByRole("tab", { name: "Execution", selected: true })

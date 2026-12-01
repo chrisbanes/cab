@@ -14,9 +14,13 @@ import type {
   WorkspaceMaintenanceInboxItem,
 } from "../../src/operator/contracts.js";
 import { inboxSelectionHref } from "../../src/operator/attention.js";
-import { requestActionLabel, requestKindLabel } from "./inbox-presentation.js";
+import {
+  itemTotal,
+  requestActionLabel,
+  requestKindLabel,
+} from "./inbox-presentation.js";
 export { requestActionLabel, requestKindLabel };
-/** One symbol per request kind, shared by the Inbox and the Overview cards. */
+/** One symbol per request kind, shared by the Inbox rows, pinned problems and detail. */
 export const requestKindIcons: Record<InboxItem["kind"], LucideIcon> = {
   question: CircleQuestionMark,
   approval: Diamond,
@@ -63,16 +67,17 @@ export function inboxSummaryOf(state: {
     complete: boolean;
     unavailable: boolean;
     items: readonly (
-      | Pick<TaskInboxItem, "projectId">
-      | Pick<RuntimeInboxItem, "kind">
-      | Pick<WorkspaceMaintenanceInboxItem, "kind">
+      | Pick<TaskInboxItem, "id" | "kind" | "projectId" | "taskId">
+      | Pick<RuntimeInboxItem, "id" | "kind">
+      | Pick<WorkspaceMaintenanceInboxItem, "id" | "kind">
     )[];
   } | null;
   error: string | null;
 }) {
   return state.data?.complete && !state.data.unavailable && !state.error
     ? {
-        count: state.data.items.length,
+        // One per item, as Needs you lists them, plus each problem without one.
+        count: itemTotal(state.data.items),
         // A runtime or maintenance item names no project, so it never adds one.
         projects: new Set(
           state.data.items.flatMap((item) =>

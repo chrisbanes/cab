@@ -88,13 +88,12 @@ async function firstViewportProblems(page: Page, route: string) {
           `${route} decision outside the first viewport: ${JSON.stringify(rect)}`,
         ];
   }
+  // A paused project's Board opens below its banner, so the home page's item list is checked.
   const target = {
-    boardpaused: page.locator(
-      ".board-columns .selected-column [data-task-id] .task-title",
-    ),
+    overview: page.locator(".task-list .task-title"),
     inbox: page.locator(".inbox-row"),
     composer: page.getByLabel("Project", { exact: true }),
-  }[route as "boardpaused" | "inbox" | "composer"];
+  }[route as "overview" | "inbox" | "composer"];
   if (!target) return [];
   const rects = await target.evaluateAll((es) =>
     es.map((e) => e.getBoundingClientRect().toJSON()),
@@ -124,8 +123,7 @@ async function runResponsiveBrowserJourney(
     () => f.lifecycle.steps,
   );
   const question = await seedOwnQuestion(f, undefined, longTitle);
-  // A single-choice question is answered in its Overview card.
-  await seedOwnQuestion(f, choiceForm, "Overview choice", "Overview project");
+  await seedOwnQuestion(f, choiceForm, "Second question", "Second project");
   const approval = await seedOwnApproval(f);
   const d = f.service.domain();
   for (let index = 0; index < 4; index++)
@@ -141,12 +139,13 @@ async function runResponsiveBrowserJourney(
     });
   const web = await journey.start("fixture.web", () => f.startWeb());
   const routes = {
-    overview: "/?ready=any",
-    tasks: "/tasks?ready=any",
-    board: "/tasks?view=board&ready=any",
+    // The Inbox's In progress tab lists the open items without a request.
+    overview: "/inbox?tab=in-progress",
+    tasks: `/projects/${question.projectId}?state=all&ready=any`,
+    board: `/projects/${question.projectId}?view=board&ready=any`,
     // The seeded tasks are not Ready, so task views ask for Any readiness.
     // The default Board opens the empty Ready column; the first-viewport check needs a card.
-    boardpaused: "/tasks?view=board&state=Paused&ready=any",
+    boardpaused: `/projects/${question.projectId}?view=board&state=Paused&ready=any`,
     project: `/projects/${question.projectId}?ready=any`,
     inbox: "/inbox",
     question: `/tasks/${question.taskId}?request=${question.interactionId}`,
@@ -220,11 +219,6 @@ async function runResponsiveBrowserJourney(
           .locator(".board-columns [data-task-id]")
           .first()
           .waitFor({ state: "attached" });
-      if (route === "overview")
-        await page
-          .locator(".overview-card input[type=radio]")
-          .first()
-          .waitFor();
       if (route === "inbox") await page.locator(".inbox-row").first().waitFor();
       if (route === "question")
         await page

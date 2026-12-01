@@ -220,7 +220,7 @@ export function InterventionDetail({
         </div>
         <StartAgainAction {...start} />
         <div className="inbox-decision">
-          <ActionLink href={item.destination}>Open task</ActionLink>
+          <ActionLink href={item.destination}>Open item</ActionLink>
         </div>
       </div>
     );
@@ -308,7 +308,7 @@ export function WorkspaceMaintenanceDetail({
                   <li key={`${condition}:${b.workspaceId}`}>
                     {/* Each link is named by its task, so no two share a name. */}
                     <a href={b.destination}>
-                      {b.taskTitle ?? `Task ${b.taskId}`}
+                      {b.taskTitle ?? `Item ${b.taskId}`}
                     </a>
                     {b.projectName && ` · ${b.projectName}`}
                     {" — "}

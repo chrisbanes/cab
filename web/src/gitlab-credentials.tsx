@@ -237,7 +237,7 @@ export function GitLabCredentialsSection(p: SettingsProps) {
           )}
           <p className="metadata muted">
             cab uses this credential to list projects, show the account, and
-            push and fetch task branches on the linked projects (it needs
+            push and fetch item branches on the linked projects (it needs
             read_api and write_repository for pushes), and removes it from agent
             and helper environments. It grants no repository access or delivery
             authority: links and delivery grants decide those. If agents can

@@ -185,7 +185,7 @@ for (const engine of ["chromium", "webkit"] as const) {
         /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
       );
       await lanPage
-        .getByRole("log", { name: "Task conversation" })
+        .getByRole("log", { name: "Item conversation" })
         .getByText("LAN fixture comment é")
         .waitFor();
       await lanPage.goto(`${web.lanOrigin}/settings/notifications`);
@@ -205,17 +205,17 @@ for (const engine of ["chromium", "webkit"] as const) {
       );
       await login(localPage, web.origin);
       await localPage
-        .getByRole("heading", { name: "Overview", exact: true })
+        .getByRole("heading", { name: "Inbox", exact: true })
         .waitFor();
       await signOutFromSidebar(lanPage);
       await lanPage.getByLabel("Password", { exact: true }).waitFor();
       await localPage.reload();
       await localPage
-        .getByRole("heading", { name: "Overview", exact: true })
+        .getByRole("heading", { name: "Inbox", exact: true })
         .waitFor();
       await login(lanPage, web.lanOrigin);
       await lanPage
-        .getByRole("heading", { name: "Overview", exact: true })
+        .getByRole("heading", { name: "Inbox", exact: true })
         .waitFor();
       const port = Number(new URL(web.origin).port);
       await lanPage.close();
@@ -351,7 +351,7 @@ for (const engine of ["chromium", "webkit"] as const) {
           .getByRole("button", { name: "Sign in", exact: true })
           .click();
         await page
-          .getByRole("heading", { name: "Overview", exact: true })
+          .getByRole("heading", { name: "Inbox", exact: true })
           .waitFor();
       };
       await login(local, web.origin);
@@ -369,24 +369,24 @@ for (const engine of ["chromium", "webkit"] as const) {
       assert.equal(proxyCookie.secure, true);
       await local.reload();
       await local
-        .getByRole("heading", { name: "Overview", exact: true })
+        .getByRole("heading", { name: "Inbox", exact: true })
         .waitFor();
       await secure.reload();
       await secure
-        .getByRole("heading", { name: "Overview", exact: true })
+        .getByRole("heading", { name: "Inbox", exact: true })
         .waitFor();
       await signOutFromSidebar(secure);
       await secure.getByLabel("Password", { exact: true }).waitFor();
       await local.reload();
       await local
-        .getByRole("heading", { name: "Overview", exact: true })
+        .getByRole("heading", { name: "Inbox", exact: true })
         .waitFor();
       await login(secure, proxyOrigin);
       await signOutFromSidebar(local);
       await local.getByLabel("Password", { exact: true }).waitFor();
       await secure.reload();
       await secure
-        .getByRole("heading", { name: "Overview", exact: true })
+        .getByRole("heading", { name: "Inbox", exact: true })
         .waitFor();
       await context.close();
     },

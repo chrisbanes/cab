@@ -186,7 +186,7 @@ test("production shell keeps direct task links usable and the navigation drawer 
   });
   await dialog.waitFor({ state: "visible" });
   assert.equal(
-    await dialog.getByRole("link", { name: "Tasks", exact: true }).isVisible(),
+    await dialog.getByRole("link", { name: "Inbox", exact: true }).isVisible(),
     true,
   );
   const signOutHeight = await dialog
@@ -312,12 +312,10 @@ test("shared controls retain visible focus in forced colours and remove optional
   });
   journey.observe(page);
   page.setDefaultTimeout(5000);
-  await signIn(page, web.origin, web.password, "/tasks");
+  await signIn(page, web.origin, web.password, `/projects/${projectId}`);
   const search = page.getByRole("combobox", { name: "State", exact: true });
-  const project = page.getByRole("combobox", { name: "Project", exact: true });
   const list = page.getByRole("button", { name: "List", exact: true });
   await search.waitFor();
-  await project.waitFor();
   for (const scheme of ["dark", "light"] as const) {
     await page.emulateMedia({ colorScheme: scheme, forcedColors: "none" });
     await focusByTab(page, search);
@@ -334,7 +332,7 @@ test("shared controls retain visible focus in forced colours and remove optional
     assert.ok(ordinaryFocus.outlineWidth >= 2);
     await page.emulateMedia({ colorScheme: scheme, forcedColors: "active" });
 
-    for (const control of [search, project, list]) {
+    for (const control of [search, list]) {
       await focusByTab(page, control);
       const focus = await control.evaluate((element) => {
         const style = getComputedStyle(element);
@@ -440,11 +438,7 @@ test("desktop shell lists the designed destinations, an honest Inbox count and a
         href: link.getAttribute("href"),
       })),
     );
-  assert.deepEqual(labels.slice(0, 3), [
-    { label: "Overview", href: "/" },
-    { label: "Inbox", href: "/inbox" },
-    { label: "Tasks", href: "/tasks" },
-  ]);
+  assert.deepEqual(labels.slice(0, 1), [{ label: "Inbox", href: "/inbox" }]);
   // The Search work field is the desktop shell's only Search entry.
   assert.equal(
     await sidebar.getByRole("link", { name: "Search", exact: true }).count(),
@@ -522,34 +516,29 @@ test("desktop shell lists the designed destinations, an honest Inbox count and a
   );
   await page.setViewportSize({ width: 1366, height: 900 });
 
-  await page.goto(`${web.origin}/tasks?view=board`);
+  // The former task list addresses open the Inbox, which is the current item.
+  for (const path of ["/tasks?view=board", "/tasks"]) {
+    await page.goto(`${web.origin}${path}`);
+    await sidebar.locator('a[aria-current="page"]').first().waitFor();
+    assert.deepEqual(
+      await sidebar
+        .locator('a[aria-current="page"]')
+        .evaluateAll((links) => links.map((link) => link.getAttribute("href"))),
+      ["/inbox"],
+    );
+  }
+  // The top bar carries the one New item action.
+  await page.goto(`${web.origin}/inbox?tab=in-progress`);
   await page.locator("main.page h1").waitFor();
-  const current = await sidebar
-    .locator('a[aria-current="page"]')
-    .evaluateAll((links) => links.map((link) => link.textContent?.trim()));
-  assert.deepEqual(current, ["Tasks"]);
-  await page.goto(`${web.origin}/tasks`);
-  // goto resolves before the shell mounts; evaluateAll does not auto-wait.
-  await sidebar.locator('a[aria-current="page"]').first().waitFor();
-  assert.deepEqual(
-    await sidebar
-      .locator('a[aria-current="page"]')
-      .evaluateAll((links) => links.map((link) => link.textContent?.trim())),
-    ["Tasks"],
-  );
-  // Overview and the task views carry their subtitle and the one primary action in the header.
-  await page.goto(`${web.origin}/`);
-  await page.locator("main.page h1").waitFor();
-  assert.equal(await page.locator(".page-header-title p").count(), 0);
   assert.equal(
     await page
       .locator(".top-bar")
-      .getByRole("link", { name: "New task", exact: true })
+      .getByRole("link", { name: "New item", exact: true })
       .count(),
     1,
   );
   assert.equal(
-    await page.getByRole("link", { name: "New task", exact: true }).count(),
+    await page.getByRole("link", { name: "New item", exact: true }).count(),
     1,
   );
   // Connected only after a completed workspace read; nothing while the first read is pending.
@@ -619,7 +608,7 @@ test("page-owned refresh replaces the shell Refresh and still re-reads the works
   );
   const projectId = addProject(f, "Refresh project", addProfile(f)),
     taskId = addTask(f, projectId, "Refresh task fixture");
-  // Home shows Refresh tasks only after a task has started a turn.
+  // The project page shows Refresh tasks once a task has started a turn.
   await startFirstTurn(f, projectId, taskId);
   const web = await journey.start("fixture.web", () => f.startWeb());
   browser = await journey.start("browser.launch", () => chromium.launch());
@@ -630,9 +619,7 @@ test("page-owned refresh replaces the shell Refresh and still re-reads the works
   page.setDefaultTimeout(5000);
   await signIn(page, web.origin, web.password, "/");
   const owned: [string, string][] = [
-    ["/", "Refresh tasks"],
-    ["/tasks", "Refresh tasks"],
-    [`/projects/${projectId}`, "Refresh tasks"],
+    [`/projects/${projectId}`, "Refresh items"],
   ];
   for (const [route, name] of owned) {
     await page.goto(web.origin + route);
@@ -757,10 +744,8 @@ test("every route renders in the shell on desktop and phone without horizontal s
   // [route, evidence name, top-level on a phone]; a Settings section page has Back and
   // the drawer, because its parent Settings opens a section again.
   const routes: [string, string | null, boolean | "section"][] = [
-    ["/", "overview", true],
     ["/inbox", "inbox", true],
-    ["/tasks", null, true],
-    ["/tasks?view=board", null, true],
+    ["/inbox?tab=in-progress", null, true],
     ["/search", null, true],
     [`/projects/${projectId}`, null, true],
     [`/projects/${projectId}/settings`, null, false],
@@ -965,7 +950,7 @@ test("the sidebar Search work field is the one desktop Search entry", async (_t,
   assert.notEqual(await form.getAttribute("data-current"), null);
   assert.equal(await form.getAttribute("aria-current"), "page");
   await page.goBack();
-  await page.waitForURL((u) => u.pathname === "/");
+  await page.waitForURL((u) => u.pathname === "/inbox");
   assert.equal(await form.getAttribute("data-current"), null);
   assert.equal(await form.getAttribute("aria-current"), null);
   await field.fill("Shared");

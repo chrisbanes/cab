@@ -48,10 +48,14 @@ test("inspection sections are reached from task origins and exact direct links w
   const files = page.locator("#files");
 
   // Board origin → task → Files → back restores the board and its filter.
-  await page.goto(`${web.origin}/tasks?view=board&q=Navigable&ready=any`);
+  await page.goto(
+    `${web.origin}/projects/${task.projectId}?view=board&q=Navigable&ready=any`,
+  );
   await page.getByLabel("Password").fill(web.password);
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
-  await page.getByRole("heading", { name: "All tasks", exact: true }).waitFor();
+  await page
+    .getByRole("heading", { name: "Navigation", exact: true })
+    .waitFor();
   const boardURL = page.url();
   await page
     .getByRole("link", { name: /Navigable inspection/ })
@@ -63,7 +67,9 @@ test("inspection sections are reached from task origins and exact direct links w
   await page
     .getByRole("link", { name: "Back to originating view", exact: true })
     .click();
-  await page.getByRole("heading", { name: "All tasks", exact: true }).waitFor();
+  await page
+    .getByRole("heading", { name: "Navigation", exact: true })
+    .waitFor();
   assert.equal(page.url(), boardURL);
 
   // Search origin → exact historical result → Files → back keeps the query.
@@ -131,7 +137,7 @@ test("inspection sections are reached from task origins and exact direct links w
   assert.deepEqual(pageErrors, []);
 });
 
-test("overview, project list and inbox origins return correctly from Files", async (_t, j) => {
+test("Inbox tab, project list and Inbox request origins return correctly from Files", async (_t, j) => {
   const f = await j.start("fixture.create", () =>
     createOperatorFixture(undefined, undefined, j.fixtureOptions),
   );
@@ -169,19 +175,19 @@ test("overview, project list and inbox origins return correctly from Files", asy
       .click();
   };
 
-  // Overview → task → Files → back.
-  await page.goto(`${web.origin}/?ready=any`);
+  // The Inbox's In progress tab → task → Files → back.
+  await page.goto(`${web.origin}/inbox?tab=in-progress`);
   await page.getByLabel("Password").fill(web.password);
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
-  await page.getByRole("heading", { name: "Overview", exact: true }).waitFor();
-  const overviewURL = page.url();
+  await page.getByRole("heading", { name: "Inbox", exact: true }).waitFor();
+  const inProgressURL = page.url();
   await page
     .getByRole("link", { name: /Origin inspection/ })
     .first()
     .click();
   await inspectAndReturn();
-  await page.getByRole("heading", { name: "Overview", exact: true }).waitFor();
-  assert.equal(page.url(), overviewURL);
+  await page.getByRole("heading", { name: "Inbox", exact: true }).waitFor();
+  assert.equal(page.url(), inProgressURL);
 
   // Project list → task → Files → back.
   const projectURL = `${web.origin}/projects/${task.projectId}?ready=any`;
@@ -204,7 +210,7 @@ test("overview, project list and inbox origins return correctly from Files", asy
   await page.goto(`${web.origin}/inbox`);
   // The first request opens by itself on a wide layout, so address the queue row.
   await page.locator(`.inbox-row[data-record-id="${interactionId}"]`).click();
-  await page.getByRole("link", { name: "Task evidence", exact: true }).click();
+  await page.getByRole("link", { name: "Item evidence", exact: true }).click();
   await inspectAndReturn();
   await page.getByRole("region", { name: "Selected request" }).waitFor();
   assert.ok(page.url().includes("/inbox"));

@@ -749,8 +749,8 @@ test("Readiness reconciles an unknown GitHub CLI login outcome", async (_t, jour
     await row.getByRole("button", { name: "Check whether it saved" }).waitFor();
     assert.equal(await offerButton(page).count(), 0);
     // Leaving and returning keeps the unknown outcome and offers nothing to resend.
-    await page.getByRole("link", { name: "Tasks", exact: true }).click();
-    await page.waitForURL("**/tasks");
+    await page.getByRole("link", { name: "Inbox", exact: true }).click();
+    await page.waitForURL("**/inbox");
     await page.goBack();
     await row.getByRole("button", { name: "Check whether it saved" }).waitFor();
     assert.equal(await offerButton(page).count(), 0);
@@ -810,8 +810,8 @@ test("Readiness finishes an offer sent before the page was left and re-entered",
   });
   await offerButton(page).click();
   // The page is left and re-entered while the save is still in flight.
-  await page.getByRole("link", { name: "Tasks", exact: true }).click();
-  await page.waitForURL("**/tasks");
+  await page.getByRole("link", { name: "Inbox", exact: true }).click();
+  await page.waitForURL("**/inbox");
   await page.goBack();
   await row.waitFor();
   release();

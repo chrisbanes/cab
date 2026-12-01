@@ -186,7 +186,7 @@ export function checklistRows(input: {
               leadless.leadProfileId === null
                 ? "lead agent"
                 : "usable lead agent"
-            }. Tasks wait for a lead.`
+            }. Items wait for a lead.`
           : paused
             ? `${paused.name ?? "Project"} is paused. Nothing runs until you resume it.`
             : `No projects yet.${
@@ -214,19 +214,19 @@ export function checklistRows(input: {
     ),
     row(
       "first-task",
-      "First task",
+      "First item",
       turnStarted
-        ? "A task has started a turn."
+        ? "An item has started a turn."
         : firstTaskProject
-          ? "No task has started yet."
+          ? "No item has started yet."
           : "Needs a project first.",
       firstTaskProject
         ? {
             kind: "link",
-            label: "Create task",
+            label: "Create item",
             href: `/tasks/new?project=${encodeURIComponent(firstTaskProject.id)}`,
           }
-        : { kind: "unavailable", label: "Create task" },
+        : { kind: "unavailable", label: "Create item" },
     ),
     unrunnable
       ? row(

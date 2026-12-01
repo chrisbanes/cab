@@ -25,7 +25,7 @@ export function reviewStatus(review: ResultReview): string | null {
         ? `Withdrawn by the lead: ${review.withdrawReason}`
         : "Withdrawn by the lead";
     case "closed":
-      return "Closed with the task";
+      return "Closed with the item";
   }
 }
 

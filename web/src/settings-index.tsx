@@ -396,7 +396,7 @@ function ProjectsSettings(p: SettingsProps) {
                   </dd>
                 </div>
                 <div>
-                  <dt>Task source</dt>
+                  <dt>Item source</dt>
                   <dd>
                     {c.source.selections.length === 0 ? (
                       c.source.tracker === "jira" ? (
@@ -529,7 +529,7 @@ function GitLabSettings(p: SettingsProps) {
     <Panel
       id="gitlab-credentials"
       title="GitLab credentials"
-      description="The credential for each GitLab host: lists projects, shows the account and pushes task branches. Links and delivery grants decide what it may reach."
+      description="The credential for each GitLab host: lists projects, shows the account and pushes item branches. Links and delivery grants decide what it may reach."
     >
       <GitLabCredentialsSection {...p} />
     </Panel>

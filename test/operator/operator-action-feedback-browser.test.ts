@@ -444,7 +444,7 @@ test("Sync & placement marks active selections and drops the marker when the sou
   await observationRow(page, "S-1").getByText("Inactive").waitFor();
   await importButton(page).click();
   await page
-    .getByRole("link", { name: "View imported tasks" })
+    .getByRole("link", { name: "View imported items" })
     .waitFor(refreshed);
   await observationRow(page, "S-1")
     .getByText("Active", { exact: true })

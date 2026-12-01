@@ -86,7 +86,7 @@ export async function startFirstTurn(
 }
 
 /**
- * Leaves Home and returns through the navigation. A first-run Home has no Refresh tasks, so
+ * Leaves the Inbox and returns through the navigation. A first-run Inbox has no Refresh tasks, so
  * entering it again is how it re-reads the workspace and the task list.
  */
 export async function reenterHome(page: Page) {
@@ -95,11 +95,21 @@ export async function reenterHome(page: Page) {
     if (await menu.isVisible()) await menu.click();
   };
   await open();
-  await page.getByRole("link", { name: "Tasks", exact: true }).click();
-  await page.waitForURL("**/tasks");
+  // Search in the drawer, which keeps the menu; New project in the sidebar.
+  await page
+    .locator(
+      'a.nav-link[href="/search"], a.nav-link[href="/settings/projects/new"]',
+    )
+    .filter({ visible: true })
+    .first()
+    .click();
+  await page.waitForURL((url) => url.pathname !== "/inbox");
   await open();
-  await page.getByRole("link", { name: "Overview", exact: true }).click();
-  await page.waitForURL(/\/$/);
+  await page
+    .locator('a.nav-link[href="/inbox"]')
+    .filter({ visible: true })
+    .click();
+  await page.waitForURL(/\/inbox$/);
 }
 
 /**

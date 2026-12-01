@@ -21,7 +21,7 @@ waits, led by the reason to clear first and a link that fixes it.
    the explicit assignee's runtime; "Created ≠ running" appears only with Will
    wait, and the sticky bar beside **Create and start** and **Save draft** only
    explains that Save draft keeps the task without starting it.
-2. **Create and start** shows "Task created." with **Open task**, the execution state
+2. **Create and start** shows "Item created." with **Open item**, the execution state
    and the same wait reasons, the first with its Fix.
 3. Task detail shows the current state. A waiting task shows its reasons in the
    table's order: the first is primary and carries its **Fix**, and the rest are

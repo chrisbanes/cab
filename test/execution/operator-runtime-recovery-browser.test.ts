@@ -67,12 +67,12 @@ test("Runtime saves a lowered capacity from a change list and lists recovery des
   const card = page.locator("article", { hasText: "Restore webhook delivery" });
   await card.getByText("Execution hold recorded").waitFor();
   assert.equal(
-    await card.getByRole("link", { name: "Task detail" }).getAttribute("href"),
+    await card.getByRole("link", { name: "Item detail" }).getAttribute("href"),
     `/tasks/${ids.taskId}`,
   );
   assert.equal(
     await card
-      .getByRole("link", { name: "Task controls" })
+      .getByRole("link", { name: "Item controls" })
       .getAttribute("href"),
     `/tasks/${ids.taskId}?section=execution`,
   );
@@ -92,7 +92,7 @@ test("Runtime saves a lowered capacity from a change list and lists recovery des
   await captureBrowserEvidence(page, "390-runtime-policy-limits");
   await page.setViewportSize({ width: 1366, height: 900 });
   // Task controls opens the task's Execution tab, which keeps the recorded holds in view.
-  await card.getByRole("link", { name: "Task controls" }).click();
+  await card.getByRole("link", { name: "Item controls" }).click();
   await page.getByRole("tab", { name: "Execution", selected: true }).waitFor();
   const execution = page.locator("section#execution");
   await execution.getByText("Writer ownership", { exact: true }).waitFor();
@@ -192,7 +192,7 @@ test("Assignment recovery shows the uncertainty alert and five independent holds
     await page.locator("main").innerText(),
     /admitted generation|instruction revision|agent revision/,
   );
-  await page.getByRole("heading", { name: "Task-wide holds" }).waitFor();
+  await page.getByRole("heading", { name: "Item-wide holds" }).waitFor();
   await page
     .getByRole("heading", { name: "Selected assignment evidence" })
     .waitFor();
@@ -258,7 +258,7 @@ test("Assignment recovery shows the uncertainty alert and five independent holds
     .locator(`a[href="/assignments/${siblingId}/recovery"]`)
     .first()
     .click();
-  await page.getByRole("heading", { name: "Task-wide holds" }).waitFor();
+  await page.getByRole("heading", { name: "Item-wide holds" }).waitFor();
   await page
     .getByRole("heading", { name: "Selected assignment evidence" })
     .waitFor();
@@ -295,7 +295,7 @@ test("Assignment recovery shows the uncertainty alert and five independent holds
   );
   assert.match(
     await page.getByText(/for this assignment omitted/).innerText(),
-    /task-wide holds above include verified sibling and omitted generations/,
+    /item-wide holds above include verified sibling and omitted generations/,
   );
   // Identical older generations collapse under one expandable summary; the newest stays shown.
   const evidence = page.locator("section", {
@@ -326,7 +326,7 @@ test("Assignment recovery shows the uncertainty alert and five independent holds
   assert.equal(await cards.count(), total);
   assert.equal(
     await page
-      .getByRole("link", { name: "Task detail", exact: true })
+      .getByRole("link", { name: "Item detail", exact: true })
       .getAttribute("href"),
     `/tasks/${ids.taskId}?assignment=${siblingId}`,
   );
@@ -422,7 +422,7 @@ test("phone recovery shows Recovery, current holds and the next step", async (_t
   );
   await page.getByRole("heading", { level: 1, name: "Recovery" }).waitFor();
   await page.getByRole("link", { name: "Back to Runtime" }).waitFor();
-  await page.getByRole("complementary", { name: "Task-wide holds" }).waitFor();
+  await page.getByRole("complementary", { name: "Item-wide holds" }).waitFor();
   await page.getByRole("region", { name: "Next step" }).waitFor();
   const height = await page
     .getByRole("link", { name: "Inspect execution" })
@@ -478,7 +478,7 @@ test("request-only refusal explains its next step and links back to the task", a
   const next = page.getByRole("region", { name: "Next step", exact: true });
   await next.getByText(/prepared against older.*never ran/).waitFor();
   const link = next.getByRole("link", {
-    name: "Review Start again on task",
+    name: "Review Start again on item",
     exact: true,
   });
   assert.equal(await link.getAttribute("href"), `/tasks/${ids.taskId}`);

@@ -675,14 +675,14 @@ function statusNotice(status: string | undefined): Notice | null {
       return {
         title: "Cancelled request",
         text: "The requester withdrew this request. No answer is needed.",
-        label: "Return to task",
+        label: "Return to item",
         action: "task",
       };
     case "unsupported":
       return {
         title: "Question interaction unsupported",
         text: "This request cannot take an answer from here. No answer has been submitted.",
-        label: "Return to task",
+        label: "Return to item",
         action: "task",
       };
     case "offline":
@@ -696,7 +696,7 @@ function statusNotice(status: string | undefined): Notice | null {
       return {
         title: "Exact question unavailable",
         text: "The exact request cannot be shown. This request remains unresolved.",
-        label: "Return to task",
+        label: "Return to item",
         action: "task",
       };
     default:

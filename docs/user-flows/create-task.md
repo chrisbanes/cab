@@ -1,6 +1,6 @@
 # Create a task
 
-**Status:** implemented. The budget is asserted at 1366 × 900 and 390 × 844 by `create a task budget: three interactions from New task` in `test/operator/operator-composer-layout-browser.test.ts`, from New task on a project page and on the tasks overview. Getting started, Project setup and the project page open the same project-scoped composer URL.
+**Status:** implemented. The budget is asserted at 1366 × 900 and 390 × 844 by `create a task budget: three interactions from New item` in `test/operator/operator-composer-layout-browser.test.ts`, from New item on a project page and on the Inbox. Getting started, Project setup and the project page open the same project-scoped composer URL.
 
 ## Goal
 
@@ -36,7 +36,7 @@ Reference links are passive context and grant no repository access. The Agent fi
    already written shows the proposal beside it with Replace or Keep mine. Nothing is
    saved until Save draft or Create and start. The panel is outside the budget below:
    it adds no step to a task written by hand.
-5. Create and start shows "Task created" with Open task and any wait, with its
+5. Create and start shows "Item created" with Open item and any wait, with its
    Fix where the specification gives one and otherwise the link to what blocks it.
 
 ## Budget

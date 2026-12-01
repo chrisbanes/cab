@@ -1054,7 +1054,7 @@ test("action Inbox preserves drafts across exact task entry, filter and phone qu
     .getByRole("textbox", { name: "Your answer: Explain", exact: true })
     .fill("Inbox retained draft");
   await captureBrowserEvidence(page, "1366-inbox-draft", { fullPage: false });
-  await page.getByRole("link", { name: "Task evidence", exact: true }).click();
+  await page.getByRole("link", { name: "Item evidence", exact: true }).click();
   // Task evidence opens the conversation on Overview, where the pinned card lists the request.
   await page
     .getByRole("link", { name: "Answer question", exact: true })
@@ -1274,7 +1274,7 @@ test("collision-shaped literal IDs keep unique DOM controls, label activation an
     "Retained x-error value",
   );
   await uniqueIds();
-  await page.getByRole("link", { name: "Task evidence", exact: true }).click();
+  await page.getByRole("link", { name: "Item evidence", exact: true }).click();
   // Task evidence opens the conversation on Overview, where the pinned card lists the request.
   await page
     .getByRole("link", { name: "Answer question", exact: true })

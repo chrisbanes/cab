@@ -27,7 +27,7 @@ async function signIn(
   origin: string,
   password: string,
   // The seeded Draft, Done and Cancelled tasks are not Ready, so open with Any readiness.
-  path = "/tasks?ready=any",
+  path = "/inbox",
 ) {
   await page.goto(origin + path);
   await page.getByLabel("Password").fill(password);
@@ -75,14 +75,20 @@ test("hidden-draft controls preserve provider identities and source facts in Lis
     }
     await route.fulfill({ response, json: taskListPageSchema.parse(body) });
   });
-  await signIn(page, web.origin, web.password, "/tasks?view=list");
+  await signIn(
+    page,
+    web.origin,
+    web.password,
+    `/projects/${ids.projectId}?view=list`,
+  );
   for (const isJira of [true, false]) {
     jira = isJira;
-    if (!isJira) await page.goto(`${web.origin}/tasks?view=list`);
+    if (!isJira)
+      await page.goto(`${web.origin}/projects/${ids.projectId}?view=list`);
     const name = isJira ? "Jira" : "GitHub";
     const identity = isJira ? "ABC-42" : "fixture/source#42";
     await page
-      .getByRole("button", { name: "Show 3 hidden tasks", exact: true })
+      .getByRole("button", { name: "Show 3 hidden items", exact: true })
       .click();
     for (const surface of [".task-list", ".board-columns"]) {
       if (surface === ".board-columns")
@@ -110,7 +116,7 @@ test("hidden-draft controls preserve provider identities and source facts in Lis
           .count(),
         0,
       );
-      await page.getByText("3 tasks are not Ready.", { exact: true }).waitFor();
+      await page.getByText("3 items are not Ready.", { exact: true }).waitFor();
       if (surface === ".board-columns") {
         assert.equal(
           await card
@@ -163,7 +169,7 @@ test("composer preselects its sole visible project", async (_t, journey) => {
   });
   try {
     await signIn(page, web.origin, web.password, "/tasks/new");
-    await page.getByLabel("Task title", { exact: true }).waitFor();
+    await page.getByLabel("Item title", { exact: true }).waitFor();
     assert.equal(
       await page.getByLabel("Project", { exact: true }).inputValue(),
       "",
@@ -171,7 +177,7 @@ test("composer preselects its sole visible project", async (_t, journey) => {
   } finally {
     releaseWorkspace();
   }
-  await page.getByLabel("Task title", { exact: true }).waitFor();
+  await page.getByLabel("Item title", { exact: true }).waitFor();
   await page.waitForFunction(
     (id) =>
       document.querySelector<HTMLSelectElement>('[aria-label="Project"]')
@@ -187,7 +193,7 @@ test("composer preselects its sole visible project", async (_t, journey) => {
     null,
   );
   await page.reload();
-  await page.getByLabel("Task title", { exact: true }).waitFor();
+  await page.getByLabel("Item title", { exact: true }).waitFor();
   await page.waitForFunction(
     (id) =>
       document.querySelector<HTMLSelectElement>('[aria-label="Project"]')
@@ -203,14 +209,14 @@ test("composer preselects its sole visible project", async (_t, journey) => {
     0,
   );
   await page
-    .getByLabel("Task title", { exact: true })
+    .getByLabel("Item title", { exact: true })
     .fill("Recovered then discarded");
   await page.reload();
   await page
     .getByRole("button", { name: "Resume unfinished input", exact: true })
     .click();
   assert.equal(
-    await page.getByLabel("Task title", { exact: true }).inputValue(),
+    await page.getByLabel("Item title", { exact: true }).inputValue(),
     "Recovered then discarded",
   );
   await page.reload();
@@ -244,7 +250,7 @@ test("composer preselects its sole visible project", async (_t, journey) => {
     leadProfileId: null,
   });
   await page.goto(`${web.origin}/tasks/new?project=${explicitProject}`);
-  await page.getByLabel("Task title", { exact: true }).waitFor();
+  await page.getByLabel("Item title", { exact: true }).waitFor();
   await page.waitForFunction(
     (id) =>
       document.querySelector<HTMLSelectElement>('[aria-label="Project"]')
@@ -295,14 +301,19 @@ test("List and Board preserve identical filtered task IDs and never submit comma
   });
   journey.observe(page);
   page.setDefaultTimeout(5000);
-  await signIn(page, web.origin, web.password);
-  await page.getByRole("heading", { name: "All tasks", exact: true }).waitFor();
+  await signIn(
+    page,
+    web.origin,
+    web.password,
+    `/projects/${projectId}?ready=any`,
+  );
+  await page.locator(".work-toolbar").waitFor();
   let posts = 0;
   page.on("request", (r) => {
     if (r.method() === "POST") posts++;
   });
   await openMoreFilters(page);
-  await page.getByLabel("Filter tasks").fill("Literal");
+  await page.getByLabel("Filter items").fill("Literal");
   const links = () =>
     page.locator("[data-task-id]").evaluateAll((els) =>
       els.map((e) => ({
@@ -355,8 +366,8 @@ test("List and Board preserve identical filtered task IDs and never submit comma
   assert.deepEqual(await links(), list);
   assert.ok(page.url().includes("q=Literal"));
   await page.reload();
-  await page.getByRole("heading", { name: "All tasks", exact: true }).waitFor();
-  assert.equal(await page.getByLabel("Filter tasks").inputValue(), "Literal");
+  await page.locator(".work-toolbar").waitFor();
+  assert.equal(await page.getByLabel("Filter items").inputValue(), "Literal");
   assert.deepEqual(await links(), list);
   await page.getByRole("button", { name: "Waiting · 1", exact: true }).click();
   const boardScroll = await page
@@ -369,7 +380,7 @@ test("List and Board preserve identical filtered task IDs and never submit comma
   await page
     .getByRole("link", { name: "Back to originating view", exact: true })
     .click();
-  await page.getByRole("heading", { name: "All tasks", exact: true }).waitFor();
+  await page.locator(".work-toolbar").waitFor();
   assert.equal(
     await page
       .getByRole("button", { name: "Waiting · 1", exact: true })
@@ -456,8 +467,9 @@ test("a closure-held task reads Held and a project-paused task reads Paused, sid
   });
   journey.observe(page);
   page.setDefaultTimeout(5000);
-  await signIn(page, web.origin, web.password);
-  await page.getByRole("heading", { name: "All tasks", exact: true }).waitFor();
+  // The Inbox's In progress tab lists both open items side by side.
+  await signIn(page, web.origin, web.password, "/inbox?tab=in-progress");
+  await page.locator(`[data-task-id="${paused.taskId}"]`).waitFor();
   const facts = async (taskId: string) => ({
     state: await page
       .locator(`[data-task-id="${taskId}"] .task-state`)
@@ -475,7 +487,10 @@ test("a closure-held task reads Held and a project-paused task reads Paused, sid
   assert.equal(projectPaused.state, "Paused");
   assert.ok(projectPaused.reasons.includes("Project paused"));
   assert.ok(!projectPaused.reasons.some((r) => r.includes("Held")));
-  await page.getByRole("button", { name: "Board", exact: true }).click();
+  // Each project's Board groups its task in the Waiting column.
+  await page.goto(
+    `${web.origin}/projects/${held.projectId}?view=board&ready=any`,
+  );
   assert.equal(
     await page
       .locator(
@@ -485,12 +500,12 @@ test("a closure-held task reads Held and a project-paused task reads Paused, sid
       .innerText(),
     "Held · closed at source",
   );
-  assert.equal(
-    await page
-      .locator(`[id="column-Waiting"] [data-task-id="${paused.taskId}"]`)
-      .count(),
-    1,
+  await page.goto(
+    `${web.origin}/projects/${paused.projectId}?view=board&ready=any`,
   );
+  await page
+    .locator(`[id="column-Waiting"] [data-task-id="${paused.taskId}"]`)
+    .waitFor();
   // The strip's distinct reason renders once the task read loads.
   const statusLine = async (taskId: string, text: RegExp) => {
     await page.goto(`${web.origin}/tasks/${taskId}`);
@@ -582,7 +597,7 @@ test("Save draft and Create and start record real task outcomes without claiming
     web.password,
     `/tasks/new?project=${projectId}`,
   );
-  await page.getByLabel("Task title").fill("Saved outcome");
+  await page.getByLabel("Item title").fill("Saved outcome");
   await page.getByLabel("Desired outcome").fill("Ship a useful result");
   await expandComposer(page);
   await page.getByLabel("Optional context").fill("Review supplied evidence");
@@ -611,7 +626,7 @@ test("Save draft and Create and start record real task outcomes without claiming
   );
   await screenshot(page, "1366-confirmed-draft");
   await page.goto(`${web.origin}/tasks/new?project=${projectId}`);
-  await page.getByLabel("Task title").fill("Ready dependent");
+  await page.getByLabel("Item title").fill("Ready dependent");
   await page.getByLabel("Desired outcome").fill("Ship after blocker");
   await expandComposer(page);
   await page.getByLabel("Agent", { exact: true }).selectOption(workerId);
@@ -619,7 +634,7 @@ test("Save draft and Create and start record real task outcomes without claiming
   await page
     .getByRole("button", { name: "Create and start", exact: true })
     .click();
-  await page.getByText("Task created.", { exact: true }).waitFor();
+  await page.getByText("Item created.", { exact: true }).waitFor();
   assert.equal(
     d.tasks(projectId).find((t) => t.title === "Ready dependent")?.ready,
     1,
@@ -747,7 +762,7 @@ test("composer disclosures keep supplied values and open the section of each val
   assert.deepEqual(await summaries(), [
     { open: false, summary: "Optional settings · none supplied" },
   ]);
-  await page.getByLabel("Task title").fill("Disclosed outcome");
+  await page.getByLabel("Item title").fill("Disclosed outcome");
   await page.getByLabel("Desired outcome").fill("Ship a useful result");
   await expandComposer(page);
   await page.getByLabel("Optional context").fill("Review supplied evidence");
@@ -873,7 +888,7 @@ test("browser frozen storage failure sends zero commands and restores only last 
     web.password,
     `/tasks/new?project=${projectId}`,
   );
-  await page.getByLabel("Task title", { exact: true }).fill("Last saved input");
+  await page.getByLabel("Item title", { exact: true }).fill("Last saved input");
   await page
     .getByLabel("Desired outcome", { exact: true })
     .fill("Finish the work");
@@ -894,7 +909,7 @@ test("browser frozen storage failure sends zero commands and restores only last 
     };
   });
   await page
-    .getByLabel("Task title", { exact: true })
+    .getByLabel("Item title", { exact: true })
     .fill("Newer unsaved input");
   await page
     .getByRole("button", { name: "Create and start", exact: true })
@@ -903,7 +918,7 @@ test("browser frozen storage failure sends zero commands and restores only last 
   assert.equal(posts, 0);
   assert.equal(d.tasks(projectId).length, 0);
   assert.equal(
-    await page.getByLabel("Task title", { exact: true }).inputValue(),
+    await page.getByLabel("Item title", { exact: true }).inputValue(),
     "Newer unsaved input",
   );
   assert.equal(
@@ -916,7 +931,7 @@ test("browser frozen storage failure sends zero commands and restores only last 
     .getByRole("button", { name: "Resume unfinished input", exact: true })
     .click();
   assert.equal(
-    await page.getByLabel("Task title", { exact: true }).inputValue(),
+    await page.getByLabel("Item title", { exact: true }).inputValue(),
     "Last saved input",
   );
   assert.equal(posts, 0);
@@ -977,7 +992,7 @@ test("committed lost-response creation survives reload expiry and exact reconcil
     `/tasks/new?project=${projectId}`,
   );
   await page
-    .getByLabel("Task title", { exact: true })
+    .getByLabel("Item title", { exact: true })
     .fill("One uncertain creation");
   await page
     .getByLabel("Desired outcome", { exact: true })
@@ -1009,7 +1024,7 @@ test("committed lost-response creation survives reload expiry and exact reconcil
   assert.equal(await unknown.getAttribute("data-tone"), "warning");
   assert.equal(
     await unknown.locator("> p").innerText(),
-    "We couldn't confirm the task was created. Your input is kept until you check.",
+    "We couldn't confirm the item was created. Your input is kept until you check.",
   );
   const material = JSON.parse(sent[0] ?? "{}");
   await unknown.getByText("Details", { exact: true }).click();
@@ -1023,7 +1038,7 @@ test("committed lost-response creation survives reload expiry and exact reconcil
     .waitFor();
   assert.equal(sent.length, 1);
   assert.equal(
-    await page.getByLabel("Task title", { exact: true }).isEnabled(),
+    await page.getByLabel("Item title", { exact: true }).isEnabled(),
     false,
   );
   assert.equal(
@@ -1053,7 +1068,7 @@ test("committed lost-response creation survives reload expiry and exact reconcil
       .getByRole("button", { name: "Check whether it saved", exact: true })
       .waitFor();
     assert.equal(
-      await page.getByLabel("Task title", { exact: true }).isDisabled(),
+      await page.getByLabel("Item title", { exact: true }).isDisabled(),
       true,
     );
     await page.unroute("**/api/operator/commands");
@@ -1082,7 +1097,7 @@ test("committed lost-response creation survives reload expiry and exact reconcil
   await page
     .getByRole("button", { name: "Check whether it saved", exact: true })
     .click();
-  await page.getByText("Task created.", { exact: true }).waitFor();
+  await page.getByText("Item created.", { exact: true }).waitFor();
   await page
     .getByText("Execution updates are unavailable. Try again.", { exact: true })
     .waitFor();
@@ -1137,7 +1152,13 @@ test("populated task List and Board keep the approved hierarchy at responsive wi
   });
   journey.observe(page);
   page.setDefaultTimeout(5000);
-  await signIn(page, web.origin, web.password);
+  await signIn(
+    page,
+    web.origin,
+    web.password,
+    `/projects/${ids.projectId}?ready=any`,
+  );
+  await page.locator(".task-list [data-task-id]").first().waitFor();
   const taskFacts = await page.evaluate(async () => {
     const response = await fetch("/api/operator/task-list");
     return (await response.json()).data.tasks;
@@ -1254,7 +1275,7 @@ test("populated task List and Board keep the approved hierarchy at responsive wi
             .closest<HTMLElement>(".board-column")
             ?.getAttribute("aria-label"),
         ),
-      "In progress tasks",
+      "In progress items",
       `${width}px preserves state-derived Board grouping`,
     );
     assert.equal(
@@ -1277,41 +1298,30 @@ test("populated task List and Board keep the approved hierarchy at responsive wi
     await page.getByRole("button", { name: "List", exact: true }).click();
   }
 
+  // The project page lists exactly its own tasks in List and Board, and a task's Back
+  // restores them.
   await page.setViewportSize({ width: 800, height: 768 });
-  await page.goto(`${web.origin}/tasks?state=all&ready=any`);
-  await page
-    .locator(`.task-list [data-task-id="${ids.paused}"]`)
-    .waitFor({ state: "visible" });
-  const crossProjectIds = await page
-    .locator(".task-list [data-task-id]")
-    .evaluateAll((elements) =>
-      elements.map((element) => element.getAttribute("data-task-id")).sort(),
-    );
+  await page.goto(
+    `${web.origin}/projects/${ids.projectId}?state=all&ready=any`,
+  );
   const expectedProjectIds = f.service
     .domain()
     .tasks(ids.projectId)
     .map((task) => task.id)
     .sort();
-  assert.ok(crossProjectIds.includes(ids.paused));
-  assert.ok(
-    expectedProjectIds.length < crossProjectIds.length,
-    `all-project List has ${crossProjectIds.length} rows; project filter has ${expectedProjectIds.length}`,
-  );
-  await page.getByLabel("Project", { exact: true }).selectOption(ids.projectId);
-  await page.waitForURL(
-    (url) => url.searchParams.get("project") === ids.projectId,
-  );
   await page.waitForFunction(
     (count) =>
       document.querySelectorAll(".task-list [data-task-id]").length === count,
     expectedProjectIds.length,
   );
-  const filteredListIds = await page
-    .locator(".task-list [data-task-id]")
-    .evaluateAll((elements) =>
-      elements.map((element) => element.getAttribute("data-task-id")).sort(),
-    );
-  assert.deepEqual(filteredListIds, expectedProjectIds);
+  const listed = () =>
+    page
+      .locator(".task-list [data-task-id]")
+      .evaluateAll((elements) =>
+        elements.map((element) => element.getAttribute("data-task-id")).sort(),
+      );
+  assert.deepEqual(await listed(), expectedProjectIds);
+  assert.ok(!(await listed()).includes(ids.paused));
   await page.getByRole("button", { name: "Board", exact: true }).click();
   assert.deepEqual(
     await page
@@ -1320,7 +1330,7 @@ test("populated task List and Board keep the approved hierarchy at responsive wi
         elements.map((element) => element.getAttribute("data-task-id")).sort(),
       ),
     expectedProjectIds,
-    "project filter selects the same tasks in Board",
+    "the Board shows the same tasks",
   );
   await page.getByRole("button", { name: "List", exact: true }).click();
   await page.waitForURL((url) => url.searchParams.get("view") === null);
@@ -1333,15 +1343,12 @@ test("populated task List and Board keep the approved hierarchy at responsive wi
   await page
     .getByRole("link", { name: "Back to originating view", exact: true })
     .click();
-  assert.equal(new URL(page.url()).searchParams.get("project"), ids.projectId);
+  await page.waitForURL((url) => url.pathname === `/projects/${ids.projectId}`);
+  await page.locator(".task-list [data-task-id]").first().waitFor();
   assert.deepEqual(
-    await page
-      .locator(".task-list [data-task-id]")
-      .evaluateAll((elements) =>
-        elements.map((element) => element.getAttribute("data-task-id")).sort(),
-      ),
+    await listed(),
     expectedProjectIds,
-    "task return restores the selected project and task IDs",
+    "task return restores the project's task IDs",
   );
   assert.equal(commandPosts, 0);
 });
@@ -1397,17 +1404,13 @@ for (const viewport of [
       401,
     );
     await signIn(page, web.origin, web.password);
-    // A fresh installation's Home is the getting-started checklist.
+    // A fresh installation's Inbox is the getting-started checklist.
     const checklist = page.getByRole("region", {
       name: "Get cab running",
     });
     const row = (name: string) =>
       checklist.getByRole("listitem", { name, exact: true });
-    // The empty task list still points at getting started; Home is the card itself.
-    await page
-      .getByRole("link", { name: "See getting started", exact: true })
-      .waitFor();
-    await page.goto(`${web.origin}/`);
+    // The Inbox is the card itself until a task starts a turn.
     await checklist.waitFor();
     // Codex is not on every test host's PATH; the Runtime row reads the check as given.
     await page.route("**/api/operator/readiness", async (route) => {
@@ -1418,7 +1421,7 @@ for (const viewport of [
           Object.assign(check, { status: "pass", reason: null, fix: null });
       await route.fulfill({ response, json: body });
     });
-    await page.goto(`${web.origin}/`);
+    await page.goto(`${web.origin}/inbox`);
     await row("Runtime").getByText("Done", { exact: true }).waitFor();
     await row("Project").getByText("Next", { exact: true }).waitFor();
     assert.equal(
@@ -1427,7 +1430,7 @@ for (const viewport of [
         .getAttribute("href"),
       "/settings/projects/new",
     );
-    // Until a task starts a turn Home is only the card: no board, no empty-state line.
+    // Until a task starts a turn the Inbox is only the card: no item list, no empty-state line.
     assert.equal(
       await page.getByRole("region", { name: "Across your projects" }).count(),
       0,
@@ -1470,69 +1473,33 @@ for (const viewport of [
     );
     await page
       .getByText(
-        "Ready for your first task. Create an outcome or save a draft.",
+        "Ready for your first item. Create an outcome or save a draft.",
         { exact: true },
       )
       .waitFor();
     await screenshot(page, `${viewport.width}-empty-project`);
-    await page.goto(`${web.origin}/`);
-    await page
+    // The project page lists the work; the occupied global limit is stated once for the view.
+    await page.goto(
+      `${web.origin}/projects/${ids.projectId}?state=all&ready=any`,
+    );
+    const work = page.getByRole("region", {
+      name: "Project items",
+      exact: true,
+    });
+    await work
       .getByRole("link", { name: "Normal Stop observation", exact: true })
       .waitFor();
-    const attention = page.getByRole("region", {
-        name: "Needs you",
-        exact: true,
-      }),
-      work = page.getByRole("region", {
-        name: "Across your projects",
-        exact: true,
-      });
-    await attention.locator(".overview-card").first().waitFor();
-    assert.equal(
-      await attention
-        .getByText("Normal Stop observation", { exact: true })
-        .count(),
-      0,
-    );
-    assert.equal(
-      await work
-        .getByRole("link", { name: "Normal Stop observation", exact: true })
-        .count(),
-      1,
-    );
-    assert.equal(
-      await attention
-        .getByText("Stop with uncertain ownership", { exact: true })
-        .count(),
-      1,
-    );
-    assert.equal(
-      await attention
-        .getByText("Question requiring action", { exact: true })
-        .count(),
-      1,
-    );
-    assert.equal(
-      await work
-        .getByRole("link", { name: "Ready but dependent", exact: true })
-        .count(),
-      1,
-    );
-    // The occupied global limit is stated once for the whole view, on no card or row.
     assert.match(
       await work.locator(".work-capacity").innerText(),
       /^Capacity is full; it rechecks as turns finish\.$/,
       "occupied global limit preserves eligible Ready work in its real capacity queue",
     );
     assert.equal(await page.getByText(/Capacity is full/).count(), 1);
-    await screenshot(page, `${viewport.width}-overview-attention-work`);
     let commandPosts = 0;
     page.on("request", (r) => {
       if (r.url().endsWith("/api/operator/commands") && r.method() === "POST")
         commandPosts++;
     });
-    await page.getByRole("link", { name: /^Open Inbox/ }).click();
-    await page.goto(`${web.origin}/tasks`);
     await page
       .locator(`[data-task-id="${ids.question.id}"]`)
       .getByText("Question needs an answer", { exact: true })
@@ -1552,10 +1519,10 @@ for (const viewport of [
       0,
     );
     await screenshot(page, `${viewport.width}-list-interventions`);
-    await page.goto(`${web.origin}/tasks?view=board&state=all&ready=any`);
-    await page
-      .getByRole("heading", { name: "All tasks", exact: true })
-      .waitFor();
+    await page.goto(
+      `${web.origin}/projects/${ids.projectId}?view=board&state=all&ready=any`,
+    );
+    await page.locator(".work-toolbar").waitFor();
     // Each State's sample, reached through the Board column that groups it.
     const samples = [
       ["Stopping", "In progress", "Normal Stop observation"],
@@ -1563,14 +1530,13 @@ for (const viewport of [
       ["Running", "In progress", "Work running normally"],
       ["Done", "Closed", "Completed result"],
       ["Cancelled", "Closed", "Cancelled work"],
-      ["Paused", "Waiting", "Paused work"],
       ["Draft", "Draft", "Literal <script>malicious()</script>"],
       ["Waiting", "Waiting", "Ready but dependent"],
       ["Ready", "Ready", "Ready selected"],
     ] as const;
     for (const [state, column, title] of samples) {
       const reach = page
-        .getByRole("region", { name: `${column} tasks`, exact: true })
+        .getByRole("region", { name: `${column} items`, exact: true })
         .getByRole("link", { name: title, exact: true });
       if (viewport.width < 1121) {
         const tab = page.getByRole("button", {
@@ -1615,7 +1581,7 @@ for (const viewport of [
         );
       if (state === "Done" || state === "Cancelled") {
         const terminal = page.getByRole("region", {
-          name: `${column} tasks`,
+          name: `${column} items`,
           exact: true,
         });
         assert.equal(
@@ -1636,7 +1602,7 @@ for (const viewport of [
       projectOverrides: {},
     });
     await page
-      .getByRole("button", { name: "Refresh tasks", exact: true })
+      .getByRole("button", { name: "Refresh items", exact: true })
       .click();
     const notice = page.locator(".work-capacity"),
       stated = page.getByText(/Capacity is full/);
@@ -1660,7 +1626,7 @@ for (const viewport of [
       projectOverrides: {},
     });
     await page
-      .getByRole("button", { name: "Refresh tasks", exact: true })
+      .getByRole("button", { name: "Refresh items", exact: true })
       .click();
     await stated.first().waitFor({ state: "hidden" });
     assert.equal(await stated.count(), 0);
@@ -1674,7 +1640,7 @@ for (const viewport of [
       projectOverrides: {},
     });
     await page
-      .getByRole("button", { name: "Refresh tasks", exact: true })
+      .getByRole("button", { name: "Refresh items", exact: true })
       .click();
     await notice.waitFor({ state: "visible" });
     assert.equal(await stated.count(), 1);
@@ -1687,7 +1653,7 @@ for (const viewport of [
       projectOverrides: {},
     });
     await page
-      .getByRole("button", { name: "Refresh tasks", exact: true })
+      .getByRole("button", { name: "Refresh items", exact: true })
       .click();
     await stated.first().waitFor({ state: "hidden" });
     await page.getByRole("button", { name: "Board", exact: true }).click();
@@ -1735,7 +1701,7 @@ for (const viewport of [
     await page.getByRole("button", { name: "Board", exact: true }).click();
     if (viewport.width < 760)
       await page
-        .getByRole("region", { name: "In progress tasks", exact: true })
+        .getByRole("region", { name: "In progress items", exact: true })
         .getByRole("link", { name: "Normal Stop observation", exact: true })
         .waitFor({ state: "visible" });
     assert.deepEqual(
@@ -1809,7 +1775,7 @@ for (const viewport of [
       await page.locator("#brief > details > summary .metadata").textContent(),
       "Requirements · GitHub · Retained source unavailable",
     );
-    await page.goto(`${web.origin}/tasks?ready=any`);
+    await page.goto(`${web.origin}/projects/${ids.projectId}?ready=any`);
     await page
       .getByRole("link", { name: "Normal Stop observation", exact: true })
       .waitFor();
@@ -1823,7 +1789,7 @@ for (const viewport of [
       }),
     );
     await page
-      .getByRole("button", { name: "Refresh tasks", exact: true })
+      .getByRole("button", { name: "Refresh items", exact: true })
       .click();
     await page
       .getByText("Refresh failed. Showing the last fetched data.", {
@@ -1839,7 +1805,7 @@ for (const viewport of [
     await screenshot(page, `${viewport.width}-stale-tasks`);
     await page.reload();
     await page
-      .getByText("Tasks are unavailable. Try again.", { exact: true })
+      .getByText("Items are unavailable. Try again.", { exact: true })
       .waitFor();
     await screenshot(page, `${viewport.width}-error-tasks`);
     await page.unroute("**/api/operator/task-list");
@@ -1849,10 +1815,10 @@ for (const viewport of [
       .waitFor();
     await openMoreFilters(page);
     await page
-      .getByLabel("Filter tasks", { exact: true })
+      .getByLabel("Filter items", { exact: true })
       .fill("No matching outcome");
     await page
-      .getByText("No tasks match these filters", { exact: true })
+      .getByText("No items match these filters", { exact: true })
       .waitFor();
     await screenshot(page, `${viewport.width}-no-match`);
     await page.goto(`${web.origin}/tasks/new?project=${ids.projectId}`);
@@ -1872,7 +1838,7 @@ for (const viewport of [
       () => document.activeElement?.id === "composer-title",
     );
     await page
-      .getByLabel("Task title", { exact: true })
+      .getByLabel("Item title", { exact: true })
       .fill("Long laptop and phone outcome");
     await page
       .getByLabel("Desired outcome", { exact: true })
@@ -1921,7 +1887,7 @@ for (const viewport of [
       .selectOption(ids.projectId);
     await page.getByRole("heading", { name: "Sign in", exact: true }).waitFor();
     assert.equal(
-      await page.getByLabel("Task title", { exact: true }).count(),
+      await page.getByLabel("Item title", { exact: true }).count(),
       0,
     );
     assert.equal(
@@ -2019,7 +1985,7 @@ test("composer switches scoped options despite delayed prior response and preser
   await signIn(page, web.origin, web.password, `/tasks/new?project=${a}`);
   await entered;
   await page
-    .getByLabel("Task title", { exact: true })
+    .getByLabel("Item title", { exact: true })
     .fill("Preserved outcome");
   await page.getByLabel("Desired outcome", { exact: true }).fill("Do the work");
   await page.getByLabel("Project", { exact: true }).selectOption(b);
@@ -2067,7 +2033,7 @@ test("composer switches scoped options despite delayed prior response and preser
     .click();
   await page
     .getByText(
-      "Couldn't create the task: you don't have permission. Your input is still here.",
+      "Couldn't create the item: you don't have permission. Your input is still here.",
       { exact: true },
     )
     .waitFor();
@@ -2079,7 +2045,7 @@ test("composer switches scoped options despite delayed prior response and preser
   await refused.getByText("Details", { exact: true }).click();
   await refused.getByText("forbidden", { exact: true }).waitFor();
   assert.equal(
-    await page.getByLabel("Task title", { exact: true }).inputValue(),
+    await page.getByLabel("Item title", { exact: true }).inputValue(),
     "Preserved outcome",
   );
   assert.equal(
@@ -2141,7 +2107,7 @@ test("replacement composer owns recovery before a detached committed receipt or 
       `/tasks/new?project=${projectId}`,
     );
     await page
-      .getByLabel("Task title", { exact: true })
+      .getByLabel("Item title", { exact: true })
       .fill("Delayed original creation");
     await page
       .getByLabel("Desired outcome", { exact: true })
@@ -2185,11 +2151,9 @@ test("replacement composer owns recovery before a detached committed receipt or 
     assert.equal(d.tasks(projectId).length, 1);
     assert.equal(d.assignments(command.taskId).length, 1);
     if (mode === "receipt-navigation") {
-      await page
-        .getByRole("link", { name: "Tasks", exact: true })
-        .first()
-        .click();
-      await page.getByRole("link", { name: "New task", exact: true }).click();
+      // The project page lists its tasks now that the cross-project list is gone.
+      await page.locator(".nav-project").first().click();
+      await page.getByRole("link", { name: "New item", exact: true }).click();
     } else {
       f.advanceClock(61_000);
       // The composer is locked while it saves, so leaving it finds the expired session.
@@ -2203,7 +2167,7 @@ test("replacement composer owns recovery before a detached committed receipt or 
       await expired;
       await page.getByLabel("Password", { exact: true }).fill(web.password);
       await page.getByRole("button", { name: "Sign in", exact: true }).click();
-      await page.getByRole("link", { name: "New task", exact: true }).click();
+      await page.getByRole("link", { name: "New item", exact: true }).click();
     }
     await page
       .getByRole("button", { name: "Check whether it saved", exact: true })
@@ -2218,11 +2182,11 @@ test("replacement composer owns recovery before a detached committed receipt or 
       .getByRole("button", { name: "Check whether it saved", exact: true })
       .waitFor();
     assert.equal(
-      await page.getByLabel("Task title", { exact: true }).inputValue(),
+      await page.getByLabel("Item title", { exact: true }).inputValue(),
       "Delayed original creation",
     );
     assert.equal(
-      await page.getByLabel("Task title", { exact: true }).isDisabled(),
+      await page.getByLabel("Item title", { exact: true }).isDisabled(),
       true,
     );
     assert.equal(
@@ -2307,7 +2271,12 @@ test("List and Board name an imported Draft task's unmet readiness condition", a
   });
   journey.observe(page);
   page.setDefaultTimeout(5000);
-  await signIn(page, web.origin, web.password, "/tasks?state=all&ready=any");
+  await signIn(
+    page,
+    web.origin,
+    web.password,
+    `/projects/${ids.projectId}?state=all&ready=any`,
+  );
   for (const surface of [".task-list", ".board-columns"]) {
     if (surface === ".board-columns")
       await page.getByRole("button", { name: "Board", exact: true }).click();
@@ -2319,7 +2288,7 @@ test("List and Board name an imported Draft task's unmet readiness condition", a
       await card.getByText("Draft: not Ready", { exact: true }).count(),
       0,
     );
-    await page.getByText("2 tasks are not Ready.", { exact: true }).waitFor();
+    await page.getByText("2 items are not Ready.", { exact: true }).waitFor();
     for (const localDraft of [ids.blocker, ids.draft])
       assert.equal(
         await page

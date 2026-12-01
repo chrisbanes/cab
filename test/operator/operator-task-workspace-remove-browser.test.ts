@@ -33,10 +33,10 @@ const goes = [
   "The workspace's Claude temporary directory",
 ];
 const stays = [
-  "The task branch at its pushed commit in each repository",
+  "The item branch at its pushed commit in each repository",
   "Change requests",
   "Results, readable from their commits",
-  "Conversations and task records",
+  "Conversations and item records",
 ];
 
 const dialog = (page: Page) => page.getByRole("alertdialog");
@@ -147,7 +147,7 @@ test("Remove workspace confirms what goes and stays, survives a lost reply and n
     .click();
   await dialog(page)
     .getByText(
-      "Workspace removed. The task branch, results and conversations remain.",
+      "Workspace removed. The item branch, results and conversations remain.",
     )
     .waitFor();
   assert.equal(commands.length, 2);
