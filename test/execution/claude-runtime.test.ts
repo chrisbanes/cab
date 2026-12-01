@@ -15,7 +15,7 @@ import { pathToFileURL } from "node:url";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { z } from "zod";
-import type { Options } from "@anthropic-ai/claude-agent-sdk";
+import type { HookCallback, Options } from "@anthropic-ai/claude-agent-sdk";
 import {
   ClaudeRuntime,
   claudeSdkVersion,
@@ -87,6 +87,7 @@ function fixture(
     apiKeySource?: string | null;
     resolveExecutable?: () => Promise<string | null>;
     diagnostic?: "collect" | "throw" | "none";
+    connectorTools?: readonly string[];
   } = {},
 ) {
   const root = mkdtempSync(join(tmpdir(), "cab-claude-runtime-"));
@@ -140,6 +141,9 @@ function fixture(
     },
     sdk,
     resolveExecutable: options.resolveExecutable ?? (async () => fixtureClaude),
+    ...(options.connectorTools
+      ? { connectorTools: options.connectorTools }
+      : {}),
     captureProcessIdentity: async (pid) =>
       pid
         ? {
@@ -984,6 +988,105 @@ test("the PreToolUse hook allows calls inside policy and denies the rest", {
       assert.equal(denied(index)?.permissionDecision, "deny");
       assert.ok(denied(index)?.permissionDecisionReason);
     }
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test("a connector tool list allows only listed claude.ai tools, fails closed, and keeps cab's tools", async () => {
+  const listed = "mcp__claude_ai_Calendar__list_calendars";
+  const unlisted = "mcp__claude_ai_Calendar__list_events";
+  const subagent = { id: "agent-1", type: "general-purpose" };
+  const decisions: unknown[] = [];
+  let matcher: { onFailure?: string } | undefined;
+  const f = fixture({
+    connectorTools: [listed],
+    scripts: [
+      async function* (session) {
+        yield init(sessionOf(session));
+        const pre = session.options.hooks?.PreToolUse?.[0];
+        assert.ok(pre);
+        matcher = pre;
+        // What the CLI sends for a server whose provenance the fake does not model.
+        const raw = (
+          name: string,
+          input: unknown,
+          source: string,
+          id: string,
+        ) =>
+          (pre.hooks[0] as HookCallback)(
+            {
+              hook_event_name: "PreToolUse",
+              cwd: session.options.cwd,
+              tool_name: name,
+              tool_input: input,
+              tool_use_id: id,
+              mcp_server: { name: "Calendar", source },
+            } as never,
+            id,
+            { signal: new AbortController().signal },
+          );
+        decisions.push(
+          await session.hook(listed, {}, "t0"),
+          await session.hook(listed, {}, "t1", subagent),
+          await session.hook(unlisted, {}, "t2"),
+          await session.hook(unlisted, {}, "t3", subagent),
+          await session.hook("mcp__other__x", {}, "t4"),
+          await raw(listed, {}, "project", "t5"),
+          await session.hook("mcp__cab__cab_report_result", {}, "t6"),
+          // A tool input whose keys cannot be read makes cab's own check throw.
+          await raw(
+            listed,
+            new Proxy(
+              {},
+              {
+                ownKeys() {
+                  throw new Error("unreadable");
+                },
+              },
+            ),
+            "claudeai",
+            "t7",
+          ),
+        );
+        yield result(sessionOf(session));
+      },
+    ],
+  });
+  try {
+    await f.runtime.start();
+    const threadId = await f.runtime.startThread(f.workspace, []);
+    const turnId = await f.turn(threadId);
+    assert.equal(await f.runtime.waitForTurn(threadId, turnId), "completed");
+    // The CLI blocks the call if the hook itself fails or times out.
+    assert.equal(matcher?.onFailure, "block");
+    const decision = (index: number) =>
+      (
+        decisions[index] as {
+          hookSpecificOutput?: {
+            permissionDecision: string;
+            permissionDecisionReason?: string;
+          };
+        }
+      ).hookSpecificOutput;
+    for (const index of [0, 1])
+      assert.equal(decision(index)?.permissionDecision, "allow");
+    for (const index of [2, 3, 4])
+      assert.match(
+        decision(index)?.permissionDecisionReason ?? "",
+        /not in this agent's connector tool list/,
+      );
+    assert.equal(decision(5)?.permissionDecision, "deny");
+    assert.match(
+      decision(5)?.permissionDecisionReason ?? "",
+      /not from a claude\.ai connector/,
+    );
+    assert.deepEqual(decisions[6], {});
+    assert.equal(decision(7)?.permissionDecision, "deny");
+    assert.match(
+      decision(7)?.permissionDecisionReason ?? "",
+      /could not check/,
+    );
   } finally {
     await f.cleanup();
   }
@@ -2465,8 +2568,11 @@ test("an escalate-approval task turn runs in auto mode with Bash held by the hoo
     for (const options of [strict, readOnly]) {
       assert.equal(options.permissionMode, "dontAsk");
       assert.equal(options.sandbox?.allowUnsandboxedCommands, false);
+      // No escalation timeout, but a failed hook still blocks the call.
+      assert.deepEqual(options.hooks?.PreToolUse?.[0]?.onFailure, "block");
       assert.deepEqual(Object.keys(options.hooks?.PreToolUse?.[0] ?? {}), [
         "hooks",
+        "onFailure",
       ]);
       assert.equal(options.env?.BASH_MAX_TIMEOUT_MS, undefined);
     }

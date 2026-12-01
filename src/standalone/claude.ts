@@ -108,6 +108,13 @@ export interface ClaudeRuntimeOptions {
   probeRetryMs?: number;
   /** Bounds a turn's admission checks; defaults to the 30 s settings-read bound. */
   admissionTimeoutMs?: number;
+  /**
+   * The claude.ai connector tools a turn may call, by full tool name. When set, cab's
+   * PreToolUse hook refuses, before it runs, every other non-cab MCP tool and any listed name
+   * a server other than claude.ai provides; unset, native MCP tools stay trusted. The
+   * per-agent list is not built yet (ADR-1039).
+   */
+  connectorTools?: readonly string[];
   /** Model-free check that Seatbelt can start in the turn's spawn context. */
   sandboxSelfTest?: (input: {
     workspace: string;
@@ -1263,8 +1270,15 @@ export class ClaudeRuntime implements Runtime {
         parent_tool_use_id: null,
       };
     }
+    // Fail closed: a throwing hook must not leave the call to settings allow rules.
     const hook: HookCallback = async (input, _toolUseId, { signal }) =>
-      this.preToolUse(turn, input, signal);
+      this.preToolUse(turn, input, signal).catch(() => ({
+        hookSpecificOutput: {
+          hookEventName: "PreToolUse" as const,
+          permissionDecision: "deny" as const,
+          permissionDecisionReason: "cab could not check this tool call",
+        },
+      }));
     const postHook: HookCallback = async (input) =>
       this.postToolUse(turn, input);
     const canUseTool: CanUseTool = async (
@@ -1363,7 +1377,7 @@ export class ClaudeRuntime implements Runtime {
                 timeout: escalationHookTimeoutSeconds,
                 onFailure: "block",
               }
-            : { hooks: [hook] },
+            : { hooks: [hook], onFailure: "block" },
         ],
         PostToolUse: [{ hooks: [postHook] }],
         PostToolUseFailure: [{ hooks: [postHook] }],
@@ -1906,6 +1920,12 @@ export class ClaudeRuntime implements Runtime {
       turn.pendingToolUses.set(key, queue);
       turn.pendingCount++;
     } else if (name.startsWith("mcp__")) {
+      const listed = this.options.connectorTools;
+      if (listed && !listed.includes(name))
+        return refuse(`${name} is not in this agent's connector tool list`);
+      // A project or user server can take a listed connector's name; only claude.ai's counts.
+      if (listed && input.data.mcp_server?.source !== "claudeai")
+        return refuse(`${name} is not from a claude.ai connector`);
       // Native deny/ask rules still apply after this hook's approval.
       return {
         hookSpecificOutput: {

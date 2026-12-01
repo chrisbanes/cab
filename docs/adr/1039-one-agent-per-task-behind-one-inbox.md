@@ -224,10 +224,17 @@ Each of these is shown by a live run before the slices that depend on it:
    inferred from the call running with no permission ask
    ([live record](../evidence/2026-12-01-agent-push-escalation-live.md)).
 2. A Claude turn under the service user's login calls a connector tool that its agent's list
-   names, and is refused one that it doesn't.
+   names, and is refused one that it doesn't. Shown with a claude.ai Calendar tool: cab's
+   PreToolUse hook refused the unlisted one before it ran, while the model could see it
+   ([live record](../evidence/2026-12-01-claude-login-connectors-live.md)).
 3. A Codex turn calls a server from the service user's Codex configuration. This doesn't gate
    the first release.
-4. The background service reads the service user's Claude login reliably.
+4. The background service reads the service user's Claude login reliably. Partly shown: the
+   installed service holds no token, and its own `claude` found a first-party login before and after a
+   restart. No turn under it is shown yet: power supervision held every turn
+   ([#1848](https://github.com/chrisbanes/cab/issues/1848)), and no login refresh happened
+   during the run. Sleep and wake is #1829
+   ([live record](../evidence/2026-12-01-claude-login-connectors-live.md)).
 
 ## Alternatives not chosen
 
