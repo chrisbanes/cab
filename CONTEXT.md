@@ -106,12 +106,20 @@ _Avoid_: Assignment dependency when referring to a relationship between tasks; s
 dependency, restack and Unstack, which were removed
 
 **Root task**:
-A task no agent created: one the operator created or an imported issue. Every task
+A task no agent created: one the operator created, a schedule's run or an imported issue. Every task
 created beneath it by an agent, directly or through tasks those agents created, counts
 toward its cap of 20 (fixed, for every project). At the cap cab refuses further creation
 and raises an intervention on the root task, or on the refused agent's task when the root
 is closed.
 _Avoid_: Parent task; cab keeps no parent or child state
+
+**Schedule**:
+A project's routine: a name, instructions, an optional agent (the project's default agent
+otherwise) and when it's due, a local time on chosen weekdays in an IANA time zone. Each
+due time creates a new root task with a new conversation. Times missed while the service
+was stopped or the Mac was asleep make one run when cab is next awake, marked late. The
+operator can edit, pause, resume and delete it; deleting it keeps the tasks it created.
+_Avoid_: Cron job, standing conversation
 
 **Project pause**:
 An operator hold on a project that lets active turns finish while holding its

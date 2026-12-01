@@ -1528,6 +1528,31 @@ export function deletionOwnedSeedRows(i: DeletionSeedIdentity) {
     },
     {
       shared: false,
+      table: "schedules",
+      values: {
+        id: i.uuid("schedules.id"),
+        projectId: i.projectId,
+        version: 1,
+        name: "fixture-name",
+        instructions: "fixture-instructions",
+        profileId: i.profileId,
+        timing: '{"days":["mon"],"time":"07:00","timeZone":"UTC"}',
+        paused: 0,
+        dueAfter: 1,
+      },
+    },
+    {
+      shared: false,
+      table: "scheduled_runs",
+      values: {
+        taskId: i.taskId,
+        scheduleId: i.uuid("scheduled_runs.scheduleId"),
+        dueAt: 1,
+        late: 0,
+      },
+    },
+    {
+      shared: false,
       table: "agent_created_tasks",
       values: {
         taskId: i.blockerTaskId,

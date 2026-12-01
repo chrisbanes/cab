@@ -190,6 +190,7 @@ import {
   taskResultPageSchema,
   sourceHoldReasonSchema,
   taskSchema,
+  schedulesReadSchema,
   type TaskWorkspaceRecords,
   taskTimelineSchema,
   taskToolOutputSchema,
@@ -327,6 +328,7 @@ import {
 } from "./task-review.js";
 import type { TaskChangeIds } from "./task-change-feed.js";
 import { type AgentAvatar, storedAvatar } from "../core/agent-avatar.js";
+import { nextDueAt } from "../core/schedules.js";
 import {
   compareRepository,
   type WorkspaceComparisonSideContent,
@@ -2953,6 +2955,47 @@ export class OperatorApi {
       return null;
     }
   }
+  /** Every schedule with its next due time and latest run. */
+  async readSchedules() {
+    const d = this.domain(),
+      schedules = d.schedules(),
+      now = this.service.scheduleNow();
+    const excluded = await this.exclusions();
+    const agent = (profileId: string | null) => {
+      if (!profileId) return null;
+      let avatar: AgentAvatar | null = null;
+      try {
+        avatar = this.avatarOrNull(d.profile(profileId).avatar);
+      } catch {}
+      return {
+        profileId,
+        name: this.safe(d.profile(profileId).name, excluded),
+        avatar,
+      };
+    };
+    return schedulesReadSchema.parse({
+      data: {
+        schedules: schedules.list().map((s) => ({
+          id: s.id,
+          projectId: s.projectId,
+          version: s.version,
+          name: this.safe(s.name, excluded),
+          instructions: this.safe(s.instructions, excluded),
+          agent: agent(s.profileId),
+          timing: s.timing,
+          paused: s.paused,
+          // An archived project's schedules run nothing until it is restored.
+          nextDueAt:
+            s.paused || d.project(s.projectId).archived === 1
+              ? null
+              : nextDueAt(s.timing, s.dueAfter ?? now),
+          lastRun: schedules.lastRun(s.id),
+        })),
+      },
+      observedAt: Date.now(),
+    });
+  }
+
   /** The task's agent: the one bound to it, otherwise the project's default agent. */
   private taskLead(task: Row, excluded: readonly string[] | undefined) {
     const d = this.domain(),
@@ -4537,6 +4580,7 @@ export class OperatorApi {
         ...d.taskInbox(taskId),
       },
       lead: this.taskLead(t, excluded),
+      scheduledRun: this.domain().schedules().run(taskId),
       leadAssignmentId,
       ...(leadAssignmentId
         ? {

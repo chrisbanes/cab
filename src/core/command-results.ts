@@ -122,6 +122,16 @@ export const permittedAgentsCommandResultSchema = z
   })
   .strict();
 
+export const scheduleCommandResultSchema = z
+  .object({
+    id,
+    projectId: id,
+    version: positiveInteger,
+    paused: z.union([z.literal(0), z.literal(1)]),
+    deleted: z.union([z.literal(0), z.literal(1)]),
+  })
+  .strict();
+
 export const deliveryCommandResultSchema = deliveryPolicySchema
   .omit({ credentialRef: true })
   .extend({
@@ -260,6 +270,9 @@ export interface DomainCommandResultMap {
   "permitted-agents.configure": z.output<
     typeof permittedAgentsCommandResultSchema
   >;
+  "schedule.create": z.output<typeof scheduleCommandResultSchema>;
+  "schedule.configure": z.output<typeof scheduleCommandResultSchema>;
+  "schedule.delete": z.output<typeof scheduleCommandResultSchema>;
   "repositories.configure": z.output<
     typeof repositoriesConfigurationCommandResultSchema
   >;
@@ -420,6 +433,13 @@ function parseCommandOutcome(
       return {
         type,
         result: parseUnchanged(permittedAgentsCommandResultSchema, value),
+      };
+    case "schedule.create":
+    case "schedule.configure":
+    case "schedule.delete":
+      return {
+        type,
+        result: parseUnchanged(scheduleCommandResultSchema, value),
       };
     case "repositories.configure":
       return {

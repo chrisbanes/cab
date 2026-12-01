@@ -32,6 +32,13 @@ const task: DomainCommandResultMap["task.create"] = {
   importedBlockers: "clear",
   title: "Task",
 };
+const schedule: DomainCommandResultMap["schedule.create"] = {
+  id: "50000000-0000-4000-8000-000000000001",
+  projectId,
+  version: 1,
+  paused: 0,
+  deleted: 0,
+};
 const profile: DomainCommandResultMap["profile.create"] = {
   id: profileId,
   version: 1,
@@ -116,6 +123,9 @@ const cases = {
     version: 1,
     candidateProfileIds: [],
   },
+  "schedule.create": schedule,
+  "schedule.configure": schedule,
+  "schedule.delete": { ...schedule, deleted: 1 },
   "github.configure": github,
   "repositories.configure": repositories,
   "status-mapping.configure": {

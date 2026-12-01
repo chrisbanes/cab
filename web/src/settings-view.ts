@@ -81,6 +81,7 @@ const sectionPages: Record<
     subtitle: "Execution runtimes, capacity and recorded holds.",
   },
   profiles: { subtitle: "Reusable agents and the runtime each one uses." },
+  schedules: { subtitle: "Routines that create an item at set times." },
   "github-discovery": {
     subtitle: "The read-only credential for listing GitHub repositories.",
   },

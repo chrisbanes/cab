@@ -139,6 +139,9 @@ export type Values = {
   blocker?: string[] | undefined;
   agent?: string | undefined;
   avatar?: string | undefined;
+  at?: string | undefined;
+  days?: string | undefined;
+  "time-zone"?: string | undefined;
   to?: string | undefined;
   "message-file"?: string | undefined;
   "answers-file"?: string | undefined;

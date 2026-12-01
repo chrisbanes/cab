@@ -25,6 +25,7 @@ import {
 import { z } from "zod";
 import { agentAvatarSchema } from "../core/agent-avatar.js";
 import { taskPrioritySchema } from "../core/task-priority.js";
+import { scheduleTimingSchema } from "../core/schedules.js";
 import {
   issueBodyLimit,
   issueCurrentBodyLimit,
@@ -253,6 +254,40 @@ export const taskAgentSchema = z
   .strict();
 const envelope = <T extends z.ZodType>(schema: T) =>
   z.object({ data: schema, observedAt: time }).strict();
+/** Every schedule, for `GET /api/operator/schedules`. */
+export const schedulesReadSchema = envelope(
+  z
+    .object({
+      schedules: z
+        .array(
+          z
+            .object({
+              id: uuid,
+              projectId: uuid,
+              version: revision,
+              name: safeText,
+              instructions: safeText,
+              /** The agent each run is given; null runs with the project's default agent. */
+              agent: taskAgentSchema.nullable(),
+              timing: scheduleTimingSchema,
+              paused: z.boolean(),
+              /** The next due time; null while paused. */
+              nextDueAt: time.nullable(),
+              lastRun: z
+                .object({ taskId: uuid, dueAt: time, late: z.boolean() })
+                .strict()
+                .nullable(),
+            })
+            .strict(),
+        )
+        .max(1000),
+    })
+    .strict(),
+);
+/** The schedule run that created a task: its due time and whether it started late. */
+export const scheduledRunSchema = z
+  .object({ scheduleId: uuid, dueAt: time, late: z.boolean() })
+  .strict();
 /** What a harness enforces and its disclosed limits; null until disclosable. */
 export const policyDisclosureSchema = z
   .object({
@@ -2221,6 +2256,8 @@ export const taskSchema = envelope(
         .strict(),
       lead: taskAgentSchema.nullable(),
       leadAssignmentId: uuid.nullable().optional(),
+      /** Set when a schedule created the task. */
+      scheduledRun: scheduledRunSchema.nullable().optional(),
       leadFeedback: z
         .object({
           mode: z.enum(["receives", "resumes", "unavailable"]),
@@ -3496,6 +3533,38 @@ export const operatorCommandSchema = z.discriminatedUnion("type", [
       runtime: profileRuntimeSchema.optional(),
       skills: profileSkillsSchema.optional(),
       avatar: agentAvatarSchema.nullable().optional(),
+    })
+    .strict(),
+  z
+    .object({
+      ...domainBase,
+      type: z.literal("schedule.create"),
+      scheduleId: uuid,
+      name: z.string().trim().min(1).max(512),
+      instructions: z.string().min(1).max(16000),
+      agentProfileId: uuid.nullable(),
+      timing: scheduleTimingSchema,
+    })
+    .strict(),
+  z
+    .object({
+      ...domainBase,
+      type: z.literal("schedule.configure"),
+      scheduleId: uuid,
+      expectedVersion: revision,
+      name: z.string().trim().min(1).max(512).optional(),
+      instructions: z.string().min(1).max(16000).optional(),
+      agentProfileId: uuid.nullable().optional(),
+      timing: scheduleTimingSchema.optional(),
+      paused: z.boolean().optional(),
+    })
+    .strict(),
+  z
+    .object({
+      ...domainBase,
+      type: z.literal("schedule.delete"),
+      scheduleId: uuid,
+      expectedVersion: revision,
     })
     .strict(),
   z
@@ -4935,6 +5004,17 @@ export const commandReceiptSchema = z.discriminatedUnion("kind", [
     })
     .strict(),
   configurationReceiptSchema,
+  z
+    .object({
+      kind: z.literal("schedule"),
+      key: uuid,
+      recorded: z.literal(true),
+      scheduleId: uuid,
+      projectId: uuid,
+      version: revision,
+      state: z.enum(["active", "paused", "deleted"]),
+    })
+    .strict(),
   z
     .object({
       kind: z.literal("domain"),

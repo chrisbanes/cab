@@ -41,6 +41,7 @@ const documented = [
   "delivery get",
   "recovery get",
   "runtime list",
+  "schedule list",
 ];
 
 /** The documented CLI3 configuration, adoption and receipt commands. */
@@ -100,6 +101,11 @@ const documentedWrites = [
   "recovery retire",
   "runtime enable",
   "runtime disable",
+  "schedule create",
+  "schedule edit",
+  "schedule pause",
+  "schedule resume",
+  "schedule delete",
 ];
 
 test("every documented browse command runs read-only with a coverage envelope", async (t) => {

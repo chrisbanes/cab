@@ -10,6 +10,7 @@ export const SETTINGS_SECTIONS = [
   { id: "projects", slug: "projects", label: "Projects" },
   { id: "runtime", slug: "runtime", label: "Runtime & recovery" },
   { id: "profiles", slug: "agents", label: "Agents" },
+  { id: "schedules", slug: "schedules", label: "Schedules" },
   {
     id: "github-discovery",
     slug: "github-discovery",
