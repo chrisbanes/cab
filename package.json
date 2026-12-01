@@ -49,6 +49,7 @@
     "escalate-auto-review:live": "node test/execution/sandbox-escalation-qualification/live-escalate-auto-review.mjs --live --one-attempt",
     "claude-escalation:live": "node test/execution/sandbox-escalation-qualification/live-claude-escalation.mjs --live --one-attempt",
     "agent-push:live": "node test/delivery/agent-push-qualification/live-agent-push.mjs --live --one-attempt",
+    "claude-login:live": "node test/execution/claude-login-qualification/live-claude-login.mjs --live --one-attempt",
     "drafting:live": "node test/execution/drafting-qualification/live-drafting.mjs",
     "recovery:live": "node test/execution/recovery-qualification/live-runtime.mjs --live",
     "planned-restart:live": "node test/execution/planned-restart-qualification/live-restart.mjs --live",

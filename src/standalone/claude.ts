@@ -108,6 +108,12 @@ export interface ClaudeRuntimeOptions {
   probeRetryMs?: number;
   /** Bounds a turn's admission checks; defaults to the 30 s settings-read bound. */
   admissionTimeoutMs?: number;
+  /**
+   * The native MCP tools (such as claude.ai connector tools) a turn may call, by full tool
+   * name. When set, cab's PreToolUse hook refuses every other non-cab MCP tool before it runs;
+   * unset, native MCP tools stay trusted. The per-agent list is not built yet (ADR-1039).
+   */
+  connectorTools?: readonly string[];
   /** Model-free check that Seatbelt can start in the turn's spawn context. */
   sandboxSelfTest?: (input: {
     workspace: string;
@@ -1906,6 +1912,9 @@ export class ClaudeRuntime implements Runtime {
       turn.pendingToolUses.set(key, queue);
       turn.pendingCount++;
     } else if (name.startsWith("mcp__")) {
+      const listed = this.options.connectorTools;
+      if (listed && !listed.includes(name))
+        return refuse(`${name} is not in this agent's connector tool list`);
       // Native deny/ask rules still apply after this hook's approval.
       return {
         hookSpecificOutput: {

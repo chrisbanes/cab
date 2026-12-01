@@ -87,6 +87,7 @@ function fixture(
     apiKeySource?: string | null;
     resolveExecutable?: () => Promise<string | null>;
     diagnostic?: "collect" | "throw" | "none";
+    connectorTools?: readonly string[];
   } = {},
 ) {
   const root = mkdtempSync(join(tmpdir(), "cab-claude-runtime-"));
@@ -140,6 +141,9 @@ function fixture(
     },
     sdk,
     resolveExecutable: options.resolveExecutable ?? (async () => fixtureClaude),
+    ...(options.connectorTools
+      ? { connectorTools: options.connectorTools }
+      : {}),
     captureProcessIdentity: async (pid) =>
       pid
         ? {
@@ -983,6 +987,50 @@ test("the PreToolUse hook allows calls inside policy and denies the rest", {
     for (const index of [1, 2, 3, 4, 5, 6]) {
       assert.equal(denied(index)?.permissionDecision, "deny");
       assert.ok(denied(index)?.permissionDecisionReason);
+    }
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test("a connector tool list lets listed native MCP tools run and refuses the rest", async () => {
+  const decisions: unknown[] = [];
+  const f = fixture({
+    connectorTools: ["mcp__claude_ai_Calendar__list_calendars"],
+    scripts: [
+      async function* (session) {
+        yield init(sessionOf(session));
+        for (const [index, name] of [
+          "mcp__claude_ai_Calendar__list_calendars",
+          "mcp__claude_ai_Calendar__list_events",
+          "mcp__other__x",
+        ].entries())
+          decisions.push(await session.hook(name, {}, `toolu_${index}`));
+        yield result(sessionOf(session));
+      },
+    ],
+  });
+  try {
+    await f.runtime.start();
+    const threadId = await f.runtime.startThread(f.workspace, []);
+    const turnId = await f.turn(threadId);
+    assert.equal(await f.runtime.waitForTurn(threadId, turnId), "completed");
+    const decision = (index: number) =>
+      (
+        decisions[index] as {
+          hookSpecificOutput?: {
+            permissionDecision: string;
+            permissionDecisionReason?: string;
+          };
+        }
+      ).hookSpecificOutput;
+    assert.equal(decision(0)?.permissionDecision, "allow");
+    for (const index of [1, 2]) {
+      assert.equal(decision(index)?.permissionDecision, "deny");
+      assert.match(
+        decision(index)?.permissionDecisionReason ?? "",
+        /not in this agent's connector tool list/,
+      );
     }
   } finally {
     await f.cleanup();
