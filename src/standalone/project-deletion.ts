@@ -6,7 +6,11 @@ import { repositoryLinkListSchema } from "../core/repository-links.js";
 import { RedactionLimitError } from "../core/redaction-limits.js";
 import { z } from "zod";
 import { transaction, type Database } from "../core/store.js";
-import { materialDigest, prBindingSchema } from "../core/delivery.js";
+import {
+  changeRequestSchema,
+  materialDigest,
+  prBindingSchema,
+} from "../core/delivery.js";
 import { projectDeletionCommandResultSchema } from "../core/command-results.js";
 import {
   DomainConflictError,
@@ -624,6 +628,17 @@ function consequences(owner: ProjectOwnership) {
         branch: pr.observation.headRef,
         changeRequestId: pr.observation.nodeId,
       })),
+    // Change requests agents opened themselves: their branches are the agents', not cab's.
+    ...(owner.rows.delivery_change_requests ?? []).map((row) => {
+      const { observation } = changeRequestSchema.parse(
+        JSON.parse(String(row.recordJson)),
+      );
+      return {
+        ...host(observation.repositoryId),
+        branch: observation.headRef,
+        changeRequestId: observation.nodeId,
+      };
+    }),
   ].map((row) => externalRemnant.parse(row));
   const affectedProjectIds = [
     ...new Set(

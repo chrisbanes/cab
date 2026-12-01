@@ -571,6 +571,10 @@ export const projectDeletionInventory = {
     columns: ["projectId", "version", "policyJson"],
     ownership: "projectId=P",
   },
+  delivery_change_requests: {
+    columns: ["taskId", "repositoryId", "number", "recordJson"],
+    ownership: "taskId in T",
+  },
   delivery_pr_bindings: {
     columns: ["taskId", "recordJson"],
     ownership:

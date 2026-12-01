@@ -512,7 +512,7 @@ export async function verifyPreparedStackResources(
   const taskIds = [m.resource.lowerTask, m.resource.upperTask];
   if (
     observed.schemaFingerprint !==
-      "dd01ad5c3ca50de8ca9ee7ecfc8edb1ac3dc023e07c61a9072edf53e032a285d" ||
+      "2f431682227fb74bac7c332cf8360b430b243f4b2f731a49765a6b3aae16596c" ||
     observed.schemaFingerprint !== host.schemaFingerprint ||
     observed.configSha256 !== host.configSha256 ||
     observed.projects.length !== 1 ||

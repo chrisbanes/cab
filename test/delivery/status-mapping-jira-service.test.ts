@@ -291,6 +291,8 @@ async function fixture(
         repositoryId: target.repositoryId,
         mode: "allow" as const,
       })),
+      // Keeps the registered PR on guarded delivery, whose settlement these tests follow.
+      { action: "pr.create", repositoryId: "R1", mode: "allow" },
     ],
     requiredChecks: [],
   });

@@ -241,9 +241,12 @@ test("failed auto-binding preserves confirmed creation, exact recovery summary a
       { number: 8 },
     ]) {
       f.setPr(patch);
+      // R2 has no code-host grants, so it is the agent-owned path, which only the lead may use.
       await assert.rejects(
         f.coordinator.registerPr(f.identity(), f.caller),
-        /Only the task lead or the same-task assignment/,
+        patch.repositoryId
+          ? /Only the task's agent may register/
+          : /Only the task lead or the same-task assignment/,
       );
       f.setPr({ repositoryId: "R1", nodeId: "P7", number: 7 });
     }

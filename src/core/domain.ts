@@ -44,6 +44,7 @@ import {
   DeliveryStore,
   deliveryPolicySchema,
   repositorySettingsSchema,
+  withdrawChangeRequestsOnReopen,
 } from "./delivery.js";
 import {
   DomainConflictError,
@@ -3491,6 +3492,8 @@ export class DomainStore {
           this.db
             .prepare("DELETE FROM source_completions WHERE taskId = ?")
             .run(command.taskId);
+        if (command.state === "open" && current.state !== "open")
+          withdrawChangeRequestsOnReopen(this.db, command.taskId);
         for (const taskId of failedDependents)
           if (!this.failedStackedBlocker(taskId))
             this.stackedBlockerCleared?.(

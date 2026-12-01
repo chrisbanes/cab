@@ -1,4 +1,5 @@
 import { initializedWorkspaceLifecycle } from "./workspace-lifecycle.js";
+import { LeadTextStore } from "./lead-text.js";
 import { UnstackStore, type UnstackRecord } from "./unstack.js";
 import { rebaseProofSchema, type RebaseProof } from "./rebase-proof.js";
 import {
@@ -900,6 +901,46 @@ export const prBindingSchema = z
     acceptedBaseRef: b.acceptedBaseRef ?? b.observation.baseRef,
   }));
 export type PrDeliveryBinding = z.output<typeof prBindingSchema>;
+/**
+ * A change request its task's agent opened itself and registered (the agent-owned path). cab
+ * only reads it; it holds completion while open.
+ */
+export const changeRequestSchema = z
+  .object({
+    taskId: z.string().uuid(),
+    projectId: z.string().uuid(),
+    /** Counts the observations that changed, so a state seen again is a new fact. */
+    revision: z.number().int().positive(),
+    observation: prObservationSchema,
+    observationDigest: z.string().length(64),
+    registeredAt: z.number(),
+    observedAt: z.number(),
+    /** Why the last read failed; the observation is the last successful one. */
+    readError: identity.nullable(),
+    /** Withdrawn when its task was reopened: no longer read and no longer counts. */
+    settled: z.boolean().optional(),
+  })
+  .strict();
+export type AgentChangeRequest = z.output<typeof changeRequestSchema>;
+/**
+ * Reopening a task withdraws every change request registered on it: none is read, holds
+ * completion or completes the task until its agent registers it again.
+ */
+export function withdrawChangeRequestsOnReopen(
+  db: Database,
+  taskId: string,
+): void {
+  if (
+    db
+      .prepare(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'delivery_change_requests'",
+      )
+      .get()
+  )
+    db.prepare(
+      "UPDATE delivery_change_requests SET recordJson = json_set(recordJson, '$.settled', json('true')) WHERE taskId = ?",
+    ).run(taskId);
+}
 export type TaskDeliveryView = ReturnType<DeliveryStore["publicTask"]>;
 /** Immutable identities for the second effect of one stacked PR create. */
 export const stackLinkIdentitySchema = z
@@ -1036,6 +1077,7 @@ export class DeliveryStore {
       materialHash TEXT NOT NULL, recordJson TEXT NOT NULL);
     CREATE INDEX IF NOT EXISTS delivery_actions_task ON delivery_actions(taskId);
     CREATE TABLE IF NOT EXISTS delivery_pr_bindings (taskId TEXT PRIMARY KEY REFERENCES domain_tasks(id), recordJson TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS delivery_change_requests (taskId TEXT NOT NULL REFERENCES domain_tasks(id), repositoryId TEXT NOT NULL, number INTEGER NOT NULL, recordJson TEXT NOT NULL, PRIMARY KEY(taskId,repositoryId,number));
     CREATE TABLE IF NOT EXISTS delivery_observations (taskId TEXT NOT NULL REFERENCES domain_tasks(id), digest TEXT NOT NULL, observationJson TEXT NOT NULL, createdAt INTEGER NOT NULL, PRIMARY KEY(taskId,digest));
     CREATE TABLE IF NOT EXISTS delivery_approval_bindings (interactionId TEXT PRIMARY KEY REFERENCES coordination_interactions(interactionId),taskId TEXT NOT NULL,assignmentId TEXT NOT NULL,taskVersion INTEGER NOT NULL,assignmentVersion INTEGER NOT NULL,conversationRevision INTEGER NOT NULL,workRevision INTEGER NOT NULL,policyVersion INTEGER NOT NULL,materialHash TEXT NOT NULL,operationId TEXT UNIQUE);
     CREATE TABLE IF NOT EXISTS delivery_waiting_work (workId TEXT PRIMARY KEY,taskId TEXT NOT NULL REFERENCES domain_tasks(id),assignmentId TEXT NOT NULL);
@@ -3106,6 +3148,140 @@ export class DeliveryStore {
       )
       .run(binding.taskId, canonicalMaterial(prBindingSchema.parse(binding)));
   }
+  /** The task's (or every open task's) agent-owned change requests, in registration order. */
+  changeRequests(taskId?: string): AgentChangeRequest[] {
+    const rows = (
+      taskId
+        ? this.db
+            .prepare(
+              "SELECT recordJson FROM delivery_change_requests WHERE taskId=? ORDER BY rowid",
+            )
+            .all(taskId)
+        : this.db
+            .prepare(
+              "SELECT c.recordJson FROM delivery_change_requests c JOIN domain_tasks t ON t.id=c.taskId WHERE t.state='open' ORDER BY c.rowid",
+            )
+            .all()
+    ) as { recordJson: string }[];
+    return rows.map((row) =>
+      changeRequestSchema.parse(JSON.parse(row.recordJson)),
+    );
+  }
+  /**
+   * Records a fresh read of an agent-owned change request, registering it when new. `changed`
+   * is true when an already registered request's observation differs from the last one. The
+   * registering agent's work waits on it, as it waits on a guarded delivery.
+   */
+  observeChangeRequestWithinTransaction(
+    taskId: string,
+    projectId: string,
+    observation: PrDeliveryObservation,
+    registrant?: RuntimeDeliveryCaller,
+  ): { record: AgentChangeRequest; changed: boolean } {
+    assertOwnedTaskWritable(this.db, taskId);
+    if (registrant)
+      this.db
+        .prepare("INSERT OR IGNORE INTO delivery_waiting_work VALUES (?,?,?)")
+        .run(registrant.workId, taskId, registrant.assignmentId);
+    const prior = this.changeRequests(taskId).find(
+      (r) =>
+        r.observation.repositoryId === observation.repositoryId &&
+        r.observation.number === observation.number,
+    );
+    if (prior && prior.observation.nodeId !== observation.nodeId)
+      throw new DomainConflictError("Change request identity changed");
+    const now = Date.now(),
+      digest = materialDigest(observation),
+      changed = prior !== undefined && prior.observationDigest !== digest;
+    const record = changeRequestSchema.parse({
+      taskId,
+      projectId,
+      revision: (prior?.revision ?? 0) + (prior && !changed ? 0 : 1),
+      observation,
+      observationDigest: digest,
+      registeredAt: prior?.registeredAt ?? now,
+      observedAt: now,
+      readError: null,
+      // Registering again brings a request withdrawn by a reopen back into play.
+      ...(prior?.settled && !registrant ? { settled: true } : {}),
+    });
+    this.saveChangeRequest(record);
+    return { record, changed };
+  }
+  /** Keeps the last observation of a request whose read failed, and records why. */
+  recordChangeRequestReadFailureWithinTransaction(
+    taskId: string,
+    observation: Pick<PrDeliveryObservation, "repositoryId" | "number">,
+    reason: string,
+  ): void {
+    assertOwnedTaskWritable(this.db, taskId);
+    const current = this.changeRequests(taskId).find(
+      (r) =>
+        r.observation.repositoryId === observation.repositoryId &&
+        r.observation.number === observation.number,
+    );
+    if (current) this.saveChangeRequest({ ...current, readError: reason });
+  }
+  private saveChangeRequest(record: AgentChangeRequest): void {
+    this.db
+      .prepare(
+        "INSERT INTO delivery_change_requests VALUES (?,?,?,?) ON CONFLICT(taskId,repositoryId,number) DO UPDATE SET recordJson=excluded.recordJson",
+      )
+      .run(
+        record.taskId,
+        record.observation.repositoryId,
+        record.observation.number,
+        canonicalMaterial(record),
+      );
+  }
+  /** Open tasks whose registered change requests are all merged or withdrawn, one at least merged. */
+  mergedChangeRequestTasks(): string[] {
+    const merged = new Map<string, boolean>();
+    for (const r of this.changeRequests()) {
+      if (r.settled) continue;
+      const state = r.observation.state;
+      if (state === "OPEN") merged.set(r.taskId, false);
+      else if (merged.get(r.taskId) !== false)
+        merged.set(
+          r.taskId,
+          merged.get(r.taskId) === true || state === "MERGED",
+        );
+    }
+    return [...merged].flatMap(([taskId, done]) => (done ? [taskId] : []));
+  }
+  /**
+   * Completes an open task once its registered change requests have merged (none open), as a
+   * provider closure does: only while nothing else holds its completion, no result review is
+   * pending and `settled` confirms its execution and operator requests are settled.
+   */
+  completeFromMergedChangeRequests(
+    taskId: string,
+    settled: () => boolean,
+  ): boolean {
+    return transaction(this.db, () => {
+      if (
+        !taskAcceptsWrites(this.db, taskId) ||
+        !this.mergedChangeRequestTasks().includes(taskId) ||
+        this.completionBlockers(taskId).length > 0 ||
+        this.db
+          .prepare(
+            "SELECT 1 FROM coordination_result_reviews WHERE taskId=? AND status='pending'",
+          )
+          .get(taskId) !== undefined ||
+        !settled()
+      )
+        return false;
+      const done = this.db
+        .prepare(
+          "UPDATE domain_tasks SET state = 'done', version = version + 1 WHERE id = ? AND state = 'open' RETURNING id",
+        )
+        .get(taskId);
+      if (!done) return false;
+      initializedWorkspaceLifecycle(this.db)?.taskStateChanged(taskId, "done");
+      new LeadTextStore(this.db).recordHandback(taskId, "done");
+      return true;
+    });
+  }
   registerPrWithinTransaction(
     caller: RuntimeDeliveryCaller,
     observation: PrDeliveryObservation,
@@ -3530,6 +3706,13 @@ export class DeliveryStore {
   ): string[] {
     const reasons = this.actionBlockers(taskId, exceptOperationId),
       binding = this.delivery(taskId);
+    // Merged and closed requests no longer hold: a request closed without a merge is withdrawn.
+    for (const r of this.changeRequests(taskId))
+      if (r.observation.state === "OPEN" && !r.settled)
+        reasons.push(
+          "change-request-open",
+          ...(r.readError ? ["delivery-provider-read-unavailable"] : []),
+        );
     if (!binding)
       return this.branchHold(taskId, null)
         ? [...reasons, "task-branch-outside-change"]

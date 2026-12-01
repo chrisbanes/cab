@@ -2045,6 +2045,12 @@ export class StandaloneService {
       await githubSynchronizer.refresh();
       await jiraSynchronizer.refresh();
       this.completeSettledProviderClosures({ githubSources, state, domain });
+      this.completeMergedChangeRequests({
+        deliveryStore,
+        state,
+        domain,
+        coordination,
+      });
       this.emitSourceHoldNotices({ githubSources, domain, coordination });
       // Nothing is published until provider reconciliation and queued-inbox
       // supersession finish; domain notifications cannot admit work.
@@ -5382,6 +5388,7 @@ export class StandaloneService {
     await started.githubSynchronizer.refresh();
     await started.jiraSynchronizer.refresh();
     this.completeSettledProviderClosures(started);
+    this.completeMergedChangeRequests(started);
     this.emitSourceHoldNotices(started);
     // The wake starts the status-mapping pass; this call does not wait for its network writes.
     await this.wakeScheduler();
@@ -5478,6 +5485,35 @@ export class StandaloneService {
               state.taskExecutionSettled(hold.taskId) &&
               !domain.publicationSending(hold.taskId),
           );
+  }
+
+  /** Completes each task whose registered change requests have merged, once nothing holds it. */
+  private completeMergedChangeRequests({
+    deliveryStore,
+    state,
+    domain,
+    coordination,
+  }: Pick<
+    Started,
+    "deliveryStore" | "state" | "domain" | "coordination"
+  >): void {
+    for (const taskId of deliveryStore.mergedChangeRequestTasks())
+      if (this.writableTask(taskId))
+        deliveryStore.completeFromMergedChangeRequests(
+          taskId,
+          () =>
+            state.taskExecutionSettled(taskId) &&
+            !domain.publicationSending(taskId) &&
+            coordination.openInteractionsForCompletion(taskId).length === 0 &&
+            domain
+              .leadBindings()
+              .filter((b) => String(b.taskId) === taskId)
+              .every(
+                (b) =>
+                  coordination.pendingEvents(String(b.assignmentId)).length ===
+                  0,
+              ),
+        );
   }
 
   private emitSourceHoldNotices({
@@ -8574,6 +8610,11 @@ export class StandaloneService {
           }
           response = coordination.recordResult(resultCall, workspaces).response;
         } else {
+          // A change request the agent just merged must not hold its completion until the next poll.
+          if (call.tool === "cab_request_completion")
+            await this.started()
+              .deliveryCoordinator.refreshChangeRequests(binding.taskId, true)
+              .catch(() => {});
           response = dispatchCoordinationTool(
             coordination,
             call as CoordinationCall,

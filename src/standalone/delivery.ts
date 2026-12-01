@@ -13,6 +13,7 @@ import {
   isServiceDeliveryCaller,
 } from "../core/delivery.js";
 import { DomainPolicyError } from "../core/domain.js";
+import { repositoryDeliveryLevel } from "../core/delivery-levels.js";
 import { mergeBlockerSentence } from "../operator/delivery-action-copy.js";
 import {
   DeliveryActionHeldError,
@@ -28,6 +29,7 @@ import {
   handbackSettlementSchema,
   HandbackSettlementRefusedError,
   materialDigest,
+  type AgentChangeRequest,
   type DeliveryActionRecord,
   type DeliveryCaller,
   type ExternalActionArguments,
@@ -72,6 +74,20 @@ import {
   StatusSkipRefusal,
 } from "./issue-tracker.js";
 
+/** The wake-up text for a changed agent-owned change request; `open` counts the task's open ones. */
+function changeRequestFeedback(o: PrDeliveryObservation, open: number): string {
+  const state = o.merged
+    ? `merged. ${open} other registered change request${open === 1 ? " is" : "s are"} still open; cab completes the task once the last one merges`
+    : o.state === "CLOSED"
+      ? "closed without a merge, so it is withdrawn"
+      : "open";
+  return `Change request #${o.number} in repository ${o.repositoryId} changed: ${state}. Checks: ${o.checks.map((c) => `${c.name}: ${c.status}`).join("; ") || "none"}. ${(
+    o.feedback ?? []
+  )
+    .slice(-10)
+    .map((f) => `${f.kind} ${f.nodeId} (${f.state}): ${f.body}`)
+    .join("\n")}\n${unresolvedThreadSummary(o)}`.trimEnd();
+}
 /** What the lead needs to know while the delivery's base change is held. */
 function baseSummary(binding: PrDeliveryBinding): string {
   return binding.baseChange
@@ -1386,9 +1402,176 @@ export class DeliveryCoordinator {
     if (!isRuntimeDeliveryCaller(caller))
       throw Error("Only an agent caller can register a PR");
     const identity = registerPrArgumentsSchema.parse(input);
-    return this.serialize([`task:${caller.taskId}`], () =>
-      this.registerPrWithinTask(identity, caller),
+    return this.serialize(
+      [`task:${caller.taskId}`],
+      (): Promise<PrDeliveryBinding | AgentChangeRequest> =>
+        !this.store.delivery(caller.taskId) &&
+        this.agentOwned(caller.projectId, identity.repositoryId)
+          ? this.registerChangeRequestWithinTask(identity, caller)
+          : this.registerPrWithinTask(identity, caller),
     );
+  }
+  /**
+   * A repository with no code-host grants is delivered by the agent itself, and must be one of
+   * the project's linked repositories; guarded delivery keeps the others, and every
+   * registration of a task that already has a guarded binding.
+   */
+  private agentOwned(projectId: string, repositoryId: string): boolean {
+    if (
+      !this.options.codeHostOf ||
+      repositoryDeliveryLevel(
+        this.store.configuration(projectId).grants,
+        repositoryId,
+      ) !== "not-set-up"
+    )
+      return false;
+    if (!this.options.codeHostOf(projectId, repositoryId))
+      throw new DomainPolicyError(
+        "forbidden",
+        `Repository ${repositoryId} is not one of this project's linked repositories`,
+      );
+    return true;
+  }
+  private async registerChangeRequestWithinTask(
+    identity: z.output<typeof registerPrArgumentsSchema>,
+    caller: Extract<DeliveryCaller, { assignmentId: string }>,
+  ): Promise<AgentChangeRequest> {
+    const lead = () => {
+      this.options.authorize(caller);
+      if (
+        (this.options.leadAssignmentId?.(caller.taskId) ??
+          caller.assignmentId) !== caller.assignmentId
+      )
+        throw new DomainPolicyError(
+          "forbidden",
+          "Only the task's agent may register its change request",
+        );
+    };
+    lead();
+    const policy = this.store.configuration(caller.projectId);
+    const observation = await this.provider(
+      caller.projectId,
+      identity.repositoryId,
+      policy,
+    ).inspectPr(identity, policy);
+    return this.store.transaction(() => {
+      lead();
+      if (
+        observation.repositoryId !== identity.repositoryId ||
+        observation.number !== identity.prNumber ||
+        observation.nodeId !== identity.expectedPrNodeId ||
+        observation.headSha !== identity.expectedHeadSha
+      )
+        throw new DomainConflictError(
+          "Change request registration material changed",
+        );
+      return this.store.observeChangeRequestWithinTransaction(
+        caller.taskId,
+        caller.projectId,
+        observation,
+        caller,
+      ).record;
+    });
+  }
+  /**
+   * Reads the open agent-owned change requests of every open task, or of one task; a changed
+   * request wakes its agent. A closed task's requests are no longer read: they are withdrawn.
+   * A read for the agent's completion request wakes it only for a request still open, since a
+   * wake would hold the completion it is making.
+   */
+  async refreshChangeRequests(
+    taskId?: string,
+    completing = false,
+  ): Promise<void> {
+    const taskIds = new Set(
+      this.store.changeRequests(taskId).map((r) => r.taskId),
+    );
+    for (const id of taskIds)
+      await this.serialize([`task:${id}`], () =>
+        this.readChangeRequests(id, completing),
+      ).catch((error) => {
+        if (this.store.isTaskWritable(id)) throw error;
+      });
+  }
+  private readChangeRequests(
+    taskId: string,
+    completing = false,
+  ): Promise<void> {
+    // Most tasks have none open: they take no project-write lease.
+    if (
+      !this.store
+        .changeRequests(taskId)
+        .some((r) => r.observation.state === "OPEN" && !r.settled)
+    )
+      return Promise.resolve();
+    const run = async (current: () => boolean) => {
+      for (const request of this.store.changeRequests(taskId)) {
+        if (
+          this.stopped ||
+          request.observation.state !== "OPEN" ||
+          request.settled ||
+          !this.store.isTaskWritable(taskId)
+        )
+          continue;
+        const p = request.observation,
+          policy = this.store.configuration(request.projectId);
+        let observation: PrDeliveryObservation;
+        try {
+          observation = await this.provider(
+            request.projectId,
+            p.repositoryId,
+            policy,
+          ).inspectPr(
+            {
+              repositoryId: p.repositoryId,
+              prNumber: p.number,
+              expectedPrNodeId: p.nodeId,
+              expectedHeadSha: p.headSha,
+            },
+            policy,
+          );
+        } catch {
+          // An unread request keeps its last observation, which still holds completion.
+          this.store.transaction(() => {
+            if (current())
+              this.store.recordChangeRequestReadFailureWithinTransaction(
+                taskId,
+                p,
+                "provider-read-unavailable",
+              );
+          });
+          continue;
+        }
+        this.store.transaction(() => {
+          if (!current()) return;
+          const { record, changed } =
+            this.store.observeChangeRequestWithinTransaction(
+              taskId,
+              request.projectId,
+              observation,
+            );
+          const open = this.store
+            .changeRequests(taskId)
+            .filter((r) => r.observation.state === "OPEN" && !r.settled).length;
+          // The last merge completes the task instead, and the agent's own completion needs no wake;
+          // a request a concurrent reopen withdrew wakes nobody.
+          if (
+            changed &&
+            !record.settled &&
+            !(observation.merged && open === 0) &&
+            (!completing || observation.state === "OPEN")
+          )
+            this.options.feedback?.(
+              taskId,
+              changeRequestFeedback(record.observation, open),
+              `change-request:${p.repositoryId}:${p.number}:${record.revision}:${record.observationDigest}`,
+            );
+        });
+      }
+    };
+    return this.options.projectWrite
+      ? this.options.projectWrite(taskId, run)
+      : run(() => true);
   }
   private async registerPrWithinTask(
     identity: z.output<typeof registerPrArgumentsSchema>,
@@ -1557,6 +1740,7 @@ export class DeliveryCoordinator {
   }
   async refresh(): Promise<void> {
     await this.reconcile();
+    await this.refreshChangeRequests();
     for (const binding of this.store
       .deliveries()
       .filter((binding) => this.store.isTaskWritable(binding.taskId)))
@@ -1732,6 +1916,7 @@ export class DeliveryCoordinator {
     taskId: string,
     exceptOperationId?: string,
   ): Promise<() => string[]> {
+    await this.readChangeRequests(taskId, true);
     const binding = this.store.delivery(taskId),
       taskVersion = this.options.taskVersion?.(taskId);
     if (!binding)

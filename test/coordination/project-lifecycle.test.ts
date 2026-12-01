@@ -391,6 +391,15 @@ for (const [kind, seed] of [
         )
         .run(w.taskId),
   ],
+  [
+    "change-request",
+    (w: Awaited<ReturnType<typeof world>>) =>
+      w.db
+        .prepare(
+          'INSERT INTO delivery_change_requests (taskId,repositoryId,number,recordJson) VALUES (?,\'R1\',3,\'{"observation":{"state":"OPEN"}}\')',
+        )
+        .run(w.taskId),
+  ],
 ] as const)
   test(`archive refuses baseline ${kind} until its owning operation settles`, async (t) => {
     const w = await world(t),

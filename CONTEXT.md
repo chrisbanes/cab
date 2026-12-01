@@ -145,13 +145,27 @@ _Avoid_: Source repository when referring to a project's linked repository
 **Managed repository**:
 cab's own bare repository for one project and one linked source checkout, which task
 worktrees are made from. It reads the checkout's objects through an alternate, so agents
-can commit in their task workspace without writing the operator's checkout.
+can commit in their task workspace without writing the operator's checkout. Its `origin`
+remote is the checkout's own, so an agent pushes from its worktree as the service user.
 _Avoid_: Clone or mirror
 
 **Change request**:
 A code host's request to merge a task branch into its base: a GitHub pull request
 or a GitLab merge request.
 _Avoid_: PR or MR when not referring to a specific code host
+
+**Registered change request**:
+A change request a task's agent opened itself on one of its project's linked repositories
+that cab grants no code-host actions, and registered with `cab_register_pr`. cab reads it
+until it merges or closes, wakes the agent when it changes, and holds the task's completion
+while it is open. A task can have several; when the last one merges, cab completes the task once nothing else
+is open on it.
+_Avoid_: Bound PR, which is guarded delivery's one change request per task
+
+**Withdrawn change request**:
+A registered change request that no longer counts toward its task: it closed without a
+merge, its task closed while it was open, or its task was reopened. cab stops reading it and
+never closes it on the code host. Its agent registers it again to bring it back.
 
 **Merge method**:
 How a change request merges on a repository: a merge commit, a squash or a rebase.

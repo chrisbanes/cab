@@ -297,7 +297,7 @@ const drainQueries: readonly [ArchiveBlocker["kind"], string, string][] = [
   ],
   [
     "change-request",
-    "SELECT taskId FROM delivery_pr_bindings WHERE taskId IN (SELECT id FROM owned_tasks) AND COALESCE(json_extract(recordJson,'$.observation.state'),'UNKNOWN') NOT IN ('CLOSED','MERGED')",
+    "SELECT taskId FROM delivery_pr_bindings WHERE taskId IN (SELECT id FROM owned_tasks) AND COALESCE(json_extract(recordJson,'$.observation.state'),'UNKNOWN') NOT IN ('CLOSED','MERGED') UNION ALL SELECT c.taskId FROM delivery_change_requests c JOIN domain_tasks t ON t.id = c.taskId WHERE c.taskId IN (SELECT id FROM owned_tasks) AND t.state = 'open' AND COALESCE(json_extract(c.recordJson,'$.settled'),0) = 0 AND COALESCE(json_extract(c.recordJson,'$.observation.state'),'UNKNOWN') NOT IN ('CLOSED','MERGED')",
     "A change request is open or its state is unknown",
   ],
   [

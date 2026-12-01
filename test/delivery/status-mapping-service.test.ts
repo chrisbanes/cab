@@ -327,7 +327,11 @@ test("a task that is not Ready, or has no Project item, gets no write", async ()
 
 const configureGrants = (
   f: Fixture,
-  grants: { action: "issue.comment"; repositoryId: string; mode: "allow" }[],
+  grants: {
+    action: "issue.comment" | "pr.create";
+    repositoryId: string;
+    mode: "allow";
+  }[],
 ) =>
   f.domain.execute({
     type: "delivery.configure",
@@ -358,8 +362,10 @@ test("removing every project.field grant leaves mapping writes working", async (
   const f = await mapped();
   try {
     await f.service.runStatusMapping();
+    // A code-host grant keeps the PR on guarded delivery, which drives the review status.
     configureGrants(f, [
       { action: "issue.comment", repositoryId: "R1", mode: "allow" },
+      { action: "pr.create", repositoryId: "R1", mode: "allow" },
     ]);
     await registerPr(f);
     await f.service.runStatusMapping();

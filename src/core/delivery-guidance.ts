@@ -26,7 +26,7 @@ export function leadDeliveryGuidance(
       case "merge-when-ready":
         return `Merge when ready: ${mergeBlockers}, perform pr.merge${using}.${method ? "" : unset}${mergeCaveat}`;
       case "not-set-up":
-        return "Not set up: no code-host actions are granted for this repository.";
+        return "Not set up: cab grants no code-host actions here, so you deliver yourself. Push your branch with git push origin, open the change request with gh pr create --head <branch> or glab mr create --source-branch <branch>, and register it with cab_register_pr; cab completes the task once every change request you registered has merged.";
       case "custom": {
         const granted = policy.grants.filter(
           (g) => isCodeHostGrant(g) && g.repositoryId === repositoryId,

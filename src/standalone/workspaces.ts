@@ -207,6 +207,23 @@ function managedRepositoryOf(
   return !!repository.sourceGitCommonDir && !!repository.gitCommonDir;
 }
 
+/**
+ * A remote URL without the secret it may embed: an HTTP(S) URL loses its user and password, and
+ * another URL its password, so an SSH user such as `git@` is kept. A scp-like path is unchanged.
+ */
+export function withoutCredentials(url: string): string {
+  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(url)) return url;
+  try {
+    const parsed = new URL(url);
+    if (!parsed.username && !parsed.password) return url;
+    parsed.password = "";
+    if (/^https?:$/i.test(parsed.protocol)) parsed.username = "";
+    return parsed.toString();
+  } catch {
+    return url;
+  }
+}
+
 /** The repository whose worktree list holds this binding's worktree. */
 function worktreeOwner(repository: TaskWorkspaceRepository): string {
   return managedRepositoryOf(repository)
@@ -924,7 +941,21 @@ export class WorkspaceManager implements TaskWorkspaceLifecycle {
       if (binding.state === "archived")
         binding = (await this.replaceRemoved(binding)) ?? binding;
 
-      if (binding.state === "ready") return this.validateReady(binding);
+      if (binding.state === "ready") {
+        // Repairs repositories made before they had an origin; a failure leaves the push to fail.
+        for (const repository of binding.repositories)
+          if (managedRepositoryOf(repository))
+            await serialized(
+              this.repositoryLocks,
+              repository.gitCommonDir,
+              () =>
+                this.ensureOrigin(
+                  repository.gitCommonDir,
+                  repository.sourceGitCommonDir!,
+                ),
+            ).catch(() => {});
+        return this.validateReady(binding);
+      }
       if (binding.state !== "provisioning") return binding;
       return this.provisionBinding(binding);
     });
@@ -2460,8 +2491,40 @@ export class WorkspaceManager implements TaskWorkspaceLifecycle {
         throw new Error(
           "Managed repository does not match its source; inspect it before recovery",
         );
+      await this.ensureOrigin(path, sourceGitCommonDir);
       return path;
     });
+  }
+
+  /**
+   * Points the managed repository's `origin` at the source checkout's, without credentials, so an
+   * agent pushes from its worktree with the service user's own Git login. `push.default current`
+   * lets a bare `git push origin` push the checked-out branch, since the read-only config can't
+   * record an upstream. A source without an origin adds none.
+   */
+  private async ensureOrigin(
+    path: string,
+    sourceGitCommonDir: string,
+  ): Promise<void> {
+    const get = (cwd: string, name: string) =>
+      this.git(
+        cwd,
+        "repository-identity",
+        "config",
+        "--get",
+        "--default=",
+        name,
+      );
+    const set = async (name: string, value: string) => {
+      if ((await get(path, name)) !== value)
+        await this.git(path, "repository-create", "config", name, value);
+    };
+    const origin = withoutCredentials(
+      await get(sourceGitCommonDir, "remote.origin.url"),
+    );
+    if (!origin) return;
+    await set("remote.origin.url", origin);
+    await set("push.default", "current");
   }
 
   /** Binds a managed worktree to the admin directory Git chose for it. */
