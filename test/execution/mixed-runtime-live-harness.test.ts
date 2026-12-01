@@ -105,16 +105,26 @@ test("the ledger refuses the turn after each per-attempt cap and the global caps
     totals: { claude: 30, codex: 10 },
   };
   assert.throws(() => reserveTurn(spent, "claude"), /global claude/);
-  const mixed = {
-    ...beginAttempt(emptyLedger(), "mixed"),
+  const codexLead = {
+    ...beginAttempt(emptyLedger(), "codex-lead"),
     totals: spent.totals,
   };
-  assert.throws(() => reserveTurn(mixed, "codex"), /global codex/);
+  assert.throws(() => reserveTurn(codexLead, "codex"), /global codex/);
   assert.equal(
-    reserveTurn({ ...mixed, totals: { claude: 29, codex: 9 } }, "claude").totals
+    reserveTurn({ ...spent, totals: { claude: 29, codex: 9 } }, "claude").totals
       .claude,
     30,
   );
+});
+
+test("a facet with no Claude turns skips the Claude-path check", async () => {
+  const { FACETS, runsClaude } = await harness();
+  for (const [facet, caps] of Object.entries(
+    FACETS as Record<string, { claude: number }>,
+  ))
+    assert.equal(runsClaude(facet), caps.claude > 0, facet);
+  assert.equal(runsClaude("codex-lead"), false);
+  assert.equal(runsClaude("claude-only"), true);
 });
 
 test("attempts are capped at two, escalate to sonnet only after a compliance failure, and keep wall-time caps", async () => {
@@ -133,12 +143,12 @@ test("attempts are capped at two, escalate to sonnet only after a compliance fai
   state = finishAttempt(state, "failed", "harness");
   assert.throws(() => beginAttempt(state, "stop"), BudgetExhausted);
   const compliance = finishAttempt(
-    beginAttempt(emptyLedger(), "mixed"),
+    beginAttempt(emptyLedger(), "codex-lead"),
     "failed",
     "model-compliance",
   );
   assert.equal(
-    beginAttempt(compliance, "mixed").attempts.mixed[1].model,
+    beginAttempt(compliance, "codex-lead").attempts["codex-lead"][1].model,
     "sonnet",
   );
   assert.throws(

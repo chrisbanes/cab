@@ -297,7 +297,7 @@ export async function setupJourney(
     instructions: "Follow the task instructions exactly and briefly.",
     capabilities: "task coordination, shell",
     runtime:
-      facet === "mixed" ||
+      facet === "codex-lead" ||
       facet === "codex-skill" ||
       facet === "codex-nested-skill" ||
       facet === "codex-decision-question" ||

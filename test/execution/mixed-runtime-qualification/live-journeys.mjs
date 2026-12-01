@@ -34,6 +34,7 @@ import {
   ROOT_PREFIX,
   readLedger,
   removeRoot,
+  runsClaude,
   scanForLeaks,
   TURN_MS,
   withAttempt,
@@ -410,15 +411,8 @@ async function inProcess(run) {
   } finally {
     recordClaudeCli([current.observed.claudeSpawns]);
   }
-  // A Codex-only facet runs no Claude query.
-  if (
-    facet !== "codex-global-skill" &&
-    facet !== "codex-skill" &&
-    facet !== "codex-nested-skill" &&
-    facet !== "codex-decision-question" &&
-    facet !== "codex-installed-plugin"
-  )
-    assertPathClaude();
+  // A facet with no Claude turns runs no Claude query.
+  if (runsClaude(facet)) assertPathClaude();
 }
 
 const nestedFacet =
@@ -1018,7 +1012,7 @@ async function coordination(current, ids, check) {
       `${harness} ${name}`,
       true,
     );
-  const leadHarness = facet === "mixed" ? "codex" : "claude";
+  const leadHarness = facet === "codex-lead" ? "codex" : "claude";
   if (facet === "claude-only") {
     const question = await waitUntil(
       () => {

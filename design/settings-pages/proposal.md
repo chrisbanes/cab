@@ -24,7 +24,7 @@ The source audit includes all href helpers and literal Settings callers, push pa
 
 ## Recommendation
 
-Keep the nine existing sections and their order. Give each a page with persistent
+Keep the existing sections and their order. Give each a page with persistent
 Settings navigation. Keep the
 three credential pages separate: GitHub discovery, GitLab host credentials and CLI
 credentials have different authority and lifecycle. Combining them would save two
@@ -58,7 +58,7 @@ crumb back to its concrete route (Agents, Projects or Runtime); the final crumb 
 plain text. Preserve the special first-project setup header and Overview return.
 
 Through 759px, a full-width house-style Button labelled **Sections · Projects**
-(or the current section) appears below the page header. It uses `aria-expanded` and `aria-controls` for one labelled navigation list. Opening it exposes all nine
+(or the current section) appears below the page header. It uses `aria-expanded` and `aria-controls` for one labelled navigation list. Opening it exposes all eight
 ordinary links in document flow, with 44px minimum targets; activating a link navigates
 immediately and closes it on arrival. It does not navigate on arrow keys or require
 Go. The current section remains visible when closed. At short heights, the document
@@ -110,7 +110,6 @@ Preserve unrelated query parameters. A rewrite must not add a Back-button loop.
 | Projects; `/settings#projects` | `/settings/projects` | `settingsSectionHref("projects")`; project setup return; project detail and create crumbs |
 | Runtime summary; `/settings#runtime` | `/settings/runtime` | `settingsSectionHref("runtime")`; remove summary step |
 | Agents; `/settings#profiles` | `/settings/agents` | `settingsSectionHref("profiles")` keeps internal id; profile-config return and agent crumbs |
-| Routing; `/settings#routing` | `/settings/routing` | Each row still links `/projects/:id/settings?tab=routing` |
 | GitHub discovery; `/settings#github-discovery` | `/settings/github-discovery` | Project setup and Getting started links |
 | GitLab credentials; `/settings#gitlab-credentials`, including literal `delivery-config.tsx` link | `/settings/gitlab-credentials` | Preserve host credential controls |
 | CLI credentials; `/settings#cli-credentials` | `/settings/cli-credentials` | Preserve issue/rotate/revoke controls |
@@ -153,7 +152,6 @@ bound for project configuration reads and individual Retry controls.
 | Projects | `/api/operator/projects/:id/configuration` per visible project; `/api/operator/source-observations`; `/api/operator/runtime` for each project's recorded-hold indicator; `/api/operator/workspace?includeArchived=true` only when Show archived is selected | Credential, readiness and notification reads |
 | Runtime & recovery | `/api/operator/runtime`; retain existing action-time preflight re-reads and assignment recovery evidence reads on its separate detail page | Project configuration fan-out, observations, discovery |
 | Agents | Shared workspace profiles; no additional section read | Runtime endpoint: displayed runtime comes from each profile's workspace value |
-| Routing | `/api/operator/projects/:id/configuration` for the listed projects | Observations, runtime, all credential reads |
 | GitHub discovery | `/api/operator/discovery` once | Readiness's second discovery read |
 | GitLab credentials | `/api/operator/code-host-credentials` | Other credentials, discovery, readiness |
 | CLI credentials | `client.credentials()` (`/api/operator/credentials`) | Other sections' reads; one-time secret remains session-only |
@@ -162,7 +160,7 @@ bound for project configuration reads and individual Retry controls.
 
 Shared App reads are session bootstrap, workspace, task list, Inbox summary outside Inbox, and authenticated live updates. They are not section fan-out and are not a zero-request promise. Header Refresh retains existing shared refresh plus the mounted page's hooks; no hidden section subscribes. Action-time rereads (Runtime confirmation preflight, credential list reconciliation, recovery-options evidence) remain attached to their actual action, not eager section entry. Runtime assignment detail additionally reads its task/evidence; it does not cause all assignment evidence to load on the section page.
 
-Initial resource states `empty`/`loading` show loading, not empty-success data. A failure without data is error/Retry. Refresh with prior data is stale/pending; a failed refresh keeps prior data visibly stale with error. Existing `ResourceController` abort/generation fencing and authentication scope must continue to reject late replies and clear unauthenticated data. Per-project configuration failures stay independent, with Retry for that project; the four-worker bound covers Projects and Routing. Source-observation failure is Unavailable, never fabricated “Not synced”. Runtime hold information remains attributed to its read; missing/stale runtime evidence must not be presented as a confirmed zero holds.
+Initial resource states `empty`/`loading` show loading, not empty-success data. A failure without data is error/Retry. Refresh with prior data is stale/pending; a failed refresh keeps prior data visibly stale with error. Existing `ResourceController` abort/generation fencing and authentication scope must continue to reject late replies and clear unauthenticated data. Per-project configuration failures stay independent, with Retry for that project; the four-worker bound covers Projects. Source-observation failure is Unavailable, never fabricated “Not synced”. Runtime hold information remains attributed to its read; missing/stale runtime evidence must not be presented as a confirmed zero holds.
 
 `ConfigurationDrafts` remains App-owned: preserve editing, rejection/conflict, sending, recorded and unknown outcomes across section navigation. An unknown command keeps its original frozen request identity and reconciliation action; remounting must not create a second send or imply a save succeeded. Discovery's cross-surface unsettled-save hold remains effective between Readiness and discovery. Private reveals remain session/owner-scoped and abort on departure; one-time CLI issuance secrets stay session-only, with no new persistence guarantee. Navigation neither sends nor discards a draft, clears an execution/source hold, changes approval policy nor widens repository access.
 
@@ -179,7 +177,7 @@ These are estimates of reviewable slices, not elapsed-time promises. They belong
 to a subsequent implementation task.
 
 1. **Route and entry contract (medium):** central section-id → route mapping;
-   `/settings` resolver and legacy rewrites; register all nine routes in the
+   `/settings` resolver and legacy rewrites; register all eight routes in the
    client known-route allow-list, pathname dispatch and server shell matcher
    (`src/standalone/operator-web.ts`).
    Update listed href callers, push URL, header crumbs, parent/back targets and
@@ -217,7 +215,7 @@ with the implementation.
 
 Accepted foundation wording, now part of the foundations in `design/DESIGN.md`:
 
-> Global Settings uses a stable nine-link section navigation. Desktop content retains the 176px local column within the existing 232px/48px shell. Through 759px a house Button exposes the same ordinary links inline, reports expanded state, and keeps the current section visible while closed. At 760px local links remain visible; the global drawer threshold stays 1120px. Phone controls retain 44px targets. Section route, page title, current link, ancestor crumbs and parent Back agree. New navigation focuses its heading; saved browser-history restoration and reader interaction take precedence over delayed target landing.
+> Global Settings uses a stable eight-link section navigation. Desktop content retains the 176px local column within the existing 232px/48px shell. Through 759px a house Button exposes the same ordinary links inline, reports expanded state, and keeps the current section visible while closed. At 760px local links remain visible; the global drawer threshold stays 1120px. Phone controls retain 44px targets. Section route, page title, current link, ancestor crumbs and parent Back agree. New navigation focuses its heading; saved browser-history restoration and reader interaction take precedence over delayed target landing.
 
 This changes navigation composition, not tokens, typography, colour, global drawer or density foundations. Fixtures keep compact panels, 13px body text and visible state words; no form redesign or unrelated copy programme is included.
 
@@ -227,11 +225,11 @@ Each choice below states the adopted design and its alternative:
 
 | Choice | Recommendation and credible alternative | Consequence for later work |
 | --- | --- | --- |
-| Grouping | Keep nine sections. Combining the three credentials saves two rows but mixes authority/lifecycles and eager reads; combining Projects/Routing saves one row but hides the cross-project routing directory or expands Projects' concern. | Grouping changes composition, loader allocation and compatibility destinations; medium estimate may increase. |
+| Grouping | Keep the sections separate. Combining the three credentials saves two rows but mixes authority/lifecycles and eager reads. | Grouping changes composition, loader allocation and compatibility destinations; medium estimate may increase. |
 | Runtime | Open the existing page directly. Retaining a summary keeps a shorter glanceable entry but adds a click and an additional runtime-read consumer. | Direct reuse is the smaller medium slice; summary needs its own evidence. |
 | Root | Workspace-based Readiness iff turnStarted is false; otherwise Projects, including successful unknown state. Initial failure remains Retry. A link-only overview avoids choosing a default but adds an interaction and screen. | Overview adds a page; neither alternative permits a failure-to-empty inference or background redirect. |
 | Phone | House Button plus inline ordinary links. Always-visible wrapped links remove the reveal tap but push content down; a house Sheet/drawer saves vertical space but adds overlay/focus/Back interactions alongside global navigation. Native details/summary is simpler HTML but navigation announcements vary across browser/AT combinations. | A drawer materially expands focus and history validation; inline disclosure is bounded. |
-| Order | Stable Projects → Runtime → Agents → Routing → GitHub discovery → GitLab credentials → CLI credentials → Notifications → Readiness. Readiness first is a landing choice, not a reorder. | Dynamic order recreates displacement/focus work; keep the medium slice bounded. |
+| Order | Stable Projects → Runtime → Agents → GitHub discovery → GitLab credentials → CLI credentials → Notifications → Readiness. Readiness first is a landing choice, not a reorder. | Dynamic order recreates displacement/focus work; keep the medium slice bounded. |
 | Crumbs and Back | Link concrete ancestor sections; final crumb is text. Parent Back follows that hierarchy; browser Back restores its own entry. An alternative generic Settings parent is simpler but may resolve to a different section before first turn. | Concrete parents need focused header/Back tests; no existing create/detail URL rename. |
 | Foundations | Adopt the wording above with the navigation choices. Alternative: retain the current long-index foundation. | DESIGN, SPEC and user flows describe the implemented navigation. |
 

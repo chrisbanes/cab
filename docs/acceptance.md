@@ -397,7 +397,7 @@ denial.
 | ID | Given / when | Required observable result | Layer |
 | --- | --- | --- | --- |
 | C5-1 | Claude lead on a disposable repository | The lead asks a question through `cab_ask_question`, receives the operator's answer, reports a result and requests completion, and the task finalizes | Service + Claude runtime |
-| C5-2 | Codex lead on a disposable repository | The Codex lead reports a result and requests completion, and the task finalizes | Service + Codex runtime |
+| C5-2 | Codex lead on a disposable repository (`codex-lead` facet) | The Codex lead reports a result and requests completion, and the task finalizes | Service + Codex runtime |
 | C5-3 | Stop a running Claude turn; separately, kill the service mid-turn and restart | Stop is observed or the hold stays visible with the writer hold. After the crash and restart, no turn starts on its own: until held-turn release ([ADR-1032](adr/1032-cab-proves-operator-confirms.md)) the task reads `uncertain` with `turn-release-pending` and the crashed turn keeps its writer and capacity holds, which are released only when the runtime reports the turn ended, cab verifies the exit of the turn's own Claude CLI process (process ID, start time and boot ID) or 30 minutes pass with no runtime event or callback for it; a restart alone releases nothing. The crashed turn's request stays held until an explicit Start again, which resumes the latest completed turn's session and delivers the crashed batch exactly once; nothing retries automatically | Service + Claude runtime |
 | C5-4 | Sandboxed Bash in a Claude turn reads its environment | The subprocess token scrub is qualified, or any residual exposure is recorded as a disclosed limit | Claude runtime |
 
@@ -636,8 +636,9 @@ evidence. Per-scenario dispositions for A01–A30 and R01–R10 are in the
   driver (`npm run mixed-runtime:live`) passed each journey on Claude Code `2.1.296` (scrub,
   Stop and crash on their second attempt after harness repairs, Stop on `sonnet`): Claude-only, Codex lead with a Claude worker, Stop, and a service crash
   recovered through the service seam (no operator route) on the same session. The
-  crash journey now expects held-turn release and Start again instead, which is not
-  yet re-qualified live. The token scrub is qualified for sandboxed Bash only. Untested surfaces, including
+  crash journey now expects held-turn release and Start again instead, and C5-2 now
+  runs as the `codex-lead` facet (a Codex lead alone, since delegation was removed);
+  neither is yet re-qualified live. The token scrub is qualified for sandboxed Bash only. Untested surfaces, including
   the launchd-installed service, other platforms and token expiry, remain limits.
   Evidence: [Claude journeys](evidence/issue-827-claude-journeys-2026-10-12.md).
 
