@@ -29,11 +29,13 @@ export function exhaustibleRuntime() {
       runtime.crash();
       for (const delay of [30_000, 120_000, 600_000]) {
         const before = gate.starts;
-        clock.advance(delay);
-        await settle(
-          () => gate.starts !== before,
-          () => ({ starts: gate.starts }),
-        );
+        // A retry only starts when its sleep fires; a runtime already partway through the
+        // schedule has nothing due at the later delays, so only wait when a sleep fired.
+        if (clock.advance(delay) > 0)
+          await settle(
+            () => gate.starts !== before,
+            () => ({ starts: gate.starts }),
+          );
         // Lets the turn just started finish queuing follow-up work; nothing observable to wait on.
         await flush();
       }

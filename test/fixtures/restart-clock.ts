@@ -55,15 +55,18 @@ export class ManualRestartClock implements SupervisorClock {
     return this.abortedCount;
   }
 
-  /** Moves both clocks, firing every sleeper whose deadline has passed. */
+  /** Moves both clocks, firing every sleeper whose deadline has passed; returns how many fired. */
   advance(milliseconds: number) {
+    let fired = 0;
     this.now += milliseconds;
     this.wall += milliseconds;
     for (const sleeper of [...this.sleepers])
       if (this.now >= sleeper.deadline) {
         this.sleepers.delete(sleeper);
         sleeper.resolve();
+        fired++;
       }
+    return fired;
   }
 }
 
