@@ -134,7 +134,7 @@ export function claudePolicyDisclosure(
 export const codexConnectorServersLine =
   "A turn gets only the servers from the service user's Codex configuration that its agent's connector tool list grants, none by default. cab turns every other server, plugin server and app off for the thread, withholds a granted server's tools that send or delete, and refuses a thread offering more.";
 const codexConnectorServersLimit =
-  "A Codex server is granted whole; its tools that send or delete are withheld by name only. Disabling a plugin to remove its servers also removes its skills from cab turns.";
+  "A Codex server is granted whole and its calls are approved; its tools that send or delete are withheld by name only. Disabling a plugin to remove its servers also removes its skills from cab turns.";
 
 /** What cab enforces on Claude MCP tools (ADR-1039). */
 export const claudeConnectorToolsLine =

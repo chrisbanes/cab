@@ -131,7 +131,10 @@ test("a Codex thread gets only its granted servers, without their tools that sen
     assert.deepEqual(start?.params.config, {
       plugins: { "record-and-replay@openai-bundled": { enabled: false } },
       mcp_servers: {
-        arr: { disabled_tools: ["radarr_delete_queue_item"] },
+        arr: {
+          default_tools_approval_mode: "approve",
+          disabled_tools: ["radarr_delete_queue_item"],
+        },
         homeassistant: { enabled: false },
       },
       features: { apps: false },

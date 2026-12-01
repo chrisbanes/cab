@@ -121,6 +121,10 @@ const overrides = (config = {}) => ({
       .filter(([, value]) => value.disabled_tools)
       .map(([name, value]) => [name, [...value.disabled_tools].sort()]),
   ),
+  approvedServers: Object.entries(config.mcp_servers ?? {})
+    .filter(([, value]) => value.default_tools_approval_mode === "approve")
+    .map(([name]) => name)
+    .sort(),
   appsOff: config.features?.apps === false,
 });
 

@@ -89,7 +89,7 @@ type McpServerInventory = z.infer<typeof mcpServerPage>["data"];
 
 /**
  * Thread config that leaves only the granted servers from the user's `mcp_servers`, without
- * their tools that send or delete. Overrides merge into the user's configuration, so every
+ * their tools that send or delete, and with their calls approved. Overrides merge into the user's configuration, so every
  * other server is switched off by name: a plugin's servers by disabling the plugin (a plugin
  * server can't be granted), and apps by their feature.
  */
@@ -106,9 +106,13 @@ export function mcpServerConfig(
     else if (!granted.includes(server.name))
       servers[server.name] = { enabled: false };
     else {
+      // A turn's approval policy is never, so Codex refuses an MCP call that needs approval;
+      // the grant is the approval.
       const refused = Object.keys(server.tools).filter(toolSendsOrDeletes);
-      if (refused.length > 0)
-        servers[server.name] = { disabled_tools: refused };
+      servers[server.name] = {
+        default_tools_approval_mode: "approve",
+        ...(refused.length > 0 ? { disabled_tools: refused } : {}),
+      };
     }
   }
   return {

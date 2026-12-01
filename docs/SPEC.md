@@ -2215,7 +2215,10 @@ servers: every other configured server is set `enabled = false`, each plugin tha
 server is disabled (a plugin server can't be granted, and disabling the plugin also
 removes its skills from that turn), apps are switched off (`features.apps = false`), and
 a granted server's tools that send or delete, by the rule above applied to the tool's own
-name, are set as its `disabled_tools`. With no grant a Codex turn gets no MCP server. cab
+name, are set as its `disabled_tools`. A granted server's calls are approved
+(`default_tools_approval_mode = "approve"`): Codex turns run with approval policy never,
+under which Codex refuses an MCP call that needs approval, so the grant is the approval. A
+per-tool `approval_mode` in the user's configuration still applies. With no grant a Codex turn gets no MCP server. cab
 then lists the thread's servers and refuses the turn before it starts if the thread still
 offers a tool from a server that isn't granted, from a plugin, or that sends or deletes.
 A thread still loaded in the App Server keeps the servers it loaded with, so when its
