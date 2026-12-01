@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { randomUUID } from "node:crypto";
+import { builtInProject } from "../../src/core/project-names.js";
 import {
   ageLabel,
   assignmentChain,
@@ -140,6 +141,7 @@ const item = (
 test("a request leads with its question or exact action and keeps only the reasons the operator needs", () => {
   const base = {
     taskTitle: "Guide",
+    projectId: randomUUID(),
     projectName: "Docs",
     reason: "Operator answer requested",
     attentionCode: null,
@@ -190,11 +192,30 @@ test("a request leads with its question or exact action and keeps only the reaso
     requestHeading({ ...base, kind: "question", headline: null }),
     { title: "Guide", subtitle: "Docs", reason: null },
   );
+  // The built-in project reads as no project.
+  const builtIn = {
+    ...base,
+    projectId: builtInProject.id,
+    projectName: "Personal",
+  };
+  assert.deepEqual(
+    requestHeading({
+      ...builtIn,
+      kind: "question",
+      headline: "Pick an audience",
+    }),
+    { title: "Pick an audience", subtitle: "Guide", reason: null },
+  );
+  assert.deepEqual(
+    requestHeading({ ...builtIn, kind: "question", headline: null }),
+    { title: "Guide", subtitle: null, reason: null },
+  );
 });
 
 test("a long or multi-line stored headline is one line with its full text kept", () => {
   const base = {
     taskTitle: "Guide",
+    projectId: randomUUID(),
     projectName: "Docs",
     reason: "Operator answer requested",
     attentionCode: null,
@@ -224,6 +245,7 @@ test("a request with neither headline nor task title has no title, so the page w
       kind: "question",
       headline: null,
       taskTitle: null,
+      projectId: randomUUID(),
       projectName: "Docs",
       reason: null,
       attentionCode: null,

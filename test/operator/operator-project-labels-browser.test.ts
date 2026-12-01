@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { builtInProject } from "../../src/core/project-names.js";
 import { randomUUID } from "node:crypto";
 import { chromium, type Browser, type Page } from "playwright";
 import { browserSuite } from "../fixtures/browser-diagnostics.js";
@@ -25,29 +26,34 @@ const sidebarLinks = (page: Page) =>
     'nav[aria-label="Operator navigation"]:visible a[href^="/projects/"]:not([href$="/settings"])',
   );
 
+/** Sidebar project links as [href, text], without the built-in project's. */
 async function sidebar(page: Page) {
-  return (await sidebarLinks(page).evaluateAll((links) =>
-    links.map((link) => [
-      link.getAttribute("href"),
-      (link.querySelector(".nav-label")?.textContent ?? "")
-        .replace(/\s+/g, " ")
-        .trim(),
-    ]),
-  )) as [string, string][];
+  return (
+    (await sidebarLinks(page).evaluateAll((links) =>
+      links.map((link) => [
+        link.getAttribute("href"),
+        (link.querySelector(".nav-label")?.textContent ?? "")
+          .replace(/\s+/g, " ")
+          .trim(),
+      ]),
+    )) as [string, string][]
+  ).filter(([href]) => href !== `/projects/${builtInProject.id}`);
 }
 
-/** The options of a labelled select as [value, text], without its placeholder. */
+/** The options of a labelled select as [value, text], without its placeholder or the built-in project. */
 async function options(page: Page, label: string) {
-  return (await page
-    .getByRole("combobox", { name: label, exact: true })
-    .evaluate((select) =>
-      [...(select as HTMLSelectElement).options]
-        .filter((option) => option.value)
-        .map((option) => [
-          option.value,
-          option.text.replace(/\s+/g, " ").trim(),
-        ]),
-    )) as [string, string][];
+  return (
+    (await page
+      .getByRole("combobox", { name: label, exact: true })
+      .evaluate((select) =>
+        [...(select as HTMLSelectElement).options]
+          .filter((option) => option.value)
+          .map((option) => [
+            option.value,
+            option.text.replace(/\s+/g, " ").trim(),
+          ]),
+      )) as [string, string][]
+  ).filter(([value]) => value !== builtInProject.id);
 }
 
 test("same-named projects stay distinguishable in the sidebar, selects and Inbox", async (_t, j) => {

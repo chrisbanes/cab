@@ -1,3 +1,4 @@
+import { isBuiltInProject } from "../../src/core/project-names.js";
 import {
   CircleQuestionMark,
   ClipboardCheck,
@@ -78,10 +79,12 @@ export function inboxSummaryOf(state: {
     ? {
         // One per item, as Needs you lists them, plus each problem without one.
         count: itemTotal(state.data.items),
-        // A runtime or maintenance item names no project, so it never adds one.
+        // A runtime or maintenance item, or one in the built-in project, adds no project.
         projects: new Set(
           state.data.items.flatMap((item) =>
-            "projectId" in item ? [item.projectId] : [],
+            "projectId" in item && !isBuiltInProject(item.projectId)
+              ? [item.projectId]
+              : [],
           ),
         ).size,
       }

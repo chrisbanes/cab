@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { builtInProject } from "../../src/core/project-names.js";
 import { randomUUID } from "node:crypto";
 import { chromium, type Browser, type Locator, type Page } from "playwright";
 import {
@@ -399,9 +400,13 @@ test("uncertain effect and independent Stop remain visible after restart; expire
     .fill("Retain the supplied outcome");
   const tasksBefore = f.service.domain().tasks(f.projectId).length;
   f.advanceClock(61_000);
-  // Clearing the sole default reselects it and rereads its options.
-  const expiredOptions = page.waitForResponse(optionsUrl);
-  await page.getByLabel("Project", { exact: true }).selectOption("");
+  // Choosing another project reads its options, which finds the expired session.
+  const expiredOptions = page.waitForResponse(
+    `${web.origin}/api/operator/projects/${builtInProject.id}/composer-options`,
+  );
+  await page
+    .getByLabel("Project", { exact: true })
+    .selectOption(builtInProject.id);
   assert.equal((await expiredOptions).status(), 401);
   await page.getByLabel("Password").waitFor();
   assert.equal(f.scripted.state.writes, 0);

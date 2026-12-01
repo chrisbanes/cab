@@ -1,3 +1,4 @@
+import { shownProjectName } from "./tasks.js";
 import { Textarea } from "./ui/textarea.js";
 import { AgentChip } from "./agent-chip.js";
 import type { OperatorCommand } from "../../src/operator/contracts.js";
@@ -405,8 +406,9 @@ export function Inbox({
               : `${count} unresolved across ${projectCount} project${projectCount === 1 ? "" : "s"}`;
   const detailTitle = single && selected ? heading : null,
     detailSubtitle =
-      (selected && isTaskInboxItem(selected) ? selected.projectName : null) ??
-      undefined,
+      (selected && isTaskInboxItem(selected)
+        ? shownProjectName(selected.projectId, selected.projectName, null)
+        : null) ?? undefined,
     detailTask =
       selected && isTaskInboxItem(selected) ? selected.taskId : undefined,
     detailRuntime = Boolean(selected && !isTaskInboxItem(selected));

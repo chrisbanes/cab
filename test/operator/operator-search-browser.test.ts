@@ -646,7 +646,7 @@ test("in-flight exact reply becomes original-key reconciliation across same-task
       .click();
     await arrival;
     // The project page lists its tasks now that the cross-project list is gone.
-    await page.locator(".nav-project").first().click();
+    await page.locator(`.nav-project[href="/projects/${a.projectId}"]`).click();
     await page.locator(".work-toolbar").waitFor();
     await page
       .getByRole("link", { name: "Pending entry task", exact: true })

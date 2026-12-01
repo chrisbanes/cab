@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
+import { builtInProject } from "../../src/core/project-names.js";
 import { OperatorApi } from "../../src/standalone/operator-api.js";
 import { seedExecutionDiagnostics } from "../fixtures/execution-diagnostics.js";
 import { wrapTaskExclusions } from "../fixtures/exclusions-hook.js";
@@ -53,9 +54,11 @@ test("list, project, Inbox and composer reads traverse retained instruction revi
     });
     return taskId;
   });
+  // Every retained revision, the built-in project's included.
   const revisions =
     Number(d.profile(profileId).version) +
-    Number(d.project(projectId).instructionsRevision);
+    Number(d.project(projectId).instructionsRevision) +
+    Number(d.project(builtInProject.id).instructionsRevision);
   assert.ok(revisions >= 3);
 
   let reads = 0;

@@ -47,6 +47,7 @@ import {
   parseTaskFilters,
   rememberedTaskQuery,
   rememberTaskFilters,
+  rowProjectName,
   capacityNotice,
   taskColumn,
   taskDetailHref,
@@ -147,7 +148,7 @@ export function TaskRow({
         {task.title ?? "Title unavailable"}
       </a>
       <p className="metadata muted task-project-metadata">
-        {task.project.name ?? "Project name unavailable"} · {identity(task)}
+        {[rowProjectName(task), identity(task)].filter(Boolean).join(" · ")}
       </p>
       <p className="body task-status">
         <TaskStateMark task={task} />
@@ -202,7 +203,7 @@ export function TaskCard({
           {readyButBlocked(task) && <ColumnMark column="Ready" />}
         </div>
         <p className="metadata muted task-project-metadata">
-          {task.project.name ?? "Project name unavailable"} ·{" "}
+          {rowProjectName(task) && <>{rowProjectName(task)} · </>}
           {url ? (
             <a
               className="task-identity"
@@ -553,16 +554,9 @@ export function TaskViews({
         // Project pages say "no matches" in the toolbar's count line, which the phone Board only reads aloud.
         !(inScope && !(phone && filters.view === "board")) && (
           <p className="body empty-state">
-            {inScope ? (
-              "No items match these filters."
-            ) : workspace?.data.projects.length ? (
-              "Ready for your first item. Create an outcome or save a draft."
-            ) : (
-              <>
-                No projects yet.{" "}
-                <a href="/getting-started">See getting started</a>
-              </>
-            )}
+            {inScope
+              ? "No items match these filters."
+              : "Ready for your first item. Create an outcome or save a draft."}
           </p>
         )}
       {filters.view === "board" ? (

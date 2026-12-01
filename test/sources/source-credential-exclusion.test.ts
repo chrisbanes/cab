@@ -329,10 +329,15 @@ test("source-only production factory previews, imports, fails closed and recover
     globalThis.fetch = previousFetch;
   });
   const missing = await f.api.readSourceObservations();
-  assert.equal(missing.data.projects[0]?.selections.length, 0);
+  assert.equal(
+    missing.data.projects.find((p) => p.projectId === f.projectId)?.selections
+      .length,
+    0,
+  );
   f.configure(null);
-  const blocked = (await f.api.readSourceObservations()).data.projects[0]
-    ?.selections[0];
+  const blocked = (await f.api.readSourceObservations()).data.projects.find(
+    (p) => p.projectId === f.projectId,
+  )?.selections[0];
   assert.equal(blocked?.credentialReason, "missing-credential");
   assert.equal(blocked?.lastAttemptAt, null);
   assert.equal(blocked?.lastSuccessfulAt, null);
@@ -492,8 +497,9 @@ test("source-only production factory previews, imports, fails closed and recover
     f.service.domain().admission(localId).reasons.includes("local-dependency"),
   );
   assert.equal(
-    (await f.api.readSourceObservations()).data.projects[0]?.selections[0]
-      ?.credentialReason,
+    (await f.api.readSourceObservations()).data.projects.find(
+      (p) => p.projectId === f.projectId,
+    )?.selections[0]?.credentialReason,
     "gh-not-signed-in",
   );
   const clearKey = randomUUID();
@@ -954,9 +960,14 @@ for (const consumer of ["configuration", "observations"] as const)
       assert.equal(response.data.source.selections[0]?.active, true);
       assert.equal(response.data.source.credential?.usable, true);
     } else {
-      assert.equal(response.data.projects[0]?.credential?.usable, true);
       assert.equal(
-        response.data.projects[0]?.selections[0]?.credentialReason,
+        response.data.projects.find((p) => p.projectId === f.projectId)
+          ?.credential?.usable,
+        true,
+      );
+      assert.equal(
+        response.data.projects.find((p) => p.projectId === f.projectId)
+          ?.selections[0]?.credentialReason,
         null,
       );
     }

@@ -1,3 +1,4 @@
+import { builtInProject } from "../../src/core/project-names.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
@@ -24,9 +25,11 @@ import {
   taskReasons,
   taskRouteSubtitle,
   visibleBoardColumns,
+  shownProjectName,
   visibleColumns,
 } from "../../web/src/tasks.js";
 import {
+  inboxSummaryOf,
   interventionRequester,
   requestActionLabel,
   requestHref,
@@ -260,6 +263,17 @@ test("capacity is stated once for the visible work, never per task", () => {
   assert.equal(
     capacityNotice([summary({ projectUsage: 10, projectName: null })]),
     `Capacity is full for Project name unavailable; ${rechecks}`,
+  );
+  // The built-in project reads as no project.
+  const loose = summary({
+    projectUsage: 10,
+    projectId: builtInProject.id,
+    projectName: builtInProject.name,
+  });
+  assert.equal(capacityNotice([loose]), `Capacity is full; ${rechecks}`);
+  assert.equal(
+    capacityNotice([loose, a]),
+    `Capacity is full for Alpha; ${rechecks}`,
   );
   // The global limit wins over a project limit.
   assert.equal(
@@ -497,4 +511,33 @@ test("a held turn with no saved turn ID says quiet time won't release it and nam
     { ...held, intentState: "resolved-failed" },
   ])
     assert.equal(unsavedTurnHoldText([record]), null);
+});
+
+test("the built-in project reads as no project in names and the Inbox's project count", () => {
+  assert.equal(shownProjectName(builtInProject.id, "Personal"), null);
+  assert.equal(shownProjectName("p", "Docs"), "Docs");
+  assert.equal(shownProjectName("p", null), "Project name unavailable");
+  assert.equal(shownProjectName("p", null, null), null);
+  const item = (id: string, projectId: string) => ({
+    id,
+    kind: "question" as const,
+    projectId,
+    taskId: id,
+  });
+  const projectId = "11111111-1111-4111-8111-111111111111";
+  assert.deepEqual(
+    inboxSummaryOf({
+      data: {
+        complete: true,
+        unavailable: false,
+        items: [
+          item("a", projectId),
+          item("b", builtInProject.id),
+          item("c", builtInProject.id),
+        ],
+      },
+      error: null,
+    }),
+    { count: 3, projects: 1 },
+  );
 });

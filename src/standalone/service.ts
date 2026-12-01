@@ -1232,6 +1232,7 @@ export class StandaloneService {
         ],
       );
       domain.migrate();
+      domain.ensureBuiltInProject();
       new WorkspaceLifecycleStore(db).recoverInterruptedOperations();
       let diagnostics: ExecutionDiagnosticsStore | undefined;
       try {

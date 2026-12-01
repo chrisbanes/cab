@@ -1,4 +1,5 @@
 import { attentionNext } from "../../src/operator/attention.js";
+import { isBuiltInProject } from "../../src/core/project-names.js";
 import { ruleText, unmetReason } from "../../src/operator/readiness-text.js";
 import {
   taskListPageSchema,
@@ -369,9 +370,11 @@ export function capacityNotice(tasks: readonly TaskListSummary[]) {
   if (held.some((t) => t.capacity.globalUsage >= t.capacity.globalLimit))
     return `Capacity is full; ${rechecks}`;
   const names = new Set(
-    held.map((t) => t.project.name ?? "Project name unavailable"),
+    held.flatMap((t) => shownProjectName(t.projectId, t.project.name) ?? []),
   );
-  return `Capacity is full for ${[...names].join(", ")}; ${rechecks}`;
+  return names.size
+    ? `Capacity is full for ${[...names].join(", ")}; ${rechecks}`
+    : `Capacity is full; ${rechecks}`;
 }
 /** One rule for "ownership uncertain", shared by the row, the card and the attention bar. */
 export const isUncertain = (task: TaskListSummary) =>
@@ -408,3 +411,19 @@ export function attentionCandidate(tasks: readonly TaskListSummary[]) {
   const uncertain = active.find(isUncertain);
   return uncertain ?? active.find((t) => taskColumn(t) === "Stopping") ?? null;
 }
+
+/**
+ * The project name a surface shows: null for the built-in project, which reads as no project,
+ * and `unavailable` for a withheld name.
+ */
+export function shownProjectName(
+  projectId: string,
+  name: string | null,
+  unavailable: string | null = "Project name unavailable",
+): string | null {
+  return isBuiltInProject(projectId) ? null : (name ?? unavailable);
+}
+
+/** The project a row names; null for the built-in project. */
+export const rowProjectName = (task: TaskListSummary) =>
+  shownProjectName(task.projectId, task.project.name);

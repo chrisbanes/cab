@@ -1064,7 +1064,11 @@ test("restored public state keeps exact execution holds until Resume before one 
       true,
     );
     assert.equal(restoredService.domain().profiles().length, 2);
-    assert.equal(restoredService.domain().projects().length, 1);
+    assert.equal(
+      restoredService.domain().projects().length,
+      2,
+      "the restored project and the built-in project",
+    );
     assert.equal(restoredService.domain().task(routedTaskId).id, routedTaskId);
     assert.equal(
       restoredService.domain().task(admissionTaskId).id,

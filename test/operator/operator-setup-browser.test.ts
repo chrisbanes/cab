@@ -1,3 +1,5 @@
+import { builtInProject } from "../../src/core/project-names.js";
+import type { DomainStore } from "../../src/core/domain.js";
 import { randomUUID } from "node:crypto";
 import type { ReadinessResult } from "../../src/operator/readiness.js";
 import assert from "node:assert/strict";
@@ -29,6 +31,10 @@ import {
   outcomeMessages,
   savedOutcome,
 } from "../fixtures/operator-settings.js";
+
+/** The projects the test created, without the built-in project every installation has. */
+const userProjects = (domain: DomainStore) =>
+  domain.projects().filter((project) => project.id !== builtInProject.id);
 
 const test = browserSuite("operator-setup-browser");
 
@@ -487,7 +493,7 @@ test("Setup keeps every value on a checkout mismatch and rechecks on create", as
     "R_atlas",
   );
   await page.getByText(mismatch).waitFor();
-  assert.equal(f.service.domain().projects().length, 0);
+  assert.equal(userProjects(f.service.domain()).length, 0);
   await captureBrowserEvidence(page, "1366-setup-mismatch");
   // Verified when chosen, then the origin changes: the service rejects on create.
   await path.fill("~/src/atlas");
@@ -517,7 +523,7 @@ test("Setup keeps every value on a checkout mismatch and rechecks on create", as
   await page
     .getByText("This folder no longer matches. Choose it again.")
     .waitFor();
-  assert.equal(f.service.domain().projects().length, 0);
+  assert.equal(userProjects(f.service.domain()).length, 0);
 });
 
 test("Setup moves focus to the rejected path field even when frame callbacks run before the page commits", async (_t, journey) => {
@@ -575,12 +581,12 @@ test("Setup refuses a name another project has under Project name and keeps ever
     await page.getByLabel("Instructions", { exact: true }).inputValue(),
     "Keep these instructions",
   );
-  assert.equal(f.service.domain().projects().length, 1);
+  assert.equal(userProjects(f.service.domain()).length, 1);
   // The refusal is not an unknown outcome: the operator renames and creates.
   await name.fill("Relay 2");
   await create.click();
   await savedOutcome(page, /^Created Relay 2\./);
-  assert.equal(f.service.domain().projects().length, 2);
+  assert.equal(userProjects(f.service.domain()).length, 2);
 });
 
 test("Setup falls back to typed entry without discovery and on first run", async (_t, journey) => {
@@ -748,7 +754,7 @@ test("Setup checks an unknown create outcome by replaying the exact request", as
       await page.getByLabel("Project name", { exact: true }).count(),
       0,
     );
-    assert.equal(f.service.domain().projects().length, 1);
+    assert.equal(userProjects(f.service.domain()).length, 1);
   } finally {
     await page.unroute("**/api/operator/commands");
   }
@@ -793,7 +799,7 @@ test(
       .getByRole("button", { name: "Create paused project", exact: true })
       .click();
     await savedOutcome(page, /^Created WebKit\. It's paused\./);
-    assert.equal(f.service.domain().projects().length, 1);
+    assert.equal(userProjects(f.service.domain()).length, 1);
   },
 );
 
@@ -1037,7 +1043,7 @@ test("Setup validates a typed row holding only a ref instead of dropping it", as
     .click();
   await page.getByText(fixFields).waitFor();
   assert.equal(sent, 0);
-  assert.equal(f.service.domain().projects().length, 0);
+  assert.equal(userProjects(f.service.domain()).length, 0);
   assert.equal(
     await page.getByLabel("Ref", { exact: true }).inputValue(),
     "main",
@@ -1121,7 +1127,7 @@ test("Setup creates the lead agent inline and keeps every other setup value", as
     ["profile.create", "project.create"],
   );
   assert.equal(sent[1]?.leadProfileId, created?.profileId);
-  assert.equal(f.service.domain().projects().length, 1);
+  assert.equal(userProjects(f.service.domain()).length, 1);
   assert.equal(f.runtime.turns, 0);
 });
 
@@ -1657,7 +1663,7 @@ test("Setup after Create shows a blank second-project form on reload, without th
     }),
     false,
   );
-  assert.equal(f.service.domain().projects().length, 1);
+  assert.equal(userProjects(f.service.domain()).length, 1);
   assert.equal(sent.filter((c) => c.type === "project.create").length, 1);
 });
 
@@ -1730,7 +1736,7 @@ test("Setup keeps the form and every value when Create is refused, and sends one
   await name.fill("Atlas");
   await create.click();
   await page.getByRole("region", { name: "Ready check" }).waitFor();
-  assert.equal(f.service.domain().projects().length, 1);
+  assert.equal(userProjects(f.service.domain()).length, 1);
 });
 
 test("Setup keeps Create focusable with its reason while the lead agent is being created", async (_t, journey) => {
@@ -1831,7 +1837,7 @@ test("Setup keeps Create held after a refused lead agent is edited, until the pr
     sent.find((c) => c.type === "project.create")?.leadProfileId,
     profile?.profileId,
   );
-  assert.equal(f.service.domain().projects().length, 1);
+  assert.equal(userProjects(f.service.domain()).length, 1);
 });
 
 test("Setup holds Create with the profile reason while the lead agent outcome is unknown", async (_t, journey) => {
@@ -1881,7 +1887,7 @@ test("Setup keeps Create inactive with its reason while a typed lead agent has n
     "Create the lead agent first, or clear its name.",
   );
   await create.click({ force: true });
-  assert.equal(f.service.domain().projects().length, 0);
+  assert.equal(userProjects(f.service.domain()).length, 0);
   assert.equal(
     await inline.getByLabel("Agent name", { exact: true }).inputValue(),
     "Ada",
@@ -1891,7 +1897,7 @@ test("Setup keeps Create inactive with its reason while a typed lead agent has n
   assert.equal(await create.getAttribute("aria-disabled"), null);
   await create.click();
   await page.getByRole("region", { name: "Ready check" }).waitFor();
-  assert.equal(f.service.domain().projects().length, 1);
+  assert.equal(userProjects(f.service.domain()).length, 1);
 });
 
 test("Setup keeps a rejected field's error line above the sticky bar", async (_t, journey) => {
@@ -1991,7 +1997,8 @@ test("Setup freezes starter identity through an unknown committed create and kee
   assert.equal(
     f.service
       .domain()
-      .permittedProfiles(String(f.service.domain().projects()[0]?.id)).length,
+      .permittedProfiles(String(userProjects(f.service.domain())[0]?.id))
+      .length,
     2,
   );
 });
@@ -2143,7 +2150,7 @@ test("Setup recovers explicitly from a revoked starter candidate while preservin
     name: "Starter candidates unavailable",
   });
   await recovery.waitFor();
-  assert.equal(f.service.domain().projects().length, 0);
+  assert.equal(userProjects(f.service.domain()).length, 0);
   await recovery
     .getByRole("button", { name: "Continue without starter candidates" })
     .click();

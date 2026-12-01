@@ -18,6 +18,7 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { CoordinationStore } from "../../src/core/coordination.js";
 import { DomainStore } from "../../src/core/domain.js";
+import { builtInProject } from "../../src/core/project-names.js";
 import { widenCheck } from "../../src/core/store.js";
 import type { Runtime } from "../../src/standalone/codex.js";
 import { StandaloneDataDirectory } from "../../src/standalone/data-directory.js";
@@ -857,6 +858,21 @@ function restoreDraftingSchema25(db: DatabaseSync) {
     DROP TABLE drafting_runs_new;`);
 }
 
+/** Undo level 44, which added only the built-in project's rows. */
+function undoBuiltInProject(db: DatabaseSync) {
+  for (const table of [
+    "project_repository_links",
+    "project_task_sources",
+    "project_routing",
+    "project_instruction_revisions",
+  ])
+    db.prepare(`DELETE FROM ${table} WHERE projectId = ?`).run(
+      builtInProject.id,
+    );
+  db.prepare("DELETE FROM domain_projects WHERE id = ?").run(builtInProject.id);
+  db.prepare("DELETE FROM projects WHERE id = ?").run(builtInProject.id);
+}
+
 /**
  * Undo level 43, which added only the agent-created task tables (roots, resumes, dependency
  * edit versions and cap refusals) and who added each local dependency.
@@ -1095,6 +1111,8 @@ function restoreRequestSchema21(db: DatabaseSync) {
 
 /** The schema digest each migration level created. Append an entry with every level bump. */
 const SCHEMA_PINS: Record<number, string> = {
+  // Data only: the built-in project.
+  44: "c3d01e793de02f6c50c46b53778d6ba20b9a26965be30978e1e6c036bf9908d5",
   // The tasks agents created, with their root task, and the dependents to resume.
   43: "c3d01e793de02f6c50c46b53778d6ba20b9a26965be30978e1e6c036bf9908d5",
   // The agent avatar column on profiles.
@@ -2346,6 +2364,85 @@ test("completed-recipient migration refuses an unknown CHECK atomically", async 
       assert.equal(schemaState(dirs.data), before);
     } finally {
       db.close();
+    }
+  } finally {
+    dirs.cleanup();
+  }
+});
+
+test("built-in project migration snapshots level 43 and gives an existing installation the built-in project", async () => {
+  const dirs = layout();
+  try {
+    await run(dirs.data, 43);
+    const before = new DatabaseSync(join(dirs.data, "standalone.sqlite"));
+    undoBuiltInProject(before);
+    before.close();
+    await run(dirs.data);
+    const snapshot = readStartupState(dirs.data)?.snapshot;
+    assert.equal(snapshot?.from, 43);
+    assert.ok(snapshot?.path);
+    const projects = (path: string) => {
+      const db = new DatabaseSync(join(path, "standalone.sqlite"), {
+        readOnly: true,
+      });
+      try {
+        return db
+          .prepare(
+            "SELECT id, name, paused, leadProfileId FROM domain_projects",
+          )
+          .all()
+          .map((row) => ({ ...row }));
+      } finally {
+        db.close();
+      }
+    };
+    assert.deepEqual(projects(snapshot.path), []);
+    assert.deepEqual(projects(dirs.data), [
+      {
+        id: builtInProject.id,
+        name: "Personal",
+        paused: 0,
+        leadProfileId: null,
+      },
+    ]);
+  } finally {
+    dirs.cleanup();
+  }
+});
+
+test("an upgrade where a project is already named Personal gives the built-in project the next free name", async () => {
+  const dirs = layout();
+  try {
+    await run(dirs.data, 43);
+    const before = new DatabaseSync(join(dirs.data, "standalone.sqlite"));
+    undoBuiltInProject(before);
+    const ownId = randomUUID();
+    new DomainStore(before).execute({
+      type: "project.create",
+      actor: "operator",
+      key: randomUUID(),
+      projectId: ownId,
+      name: "personal",
+      leadProfileId: null,
+    });
+    before.close();
+    await run(dirs.data);
+    const after = new DatabaseSync(join(dirs.data, "standalone.sqlite"), {
+      readOnly: true,
+    });
+    try {
+      const name = (id: string) =>
+        (
+          after
+            .prepare("SELECT name FROM domain_projects WHERE id = ?")
+            .get(id) as {
+            name: string;
+          }
+        ).name;
+      assert.equal(name(ownId), "personal");
+      assert.equal(name(builtInProject.id), "Personal 2");
+    } finally {
+      after.close();
     }
   } finally {
     dirs.cleanup();

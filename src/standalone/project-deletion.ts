@@ -2,6 +2,7 @@ import {
   capturedRepositoryIdentitySchema,
   projectCleanupId,
 } from "./project-cleanup-identities.js";
+import { builtInProject } from "../core/project-names.js";
 import { repositoryLinkListSchema } from "../core/repository-links.js";
 import { RedactionLimitError } from "../core/redaction-limits.js";
 import { z } from "zod";
@@ -568,6 +569,8 @@ function projectRecord(db: Database, projectId: string) {
     )
     .get(projectId);
   if (!row) throw new DomainNotFoundError();
+  if (projectId === builtInProject.id)
+    throw new DomainConflictError("The built-in project cannot be deleted");
   const value = z
     .object({
       id,

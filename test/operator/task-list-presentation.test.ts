@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { builtInProject } from "../../src/core/project-names.js";
 import {
   activeFilterCount,
   defaultTaskFilters,
   sharedTaskReasons,
   sharedTaskReasonText,
   readinessHiddenCounts,
+  rowProjectName,
   taskReasonItems,
   taskColumn,
   taskVisibilityText,
@@ -157,4 +159,18 @@ test("whole-result dependency holds and identical drafts still reduce 29 repeate
       [taskReasonItems(tasks[0]!)[0]!.text, 29],
     ]);
   }
+});
+
+test("a row names its project, except the built-in project, which reads as no project", () => {
+  assert.equal(rowProjectName(summary({ projectName: "Docs" })), "Docs");
+  assert.equal(
+    rowProjectName(summary({ projectName: null })),
+    "Project name unavailable",
+  );
+  assert.equal(
+    rowProjectName(
+      summary({ projectId: builtInProject.id, projectName: "Personal" }),
+    ),
+    null,
+  );
 });

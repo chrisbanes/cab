@@ -25,3 +25,18 @@ function caseFold(text: string): string {
 export function projectNameKey(name: string): string {
   return caseFold(name.trim().normalize("NFD")).normalize("NFD");
 }
+
+/**
+ * The built-in project: where a task created without choosing a project belongs. Its ID is
+ * the same on every installation, so callers find it by ID or by the `builtIn` flag on a
+ * project read, never by name; the operator may rename it.
+ */
+export const builtInProject = {
+  id: "00000000-0000-4000-8000-0000000000b1",
+  name: "Personal",
+} as const;
+
+/** Whether a project is the built-in project, which reads as no project wherever cab names one. */
+export function isBuiltInProject(projectId: string): boolean {
+  return projectId === builtInProject.id;
+}

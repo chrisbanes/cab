@@ -1,3 +1,4 @@
+import { shownProjectName } from "./tasks.js";
 import {
   useCallback,
   useEffect,
@@ -431,8 +432,17 @@ export function Search({
                       )}
                     </p>
                     <p className="metadata search-provenance">
-                      {m.projectName ?? "Project unavailable"} ·{" "}
-                      {m.historical ? "historical" : "current"} ·{" "}
+                      {[
+                        shownProjectName(
+                          m.projectId,
+                          m.projectName,
+                          "Project unavailable",
+                        ),
+                        m.historical ? "historical" : "current",
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}{" "}
+                      ·{" "}
                       <span className="identifier">
                         {new Date(m.createdAt).toLocaleString()}
                       </span>

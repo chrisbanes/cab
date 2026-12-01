@@ -1,5 +1,6 @@
 import { randomUUID } from "./browser-crypto.js";
 import { z } from "zod";
+import { builtInProject } from "../../src/core/project-names.js";
 import {
   operatorCommandSchema,
   uuid,
@@ -38,7 +39,8 @@ export const composerInputSchema = z
   .strict();
 export type ComposerInput = z.infer<typeof composerInputSchema>;
 export const emptyInput = (): ComposerInput => ({
-  projectId: "",
+  // An item created without choosing a project belongs to the built-in project.
+  projectId: builtInProject.id,
   title: "",
   outcome: "",
   context: "",

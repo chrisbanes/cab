@@ -1,3 +1,4 @@
+import { builtInProject } from "../../src/core/project-names.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -1467,6 +1468,13 @@ test("every Inbox kind has an alert key and a payload", () => {
     pushPayload({ ...samples.question, projectName: null }, all).title,
     "Question in a project: 4 waiting",
   );
+  // The built-in project reads as no project.
+  const loose = {
+    ...samples.question,
+    projectId: builtInProject.id,
+    projectName: builtInProject.name,
+  };
+  assert.equal(pushPayload(loose, [loose]).title, "Question: 1 waiting");
 });
 
 // ---- HTTP routes ---------------------------------------------------------------------------------

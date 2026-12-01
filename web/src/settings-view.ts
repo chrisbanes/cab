@@ -112,7 +112,8 @@ export function settingsHeader(
     };
   }
   if (pathname === "/settings/projects/new")
-    return (firstRunOverride ?? workspace?.data.projects.length === 0)
+    return (firstRunOverride ??
+      workspace?.data.projects.some((p) => !p.builtIn) === false)
       ? {
           title: "Set up your first project",
           trail: [{ label: "Inbox", href: "/inbox" }, { label: "New project" }],

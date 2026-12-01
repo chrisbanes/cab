@@ -1,3 +1,5 @@
+import { builtInProject } from "../../src/core/project-names.js";
+import type { DomainStore } from "../../src/core/domain.js";
 import { before, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -106,6 +108,11 @@ import {
   seedOperatorDelivery,
   createOperatorFixture,
 } from "../fixtures/operator-web.js";
+
+/** The projects the test created, without the built-in project every installation has. */
+const userProjects = (domain: DomainStore) =>
+  domain.projects().filter((project) => project.id !== builtInProject.id);
+
 test("Settings guides empty workspace through profile and paused project creation", async (_t, journey) => {
   const f = await journey.start("fixture.create", () =>
     createOperatorFixture(undefined, undefined, journey.fixtureOptions),
@@ -155,8 +162,8 @@ test("Settings guides empty workspace through profile and paused project creatio
     .getByRole("button", { name: "Create paused project", exact: true })
     .click();
   await savedOutcome(page, /^Created Setup project\. It's paused\./);
-  assert.equal(f.service.domain().projects().length, 1);
-  assert.equal(f.service.domain().projects()[0]?.paused, 1);
+  assert.equal(userProjects(f.service.domain()).length, 1);
+  assert.equal(userProjects(f.service.domain())[0]?.paused, 1);
   assert.equal(f.runtime.turns, 0);
 });
 /** From any settings page, open a project's Sync & placement tab through the index. */

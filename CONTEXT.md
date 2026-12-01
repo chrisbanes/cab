@@ -49,6 +49,13 @@ A container for tasks, optional linked repositories, agents, instructions, and p
 Its identity belongs to cab and is independent of the application hosting it.
 _Avoid_: Board or GitHub Project when referring to the cab container
 
+**Built-in project**:
+The one project cab always has, named "Personal" unless that name was taken at
+upgrade, where a task created without choosing a project belongs. It reads as no
+project wherever cab names one, but the operator configures it like any other project;
+archive and deletion refuse it.
+_Avoid_: Default project, no project, Inbox project
+
 **Default agent**:
 A project's lead setting: the agent a task gets when its creator names none, including
 every imported issue. It becomes the task's lead.

@@ -212,6 +212,29 @@ plus separate repository-free, question, pause, stop and restart scenarios.
 Artifact completion is not proof of GitHub delivery. The implementation agent runs
 automated service/UI integration and bounded real-runtime validation before handback.
 
+## Built-in project
+
+cab has one **built-in project**, named "Personal". A fresh installation creates it at
+first start and an existing installation gains it at upgrade, as "Personal 2" (or the
+next free number) when a project already has that name. Its ID is the same on every
+installation, and project reads mark it with `builtIn: true`. A task created without
+choosing a project belongs to it: the composer selects it by default, shown as
+**No project**, and `task create` without `--project` uses it.
+
+It reads as no project wherever cab names a project: task list rows and cards, Inbox
+requests, the Inbox detail header and context panel, search results, push notification
+titles, the composer's inherited settings and the capacity notice name no project for
+it, and the Inbox's "across N projects" count leaves it out.
+
+Underneath it is an ordinary project. It starts running (not paused), `strict`, with
+no default agent, no permitted agents, no task sources and no repository links, so
+nothing it holds can start until the operator configures it in its project Settings
+like any other project: default agent, permitted agents, sandbox level, pause,
+instructions and repositories. Until a default agent is set, an item created there
+without a named agent waits with the existing "project lead not configured" hold.
+The operator may rename it or link a task source to it; imported issues still belong
+to the project their source is attached to. Archive and deletion refuse it.
+
 ## Default agent and accountability
 
 A project's lead setting is its **default agent**. A task has one agent, its lead,
@@ -322,8 +345,9 @@ work or task completion; the service enforces completion conditions and permissi
 
 ## Project archive and deletion
 
-Archive freezes a paused, drained project without cancelling work or removing its
-open tasks, configuration, source memberships or history. Refuse while assignments,
+Archive and deletion refuse the built-in project. Archive freezes a paused, drained
+project without cancelling work or removing its open tasks, configuration, source
+memberships or history. Refuse while assignments,
 executions, ownership/recovery holds, pending effects, reservations, drafting,
 agent requests or provider writes remain unresolved. Unknown inspection is a refusal.
 A read-only workspace inspection is not in-flight work and does not refuse archive; a

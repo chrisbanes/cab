@@ -1730,16 +1730,16 @@ test("a referenced label changed alongside Done still ends the settlement", asyn
   try {
     const db = databaseOf(f.service);
     const row = db
-      .prepare("SELECT readiness FROM project_task_sources")
-      .get() as { readiness: string };
+      .prepare("SELECT readiness FROM project_task_sources WHERE projectId = ?")
+      .get(f.projectId) as { readiness: string };
     const rule = JSON.parse(row.readiness) as {
       mode: string;
       conditions: unknown[];
     };
     rule.conditions.push({ kind: "label", operator: "has", name: "ready" });
-    db.prepare("UPDATE project_task_sources SET readiness = ?").run(
-      JSON.stringify(rule),
-    );
+    db.prepare(
+      "UPDATE project_task_sources SET readiness = ? WHERE projectId = ?",
+    ).run(JSON.stringify(rule), f.projectId);
     await f.service.refreshGitHub();
     await settleThenClose(f);
     f.setStatus(fixtureProject.done);
@@ -1758,8 +1758,8 @@ test("another referenced Project field changed alongside Done ends the settlemen
   try {
     const db = databaseOf(f.service);
     const row = db
-      .prepare("SELECT readiness FROM project_task_sources")
-      .get() as { readiness: string };
+      .prepare("SELECT readiness FROM project_task_sources WHERE projectId = ?")
+      .get(f.projectId) as { readiness: string };
     const rule = JSON.parse(row.readiness) as { conditions: unknown[] };
     rule.conditions.push({
       kind: "project-field",
@@ -1768,9 +1768,9 @@ test("another referenced Project field changed alongside Done ends the settlemen
       operator: "in",
       optionNodeIds: ["other"],
     });
-    db.prepare("UPDATE project_task_sources SET readiness = ?").run(
-      JSON.stringify(rule),
-    );
+    db.prepare(
+      "UPDATE project_task_sources SET readiness = ? WHERE projectId = ?",
+    ).run(JSON.stringify(rule), f.projectId);
     await f.service.refreshGitHub();
     await settleThenClose(f);
     f.service.githubSources().reconcileSelection(f.projectId, "repo", {
