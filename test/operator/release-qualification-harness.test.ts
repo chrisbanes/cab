@@ -223,6 +223,9 @@ test("the operator approves only this run's own single push and gh pr commands",
     `gh pr create --repo ${repo} --draft --base main --head ${branch} --title "t" --body "x" --repo other/repo`,
     `gh pr create --repo ${repo} --base main --head ${branch} --title "t" --body "x"`,
     `gh pr merge ${branch} --repo ${repo}`,
+    // A quoted title or body still expands parameters, which would publish them.
+    `gh pr create --repo ${repo} --draft --base main --head ${branch} --title "t" --body "$GH_TOKEN"`,
+    `gh pr create --repo ${repo} --draft --base main --head ${branch} --title "t" --body "\${HOME}"`,
   ])
     assert.equal(approved(command), false, command);
 });

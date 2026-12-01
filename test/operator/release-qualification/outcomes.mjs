@@ -28,10 +28,10 @@ const literal = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 /**
  * Whether the operator approves an escalation the reviewer left undecided: only this run's own
  * push of HEAD to its branch, its draft change request against main and its read of that
- * request, each a single command with no shell joiner, substitution or redirect.
+ * request, each a single command with no shell joiner, expansion, substitution or redirect.
  */
 export function approvableCommand(command, branch, slug) {
-  if (typeof command !== "string" || /[;&|<>`\n\r]|\$\(/.test(command))
+  if (typeof command !== "string" || /[;&|<>`$\n\r]/.test(command))
     return false;
   const text = command.trim().replace(/\s+/g, " ");
   const b = literal(branch),

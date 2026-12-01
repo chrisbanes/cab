@@ -39,7 +39,7 @@ escalation reached the operator, so the earlier approval filter never decided an
 
 - **The approval fallback.** The operator now approves only the exact push of HEAD to the
   run's branch, its draft change request against `main` and its read of that request, each a
-  single command with no shell joiner, substitution or redirect.
+  single command with no shell joiner, expansion, substitution or redirect.
 - **A resume deadline.** A resume whose deadline passes with the change request still open
   keeps the root for another resume and fails.
 - **Cleanup after a failure.** A failed run closes its own open draft change request and
@@ -103,7 +103,7 @@ with it.
   [the connector record](2026-12-01-claude-login-connectors-live.md).
 - Outside the harness, the agent running it listed the mailbox's drafts through the same Gmail
   connector, under the service user's session: none before attempt 1, none between the
-  attempts and one after attempt 2. The harness JSON doesn't record this. The operator deletes
+  attempts and one after attempt 2. The harness JSON doesn't record this. The operator has deleted
   the draft. No tool that sends, trashes, labels or deletes ran in any turn.
 
 ## Haze coding task
