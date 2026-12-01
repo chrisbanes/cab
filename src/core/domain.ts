@@ -947,7 +947,8 @@ export class DomainStore {
           PRIMARY KEY(taskId, version)
         );
         CREATE TABLE IF NOT EXISTS creation_cap_refusals (
-          taskId TEXT PRIMARY KEY REFERENCES domain_tasks(id)
+          taskId TEXT PRIMARY KEY REFERENCES domain_tasks(id),
+          generation INTEGER NOT NULL CHECK(generation > 0)
         );
         CREATE TABLE IF NOT EXISTS command_receipts (
           scope TEXT NOT NULL, key TEXT NOT NULL, payloadHash TEXT NOT NULL,

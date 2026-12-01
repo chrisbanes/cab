@@ -1548,7 +1548,7 @@ export function deletionOwnedSeedRows(i: DeletionSeedIdentity) {
     {
       shared: false,
       table: "creation_cap_refusals",
-      values: { taskId: i.taskId },
+      values: { taskId: i.taskId, generation: 1 },
     },
     {
       shared: false,

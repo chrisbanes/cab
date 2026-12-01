@@ -4547,11 +4547,24 @@ export class CoordinationStore {
       try {
         transaction(this.db, () => {
           assertOwnedTaskWritable(this.db, asked);
+          // A request the operator dismissed or that cleared is raised again as a new one.
+          const current = this.creationCapRequest(asked);
+          const episode =
+            current === undefined
+              ? undefined
+              : this.inboxLifecycle()
+                  .rows(asked)
+                  .find((row) => row.sourceKey === current);
           this.db
             .prepare(
-              "INSERT OR IGNORE INTO creation_cap_refusals (taskId) VALUES (?)",
+              `INSERT INTO creation_cap_refusals (taskId, generation) VALUES (?, 1)
+              ON CONFLICT(taskId) DO UPDATE SET generation = generation + 1
+              WHERE ?`,
             )
-            .run(asked);
+            .run(
+              asked,
+              Number(episode !== undefined && episode.status !== "actionable"),
+            );
         });
         requested = true;
       } catch {
@@ -4643,14 +4656,13 @@ export class CoordinationStore {
     return replay;
   }
 
-  /** Whether an agent's refused creation asked the operator to review this task. */
-  creationCapRefused(taskId: string): boolean {
-    return Boolean(
-      this.one(
-        "SELECT 1 AS present FROM creation_cap_refusals WHERE taskId = ?",
-        uuid.parse(taskId),
-      ),
+  /** The source key of the request a refused creation raised on this task, if any. */
+  creationCapRequest(taskId: string): string | undefined {
+    const row = this.one(
+      "SELECT generation FROM creation_cap_refusals WHERE taskId = ?",
+      uuid.parse(taskId),
     );
+    return row ? `creation-cap:${taskId}:${Number(row.generation)}` : undefined;
   }
 
   /** The cancelled blockers of a task waiting to resume; it would otherwise wait for ever. */
@@ -4712,45 +4724,46 @@ export class CoordinationStore {
           )
         )
           return;
-        // In the order they were added; the payload stays within the inbox's 16,000 characters.
-        const ids = (
-          this.db
-            .prepare(
-              "SELECT blockerTaskId FROM local_dependencies WHERE taskId = ? ORDER BY rowid",
-            )
-            .all(taskId) as Row[]
-        ).map((r) => String(r.blockerTaskId));
         const message =
           "This task is no longer blocked: none of the tasks it depends on blocks it now. Their latest results follow; continue this task.";
-        const blockers: unknown[] = [];
-        let omitted = 0;
-        for (const id of ids) {
-          const blocker = this.domain.task(id);
-          const entry = {
-            taskId: id,
-            title: String(blocker.title).slice(0, 200),
-            state: String(blocker.state),
-            result: this.results(id).at(-1)?.summary.slice(0, 4000) ?? null,
-          };
-          if (
-            JSON.stringify({ message, blockers: [...blockers, entry], omitted })
-              .length > 15_000
-          )
-            omitted++;
-          else blockers.push(entry);
-        }
         events.push(
           this.newEvent(
             taskId,
             assignmentId,
             "unblocked",
             null,
-            JSON.stringify({ message, blockers, omitted }),
+            JSON.stringify({ message, ...this.blockerResults(taskId) }),
           ),
         );
       });
     }
     return events;
+  }
+
+  /**
+   * A task's local blockers with their latest results, in the order the dependencies were added.
+   * Each summary is cut to 4,000 characters; blockers past 14,000 characters are only counted.
+   */
+  blockerResults(taskId: string): { blockers: unknown[]; omitted: number } {
+    const blockers: unknown[] = [];
+    let omitted = 0;
+    for (const row of this.db
+      .prepare(
+        "SELECT blockerTaskId FROM local_dependencies WHERE taskId = ? ORDER BY rowid",
+      )
+      .all(uuid.parse(taskId)) as Row[]) {
+      const id = String(row.blockerTaskId);
+      const blocker = this.domain.task(id);
+      const entry = {
+        taskId: id,
+        title: String(blocker.title).slice(0, 200),
+        state: String(blocker.state),
+        result: this.results(id).at(-1)?.summary.slice(0, 4000) ?? null,
+      };
+      if (JSON.stringify([...blockers, entry]).length > 14_000) omitted++;
+      else blockers.push(entry);
+    }
+    return { blockers, omitted };
   }
 
   completionRequests(taskId?: string): TaskCompletionRequest[] {

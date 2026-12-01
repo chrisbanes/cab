@@ -277,6 +277,13 @@ test("creation beneath a root task stops at the cap and asks the operator on the
     });
     assert.equal(await tabOf(), "in-progress");
 
+    // Another refusal after the dismissal asks again.
+    const again = await create("again-over-cap");
+    assert.equal(again.success, false);
+    assert.ok(again.text.includes(`review them on task ${rootTaskId}`));
+    f.service.reconcileInbox();
+    assert.equal(await tabOf(), "needs-you");
+
     // With the root closed, the request goes on the task whose agent was refused.
     assert.ok(
       (
@@ -383,9 +390,12 @@ test("a part waits for the part it depends on, whether named at creation or adde
       f.runtime.prompts[2]!.includes("PART_TWO") ? second : third,
     );
     await until(() => f.runtime.hasPending(4), "the other waiting part runs");
-    const later = f.runtime.prompts.slice(2).join("\n");
-    assert.match(later, /PART_TWO/);
-    assert.match(later, /PART_THREE/);
+    const later = f.runtime.prompts.slice(2, 4);
+    assert.ok(later.some((prompt) => prompt.includes("PART_TWO")));
+    assert.ok(later.some((prompt) => prompt.includes("PART_THREE")));
+    // Neither agent had started, so each first turn carries the blocker's result itself.
+    for (const prompt of later)
+      assert.ok(prompt.includes(`RESULT_${first}`), prompt);
     assert.ok(
       !f.service
         .turnRequests()
@@ -484,6 +494,18 @@ test("agents may remove only agent-added dependencies, never on cancelled blocke
         .inboxConditions(a)
         .some((condition) => condition.code === "blocker-cancelled"),
     );
+    operator({
+      type: "task.configure",
+      taskId: e,
+      expectedVersion: Number(domain.task(e).version),
+      state: "open",
+    });
+    assert.ok(
+      !f.service
+        .inboxConditions(a)
+        .some((condition) => condition.code === "blocker-cancelled"),
+      "reopening the blocker clears the request",
+    );
 
     const twin = randomUUID();
     domain.execute({
@@ -510,6 +532,64 @@ test("agents may remove only agent-added dependencies, never on cancelled blocke
     assert.match(ambiguous.text, /More than one permitted agent/);
     assert.ok(ambiguous.text.includes(`worker (${twin})`));
     f.runtime.complete(1);
+  } finally {
+    await f.close();
+  }
+});
+
+test("a text edit refuses a queued first turn that waits on a blocker an agent added", async () => {
+  const f = await createOperatorFixture();
+  try {
+    const { domain, projectId, rootTaskId } = await project(f, 1);
+    await until(() => f.runtime.hasPending(1));
+    const root = await runningTurn(f, rootTaskId);
+    const call = (callId: string, tool: string, args: unknown) =>
+      f.runtime.callTool({ ...root, callId, tool, arguments: args as never });
+    const blocker = createdId(
+      (await call("blocker", "cab_create_task", { title: "B", outcome: "B" }))
+        .text,
+    );
+    const waiting = createdId(
+      (await call("waiting", "cab_create_task", { title: "W", outcome: "W" }))
+        .text,
+    );
+    await until(
+      () => f.service.turnRequests().some((r) => r.taskId === waiting),
+      "the waiting task's queued first turn",
+    );
+    assert.ok(
+      (
+        await call("block", "cab_add_dependency", {
+          taskId: waiting,
+          blockerTaskId: blocker,
+        })
+      ).success,
+    );
+    domain.execute({
+      type: "task.configure",
+      key: randomUUID(),
+      actor: "operator",
+      projectId,
+      taskId: waiting,
+      expectedVersion: Number(domain.task(waiting).version),
+      outcome: "W, revised",
+    });
+    assert.ok(
+      (await call("root-result", "cab_report_result", { summary: "Split" }))
+        .success,
+    );
+    f.runtime.complete(1);
+    await until(
+      () =>
+        f.service
+          .turnRequests()
+          .some(
+            (r) =>
+              r.taskId === waiting &&
+              /task-revision-changed/.test(r.reason ?? ""),
+          ),
+      "the edited task's first turn is refused",
+    );
   } finally {
     await f.close();
   }

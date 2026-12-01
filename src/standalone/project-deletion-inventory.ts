@@ -1108,7 +1108,7 @@ export const projectDeletionInventory = {
     ownership: "taskId in T",
   },
   creation_cap_refusals: {
-    columns: ["taskId"],
+    columns: ["taskId", "generation"],
     ownership: "taskId in T",
   },
   operator_cli_credentials: {

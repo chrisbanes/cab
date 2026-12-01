@@ -544,7 +544,8 @@ interface PromptPart {
     | "project-instructions"
     | "profile-instructions"
     | "drafting-instruction"
-    | "draft-turn";
+    | "draft-turn"
+    | "blocker-results";
   text: string;
   revision?: number;
   /** False: the resumed thread already holds this exact revision, so it is recorded but not submitted. */
@@ -5634,10 +5635,11 @@ export class StandaloneService {
           reason: "Completion requires review",
         });
     // Every created task counts for good, so the request stays until the operator dismisses it.
-    if (coordination.creationCapRefused(taskId))
+    const capRequest = coordination.creationCapRequest(taskId);
+    if (capRequest)
       conditions.push({
         code: "creation-cap-reached",
-        key: `creation-cap:${taskId}`,
+        key: capRequest,
         reason: attentionNext["creation-cap-reached"].reason,
       });
     const cancelled = coordination.cancelledBlockers(taskId);
@@ -10230,6 +10232,19 @@ export class StandaloneService {
       },
       ...(request.draftTurn
         ? [{ name: "draft-turn" as const, text: draftTurnInstruction }]
+        : []),
+      // An agent's first turn after its blockers cleared gets no `unblocked` event, so it gets their results here.
+      ...(leadBinding &&
+      !request.draftTurn &&
+      state.latestCompletedAssignmentWork(binding.assignmentId) === undefined &&
+      domain.dependencies(binding.taskId).length > 0 &&
+      domain.blockingDependencies(binding.taskId).length === 0
+        ? [
+            {
+              name: "blocker-results" as const,
+              text: `None of the tasks this task depends on blocks it now. Their latest results (JSON): ${JSON.stringify(this.started().coordination.blockerResults(binding.taskId))}`,
+            },
+          ]
         : []),
       {
         name: "role",

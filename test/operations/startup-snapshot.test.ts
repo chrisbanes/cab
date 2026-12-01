@@ -1096,7 +1096,7 @@ function restoreRequestSchema21(db: DatabaseSync) {
 /** The schema digest each migration level created. Append an entry with every level bump. */
 const SCHEMA_PINS: Record<number, string> = {
   // The tasks agents created, with their root task, and the dependents to resume.
-  43: "1c9f1ea1a9849751d0a41c20e5181b173c1438f4c1d6fe16d69397feefff520c",
+  43: "c3d01e793de02f6c50c46b53778d6ba20b9a26965be30978e1e6c036bf9908d5",
   // The agent avatar column on profiles.
   42: "8d78690b43d2b1fa38fd7c70aa3787dd3e003d3f0e06b91c9af3a5c6f8726587",
   // The change requests agents opened themselves and registered.
@@ -2352,11 +2352,45 @@ test("completed-recipient migration refuses an unknown CHECK atomically", async 
   }
 });
 
-test("agent-created task migration snapshots level 42 and adds the tables empty", async () => {
+test("agent-created task migration snapshots level 42, adds the tables empty and keeps existing dependencies the operator's", async () => {
   const dirs = layout();
+  const projectId = randomUUID(),
+    profileId = randomUUID(),
+    [dependent, blocker, other] = [randomUUID(), randomUUID(), randomUUID()];
   try {
     await run(dirs.data, 42);
     const before = new DatabaseSync(join(dirs.data, "standalone.sqlite"));
+    const seed = new DomainStore(before);
+    const operator = (body: Record<string, unknown>) =>
+      seed.execute({ key: randomUUID(), actor: "operator", ...body } as never);
+    operator({
+      type: "profile.create",
+      profileId,
+      name: "Lead",
+      instructions: "Work",
+      capabilities: "work",
+    });
+    operator({
+      type: "project.create",
+      projectId,
+      name: "Retained dependencies",
+      leadProfileId: profileId,
+    });
+    for (const taskId of [dependent, blocker, other])
+      operator({
+        type: "task.create",
+        projectId,
+        taskId,
+        title: taskId,
+        outcome: "Do it",
+      });
+    operator({
+      type: "dependency.add",
+      projectId,
+      taskId: dependent,
+      blockerTaskId: blocker,
+      expectedVersion: 1,
+    });
     undoAgentCreatedTasks(before);
     before.close();
     assert.equal(schemaDigest(dirs.data), SCHEMA_PINS[42]);
@@ -2378,6 +2412,26 @@ test("agent-created task migration snapshots level 42 and adds the tables empty"
           after.prepare(`SELECT count(*) n FROM ${table}`).get()?.n,
           0,
         );
+      assert.equal(
+        after.prepare("SELECT agentAdded FROM local_dependencies").get()
+          ?.agentAdded,
+        0,
+      );
+      // A dependency from before the upgrade is the operator's, so no agent can remove it.
+      assert.throws(
+        () =>
+          new DomainStore(after).execute({
+            type: "dependency.remove",
+            key: randomUUID(),
+            actor: "agent",
+            agentTaskId: other,
+            projectId,
+            taskId: dependent,
+            blockerTaskId: blocker,
+            expectedVersion: 2,
+          }),
+        /Only the operator can remove/,
+      );
     } finally {
       after.close();
     }

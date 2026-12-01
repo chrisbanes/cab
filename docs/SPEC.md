@@ -275,8 +275,9 @@ the dependent's agent an `unblocked` inbox event saying it is no longer blocked,
 blocker's title, state and latest result summary in the order the dependencies were added.
 Each summary is cut to 4,000 characters, and blockers that don't fit the event's
 15,000-character limit are counted as omitted. The event starts the agent's next turn under
-the usual admission. A dependent whose agent hasn't started a turn gets no event: its first
-turn starts on its brief once it is unblocked. A closed dependent is not woken. If a blocker
+the usual admission. A dependent whose agent hasn't started a turn gets no event; instead
+its first turn, once it is unblocked, carries the same blocker results within the same
+limits. A closed dependent is not woken. If a blocker
 of a dependent waiting this way is cancelled, the dependent shows a **blocker-cancelled**
 intervention until the dependency is removed or the blocker reopens.
 
@@ -287,7 +288,7 @@ through tasks they created, and the cap is fixed for every project. Every create
 counts, open or closed. At the cap the service refuses creation and creates nothing, and
 records a **creation-cap-reached** intervention on the root task while it is open, or
 otherwise on the task whose agent was refused; the refusal names that task. The operator
-can dismiss it.
+can dismiss it, and a later refusal on the same task raises it again.
 
 ### Delegated assignments from before removal
 
