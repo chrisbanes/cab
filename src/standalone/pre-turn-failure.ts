@@ -3,6 +3,18 @@ import { ZodError } from "zod";
 /** A JSON-RPC error response from the runtime: it received the request and refused it. */
 export class RuntimeRequestRejectedError extends Error {}
 
+/**
+ * cab refused a thread that still offers MCP servers its agent isn't granted; no turn was sent.
+ * Recorded under the definite `request-rejected` class with its own wording.
+ */
+export class McpGrantRefusedError extends Error {
+  constructor(readonly servers: readonly string[]) {
+    super(
+      `cab refused the thread: it offers MCP servers its agent isn't granted (${servers.join(", ")}). Check the agent's connector list, or restart the runtime`,
+    );
+  }
+}
+
 /** Where a submission failed before cab called `startTurn`. */
 export type PreTurnStage = "thread" | "resume" | "bound";
 
@@ -21,7 +33,11 @@ export function preTurnFailureClass(error: unknown): PreTurnFailureClass {
     (error instanceof Error && error.cause instanceof ZodError)
   )
     return "response-rejected";
-  if (error instanceof RuntimeRequestRejectedError) return "request-rejected";
+  if (
+    error instanceof RuntimeRequestRejectedError ||
+    error instanceof McpGrantRefusedError
+  )
+    return "request-rejected";
   return "outcome-unknown";
 }
 
@@ -45,6 +61,8 @@ export function preTurnRefusalReason(
   failureClass: PreTurnFailureClass,
   error: unknown,
 ): string {
+  if (error instanceof McpGrantRefusedError)
+    return `${preTurnRefusalPrefix} (${stage}): ${error.message}`;
   const advice =
     failureClass === "response-rejected" ? "; then use Start again" : "";
   return `${preTurnRefusalPrefix} (${stage}): ${phrases[failureClass]}${advice}: ${bounded(error)}`;

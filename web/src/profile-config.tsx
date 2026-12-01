@@ -598,8 +598,9 @@ export function ProfileConfiguration(p: SettingsProps & { profileId: string }) {
                     </Alert>
                   )}
                   <p className="metadata muted">
-                    Empty means none. Tools that send or delete can't be added.
-                    A change applies from the agent's next turn.
+                    Empty means none. Both fields share one list of at most 200
+                    names. Tools that send or delete can't be added. A change
+                    applies from the agent's next turn.
                   </p>
                   <p className="metadata muted">
                     Authentication, instructions, skills, plugins, MCP servers

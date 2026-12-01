@@ -15,6 +15,7 @@ import type { ExecutionHarness } from "../../src/standalone/execution-harness.js
 import {
   preTurnFailureClass,
   preTurnRefusalReason,
+  McpGrantRefusedError,
   RuntimeRequestRejectedError,
 } from "../../src/standalone/pre-turn-failure.js";
 import {
@@ -331,6 +332,12 @@ test("each runtime failure before startTurn is refused with its failure class", 
         ),
       "request-rejected",
       /: the runtime rejected the request: /,
+    ],
+    [
+      "connector grant refused",
+      () => new McpGrantRefusedError(["homeassistant", "codex_apps"]),
+      "request-rejected",
+      /\(thread\): cab refused the thread: it offers MCP servers its agent isn't granted \(homeassistant, codex_apps\)\. Check the agent's connector list, or restart the runtime$/,
     ],
     [
       "timeout",

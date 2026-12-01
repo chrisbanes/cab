@@ -1511,7 +1511,6 @@ for await (const line of lines) {
   process.stderr.write(Buffer.alloc(2 * 1024 * 1024, 88), () => {
     let result = {};
     if (message.method === "account/read") result = {account: {type: "chatgpt"}};
-  if (message.method === "mcpServerStatus/list") result = {data: [], nextCursor: null};
     if (message.method === "mcpServerStatus/list") result = {data: [], nextCursor: null};
     if (message.method === "config/read") result = {config: {approval_policy: "never", sandbox_mode: "workspace-write"}};
     if (message.method === "thread/start") result = {thread: {id: "thread-1"}, approvalPolicy: "never", sandbox: {type: "workspaceWrite"}};

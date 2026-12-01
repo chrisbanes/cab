@@ -32,6 +32,16 @@ that merges config the way Codex does; the merge, plugin, apps and unload behavi
 probed offline against `codex-cli 0.172.0` with dummy stdio servers in a disposable
 `CODEX_HOME`.
 
+After both attempts, review found that a thread override's array replaces the user's own:
+an offline probe on `codex-cli 0.172.0` with a disposable `CODEX_HOME` showed an override
+`disabled_tools` dropping the user's `disabled_tools`. The probe also showed that an empty
+`enabled_tools` offers no tool, that `enabled_tools` still honours the user's
+`disabled_tools`, and that the server listing already leaves out user-disabled tools. cab
+now sets `enabled_tools` on a granted server to its listed tools less those that send or
+delete, and switches the server off when none remain. For `arr` on this host, that is the
+same 36 tools both attempts offered, so neither result changes and neither attempt was
+re-run.
+
 ## Attempts
 
 Both ran a real `StandaloneService` on a disposable data directory, in process, with the real

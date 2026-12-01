@@ -32,7 +32,10 @@ import {
 import { EventEmitter } from "node:events";
 import { z } from "zod";
 import { supportedRuntimeSettingsSchema } from "../core/execution-runtime.js";
-import { toolSendsOrDeletes } from "../core/connector-tools.js";
+import {
+  codexAppsServer,
+  toolSendsOrDeletes,
+} from "../core/connector-tools.js";
 import {
   type SandboxReviewIdentity,
   sandboxReviewRiskSchema,
@@ -45,7 +48,10 @@ import type {
   RuntimeProcessIdentity,
 } from "./recovery-types.js";
 import { captureProcessIdentity } from "./termination.js";
-import { RuntimeRequestRejectedError } from "./pre-turn-failure.js";
+import {
+  McpGrantRefusedError,
+  RuntimeRequestRejectedError,
+} from "./pre-turn-failure.js";
 import {
   ArchivedResumeRejectedError,
   archivedResumeRejectionSchema,
@@ -87,11 +93,19 @@ const mcpServerPage = z.object({
 });
 type McpServerInventory = z.infer<typeof mcpServerPage>["data"];
 
+/** Servers a grant can never reach: a plugin's servers and Codex's apps server. */
+const ungrantable = (server: McpServerInventory[number]) =>
+  server.pluginId !== null || server.name === codexAppsServer;
+
+/** A granted server's tools as the App Server lists them (after the user's own tool lists), less those that send or delete. */
+const allowedTools = (server: McpServerInventory[number]) =>
+  Object.keys(server.tools).filter((tool) => !toolSendsOrDeletes(tool));
+
 /**
- * Thread config that leaves only the granted servers from the user's `mcp_servers`, without
- * their tools that send or delete, and with their calls approved. Overrides merge into the user's configuration, so every
- * other server is switched off by name: a plugin's servers by disabling the plugin (a plugin
- * server can't be granted), and apps by their feature.
+ * Thread config that leaves only the granted servers from the user's `mcp_servers`, each
+ * limited to its listed tools that don't send or delete, with their calls approved. Overrides
+ * merge into the user's configuration (arrays replace), so every other server is switched off
+ * by name: a plugin's servers by disabling the plugin, and apps by their feature.
  */
 export function mcpServerConfig(
   inventory: McpServerInventory,
@@ -101,19 +115,19 @@ export function mcpServerConfig(
   const servers: Record<string, unknown> = {};
   let apps = false;
   for (const server of inventory) {
+    const tools = allowedTools(server);
     if (server.pluginId !== null) plugins[server.pluginId] = { enabled: false };
-    else if (server.name === "codex_apps") apps = true;
-    else if (!granted.includes(server.name))
+    else if (server.name === codexAppsServer) apps = true;
+    else if (!granted.includes(server.name) || tools.length === 0)
       servers[server.name] = { enabled: false };
-    else {
-      // A turn's approval policy is never, so Codex refuses an MCP call that needs approval;
-      // the grant is the approval.
-      const refused = Object.keys(server.tools).filter(toolSendsOrDeletes);
+    // `enabled_tools` only narrows: a tool the listing didn't show stays off. A turn's
+    // approval policy is never, so Codex refuses an MCP call that needs approval; the grant
+    // is the approval.
+    else
       servers[server.name] = {
+        enabled_tools: tools,
         default_tools_approval_mode: "approve",
-        ...(refused.length > 0 ? { disabled_tools: refused } : {}),
       };
-    }
   }
   return {
     ...(Object.keys(plugins).length > 0 ? { plugins } : {}),
@@ -131,7 +145,7 @@ export function ungrantedMcpServers(
     .filter(
       (server) =>
         Object.keys(server.tools).length > 0 &&
-        (server.pluginId !== null ||
+        (ungrantable(server) ||
           !granted.includes(server.name) ||
           Object.keys(server.tools).some(toolSendsOrDeletes)),
     )
@@ -2814,7 +2828,15 @@ export class CodexRuntime implements Runtime {
         },
       ),
     );
-    await this.requireGrantedMcpServers(response.thread.id, granted);
+    try {
+      await this.requireGrantedMcpServers(response.thread.id, granted);
+    } catch (error) {
+      // Nothing will run on it; unload it so it holds no MCP connections.
+      await this.request("thread/unsubscribe", {
+        threadId: response.thread.id,
+      }).catch(() => {});
+      throw error;
+    }
     return response.thread.id;
   }
 
@@ -2825,11 +2847,19 @@ export class CodexRuntime implements Runtime {
     let cursor: string | null = null;
     do {
       const page = mcpServerPage.parse(
-        await this.request("mcpServerStatus/list", {
-          detail: "toolsAndAuthOnly",
-          ...(threadId === undefined ? {} : { threadId }),
-          cursor,
-        }),
+        // Unbounded like thread/archive: Codex bounds each server's startup with its own
+        // configured timeout and reports a failed server in the list, so a cab bound shorter
+        // than a user's startup timeout would refuse every turn. A dead App Server rejects it.
+        await this.request(
+          "mcpServerStatus/list",
+          {
+            detail: "toolsAndAuthOnly",
+            ...(threadId === undefined ? {} : { threadId }),
+            cursor,
+          },
+          undefined,
+          { timeout: false },
+        ),
       );
       servers.push(...page.data);
       cursor = page.nextCursor;
@@ -2849,10 +2879,7 @@ export class CodexRuntime implements Runtime {
       await this.mcpServers(threadId),
       granted,
     );
-    if (ungranted.length > 0)
-      throw new Error(
-        `Codex thread offers MCP servers its agent is not granted: ${ungranted.join(", ")}`,
-      );
+    if (ungranted.length > 0) throw new McpGrantRefusedError(ungranted);
   }
 
   /** A missing or unreadable native-origin marker refuses resume. */
@@ -2959,9 +2986,9 @@ export class CodexRuntime implements Runtime {
       );
     const missing = inventory.some(
       (server) =>
-        server.pluginId === null &&
+        !ungrantable(server) &&
         granted.includes(server.name) &&
-        Object.keys(server.tools).some((tool) => !toolSendsOrDeletes(tool)) &&
+        allowedTools(server).length > 0 &&
         !offered(server.name),
     );
     if (missing || ungrantedMcpServers(loaded, granted).length > 0) {

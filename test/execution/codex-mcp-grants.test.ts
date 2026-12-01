@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { CodexRuntime } from "../../src/standalone/codex.js";
+import { McpGrantRefusedError } from "../../src/standalone/pre-turn-failure.js";
 import {
   closeRuntimeSafetyFixtures,
   runtimeSafetyFixture,
@@ -22,17 +23,23 @@ test.after(closeRuntimeSafetyFixtures);
  * `mcp_servers`, a plugin's `event-stream`, and the `codex_apps` app server. Like Codex, it
  * merges a thread's config overrides when the thread loads, and a thread still loaded ignores
  * the overrides of a later resume. `ignore` applies none, as a Codex that dropped them would.
+ * Files in its root switch behaviour while it runs: `ignore` (drop overrides from then on),
+ * and `list-error`, `list-malformed` or `list-repeat` for a failing server listing.
  */
-function fakeAppServer(root: string, mode: "apply" | "ignore") {
+function fakeAppServer(
+  root: string,
+  mode: "apply" | "ignore",
+  arrTools = ["radarr_search", "radarr_delete_queue_item"],
+) {
   const executable = join(root, "fake-codex.mjs");
   const log = join(root, "requests.ndjson");
   writeFileSync(
     executable,
     String.raw`#!/usr/bin/env node
-import { appendFileSync } from "node:fs";
+import { appendFileSync, existsSync } from "node:fs";
 import { createInterface } from "node:readline";
 const inventory = [
-  { name: "arr", pluginId: null, tools: { radarr_search: {}, radarr_delete_queue_item: {} } },
+  { name: "arr", pluginId: null, tools: Object.fromEntries(${JSON.stringify(arrTools)}.map((tool) => [tool, {}])) },
   { name: "homeassistant", pluginId: null, tools: { ha_get_state: {} } },
   { name: "event-stream", pluginId: "record-and-replay@openai-bundled", tools: { read_events: {} } },
   { name: "codex_apps", pluginId: null, tools: { "github.get_pr_diff": {} } },
@@ -52,7 +59,7 @@ const offered = (config = {}) =>
       const own = config.mcp_servers?.[server.name] ?? {};
       if (own.enabled === false) return { ...server, tools: {} };
       const tools = Object.fromEntries(
-        Object.entries(server.tools).filter(([tool]) => !(own.disabled_tools ?? []).includes(tool)),
+        Object.entries(server.tools).filter(([tool]) => !own.enabled_tools || own.enabled_tools.includes(tool)),
       );
       return { ...server, tools };
     });
@@ -62,8 +69,15 @@ for await (const line of createInterface({ input: process.stdin })) {
   const m = JSON.parse(line);
   if (m.id === undefined) continue;
   appendFileSync(${JSON.stringify(log)}, JSON.stringify({ method: m.method, params: m.params }) + "\n");
-  const config = ${JSON.stringify(mode)} === "apply" ? m.params?.config : undefined;
-  if (m.method === "account/read") write({ id: m.id, result: { account: { type: "chatgpt" } } });
+  const flag = (name) => existsSync(${JSON.stringify(root)} + "/" + name);
+  const config = ${JSON.stringify(mode)} === "apply" && !flag("ignore") ? m.params?.config : undefined;
+  if (m.method === "mcpServerStatus/list" && flag("list-error"))
+    write({ id: m.id, error: { code: -32603, message: "listing failed" } });
+  else if (m.method === "mcpServerStatus/list" && flag("list-malformed"))
+    write({ id: m.id, result: { data: "servers", nextCursor: null } });
+  else if (m.method === "mcpServerStatus/list" && flag("list-repeat"))
+    write({ id: m.id, result: { data: [], nextCursor: "same" } });
+  else if (m.method === "account/read") write({ id: m.id, result: { account: { type: "chatgpt" } } });
   else if (m.method === "config/read") write({ id: m.id, result: { config: { approval_policy: "never", sandbox_mode: "workspace-write" } } });
   else if (m.method === "mcpServerStatus/list")
     write({ id: m.id, result: { data: m.params.threadId ? loaded.get(m.params.threadId) : inventory, nextCursor: null } });
@@ -103,9 +117,10 @@ async function withRuntime(
     root: string,
     requests: ReturnType<typeof fakeAppServer>["requests"],
   ) => Promise<void>,
+  arrTools?: string[],
 ) {
   const root = mkdtempSync(join(tmpdir(), "cab-codex-mcp-"));
-  const { executable, requests } = fakeAppServer(root, mode);
+  const { executable, requests } = fakeAppServer(root, mode, arrTools);
   const runtime = new CodexRuntime(executable, {
     safety: runtimeSafetyFixture().safety,
   });
@@ -131,9 +146,10 @@ test("a Codex thread gets only its granted servers, without their tools that sen
     assert.deepEqual(start?.params.config, {
       plugins: { "record-and-replay@openai-bundled": { enabled: false } },
       mcp_servers: {
+        // Only narrows: the user's own tool lists already shaped the listing.
         arr: {
+          enabled_tools: ["radarr_search"],
           default_tools_approval_mode: "approve",
-          disabled_tools: ["radarr_delete_queue_item"],
         },
         homeassistant: { enabled: false },
       },
@@ -157,17 +173,105 @@ test("a Codex thread with no grant gets no server, plugin server or app", async 
   });
 });
 
-test("a Codex thread that still offers an ungranted server runs no turn", async () => {
+test("a Codex thread that still offers an ungranted server runs no turn and is unloaded", async () => {
   await withRuntime("ignore", async (runtime, root, requests) => {
     await assert.rejects(
       runtime.startThread(root, [], settings(["arr"])),
-      /Codex thread offers MCP servers its agent is not granted: arr, homeassistant, event-stream, codex_apps/,
+      (error) =>
+        error instanceof McpGrantRefusedError &&
+        JSON.stringify(error.servers) ===
+          '["arr","homeassistant","event-stream","codex_apps"]',
     );
-    assert.equal(
-      requests().some((r) => r.method === "turn/start"),
-      false,
-    );
+    const methods = requests().map((r) => r.method);
+    assert.equal(methods.includes("turn/start"), false);
+    assert.equal(methods.at(-1), "thread/unsubscribe");
   });
+});
+
+test("a granted server whose every tool sends or deletes is switched off, and the apps server is never granted", async () => {
+  await withRuntime(
+    "apply",
+    async (runtime, root, requests) => {
+      await runtime.startThread(root, [], settings(["arr", "codex_apps"]));
+      const start = requests().find((r) => r.method === "thread/start");
+      assert.deepEqual(start?.params.config, {
+        plugins: { "record-and-replay@openai-bundled": { enabled: false } },
+        mcp_servers: {
+          arr: { enabled: false },
+          homeassistant: { enabled: false },
+        },
+        features: { apps: false },
+      });
+    },
+    ["radarr_delete_queue_item"],
+  );
+});
+
+test("a resume that still offers ungranted servers after its reload runs no turn", async () => {
+  await withRuntime(
+    "apply",
+    async (runtime, root, requests) => {
+      const threadId = await runtime.startThread(
+        root,
+        [],
+        settings(["homeassistant"]),
+      );
+      // From now on Codex drops cab's overrides, so the reload offers everything.
+      writeFileSync(join(root, "ignore"), "");
+      await assert.rejects(
+        runtime.resumeThread(threadId, [], settings(["arr"]), root),
+        (error) =>
+          error instanceof McpGrantRefusedError &&
+          JSON.stringify(error.servers) ===
+            '["arr","homeassistant","event-stream","codex_apps"]',
+      );
+      const resumes = requests().filter((r) => r.method === "thread/resume");
+      // The send/delete-only arr is switched off even though it is granted.
+      assert.deepEqual(
+        (
+          resumes[0]?.params.config?.mcp_servers as
+            | { arr?: unknown }
+            | undefined
+        )?.arr,
+        { enabled: false },
+      );
+      assert.deepEqual(
+        requests()
+          .map((r) => r.method)
+          .filter((m) => m.startsWith("thread/") || m === "turn/start"),
+        [
+          "thread/start",
+          "thread/resume",
+          "thread/unsubscribe",
+          "thread/resume",
+        ],
+      );
+    },
+    ["radarr_delete_queue_item"],
+  );
+});
+
+test("a failed, malformed or looping server listing refuses thread start and resume", async () => {
+  for (const flag of ["list-error", "list-malformed", "list-repeat"])
+    await withRuntime("apply", async (runtime, root, requests) => {
+      const threadId = await runtime.startThread(root, [], settings(["arr"]));
+      writeFileSync(join(root, flag), "");
+      await assert.rejects(
+        runtime.startThread(root, [], settings(["arr"])),
+        /./,
+        flag,
+      );
+      await assert.rejects(
+        runtime.resumeThread(threadId, [], settings(["arr"]), root),
+        /./,
+        flag,
+      );
+      const methods = requests().map((r) => r.method);
+      // Neither request reached the thread: the listing comes first.
+      assert.equal(methods.filter((m) => m === "thread/start").length, 1, flag);
+      assert.equal(methods.includes("thread/resume"), false, flag);
+      assert.equal(methods.includes("turn/start"), false, flag);
+    });
 });
 
 test("resuming a loaded Codex thread after a grant changes reloads it with the new grant", async () => {

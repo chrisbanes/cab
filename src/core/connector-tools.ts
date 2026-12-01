@@ -85,6 +85,8 @@ export function sendsOrDeletes(name: string): boolean {
 const namePattern = /^mcp__claude_ai_[A-Za-z0-9_-]+__[A-Za-z0-9_-]+$/;
 /** A server from the service user's Codex configuration; Codex names servers this way. */
 const codexServerPattern = /^codex:[A-Za-z0-9_-]+$/;
+/** Codex's apps server: hundreds of connector tools, sends included, so never grantable. */
+export const codexAppsServer = "codex_apps";
 export const codexServerPrefix = "codex:";
 
 /** The Claude tools and the Codex servers in an agent's list, each for its own harness. */
@@ -126,7 +128,10 @@ export const connectorToolNameSchema = z
   .string()
   .max(128)
   .refine(
-    (name) => namePattern.test(name) || codexServerPattern.test(name),
+    (name) =>
+      namePattern.test(name) ||
+      (codexServerPattern.test(name) &&
+        name !== codexServerPrefix + codexAppsServer),
     "A connector tool is named mcp__claude_ai_<connector>__<tool>, or codex:<server> for a Codex server",
   )
   .superRefine((name, ctx) => {

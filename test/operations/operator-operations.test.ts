@@ -591,6 +591,8 @@ test("an agent's connector tool list starts empty, saves no revision, and refuse
     ["codex:"],
     ["codex:home assistant"],
     ["codex:arr", "codex:arr"],
+    // Codex's apps server holds hundreds of connector tools, sends included.
+    ["codex:codex_apps"],
   ]) {
     const r = await post({
       type: "profile.configure",

@@ -116,10 +116,10 @@ const overrides = (config = {}) => ({
     .filter(([, value]) => value.enabled === false)
     .map(([name]) => name)
     .sort(),
-  withheldTools: Object.fromEntries(
+  enabledTools: Object.fromEntries(
     Object.entries(config.mcp_servers ?? {})
-      .filter(([, value]) => value.disabled_tools)
-      .map(([name, value]) => [name, [...value.disabled_tools].sort()]),
+      .filter(([, value]) => value.enabled_tools)
+      .map(([name, value]) => [name, [...value.enabled_tools].sort()]),
   ),
   approvedServers: Object.entries(config.mcp_servers ?? {})
     .filter(([, value]) => value.default_tools_approval_mode === "approve")
