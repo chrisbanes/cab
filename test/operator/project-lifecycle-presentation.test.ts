@@ -11,6 +11,7 @@ import {
   taskProjectReadOnly,
   taskReadOnlyNotice,
   deletionConfirmationReady,
+  projectBlockerText,
 } from "../../web/src/project-lifecycle-model.js";
 
 test("archived history permits rename, restore and delete preview, with paused restoration explained", () => {
@@ -125,5 +126,26 @@ test("shared deletion wording describes loss of local work and retention of exte
       changeRequestId: "42",
     }),
     "Retained gitlab: team/repo; branch topic; PR 42.",
+  );
+});
+
+test("an archive blocker's line says item for cab's archival hold sentence and keeps other reasons", () => {
+  assert.equal(
+    projectBlockerText({
+      kind: "archival-hold",
+      reason: "Task archival has an unresolved hold",
+    }),
+    "Item archival has an unresolved hold",
+  );
+  assert.equal(
+    projectBlockerText({
+      kind: "capacity",
+      reason: "Execution capacity remains reserved",
+    }),
+    "Execution capacity remains reserved",
+  );
+  assert.equal(
+    projectBlockerText({ kind: "execution", reason: null }),
+    "Work remains unresolved.",
   );
 });

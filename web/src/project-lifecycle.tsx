@@ -15,6 +15,7 @@ import {
 import {
   deletionConfirmationReady,
   groupProjectConsequences,
+  projectBlockerText,
 } from "./project-lifecycle-model.js";
 import { Button, ResourceStatus } from "./components.js";
 import { useOperatorResource } from "./resource.js";
@@ -138,7 +139,7 @@ export function ProjectLifecyclePanel(
               ({ row: b, key, count }) => (
                 <li key={key}>
                   {count > 1 && `${count} × `}
-                  {b.reason ?? "Work remains unresolved."}
+                  {projectBlockerText(b)}
                 </li>
               ),
             )}

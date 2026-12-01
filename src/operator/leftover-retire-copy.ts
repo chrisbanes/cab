@@ -22,6 +22,7 @@ export const leftoverRetireRefusalText = (
  * A known refusal is said again with `noun`; any other message is kept as written.
  */
 export const retireConflictText = (message: string, noun: TaskNoun) => {
+  // Relies on the only writer, the retire refusal in service.ts, writing exactly `<code>: <canned sentence>`.
   const code = message.split(":", 1)[0] ?? "";
   const sentences = leftoverRetireRefusalText(noun);
   return Object.hasOwn(sentences, code)
