@@ -2224,13 +2224,15 @@ Codex turns run with approval policy never, under which Codex refuses an MCP cal
 needs approval, so the grant is the approval. A per-tool `approval_mode` in the user's
 configuration still applies. With no grant a Codex turn gets no MCP server. cab then lists
 the thread's servers and refuses the turn before it starts if the thread still offers a
-tool from a server that isn't granted, from a plugin or the apps server, or that sends or
-deletes. The refusal names only those servers, says cab refused the thread, and suggests
-checking the agent's list or restarting the runtime; it is recorded as a definite
-refusal, and a newly started thread is unloaded. A thread still loaded in the App Server
+tool from a server that isn't granted, from a plugin or the apps server, or outside what
+that start or resume allowed from the listing (a tool that sends or deletes, or one the
+listing didn't show). The refusal names only those servers (at most 500 characters of
+names), says cab refused the thread, and suggests checking the agent's list or restarting
+the runtime; it is recorded as a definite refusal, and the refused thread is unloaded. A thread still loaded in the App Server
 keeps the servers it loaded with, so when its servers don't match the current grant cab
-unloads it (`thread/unsubscribe`) and resumes it once more before checking. The listing
-waits as long as Codex's own per-server startup timeouts. A granted server is otherwise
+unloads it (`thread/unsubscribe`) and resumes it once more before checking. Each listing
+page waits at most five minutes, longer than Codex's own per-server startup bound; a
+listing that fails or times out refuses the turn. A granted server is otherwise
 granted whole, and its tools are withheld by their names only. Draft turns and project
 drafting runs get no servers. This is qualified on `codex-cli 0.172.0`; a Codex App
 Server without `mcpServerStatus/list` for a thread refuses every Codex turn. The

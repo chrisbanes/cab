@@ -136,19 +136,27 @@ export function mcpServerConfig(
   };
 }
 
-/** The thread's servers that offer a tool its agent isn't granted, by server name. */
+/**
+ * The thread's servers that offer a tool its agent isn't granted, by server name: an
+ * ungrantable or ungranted server, or a granted one offering a tool outside what this start or
+ * resume allowed from its listing (a tool that sends or deletes, or one the listing didn't show).
+ */
 export function ungrantedMcpServers(
   threadServers: McpServerInventory,
+  inventory: McpServerInventory,
   granted: readonly string[],
 ): string[] {
   return threadServers
-    .filter(
-      (server) =>
-        Object.keys(server.tools).length > 0 &&
-        (ungrantable(server) ||
-          !granted.includes(server.name) ||
-          Object.keys(server.tools).some(toolSendsOrDeletes)),
-    )
+    .filter((server) => {
+      const tools = Object.keys(server.tools);
+      if (tools.length === 0) return false;
+      if (ungrantable(server) || !granted.includes(server.name)) return true;
+      const listed = inventory.find(
+        (entry) => entry.name === server.name && !ungrantable(entry),
+      );
+      const allowed = listed ? allowedTools(listed) : [];
+      return tools.some((tool) => !allowed.includes(tool));
+    })
     .map((server) => server.name);
 }
 
@@ -2382,6 +2390,8 @@ export class CodexRuntime implements Runtime {
       spawnEnvironment?: () => NodeJS.ProcessEnv;
       /** Test-only executable identity for deterministic stdio fixtures. */
       qualifiedExecutableHash?: string;
+      /** Test-only bound on one MCP server listing page; defaults to five minutes. */
+      mcpListingTimeoutMs?: number;
       /** Test-only OS boundary for deterministic attached child identity. */
       captureProcessIdentity?: (
         pid: number | undefined,
@@ -2759,8 +2769,9 @@ export class CodexRuntime implements Runtime {
   ): Promise<string> {
     const definitions = registeredTools(tools);
     const granted = settings?.mcpServers ?? [];
+    const inventory = await this.mcpServers();
     const config = {
-      ...mcpServerConfig(await this.mcpServers(), granted),
+      ...mcpServerConfig(inventory, granted),
       ...(settings?.scratchDirectory !== undefined
         ? {
             "shell_environment_policy.set": taskScratchEnvironment(
@@ -2828,15 +2839,7 @@ export class CodexRuntime implements Runtime {
         },
       ),
     );
-    try {
-      await this.requireGrantedMcpServers(response.thread.id, granted);
-    } catch (error) {
-      // Nothing will run on it; unload it so it holds no MCP connections.
-      await this.request("thread/unsubscribe", {
-        threadId: response.thread.id,
-      }).catch(() => {});
-      throw error;
-    }
+    await this.requireGrantedMcpServers(response.thread.id, inventory, granted);
     return response.thread.id;
   }
 
@@ -2847,9 +2850,8 @@ export class CodexRuntime implements Runtime {
     let cursor: string | null = null;
     do {
       const page = mcpServerPage.parse(
-        // Unbounded like thread/archive: Codex bounds each server's startup with its own
-        // configured timeout and reports a failed server in the list, so a cab bound shorter
-        // than a user's startup timeout would refuse every turn. A dead App Server rejects it.
+        // Codex bounds each server's startup with its own configured timeout and reports a
+        // failed server in the list, so this bound is generous; it holds the start/resume queue.
         await this.request(
           "mcpServerStatus/list",
           {
@@ -2858,7 +2860,7 @@ export class CodexRuntime implements Runtime {
             cursor,
           },
           undefined,
-          { timeout: false },
+          { timeout: this.options.mcpListingTimeoutMs ?? 300_000 },
         ),
       );
       servers.push(...page.data);
@@ -2873,13 +2875,18 @@ export class CodexRuntime implements Runtime {
   /** Fails closed: a thread offering a server its agent isn't granted runs no turn. */
   private async requireGrantedMcpServers(
     threadId: string,
+    inventory: McpServerInventory,
     granted: readonly string[],
   ): Promise<void> {
     const ungranted = ungrantedMcpServers(
       await this.mcpServers(threadId),
+      inventory,
       granted,
     );
-    if (ungranted.length > 0) throw new McpGrantRefusedError(ungranted);
+    if (ungranted.length === 0) return;
+    // Nothing will run on it; unload it so it holds no MCP connections.
+    await this.request("thread/unsubscribe", { threadId }).catch(() => {});
+    throw new McpGrantRefusedError(ungranted);
   }
 
   /** A missing or unreadable native-origin marker refuses resume. */
@@ -2991,13 +2998,13 @@ export class CodexRuntime implements Runtime {
         allowedTools(server).length > 0 &&
         !offered(server.name),
     );
-    if (missing || ungrantedMcpServers(loaded, granted).length > 0) {
+    if (missing || ungrantedMcpServers(loaded, inventory, granted).length > 0) {
       z.object({})
         .passthrough()
         .parse(await this.request("thread/unsubscribe", { threadId }));
       await resume();
     }
-    await this.requireGrantedMcpServers(threadId, granted);
+    await this.requireGrantedMcpServers(threadId, inventory, granted);
   }
 
   async startTurn(
@@ -3189,7 +3196,7 @@ export class CodexRuntime implements Runtime {
     method: string,
     params: unknown,
     beforeResolve?: (value: unknown) => void,
-    { timeout = true }: { timeout?: boolean } = {},
+    { timeout = true }: { timeout?: boolean | number } = {},
   ): Promise<unknown> {
     const child = this.child;
     if (!child) return Promise.reject(new Error("Runtime unavailable"));
@@ -3197,11 +3204,14 @@ export class CodexRuntime implements Runtime {
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
       const timer = timeout
-        ? setTimeout(() => {
-            this.pending.delete(id);
-            this.threadSnapshots.trimSettledEntries();
-            reject(new Error(`${method} timed out`));
-          }, 15000)
+        ? setTimeout(
+            () => {
+              this.pending.delete(id);
+              this.threadSnapshots.trimSettledEntries();
+              reject(new Error(`${method} timed out`));
+            },
+            timeout === true ? 15000 : timeout,
+          )
         : undefined;
       this.pending.set(id, {
         resolve,

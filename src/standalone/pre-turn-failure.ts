@@ -9,8 +9,9 @@ export class RuntimeRequestRejectedError extends Error {}
  */
 export class McpGrantRefusedError extends Error {
   constructor(readonly servers: readonly string[]) {
+    const names = servers.join(", ");
     super(
-      `cab refused the thread: it offers MCP servers its agent isn't granted (${servers.join(", ")}). Check the agent's connector list, or restart the runtime`,
+      `cab refused the thread: it offers MCP servers its agent isn't granted (${names.length > 500 ? `${names.slice(0, 500)}…` : names}). Check the agent's connector list, or restart the runtime`,
     );
   }
 }

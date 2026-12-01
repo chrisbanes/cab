@@ -40,7 +40,9 @@ an offline probe on `codex-cli 0.172.0` with a disposable `CODEX_HOME` showed an
 now sets `enabled_tools` on a granted server to its listed tools less those that send or
 delete, and switches the server off when none remain. For `arr` on this host, that is the
 same 36 tools both attempts offered, so neither result changes and neither attempt was
-re-run.
+re-run. A second probe showed that the listing also honours the user's own
+`enabled_tools` (a server limited to one tool lists only that tool), so cab's
+`enabled_tools`, built only from listed tools, can't widen what the user allowed.
 
 ## Attempts
 
