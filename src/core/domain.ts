@@ -2246,7 +2246,9 @@ export class DomainStore {
       Number(project.instructionsRevision)
     )
       reasons.push("assignment-instructions-revision-stale");
+    // The task keeps its own agent when the default or Permitted agents change.
     if (
+      !isLead &&
       project.leadProfileId !== assignment.profileId &&
       !permitted.includes(String(assignment.profileId))
     )

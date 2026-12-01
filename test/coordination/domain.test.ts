@@ -1304,6 +1304,59 @@ test("a task created naming a permitted agent holds that agent; others get the d
   }
 });
 
+test("a task keeps its own agent after the default agent is cleared", () => {
+  const f = fixture();
+  try {
+    run(f.domain, {
+      type: "profile.create",
+      actor: "operator",
+      profileId: profile,
+      name: "Lead",
+      instructions: "private",
+      capabilities: "work",
+    });
+    run(f.domain, {
+      type: "project.create",
+      actor: "operator",
+      projectId: p,
+      name: "Project",
+      leadProfileId: profile,
+    });
+    run(f.domain, {
+      type: "project.configure",
+      actor: "operator",
+      projectId: p,
+      expectedVersion: 1,
+      paused: false,
+    });
+    // The default agent, not on Permitted agents, named by the task.
+    run(f.domain, {
+      type: "task.create",
+      actor: "operator",
+      projectId: p,
+      taskId: a,
+      title: "Task",
+      outcome: "Ship",
+      ready: true,
+      initialAssignment: { assignmentId: assignment, profileId: profile },
+    });
+    assert.deepEqual(f.domain.assignmentAdmission(assignment).reasons, []);
+    run(f.domain, {
+      type: "project.configure",
+      actor: "operator",
+      projectId: p,
+      expectedVersion: 2,
+      leadProfileId: null,
+    });
+    assert.deepEqual(f.domain.assignmentAdmission(assignment), {
+      eligible: true,
+      reasons: [],
+    });
+  } finally {
+    f.close();
+  }
+});
+
 test("an agent's avatar is an emoji or initials on a colour, and changing it alone stales nothing", () => {
   const f = fixture();
   try {
