@@ -162,7 +162,6 @@ class ProviderFailure extends Error {
   }
 }
 
-
 export interface GitHubDeliveryRequest {
   readonly url: string;
   readonly method: string;

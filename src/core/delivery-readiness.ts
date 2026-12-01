@@ -1,6 +1,4 @@
-import {
-  taskAcceptsWrites,
-} from "./project-lifecycle.js";
+import { taskAcceptsWrites } from "./project-lifecycle.js";
 import { z } from "zod";
 import {
   hasLabelName,
@@ -180,22 +178,14 @@ export function readinessInputs(
   };
 }
 
-
-
-
-
 export class DeliveryReadinessStore {
   constructor(private readonly db: Database) {}
-
-
 
   /** The inputs as read now, for comparing across an await. */
   material(taskId: string): string | null {
     const now = readinessInputs(this.db, taskId);
     return now && JSON.stringify(now);
   }
-
-
 
   /** The requested Jira select fields the last read of the task's issue did not return as a value or null. */
   recordCoverage(taskId: string, unreadSelectFields: string[]): void {

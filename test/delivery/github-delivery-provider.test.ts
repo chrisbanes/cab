@@ -1,9 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import {
-  ProjectFieldChangedRefusal,
-} from "../../src/standalone/github-delivery.js";
-
+import { ProjectFieldChangedRefusal } from "../../src/standalone/github-delivery.js";
 
 import { randomUUID } from "node:crypto";
 import {
@@ -337,7 +334,6 @@ function prProviderFixture(change: Record<string, unknown> = {}) {
   };
 }
 
-
 test("fresh closed-issue readback reports the latest ClosedEvent and its closer as facts", async () => {
   let state = "closed";
   let nodes: unknown[] = [];
@@ -495,7 +491,6 @@ test("each issue and Project transport sends to the exact target and settles on 
   );
   assert.match(JSON.stringify(writes[0]?.body), /cab-operation:/);
 });
-
 
 function redirectFixture(routes: Record<string, () => Response>) {
   const calls: Array<{

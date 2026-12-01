@@ -1082,6 +1082,42 @@ export class DeliveryStore {
     this.convertGuardedBindings();
     // After the conversion, which copies guarded bindings' observations into change requests.
     this.settleChangeRequestObservations();
+    this.supersedeMergeClosures();
+  }
+  /**
+   * Once per store: a recorded own closure an earlier build's `pr.merge` made (a closure with a
+   * closer change request) no longer counts as cab's own, so it is superseded and the task's
+   * provider closure can complete it. Only a recorded `issue.close` with no closer stays cab's own.
+   * Data only: the task's version and holds are unchanged; the next reconciliation decides.
+   */
+  private supersedeMergeClosures(): void {
+    const migrationId = "merge-closures-not-own-v1";
+    this.transaction(() => {
+      if (
+        this.db
+          .prepare("SELECT 1 FROM delivery_migrations WHERE migrationId=?")
+          .get(migrationId)
+      )
+        return;
+      // The source tables are created before delivery's; a store without them holds no closure.
+      if (
+        this.db
+          .prepare(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='source_closure_supersessions'",
+          )
+          .get()
+      )
+        this.db
+          .prepare(
+            `INSERT OR IGNORE INTO source_closure_supersessions (provider, instance, externalId, operationId, supersededAt)
+             SELECT provider, instance, externalId, operationId, ? FROM source_closures
+             WHERE closerChangeRequestId IS NOT NULL`,
+          )
+          .run(new Date().toISOString());
+      this.db
+        .prepare("INSERT INTO delivery_migrations VALUES (?)")
+        .run(migrationId);
+    });
   }
   /**
    * Once per store: a registered change request's last observation drops what the merge gate
@@ -1100,9 +1136,7 @@ export class DeliveryStore {
       )
         return;
       const rows = this.db
-        .prepare(
-          "SELECT rowid AS id, recordJson FROM delivery_change_requests",
-        )
+        .prepare("SELECT rowid AS id, recordJson FROM delivery_change_requests")
         .all() as { id: number; recordJson: string }[];
       for (const { id, recordJson } of rows) {
         let record: AgentChangeRequest;
@@ -1120,7 +1154,9 @@ export class DeliveryStore {
           ...observation
         } = record.observation;
         this.db
-          .prepare("UPDATE delivery_change_requests SET recordJson=? WHERE rowid=?")
+          .prepare(
+            "UPDATE delivery_change_requests SET recordJson=? WHERE rowid=?",
+          )
           .run(
             canonicalMaterial(
               changeRequestSchema.parse({

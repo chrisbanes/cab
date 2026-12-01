@@ -2354,3 +2354,73 @@ test("a completed source refresh during first workspace verification retries at 
     await f.close();
   }
 });
+
+test("upgrading supersedes an own closure an earlier build's merge made, so provider closure completes the task", async () => {
+  const w = await closedIssueService("skip");
+  try {
+    const assignment = w.domain.assignments(w.taskId)[0];
+    assert.ok(assignment);
+    const item = w.db
+      .prepare(
+        "SELECT provider, instance, externalId FROM external_items WHERE taskId = ?",
+      )
+      .get(w.taskId) as {
+      provider: string;
+      instance: string;
+      externalId: string;
+    };
+    // An earlier build's confirmed merge of PR #7, which closed the issue, recorded as cab's own.
+    const operationId = randomUUID();
+    recordLegacyAction(
+      w.db,
+      operationId,
+      {
+        projectId: w.projectId,
+        taskId: w.taskId,
+        taskVersion: Number(w.domain.task(w.taskId).version),
+        assignmentId: String(assignment.id),
+        assignmentVersion: Number(assignment.version),
+        workId: "legacy-work",
+        workRevision: 1,
+        conversationRevision: 1,
+      },
+      {
+        kind: "pr.merge",
+        target: {
+          repositoryId: "R_1",
+          number: 7,
+          nodeId: "PR_7",
+          baseRef: "main",
+          headRef: "task",
+          expectedHeadSha: "a".repeat(40),
+        },
+        method: "squash",
+        reviewedResultIds: [],
+      },
+      {},
+      { nodeId: "PR_7", number: 7, merged: true },
+    );
+    w.db
+      .prepare(
+        "INSERT INTO source_closures (provider, instance, externalId, operationId, closerChangeRequestId, snapshotJson, closedEventId) VALUES (?, ?, ?, ?, 'PR_7', '{}', 'CE_1')",
+      )
+      .run(item.provider, item.instance, item.externalId, operationId);
+    w.db
+      .prepare(
+        "DELETE FROM delivery_migrations WHERE migrationId = 'merge-closures-not-own-v1'",
+      )
+      .run();
+    w.reader.state = "closed";
+    await w.service.refreshGitHub();
+    await w.finishTurn();
+    await w.service.refreshGitHub();
+    // Before the upgrade the merge closure counts as cab's own, which nothing can prove now.
+    assert.equal(w.domain.task(w.taskId).state, "open");
+    w.service.delivery().migrate();
+    await w.service.refreshGitHub();
+    assert.equal(w.domain.task(w.taskId).state, "done");
+    assert.equal(w.completion(), true);
+  } finally {
+    await w.close();
+  }
+});
