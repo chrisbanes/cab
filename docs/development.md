@@ -861,10 +861,9 @@ name, version and preview digest. The service rechecks every confirmation atomic
    - `task workspace-remove TASK_ID [--discard-unpushed REPOSITORY=HEAD ...]`
      removes a done or cancelled task's workspace (effect `completed`) once the
      service proves it safe: every commit is held by a change request head the agent
-     pushed and registered, or is the provisioned base. Until branch delivery is
-     removed, a task branch's outside head or last push that an earlier build
-     recorded also counts. cab pushes nothing. Committed work no such head holds
-     refuses, listing each repository's HEAD and printing the exact discard
+     pushed and registered, or is the provisioned base. cab pushes nothing.
+     Committed work no such head holds refuses, listing each repository's HEAD
+     and printing the exact discard
      command; `--discard-unpushed REPOSITORY=HEAD`, once per listed repository,
      deletes exactly that work, and the service refuses it if any listed HEAD moved
      or another repository became unpushed. A repository with no recorded base
@@ -947,8 +946,7 @@ name, version and preview digest. The service rechecks every confirmation atomic
      version). It neither starts work nor grants repository access and is final
      once the task has an assignment.
    - `delivery configure PROJECT_ID [--out FILE] [--expected-version N]
-     [--credential-ref env:NAME|gh:github.com|none]
-     [--branch-prefix PREFIX | --branch-prefix-default]` writes a `delivery.configure`
+     [--credential-ref env:NAME|gh:github.com|none]` writes a `delivery.configure`
      change document for the project's delivery policy (`delivery.version` in `project
      get`); apply it with `project apply --file FILE`. The grants and whatever it is not
      asked to change are kept, and withheld saved rows are kept by reference. No change

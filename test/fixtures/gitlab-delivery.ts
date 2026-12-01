@@ -1,7 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { AdoptOutcome } from "../../src/standalone/git-fetch.js";
-import type { PushOutcome } from "../../src/standalone/git-push.js";
-import { publicationWorld } from "./delivery-integration.js";
+import { linkedRepositoryWorld } from "./delivery-integration.js";
 import { scriptedGitLabRemote } from "./gitlab-remote.js";
 import { localBranchFetch } from "./branch-fetch.js";
 
@@ -14,48 +12,26 @@ export const token = "glpat-synthetic-journey-token";
 /** A task whose checkout is linked to a GitLab project that a scripted instance stands in for. */
 export async function gitlabWorld(
   t: { after: (cleanup: () => void) => void },
-  mode: "allow" | "approval" = "allow",
   options: { credential?: boolean } = {},
 ) {
   const remote = scriptedGitLabRemote({ repositoryId });
   remote.state.project = { id: 42, path_with_namespace: projectPath };
-  const pushes: Array<Record<string, unknown>> = [];
-  const adopts: Array<Record<string, unknown>> = [];
-  const script = {
-    push: "pushed" as PushOutcome,
-    adopt: "adopted" as AdoptOutcome,
-  };
   const prior = process.env[credentialVariable];
   process.env[credentialVariable] = token;
   t.after(() => {
     if (prior === undefined) delete process.env[credentialVariable];
     else process.env[credentialVariable] = prior;
   });
-  const world = await publicationWorld(mode, {
+  const world = await linkedRepositoryWorld({
     host,
     repositoryId,
     projectPath,
     origin: `https://${host}/${projectPath}.git`,
     delivery: {
       fetcher: remote.fetcher,
-      // The scripted instance has every branch the fixture pushed, and the checkout's others.
+      // The scripted instance has the checkout's branches.
       fetchBranch: (request) =>
-        localBranchFetch(
-          world.source,
-          (branch) =>
-            pushes.findLast((p) => p.branch === branch)?.commitSha as
-              | string
-              | undefined,
-        ).fetchBranch(request),
-      push: async (request) => {
-        pushes.push({ ...request });
-        if (script.push === "pushed") remote.state.head = request.commitSha;
-        return script.push;
-      },
-      adopt: async (request) => {
-        adopts.push({ ...request });
-        return script.adopt;
-      },
+        localBranchFetch(world.source).fetchBranch(request),
     },
   });
   if (options.credential !== false)
@@ -78,5 +54,5 @@ export async function gitlabWorld(
     credentialRef: null,
     grants: delivery.configuration(world.f.projectId).grants,
   });
-  return { ...world, remote, pushes, adopts, script };
+  return { ...world, remote };
 }

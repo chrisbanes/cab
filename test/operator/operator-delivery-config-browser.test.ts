@@ -48,8 +48,7 @@ test("Delivery edits exact scopes with keyboard focus, discard, credential inten
   await page.getByRole("heading", { name: "Delivery", exact: true }).waitFor();
   assert.equal(await save(page).isDisabled(), true);
   assert.equal(await page.getByLabel("Completion mode").count(), 0);
-  await page.getByLabel("Branch prefix choice").selectOption("set");
-  await page.getByLabel("Branch prefix", { exact: true }).fill("");
+  assert.equal(await page.getByLabel("Branch prefix choice").count(), 0);
   await page.getByRole("button", { name: "Add grant", exact: true }).focus();
   await page.keyboard.press("Enter");
   assert.equal(
@@ -63,7 +62,14 @@ test("Delivery edits exact scopes with keyboard focus, discard, credential inten
       .getByLabel("Action", { exact: true })
       .locator("option")
       .count(),
-    8,
+    5,
+  );
+  assert.equal(
+    await grant(page)
+      .getByLabel("Action", { exact: true })
+      .locator("option", { hasText: "branch" })
+      .count(),
+    0,
   );
   assert.equal(
     await grant(page)
@@ -103,7 +109,6 @@ test("Delivery edits exact scopes with keyboard focus, discard, credential inten
   await save(page).click();
   const sent = await command;
   assert.equal(Object.hasOwn(sent, "credentialRef"), false);
-  assert.equal(sent.branchPrefix, "");
   assert.deepEqual(sent.grants, [
     {
       action: "project.field",
@@ -115,7 +120,6 @@ test("Delivery edits exact scopes with keyboard focus, discard, credential inten
     },
   ]);
   assert.deepEqual(Object.keys(sent).sort(), [
-    "branchPrefix",
     "expectedVersion",
     "grants",
     "key",
@@ -181,7 +185,7 @@ test("Delivery edits exact scopes with keyboard focus, discard, credential inten
   }
 });
 
-test("Delivery local errors focus the first field and branch adoption offers approval only", async (_t, journey) => {
+test("Delivery local errors focus the first field", async (_t, journey) => {
   const { page } = await startSettings(journey, path, phone);
   await page.getByRole("button", { name: "Add grant", exact: true }).click();
   let posts = 0;
@@ -199,16 +203,6 @@ test("Delivery local errors focus the first field and branch adoption offers app
   );
   assert.equal(posts, 0);
   await invalid.selectOption("R_atlas");
-  await grant(page)
-    .getByLabel("Action", { exact: true })
-    .selectOption("branch.adopt");
-  assert.deepEqual(
-    await grant(page)
-      .getByLabel("Authority", { exact: true })
-      .locator("option")
-      .allTextContents(),
-    ["Require approval"],
-  );
   await save(page).click();
   await savedOutcome(page);
 });
@@ -225,21 +219,21 @@ test("a new grant starts in its kind's default mode and can be set to Require ap
     .getByLabel("Action", { exact: true })
     .selectOption("project.item.add");
   assert.equal(await authority.inputValue(), "allow");
-  await row.getByLabel("Action", { exact: true }).selectOption("branch.push");
+  await row.getByLabel("Action", { exact: true }).selectOption("issue.comment");
   assert.equal(await authority.inputValue(), "allow");
   await row.getByLabel("Repository", { exact: true }).selectOption("R_atlas");
   await authority.selectOption("approval");
   const sent = body(page);
   await save(page).click();
   assert.deepEqual(((await sent).grants as unknown[]).at(-1), {
-    action: "branch.push",
+    action: "issue.comment",
     repositoryId: "R_atlas",
     mode: "approval",
   });
   await savedOutcome(page);
 });
 
-test("Delivery opaque rows and prefix are kept by default, removable and restored by Discard", async (_t, journey) => {
+test("Delivery opaque rows are kept by default, removable and restored by Discard", async (_t, journey) => {
   const { page, f, ids } = await startSettings(journey, path, phone);
   const hidden = "HIDDEN_DELIVERY_TEXT";
   f.service.domain().execute({
@@ -249,7 +243,6 @@ test("Delivery opaque rows and prefix are kept by default, removable and restore
     projectId: ids.atlas,
     expectedVersion: f.service.delivery().configuration(ids.atlas).version,
     credentialRef: `env:${hidden}`,
-    branchPrefix: hidden,
     grants: [
       { action: "issue.comment", repositoryId: hidden, mode: "approval" },
       {
@@ -264,10 +257,6 @@ test("Delivery opaque rows and prefix are kept by default, removable and restore
   await grant(page)
     .getByText("Unavailable saved row · kept until removed")
     .waitFor();
-  assert.equal(
-    await page.getByLabel("Branch prefix choice").inputValue(),
-    "preserve",
-  );
   assert.doesNotMatch(
     await page.locator("body").innerText(),
     new RegExp(hidden),
@@ -280,13 +269,11 @@ test("Delivery opaque rows and prefix are kept by default, removable and restore
   const sent = body(page);
   await save(page).click();
   const command = await sent;
-  assert.equal(command.preserveBranchPrefix, true);
   assert.doesNotMatch(JSON.stringify(command), new RegExp(hidden));
-  assert.equal(Object.hasOwn(command, "branchPrefix"), false);
   await savedOutcome(page);
   assert.equal(
-    f.service.delivery().configuration(ids.atlas).branchPrefix,
-    hidden,
+    f.service.delivery().configuration(ids.atlas).credentialRef,
+    `env:${hidden}`,
   );
   await page
     .getByRole("button", { name: "Remove grant 1", exact: true })
@@ -343,7 +330,6 @@ test("Delivery rejection and conflict retain edits until deliberate review or di
     projectId: ids.atlas,
     expectedVersion: f.service.delivery().configuration(ids.atlas).version,
     credentialRef: null,
-    branchPrefix: "elsewhere/",
     grants: [],
   });
   await save(page).click();
@@ -358,10 +344,6 @@ test("Delivery rejection and conflict retain edits until deliberate review or di
   assert.equal(
     await page.getByLabel("Credential reference change").inputValue(),
     "clear",
-  );
-  assert.equal(
-    await page.getByLabel("Branch prefix", { exact: true }).inputValue(),
-    "elsewhere/",
   );
   await save(page).click();
   await savedOutcome(page);
@@ -388,7 +370,8 @@ test("Delivery requires refresh and discard for a legacy kept grant draft", asyn
     await route.fulfill({ response, json });
   });
   await read(page);
-  await page.getByLabel("Branch prefix choice").selectOption("set");
+  // An edit beside the kept row that leaves the credential, and so its exclusions, alone.
+  await page.getByRole("button", { name: "Add grant", exact: true }).click();
   await page
     .getByText(
       "This delivery draft is out of date. Refresh the policy, then discard changes before saving.",
@@ -397,16 +380,13 @@ test("Delivery requires refresh and discard for a legacy kept grant draft", asyn
   assert.equal(await save(page).isDisabled(), true);
   await page.unroute("**/projects/*/configuration");
   await read(page);
-  assert.equal(
-    await page.getByLabel("Branch prefix choice").inputValue(),
-    "set",
-  );
+  assert.equal(await grant(page, 2).count(), 1);
   await page.getByRole("button", { name: "Discard changes" }).click();
-  assert.equal(
-    await page.getByLabel("Branch prefix choice").inputValue(),
-    "default",
-  );
-  await page.getByLabel("Branch prefix choice").selectOption("set");
+  assert.equal(await grant(page, 2).count(), 0);
+  await page.getByRole("button", { name: "Add grant", exact: true }).click();
+  await grant(page, 2)
+    .getByLabel("Repository", { exact: true })
+    .selectOption("R_atlas");
   const sent = body(page);
   await save(page).click();
   const command = await sent;
@@ -445,7 +425,7 @@ test("a refused grant shows the service's sentence in the save outcome and Go to
     hasText: "Grant text is unavailable. Your changes are still here.",
   });
   await outcome.waitFor();
-  await page.getByLabel("Branch prefix choice").focus();
+  await page.getByLabel("Credential reference change").focus();
   await outcome
     .getByRole("button", { name: "Go to field", exact: true })
     .click();

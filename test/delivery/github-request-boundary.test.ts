@@ -17,8 +17,6 @@ function fixture(boundary: GitHubDeliveryRequestBoundary) {
       dispatches++;
       throw Error("offline-transport-stop");
     },
-    undefined,
-    undefined,
     "github.com",
     boundary,
   );
@@ -111,8 +109,6 @@ test("fixture redirects cannot trigger a second transport or credential lookup",
         headers: { location: "https://api.github.com/unlisted" },
       });
     },
-    undefined,
-    undefined,
     "github.com",
     {
       beforeCredential: allowed,
@@ -149,8 +145,6 @@ test("closure after dispatch records the invoked transport and releases no later
       entered();
       return response;
     },
-    undefined,
-    undefined,
     "github.com",
     {
       assertCurrent: () => {

@@ -9,6 +9,7 @@ import { completedLead } from "../fixtures/completed-lead.js";
 import { createOperatorFixture } from "../fixtures/operator-web.js";
 import { openTaskDetails, openTaskTab } from "../fixtures/task-tabs.js";
 import { seedReviewTask } from "../fixtures/task-review.js";
+import { recordDeliveredHeads } from "../fixtures/workspace-removal.js";
 
 const test = browserSuite("ui-task-workspace-remove");
 
@@ -60,6 +61,8 @@ test("Remove workspace confirms what goes and stays, survives a lost reply and n
   );
   const { task: main } = await completedLead(f, "Removal project");
   const mainWorkspace = (await f.service.taskWorkspace(main.taskId))!;
+  // Its agent pushed its work and registered the change request.
+  await recordDeliveredHeads(f, main.taskId);
   finish(f, main.taskId);
   const stale = await seedReviewTask(f, "Stale project", "Stale task");
   finish(f, stale.taskId);
@@ -318,11 +321,12 @@ test("Remove workspace confirms what goes and stays, survives a lost reply and n
   );
   await refuseUnpushed();
   await discard.click();
+  // Six worktrees are removed and read back gone before the receipt.
   await dialog(page)
     .getByText(
       "Workspace removed. The pushed branches, results and conversations remain.",
     )
-    .waitFor();
+    .waitFor({ timeout: 30_000 });
   assert.deepEqual(commands.at(-1), {
     type: "task.workspace.remove",
     key: commands.at(-1)?.key,

@@ -1,5 +1,4 @@
 import { sourceCredentialReference } from "../core/credential-reference.js";
-import { validBranchPrefix } from "../core/delivery.js";
 import { uuidArg } from "./browse.js";
 import {
   type Change,
@@ -23,17 +22,11 @@ export const deliveryConfigureCommands = new Map<string, WriteCommand>([
     "delivery configure",
     {
       usage:
-        "delivery configure PROJECT_ID [--out FILE] [--expected-version N] [--credential-ref env:NAME|gh:github.com|none] [--branch-prefix PREFIX | --branch-prefix-default]",
+        "delivery configure PROJECT_ID [--out FILE] [--expected-version N] [--credential-ref env:NAME|gh:github.com|none]",
       positionals: 1,
       expects:
         "--expected-version: the delivery policy's version (delivery.version in 'cab project get PROJECT_ID --output json'); omitted, the version this command reads.",
-      flags: [
-        "out",
-        "expected-version",
-        "credential-ref",
-        "branch-prefix",
-        "branch-prefix-default",
-      ],
+      flags: ["out", "expected-version", "credential-ref"],
       async run(ctx) {
         const id = uuidArg(ctx.positionals[2] ?? "", "PROJECT_ID");
         checkOut(ctx);
@@ -51,14 +44,6 @@ export const deliveryConfigureCommands = new Map<string, WriteCommand>([
             "invalid-input",
             "--credential-ref must be env:NAME, gh:github.com or none.",
           );
-        const prefix = ctx.values["branch-prefix"];
-        if (prefix !== undefined && ctx.values["branch-prefix-default"])
-          throw new CliError(
-            "usage",
-            "Use either --branch-prefix or --branch-prefix-default, not both.",
-          );
-        if (prefix !== undefined && !validBranchPrefix(prefix))
-          throw new CliError("invalid-input", "--branch-prefix is not valid.");
 
         const session = await ctx.connect(["cli.identity", "workspace.read"]);
         const { delivery } = (await readProject(session.client, id)).data;
@@ -91,27 +76,6 @@ export const deliveryConfigureCommands = new Map<string, WriteCommand>([
               "Agents running as the same OS user can reach this host's GitHub CLI login.",
             );
         }
-        if (prefix !== undefined) command.branchPrefix = prefix;
-        else if (!ctx.values["branch-prefix-default"]) {
-          if (delivery.branchPrefix === null)
-            command.preserveBranchPrefix = true;
-          else if (delivery.branchPrefix !== undefined)
-            command.branchPrefix = delivery.branchPrefix;
-        }
-        const wanted = prefix ?? undefined;
-        if (
-          (prefix !== undefined && prefix !== delivery.branchPrefix) ||
-          (ctx.values["branch-prefix-default"] &&
-            delivery.branchPrefix !== undefined)
-        )
-          changes.push({
-            field: "branchPrefix",
-            from:
-              delivery.branchPrefix === undefined
-                ? "none"
-                : (delivery.branchPrefix ?? "(withheld)"),
-            to: wanted ?? "none",
-          });
         return writePrepared(ctx, session, {
           kind: "delivery.configure",
           command,

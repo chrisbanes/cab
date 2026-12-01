@@ -81,19 +81,19 @@ test("every production Git spawn uses the shared hardened environment", () => {
     );
 });
 
-test("only the push and fetch modules relax the offline Git environment", () => {
+test("only the fetch and ancestry modules relax the offline Git environment", () => {
   const sources = productionSources();
   const overriding = [...sources]
     .filter(([, text]) => /\benvironmentOverrides\s*:/.test(text))
-    .map(([path]) => path);
+    .map(([path]) => path)
+    .sort();
   assert.deepEqual(overriding, [
+    join("src", "standalone", "git-ancestry.ts"),
     join("src", "standalone", "git-fetch.ts"),
-    join("src", "standalone", "git-push.ts"),
-    join("src", "standalone", "push-verification.ts"),
   ]);
   // The verifier's overrides only harden object reads; it never enables a transport.
   const verifier =
-    sources.get(join("src", "standalone", "push-verification.ts")) ?? "";
+    sources.get(join("src", "standalone", "git-ancestry.ts")) ?? "";
   const disabledGlobalConfig = /GIT_CONFIG_GLOBAL:\s*"\/dev\/null",/;
   assert.match(verifier, disabledGlobalConfig);
   assert.doesNotMatch(

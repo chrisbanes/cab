@@ -209,9 +209,11 @@ remote is the checkout's own, so an agent pushes from its worktree as the servic
 _Avoid_: Clone or mirror
 
 **Change request**:
-A code host's request to merge a task branch into its base: a GitHub pull request
-or a GitLab merge request.
-_Avoid_: PR or MR when not referring to a specific code host
+A code host's request to merge a branch into its base: a GitHub pull request
+or a GitLab merge request. A task's agent pushes its own branches and opens its own
+change requests; cab pushes nothing.
+_Avoid_: PR or MR when not referring to a specific code host; task branch, outside change
+and branch adoption, which were removed with cab's own pushes
 
 **Registered change request**:
 A change request a task's agent opened itself on one of its project's linked repositories
@@ -458,24 +460,6 @@ cab derives every check itself. Work admitted afterwards gets a new
 workspace generation, with a new workspace ID, starting at each repository's recorded
 commit; the removed generation's record and its results' commits stay readable.
 _Avoid_: Archive; removed files have no restore operation
-
-**Task branch**:
-The one branch cab assigns a task in each repository and pushes its commits
-to; agents cannot choose or push it. A change request for the task uses it as its head.
-A remote head on it that cab did not push is an outside change.
-_Avoid_: Head branch when meaning the assigned, cab-published branch
-
-**Outside change**:
-A task branch head that cab did not push, or a deleted branch, seen at a push or
-on the task's change request. Plain pushes are refused and completion held until the lead recovers
-the branch, with the operator's approval, by overwriting the outside head or adopting it.
-_Avoid_: Outside push
-
-**Branch adoption**:
-The recovery that records an outside head as the task branch's last push after proving
-it descends from the task's provisioned base, without moving the task workspace. The
-agent then integrates the outside commits offline and pushes on top of the adopted head.
-_Avoid_: Merge or sync when meaning the record cab keeps
 
 **Current workspace contents**:
 The files observed in a task workspace at an identified inspection time. They may

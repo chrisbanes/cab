@@ -425,7 +425,7 @@ export function setupDeliveryCopy(
   github: boolean,
 ) {
   const level =
-    "Delivery: each task's agent pushes its branch and opens its own change request. cab may push a finished task's committed work on each repository; its other writes, such as comments, need grants in Delivery settings.";
+    "Delivery: each task's agent pushes its branch and opens its own change request. cab's own writes, such as comments, need grants in Delivery settings.";
   const later = "Change it later in the project's Delivery settings.";
   if (!github)
     return `${level} GitLab delivery uses the installation's GitLab credential. ${later}`;
@@ -459,25 +459,9 @@ export function deliveryReadyLine(
     label: "Delivery settings",
     href: `/projects/${projectId}/settings?tab=delivery`,
   };
-  // Workspace removal pushes a finished task's committed work, which needs `branch.push`.
-  const unset = links.filter(
-    (l) =>
-      l.repositoryId === null ||
-      !delivery.grants.some(
-        (g) =>
-          "action" in g &&
-          g.action === "branch.push" &&
-          g.repositoryId === l.repositoryId,
-      ),
-  ).length;
   const github = links.some((l) => l.codeHost === "github");
   const status = delivery.credential;
   const problems = [
-    ...(unset
-      ? [
-          `${unset} linked ${unset === 1 ? "repository has" : "repositories have"} no branch push grant, so cab can't push a finished task's committed work there when it removes the workspace.`,
-        ]
-      : []),
     ...(github && !delivery.credentialConfigured
       ? ["No GitHub delivery credential is set."]
       : github && status && !status.usable

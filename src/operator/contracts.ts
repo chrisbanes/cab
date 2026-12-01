@@ -1956,20 +1956,6 @@ export const deliveryReadSchema = z
     unregisteredPr: safeText.optional(),
     /** Absent from older servers, and when the exclusions withhold the mapping. */
     statusMappingAuthority: statusMappingAuthoritySchema.optional(),
-    /** The task's assigned branches; a name the exclusions withhold reads as null. */
-    branches: z
-      .array(
-        z
-          .object({
-            repositoryName: text,
-            branch: safeText,
-            lastPushedSha: text.nullable(),
-            outsideHeadSha: text.nullable(),
-          })
-          .strict(),
-      )
-      .max(20)
-      .default([]),
     /** The change requests the task's agent registered, in registration order; absent from older servers. */
     changeRequests: z
       .array(
@@ -2865,9 +2851,6 @@ const deliveryGrantSchema = z
       "issue.create",
       "project.item.add",
       "project.field",
-      "branch.push",
-      "branch.force-push",
-      "branch.adopt",
     ]),
     repositoryId: deliveryIdentity,
     mode: z.enum(["allow", "approval"]),
@@ -2875,11 +2858,7 @@ const deliveryGrantSchema = z
     fieldNodeId: deliveryIdentity.optional(),
     optionNodeIds: z.array(deliveryIdentity).optional(),
   })
-  .strict()
-  .refine(
-    (grant) => grant.action !== "branch.adopt" || grant.mode === "approval",
-    { path: ["mode"], message: "Branch adoption requires approval." },
-  );
+  .strict();
 const savedRowSchema = z
   .object({
     projectId: uuid,
@@ -2975,26 +2954,13 @@ export const deliveryConfigurationSchema = z
     credentialConfigured: z.boolean(),
     /** How the delivery credential resolves now; never the token. Absent from older servers. */
     credential: sourceCredentialStatusSchema.optional(),
-    branchPrefix: z.string().max(64).nullable().optional(),
-    branchPrefixUnavailable: z.literal(true).optional(),
     /** Absent from older servers, and when the exclusions withhold the mapping. */
     statusMappingAuthority: statusMappingAuthoritySchema.optional(),
     grants: z
       .array(z.union([deliveryGrantSchema, unavailableDeliveryRowSchema]))
       .max(256),
   })
-  .strict()
-  .superRefine((value, context) => {
-    if (
-      (value.branchPrefix === null) !==
-      (value.branchPrefixUnavailable === true)
-    )
-      context.addIssue({
-        code: "custom",
-        path: ["branchPrefix"],
-        message: "An unavailable prefix must be withheld.",
-      });
-  });
+  .strict();
 const localReviewCommentSchema = z
   .object({
     commentId: uuid,
@@ -3564,21 +3530,11 @@ export const operatorCommandSchema = z.discriminatedUnion("type", [
       type: z.literal("delivery.configure"),
       expectedVersion: revision,
       credentialRef: sourceCredentialReference.nullable().optional(),
-      branchPrefix: z.string().max(64).optional(),
-      preserveBranchPrefix: z.literal(true).optional(),
       grants: z
         .array(z.union([deliveryGrantSchema, keptDeliveryRowSchema]))
         .max(256),
     })
-    .strict()
-    .superRefine((value, context) => {
-      if (value.preserveBranchPrefix && value.branchPrefix !== undefined)
-        context.addIssue({
-          code: "custom",
-          path: ["branchPrefix"],
-          message: "Choose an explicit prefix or preserve the saved prefix.",
-        });
-    }),
+    .strict(),
   z
     .object({
       ...domainBase,
@@ -5255,7 +5211,7 @@ export const commandReceiptSchema = z.discriminatedUnion("kind", [
       /** The maintenance operation that removed it, for reconciliation. */
       operationId: uuid,
       removedAt: time,
-      /** What made each repository safe to remove: its pushed task branch or its untouched base. */
+      /** What made each repository safe to remove: a pushed head, its untouched base, or a discard. */
       repositories: z.array(
         z
           .object({

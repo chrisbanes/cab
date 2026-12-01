@@ -872,7 +872,7 @@ test("setup states the delivery default and its credential before Create", () =>
   const signedIn = { state: "signed-in" as const, login: "octo" };
   assert.match(
     setupDeliveryCopy(signedIn, true),
-    /^Delivery: each task's agent pushes its branch and opens its own change request\..*may push a finished task's committed work.*Delivery credential: GitHub CLI · @octo\./,
+    /^Delivery: each task's agent pushes its branch and opens its own change request\. cab's own writes, such as comments, need grants in Delivery settings\..*Delivery credential: GitHub CLI · @octo\./,
   );
   assert.match(
     setupDeliveryCopy(undefined, true),
@@ -894,7 +894,7 @@ test("setup states the delivery default and its credential before Create", () =>
   assert.doesNotMatch(setupDeliveryCopy(signedIn, false), /@octo/);
 });
 
-test("the ready check reports a missing push grant or delivery credential with a Delivery link, and never blocks", () => {
+test("the ready check reports a missing or unusable delivery credential with a Delivery link, and never blocks", () => {
   const id = "p1";
   const link = {
     label: "Delivery settings",
@@ -907,11 +907,6 @@ test("the ready check reports a missing push grant or delivery credential with a
     reason: usable ? null : ("gh-not-signed-in" as const),
     gh: { state: "signed-in" as const, login: "octo" },
   });
-  const push = (repositoryId: string) => ({
-    action: "branch.push" as const,
-    repositoryId,
-    mode: "allow" as const,
-  });
   const github = (repositoryId: string) => ({
     repositoryId,
     codeHost: "github",
@@ -922,32 +917,19 @@ test("the ready check reports a missing push grant or delivery credential with a
   });
   const policy = (
     over: Partial<{
-      grants: ReturnType<typeof push>[];
       credentialConfigured: boolean;
       credential: ReturnType<typeof credential> | undefined;
     }> = {},
   ) => ({
     credentialConfigured: true,
     credential: credential(),
-    grants: [push("R1")],
+    grants: [],
     ...over,
   });
-  // No push grant: workspace removal can't push a finished task's committed work.
-  const noPush =
-    "1 linked repository has no branch push grant, so cab can't push a finished task's committed work there when it removes the workspace.";
-  assert.deepEqual(
-    deliveryReadyLine(id, policy({ grants: [] }), [github("R1")]),
-    { text: `Delivery: ${noPush}`, link },
-  );
-  // Both, for two repositories.
-  assert.equal(
-    deliveryReadyLine(
-      id,
-      policy({ credentialConfigured: false, credential: undefined }),
-      [github("R1"), github("R2")],
-    )?.text,
-    `Delivery: ${noPush} No GitHub delivery credential is set.`,
-  );
+  // No grant is needed: cab pushes nothing.
+  assert.deepEqual(deliveryReadyLine(id, policy(), [github("R1")]), {
+    text: "Delivery: credential set · GitHub CLI · @octo",
+  });
   // No credential.
   assert.deepEqual(
     deliveryReadyLine(

@@ -92,15 +92,13 @@ test("upgrading turns a guarded PR binding into an agent-owned change request ca
       outcome: "Other outcome",
       ready: false,
     });
-    store.transaction(() => {
-      store.assignTaskBranchWithinTransaction(f.taskId, "R1");
-      store.assignTaskBranchWithinTransaction(otherTaskId, "R1");
+    // Task branches an earlier build assigned, each with a recorded outside head.
+    f.seedPersistedState((db) => {
+      for (const taskId of [f.taskId, otherTaskId])
+        db.prepare(
+          "INSERT INTO delivery_task_branches VALUES (?,?,?,NULL,?,1)",
+        ).run(taskId, "R1", `cab/${taskId}`, "5".repeat(40));
     });
-    f.seedPersistedState((db) =>
-      db
-        .prepare("UPDATE delivery_task_branches SET outsideHeadSha=?")
-        .run("5".repeat(40)),
-    );
     const prepared = agentAction(caller, "prepared"),
       uncertain = agentAction(caller, "uncertain"),
       retryable = agentAction(caller, "confirmed-failure", true);
@@ -141,7 +139,19 @@ test("upgrading turns a guarded PR binding into an agent-owned change request ca
     }
     assert.deepEqual(upgraded.actionBlockers(f.taskId), []);
     for (const taskId of [f.taskId, otherTaskId])
-      assert.equal(upgraded.taskBranch(taskId, "R1")?.outsideHeadSha, null);
+      assert.equal(
+        f.readDb(
+          (db) =>
+            (
+              db
+                .prepare(
+                  "SELECT outsideHeadSha FROM delivery_task_branches WHERE taskId=?",
+                )
+                .get(taskId) as { outsideHeadSha: string | null }
+            ).outsideHeadSha,
+        ),
+        null,
+      );
     assert.equal(f.scripted.state.commentWrites, 0);
     // cab keeps reading the request: a failed check is a new fact.
     const revision = requests[0]!.revision;
@@ -215,8 +225,12 @@ test("an outside head or deleted task branch never holds completion, with or wit
   try {
     f.linkRepository();
     const store = f.service.delivery();
-    store.transaction(() =>
-      store.assignTaskBranchWithinTransaction(f.taskId, "R1"),
+    f.seedPersistedState((db) =>
+      db
+        .prepare(
+          "INSERT INTO delivery_task_branches VALUES (?,?,?,NULL,NULL,1)",
+        )
+        .run(f.taskId, "R1", `cab/${f.taskId}`),
     );
     const outside = (head: string) =>
       f.seedPersistedState((db) =>

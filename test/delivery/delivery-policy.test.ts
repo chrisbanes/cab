@@ -107,12 +107,7 @@ test("a project item grant names its Project, like a project field grant", () =>
 });
 
 test("each grantable kind's new-grant default follows ADR-1032, and an agent's change request action is not grantable", () => {
-  const allow = [
-    "branch.push",
-    "issue.comment",
-    "project.item.add",
-    "project.field",
-  ];
+  const allow = ["issue.comment", "project.item.add", "project.field"];
   assert.deepEqual(
     Object.keys(defaultGrantModes).sort(),
     [...grantKinds].sort(),
@@ -123,6 +118,14 @@ test("each grantable kind's new-grant default follows ADR-1032, and an agent's c
       allow.includes(kind) ? "allow" : "approval",
       kind,
     );
-  for (const action of ["pr.create", "pr.merge", "issue.labels", "issue.close"])
+  for (const action of [
+    "pr.create",
+    "pr.merge",
+    "issue.labels",
+    "issue.close",
+    "branch.push",
+    "branch.force-push",
+    "branch.adopt",
+  ])
     assert.equal((grantKinds as readonly string[]).includes(action), false);
 });

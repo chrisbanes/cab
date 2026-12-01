@@ -66,9 +66,9 @@ export const actionKinds = [
   "branch.adopt",
 ] as const;
 /**
- * The kinds cab can still take: its own issue and Project writes, the status mapping and branch
- * pushes. Change request actions, issue labels and issue close were agents' actions; agents now
- * deliver themselves, so those kinds remain only on recorded actions.
+ * The kinds cab can still take: its own issue and Project writes and the status mapping. Change
+ * request actions, issue labels, issue close and branch pushes were agents' or removal's actions;
+ * agents now deliver themselves, so those kinds remain only on recorded actions.
  */
 export const submittableKinds = [
   "issue.comment",
@@ -77,9 +77,6 @@ export const submittableKinds = [
   "project.item.add",
   "project.field",
   "issue.status",
-  "branch.push",
-  "branch.force-push",
-  "branch.adopt",
 ] as const;
 /** Whether cab can still take an action of this kind; any other is a recorded action only. */
 export const isSubmittableAction = (action: { kind: string }) =>
@@ -87,8 +84,7 @@ export const isSubmittableAction = (action: { kind: string }) =>
 /** Whether an action writes to the project's issue tracker; every other kind writes to its code host. */
 export const isIssueTrackerAction = (kind: ExternalAction["kind"]) =>
   kind.startsWith("issue.") || kind.startsWith("project.");
-export const defaultBranchPrefix = "cab/";
-/** Git's all-zero id, recorded as the outside head when the remote branch is absent. */
+/** Git's all-zero id, which earlier builds recorded as the outside head of a deleted branch. */
 export const absentBranchHead = "0".repeat(40);
 const branchPrefixMax = 64;
 /** Ref-safety of a name, or of its leading part, which may end mid-segment (`team-`); no length rule. */
@@ -100,7 +96,7 @@ function refSafe(name: string): boolean {
     name.split("/").every((s) => !/^[.-]|\.lock$/.test(s))
   );
 }
-/** A project's branch prefix: ref-safe and at most 64 characters. */
+/** A branch prefix as earlier policies recorded it: ref-safe and at most 64 characters. */
 export function validBranchPrefix(prefix: string): boolean {
   // A leading slash would give every generated name an empty first segment.
   return (
@@ -109,7 +105,7 @@ export function validBranchPrefix(prefix: string): boolean {
     refSafe(prefix)
   );
 }
-/** A complete, cab-assigned task branch name. */
+/** A complete branch name a removal record may name for re-provisioning. */
 export function safeBranchName(name: string): boolean {
   return (
     name.length > 0 &&
@@ -145,9 +141,9 @@ const repositorySettingsSchema = z
     "Each repository appears once",
   );
 /**
- * The actions a project grants: the operator's comments and edits, task publication, the status
- * mapping's Project field and cab's own branch pushes. Agents' change request and issue actions
- * are no longer granted: agents act with the service user's own access.
+ * The actions a project grants: the operator's comments and edits, task publication and the status
+ * mapping's Project field. Agents' change request, issue and branch actions are no longer granted:
+ * agents act with the service user's own access.
  */
 export const grantKinds = [
   "issue.comment",
@@ -155,9 +151,6 @@ export const grantKinds = [
   "issue.create",
   "project.item.add",
   "project.field",
-  "branch.push",
-  "branch.force-push",
-  "branch.adopt",
 ] as const satisfies readonly (typeof actionKinds)[number][];
 const grantFields = {
   // The issue-tracker container for an issue-tracker action (a GitHub repository node ID), else the repository.
@@ -176,11 +169,7 @@ export const policyGrantSchema = z
     action: z.enum(grantKinds),
     ...grantFields,
   })
-  .strict()
-  .refine(
-    (g) => g.action !== "branch.adopt" || g.mode === "approval",
-    "branch.adopt is only grantable with approval",
-  );
+  .strict();
 /**
  * The `issue.status` grant as the schema accepted it before the status mapping became its own
  * authority. New policies refuse it; receipts recorded earlier still carry one, with whichever
@@ -200,8 +189,6 @@ export const retiredIssueStatusGrantSchema = z
 export const deliveryPolicySchema = z
   .object({
     credentialRef: sourceCredentialReference.nullable(),
-    /** Absent on policies persisted before publication existed; `defaultBranchPrefix` then applies. */
-    branchPrefix: z.string().refine(validBranchPrefix).optional(),
     grants: z.array(policyGrantSchema).max(256),
   })
   .strict();
@@ -1078,6 +1065,7 @@ export class DeliveryStore {
     this.stripIssueStatusGrants();
     this.allowReversibleGrants();
     this.settleRemovedPolicy();
+    this.stripBranchDelivery();
     this.convertGuardedBindings();
     // After the conversion, which copies guarded bindings' observations into change requests.
     this.settleChangeRequestObservations();
@@ -1362,8 +1350,8 @@ export class DeliveryStore {
     });
   }
   /**
-   * Once per store: a policy keeps only what a project still configures, its credential, branch
-   * prefix and the grants of `grantKinds`. Its completion mode, required checks, per-repository
+   * Once per store: a policy keeps only what a project still configures, its credential and the
+   * grants of `grantKinds`. Its completion mode, required checks, per-repository
    * merge settings and agents' grants (change request actions, issue labels and issue close) are
    * dropped. Data only: the version stays. A policy that cannot be read is left as it is, and
    * `configuration` keeps reporting it invalid.
@@ -1390,9 +1378,6 @@ export class DeliveryStore {
         }
         const policy = deliveryPolicySchema.safeParse({
           credentialRef: parsed.credentialRef,
-          ...(parsed.branchPrefix !== undefined
-            ? { branchPrefix: parsed.branchPrefix }
-            : {}),
           grants: parsed.grants.filter((grant) => kinds.includes(grant.action)),
         });
         // A kept grant no current policy accepts leaves the row as it is, still reported invalid.
@@ -1402,6 +1387,68 @@ export class DeliveryStore {
             "UPDATE delivery_policies SET policyJson=? WHERE projectId=?",
           )
           .run(canonicalMaterial(policy.data), projectId);
+      }
+      this.db
+        .prepare("INSERT INTO delivery_migrations VALUES (?)")
+        .run(migrationId);
+    });
+  }
+  /**
+   * Once per store, before anything parses a policy: cab no longer pushes, adopts or names task
+   * branches, so a policy's `branch.*` grants and branch prefix are dropped. Data only: every other
+   * grant and field stays and the version does not move, so publication and status mapping
+   * settlements bound to it stay valid. A policy that cannot be read is left as it is.
+   */
+  private stripBranchDelivery(): void {
+    const migrationId = "branch-delivery-removed-v1";
+    this.transaction(() => {
+      if (
+        this.db
+          .prepare("SELECT 1 FROM delivery_migrations WHERE migrationId=?")
+          .get(migrationId)
+      )
+        return;
+      const rows = this.db
+        .prepare("SELECT projectId, policyJson FROM delivery_policies")
+        .all() as { projectId: string; policyJson: string }[];
+      for (const { projectId, policyJson } of rows) {
+        let policy: unknown;
+        try {
+          policy = JSON.parse(policyJson);
+        } catch {
+          continue;
+        }
+        if (
+          typeof policy !== "object" ||
+          policy === null ||
+          Array.isArray(policy) ||
+          !("grants" in policy) ||
+          !Array.isArray(policy.grants)
+        )
+          continue;
+        const grants = policy.grants.filter(
+          (grant) =>
+            !(
+              typeof grant === "object" &&
+              grant !== null &&
+              typeof grant.action === "string" &&
+              grant.action.startsWith("branch.")
+            ),
+        );
+        if (
+          grants.length === policy.grants.length &&
+          !("branchPrefix" in policy)
+        )
+          continue;
+        const { branchPrefix: _prefix, ...rest } = policy as Record<
+          string,
+          unknown
+        >;
+        this.db
+          .prepare(
+            "UPDATE delivery_policies SET policyJson=? WHERE projectId=?",
+          )
+          .run(canonicalMaterial({ ...rest, grants }), projectId);
       }
       this.db
         .prepare("INSERT INTO delivery_migrations VALUES (?)")
@@ -1643,19 +1690,12 @@ export class DeliveryStore {
       // The service has no approval to give.
       approved = false;
     }
-    if (isWorkspaceRemovalCaller(binding)) {
-      if (
-        request.action.kind !== "branch.push" ||
-        request.approval ||
-        policy.version !== binding.policyVersion
-      )
-        throw new DomainPolicyError(
-          "forbidden",
-          "Workspace removal caller only permits branch.push under its policy version",
-        );
-      // The service has no approval to give; an approval grant refuses below.
-      approved = false;
-    }
+    // Workspace removal no longer pushes; its recorded actions are history.
+    if (isWorkspaceRemovalCaller(binding))
+      throw new DomainPolicyError(
+        "forbidden",
+        "Workspace removal no longer takes delivery actions",
+      );
     if (isOperatorPublicationCaller(binding))
       this.validatePublicationCaller(request, binding);
     else if (publicationKinds.includes(request.action.kind))
@@ -1690,36 +1730,10 @@ export class DeliveryStore {
       (grant?.mode === "approval" ||
         action.kind === "issue.edit" ||
         // The confirmed publication review is the approval in either grant mode.
-        isOperatorPublicationCaller(binding) ||
-        // A recovery is never covered by an `allow` grant.
-        isRecoveryAction(action)) &&
+        isOperatorPublicationCaller(binding)) &&
       !approved
     )
       throw new DeliveryApprovalRequiredError();
-    if (isRecoveryAction(action)) {
-      const branch = this.taskBranch(
-        binding.taskId,
-        action.target.repositoryId,
-      );
-      // Re-run after the provider's last await, so a record that moved since approval refuses.
-      if (
-        branch?.branch !== action.branch ||
-        branch.outsideHeadSha !== action.outsideHeadSha ||
-        branch.lastPushedSha !== action.lastPushedSha
-      )
-        throw new DomainPolicyError(
-          "forbidden",
-          "Recovery material is not the recorded outside change",
-        );
-      if (
-        action.kind === "branch.adopt" &&
-        action.outsideHeadSha === absentBranchHead
-      )
-        throw new DomainPolicyError(
-          "forbidden",
-          "A deleted branch cannot be adopted",
-        );
-    }
     const source = this.db
       .prepare("SELECT readiness FROM project_task_sources WHERE projectId=?")
       .get(binding.projectId) as { readiness: string } | undefined;
@@ -2432,11 +2446,6 @@ export class DeliveryStore {
         denied = true;
         refusal = { error };
       }
-      if (!denied && request.action.kind.startsWith("branch."))
-        this.assignTaskBranchWithinTransaction(
-          binding.taskId,
-          request.action.target.repositoryId,
-        );
       const now = Date.now();
       const record: DeliveryActionRecord = {
         operationId: request.operationId,
@@ -2526,74 +2535,6 @@ export class DeliveryStore {
             "UPDATE delivery_attempts SET observationJson=? WHERE operationId=? AND attempt=?",
           )
           .run(canonicalMaterial(observation), operationId, record.attempts);
-      const action = record.request.action;
-      if (action.kind.startsWith("branch.")) {
-        const taskId = record.binding.taskId,
-          repositoryId = action.target.repositoryId,
-          owned = observation.state === "confirmed-success",
-          // A branch found absent is held like an outside head, as git's all-zero id.
-          outside =
-            observation.outsideHeadSha ??
-            (observation.outsideDeleted
-              ? absentBranchHead
-              : observation.reason === "branch-outside-change"
-                ? (observation.receipt?.headSha ?? absentBranchHead)
-                : undefined);
-        if (owned && observation.receipt?.headSha)
-          this.db
-            .prepare(
-              "UPDATE delivery_task_branches SET lastPushedSha=?,outsideHeadSha=? WHERE taskId=? AND repositoryId=?",
-            )
-            .run(
-              observation.receipt.headSha,
-              outside ?? null,
-              taskId,
-              repositoryId,
-            );
-        else if (outside)
-          this.db
-            .prepare(
-              "UPDATE delivery_task_branches SET outsideHeadSha=? WHERE taskId=? AND repositoryId=?",
-            )
-            .run(outside, taskId, repositoryId);
-        const pushBefore = z
-          .object({
-            beforeHead: z
-              .string()
-              .regex(/^[0-9a-f]{40}$/)
-              .nullable(),
-          })
-          .safeParse(record.beforeState);
-        // An already-equal ref confirms delivery but is not a new push clock. An adoption
-        // makes the outside head cab's last push, so it is one.
-        if (
-          owned &&
-          observation.receipt?.headSha &&
-          (action.kind === "branch.adopt" ||
-            (pushBefore.success &&
-              pushBefore.data.beforeHead !== observation.receipt.headSha &&
-              (action.kind === "branch.push" ||
-                action.kind === "branch.force-push")))
-        ) {
-          if ("workId" in record.binding)
-            initializedWorkspaceLifecycle(this.db)?.recordPush(
-              taskId,
-              record.binding.workId,
-              repositoryId,
-              operationId,
-              observation.receipt.headSha,
-              record.updatedAt,
-            );
-          else if (isWorkspaceRemovalCaller(record.binding))
-            initializedWorkspaceLifecycle(this.db)?.recordRemovalPush(
-              record.binding,
-              repositoryId,
-              operationId,
-              observation.receipt.headSha,
-              record.updatedAt,
-            );
-        }
-      }
       if (
         isServiceDeliveryCaller(record.binding) &&
         observation.state === "confirmed-success" &&
@@ -2639,53 +2580,6 @@ export class DeliveryStore {
       );
     });
   }
-  /** The branch head cab last pushed as of the operation's first attempt, or undefined before any. */
-  firstAttemptLastPushed(operationId: string): string | null | undefined {
-    const row = this.db
-      .prepare(
-        "SELECT beforeJson FROM delivery_attempts WHERE operationId=? AND attempt=1",
-      )
-      .get(operationId) as { beforeJson: string } | undefined;
-    if (!row) return undefined;
-    const before = z
-      .object({ lastPushedSha: commitSha.nullable().optional() })
-      .passthrough()
-      .parse(JSON.parse(row.beforeJson));
-    return before.lastPushedSha ?? null;
-  }
-  taskBranch(taskId: string, repositoryId: string): TaskBranch | null {
-    const row = this.db
-      .prepare(
-        "SELECT repositoryId,branch,lastPushedSha,outsideHeadSha,assignedAt FROM delivery_task_branches WHERE taskId=? AND repositoryId=?",
-      )
-      .get(taskId, repositoryId);
-    return row ? taskBranchSchema.parse(row) : null;
-  }
-  /**
-   * The `owner/name` of a repository as the provider verified it for the task's latest begun branch
-   * action there, which exists whenever cab pushed or adopted; null before any.
-   */
-  verifiedRepositoryName(taskId: string, repositoryId: string): string | null {
-    for (const a of this.actions(taskId).reverse()) {
-      const path = a.beforeState?.repositoryPath;
-      const found =
-        a.request.action.kind.startsWith("branch.") &&
-        a.request.action.target.repositoryId === repositoryId &&
-        typeof path === "string"
-          ? /^\/repos\/([^/]+\/[^/]+)$/.exec(path)
-          : null;
-      if (found?.[1]) return found[1];
-    }
-    return null;
-  }
-  taskBranches(taskId: string): TaskBranch[] {
-    return this.db
-      .prepare(
-        "SELECT repositoryId,branch,lastPushedSha,outsideHeadSha,assignedAt FROM delivery_task_branches WHERE taskId=? ORDER BY assignedAt,repositoryId",
-      )
-      .all(taskId)
-      .map((row) => taskBranchSchema.parse(row));
-  }
   /** The issue tracker of the task's imported item; GitHub for a local task. */
   private trackerOf(taskId: string): SourceTracker {
     return (
@@ -2693,66 +2587,6 @@ export class DeliveryStore {
         .prepare("SELECT provider, instance FROM external_items WHERE taskId=?")
         .get(taskId) as SourceTracker | undefined) ?? githubIssueTracker
     );
-  }
-  /** The Jira key of a task imported from Jira (`ABC-7`), else null. */
-  private jiraKey(taskId: string): string | null {
-    const item = this.db
-      .prepare(
-        "SELECT containerName, number FROM external_items WHERE taskId=? AND provider='jira'",
-      )
-      .get(taskId) as { containerName: string; number: number } | undefined;
-    return item ? `${item.containerName}-${item.number}` : null;
-  }
-  /**
-   * Assigns the task's one branch per repository on first use: `<prefix><task id hex>-<title slug>`
-   * (`<prefix><Jira key>-<task id hex>-<title slug>` for a task imported from Jira, so the code host
-   * links it), with the id part lengthened on a collision. Later title or prefix changes never rename it.
-   */
-  assignTaskBranchWithinTransaction(
-    taskId: string,
-    repositoryId: string,
-  ): TaskBranch {
-    const existing = this.taskBranch(taskId, repositoryId);
-    if (existing) return existing;
-    assertOwnedTaskWritable(this.db, taskId);
-    const task = z
-        .object({ projectId: z.string(), title: z.string() })
-        .parse(
-          this.db
-            .prepare("SELECT projectId,title FROM tasks WHERE id=?")
-            .get(taskId),
-        ),
-      prefix =
-        this.configuration(task.projectId).branchPrefix ?? defaultBranchPrefix,
-      slug =
-        task.title
-          .toLowerCase()
-          .replace(/[^a-z0-9]+/g, "-")
-          .replace(/^-|-$/g, "")
-          .slice(0, 40)
-          .replace(/-$/, "") || "task",
-      hex = taskId.replaceAll("-", ""),
-      key = this.jiraKey(taskId);
-    for (const length of [8, 12, 16, 32]) {
-      const branch = `${prefix}${key ? `${key}-` : ""}${hex.slice(0, length)}-${slug}`;
-      if (
-        this.db
-          .prepare(
-            "SELECT 1 FROM delivery_task_branches WHERE repositoryId=? AND branch=?",
-          )
-          .get(repositoryId, branch)
-      )
-        continue;
-      if (!safeBranchName(branch)) throw new Error("Task branch name invalid");
-      this.db
-        .prepare(
-          "INSERT INTO delivery_task_branches VALUES (?,?,?,NULL,NULL,?)",
-        )
-        .run(taskId, repositoryId, branch, Date.now());
-      const assigned = this.taskBranch(taskId, repositoryId);
-      if (assigned) return assigned;
-    }
-    throw new Error("Task branch could not be assigned");
   }
   /** The task's guarded PR binding; a converted one only with `history`, for the delivery view. */
   delivery(taskId: string, history = false): PrDeliveryBinding | null {
@@ -2902,15 +2736,6 @@ export class DeliveryStore {
       return true;
     });
   }
-  /** The remote branch was read back at the commit cab last pushed: any outside record is obsolete. */
-  clearOutsideHead(taskId: string, repositoryId: string): void {
-    assertOwnedTaskWritable(this.db, taskId);
-    this.db
-      .prepare(
-        "UPDATE delivery_task_branches SET outsideHeadSha=NULL WHERE taskId=? AND repositoryId=?",
-      )
-      .run(taskId, repositoryId);
-  }
   completionBlockers(taskId: string, exceptOperationId?: string): string[] {
     const reasons = this.actionBlockers(taskId, exceptOperationId);
     // Merged and closed requests no longer hold: a request closed without a merge is withdrawn.
@@ -3027,7 +2852,6 @@ export class DeliveryStore {
       binding: this.withBaseHold(this.delivery(taskId, true)),
       unregisteredPr: this.unregisteredPr(taskId),
       changeRequests: this.changeRequests(taskId),
-      branches: this.taskBranches(taskId),
       blockers: this.completionBlockers(taskId),
       actions: this.actions(taskId).map((a) => ({
         operationId: a.operationId,
@@ -3128,30 +2952,20 @@ export class DeliveryStore {
     const { credentialRef, ...policy } = this.configuration(projectId);
     return { ...policy, credentialConfigured: credentialRef !== null };
   }
-  /**
-   * Guided setup's default, written with the project it belongs to at version 1: the optional
-   * credential, and `branch.push` on each repository it links, which workspace removal needs to push
-   * a finished task's committed work until cab's push transport is removed.
-   */
+  /** Guided setup's default, written with the project it belongs to at version 1: the optional credential and no grants. */
   recordDefaultWithinTransaction(
     projectId: string,
-    repositoryIds: readonly string[],
     credentialRef: DeliveryPolicy["credentialRef"],
   ): void {
     assertProjectWritable(this.db, projectId);
-    this.db.prepare("INSERT INTO delivery_policies VALUES (?, 1, ?)").run(
-      projectId,
-      canonicalMaterial(
-        deliveryPolicySchema.parse({
-          credentialRef,
-          grants: repositoryIds.map((repositoryId) => ({
-            action: "branch.push",
-            repositoryId,
-            mode: "allow",
-          })),
-        }),
-      ),
-    );
+    this.db
+      .prepare("INSERT INTO delivery_policies VALUES (?, 1, ?)")
+      .run(
+        projectId,
+        canonicalMaterial(
+          deliveryPolicySchema.parse({ credentialRef, grants: [] }),
+        ),
+      );
   }
   configureWithinTransaction(
     projectId: string,

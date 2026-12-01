@@ -1714,7 +1714,10 @@ test("Settings retains exact delivery authority and bound-PR detail without prov
   await page
     .getByRole("link", { name: "Change in Delivery", exact: true })
     .click();
-  await page.getByLabel("Branch prefix choice", { exact: true }).waitFor();
+  await page
+    .getByLabel("Credential reference change", { exact: true })
+    .waitFor();
+  assert.equal(await page.getByLabel("Branch prefix choice").count(), 0);
   assert.equal(await page.getByLabel("Completion mode").count(), 0);
   for (const viewport of [
     { width: 1366, height: 820 },

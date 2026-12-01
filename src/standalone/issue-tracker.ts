@@ -1,5 +1,10 @@
-import type { DeliveryPolicy } from "../core/delivery.js";
-import type { CodeHostDeliveryProvider } from "./code-host.js";
+import type { z } from "zod";
+import type {
+  DeliveryActionRecord,
+  DeliveryPolicy,
+  ExternalAction,
+  ProviderActionObservation,
+} from "../core/delivery.js";
 import type {
   ClosedIssueInspection,
   PublishedIssueInspection,
@@ -24,11 +29,19 @@ export type IssueTrackerReaderFactories = {
 };
 
 /** What cab asks of an issue tracker for issue-action writes and their read-back. */
-export interface IssueTrackerWriter
-  extends Pick<
-    CodeHostDeliveryProvider,
-    "supportsAction" | "inspectAction" | "preflight" | "performAction"
-  > {
+export interface IssueTrackerWriter {
+  /** Whether the writer delivers this kind of action; omitted means all of them. */
+  supportsAction?(kind: ExternalAction["kind"]): boolean;
+  preflight(
+    action: ExternalAction,
+    policy: DeliveryPolicy,
+  ): Promise<Record<string, z.output<ReturnType<typeof z.json>>>>;
+  performAction(
+    record: DeliveryActionRecord,
+  ): Promise<ProviderActionObservation>;
+  inspectAction(
+    record: DeliveryActionRecord,
+  ): Promise<ProviderActionObservation>;
   inspectPublishedIssue(
     target: { repositoryId: string; number: number },
     operationId: string,

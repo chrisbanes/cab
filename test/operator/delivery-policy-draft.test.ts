@@ -17,7 +17,6 @@ const seed = (
 ): DeliveryPolicySeed => ({
   version: 7,
   credentialConfigured: true,
-  branchPrefix: "",
   grants: [],
   ...overrides,
 });
@@ -26,12 +25,11 @@ test("all grantable actions round-trip public fields exactly and remain domain-s
   for (const action of grantKinds) {
     const policy = deliveryPolicySchema.parse({
       credentialRef: "env:FIXTURE",
-      branchPrefix: "",
       grants: [
         {
           action,
           repositoryId: "tracker-container",
-          mode: action === "branch.adopt" ? "approval" : "allow",
+          mode: "allow",
           ...(action.startsWith("project.") ? { projectNodeId: "P" } : {}),
           ...(action === "project.field"
             ? { fieldNodeId: "F", optionNodeIds: [] }
@@ -40,7 +38,7 @@ test("all grantable actions round-trip public fields exactly and remain domain-s
         {
           action,
           repositoryId: "tracker-container",
-          mode: action === "branch.adopt" ? "approval" : "allow",
+          mode: "allow",
           ...(action === "project.field"
             ? {
                 projectNodeId: "P",
@@ -71,18 +69,13 @@ test("all grantable actions round-trip public fields exactly and remain domain-s
       ...roundTripped,
       credentialRef: "env:FIXTURE",
     });
-    assert.deepEqual(roundTripped, {
-      branchPrefix: policy.branchPrefix,
-      grants: policy.grants,
-    });
+    assert.deepEqual(roundTripped, { grants: policy.grants });
   }
   const missing = deliveryPolicyDraft({
     version: 1,
     credentialConfigured: false,
     grants: [],
   });
-  delete missing.branchPrefix;
-  assert.equal("branchPrefix" in missing, false);
   assert.equal("credentialRef" in deliveryPolicySubmission(missing), false);
 });
 
@@ -93,7 +86,6 @@ test("credential intent preserves, clears or submits only newly entered referenc
   assert.deepEqual(
     deliveryPolicySubmission({ ...base, credentialIntent: "clear" }),
     {
-      branchPrefix: "",
       grants: [],
       credentialRef: null,
     },
@@ -109,7 +101,6 @@ test("credential intent preserves, clears or submits only newly entered referenc
       credentialInput: "env:NEW",
     }),
     {
-      branchPrefix: "",
       grants: [],
       credentialRef: "env:NEW",
     },
@@ -164,7 +155,7 @@ test("stable row keys survive edits and removal while submission contains only p
   assert.deepEqual(base.grantKeys, ["grant-0", "grant-1"]);
   const added = addGrantRow(
     base,
-    { action: "branch.push", repositoryId: "R", mode: "allow" },
+    { action: "issue.create", repositoryId: "R", mode: "approval" },
     "new-row",
   );
   assert.deepEqual(added.grantKeys, ["grant-0", "grant-1", "new-row"]);
@@ -184,9 +175,8 @@ test("stable row keys survive edits and removal while submission contains only p
 test("indexed validation matches domain accepted policy requirements", () => {
   const invalid = deliveryPolicyDraft(
     seed({
-      branchPrefix: "../bad",
       grants: [
-        { action: "branch.adopt", repositoryId: "R", mode: "allow" },
+        { action: "issue.comment", repositoryId: " ", mode: "allow" },
         {
           action: "project.field",
           repositoryId: "R",
@@ -201,8 +191,7 @@ test("indexed validation matches domain accepted policy requirements", () => {
   );
   const paths = validateDeliveryPolicyDraft(invalid).map((error) => error.path);
   for (const expected of [
-    "branchPrefix",
-    "grants.grant-0.mode",
+    "grants.grant-0.repositoryId",
     "grants.grant-1.optionNodeIds",
     "grants.grant-2.projectNodeId",
   ])
@@ -212,7 +201,7 @@ test("indexed validation matches domain accepted policy requirements", () => {
       grants: grantKinds.map((action) => ({
         action,
         repositoryId: "R",
-        mode: action === "branch.adopt" ? "approval" : "allow",
+        mode: "allow",
         ...(action === "project.field"
           ? { projectNodeId: "P", fieldNodeId: "F", optionNodeIds: ["O"] }
           : {}),
@@ -238,7 +227,7 @@ test("change text excludes credential input and reports policy changes only", ()
   );
 });
 
-test("opaque rows and prefix round-trip through editor values without synthetic identity or UI keys", async () => {
+test("opaque rows round-trip through editor values without synthetic identity or UI keys", async () => {
   const { deliveryEditorValues, deliveryEditorDraft, deliveryFieldErrors } =
     await import("../../web/src/delivery-policy-draft.js");
   const savedRow = {
@@ -253,8 +242,6 @@ test("opaque rows and prefix round-trip through editor values without synthetic 
     savedRow,
   };
   const saved = seed({
-    branchPrefix: null,
-    branchPrefixUnavailable: true,
     grants: [
       unavailable,
       {
@@ -270,7 +257,6 @@ test("opaque rows and prefix round-trip through editor values without synthetic 
   assert.deepEqual(deliveryFieldErrors(draft), {});
   const submitted = deliveryPolicySubmission(draft);
   assert.deepEqual(submitted, {
-    preserveBranchPrefix: true,
     grants: [{ savedRow, keep: true }, saved.grants[1]],
   });
   assert.doesNotMatch(
@@ -289,10 +275,10 @@ test("opaque rows and prefix round-trip through editor values without synthetic 
   );
 });
 
-test("editor preserves missing versus empty prefix and optional lists, and maps keyed errors to numeric fields", async () => {
+test("editor preserves optional lists, and maps keyed errors to numeric fields", async () => {
   const { deliveryEditorValues, deliveryEditorDraft, deliveryFieldErrors } =
     await import("../../web/src/delivery-policy-draft.js");
-  for (const prefix of [undefined, ""]) {
+  {
     const saved = seed({
       grants: [
         {
@@ -305,12 +291,10 @@ test("editor preserves missing versus empty prefix and optional lists, and maps 
         },
       ],
     });
-    if (prefix === undefined) delete saved.branchPrefix;
-    else saved.branchPrefix = prefix;
     const result = deliveryPolicySubmission(
       deliveryEditorDraft(deliveryEditorValues(saved)),
     );
-    assert.equal(Object.hasOwn(result, "branchPrefix"), prefix !== undefined);
+    assert.equal(Object.hasOwn(result, "branchPrefix"), false);
     assert.deepEqual(result.grants, saved.grants);
   }
   const draft = deliveryPolicyDraft(
@@ -337,7 +321,7 @@ test("all grantable actions keep every accepted supplemental scope through the e
         {
           action,
           repositoryId: "tracker",
-          mode: action === "branch.adopt" ? "approval" : "allow",
+          mode: "allow",
           projectNodeId: "P",
           fieldNodeId: "F",
           optionNodeIds: action === "project.field" ? ["O", "O"] : [],
@@ -347,11 +331,7 @@ test("all grantable actions keep every accepted supplemental scope through the e
     const draft = deliveryEditorDraft(deliveryEditorValues(saved));
     assert.deepEqual(deliveryFieldErrors(draft), {}, action);
     const result = deliveryPolicySubmission(draft);
-    assert.deepEqual(
-      result,
-      { branchPrefix: "", grants: saved.grants },
-      action,
-    );
+    assert.deepEqual(result, { grants: saved.grants }, action);
     deliveryPolicySchema.parse({ ...result, credentialRef: null });
   }
 });

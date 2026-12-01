@@ -73,7 +73,6 @@ const candidate = (
   lastTurnEndedAt: null,
   trimmedSinceTurn: false,
   lastPushAt: null,
-  pushUnknown: false,
   allMergedAt: null,
   fingerprint: "facts-1",
   ...overrides,
@@ -216,9 +215,8 @@ test("merged retention removes 1 hour after every change request merged, and the
   });
   // Unknown legacy anchors are never expired: a named gap instead.
   assert.equal(due({ terminalAt: null }, 1_000 * H), "unknown");
-  assert.equal(due({ pushUnknown: true, lastPushAt: 0 }, 1_000 * H), "unknown");
-  // A known merge still applies when the push anchor is unknown.
-  assert.deepEqual(due({ pushUnknown: true, allMergedAt: 0 }, H), {
+  // A known merge still applies when the delivered anchor is unknown.
+  assert.deepEqual(due({ terminalAt: null, allMergedAt: 0 }, H), {
     trigger: "merged",
     expiredAt: H,
   });
@@ -501,7 +499,7 @@ test("refused candidates leave residual pressure named by one attention report",
       refuse: {
         "trim:2": { done: false, reason: "unsettled" },
         "remove:3": { done: false, reason: "uncommitted" },
-        "remove:6": { done: false, reason: "push-refused" },
+        "remove:6": { done: false, reason: "unpushed" },
       },
     },
   );
@@ -528,13 +526,13 @@ test("refused candidates leave residual pressure named by one attention report",
       b.reason,
     ]),
     [
-      ["retention", 6, "push-refused"],
+      ["retention", 6, "unpushed"],
       ["disk-cap", 1, "task-open"],
       ["disk-cap", 2, "unsettled"],
       ["disk-cap", 3, "uncommitted"],
       ["disk-cap", 4, "project-read-only"],
       ["disk-cap", 5, "clock-unknown"],
-      ["disk-cap", 6, "push-refused"],
+      ["disk-cap", 6, "unpushed"],
     ],
   );
   assert.equal(w.reports.length, 1);
@@ -694,7 +692,7 @@ test("a refused removal on unchanged facts backs off, doubling to an hour, and r
     {},
     {
       settings: { diskCapGb: "off" },
-      refuse: { "remove:1": { done: false, reason: "push-refused" } },
+      refuse: { "remove:1": { done: false, reason: "unpushed" } },
     },
   );
   const m = w.make();
@@ -708,7 +706,7 @@ test("a refused removal on unchanged facts backs off, doubling to an hour, and r
     // Skipped passes still name the blocker.
     assert.deepEqual(
       report?.attention?.blockers.map((b) => b.reason),
-      ["push-refused"],
+      ["unpushed"],
     );
   }
   assert.equal(w.calls.length, 1);
@@ -732,10 +730,6 @@ test("service refusal text maps to fixed reason codes, never to its detail", () 
     [
       "Result r recorded uncommitted changes in R1 that are neither",
       "pending-result",
-    ],
-    [
-      "Pushing R1 to its task branch was refused: fatal: /private/path",
-      "push-refused",
     ],
     [
       "Committed work no change request its agent registered holds: R1 at 0123456789ab. Push it",

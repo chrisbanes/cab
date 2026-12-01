@@ -1055,10 +1055,6 @@ export class OperatorApi {
   ) {
     return {
       ...configuration,
-      ...(configuration.branchPrefix !== undefined &&
-      !this.disclosable(configuration.branchPrefix, excluded)
-        ? { branchPrefix: null, branchPrefixUnavailable: true as const }
-        : {}),
       grants: configuration.grants.map((grant, index) =>
         this.deliveryRowDisclosable(grant, excluded)
           ? grant
@@ -4371,14 +4367,13 @@ export class OperatorApi {
         link.host,
       );
     } else {
+      // Recorded recoveries are history: only the source repository's name is still known.
       const identity = this.identity(taskId),
         name =
           identity?.repositoryId === repositoryId
             ? this.service.githubSources().issue(identity.nodeId)
                 ?.repositoryName
-            : this.service
-                .delivery()
-                .verifiedRepositoryName(taskId, repositoryId);
+            : null;
       url = githubCompareUrl(
         name ? String(name) : null,
         recovery.lastPushedSha,
@@ -6911,7 +6906,7 @@ export class OperatorApi {
       b = v.binding;
     // The source's name is the PR's repository name only when `githubPullUrl` verifies it is the PR's own.
     const source =
-      b || v.branches.length || v.changeRequests.length
+      b || v.changeRequests.length
         ? this.sourceSummary(taskId, excluded)
         : null;
     /** A change request's link and the repository name it verifies, on its link's code host. */
@@ -6952,12 +6947,6 @@ export class OperatorApi {
         String(this.requireTask(taskId).projectId),
         excluded,
       ),
-      branches: v.branches.slice(0, 20).map((r) => ({
-        repositoryName: deliveryRepositoryLabel(source, r.repositoryId),
-        branch: this.safe(r.branch, excluded),
-        lastPushedSha: r.lastPushedSha,
-        outsideHeadSha: r.outsideHeadSha,
-      })),
       changeRequests: v.changeRequests.slice(0, 64).map((r) => ({
         number: r.observation.number,
         ...located(r.observation),
@@ -10107,21 +10096,15 @@ export class OperatorApi {
       ...policy,
       actor: "operator" as const,
     });
-    const prefix =
-      c.branchPrefix === undefined && !Object.hasOwn(c, "branchPrefix")
-        ? {}
-        : { branchPrefix: c.branchPrefix };
     const explicitGrants = c.grants.filter((row) => !("savedRow" in row));
     // Explicit commands replay their original hash before current policy/privacy checks.
     if (
       c.credentialRef !== undefined &&
-      !c.preserveBranchPrefix &&
       explicitGrants.length === c.grants.length
     ) {
       const original = command(
         deliveryPolicySchema.parse({
           credentialRef: c.credentialRef,
-          ...prefix,
           grants: explicitGrants,
         }),
       );
@@ -10193,24 +10176,8 @@ export class OperatorApi {
         );
       return row;
     });
-    if (
-      !c.preserveBranchPrefix &&
-      c.branchPrefix !== undefined &&
-      !this.disclosable(c.branchPrefix, excluded)
-    )
-      throw new DomainPolicyError(
-        "invalid-input",
-        "Branch prefix is unavailable",
-        ["branchPrefix"],
-      );
-    const retainedPrefix = c.preserveBranchPrefix
-      ? Object.hasOwn(current, "branchPrefix")
-        ? { branchPrefix: current.branchPrefix }
-        : {}
-      : prefix;
     // No provider work or await between selecting a reference and dispatch; the domain CAS is final.
     const policy = deliveryPolicySchema.parse({
-      ...retainedPrefix,
       grants,
       credentialRef:
         c.credentialRef === undefined

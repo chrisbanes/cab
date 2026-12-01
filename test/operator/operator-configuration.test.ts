@@ -1877,8 +1877,7 @@ test("delivery JSON preserves every grantable action, supplemental scope and opt
     const grant = {
       action,
       repositoryId: "container",
-      mode:
-        action === "branch.adopt" ? ("approval" as const) : ("allow" as const),
+      mode: "allow" as const,
       projectNodeId: "P",
       fieldNodeId: "F",
       optionNodeIds: action === "project.field" ? ["O", "O"] : [],
@@ -1904,18 +1903,19 @@ test("delivery JSON preserves every grantable action, supplemental scope and opt
     grants,
   });
   assert.equal(Object.hasOwn(visible, "branchPrefix"), false);
-  await api.execute(
-    deliveryInput(projectId, {
-      expectedVersion: 2,
-      grants,
-      branchPrefix: "",
-    }),
+  // A branch prefix is no longer part of a policy.
+  await assert.rejects(
+    api.execute(
+      deliveryInput(projectId, {
+        expectedVersion: 2,
+        grants,
+        branchPrefix: "",
+      }),
+    ),
+    (error: unknown) =>
+      error instanceof OperatorApiError && error.status === 400,
   );
-  assert.equal(
-    (await api.readProjectConfiguration(projectId)).data.delivery!.branchPrefix,
-    "",
-  );
-  assert.equal(f.service.delivery().configuration(projectId).branchPrefix, "");
+  assert.equal(f.service.delivery().configuration(projectId).version, 2);
   assert.equal(f.runtime.turns, 0);
 });
 
@@ -1973,7 +1973,7 @@ test("delivery credentials normalize Preserve Set Clear and expose only original
   assert.equal(f.runtime.turns, 0);
 });
 
-test("delivery excluded rows and prefix expose only version-bound references and keep exact values or remove", async (t) => {
+test("delivery excluded rows expose only version-bound references and keep exact values or remove", async (t) => {
   const { f, api, projectId } = await deliveryFixture(t);
   const envKey = "DELIVERY_OPAQUE_COLLISION",
     previous = process.env[envKey];
@@ -1991,7 +1991,7 @@ test("delivery excluded rows and prefix expose only version-bound references and
     optionNodeIds: ["O", "O"],
   };
   const visibleGrant = {
-    action: "branch.push" as const,
+    action: "issue.edit" as const,
     mode: "approval" as const,
     repositoryId: "ordinary",
     optionNodeIds: [],
@@ -2000,7 +2000,6 @@ test("delivery excluded rows and prefix expose only version-bound references and
     ...deliveryInput(projectId),
     credentialRef: `env:${envKey}`,
     grants: [hiddenGrant, visibleGrant, hiddenGrant],
-    branchPrefix: "private-prefix/",
     actor: "operator",
   });
   const read = (await api.readProjectConfiguration(projectId)).data.delivery!;
@@ -2016,22 +2015,18 @@ test("delivery excluded rows and prefix expose only version-bound references and
       format: "post-policy-removal-v1",
     },
   });
-  assert.equal(read.branchPrefix, null);
-  assert.equal(read.branchPrefixUnavailable, true);
-  for (const secret of [envKey, `env:${envKey}`, "private-prefix/"])
+  for (const secret of [envKey, `env:${envKey}`])
     assert.equal(JSON.stringify(read).includes(secret), false);
   const grant = read.grants[0]!;
   assert.ok("savedRow" in grant);
   const keep = deliveryInput(projectId, {
     expectedVersion: 2,
-    preserveBranchPrefix: true,
     grants: [{ savedRow: grant.savedRow, keep: true }, visibleGrant],
   });
   const receipt = await api.execute(keep);
   assert.deepEqual(f.service.delivery().configuration(projectId), {
     version: 3,
     credentialRef: `env:${envKey}`,
-    branchPrefix: "private-prefix/",
     grants: [hiddenGrant, visibleGrant],
   });
   assert.equal(JSON.stringify(receipt).includes(envKey), false);
@@ -2048,7 +2043,6 @@ test("delivery excluded rows and prefix expose only version-bound references and
           key: keep.key,
           expectedVersion: 2,
           credentialRef: `env:${envKey}`,
-          branchPrefix: "private-prefix/",
           grants: [hiddenGrant, visibleGrant],
         }),
         actor: "operator",
@@ -2058,13 +2052,11 @@ test("delivery excluded rows and prefix expose only version-bound references and
   await api.execute(
     deliveryInput(projectId, {
       expectedVersion: 3,
-      branchPrefix: "",
       grants: [visibleGrant],
     }),
   );
   const after = (await api.readProjectConfiguration(projectId)).data.delivery!;
   assert.deepEqual(after.grants, [visibleGrant]);
-  assert.equal(after.branchPrefix, "");
 });
 
 test("delivery saved row references reject duplicates foreign projects indexes and revisions without recording", async (t) => {
@@ -2160,6 +2152,10 @@ test("a pre-migration kept grant cannot select a different grant after restart",
         ],
       }),
     );
+    // As a database from before branch delivery was removed: its prefix is dropped at upgrade.
+    db.prepare(
+      "DELETE FROM delivery_migrations WHERE migrationId='branch-delivery-removed-v1'",
+    ).run();
   });
   await f.reopen();
   const api = new OperatorApi(f.service, [f.directory]);
@@ -2223,13 +2219,12 @@ test("a pre-migration kept grant cannot select a different grant after restart",
   await api.execute(
     deliveryInput(projectId, {
       expectedVersion: 4,
-      preserveBranchPrefix: true,
       grants: [{ savedRow: first.savedRow, keep: true }],
     }),
   );
   const after = f.service.delivery().configuration(projectId);
   assert.equal(after.version, 5);
-  assert.equal(after.branchPrefix, "cab/");
+  assert.equal(Object.hasOwn(after, "branchPrefix"), false);
   assert.equal(after.credentialRef, "env:PRIVATE_A");
   assert.deepEqual(after.grants, [a]);
 });
@@ -2251,8 +2246,8 @@ test("CLI delivery preparation preserves the opaque grant reference", async (t) 
     "delivery",
     "configure",
     s.projectId,
-    "--branch-prefix",
-    "cab/",
+    "--credential-ref",
+    "env:CLI_DELIVERY",
     "--out",
     join(h.dir, "delivery.json"),
   ]);
@@ -2266,7 +2261,6 @@ test("delivery missing exclusion evidence withholds policy text and refuses norm
   const { f, api, projectId } = await deliveryFixture(t);
   await api.execute(
     deliveryInput(projectId, {
-      branchPrefix: "private/",
       grants: [
         {
           action: "issue.comment",
@@ -2283,12 +2277,10 @@ test("delivery missing exclusion evidence withholds policy text and refuses norm
   try {
     const policy = (await api.readProjectConfiguration(projectId)).data
       .delivery!;
-    assert.equal(policy.branchPrefix, null);
-    assert.equal(policy.branchPrefixUnavailable, true);
     assert.ok(policy.grants.every((row) => "savedRow" in row));
     assert.doesNotMatch(
       JSON.stringify(policy),
-      /private-repo|private\/|unavailable private lookup/,
+      /private-repo|unavailable private lookup/,
     );
     const input = deliveryInput(projectId, { expectedVersion: 2 });
     await assert.rejects(
@@ -2438,7 +2430,6 @@ test("delivery exclusion collisions reject explicit policy text but permit opaqu
       },
       "grants.0",
     ],
-    [{ branchPrefix: "DELIVERY_POLICY_COLLISION" }, "branchPrefix"],
   ] as const) {
     const input = deliveryInput(projectId, { expectedVersion: 2, ...extra });
     await assert.rejects(api.execute(input), (error: unknown) => {
@@ -2462,12 +2453,11 @@ test("delivery exclusion collisions reject explicit policy text but permit opaqu
   }
 });
 
-test("delivery explicit legacy hash and receipt replay survive later credentials restart and explicit undefined", async (t) => {
+test("delivery explicit legacy hash and receipt replay survive later credentials and restart", async (t) => {
   const { f, api, projectId } = await deliveryFixture(t);
   const original = {
     ...deliveryInput(projectId),
     credentialRef: "env:DELIVERY_LEGACY",
-    branchPrefix: undefined,
     actor: "operator" as const,
   };
   const legacyResult = {
@@ -2477,13 +2467,8 @@ test("delivery explicit legacy hash and receipt replay survive later credentials
     grants: [],
     requiredChecks: [],
   };
-  const { branchPrefix: _absent, ...omitted } = original;
-  assert.notEqual(
-    historicalDeliveryHash(original),
-    historicalDeliveryHash(omitted),
-  );
   const expectedHash = historicalDeliveryHash(original);
-  // An original pre-API receipt stores the legacy canonical digest, including explicit undefined.
+  // An original pre-API receipt stores the legacy canonical digest.
   f.seedPersistedState((db) => {
     db.prepare(
       "INSERT INTO command_receipts (scope,key,payloadHash,result) VALUES (?,?,?,?)",
@@ -2500,7 +2485,6 @@ test("delivery explicit legacy hash and receipt replay survive later credentials
   await api.execute(
     deliveryInput(projectId, {
       credentialRef: "env:DELIVERY_LATER",
-      branchPrefix: "current/",
     }),
   );
   await f.reopen();
@@ -2549,8 +2533,7 @@ test("delivery final domain CAS rejects a policy changed between normalization a
       original({
         ...deliveryInput(projectId),
         actor: "operator",
-        credentialRef: null,
-        branchPrefix: "raced/",
+        credentialRef: "env:RACED",
       });
     return original(command);
   };
@@ -2562,8 +2545,8 @@ test("delivery final domain CAS rejects a policy changed between normalization a
     );
     assert.equal(f.service.delivery().configuration(projectId).version, 2);
     assert.equal(
-      f.service.delivery().configuration(projectId).branchPrefix,
-      "raced/",
+      f.service.delivery().configuration(projectId).credentialRef,
+      "env:RACED",
     );
     assert.deepEqual(
       (
@@ -2589,10 +2572,8 @@ test("delivery accepts policy row limits and rejects malformed shapes without wr
     [{ grants: Array.from({ length: 257 }, () => grant) }, "grants"],
     [{ credentialRef: "gh:example.com" }, "credentialRef"],
     [{ credentialRef: "env:not_valid" }, "credentialRef"],
-    [{ branchPrefix: "../unsafe" }, "branchPrefix"],
-    [{ branchPrefix: "x".repeat(65) }, "branchPrefix"],
-    [{ preserveBranchPrefix: true, branchPrefix: "" }, "branchPrefix"],
-    [{ grants: [{ ...grant, action: "branch.adopt" }] }, "grants.0.mode"],
+    [{ grants: [{ ...grant, action: "branch.push" }] }, "grants.0.action"],
+    [{ grants: [{ ...grant, action: "branch.adopt" }] }, "grants.0.action"],
     [{ grants: [{ ...grant, repositoryId: "" }] }, "grants.0.repositoryId"],
     [{ grants: [{ ...grant, action: "pr.merge" }] }, "grants.0.action"],
     [
@@ -2663,32 +2644,6 @@ test("delivery accepts policy row limits and rejects malformed shapes without wr
   assert.equal(f.runtime.turns, 0);
 });
 
-test("delivery preserved prefix keeps absence and empty as distinct policy shapes", async (t) => {
-  const { f, api, projectId } = await deliveryFixture(t);
-  await api.execute(deliveryInput(projectId, { preserveBranchPrefix: true }));
-  assert.equal(
-    Object.hasOwn(
-      f.service.delivery().configuration(projectId),
-      "branchPrefix",
-    ),
-    false,
-  );
-  await api.execute(
-    deliveryInput(projectId, { expectedVersion: 2, branchPrefix: "" }),
-  );
-  await api.execute(
-    deliveryInput(projectId, {
-      expectedVersion: 3,
-      preserveBranchPrefix: true,
-    }),
-  );
-  assert.equal(f.service.delivery().configuration(projectId).branchPrefix, "");
-  assert.equal(
-    (await api.readProjectConfiguration(projectId)).data.delivery!.branchPrefix,
-    "",
-  );
-});
-
 test("delivery configuration read rebuilds when a credential exclusion changes after collection", async (t) => {
   const { f, api, projectId } = await deliveryFixture(t);
   const envKey = "DELIVERY_READ_FENCE",
@@ -2701,7 +2656,9 @@ test("delivery configuration read rebuilds when a credential exclusion changes a
   await api.execute(
     deliveryInput(projectId, {
       credentialRef: `env:${envKey}`,
-      branchPrefix: "new-private/",
+      grants: [
+        { action: "issue.comment", repositoryId: "new-private", mode: "allow" },
+      ],
     }),
   );
   const delivery = f.service.delivery();
@@ -2709,15 +2666,14 @@ test("delivery configuration read rebuilds when a credential exclusion changes a
   let reads = 0;
   delivery.publicConfiguration = (id) => {
     const value = original(id);
-    if (++reads === 1) process.env[envKey] = "new-private/";
+    if (++reads === 1) process.env[envKey] = "new-private";
     return value;
   };
   try {
     const policy = (await api.readProjectConfiguration(projectId)).data
       .delivery!;
-    assert.equal(policy.branchPrefix, null);
-    assert.equal(policy.branchPrefixUnavailable, true);
-    assert.equal(JSON.stringify(policy).includes("new-private/"), false);
+    assert.ok(policy.grants[0] && "savedRow" in policy.grants[0]);
+    assert.equal(JSON.stringify(policy).includes("new-private"), false);
     assert.equal(reads, 2);
   } finally {
     delivery.publicConfiguration = original;
@@ -2773,9 +2729,8 @@ test("delivery HTTP writes retain session Origin CSRF and bearer scopes with ind
       {
         grants: [{ action: "branch.adopt", repositoryId: "R", mode: "allow" }],
       },
-      "grants.0.mode",
+      "grants.0.action",
     ],
-    [{ branchPrefix: "../bad" }, "branchPrefix"],
     [{ credentialRef: "env:invalid" }, "credentialRef"],
   ] as const) {
     const invalid = deliveryInput(projectId, extra);
@@ -2817,7 +2772,9 @@ test("delivery HTTP writes retain session Origin CSRF and bearer scopes with ind
     endpoint,
     deliveryInput(projectId, {
       expectedVersion: 2,
-      branchPrefix: "HTTP_DELIVERY",
+      grants: [
+        { action: "branch.push", repositoryId: "HTTP_DELIVERY", mode: "allow" },
+      ],
     }),
   );
   assert.equal(collision.status, 400);
@@ -4073,12 +4030,10 @@ test("advanced submission preserves opaque grants and prefix alongside public ed
     ...deliveryInput(projectId),
     actor: "operator",
     credentialRef: `env:${hidden}`,
-    branchPrefix: hidden,
     grants,
   });
   const saved = (await api.readProjectConfiguration(projectId)).data.delivery!;
   assert.ok(saved.grants.some((row) => "savedRow" in row));
-  assert.equal(saved.branchPrefix, null);
   const draft = deliveryPolicyDraft(saved);
   draft.grants.push({
     action: "issue.comment",
@@ -4100,7 +4055,7 @@ test("advanced submission preserves opaque grants and prefix alongside public ed
     ...grants,
     { action: "issue.comment", repositoryId: "public", mode: "allow" },
   ]);
-  assert.equal(persisted.branchPrefix, hidden);
+  assert.equal(persisted.credentialRef, `env:${hidden}`);
   assert.equal(persisted.version, saved.version + 1);
   assert.equal(f.runtime.turns, 0);
 });

@@ -17,10 +17,7 @@ import { type TestContext, test } from "node:test";
 import { materialDigest } from "../../src/core/delivery.js";
 import { WorkspaceLifecycleStore } from "../../src/core/workspace-lifecycle.js";
 import { claudeTemporaryBase } from "../../src/standalone/claude.js";
-import {
-  GitHubHttpDeliveryProvider,
-  type PushFunction,
-} from "../../src/standalone/github-delivery.js";
+import { GitHubHttpDeliveryProvider } from "../../src/standalone/github-delivery.js";
 import type { TaskWorkspaceBinding } from "../../src/standalone/workspaces.js";
 import { localBranchFetch } from "../fixtures/branch-fetch.js";
 import { seedDeliveryAction } from "../fixtures/closure-delivery.js";
@@ -77,7 +74,7 @@ const commitFile = (worktree: string, name: string, text = `${name}\n`) => {
 /**
  * A service with local tasks over real managed repositories, each with a disposable bare remote
  * standing in for the code host: the real GitHub provider reads refs from it through a fake API
- * and pushes to it with real Git.
+ * that the task's agent pushes to.
  */
 async function world(
   t: TestContext,
@@ -100,7 +97,6 @@ async function world(
   });
   const byName = new Map(repositories.map((r) => [r.name, r]));
   const byId = new Map(repositories.map((r) => [r.id, r]));
-  const pushes: Array<{ repositoryId: string; commitSha: string }> = [];
   const fetcher: typeof fetch = async (input, init) => {
     const url = new URL(String(input));
     if (url.pathname === "/graphql") {
@@ -136,22 +132,6 @@ async function world(
       ? Response.json({ ref: `refs/heads/${branch}`, object: { sha: head } })
       : Response.json({ message: "Not Found" }, { status: 404 });
   };
-  const push: PushFunction = async (request) => {
-    const repository = byName.get(request.nameWithOwner);
-    if (!repository) return "not-attempted";
-    pushes.push({ repositoryId: repository.id, commitSha: request.commitSha });
-    const head = remoteRef(repository.remote, request.branch);
-    if (head === request.commitSha) return "up-to-date";
-    if (head !== request.lease) return "rejected-lease";
-    git(
-      request.workspacePath,
-      "push",
-      "--quiet",
-      repository.remote,
-      `${request.commitSha}:refs/heads/${request.branch}`,
-    );
-    return "pushed";
-  };
   // Each repository's target branch is its source checkout's `main`; a task branch is read
   // from the bare remote it was pushed to.
   const targets = new Map(
@@ -167,8 +147,6 @@ async function world(
   const provider = new GitHubHttpDeliveryProvider(
     "token",
     fetcher,
-    push,
-    undefined,
     "github.com",
     undefined,
     (request) => {
@@ -202,19 +180,6 @@ async function world(
     name: "Removal",
     leadProfileId: null,
   });
-  const grant = (
-    grants: Array<{ repositoryId: string; mode: "allow" | "approval" }>,
-  ) =>
-    domain.execute({
-      type: "delivery.configure",
-      actor: "operator",
-      key: randomUUID(),
-      projectId,
-      expectedVersion: f.service.delivery().configuration(projectId).version,
-      credentialRef: null,
-      grants: grants.map((g) => ({ action: "branch.push", ...g })),
-    } as never);
-  grant(repositories.map((r) => ({ repositoryId: r.id, mode: "allow" })));
   const finish = (taskId: string, state: "done" | "cancelled" = "done") =>
     domain.execute({
       type: "task.configure",
@@ -253,8 +218,6 @@ async function world(
     const worktree = (index = 0) => binding.repositories[index]!.workspacePath;
     return { taskId, binding, worktree };
   };
-  const branchOf = (taskId: string, repositoryId = "R1") =>
-    f.service.delivery().taskBranch(taskId, repositoryId);
   const lifecycle = () =>
     new WorkspaceLifecycleStore(
       // biome-ignore lint/complexity/useLiteralKeys: the service's own database
@@ -331,13 +294,10 @@ async function world(
     domain,
     projectId,
     repositories,
-    pushes,
     taskBranchFetches,
-    grant,
     register,
     finish,
     task,
-    branchOf,
     lifecycle,
     operations,
     archivalHeld,
@@ -394,7 +354,6 @@ test("a done or cancelled task's clean workspace is removed with its Claude base
       ],
     );
     assert.equal(w.archivalHeld(taskId), false);
-    assert.equal(w.pushes.length, 0);
     // A response lost after completion: the replay returns the original record and touches nothing.
     const replay = await w.remove(taskId);
     assert.deepEqual(replay, removed);
@@ -484,7 +443,6 @@ test("each unsafe state refuses removal by name and deletes nothing", async (t) 
     commitFile(worktree(), "closed.txt");
     w.register(taskId, worktree(), "R1", "CLOSED");
   }, /Committed work no change request its agent registered holds: R1 at/);
-  assert.equal(w.pushes.length, 0);
   // Refused before any removal began: nothing is recorded against the workspace.
   assert.deepEqual(w.operations(unpushed.binding), []);
 });
@@ -525,7 +483,6 @@ test("committed work a registered change request holds is removed without cab pu
   w.finish(taskId);
   const removed = await w.remove(taskId);
   assert.equal(removed.outcome, "cleaned", JSON.stringify(removed));
-  assert.deepEqual(w.pushes, []);
   assert.deepEqual(
     removed.outcome === "cleaned" && removed.operation.repositories,
     [{ kind: "pushed", repositoryId: "R1", ...pushed }],
@@ -580,7 +537,6 @@ test("an automatic removal past delivered retention proves committed work pushed
   assert.deepEqual(report?.removed, [
     { workspaceId: binding.workspaceId, trigger: "delivered" },
   ]);
-  assert.deepEqual(w.pushes, []);
   gone(binding);
   const removal = w.f.service.taskWorkspaceRecords(taskId).removal;
   assert.equal(removal?.trigger, "delivered");
@@ -599,7 +555,6 @@ test("an automatic removal keeps work no registered change request holds, and sa
   const report = await w.f.service.runWorkspaceMaintenance();
   assert.deepEqual(report?.removed, []);
   assert.equal(existsSync(worktree()), true);
-  assert.deepEqual(w.pushes, []);
   // The workspace-maintenance Inbox item names it.
   assert.deepEqual(
     report?.attention?.blockers.map((b) => [
@@ -629,7 +584,6 @@ test("an automatic removal over the disk cap proves committed work pushed, then 
   assert.deepEqual(report?.removed, [
     { workspaceId: binding.workspaceId, trigger: "disk" },
   ]);
-  assert.deepEqual(w.pushes, []);
   gone(binding);
   const removal = w.f.service.taskWorkspaceRecords(taskId).removal;
   assert.equal(removal?.trigger, "disk");
@@ -761,7 +715,6 @@ test("the operator discards only the unpushed work a refusal listed, and its rec
       { repositoryId: "R2", kind: "discarded", commit: bases[1] },
     ],
   );
-  assert.deepEqual(w.pushes, []);
   gone(binding);
   const read = await api.readTask(taskId);
   assert.deepEqual(read.data.workspace?.removal?.repositories?.[1], {
@@ -876,7 +829,6 @@ test("a multi-repository workspace is kept whole until every repository's work i
   w.register(taskId, worktree(1), "R2");
   const replay = await w.remove(taskId);
   assert.equal(replay.outcome, "cleaned", JSON.stringify(replay));
-  assert.deepEqual(w.pushes, []);
   gone(binding);
 });
 
@@ -922,7 +874,6 @@ test("removal proves ancestry from commit objects, not from refs or a forged gra
   const refused = await w.remove(forged.taskId);
   assert.match(refused.outcome === "retained" ? refused.reason : "", unpushed);
   assert.equal(existsSync(forged.worktree()), true);
-  assert.equal(w.pushes.length, 0);
 });
 
 test("a writer or a replaced root found at the final check keeps the workspace", async (t) => {

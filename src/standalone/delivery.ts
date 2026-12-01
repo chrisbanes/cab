@@ -2,10 +2,8 @@ import { resolveGitHubSourceCredential } from "./github-source-credential.js";
 import type { GhOptions } from "./gh-credential.js";
 import { credentialFreeEnvironment } from "../core/child-environment.js";
 import {
-  absentBranchHead,
   isIssueTrackerAction,
   isOperatorAction,
-  isRecoveryAction,
   isOperatorDeliveryCaller,
   isOperatorPublicationCaller,
   isRuntimeDeliveryCaller,
@@ -31,22 +29,11 @@ import {
   type PrDeliveryObservation,
   type ProviderActionObservation,
 } from "../core/delivery.js";
-import type { PushWorkspace } from "./push-verification.js";
 import {
-  type AdoptFunction,
-  type AdoptionContext,
   GitHubHttpDeliveryProvider,
   IssueChangedRefusal,
   ProjectFieldChangedRefusal,
-  PublicationRefusal,
-  type PublicationContext,
-  type PushFunction,
-  type PushVerification,
 } from "./github-delivery.js";
-import {
-  PublicationConflictRefusal,
-  PublicationConflictUnproved,
-} from "./branch-delivery.js";
 import type {
   BranchFetch,
   FetchBranchFunction,
@@ -128,22 +115,6 @@ export interface DeliveryCoordinatorOptions {
   leadAssignmentId?: (taskId: string) => string;
   /** Return false when no new notice was recorded (for example, a duplicate). */
   feedback?: (taskId: string, reason: string, identity: string) => unknown;
-  /** Offline check of a push's commit in the task worktree; null when it cannot be verified. */
-  verifyPush?: (input: {
-    taskId: string;
-    repositoryId: string;
-    commitSha: string;
-    lastPushedSha: string | null;
-  }) => Promise<PushVerification | null>;
-  /** The repository's task worktree and the base it was provisioned at; null when unavailable. */
-  taskWorkspace?: (
-    taskId: string,
-    repositoryId: string,
-  ) => Promise<PushWorkspace | null>;
-  /** Test seam for the HTTPS push; production uses `pushTaskCommit`. */
-  push?: PushFunction;
-  /** Test seam for the HTTPS fetch of an adopted head; production uses `adoptOutsideHead`. */
-  adopt?: AdoptFunction;
   /** Test seam for the HTTPS fetch of a branch; production uses `fetchBranchHead`. */
   fetchBranch?: FetchBranchFunction;
   activationAllowed?: (policy: DeliveryPolicy) => boolean;
@@ -261,8 +232,6 @@ export class DeliveryCoordinator {
     return new GitHubHttpDeliveryProvider(
       credential,
       this.options.fetcher,
-      this.options.push,
-      this.options.adopt,
       host,
       undefined,
       this.options.fetchBranch,
@@ -334,30 +303,6 @@ export class DeliveryCoordinator {
         );
       }),
     ]).finally(() => clearTimeout(timer));
-  }
-  /** Wakes the lead when a push found, or the PR shows, a branch head cab did not push. */
-  private outsidePush(
-    taskId: string,
-    repositoryId: string,
-    sha: string | null,
-  ) {
-    try {
-      // The recovery's approval binds exactly these values, so the lead gets them as recorded.
-      const recorded = this.store.taskBranch(taskId, repositoryId);
-      const material = `branch ${recorded?.branch ?? "unknown"}, outsideHeadSha ${sha ?? absentBranchHead}, lastPushedSha ${recorded?.lastPushedSha ?? "null"}`;
-      return (
-        this.options.feedback?.(
-          taskId,
-          sha
-            ? `The task branch changed outside cab (head ${sha}). Review it, then request branch.adopt to keep that head or branch.force-push naming it to overwrite it. Both need the operator's approval of exactly this material: ${material}.`
-            : `The task branch was deleted outside cab. Request branch.force-push to recreate it, with the operator's approval of exactly this material: ${material}. A deleted branch cannot be adopted.`,
-          `outside-push:${repositoryId}:${sha ?? "absent"}`,
-        ) !== false
-      );
-    } catch {
-      // The outside head is already recorded; a task without a lead has nobody to wake.
-      return false;
-    }
   }
   private serialize<T>(keys: string[], run: () => Promise<T>): Promise<T> {
     const prior = [
@@ -483,7 +428,6 @@ export class DeliveryCoordinator {
     const caller = record.binding,
       policy = this.store.configuration(caller.projectId);
     const action = record.request.action;
-    const target = action.target.repositoryId;
     let validationRefused: { error: unknown } | undefined;
     const validatePreparation = <T>(validate: () => T): T => {
       try {
@@ -521,128 +465,31 @@ export class DeliveryCoordinator {
       onRefused?.(error);
       return refused;
     }
-    // Refused before any provider, preflight or Git transport runs for the target.
-    // GitHub has a built-in provider; any other host or tracker needs an injected factory.
-    let provider: CodeHostDeliveryProvider | IssueTrackerWriter;
-    if (isIssueTrackerAction(action.kind)) {
-      const resolved = this.issueTrackerFor(caller.projectId);
-      if (
-        resolved.issueTracker !== "github" &&
-        !this.options.issueTrackerFactories?.[resolved.issueTracker]
-      )
-        return this.store.recordObservation(record.operationId, {
-          state: "confirmed-failure",
-          reason: "issue-tracker-delivery-unavailable",
-          receipt: null,
-        });
-      provider = this.issueTracker(caller.projectId, policy, resolved);
-      // A writer that implements only some actions refuses the rest the same way.
-      if (provider.supportsAction?.(action.kind) === false)
-        return this.store.recordObservation(record.operationId, {
-          state: "confirmed-failure",
-          reason: "issue-tracker-delivery-unavailable",
-          receipt: null,
-        });
-    } else {
-      const resolved = this.codeHost(caller.projectId, target);
-      if (
-        resolved.codeHost !== "github" &&
-        !this.options.providerFactories?.[resolved.codeHost]
-      )
-        return this.store.recordObservation(record.operationId, {
-          state: "confirmed-failure",
-          reason: "code-host-delivery-unavailable",
-          receipt: null,
-        });
-      provider = this.provider(caller.projectId, target, policy, resolved);
-      // A provider that implements only some actions refuses the rest the same way.
-      if (provider.supportsAction?.(action.kind) === false)
-        return this.store.recordObservation(record.operationId, {
-          state: "confirmed-failure",
-          reason: "code-host-delivery-unavailable",
-          receipt: null,
-        });
-    }
-    let publication: PublicationContext | undefined;
-    let adoption: AdoptionContext | undefined;
-    const assigned = action.kind.startsWith("branch.")
-      ? this.store.taskBranch(caller.taskId, action.target.repositoryId)
-      : null;
-    if (action.kind === "branch.adopt" && assigned) {
-      const workspace = await this.options
-        .taskWorkspace?.(caller.taskId, action.target.repositoryId)
-        .catch(() => null);
-      if (!workspace?.baseCommit)
-        return this.store.recordObservation(record.operationId, {
-          state: "confirmed-failure",
-          reason: "branch-adopt-workspace-unavailable",
-          receipt: null,
-        });
-      adoption = {
-        branch: assigned.branch,
-        lastPushedSha: assigned.lastPushedSha,
-        workspacePath: workspace.workspacePath,
-        baseCommit: workspace.baseCommit,
-      };
-    }
+    // Refused before any provider or preflight runs. GitHub has a built-in writer; any other
+    // tracker needs an injected factory. cab takes no code-host action, so every action is the
+    // issue tracker's.
+    const resolved = this.issueTrackerFor(caller.projectId);
     if (
-      (action.kind === "branch.push" || action.kind === "branch.force-push") &&
-      assigned
-    ) {
-      // A retry of an older operation must not rewrite a branch a newer push has moved on.
-      const first =
-        record.attempts > 0
-          ? this.store.firstAttemptLastPushed(record.operationId)
-          : undefined;
-      if (first !== undefined && first !== assigned.lastPushedSha)
-        return this.store.recordObservation(record.operationId, {
-          state: "confirmed-failure",
-          reason: "push-superseded",
-          receipt: null,
-        });
-      // Offline first: a commit that is not the task's own work never reaches a provider.
-      const verified = await this.options
-        .verifyPush?.({
-          taskId: caller.taskId,
-          repositoryId: action.target.repositoryId,
-          commitSha: action.commitSha,
-          lastPushedSha: assigned.lastPushedSha,
-        })
-        .catch(() => null);
-      if (!verified)
-        return this.store.recordObservation(record.operationId, {
-          state: "confirmed-failure",
-          reason: "push-commit-not-verified",
-          receipt: null,
-        });
-      const workspace = await this.options
-        .taskWorkspace?.(caller.taskId, action.target.repositoryId)
-        .catch(() => null);
-      publication = {
-        ...verified,
-        branch: assigned.branch,
-        lastPushedSha: assigned.lastPushedSha,
-        ...(action.kind === "branch.force-push" &&
-        action.outsideHeadSha !== undefined
-          ? { outsideHeadSha: action.outsideHeadSha }
-          : {}),
-        // Only an earlier attempt that may have pushed can have landed late.
-        retry: this.store.mayHaveLanded(record.operationId),
-        // Without a workspace the provider's check holds as `target-unavailable`.
-        target: {
-          // Never the link's current ref: a workspace's target does not move with settings.
-          branch: workspace?.baseBranch ?? null,
-          commonDirectory: workspace?.commonDirectory ?? null,
-          managed: workspace?.managed ?? false,
-        },
-      };
-    }
+      !isIssueTrackerAction(action.kind) ||
+      (resolved.issueTracker !== "github" &&
+        !this.options.issueTrackerFactories?.[resolved.issueTracker])
+    )
+      return this.store.recordObservation(record.operationId, {
+        state: "confirmed-failure",
+        reason: "issue-tracker-delivery-unavailable",
+        receipt: null,
+      });
+    const provider = this.issueTracker(caller.projectId, policy, resolved);
+    // A writer that implements only some actions refuses the rest the same way.
+    if (provider.supportsAction?.(action.kind) === false)
+      return this.store.recordObservation(record.operationId, {
+        state: "confirmed-failure",
+        reason: "issue-tracker-delivery-unavailable",
+        receipt: null,
+      });
     let before: Record<string, z.output<ReturnType<typeof z.json>>>;
     try {
-      before = await this.bounded(
-        caller,
-        provider.preflight(action, policy, publication, adoption),
-      );
+      before = await this.bounded(caller, provider.preflight(action, policy));
     } catch (error) {
       // The issue no longer shows the text the operator edit replaces, or the item the Status
       // the mapped write expected: nothing is written.
@@ -656,82 +503,17 @@ export class DeliveryCoordinator {
           reason: error.reason,
           receipt: null,
         });
-      // Both are refused before any external write; the lead integrates the target and retries.
-      if (error instanceof PublicationConflictRefusal)
-        return this.store.recordObservation(record.operationId, {
-          state: "confirmed-failure",
-          reason: error.reason,
-          receipt: null,
-          conflict: error.conflict,
-        });
-      if (error instanceof PublicationConflictUnproved)
-        return this.store.recordObservation(record.operationId, {
-          state: "confirmed-failure",
-          reason: error.reason,
-          receipt: null,
-          conflictCheck: error.conflictCheck,
-        });
-      if (error instanceof PublicationRefusal) {
-        const outside = error.reason === "branch-outside-change";
-        if (error.reason === "branch-outside-cleared" && assigned)
-          return this.recordPublicationAware(record, {
-            state: "confirmed-failure",
-            reason: error.reason,
-            receipt: null,
-          });
-        return this.store.recordObservation(
-          record.operationId,
-          {
-            state: "confirmed-failure",
-            reason: error.reason,
-            receipt:
-              outside && error.outsideHeadSha && assigned
-                ? {
-                    nodeId: action.target.repositoryId,
-                    ref: assigned.branch,
-                    headSha: error.outsideHeadSha,
-                  }
-                : null,
-          },
-          () =>
-            outside &&
-            this.outsidePush(
-              caller.taskId,
-              action.target.repositoryId,
-              error.outsideHeadSha,
-            ),
-        );
-      }
       return this.store.recordObservation(record.operationId, {
         state: "confirmed-failure",
         reason: "provider-preflight-held",
         receipt: null,
       });
     }
-    if (
-      assigned?.outsideHeadSha &&
-      !isRecoveryAction(action) &&
-      before.beforeHead !== undefined &&
-      before.beforeHead === assigned.lastPushedSha
-    )
-      this.store.clearOutsideHead(caller.taskId, assigned.repositoryId);
     // All new authority is checked synchronously after the final provider await.
     let attempting: DeliveryActionRecord;
     try {
       const validate = () =>
         validatePreparation(() => {
-          if (assigned) {
-            // The branch and the last push must be what preflight saw after the final await.
-            const current = this.store.taskBranch(
-              caller.taskId,
-              assigned.repositoryId,
-            );
-            if (
-              current?.branch !== assigned.branch ||
-              current.lastPushedSha !== assigned.lastPushedSha
-            )
-              throw new Error("Task branch changed during publication");
-          }
           if (
             this.stopped ||
             this.options.activationAllowed?.(policy) === false
@@ -776,7 +558,11 @@ export class DeliveryCoordinator {
       };
     }
     // A retryable failure waits for reconcile() once its resume time passes.
-    return this.recordPublicationAware(record, observation);
+    return this.store.recordObservation(
+      record.operationId,
+      observation,
+      (updated) => this.actionResolved(record, updated),
+    );
   }
   private actionResolved(
     before: DeliveryActionRecord,
@@ -793,47 +579,6 @@ export class DeliveryCoordinator {
         `The unknown outcome of ${before.request.action.kind} (${before.operationId}) was resolved: ${after.state}. The external action uncertainty hold cleared.`,
         `external-action-resolved:${before.operationId}:${before.attempts}`,
       );
-  }
-  private recordPublicationAware(
-    record: DeliveryActionRecord,
-    observation: ProviderActionObservation,
-  ): DeliveryActionRecord {
-    const action = record.request.action,
-      outside =
-        observation.outsideHeadSha ??
-        (observation.reason === "branch-outside-change"
-          ? (observation.receipt?.headSha ?? null)
-          : observation.outsideDeleted
-            ? null
-            : undefined);
-    return this.store.recordObservation(
-      record.operationId,
-      observation,
-      (updated) => {
-        let outsideNotified = false;
-        if (observation.reason === "branch-outside-cleared") {
-          // The branch is back at cab's own push: only the head this recovery named is obsolete.
-          const named = isRecoveryAction(action) ? action.outsideHeadSha : null;
-          if (
-            this.store.taskBranch(
-              record.binding.taskId,
-              action.target.repositoryId,
-            )?.outsideHeadSha === named
-          )
-            this.store.clearOutsideHead(
-              record.binding.taskId,
-              action.target.repositoryId,
-            );
-        } else if (action.kind.startsWith("branch.") && outside !== undefined)
-          outsideNotified = this.outsidePush(
-            record.binding.taskId,
-            action.target.repositoryId,
-            outside,
-          );
-        // A historical outside notice cannot replace this uncertainty episode's clearance.
-        if (!outsideNotified) this.actionResolved(record, updated);
-      },
-    );
   }
   async registerPr(input: unknown, caller: DeliveryCaller) {
     if (!isRuntimeDeliveryCaller(caller))
@@ -1095,13 +840,7 @@ export class DeliveryCoordinator {
         try {
           observation = await this.bounded(
             current.binding,
-            (isIssueTrackerAction(current.request.action.kind)
-              ? this.issueTracker(current.binding.projectId)
-              : this.provider(
-                  current.binding.projectId,
-                  current.request.action.target.repositoryId,
-                )
-            ).inspectAction(current),
+            this.issueTracker(current.binding.projectId).inspectAction(current),
           );
         } catch {
           observation = {
@@ -1113,7 +852,11 @@ export class DeliveryCoordinator {
             ...(current.observation?.ambiguous ? { ambiguous: true } : {}),
           };
         }
-        this.recordPublicationAware(current, observation);
+        this.store.recordObservation(
+          current.operationId,
+          observation,
+          (updated) => this.actionResolved(current, updated),
+        );
       }).catch((error) => {
         if (this.store.isTaskWritable(record.binding.taskId)) throw error;
       });

@@ -16,6 +16,7 @@ import { startCliService } from "../fixtures/operator-cli.js";
 import {
   finishTask,
   recordDeliveredHeads,
+  seedRegisteredHead,
 } from "../fixtures/workspace-removal.js";
 
 type Fixture = Awaited<ReturnType<typeof createOperatorFixture>>;
@@ -157,13 +158,8 @@ test("removal refuses an unsettled dirty result and allows it once committed, de
     "-m",
     "pushed",
   );
-  f.seedPersistedState((db) =>
-    db
-      .prepare(
-        "INSERT INTO delivery_task_branches (taskId,repositoryId,branch,lastPushedSha,outsideHeadSha,assignedAt) VALUES (?,?,?,?,NULL,1)",
-      )
-      .run(delivered.seeded.taskId, "R1", `cb/${randomUUID()}`, pushed),
-  );
+  // The agent pushed a descendant of the reported work and registered its change request.
+  seedRegisteredHead(f, delivered.seeded.taskId, "R1", pushed);
   assert.equal((await remove(delivered.seeded.taskId)).outcome, "cleaned");
 
   // (e) A HEAD moved to an ancestor is not a commit of the reported work.

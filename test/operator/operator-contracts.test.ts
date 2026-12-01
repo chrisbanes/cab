@@ -918,34 +918,27 @@ test("delivery policy read and keep-row contracts never accept partial unavailab
     }).success,
     false,
   );
-  assert.equal(
-    deliveryConfigurationSchema.safeParse({ ...policy, branchPrefix: null })
-      .success,
-    false,
-  );
-  assert.equal(
-    deliveryConfigurationSchema.safeParse({
-      ...policy,
-      branchPrefixUnavailable: true,
-    }).success,
-    false,
-  );
-  assert.equal(
-    deliveryConfigurationSchema.safeParse({
-      ...policy,
-      branchPrefix: null,
-      branchPrefixUnavailable: true,
-    }).success,
-    true,
-  );
+  // A branch prefix is no longer part of a policy.
+  for (const prefix of [
+    { branchPrefix: null, branchPrefixUnavailable: true },
+    { branchPrefix: "cab/" },
+  ])
+    assert.equal(
+      deliveryConfigurationSchema.safeParse({ ...policy, ...prefix }).success,
+      false,
+    );
   const command = {
     type: "delivery.configure",
     key,
     projectId: key,
     expectedVersion: 2,
     grants: [{ savedRow, keep: true }],
-    preserveBranchPrefix: true,
   };
+  assert.equal(
+    operatorCommandSchema.safeParse({ ...command, preserveBranchPrefix: true })
+      .success,
+    false,
+  );
   assert.deepEqual(operatorCommandSchema.parse(command), command);
   // A reference read before the upgrade still parses; the service refuses it as out of date.
   for (const format of ["post-status-strip-v1", "post-policy-removal-v1"]) {

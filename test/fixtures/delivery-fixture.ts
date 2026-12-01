@@ -20,7 +20,10 @@ import type {
   CodeHostDeliveryProvider,
   CodeHostProviderFactory,
 } from "../../src/standalone/code-host.js";
-import type { IssueTrackerWriter } from "../../src/standalone/issue-tracker.js";
+import type {
+  IssueTrackerWriter,
+  IssueTrackerWriterFactory,
+} from "../../src/standalone/issue-tracker.js";
 import type {
   DeliveryPolicy,
   ExternalAction,
@@ -614,15 +617,21 @@ export const unusedIssueInspection = {
   },
 };
 
+/** A fake that is GitHub's code-host provider and its issue-tracker writer's actions at once. */
+export type GitHubFake = CodeHostDeliveryProvider &
+  Omit<IssueTrackerWriter, "inspectPublishedIssue" | "inspectClosedIssue">;
+
 /** Registers one fake as GitHub's code-host provider and issue-tracker writer. */
-export function githubFake(factory: CodeHostProviderFactory) {
+export function githubFake(
+  factory: (...args: Parameters<CodeHostProviderFactory>) => GitHubFake,
+) {
   return {
-    providerFactories: { github: factory },
+    providerFactories: { github: factory satisfies CodeHostProviderFactory },
     issueTrackerFactories: {
       github: ((...args) => ({
         ...unusedIssueInspection,
         ...factory(...args),
-      })) satisfies CodeHostProviderFactory,
+      })) satisfies IssueTrackerWriterFactory,
     },
   };
 }

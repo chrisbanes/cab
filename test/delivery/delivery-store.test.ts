@@ -772,7 +772,6 @@ test("the store migration removes issue.status grants and keeps every other gran
     };
     const policy = (grants: unknown[]) => ({
       credentialRef: "env:FIXTURE_DELIVERY",
-      branchPrefix: "cab/",
       grants,
     });
     const seed = (projectId: string, version: number, json: string) =>
@@ -818,7 +817,6 @@ test("the store migration removes issue.status grants and keeps every other gran
     assert.equal(stripped.version, 4);
     assert.deepEqual(stripped.grants, [comment, field]);
     assert.equal(stripped.credentialRef, "env:FIXTURE_DELIVERY");
-    assert.equal(stripped.branchPrefix, "cab/");
     assert.deepEqual([raw(without), raw(broken)], untouched);
 
     // Idempotent: a second run changes nothing.

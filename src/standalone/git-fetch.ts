@@ -17,28 +17,14 @@ import {
   hostName,
   pushCredentialHelper,
   transportUsername,
-} from "./git-push.js";
+} from "./git-transport.js";
 import {
   runGit,
   gitChildExited,
   type GitChildObserver,
   type GitRunOptions,
 } from "./git-process.js";
-import { type Git, provedAncestor } from "./push-verification.js";
-
-export type AdoptOutcome =
-  /** The outside head was fetched, proved to descend from the base, and imported under a cab-owned ref. */
-  | "adopted"
-  /** Nothing reached the network (invalid request or setup failed). */
-  | "not-attempted"
-  /** The fetch failed, timed out or was cancelled. Nothing was imported. */
-  | "fetch-failed"
-  /** The fetch wrote more than the size bound to the scratch object store. It was stopped and nothing was imported. */
-  | "too-large"
-  /** The fetched head is provably not built on the task's provisioned base. */
-  | "not-on-base"
-  /** Git could not prove the head's ancestry, or could not import it. */
-  | "unproved";
+import type { Git } from "./git-ancestry.js";
 
 export interface FixtureGitFetchBoundary extends GitChildObserver {
   scratchParent: string;
@@ -54,29 +40,6 @@ export interface FixtureGitFetchBoundary extends GitChildObserver {
       | "teardown",
   ): Promise<void>;
 }
-
-export interface AdoptRequest {
-  /** The task worktree; only its object store and cab's own ref namespace are touched. */
-  workspacePath: string;
-  /** The commit the worktree was provisioned at; the outside head must descend from it. */
-  baseCommit: string | null;
-  /** The code host's lowercase DNS name, from the repository link. */
-  host: string;
-  /** The code host of `host`; GitHub when omitted. */
-  codeHost?: TransportCodeHost;
-  /** `owner/name` of the verified repository on `host`; the full project path on GitLab. */
-  nameWithOwner: string;
-  commitSha: string;
-  branch: string;
-  token: string;
-  signal?: AbortSignal;
-  /** Test-only override of the Git executable. */
-  executable?: string;
-  /** Test-only override of the size bound. */
-  maxFetchBytes?: number;
-  fixtureBoundary?: FixtureGitFetchBoundary;
-}
-export type AdoptFunction = (request: AdoptRequest) => Promise<AdoptOutcome>;
 
 const oid = /^[0-9a-f]{40}$/;
 const bounds = {
@@ -110,27 +73,6 @@ async function storedBytes(dir: string): Promise<number> {
     total += size;
   }
   return total;
-}
-
-/**
- * Fetches one commit by its sha from the verified repository on the requested host over HTTPS, proves it descends
- * from the task's base, and imports its objects into the task worktree under
- * `refs/cab/adopted/<branch>`, and nothing else.
- *
- * The fetch runs in a scratch repository that reads the worktree's objects through an alternate, as
- * the push does, so no repository-local or user configuration applies and Git never runs in the
- * agent-writable repository while the token exists. The token exists only in the fetch child's
- * environment (and its credential helper's). The ancestry proof reads the scratch repository's hashed
- * objects. The worktree's `HEAD`, index, local commits and files are never touched.
- *
- * The fetch is bounded in size as well as time: while it runs, the bytes in the scratch object store
- * are polled and the child is stopped once they pass 512 MiB (approximately: by about one poll
- * interval of transfer), and the adoption is refused as `too-large`.
- */
-export async function adoptOutsideHead(
-  request: AdoptRequest,
-): Promise<AdoptOutcome> {
-  return fetchAndProveOutsideHead(request);
 }
 
 type GitRun = typeof runGit;
@@ -175,7 +117,7 @@ async function createScratch(
   if (have) await writeFile(join(dir, "refs", "cab", "base"), `${have}\n`);
   const environment = {
     GIT_DIR: dir,
-    // Quoted as in git-push.ts: Git splits an unquoted value on `:`.
+    // Quoted as in git-transport.ts: Git splits an unquoted value on `:`.
     GIT_ALTERNATE_OBJECT_DIRECTORIES: JSON.stringify(objects),
     GIT_CONFIG_GLOBAL: "/dev/null",
     GIT_CONFIG_NOSYSTEM: "1",
@@ -354,107 +296,6 @@ const scratchGitFor =
     });
   };
 
-async function fetchAndProveOutsideHead(
-  request: AdoptRequest,
-): Promise<AdoptOutcome> {
-  const {
-    workspacePath,
-    baseCommit,
-    host,
-    nameWithOwner,
-    commitSha,
-    branch,
-    token,
-  } = request;
-  const username = transportUsername(request.codeHost, nameWithOwner);
-  if (
-    !token ||
-    !baseCommit ||
-    !oid.test(baseCommit) ||
-    !hostName.test(host) ||
-    !username ||
-    !oid.test(commitSha) ||
-    !safeBranchName(branch)
-  )
-    return "not-attempted";
-  const run = fetchRunner(request);
-  if (request.fixtureBoundary)
-    await request.fixtureBoundary.beforeEffect("locate");
-  const located = await run.gitRun({
-    ...run.common,
-    ...bounds,
-    args: ["rev-parse", "--path-format=absolute", "--git-common-dir"],
-    cwd: workspacePath,
-    maxOutputBytes: 4096,
-    timeoutMs: 30_000,
-  });
-  if (located.status !== "ok") return "not-attempted";
-  const commonDir = located.stdout.toString("utf8").trim();
-  if (
-    request.fixtureBoundary &&
-    commonDir !== request.fixtureBoundary.commonDirectory
-  )
-    throw Error("fixture-git-common-directory");
-  const objects = join(commonDir, "objects");
-  let scratch: Awaited<ReturnType<typeof createScratch>> | undefined;
-  try {
-    if (request.fixtureBoundary)
-      await request.fixtureBoundary.beforeEffect("scratch");
-    scratch = await createScratch(
-      request.fixtureBoundary?.scratchParent,
-      "cab-adopt-",
-      objects,
-      baseCommit,
-    );
-    const fetched = await boundedFetch(
-      run,
-      scratch,
-      { host, nameWithOwner, username, token },
-      `+${commitSha}:refs/cab/adopt`,
-      request.maxFetchBytes ?? defaultMaxFetchBytes,
-      request.signal,
-      request.fixtureBoundary,
-    );
-    if (fetched !== "ok") return fetched;
-
-    // Every commit on the proof's walk is rehashed.
-    const scratchGit = scratchGitFor(run, scratch, request.fixtureBoundary);
-    if (request.fixtureBoundary)
-      await request.fixtureBoundary.beforeEffect("proof");
-    const onBase = await provedAncestor(scratchGit, baseCommit, commitSha);
-    if (onBase === false) return "not-on-base";
-    if (onBase !== true) return "unproved";
-
-    await importPacks(scratch.dir, objects, request.fixtureBoundary);
-    // A ref keeps the imported objects from being pruned. Git runs without the worktree's hooks and
-    // without a credential.
-    if (request.fixtureBoundary)
-      await request.fixtureBoundary.beforeEffect("retain");
-    const kept = await run.gitRun({
-      ...run.common,
-      ...proofBounds,
-      args: [
-        "--no-replace-objects",
-        "-c",
-        "core.hooksPath=/dev/null",
-        "update-ref",
-        `refs/cab/adopted/${branch}`,
-        commitSha,
-      ],
-      cwd: workspacePath,
-    });
-    return kept.status === "ok" ? "adopted" : "unproved";
-  } catch {
-    return "unproved";
-  } finally {
-    if (scratch && !run.state.unsettledChild) {
-      if (request.fixtureBoundary)
-        await request.fixtureBoundary.beforeEffect("teardown");
-      await rm(scratch.dir, { recursive: true, force: true });
-    }
-  }
-}
-
 export interface FetchBranchRequest {
   /**
    * The repository whose objects the fetch reads through an alternate and, when `retainPrefix` is
@@ -620,42 +461,4 @@ export async function fetchBranchHead(
       await rm(scratch.dir, { recursive: true, force: true });
     }
   }
-}
-
-/**
- * Runs `use` with Git over a scratch repository that reads `commonDirectory`'s objects through an
- * alternate and nothing else from it: no configuration, attributes, hooks, refs or merge drivers an
- * agent could have written there. Objects Git writes stay in the scratch, which is then removed.
- */
-export async function withScratchGit<T>(
-  commonDirectory: string,
-  use: (git: Git) => Promise<T>,
-  options: { executable?: string; signal?: AbortSignal } = {},
-): Promise<T> {
-  const run = fetchRunner(options);
-  const scratch = await createScratch(
-    undefined,
-    "cab-scratch-",
-    join(commonDirectory, "objects"),
-    null,
-  );
-  try {
-    return await use(scratchGitFor(run, scratch, undefined));
-  } finally {
-    await rm(scratch.dir, { recursive: true, force: true });
-  }
-}
-
-/**
- * A temporary bare repository reading `objects` through its alternates file, for a fetch whose
- * objects must not be written to the repository that owns `objects`. The caller removes it.
- */
-export async function temporaryRepository(objects: string): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), "cab-target-"));
-  await mkdir(join(dir, "objects", "info"), { recursive: true });
-  await mkdir(join(dir, "refs"));
-  await writeFile(join(dir, "HEAD"), "ref: refs/heads/main\n");
-  await writeFile(join(dir, "config"), "");
-  await writeFile(join(dir, "objects", "info", "alternates"), `${objects}\n`);
-  return dir;
 }

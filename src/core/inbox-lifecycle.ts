@@ -41,7 +41,6 @@ export const workspaceMaintenanceReasons = [
   "unsettled",
   "uncommitted",
   "pending-result",
-  "push-refused",
   "unpushed",
   "history",
   "delivery-unsettled",
@@ -106,6 +105,13 @@ export class InboxLifecycle {
       payloadHash TEXT NOT NULL, result TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS inbox_lifecycle_task ON inbox_lifecycle(taskId);`);
+    // cab no longer pushes when it removes a workspace: an earlier build's refused push reads as
+    // the unpushed work it was. Data only, idempotent; the next maintenance pass rewrites it anyway.
+    this.db
+      .prepare(
+        `UPDATE inbox_lifecycle SET dataJson=replace(dataJson,'"reason":"push-refused"','"reason":"unpushed"') WHERE kind='workspace-maintenance' AND instr(dataJson,'"reason":"push-refused"')>0`,
+      )
+      .run();
   }
 
   rows(taskId?: string): InboxEpisode[] {
