@@ -10,7 +10,6 @@ import {
 import { hasLabelName } from "../core/github-source-contracts.js";
 import { publicationMarker } from "../core/task-publication-contracts.js";
 import { DomainPolicyError } from "../core/domain.js";
-import { DomainConflictError } from "../core/domain-errors.js";
 import { z } from "zod";
 import {
   githubApi as api,
@@ -20,14 +19,6 @@ import {
   githubRateLimitResumeAt,
   nextPageLink,
 } from "./github-http.js";
-import type { UnstackIdentity, UnstackRecord } from "../core/unstack.js";
-import {
-  type UnstackProvider,
-  type UnstackReadback,
-  UnstackDispatchFailure,
-  unstackDispatchGuard,
-} from "./unstack.js";
-import { proveOutsideRebase } from "./git-fetch.js";
 import {
   type AdoptFunction,
   type BranchFetch,
@@ -62,7 +53,6 @@ import {
   type PrDeliveryObservation,
   type ProviderActionObservation,
   type RequiredCheck,
-  type StackLinkTarget,
 } from "../core/delivery.js";
 export type {
   PrDeliveryObservation,
@@ -164,17 +154,6 @@ export const deliveryDocuments = {
 } as const;
 const name = z.string().min(1);
 const sha = z.string().regex(/^[0-9a-f]{40}$/);
-const githubStackMembership = z
-  .object({
-    id: z.number().int().positive(),
-    number: z.number().int().positive(),
-    position: z.number().int().positive(),
-    size: z.number().int().positive(),
-    base: z.object({ ref: name, sha }),
-  })
-  .refine((value) => value.position <= value.size)
-  .nullable()
-  .default(null);
 const page = z.object({
   hasNextPage: z.boolean(),
   endCursor: z.string().nullable(),
@@ -1070,98 +1049,6 @@ export class GitHubHttpDeliveryProvider
     await this.request("/user");
     await this.repository(repositoryId);
   }
-  /** Fixture-only observation establishes literal SHA provenance before dependent checks. */
-  async observeFixturePr(repositoryId: string, number: number, nodeId: string) {
-    if (!this.requestBoundary) throw Error("fixture-boundary-required");
-    const repo = await this.repository(repositoryId);
-    const pr = await this.stackPr(repo.path, number);
-    if (
-      pr.node_id !== nodeId ||
-      pr.head.repo.node_id !== repositoryId ||
-      pr.base.repo.node_id !== repositoryId
-    )
-      throw Error("fixture-pr-identity");
-    await this.graph(deliveryDocuments.CabDeliveryPr, {
-      id: nodeId,
-      after: null,
-    });
-    await this.ref(repo.path, pr.head.ref);
-    const baseSha = await this.ref(repo.path, pr.base.ref);
-    return {
-      merged: pr.merged,
-      state: pr.state,
-      headSha: pr.head.sha,
-      baseSha,
-    };
-  }
-  async mergeFixtureLower(
-    action: Extract<ExternalAction, { kind: "pr.merge" }>,
-    policy: DeliveryPolicy,
-  ) {
-    if (this.requestBoundary?.fixtureRole !== "script")
-      throw Error("fixture-merge-script-required");
-    await this.preflight(action, policy);
-    const repo = await this.repository(action.target.repositoryId);
-    await this.qualifyStackMerge(action, repo.path);
-    return this.mergeAsync(repo.path, action);
-  }
-  async pollFixtureMerge(repositoryId: string, number: number, uuid: string) {
-    if (this.requestBoundary?.fixtureRole !== "script")
-      throw Error("fixture-merge-script-required");
-    const repo = await this.repository(repositoryId);
-    return asyncMergeSchema.parse(
-      (
-        await this.request(
-          `${repo.path}/pulls/${number}/merge-async/${encodeURIComponent(uuid)}`,
-        )
-      ).json,
-    );
-  }
-  async readRebaseHead(repositoryId: string, branch: string) {
-    return this.optionalRef((await this.repository(repositoryId)).path, branch);
-  }
-  async proveRebase(input: {
-    repositoryId: string;
-    branch: string;
-    workspacePath: string;
-    oldBase: string;
-    oldHead: string;
-    newBase: string;
-    newHead: string;
-  }) {
-    if (this.requestBoundary && !this.requestBoundary.beforeGit)
-      throw Error("fixture-git-scope-missing");
-    const gitMaterial = Object.freeze({ ...input, host: this.host });
-    const gitScope = this.requestBoundary
-      ? await this.requestBoundary.beforeGit!("prove", gitMaterial)
-      : undefined;
-    const repo = await this.repository(input.repositoryId);
-    if ((await this.optionalRef(repo.path, input.branch)) !== input.newHead)
-      return null;
-    const proof = await proveOutsideRebase({
-      ...gitScope,
-      workspacePath: input.workspacePath,
-      baseCommit: input.newBase,
-      oldBase: input.oldBase,
-      oldHead: input.oldHead,
-      commitSha: input.newHead,
-      branch: input.branch,
-      host: this.host,
-      nameWithOwner: repo.path
-        .slice("/repos/".length)
-        .split("/")
-        .map(decodeURIComponent)
-        .join("/"),
-      token: (await this.credential()) ?? "",
-    });
-    if (
-      !proof ||
-      (await this.optionalRef(repo.path, input.branch)) !== input.newHead
-    )
-      return null;
-    await this.requestBoundary?.afterGit?.("prove", gitMaterial, proof);
-    return proof;
-  }
   async repositoryRequirements(
     repositoryId: string,
   ): Promise<RepositoryRequirements> {
@@ -1182,474 +1069,6 @@ export class GitHubHttpDeliveryProvider
       allowedMethods: branch.allowedMethods,
     };
   }
-  /** Stack-bearing reads deliberately use the API version that exposes membership. */
-  private async stackPr(path: string, number: number) {
-    return z
-      .object({
-        node_id: name,
-        number: z.number().int().positive(),
-        state: z.enum(["open", "closed"]),
-        merged: z.boolean(),
-        body: z.string().nullable(),
-        head: z.object({ sha, ref: name, repo: z.object({ node_id: name }) }),
-        base: z.object({ ref: name, repo: z.object({ node_id: name }) }),
-        // GitHub omits stack after Unstack; both omission and null mean no membership.
-        stack: githubStackMembership,
-      })
-      .parse(
-        (
-          await this.request(
-            `${path}/pulls/${number}`,
-            "GET",
-            undefined,
-            "2026-03-10",
-          )
-        ).json,
-      );
-  }
-  private async stackPair(record: DeliveryActionRecord) {
-    const link = record.stackLink,
-      create = record.stackCreate;
-    if (!link || !create || record.request.action.kind !== "pr.create")
-      throw new Error("Stack identity unavailable");
-    const i = link.identity,
-      a = record.request.action;
-    const repo = await this.repository(i.repositoryId);
-    if (repo.path !== record.beforeState?.repositoryPath)
-      throw new Error("Stack repository path changed");
-    const blocker = await this.stackPr(repo.path, i.blockerPrNumber);
-    const dependent = await this.stackPr(repo.path, i.dependentPrNumber);
-    if (
-      blocker.node_id !== i.blockerPrNodeId ||
-      blocker.number !== i.blockerPrNumber ||
-      blocker.head.ref !== i.blockerBranch ||
-      blocker.head.sha !== create.blockerHeadSha ||
-      blocker.head.repo.node_id !== i.repositoryId ||
-      blocker.base.repo.node_id !== i.repositoryId ||
-      dependent.node_id !== i.dependentPrNodeId ||
-      dependent.number !== i.dependentPrNumber ||
-      dependent.head.ref !== a.target.headRef ||
-      dependent.head.sha !== a.target.expectedHeadSha ||
-      dependent.head.repo.node_id !== i.repositoryId ||
-      dependent.base.repo.node_id !== i.repositoryId ||
-      dependent.base.ref !== i.blockerBranch ||
-      !dependent.body?.includes(
-        `<!-- cab-operation:${record.operationId} -->`,
-      ) ||
-      blocker.state !== "open" ||
-      blocker.merged ||
-      dependent.state !== "open" ||
-      dependent.merged
-    )
-      throw new Error("Stack PR identity changed");
-    return { path: repo.path, blocker, dependent };
-  }
-  private async orderedStack(
-    path: string,
-    membership: {
-      id: number;
-      number: number;
-      size: number;
-      base: { ref: string };
-    },
-  ) {
-    const stack = z
-      .object({
-        id: z.number().int().positive(),
-        number: z.number().int().positive(),
-        base: z.object({ ref: name }),
-        pull_requests: z.array(
-          z.object({
-            node_id: name,
-            number: z.number().int().positive(),
-            head: z.object({ ref: name, sha }),
-            state: z.enum(["open", "closed"]),
-            merged_at: z.string().nullable(),
-          }),
-        ),
-      })
-      .parse(
-        (
-          await this.request(
-            `${path}/stacks/${membership.number}`,
-            "GET",
-            undefined,
-            "2026-03-10",
-          )
-        ).json,
-      );
-    if (
-      stack.id !== membership.id ||
-      stack.number !== membership.number ||
-      stack.base.ref !== membership.base.ref ||
-      stack.pull_requests.length !== membership.size ||
-      new Set(stack.pull_requests.map((p) => p.number)).size !==
-        membership.size ||
-      new Set(stack.pull_requests.map((p) => p.node_id)).size !==
-        membership.size
-    )
-      throw new Error("Stack membership inconsistent");
-    return stack;
-  }
-  /** The async endpoint merges downstack too: establish that no other open layer is below this PR. */
-  private async qualifyStackMerge(
-    action: Extract<ExternalAction, { kind: "pr.merge" }>,
-    path: string,
-  ) {
-    const own = await this.stackPr(path, action.target.number);
-    if (
-      own.node_id !== action.target.nodeId ||
-      own.number !== action.target.number ||
-      own.head.repo.node_id !== action.target.repositoryId ||
-      own.base.repo.node_id !== action.target.repositoryId ||
-      own.head.ref !== action.target.headRef ||
-      own.head.sha !== action.target.expectedHeadSha ||
-      own.base.ref !== action.target.baseRef
-    )
-      throw new Error("provider-stack-merge-identity-unproved");
-    if (own.stack === null) return;
-    const stack = await this.orderedStack(path, own.stack);
-    const index = own.stack.position - 1;
-    const entry = stack.pull_requests[index];
-    if (
-      entry?.node_id !== own.node_id ||
-      entry.number !== own.number ||
-      entry.head.ref !== own.head.ref ||
-      entry.head.sha !== own.head.sha
-    )
-      throw new Error("provider-stack-merge-membership-unproved");
-    for (const lower of stack.pull_requests.slice(0, index)) {
-      if (lower.state !== "closed" || lower.merged_at === null)
-        throw new Error("provider-stack-lower-pr-unmerged");
-      // Revalidate the exact PR identity in this repository, not only a stack row's state.
-      const pr = await this.stackPr(path, lower.number);
-      if (
-        pr.node_id !== lower.node_id ||
-        pr.number !== lower.number ||
-        pr.head.repo.node_id !== action.target.repositoryId ||
-        pr.base.repo.node_id !== action.target.repositoryId ||
-        pr.head.ref !== lower.head.ref ||
-        pr.head.sha !== lower.head.sha ||
-        !pr.merged ||
-        pr.state !== "closed"
-      )
-        throw new Error("provider-stack-lower-pr-unproved");
-    }
-  }
-  /** Fresh material for an operator preview; this does not confer send authority. */
-  async prepareUnstack(repositoryId: string, prNumber: number) {
-    const repo = await this.repository(repositoryId);
-    const own = await this.stackPr(repo.path, prNumber);
-    if (
-      own.head.repo.node_id !== repositoryId ||
-      own.base.repo.node_id !== repositoryId ||
-      own.state !== "open" ||
-      own.merged ||
-      !own.stack
-    )
-      throw new Error("Unstack PR membership unproved");
-    const stack = await this.orderedStack(repo.path, own.stack);
-    const entry = stack.pull_requests[own.stack.position - 1];
-    if (
-      !entry ||
-      entry.node_id !== own.node_id ||
-      entry.number !== own.number ||
-      entry.head.sha !== own.head.sha ||
-      entry.head.ref !== own.head.ref
-    )
-      throw new Error("Unstack ordered membership unproved");
-    return {
-      repositoryPath: repo.path,
-      pr: {
-        nodeId: own.node_id,
-        number: own.number,
-        headRef: own.head.ref,
-        headSha: own.head.sha,
-        baseRef: own.base.ref,
-      },
-      stack: {
-        id: stack.id,
-        number: stack.number,
-        baseRef: stack.base.ref,
-        members: stack.pull_requests.map((p) => ({
-          nodeId: p.node_id,
-          number: p.number,
-          headRef: p.head.ref,
-          headSha: p.head.sha,
-          state:
-            p.merged_at !== null
-              ? ("MERGED" as const)
-              : p.state === "open"
-                ? ("OPEN" as const)
-                : ("CLOSED" as const),
-        })),
-      },
-    };
-  }
-  /** Prove full removal while retaining every captured member identity. */
-  async readUnstack(
-    identity: UnstackIdentity,
-    policy: DeliveryPolicy,
-  ): Promise<UnstackReadback> {
-    const repo = await this.repository(identity.repositoryId);
-    if (repo.path !== identity.repositoryPath)
-      throw new Error("Unstack repository moved");
-    const own = await this.stackPr(repo.path, identity.pr.number);
-    if (
-      own.node_id !== identity.pr.nodeId ||
-      own.number !== identity.pr.number ||
-      own.head.repo.node_id !== identity.repositoryId ||
-      own.base.repo.node_id !== identity.repositoryId ||
-      own.head.sha !== identity.pr.headSha ||
-      own.head.ref !== identity.pr.headRef ||
-      own.state !== "open" ||
-      own.merged
-    )
-      return { state: "changed" };
-    if (own.stack !== null) {
-      const prepared = await this.prepareUnstack(
-        identity.repositoryId,
-        identity.pr.number,
-      );
-      return { state: "member", material: prepared };
-    }
-    // Unstack acts on the full frozen membership, including closed unmerged layers.
-    for (const member of identity.stack.members) {
-      if (member.nodeId === identity.pr.nodeId || member.state === "MERGED")
-        continue;
-      const current = await this.stackPr(repo.path, member.number);
-      if (
-        current.node_id !== member.nodeId ||
-        current.number !== member.number ||
-        current.head.repo.node_id !== identity.repositoryId ||
-        current.base.repo.node_id !== identity.repositoryId ||
-        current.head.ref !== member.headRef ||
-        current.head.sha !== member.headSha ||
-        current.merged ||
-        (current.state === "open" ? "OPEN" : "CLOSED") !== member.state ||
-        current.stack !== null
-      )
-        return { state: "changed" };
-    }
-    // REST base.sha and GraphQL baseRefOid are checked together by inspectPr.
-    const observed = await this.inspectPr(
-      {
-        repositoryId: identity.repositoryId,
-        prNumber: identity.pr.number,
-        expectedPrNodeId: identity.pr.nodeId,
-        expectedHeadSha: identity.pr.headSha,
-      },
-      policy,
-    );
-    if (
-      observed.headSha !== identity.pr.headSha ||
-      observed.headRef !== identity.pr.headRef ||
-      observed.state !== "OPEN" ||
-      observed.merged ||
-      observed.stack !== null
-    )
-      return { state: "changed" };
-    return {
-      state: "removed",
-      baseRef: observed.baseRef,
-      baseSha: observed.baseSha,
-    };
-  }
-  unstackProvider(policy: DeliveryPolicy): UnstackProvider {
-    return {
-      read: (i) => this.readUnstack(i, policy),
-      sendUnstack: (r, guard) => this.sendUnstack(r, guard),
-      sendRetarget: (r, guard) => this.sendUnstackRetarget(r, guard),
-    };
-  }
-  private async sendUnstack(record: UnstackRecord, guard: () => void) {
-    if (record.phase !== "unstack-attempting")
-      throw new Error("Unstack send intent missing");
-    try {
-      await this.request(
-        `${record.identity.repositoryPath}/stacks/${record.identity.stack.number}/unstack`,
-        "POST",
-        undefined,
-        "2026-03-10",
-        unstackDispatchGuard(guard),
-      );
-      return "unknown" as const;
-    } catch (error) {
-      if (
-        error instanceof UnstackDispatchFailure &&
-        !(error.failure instanceof DomainConflictError)
-      )
-        throw error;
-      return error instanceof ProviderFailure && error.status === 422
-        ? ("refused" as const)
-        : ("unknown" as const);
-    }
-  }
-  private async sendUnstackRetarget(record: UnstackRecord, guard: () => void) {
-    if (record.phase !== "retarget-attempting" || !record.removed)
-      throw new Error("Retarget send intent missing");
-    try {
-      await this.request(
-        `${record.identity.repositoryPath}/pulls/${record.identity.pr.number}`,
-        "PATCH",
-        { base: record.identity.targetBaseRef },
-        "2026-03-10",
-        unstackDispatchGuard(guard),
-      );
-      return "unknown" as const;
-    } catch (error) {
-      if (
-        error instanceof UnstackDispatchFailure &&
-        !(error.failure instanceof DomainConflictError)
-      )
-        throw error;
-      return error instanceof ProviderFailure && error.status === 422
-        ? ("refused" as const)
-        : ("unknown" as const);
-    }
-  }
-  async prepareStackLink(
-    record: DeliveryActionRecord,
-  ): Promise<StackLinkTarget> {
-    const { path, blocker, dependent } = await this.stackPair(record);
-    if (dependent.stack !== null)
-      throw new Error("Dependent already has stack membership");
-    if (blocker.stack === null) return null;
-    const stack = await this.orderedStack(path, blocker.stack);
-    const top = stack.pull_requests.at(-1);
-    if (
-      blocker.stack.position !== blocker.stack.size ||
-      top?.node_id !== blocker.node_id ||
-      top.number !== blocker.number ||
-      top.head.ref !== blocker.head.ref ||
-      top.head.sha !== blocker.head.sha ||
-      top.state !== "open" ||
-      top.merged_at !== null
-    )
-      throw new Error("Blocker is not the stack top");
-    return {
-      id: stack.id,
-      number: stack.number,
-      size: stack.pull_requests.length,
-    };
-  }
-  async performStackLink(
-    record: DeliveryActionRecord,
-  ): Promise<ProviderActionObservation> {
-    const link = record.stackLink;
-    if (link?.phase !== "link-attempting" || link.target === undefined)
-      throw new Error("Stack send intent unavailable");
-    const path = z
-      .string()
-      .regex(/^\/repos\/[^/?#]+\/[^/?#]+$/)
-      .parse(record.beforeState?.repositoryPath);
-    try {
-      await this.request(
-        link.target === null
-          ? `${path}/stacks`
-          : `${path}/stacks/${link.target.number}/add`,
-        "POST",
-        {
-          pull_requests:
-            link.target === null
-              ? [link.identity.blockerPrNumber, link.identity.dependentPrNumber]
-              : [link.identity.dependentPrNumber],
-        },
-        "2026-03-10",
-      );
-      return {
-        state: "uncertain",
-        reason: "stack-link-readback-required",
-        receipt: null,
-      };
-    } catch (error) {
-      if (error instanceof ProviderFailure && error.status === 422) {
-        const message = z.object({ message: z.string() }).safeParse(error.body);
-        return {
-          state: "uncertain",
-          reason: "stack-link-refused",
-          receipt: null,
-          stackLinkRefused: true,
-          // Fixed prefix and a bounded host message; never persist the raw provider body.
-          hostReason: (message.success
-            ? message.data.message
-            : "GitHub refused the stack (422)"
-          )
-            .replace(/\p{Cc}/gu, " ")
-            .slice(0, 500),
-        };
-      }
-      return {
-        state: "uncertain",
-        reason:
-          error instanceof ProviderFailure && error.status === 409
-            ? "stack-link-concurrent-change"
-            : "stack-link-effect-unproved",
-        receipt: null,
-      };
-    }
-  }
-  async inspectStackLink(
-    record: DeliveryActionRecord,
-  ): Promise<ProviderActionObservation> {
-    const link = record.stackLink;
-    if (link?.phase !== "link-attempting" || link.target === undefined)
-      throw new Error("Stack send intent unavailable");
-    const { path, blocker, dependent } = await this.stackPair(record);
-    const receipt = record.observation?.receipt ?? null;
-    if (!receipt || receipt.nodeId !== link.identity.dependentPrNodeId)
-      throw new Error("Stack receipt unavailable");
-    if (dependent.stack === null) {
-      return record.observation?.stackLinkRefused
-        ? {
-            state: "confirmed-success",
-            reason: "stack-link-refused-plain-chain",
-            receipt,
-            stack: null,
-            stackLinkRefused: true,
-            hostReason: record.observation.hostReason,
-          }
-        : { state: "uncertain", reason: "stack-link-effect-unproved", receipt };
-    }
-    const membership = dependent.stack;
-    const stack = await this.orderedStack(path, membership);
-    const lower = stack.pull_requests[membership.position - 2];
-    const own = stack.pull_requests[membership.position - 1];
-    if (
-      !blocker.stack ||
-      blocker.stack.id !== membership.id ||
-      blocker.stack.number !== membership.number ||
-      blocker.stack.size !== membership.size ||
-      blocker.stack.position + 1 !== membership.position ||
-      blocker.stack.base.ref !== membership.base.ref ||
-      blocker.stack.base.sha !== membership.base.sha ||
-      lower?.node_id !== blocker.node_id ||
-      lower.number !== blocker.number ||
-      lower.head.ref !== blocker.head.ref ||
-      lower.head.sha !== blocker.head.sha ||
-      own?.node_id !== dependent.node_id ||
-      own.number !== dependent.number ||
-      own.head.ref !== dependent.head.ref ||
-      own.head.sha !== dependent.head.sha ||
-      (link.target !== null &&
-        (link.target.id !== membership.id ||
-          link.target.number !== membership.number ||
-          membership.position !== link.target.size + 1)) ||
-      (link.target === null && membership.position !== 2)
-    )
-      throw new Error("Stack link membership unproved");
-    return {
-      state: "confirmed-success",
-      reason: null,
-      receipt,
-      stack: {
-        id: membership.id,
-        number: membership.number,
-        position: membership.position,
-        size: membership.size,
-      },
-    };
-  }
   async inspectPr(
     identity: PrIdentity,
     policy: DeliveryPolicy,
@@ -1659,7 +1078,6 @@ export class GitHubHttpDeliveryProvider
       .object({
         node_id: name,
         number: z.number().int().positive(),
-        stack: githubStackMembership,
         head: z.object({ sha, ref: name, repo: z.object({ node_id: name }) }),
         base: z.object({ sha, ref: name, repo: z.object({ node_id: name }) }),
       })
@@ -1979,15 +1397,6 @@ export class GitHubHttpDeliveryProvider
           }
         : undefined;
     return prObservationSchema.parse({
-      stack:
-        raw.stack === null
-          ? null
-          : {
-              id: raw.stack.id,
-              number: raw.stack.number,
-              position: raw.stack.position,
-              size: raw.stack.size,
-            },
       repositoryId: identity.repositoryId,
       nodeId: raw.node_id,
       number: raw.number,
@@ -2168,8 +1577,6 @@ export class GitHubHttpDeliveryProvider
           observation.mergeBlockers.includes("mergeability-unproved"))
       )
         throw new Error("provider-update-branch-held");
-      if (action.kind === "pr.merge")
-        await this.qualifyStackMerge(action, repo.path);
       return {
         repositoryPath: repo.path,
         nodeId: observation.nodeId,
@@ -2349,7 +1756,6 @@ export class GitHubHttpDeliveryProvider
           break;
         case "pr.merge": {
           // The one merge write: nothing after it sends the request again, only reads it.
-          await this.qualifyStackMerge(a, repo.path);
           const sent = await this.mergeAsync(repo.path, a);
           readback = {
             ...record,

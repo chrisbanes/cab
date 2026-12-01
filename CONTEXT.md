@@ -59,14 +59,11 @@ _Avoid_: Readiness filter
 **Task dependency**:
 A directed relationship in which a task's work depends on another task or an
 external work item. It is distinct from readiness, source membership, and
-dependencies between assignments within a task.
-_Avoid_: Assignment dependency when referring to a relationship between tasks
-
-**Stacked dependency**:
-A task dependency, in a project with stacking on, where the dependent starts on its single
-blocker's last pushed commit while the blocker's change request is open, and is restacked
-when that head moves. Fixed when the dependent's first workspace is provisioned.
-_Avoid_: Stacked PR when referring to the dependency rather than the code host's stack
+dependencies between assignments within a task. A dependent waits until its blockers
+are Done. Tasks stacked before stacking was removed wait the same way, a dependency an
+earlier Unstack retired stays retired, and the stacking records stay as history.
+_Avoid_: Assignment dependency when referring to a relationship between tasks; stacked
+dependency, restack and Unstack, which were removed
 
 **Project pause**:
 An operator hold on a project that lets active turns finish while holding its

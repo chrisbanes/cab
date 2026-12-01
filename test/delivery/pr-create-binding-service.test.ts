@@ -330,3 +330,63 @@ test("service keeps the exact confirmed created PR visible when another PR is al
     await f.close();
   }
 });
+
+test("a stacked create whose PR receipt was recorded before stacking was removed confirms from that receipt without a read", async () => {
+  const f = await world();
+  try {
+    const created = await f.create(f.creatorId);
+    assert.equal(created.success, true, created.text);
+    const record = f.service
+      .delivery()
+      .actions(f.taskId)
+      .find((a) => a.request.action.kind === "pr.create");
+    const receipt = record?.observation?.receipt;
+    assert.ok(record && receipt?.number);
+    const blocker = {
+      blockerTaskId: randomUUID(),
+      repositoryId: "R1",
+      blockerBranch: "cab/blocker",
+      blockerPrNodeId: "P6",
+      blockerPrNumber: 6,
+    };
+    // As left by a stacked create whose stack link never finished.
+    f.seedPersistedState((db) => {
+      db.prepare(
+        "UPDATE delivery_actions SET recordJson=? WHERE operationId=?",
+      ).run(
+        JSON.stringify({
+          ...record,
+          state: "uncertain",
+          observation: {
+            state: "uncertain",
+            reason: "stack-link-pending",
+            receipt,
+          },
+          stackCreate: { ...blocker, blockerHeadSha: "b".repeat(40) },
+          stackLink: {
+            identity: {
+              ...blocker,
+              dependentPrNodeId: receipt.nodeId,
+              dependentPrNumber: receipt.number,
+            },
+            phase: "link-attempting",
+          },
+        }),
+        record.operationId,
+      );
+      db.prepare("DELETE FROM delivery_pr_bindings WHERE taskId=?").run(
+        f.taskId,
+      );
+    });
+    f.failReads(true);
+    await f.service.coordinationView().refreshDelivery(f.taskId);
+    const settled = f.service
+      .delivery()
+      .actions(f.taskId)
+      .find((a) => a.operationId === record.operationId);
+    assert.equal(settled?.state, "confirmed-success");
+    assert.deepEqual(settled?.observation?.receipt, receipt);
+  } finally {
+    await f.close();
+  }
+});

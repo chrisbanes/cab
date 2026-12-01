@@ -103,26 +103,21 @@ test("mixed generic dependency holds remain attributed to their Waiting rows", (
   const tasks = [
     summary({ reasons: ["imported-blockers-unknown"] }),
     summary({ reasons: ["imported-blockers-unknown"] }),
-    summary({ reasons: ["stacked-blocker-unknown"] }),
-    summary({ reasons: ["stacked-blocker-unknown"] }),
+    summary({ reasons: ["imported-blockers-blocked"] }),
+    summary({ reasons: ["imported-blockers-blocked"] }),
   ];
   assert.deepEqual(tasks.map(taskColumn), Array(4).fill("Waiting"));
   assert.deepEqual(sharedTaskReasons(tasks), []);
   assert.deepEqual(tasks.map(taskReasonItems), [
     [{ text: "Source dependencies unavailable" }],
     [{ text: "Source dependencies unavailable" }],
-    [{ text: "Blocker's change request unconfirmed" }],
-    [{ text: "Blocker's change request unconfirmed" }],
+    [{ text: "Waiting on a source dependency" }],
+    [{ text: "Waiting on a source dependency" }],
   ]);
 });
 
 test("a repeated dependency hold stays on its rows beside unrelated work", () => {
-  for (const reason of [
-    "local-dependency",
-    "stacked-blocker-unpublished",
-    "stacked-blocker-unknown",
-    "imported-blockers-unknown",
-  ]) {
+  for (const reason of ["local-dependency", "imported-blockers-unknown"]) {
     const tasks = [
       summary({ reasons: [reason] }),
       summary({ reasons: [reason] }),
@@ -135,8 +130,6 @@ test("a repeated dependency hold stays on its rows beside unrelated work", () =>
 test("whole-result dependency holds and identical drafts still reduce 29 repeated reasons", () => {
   for (const reason of [
     "local-dependency",
-    "stacked-blocker-unpublished",
-    "stacked-blocker-unknown",
     "imported-blockers-unknown",
     "task-unready",
   ]) {

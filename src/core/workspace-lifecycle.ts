@@ -338,22 +338,6 @@ export class WorkspaceLifecycleStore {
     this.push(this.forWork(taskId, workId), repositoryId, operationId, sha, at);
   }
 
-  /**
-   * A confirmed move of the task branch with no work behind it, such as a stack rebase: a push
-   * of the task's current generation, unless its removal completed.
-   */
-  recordTaskPush(
-    taskId: string,
-    repositoryId: string,
-    operationId: string,
-    sha: string,
-    at: number,
-  ): void {
-    const current = this.current(taskId);
-    if (current && !this.removal(current))
-      this.push(current, repositoryId, operationId, sha, at);
-  }
-
   private push(
     generation: WorkspaceGeneration | undefined,
     repositoryId: string,

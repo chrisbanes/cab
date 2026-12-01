@@ -310,13 +310,13 @@ test("a remote base starts the workspace at the fetched or tracked branch tip, n
     const explicit = await provision({});
     assert.equal(await head(explicit.repository), local);
     assert.equal(explicit.repository.baseBranch, undefined);
-    // A stacked dependent's requested commit wins: nothing is fetched for it.
+    // A requested commit wins: nothing is fetched for it.
     const requests = target.requests.length;
-    const stacked = await provision({
+    const requested = await provision({
       commit: tracked,
       base: { mode: "remote-branch", fetch: true },
     });
-    assert.equal(await head(stacked.repository), tracked);
+    assert.equal(await head(requested.repository), tracked);
     assert.equal(target.requests.length, requests);
 
     // A failed fetch holds provisioning visibly and never falls back.

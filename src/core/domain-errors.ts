@@ -37,9 +37,7 @@ export class DomainPolicyError extends Error {
 export class DeliveryHoldError extends DomainConflictError {
   constructor(
     message: string,
-    readonly attentionCode?:
-      | "stacked-blocker-failed"
-      | "external-action-uncertain",
+    readonly attentionCode?: "external-action-uncertain",
   ) {
     super(message);
     this.name = "DeliveryHoldError";

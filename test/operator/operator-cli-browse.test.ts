@@ -56,11 +56,6 @@ test("CLI task and Inbox output name each delivery intervention and its operator
   const q = await seedOwnQuestion(s.f);
   for (const [code, reason, action] of [
     [
-      "stacked-blocker-failed",
-      "Stacked blocker failed; Unstack or Cancel this task",
-      "Unstack or Cancel this task",
-    ],
-    [
       "external-action-uncertain",
       "External action outcome is unknown",
       "Refresh delivery or check the action",
@@ -100,12 +95,7 @@ test("CLI task and Inbox output name each delivery intervention and its operator
     const inbox = await h.run(["inbox", "list"], { fetch: fetcher });
     assert.equal(inbox.code, 0, inbox.err);
     assert.ok(inbox.out.includes(reason), inbox.out);
-    assert.ok(
-      inbox.out.includes(
-        code === "stacked-blocker-failed" ? "Unstack or Cancel" : action,
-      ),
-      inbox.out,
-    );
+    assert.ok(inbox.out.includes(action), inbox.out);
   }
 });
 const forge = (kind: string, q: string, c: string) =>

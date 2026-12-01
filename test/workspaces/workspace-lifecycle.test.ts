@@ -768,13 +768,7 @@ test("production domain and cancellation writes retain exact generation episodes
         "INSERT OR REPLACE INTO task_writer_ambiguity_holds VALUES (?,?)",
       )
       .run(taskId, "unresolved native child");
-    const command = {
-      type: "task.cancel" as const,
-      key: randomUUID(),
-      taskId,
-      expectedVersion: Number(fixture.domain.task(taskId).version),
-    };
-    fixture.state.cancelTask(command, () => {});
+    set("cancelled");
     const cancelled = lifecycle.get(workspaceId)!.terminal;
     assert.equal(cancelled?.status, "cancelled");
     assert.ok(

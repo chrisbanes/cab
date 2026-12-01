@@ -158,7 +158,6 @@ test("archived projects retain their name and allow only name-only configuration
     { leadProfileId: null },
     { diagnosticCapture: "baseline" as const },
     { commandNetworkAccess: true },
-    { stacking: true },
     { name: "Again", paused: true },
   ])
     assert.throws(

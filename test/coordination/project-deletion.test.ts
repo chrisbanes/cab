@@ -1251,7 +1251,7 @@ import {
 } from "../fixtures/unstack-journal.js";
 import { slashTmpDenied } from "../fixtures/host-access.js";
 
-test("every unfinished Unstack phase and malformed/no-effect claim blocks the actual archive drain", async (t) => {
+test("Unstack history in any phase never blocks the archive drain", async (t) => {
   const f = await projectDeletionFixture(t, false);
   f.domain.execute({
     type: "project.configure",
@@ -1263,7 +1263,8 @@ test("every unfinished Unstack phase and malformed/no-effect claim blocks the ac
   });
   for (const phase of unstackPhases) {
     f.db.prepare("DELETE FROM delivery_unstack_operations").run();
-    const r = unstackFixtureRecord(
+    const row = unstackFixtureRow(
+      unstackFixtureRecord(
         {
           projectId: f.projectId,
           taskId: f.taskId,
@@ -1273,7 +1274,7 @@ test("every unfinished Unstack phase and malformed/no-effect claim blocks the ac
         },
         phase,
       ),
-      row = unstackFixtureRow(r);
+    );
     f.db
       .prepare(
         "INSERT INTO delivery_unstack_operations VALUES (?,?,?,?,?,?,?,?,?)",
@@ -1282,40 +1283,7 @@ test("every unfinished Unstack phase and malformed/no-effect claim blocks the ac
     const blockers = transaction(f.db, () =>
       f.domain.projectArchiveBlockersWithinTransaction(f.projectId),
     );
-    if (["confirmed", "failed"].includes(phase)) {
-      assert.deepEqual(new UnstackStore(f.db).projectBlockers(f.projectId), []);
-    } else {
-      assert.ok(
-        blockers.some((b) => b.kind === "delivery-action"),
-        phase,
-      );
-      assert.throws(
-        () =>
-          f.domain.execute({
-            type: "project.archive",
-            actor: "operator",
-            key: randomUUID(),
-            projectId: f.projectId,
-            expectedVersion: Number(f.domain.project(f.projectId).version),
-          }),
-        /drained/,
-      );
-    }
-    const forged = {
-      ...r,
-      phase: "failed",
-      reason: "unstack-refused",
-      noEffect: null,
-    };
-    f.db
-      .prepare(
-        "UPDATE delivery_unstack_operations SET phase='failed',recordJson=?",
-      )
-      .run(JSON.stringify(forged));
-    assert.equal(
-      new UnstackStore(f.db).projectBlockers(f.projectId)[0]?.kind,
-      "unavailable",
-    );
+    assert.ok(!blockers.some((b) => b.kind === "delivery-action"), phase);
   }
 });
 
@@ -1347,7 +1315,7 @@ test("captured Unstack private material traverses the ledger inputs and project 
   }
 });
 
-test("an archived project with an injected unfinished Unstack cannot delete owned rows or release unknown effects", async (t) => {
+test("an unfinished Unstack recorded before stacking was removed does not hold project deletion", async (t) => {
   const f = await projectDeletionFixture(t);
   const record = unstackFixtureRecord(
     {
@@ -1364,10 +1332,12 @@ test("an archived project with an injected unfinished Unstack cannot delete owne
       "INSERT INTO delivery_unstack_operations VALUES (?,?,?,?,?,?,?,?,?)",
     )
     .run(...Object.values(unstackFixtureRow(record)));
-  const command = await f.command(),
-    before = databaseSnapshot(f.db);
-  await assert.rejects(f.deletion().delete(command), /drained/);
-  assert.equal(databaseSnapshot(f.db), before);
+  await f.deletion().delete(await f.command());
+  assert.equal(
+    f.db.prepare("SELECT COUNT(*) AS n FROM delivery_unstack_operations").get()
+      ?.n,
+    0,
+  );
 });
 
 test("summary ownership retains orphan history but refuses a conflicting intent owner", async (t) => {

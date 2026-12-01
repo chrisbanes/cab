@@ -1,4 +1,3 @@
-import { unstackStatus } from "../operator/unstack-copy.js";
 import {
   type CommandReceipt,
   operationReadSchema,
@@ -28,14 +27,6 @@ export function receiptLines(receipt: CommandReceipt): [string, string][] {
     return Object.entries(receipt)
       .filter(([k]) => !["kind", "key", "recorded"].includes(k))
       .map(([k, v]): [string, string] => [k, String(v)]);
-  if (receipt.kind === "task-unstack")
-    return [
-      ["Outcome", unstackStatus(receipt)],
-      ["Task", receipt.taskId],
-      ["Phase", receipt.phase],
-      ["Reason", receipt.reason],
-      ["Material hash", receipt.materialHash],
-    ];
   if (receipt.kind === "workspace-remove")
     return [
       ["Task", receipt.taskId],

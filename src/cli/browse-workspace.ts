@@ -249,14 +249,6 @@ const projectGet: BrowseCommand = {
               : sandboxLevelLabels[d.sandbox],
           ],
           [
-            "Stacking",
-            d.stacking === undefined
-              ? "not reported"
-              : d.stacking
-                ? "on"
-                : "off",
-          ],
-          [
             "Permitted agents",
             `${d.permittedAgents.candidateProfileIds.length} (version ${d.permittedAgents.version})`,
           ],

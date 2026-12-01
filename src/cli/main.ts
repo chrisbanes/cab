@@ -65,7 +65,6 @@ import { taskColumnOf } from "../operator/task-presentation.js";
 import { connectionOrigin, ServiceClient } from "./transport.js";
 import type { CliDeps, Result, Values } from "./types.js";
 import { rejectUnusedFlags } from "./write.js";
-import { stackSummary } from "../operator/stacking-copy.js";
 import {
   sandboxEscalationCommandUnavailable,
   sandboxEscalationPlace,
@@ -206,11 +205,7 @@ pending after the original deletion receipt is recorded.`;
 const RUNTIME_NOTE = `Runtimes: runtime enable and runtime disable are a reverse pair. Disabling never
 cancels a running turn; work bound to that runtime waits until it is enabled again,
 and disabling one that bound tasks use needs --yes.`;
-const DELIVERY_NOTE = `Stack recovery: task unstack-preview TASK_ID shows the full captured provider stack.
-Task unstack TASK_ID requires --expected-version N --material-hash SHA256 --yes.
-Unknown Unstack uses only operation get with the original key; never resend or choose a new key.
-Task cancel TASK_ID --expected-version N --yes is separate from Stop and closes no external item.
-Sources and delivery: delivery send-comment posts a public GitHub comment that
+const DELIVERY_NOTE = `Sources and delivery: delivery send-comment posts a public GitHub comment that
 The CLI cannot edit or retract, and a confirm-comment decision is final (deny
 is the counterpart of approve). Removing a source selection discards its saved
 definition. preview-source has no deactivate command; saving any source change
@@ -399,7 +394,6 @@ export const OPTIONS = {
   "command-network-access": { type: "string" },
   "local-listening": { type: "string" },
   sandbox: { type: "string" },
-  stacking: { type: "string" },
   id: { type: "string" },
   "credential-ref": { type: "string" },
   repository: { type: "string", multiple: true },
@@ -958,22 +952,6 @@ async function run(
                 `Completion ${c.blockingInteractionsBasis === "current" ? "current blocker" : "recorded request"}: ${i.kind} ${i.interactionId} · ${i.state}${i.state === "required" ? `; answer or dismiss: cab inbox dismiss ${i.interactionId}${i.revision === null ? " (read cab inbox list for its revision)" : ` --expected-revision ${i.revision}`}; dismissal grants no approval` : "; no longer required for completion"}`,
             ),
           ),
-        ...(stackSummary(read.data.stack, read.data.stackDelivery)
-          ? [
-              `Stack:   ${stackSummary(read.data.stack, read.data.stackDelivery)}`,
-            ]
-          : []),
-        ...(read.data.stackDelivery?.rebaseProofs?.length
-          ? [
-              `Provider rebase: adopted ${read.data.stackDelivery.rebaseProofs.at(-1)!.newHead}`,
-            ]
-          : []),
-        ...(read.data.stackDelivery?.rebaseProofState === "withheld"
-          ? ["Provider rebase: proof unavailable"]
-          : []),
-        ...(read.data.stackDelivery?.failedBlocker
-          ? ["Stacked blocker failed: Unstack or Cancel this task"]
-          : []),
         ...(read.data.sandboxEscalations ?? []).map(
           (e) =>
             // Model-written, so flattened: a multi-line command cannot fake another line.

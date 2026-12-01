@@ -1,4 +1,3 @@
-import { TaskUnstack } from "./task-unstack.js";
 import { randomUUID } from "./browser-crypto.js";
 import {
   taskProjectReadOnly,
@@ -175,7 +174,6 @@ import {
   TaskExecution,
   WithdrawalRecord,
 } from "./task-execution.js";
-import { stackSummary } from "../../src/operator/stacking-copy.js";
 import { attentionNext } from "../../src/operator/attention.js";
 import { WaitReasons } from "./wait-reasons.js";
 import {
@@ -2833,20 +2831,6 @@ export function TaskWorkspace({
           assignments={data.assignments}
         />
       </section>
-      {/* Outside the card: stack recovery stays reachable when no attention pins it. */}
-      <TaskUnstack
-        client={client}
-        session={session}
-        taskId={taskId}
-        taskVersion={data.task.version}
-        stacked={data.stack?.state === "stacked"}
-        readOnly={projectReadOnly}
-      />
-      {stackSummary(data.stack, data.stackDelivery) && (
-        <p className="metadata muted">
-          {stackSummary(data.stack, data.stackDelivery)}
-        </p>
-      )}
       <TaskConversation
         client={client}
         taskId={taskId}

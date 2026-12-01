@@ -1914,11 +1914,9 @@ test("existing identity-read holds become releasable once, when the column is ad
   }
 });
 
-test("a task's repository base is its resolved remote base, its stack's, or the link ref", () => {
+test("a task's repository base is its resolved remote base, or the link ref", () => {
   const bindings = new Map<string, string | undefined>([
-    ["root", "release"],
-    ["middle", undefined],
-    ["top", undefined],
+    ["resolved", "release"],
     ["plain", undefined],
   ]);
   const store = {
@@ -1931,20 +1929,11 @@ test("a task's repository base is its resolved remote base, its stack's, or the 
           } as unknown as TaskWorkspaceBinding)
         : undefined,
   };
-  const edges: Record<string, { blockerTaskId: string; repositoryId: string }> =
-    {
-      top: { blockerTaskId: "middle", repositoryId: "R1" },
-      middle: { blockerTaskId: "root", repositoryId: "R1" },
-      loop: { blockerTaskId: "loop", repositoryId: "R1" },
-      elsewhere: { blockerTaskId: "root", repositoryId: "R2" },
-    };
-  const base = (taskId: string) =>
-    taskRepositoryBase(store, (id) => edges[id] ?? null, taskId, "R1", "main");
-  // A stacked dependent starts at its blocker's head, so it takes the bottom's resolved branch.
-  assert.equal(base("top"), "release");
-  assert.equal(base("root"), "release");
-  // No remote base, a cycle or another repository's edge falls back to the link ref.
+  const base = (taskId: string, repositoryId = "R1") =>
+    taskRepositoryBase(store, taskId, repositoryId, "main");
+  assert.equal(base("resolved"), "release");
+  // No remote base, no workspace or another repository falls back to the link ref.
   assert.equal(base("plain"), "main");
-  assert.equal(base("loop"), "main");
-  assert.equal(base("elsewhere"), "main");
+  assert.equal(base("missing"), "main");
+  assert.equal(base("resolved", "R2"), "main");
 });

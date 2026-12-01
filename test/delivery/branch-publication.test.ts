@@ -772,27 +772,3 @@ test("a GitHub pull request create is checked against its requested base before 
     false,
   );
 });
-
-test("a stacked dependent's push is checked against its blocker's branch, not the repository's", async (t) => {
-  const world = publicationWorld(t);
-  git(world.source, "checkout", "-q", "-b", "cab/blocker");
-  const blocker = advanceTarget(world, "blocker\n");
-  git(world.source, "checkout", "-q", "main");
-  const coordinator = world.coordinatorFor(true, false, {
-    stackedPrBase: () => ({
-      blockerTaskId: randomUUID(),
-      repositoryId,
-      branch: "cab/blocker",
-    }),
-  });
-  writeFileSync(resolve(world.workspace, "a.txt"), "task\n");
-  git(world.workspace, "commit", "-q", "-am", "task edit");
-  const refused = await world.submit(
-    "branch.push",
-    git(world.workspace, "rev-parse", "HEAD"),
-    coordinator,
-  );
-  assert.equal(refused.observation?.conflict?.targetBranch, "cab/blocker");
-  assert.equal(refused.observation?.conflict?.targetSha, blocker);
-  assert.deepEqual(world.pushes, []);
-});

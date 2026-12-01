@@ -617,7 +617,7 @@ export const projectDeletionInventory = {
       "recordJson",
     ],
     ownership:
-      "taskId in T; projectId and selected blockerTaskId must agree with captured task ownership; immutable command/PR/full ordered stack/base/head/edge generation in strict recordJson; every identity/ref/object traversed explicitly into private ledger; phase/revision duplicated and checked; all unfinished or unproved states block drain",
+      "taskId in T; projectId and selected blockerTaskId must agree with captured task ownership; immutable command/PR/full ordered stack/base/head/edge generation in strict recordJson; every identity/ref/object traversed explicitly into private ledger; phase/revision duplicated and checked; history only since stacking was removed, so no state blocks drain",
   },
   delivery_waiting_work: {
     columns: ["workId", "taskId", "assignmentId"],

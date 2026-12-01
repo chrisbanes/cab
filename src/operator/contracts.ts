@@ -18,8 +18,6 @@ import {
   maxToolPaths,
   maxToolTargetChars,
 } from "./tool-limits.js";
-import { unstackReceiptSchema } from "./unstack-contracts.js";
-import { rebaseProofSchema } from "../core/rebase-proof.js";
 import {
   projectLifecycleReadSchema,
   projectTombstoneSchema,
@@ -37,7 +35,6 @@ import {
   publicationTargetReasonCodes,
 } from "./github-reasons.js";
 import { publicationStates } from "../core/task-publication-contracts.js";
-import { stackReasons } from "../core/stacked-dependencies.js";
 import {
   taskCommentReceiptSchema,
   taskCommentUnavailableReasons,
@@ -936,8 +933,6 @@ function taskSchemaAdmission() {
           "task-unready",
           "task-not-open",
           "local-dependency",
-          "stacked-blocker-unpublished",
-          "stacked-blocker-unknown",
           "imported-blockers-unknown",
           "imported-blockers-blocked",
           "source-held",
@@ -1124,39 +1119,8 @@ export const taskSourceSummarySchema = z
   })
   .strict()
   .nullable();
-/** Recorded identities only; absence of a membership observation is distinct from no stack. */
-export const stackDeliveryFactsSchema = z
-  .object({
-    rebaseProofs: z.array(rebaseProofSchema).max(256).nullable().optional(),
-    rebaseProofState: z.enum(["none", "adopted", "withheld"]).optional(),
-    failedBlocker: z.boolean().optional(),
-    blockerPr: z
-      .object({
-        repositoryId: z.string().min(1).max(512),
-        nodeId: z.string().min(1).max(512),
-        number: z.number().int().positive(),
-      })
-      .strict()
-      .nullable(),
-    membership: z
-      .object({
-        id: z.number().int().positive(),
-        number: z.number().int().positive(),
-        position: z.number().int().positive(),
-        size: z.number().int().positive(),
-      })
-      .strict()
-      .refine((value) => value.position <= value.size)
-      .nullable(),
-    membershipKnown: z.boolean(),
-    reason: z.string().max(500).nullable(),
-  })
-  .strict();
-export type StackDeliveryFacts = z.infer<typeof stackDeliveryFactsSchema>;
-
 export const taskListSummarySchema = z
   .object({
-    stackDelivery: stackDeliveryFactsSchema.nullable().optional(),
     id: uuid,
     projectId: uuid,
     title: safeText,
@@ -2288,8 +2252,6 @@ export const taskSchema = envelope(
               "task-unready",
               "task-not-open",
               "local-dependency",
-              "stacked-blocker-unpublished",
-              "stacked-blocker-unknown",
               "imported-blockers-unknown",
               "imported-blockers-blocked",
               "source-held",
@@ -2298,23 +2260,6 @@ export const taskSchema = envelope(
           ),
         })
         .strict(),
-      /** Whether the task stacks on its single blocker (ADR-1023); optional so older services still parse. */
-      stackDelivery: stackDeliveryFactsSchema.nullable().optional(),
-      stack: z
-        .object({
-          state: z.enum(["stacked", "waiting"]),
-          reason: z.enum(stackReasons).nullable(),
-          blockerTaskId: uuid.nullable(),
-          repositoryId: z.string().min(1).max(512).nullable(),
-          parentHead: z
-            .string()
-            .regex(/^[0-9a-f]{40}$/)
-            .nullable(),
-          restack: z.enum(["current", "pending"]).nullable(),
-        })
-        .strict()
-        .nullable()
-        .optional(),
       waits: z.array(waitSchema).max(waitCodes.length),
       execution: executionSchema,
       // The recorded reason of a task hold other than Stop; null when there is none.
@@ -3446,7 +3391,6 @@ export const operatorCommandSchema = z.discriminatedUnion("type", [
       commandNetworkAccess: z.boolean().optional(),
       localListening: z.boolean().optional(),
       sandbox: sandboxLevelSchema.optional(),
-      stacking: z.boolean().optional(),
     })
     .strict(),
   z
@@ -3941,23 +3885,6 @@ export const operatorCommandSchema = z.discriminatedUnion("type", [
       taskId: uuid,
       expectedAllowanceVersion: z.number().int().nonnegative().safe(),
       total: z.number().int().nonnegative().safe().nullable(),
-    })
-    .strict(),
-  z
-    .object({
-      ...base,
-      type: z.literal("task.cancel"),
-      taskId: uuid,
-      expectedVersion: revision,
-    })
-    .strict(),
-  z
-    .object({
-      ...base,
-      type: z.literal("task.unstack"),
-      taskId: uuid,
-      expectedVersion: revision,
-      materialHash: z.string().regex(/^[0-9a-f]{64}$/),
     })
     .strict(),
   // Optional fence: Stop and Resume act on a hold, so an unrelated edit must not block them.
@@ -4597,7 +4524,6 @@ export const projectConfigurationSchema = envelope(
       commandNetworkAccess: z.boolean().optional(),
       localListening: z.boolean().optional(),
       sandbox: sandboxLevelSchema.optional(),
-      stacking: z.boolean().optional(),
       /** The agents a task in the project may be given, besides its default agent. */
       permittedAgents: z
         .object({
@@ -5182,7 +5108,6 @@ export const commandReceiptSchema = z.discriminatedUnion("kind", [
       ),
     })
     .strict(),
-  unstackReceiptSchema,
   z
     .object({
       kind: z.literal("task-cancel"),
@@ -5902,8 +5827,6 @@ export const configurationImpactSchema = envelope(
 export const operationTypeSchema = z.enum([
   "inbox.dismiss",
   "inbox.restore",
-  "task.unstack",
-  "task.cancel",
   "profile.create",
   "profile.configure",
   "project.create",

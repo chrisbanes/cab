@@ -24,8 +24,6 @@ import {
   type GitChildObserver,
   type GitRunOptions,
 } from "./git-process.js";
-import { proveUnchangedRebase } from "./rebase-proof.js";
-import type { RebaseProof } from "../core/rebase-proof.js";
 import { type Git, provedAncestor } from "./push-verification.js";
 
 export type AdoptOutcome =
@@ -133,40 +131,6 @@ export async function adoptOutsideHead(
   request: AdoptRequest,
 ): Promise<AdoptOutcome> {
   return fetchAndProveOutsideHead(request);
-}
-
-export async function proveOutsideRebase(
-  request: AdoptRequest & { oldBase: string; oldHead: string },
-): Promise<RebaseProof | null> {
-  if (!oid.test(request.oldBase) || !oid.test(request.oldHead)) return null;
-  let proof: RebaseProof | null = null;
-  const outcome = await fetchAndProveOutsideHead(
-    request,
-    async (git) => {
-      proof = await proveUnchangedRebase(
-        git,
-        request.oldBase,
-        request.oldHead,
-        request.baseCommit!,
-        request.commitSha,
-        request.signal,
-        request.fixtureBoundary && request.executable
-          ? {
-              scratchParent: request.fixtureBoundary.scratchParent,
-              executable: request.executable,
-              beforeEffect: (teardown) =>
-                request.fixtureBoundary!.beforeEffect(
-                  teardown ? "teardown" : "proof",
-                ),
-              children: request.fixtureBoundary,
-            }
-          : undefined,
-      );
-      return proof !== null;
-    },
-    request.oldBase,
-  );
-  return outcome === "adopted" ? proof : null;
 }
 
 type GitRun = typeof runGit;
@@ -392,8 +356,6 @@ const scratchGitFor =
 
 async function fetchAndProveOutsideHead(
   request: AdoptRequest,
-  prove?: (git: Git) => Promise<boolean>,
-  negotiationBase = request.baseCommit,
 ): Promise<AdoptOutcome> {
   const {
     workspacePath,
@@ -442,7 +404,7 @@ async function fetchAndProveOutsideHead(
       request.fixtureBoundary?.scratchParent,
       "cab-adopt-",
       objects,
-      negotiationBase,
+      baseCommit,
     );
     const fetched = await boundedFetch(
       run,
@@ -462,7 +424,6 @@ async function fetchAndProveOutsideHead(
     const onBase = await provedAncestor(scratchGit, baseCommit, commitSha);
     if (onBase === false) return "not-on-base";
     if (onBase !== true) return "unproved";
-    if (prove && !(await prove(scratchGit))) return "unproved";
 
     await importPacks(scratch.dir, objects, request.fixtureBoundary);
     // A ref keeps the imported objects from being pruned. Git runs without the worktree's hooks and

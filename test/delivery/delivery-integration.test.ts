@@ -1670,6 +1670,36 @@ const boundDelivery = (f: ReleaseFixture) => {
   return binding;
 };
 
+test("a PR still targeting another task's branch, as one stacked before stacking was removed, is held before merging", async () => {
+  const f = await stackedDelivery();
+  try {
+    const blockerTaskId = randomUUID();
+    f.service.domain().execute({
+      type: "task.create",
+      actor: "operator",
+      key: randomUUID(),
+      projectId: f.projectId,
+      taskId: blockerTaskId,
+      title: "Blocker",
+      outcome: "Blocker outcome",
+      ready: false,
+    });
+    f.seedPersistedState((db) =>
+      db
+        .prepare(
+          "INSERT INTO delivery_task_branches (taskId, repositoryId, branch, lastPushedSha, outsideHeadSha, assignedAt) VALUES (?, 'R1', 'stack-lower', NULL, NULL, ?)",
+        )
+        .run(blockerTaskId, Date.now()),
+    );
+    const held = await f.merge(randomUUID(), "stack-lower");
+    assert.equal(held.success, false);
+    assert.match(held.text, /merge-target-is-task-branch/);
+    assert.equal(f.scripted.state.writes, 0);
+  } finally {
+    await f.close();
+  }
+});
+
 test("a retarget to the repository base after the lower pull request merged is accepted and merges against the new base", async () => {
   const f = await stackedDelivery();
   try {
@@ -2557,14 +2587,6 @@ test("delivery failure text caps validation and never echoes values or untyped m
   assert.equal(
     deliveryToolFailureText(new DeliveryHoldError("Task is held")),
     "Held: Task is held. Once it clears, send the action again with a new operationId; the operator resolves a task hold.",
-  );
-  assert.equal(
-    deliveryToolFailureText(
-      new DeliveryHoldError(
-        "Stacked blocker failed; Unstack or Cancel the dependent",
-      ),
-    ),
-    "Held: Stacked blocker failed; Unstack or Cancel the dependent. Once it clears, send the action again with a new operationId; the operator resolves a task hold.",
   );
   const parsed = z
     .object({ a: z.string(), b: z.string(), c: z.string(), d: z.string() })

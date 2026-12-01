@@ -97,7 +97,6 @@ export type Values = {
   "command-network-access"?: string | undefined;
   "local-listening"?: string | undefined;
   sandbox?: string | undefined;
-  stacking?: string | undefined;
   id?: string | undefined;
   "credential-ref"?: string | undefined;
   "permitted-agents"?: string | undefined;
