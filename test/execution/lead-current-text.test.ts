@@ -189,6 +189,7 @@ async function liveTextWorld(labels = ["ready"]) {
   const taskId = String(service.githubSources().issue("I_1")?.taskId);
   const count = (sql: string) =>
     Number((databaseOf(service).prepare(sql).get(taskId) as { n: number }).n);
+  // A quiet period for the asserted absence of further work; the conditions waited on use `until`.
   const settle = async () => {
     for (let i = 0; i < 200; i++)
       await new Promise<void>((resolve) => setTimeout(resolve, 0));

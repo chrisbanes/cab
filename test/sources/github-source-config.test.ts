@@ -26,6 +26,7 @@ import { DomainCommands, DomainStore } from "../../src/core/domain.js";
 import { Store } from "../../src/core/store.js";
 import { restorePreviousSourceSchema } from "../fixtures/previous-source-schema.js";
 import { StandaloneService } from "../../src/standalone/service.js";
+import { until } from "../fixtures/until.js";
 
 test("operator-owned GitHub configuration survives restart and rejects stale or agent changes", () => {
   const root = mkdtempSync(join(tmpdir(), "cab-github-config-"));
@@ -228,8 +229,7 @@ test("linked repository verification is asynchronous and stale configuration can
       repositories: [link("R_1", root)],
     };
     const pending = new DomainCommands(domain).execute(command);
-    for (let i = 0; i < 100 && !entered; i++)
-      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    await until(() => entered, "verification entered");
     assert.equal(entered, true);
     assert.equal(domain.repositoryLinks(projectId).version, 1);
     // An empty list needs no verification, so it commits while the other waits.
@@ -450,8 +450,7 @@ test("verified GitHub command duplicates share correlation and replay without re
     const first = commands.execute(command);
     const matching = commands.execute(command);
     assert.equal(first, matching);
-    for (let i = 0; i < 100 && !entered; i++)
-      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    await until(() => entered, "verification entered");
     assert.equal(entered, true);
     await assert.rejects(
       commands.execute({

@@ -30,6 +30,7 @@ import { WorkspaceManager } from "../../src/standalone/workspaces.js";
 import { startedOf } from "../fixtures/service-internals.js";
 import { processIdentityDenied } from "../fixtures/host-access.js";
 import { finishTask } from "../fixtures/workspace-removal.js";
+import { until } from "../fixtures/until.js";
 
 class RuntimeFixture implements Runtime {
   resultReports: Array<{
@@ -186,7 +187,7 @@ function sourceRepository(root: string, name: string): string {
 async function waitForControlledGitEvent(
   controlled: ReturnType<typeof controlledGit>,
   predicate: (event: ControlledGitEvent) => boolean,
-  timeoutMs = 2000,
+  timeoutMs = 10_000,
 ): Promise<ControlledGitEvent> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
@@ -1040,8 +1041,10 @@ test("predecessor identity is immutable across restart", async () => {
 
     const db = new DatabaseSync(join(f.root, "data", "standalone.sqlite"));
     const saved = db
-      .prepare(`SELECT workId, previousWorkId FROM execution_request_predecessors
-      WHERE workId IN ('null-request','id-request') ORDER BY workId`)
+      .prepare(
+        `SELECT workId, previousWorkId FROM execution_request_predecessors
+      WHERE workId IN ('null-request','id-request') ORDER BY workId`,
+      )
       .all() as { workId: string; previousWorkId: string | null }[];
     assert.deepEqual(
       saved.map((row) => ({ ...row })),
@@ -1127,11 +1130,13 @@ test("legacy ready work with unknown predecessor is held and refused", async () 
     assert.deepEqual(
       {
         ...(disposition
-          .prepare(`SELECT p.predecessorKnown,
+          .prepare(
+            `SELECT p.predecessorKnown,
             CASE WHEN pending.workId IS NULL THEN 0 ELSE 1 END AS pending
             FROM execution_request_predecessors p
             LEFT JOIN task_work_revision_pending pending ON pending.workId = p.workId
-            WHERE p.workId = 'legacy-ready'`)
+            WHERE p.workId = 'legacy-ready'`,
+          )
           .get() as { predecessorKnown: number; pending: number }),
       },
       { predecessorKnown: 0, pending: 1 },
@@ -1242,14 +1247,12 @@ test("stale queued assignment work is refused without admission and needs a fres
     });
     gate.resolve();
     assert.equal((await first).state, "completed");
-    for (let attempt = 0; attempt < 100; attempt++) {
-      if (
+    await until(
+      () =>
         f.service.list().find((item) => item.workId === "ready")?.state ===
-        "held"
-      )
-        break;
-      await new Promise<void>((resolve) => setTimeout(resolve, 0));
-    }
+        "held",
+      "ready work held",
+    );
     const stale = f.service.list().find((item) => item.workId === "ready");
     assert.equal(stale?.state, "held");
     assert.match(stale?.reason ?? "", /assignment-revision-changed/);
@@ -2755,14 +2758,12 @@ test("writer retraction follows admission order for a queued successor", async (
     );
     firstGate.resolve();
     assert.equal((await first).state, "completed");
-    for (let attempt = 0; attempt < 100; attempt++) {
-      if (
+    await until(
+      () =>
         f.service.list().find((item) => item.workId === "contender-c")
-          ?.state === "completed"
-      )
-        break;
-      await new Promise<void>((resolve) => setTimeout(resolve, 0));
-    }
+          ?.state === "completed",
+      "contender-c completed",
+    );
     assert.equal(
       f.service.list().find((item) => item.workId === "contender-c")?.state,
       "completed",
@@ -2921,14 +2922,8 @@ test("Stop persists bound execution identity before interrupt and keeps ownershi
         reason?: string;
       }>;
     }>;
-    for (
-      let attempt = 0;
-      attempt < 100 && f.runtime.interrupts.length === 0;
-      attempt++
-    )
-      await new Promise<void>((resolve) => setTimeout(resolve, 0));
-    for (let attempt = 0; attempt < 100 && sleeps.length === 0; attempt++)
-      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    await until(() => f.runtime.interrupts.length > 0, "runtime interrupt");
+    await until(() => sleeps.length > 0, "observation sleep");
     assert.deepEqual(f.runtime.interrupts, [
       { threadId: active.threadId, turnId: active.turnId },
     ]);

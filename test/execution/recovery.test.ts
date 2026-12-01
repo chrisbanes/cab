@@ -9,6 +9,7 @@ import { Store } from "../../src/core/store.js";
 import { DomainStore } from "../../src/core/domain.js";
 import { StandaloneService } from "../../src/standalone/service.js";
 import { ExecutionState } from "../../src/standalone/state.js";
+import { until } from "../fixtures/until.js";
 import {
   SqliteWorkspaceBindingStore,
   WorkspaceManager,
@@ -265,13 +266,12 @@ async function activeFixture(
   });
   assert.equal(await runtime.turnStartEntered.promise.then(() => true), true);
   if (!turnStartResponse) await runtime.turnEntered.promise;
-  for (let attempt = 0; attempt < 100; attempt++) {
+  await until(() => {
     const item = service
       .list()
       .find((candidate) => candidate.workId === workId);
-    if (item?.threadId && item.turnId) break;
-    await new Promise<void>((resolve) => setTimeout(resolve, 0));
-  }
+    return item?.threadId && (turnStartResponse || item.turnId);
+  }, "turn identity recorded");
   const active = service
     .list()
     .find((candidate) => candidate.workId === workId);
@@ -476,14 +476,12 @@ test("historical, conflicting and terminal startup reports retain every unresolv
 test("already committed completion is not quarantined or dispatched again after restart", async () => {
   const old = await activeFixture();
   old.runtime.turnGate.resolve();
-  for (let attempt = 0; attempt < 100; attempt++) {
-    if (
+  await until(
+    () =>
       old.service.list().find((item) => item.workId === old.workId)?.state ===
-      "completed"
-    )
-      break;
-    await new Promise<void>((resolve) => setTimeout(resolve, 0));
-  }
+      "completed",
+    "work completed",
+  );
   assert.equal(
     old.service.list().find((item) => item.workId === old.workId)?.state,
     "completed",
