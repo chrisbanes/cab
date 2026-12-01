@@ -1267,12 +1267,44 @@ test("a task created naming a permitted agent holds that agent; others get the d
     );
     create(b);
     assert.equal(f.domain.ensureLeadBinding(b)?.profileId, profile);
+    // An unbound task waits for the default agent.
+    create(c);
+    const leadReasons = (taskId: string) =>
+      f.domain
+        .admission(taskId)
+        .reasons.filter((r) => r.startsWith("project-lead-"));
+    // Admission checks the task's agent: a named one starts without, or despite, the default.
+    run(f.domain, {
+      type: "project.configure",
+      actor: "operator",
+      projectId: p,
+      expectedVersion: f.domain.project(p).version as number,
+      leadProfileId: null,
+    });
+    assert.deepEqual(leadReasons(a), []);
+    assert.deepEqual(leadReasons(c), ["project-lead-unconfigured"]);
+    run(f.domain, {
+      type: "project.configure",
+      actor: "operator",
+      projectId: p,
+      expectedVersion: f.domain.project(p).version as number,
+      leadProfileId: profile,
+    });
+    run(f.domain, {
+      type: "profile.configure",
+      actor: "operator",
+      profileId: profile,
+      expectedVersion: 1,
+      revoked: true,
+    });
+    assert.deepEqual(leadReasons(a), []);
+    assert.deepEqual(leadReasons(c), ["project-lead-revoked"]);
   } finally {
     f.close();
   }
 });
 
-test("an agent's avatar is an emoji or initials on a colour, and can be cleared", () => {
+test("an agent's avatar is an emoji or initials on a colour, and changing it alone stales nothing", () => {
   const f = fixture();
   try {
     run(f.domain, {
@@ -1283,43 +1315,80 @@ test("an agent's avatar is an emoji or initials on a colour, and can be cleared"
       instructions: "private",
       capabilities: "work",
     });
+    run(f.domain, {
+      type: "project.create",
+      actor: "operator",
+      projectId: p,
+      name: "Project",
+      leadProfileId: profile,
+    });
+    run(f.domain, {
+      type: "task.create",
+      actor: "operator",
+      projectId: p,
+      taskId: a,
+      title: "Task",
+      outcome: "Ship",
+      ready: true,
+      initialAssignment: { assignmentId: assignment, profileId: profile },
+    });
     assert.equal(f.domain.profile(profile).avatar, null);
-    const set = (version: number, avatar: unknown) =>
+    const set = (avatar: unknown) =>
       run(f.domain, {
         type: "profile.configure",
         actor: "operator",
         profileId: profile,
-        expectedVersion: version,
+        expectedVersion: 1,
         avatar,
       } as WithoutKey<DomainCommand>);
-    set(1, { emoji: "🦊" });
-    assert.deepEqual(storedAvatar(f.domain.profile(profile).avatar), {
-      emoji: "🦊",
-    });
-    set(2, { initials: "MB", color: "teal" });
+    for (const emoji of ["🦊", "1️⃣", "🇬🇧", "👩‍💻"]) {
+      set({ emoji });
+      assert.deepEqual(storedAvatar(f.domain.profile(profile).avatar), {
+        emoji,
+      });
+    }
+    set({ initials: "MB", color: "teal" });
     assert.deepEqual(storedAvatar(f.domain.profile(profile).avatar), {
       initials: "MB",
       color: "teal",
     });
+    // An avatar alone saves no revision, so the bound assignment stays current.
+    assert.equal(f.domain.profile(profile).version, 1);
+    assert.equal(
+      f.domain
+        .assignmentAdmission(assignment)
+        .reasons.includes("assignment-profile-revision-stale"),
+      false,
+    );
     for (const invalid of [
       { emoji: "ab" },
       { emoji: "🦊🦊" },
+      { emoji: "©" },
+      { emoji: "👩\u200d" },
+      { emoji: "e\u0301\u0301" },
       { initials: "ABC", color: "teal" },
       { initials: "A", color: "plaid" },
       { initials: "A" },
       { url: "https://example.com/a.png" },
     ])
-      assert.throws(() => set(3, invalid));
-    // Other edits keep it; null clears it.
+      assert.throws(() => set(invalid), JSON.stringify(invalid));
+    // Other edits save a revision and keep the avatar; null clears it.
     run(f.domain, {
       type: "profile.configure",
       actor: "operator",
       profileId: profile,
-      expectedVersion: 3,
+      expectedVersion: 1,
       summary: "Leads",
     });
+    assert.equal(f.domain.profile(profile).version, 2);
     assert.notEqual(f.domain.profile(profile).avatar, null);
-    set(4, null);
+    run(f.domain, {
+      type: "profile.configure",
+      actor: "operator",
+      profileId: profile,
+      expectedVersion: 2,
+      avatar: null,
+    });
     assert.equal(f.domain.profile(profile).avatar, null);
   } finally {
     f.close();

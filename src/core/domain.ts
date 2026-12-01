@@ -323,7 +323,7 @@ const commandSchema = z.discriminatedUnion("type", [
       revoked: z.boolean().optional(),
       runtime: profileRuntimeSchema.optional(),
       skills: profileSkillsSchema.optional(),
-      // Null clears it. Presentation only, but saved as a profile revision like the name.
+      // Null clears it. Alone, it changes no revision; see `avatarOnly`.
       avatar: agentAvatarSchema.nullable().optional(),
     })
     .strict(),
@@ -592,6 +592,24 @@ export function migrateCapacityLimits(db: Database): void {
 }
 type ParsedCommand = z.output<typeof commandSchema>;
 type Row = Record<string, string | number | null>;
+
+/** A `profile.configure` that changes only the avatar. */
+function avatarOnly(
+  command: Extract<DomainCommand, { type: "profile.configure" }>,
+): boolean {
+  const {
+    key: _key,
+    actor: _actor,
+    type: _type,
+    profileId: _profileId,
+    expectedVersion: _expectedVersion,
+    avatar,
+    ...rest
+  } = command;
+  return (
+    avatar !== undefined && Object.values(rest).every((v) => v === undefined)
+  );
+}
 
 function present(row: Row, key: string): string | number | null {
   const value = row[key];
@@ -1643,7 +1661,10 @@ export class DomainStore {
         review.captureSource(command.taskId);
       // After the source capture, which the assignment's review context cites.
       if (command.type === "task.create" && command.initialAssignment)
-        this.ensureLeadAssignmentWithinTransaction(command.taskId);
+        this.ensureLeadAssignmentWithinTransaction(
+          command.taskId,
+          command.actor,
+        );
       if (command.type === "assignment.create")
         review.captureAssignment(
           command.assignmentId,
@@ -2456,6 +2477,19 @@ export class DomainStore {
       ? new DeliveryStore(this.db).closureCompletionWait(taskId)
       : null;
   }
+  /** The task's agent: the one bound to it, otherwise its project's default agent. */
+  taskAgentId(taskId: string): string | null {
+    const bound = this.one(
+      "SELECT profileId FROM task_lead_bindings WHERE taskId = ?",
+      id.parse(taskId),
+    );
+    if (bound) return String(bound.profileId);
+    const lead = this.project(
+      String(this.task(taskId).projectId),
+    ).leadProfileId;
+    return typeof lead === "string" ? lead : null;
+  }
+
   admission(
     taskId: string,
     deliveryContinuation = false,
@@ -2469,11 +2503,9 @@ export class DomainStore {
     ];
     if (project.paused) reasons.push("project-paused");
     if (project.archived) reasons.push("project-archived");
-    const lead = project.leadProfileId
-      ? this.one(
-          "SELECT revoked FROM profiles WHERE id = ?",
-          String(project.leadProfileId),
-        )
+    const agentId = this.taskAgentId(taskId);
+    const lead = agentId
+      ? this.one("SELECT revoked FROM profiles WHERE id = ?", agentId)
       : undefined;
     if (!lead) reasons.push("project-lead-unconfigured");
     else if (lead.revoked) reasons.push("project-lead-revoked");
@@ -3068,6 +3100,16 @@ export class DomainStore {
         this.operator(command);
         const current = this.profile(command.profileId);
         this.version(current, command.expectedVersion);
+        if (avatarOnly(command)) {
+          // Presentation only: no revision, so no bound assignment goes stale. Last write wins.
+          this.db
+            .prepare("UPDATE profiles SET avatar = ? WHERE id = ?")
+            .run(
+              command.avatar ? canonical(command.avatar) : null,
+              command.profileId,
+            );
+          return this.profile(command.profileId);
+        }
         this.db
           .prepare(
             "UPDATE profiles SET version = version + 1, name = ?, summary = ?, instructions = ?, capabilities = ?, revoked = ?, runtime = ?, skills = ?, avatar = ? WHERE id = ?",
@@ -3811,7 +3853,10 @@ export class DomainStore {
       .run(id.parse(assignmentId));
   }
 
-  ensureLeadAssignmentWithinTransaction(taskId: string): Row | undefined {
+  ensureLeadAssignmentWithinTransaction(
+    taskId: string,
+    supplier = "service:project-lead",
+  ): Row | undefined {
     assertTaskProjectWritable(this.db, taskId);
     const assignmentId = this.ensureLeadBindingWithinTransaction(taskId);
     if (!assignmentId) return undefined;
@@ -3841,10 +3886,7 @@ export class DomainStore {
         `Task: ${task.title}\nOutcome: ${task.outcome}`,
         assignmentId,
       );
-    new TaskReviewStore(this.db).captureAssignment(
-      assignmentId,
-      "service:project-lead",
-    );
+    new TaskReviewStore(this.db).captureAssignment(assignmentId, supplier);
     return this.assignment(assignmentId);
   }
 

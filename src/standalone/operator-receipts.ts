@@ -310,7 +310,6 @@ export function commandReceipt(
       break;
     case "project.configure":
     case "project.reasoning.delete":
-    case "profile.configure":
     case "assignment.apply":
       if (outcome.result.version === 1) throw new ReceiptShapeError();
       break;

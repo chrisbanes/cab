@@ -226,7 +226,8 @@ field, `task create --agent PROFILE_ID`, or `initialAssignment.profileId` on the
 the service refuses any other agent, or a revoked one, and records nothing. The named
 agent is bound as the task's lead when the task is created. Imported issues and tasks
 created without naming an agent are bound to the default agent when their work first
-starts. A later change to the default agent or the Permitted agents list doesn't
+starts. Admission checks the task's agent, so a task with a named agent starts even when
+the project has no default agent or its default is revoked. A later change to the default agent or the Permitted agents list doesn't
 rebind a task. Choosing a task's agent does not authorize execution or grant
 readiness: every admission control is checked again before work starts. The operator
 CLI prepares changes with `project prepare-permitted-agents --permitted-agents
@@ -238,7 +239,8 @@ or one or two letters or digits on one of a fixed set of colours (gray, red, ora
 amber, green, teal, blue, violet, pink); cab stores no picture. An agent without one
 shows its name's first letter on gray. The operator sets the avatar in the agent's
 settings or with `profile prepare PROFILE_ID --avatar EMOJI|INITIALS:COLOUR|none`;
-the service validates it and saves it as a new agent revision, like a name change.
+the service validates it. An avatar-only change saves no agent revision, so no
+assignment goes stale and running work continues; the last write wins.
 
 There is no delegation and no routing: an agent cannot assign work to another agent,
 and cab chooses no agent for a task. An agent that wants a review or a split asks

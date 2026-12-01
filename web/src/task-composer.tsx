@@ -319,10 +319,15 @@ export function TaskComposer({
   const prediction: Wait[] | null =
     o && options.state.status === "fresh"
       ? orderWaits([
-          // An explicit assignee runs the turn, so its runtime waits replace the lead's.
+          // A chosen agent is the task's agent, so its waits replace the default agent's.
           ...(assigneeWaits
             ? [
-                ...o.waits.filter((w) => !runtimeWaitCodes.includes(w.code)),
+                ...o.waits.filter(
+                  (w) =>
+                    !runtimeWaitCodes.includes(w.code) &&
+                    w.code !== "project-lead-unconfigured" &&
+                    w.code !== "project-lead-revoked",
+                ),
                 ...assigneeWaits,
               ]
             : o.waits),

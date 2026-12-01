@@ -2095,7 +2095,7 @@ export class OperatorApi {
         summary: this.safe(p.summary, excluded),
         version: Number(p.version),
         revoked: Boolean(p.revoked),
-        avatar: storedAvatar(p.avatar),
+        avatar: this.avatarOrNull(p.avatar),
       }));
   }
   async readWorkspace(includeArchived = false) {
@@ -2941,6 +2941,14 @@ export class OperatorApi {
       ),
     };
   }
+  /** A stored avatar, or null when it no longer validates. */
+  private avatarOrNull(value: unknown): AgentAvatar | null {
+    try {
+      return storedAvatar(value);
+    } catch {
+      return null;
+    }
+  }
   /** The task's agent: the one bound to it, otherwise the project's default agent. */
   private taskLead(task: Row, excluded: readonly string[] | undefined) {
     const d = this.domain(),
@@ -2967,7 +2975,7 @@ export class OperatorApi {
     } catch {}
     try {
       // The current avatar: it is presentation, so a bound revision doesn't pin it.
-      avatar = storedAvatar(d.profile(profileId).avatar);
+      avatar = this.avatarOrNull(d.profile(profileId).avatar);
     } catch {}
     return { profileId, name, avatar };
   }

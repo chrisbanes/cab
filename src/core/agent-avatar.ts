@@ -13,9 +13,9 @@ export const agentAvatarColors = [
   "pink",
 ] as const;
 
-const graphemes = (value: string) => [
-  ...new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(value),
-];
+// One RGI emoji (keycaps, flags and ZWJ sequences included).
+// biome-ignore lint/complexity/useRegexLiterals: the compile target predates the literal `v` flag.
+const singleEmoji = new RegExp("^\\p{RGI_Emoji}$", "v");
 
 /** An agent's avatar: one emoji, or one or two letters on a colour. cab stores no picture. */
 export const agentAvatarSchema = z.union([
@@ -24,12 +24,7 @@ export const agentAvatarSchema = z.union([
       emoji: z
         .string()
         .max(32)
-        .refine(
-          (v) =>
-            graphemes(v).length === 1 &&
-            /\p{Extended_Pictographic}|\p{Regional_Indicator}/u.test(v),
-          "Avatar emoji must be a single emoji",
-        ),
+        .regex(singleEmoji, "Avatar emoji must be a single emoji"),
     })
     .strict(),
   z

@@ -20,7 +20,10 @@ export function avatarFace(
   const avatar = agent?.avatar;
   if (avatar && "emoji" in avatar) return { emoji: avatar.emoji };
   if (avatar) return { initials: avatar.initials, color: avatar.color };
-  const first = [...(agent?.name?.trim() ?? "")][0];
+  const first = new Intl.Segmenter(undefined, { granularity: "grapheme" })
+    .segment(agent?.name?.trim() ?? "")
+    [Symbol.iterator]()
+    .next().value?.segment;
   return { initials: first ? first.toUpperCase() : "?", color: "gray" };
 }
 
