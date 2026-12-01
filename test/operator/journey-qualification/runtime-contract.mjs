@@ -678,7 +678,7 @@ export async function runQualification(options = {}) {
         .fill(instructions);
       // The assignee lives in the collapsed Optional settings disclosure.
       await page.locator("summary", { hasText: "Optional settings" }).click();
-      await page.getByLabel("Assignee", { exact: true }).selectOption("");
+      await page.getByLabel("Agent", { exact: true }).selectOption("");
       await page
         .getByRole("button", { name: "Create and start", exact: true })
         .click();

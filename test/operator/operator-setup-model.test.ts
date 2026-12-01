@@ -359,6 +359,7 @@ const workspace = (
           summary: "",
           version: 1,
           revoked: false,
+          avatar: null,
           runtime:
             lead === "claude"
               ? { harness: "claude", model: null, reasoningEffort: null }

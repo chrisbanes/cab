@@ -8,6 +8,11 @@ import {
   profileConfigurationSchema,
   profileInstructionsSchema,
 } from "../operator/contracts.js";
+import {
+  type AgentAvatar,
+  agentAvatarColors,
+  agentAvatarSchema,
+} from "../core/agent-avatar.js";
 import { type CoverageGap, uuidArg } from "./browse.js";
 import {
   applyFile,
@@ -125,6 +130,37 @@ export function instructionChange(
   );
 }
 
+/** `--avatar 🦊`, `--avatar MB:teal` or `--avatar none`; validated before connecting. */
+export function avatarFlag(
+  value: string | undefined,
+): AgentAvatar | null | undefined {
+  if (value === undefined) return undefined;
+  const text = value.trim();
+  if (text === "none") return null;
+  const colon = text.lastIndexOf(":");
+  const parsed = agentAvatarSchema.safeParse(
+    colon < 0
+      ? { emoji: text }
+      : {
+          initials: text.slice(0, colon).toLocaleUpperCase(),
+          color: text.slice(colon + 1),
+        },
+  );
+  if (!parsed.success)
+    throw new CliError(
+      "invalid-input",
+      `--avatar takes one emoji, INITIALS:COLOUR (one or two letters or digits; colour ${agentAvatarColors.join(", ")}) or none.`,
+    );
+  return parsed.data;
+}
+
+export const avatarText = (avatar: AgentAvatar | null) =>
+  avatar === null
+    ? "none"
+    : "emoji" in avatar
+      ? avatar.emoji
+      : `${avatar.initials}:${avatar.color}`;
+
 async function readProfile(client: ServiceClient, id: string) {
   return client.get(
     `${API}/profiles/${id}/configuration`,
@@ -153,7 +189,7 @@ export const profileWriteCommands = new Map<string, WriteCommand>([
     "profile prepare",
     {
       usage:
-        "profile prepare PROFILE_ID [--out FILE] [--expected-version N] [--name S] [--summary S] [--instructions TEXT|- | --instructions-file PATH | --restore-revision N] [--capabilities-file PATH] [--revoked true|false] [--model NAME|default] [--effort NAME|default]",
+        "profile prepare PROFILE_ID [--out FILE] [--expected-version N] [--name S] [--summary S] [--instructions TEXT|- | --instructions-file PATH | --restore-revision N] [--capabilities-file PATH] [--revoked true|false] [--model NAME|default] [--effort NAME|default] [--avatar EMOJI|INITIALS:COLOUR|none]",
       positionals: 1,
       expects:
         "--expected-version: the profile's version ('cab profile get PROFILE_ID'); omitted, the version this command reads.",
@@ -169,9 +205,11 @@ export const profileWriteCommands = new Map<string, WriteCommand>([
         "revoked",
         "model",
         "effort",
+        "avatar",
       ],
       async run(ctx) {
         const id = uuidArg(ctx.positionals[2] ?? "", "PROFILE_ID");
+        const avatar = avatarFlag(ctx.values.avatar);
         checkOut(ctx);
         const expected = positiveIntFlag(
           ctx.values["expected-version"],
@@ -286,6 +324,17 @@ export const profileWriteCommands = new Map<string, WriteCommand>([
               from: show(p.runtime.reasoningEffort ?? null),
               to: show(effort),
             });
+        }
+        if (
+          avatar !== undefined &&
+          JSON.stringify(avatar) !== JSON.stringify(p.profile.avatar)
+        ) {
+          command.avatar = avatar;
+          changes.push({
+            field: "avatar",
+            from: avatarText(p.profile.avatar),
+            to: avatarText(avatar),
+          });
         }
         instructionChange(current, proposed, changes, diff, gaps, notes);
         if (proposed !== undefined) command.instructions = proposed;

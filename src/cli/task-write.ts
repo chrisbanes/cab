@@ -450,7 +450,7 @@ export const taskWriteCommands = new Map<string, WriteCommand>([
     "task create",
     {
       usage:
-        "task create --project ID --title T (--outcome TEXT|- | --outcome-file FILE) [--ready true|false] [--blocker ID]... [--assignee PROFILE_ID] [--request-id UUID]",
+        "task create --project ID --title T (--outcome TEXT|- | --outcome-file FILE) [--ready true|false] [--blocker ID]... [--agent PROFILE_ID] [--request-id UUID]",
       positionals: 0,
       flags: [
         "project",
@@ -459,7 +459,7 @@ export const taskWriteCommands = new Map<string, WriteCommand>([
         "outcome-file",
         "ready",
         "blocker",
-        "assignee",
+        "agent",
         "request-id",
       ],
       async run(ctx) {
@@ -470,9 +470,7 @@ export const taskWriteCommands = new Map<string, WriteCommand>([
           throw new CliError("usage", "--title T is required.");
         const blockers = (v.blocker ?? []).map((b) => uuidArg(b, "--blocker"));
         const profileId =
-          v.assignee === undefined
-            ? undefined
-            : uuidArg(v.assignee, "--assignee");
+          v.agent === undefined ? undefined : uuidArg(v.agent, "--agent");
         // Last, so every other usage error comes before a read of standard input.
         const outcome = await inlineText(ctx, "outcome");
         if (outcome === undefined)

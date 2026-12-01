@@ -134,7 +134,8 @@ export type Values = {
   instructions?: string | undefined;
   ready?: string | undefined;
   blocker?: string[] | undefined;
-  assignee?: string | undefined;
+  agent?: string | undefined;
+  avatar?: string | undefined;
   to?: string | undefined;
   "message-file"?: string | undefined;
   "answers-file"?: string | undefined;

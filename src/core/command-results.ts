@@ -69,6 +69,8 @@ export const profileCommandResultSchema = z
     instructions: z.string(),
     capabilities: z.string(),
     revoked: sqliteFlag,
+    // Avatar JSON; absent from receipts recorded before avatars.
+    avatar: z.string().nullable().optional(),
   })
   .strict();
 

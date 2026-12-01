@@ -109,6 +109,39 @@ test("configuration journey through the CLI and the shared service", async (t) =
   assert.deepEqual(bearerRead.data, sessionRead.data);
   assert.equal(sessionRead.data.profile.name, "Shared lead v2");
 
+  // An avatar is one emoji or INITIALS:COLOUR; anything else fails before connecting.
+  const avatarDoc = out();
+  r = await ok("ro", [
+    "profile",
+    "prepare",
+    seed.profileId,
+    "--avatar",
+    "sl:teal",
+    "--out",
+    avatarDoc,
+  ]);
+  assert.deepEqual(r.data.document.preview.changes, [
+    { field: "avatar", from: "none", to: "SL:teal" },
+  ]);
+  await ok("rw", ["profile", "apply", "--file", avatarDoc]);
+  assert.match(
+    (await h.run(["profile", "get", seed.profileId, "--connection", "ro"])).out,
+    /^Avatar: +SL:teal$/m,
+  );
+  for (const avatar of ["abc", "SL:plaid", "🦊🦊"]) {
+    const refused = await cli("ro", [
+      "profile",
+      "prepare",
+      seed.profileId,
+      "--avatar",
+      avatar,
+      "--out",
+      out(),
+    ]);
+    assert.equal(refused.code, 2, avatar);
+    assert.match(refused.out, /--avatar takes one emoji/);
+  }
+
   // 2. Shared UI: a browser edit at the pre-edit version conflicts as before.
   const stale = await s.sessionPost("/api/operator/commands", {
     type: "profile.configure",
@@ -178,6 +211,44 @@ test("configuration journey through the CLI and the shared service", async (t) =
     initialAssignment: { assignmentId, profileId },
   });
   assert.equal(task.status, 200);
+  // `--agent` names the task's agent.
+  r = await ok("rw", [
+    "task",
+    "create",
+    "--project",
+    projectId,
+    "--title",
+    "Named agent",
+    "--outcome",
+    "Done",
+    "--ready",
+    "false",
+    "--agent",
+    profileId,
+  ]);
+  assert.equal(
+    d()
+      .leadBindings()
+      .find((b) => b.taskId === r.data.taskId)?.profileId,
+    profileId,
+  );
+  assert.equal(
+    (
+      await cli("rw", [
+        "task",
+        "create",
+        "--project",
+        projectId,
+        "--title",
+        "Bad agent",
+        "--outcome",
+        "Done",
+        "--agent",
+        "not-a-profile",
+      ])
+    ).code,
+    2,
+  );
   doc = out();
   await ok("ro", [
     "profile",

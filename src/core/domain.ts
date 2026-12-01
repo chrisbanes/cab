@@ -45,6 +45,7 @@ import {
   repositorySettingsSchema,
   withdrawChangeRequestsOnReopen,
 } from "./delivery.js";
+import { agentAvatarSchema } from "./agent-avatar.js";
 import {
   DomainConflictError,
   DomainNotFoundError,
@@ -322,6 +323,8 @@ const commandSchema = z.discriminatedUnion("type", [
       revoked: z.boolean().optional(),
       runtime: profileRuntimeSchema.optional(),
       skills: profileSkillsSchema.optional(),
+      // Null clears it. Presentation only, but saved as a profile revision like the name.
+      avatar: agentAvatarSchema.nullable().optional(),
     })
     .strict(),
   z
@@ -861,7 +864,8 @@ export class DomainStore {
           revoked INTEGER NOT NULL CHECK(revoked IN (0,1)),
           summary TEXT NOT NULL DEFAULT '',
           runtime TEXT NOT NULL DEFAULT '{"harness":"codex"}',
-          skills TEXT NOT NULL DEFAULT '{"plugins":[]}'
+          skills TEXT NOT NULL DEFAULT '{"plugins":[]}',
+          avatar TEXT
         );
         CREATE TABLE IF NOT EXISTS profile_revisions (
           profileId TEXT NOT NULL REFERENCES profiles(id), revision INTEGER NOT NULL,
@@ -1058,6 +1062,8 @@ export class DomainStore {
         this.db.exec(
           "ALTER TABLE profiles ADD COLUMN summary TEXT NOT NULL DEFAULT ''",
         );
+      if (!profileColumns.some((column) => column.name === "avatar"))
+        this.db.exec("ALTER TABLE profiles ADD COLUMN avatar TEXT");
       // Profiles written before runtime selection all ran on Codex.
       for (const table of ["profiles", "profile_revisions"])
         if (
@@ -1635,17 +1641,15 @@ export class DomainStore {
           (command.title !== undefined || command.outcome !== undefined))
       )
         review.captureSource(command.taskId);
+      // After the source capture, which the assignment's review context cites.
+      if (command.type === "task.create" && command.initialAssignment)
+        this.ensureLeadAssignmentWithinTransaction(command.taskId);
       if (command.type === "assignment.create")
         review.captureAssignment(
           command.assignmentId,
           command.requesterAssignmentId
             ? `assignment:${command.requesterAssignmentId}`
             : command.actor,
-        );
-      if (command.type === "task.create" && command.initialAssignment)
-        review.captureAssignment(
-          command.initialAssignment.assignmentId,
-          command.actor,
         );
       this.db
         .prepare(
@@ -1998,7 +2002,7 @@ export class DomainStore {
   profiles(): Row[] {
     return this.db
       .prepare(
-        "SELECT id, version, name, summary, capabilities, revoked FROM profiles ORDER BY name",
+        "SELECT id, version, name, summary, capabilities, revoked, avatar FROM profiles ORDER BY name",
       )
       .all() as Row[];
   }
@@ -2112,7 +2116,7 @@ export class DomainStore {
 
   profile(profileId: string): Row {
     return this.required(
-      "SELECT id, version, name, summary, instructions, capabilities, revoked FROM profiles WHERE id = ?",
+      "SELECT id, version, name, summary, instructions, capabilities, revoked, avatar FROM profiles WHERE id = ?",
       id.parse(profileId),
     );
   }
@@ -2906,18 +2910,42 @@ export class DomainStore {
             expectedVersion: Number(this.task(command.taskId).version),
           });
         }
+        // A named agent becomes the task's one agent; without one, the default agent binds
+        // when the task first starts.
         if (command.initialAssignment) {
-          this.apply({
-            type: "assignment.create",
-            key: command.key,
-            actor: command.actor,
-            projectId: command.projectId,
-            taskId: command.taskId,
-            ...command.initialAssignment,
-            brief: `Task: ${command.title}\nOutcome: ${command.outcome}`,
-            resultDestination: "lead",
-            requesterAssignmentId: null,
-          });
+          const { assignmentId, profileId } = command.initialAssignment;
+          if (
+            this.one(
+              "SELECT 1 FROM domain_assignments WHERE id = ? UNION SELECT 1 FROM task_lead_bindings WHERE assignmentId = ?",
+              assignmentId,
+              assignmentId,
+            )
+          )
+            throw new DomainConflictError("Assignment identity already exists");
+          const profile = this.activeProfile(profileId);
+          const project = this.project(command.projectId);
+          if (
+            project.leadProfileId !== profileId &&
+            !this.permittedAgents(
+              command.projectId,
+            ).candidateProfileIds.includes(profileId)
+          )
+            throw new DomainPolicyError(
+              "forbidden",
+              "Agent is not permitted for this project. Add it in Permitted agents in project Settings.",
+            );
+          this.db
+            .prepare(
+              "INSERT INTO task_lead_bindings (taskId, projectId, profileId, profileRevision, instructionsRevision, assignmentId) VALUES (?, ?, ?, ?, ?, ?)",
+            )
+            .run(
+              command.taskId,
+              command.projectId,
+              profileId,
+              present(profile, "version"),
+              present(project, "instructionsRevision"),
+              assignmentId,
+            );
         }
         return this.task(command.taskId);
       }
@@ -3042,7 +3070,7 @@ export class DomainStore {
         this.version(current, command.expectedVersion);
         this.db
           .prepare(
-            "UPDATE profiles SET version = version + 1, name = ?, summary = ?, instructions = ?, capabilities = ?, revoked = ?, runtime = ?, skills = ? WHERE id = ?",
+            "UPDATE profiles SET version = version + 1, name = ?, summary = ?, instructions = ?, capabilities = ?, revoked = ?, runtime = ?, skills = ?, avatar = ? WHERE id = ?",
           )
           .run(
             command.name ?? present(current, "name"),
@@ -3056,6 +3084,9 @@ export class DomainStore {
               command.runtime ?? this.profileRuntime(command.profileId),
             ),
             canonical(command.skills ?? this.profileSkills(command.profileId)),
+            command.avatar === undefined
+              ? present(current, "avatar")
+              : command.avatar && canonical(command.avatar),
             command.profileId,
           );
         this.snapshotProfile(command.profileId);

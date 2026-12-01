@@ -73,6 +73,7 @@ const workspace = (
           summary: "",
           version: 1,
           revoked: o.revoked ?? false,
+          avatar: null,
           runtime: { harness: "codex" },
         },
       ]

@@ -5,7 +5,7 @@ import type { ComposerInput } from "./composer-state.js";
 export const optionalFields = {
   context: "context",
   links: "link",
-  profileId: "assignee",
+  profileId: "agent",
   blockerTaskIds: "dependency",
 } as const;
 
@@ -43,7 +43,7 @@ export function optionalSummary(
       [
         "profileId",
         input.profileId &&
-          `Assignee · ${profile ? `${profile.name ?? "Name unavailable"} (permitted)` : "unavailable"}`,
+          `Agent · ${profile ? `${profile.name ?? "Name unavailable"} (permitted)` : "unavailable"}`,
       ],
       [
         "blockerTaskIds",

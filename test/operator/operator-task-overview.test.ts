@@ -620,7 +620,7 @@ test("optionalSummary counts supplied values and lets errors win", () => {
   assert.deepEqual(chip(full), [
     ["Context · final key bindings", false],
     ["Reference · https://example.com/notes", false],
-    ["Assignee · Eli (permitted)", false],
+    ["Agent · Eli (permitted)", false],
     ["Depends on · Task 0, Task 1", false],
   ]);
   assert.equal(full.fix, null);
@@ -649,7 +649,7 @@ test("optionalSummary counts supplied values and lets errors win", () => {
       {},
       {},
     ).chips[0]?.text,
-    "Assignee · unavailable",
+    "Agent · unavailable",
   );
 });
 

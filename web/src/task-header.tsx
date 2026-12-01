@@ -1,4 +1,5 @@
 import { randomUUID } from "./browser-crypto.js";
+import { AgentChip } from "./agent-chip.js";
 import { Ellipsis } from "lucide-react";
 import {
   type KeyboardEvent,
@@ -342,9 +343,8 @@ export function TaskHeaderActions({
 }
 
 /**
- * One line of state, one reason, the operator action and one identity chip.
- * Only a lead differing from the project default needs a name here. A phone wraps it
- * in reading order instead of truncating.
+ * One line of state, one reason, the operator action, one identity chip and the
+ * task's agent. A phone wraps it in reading order instead of truncating.
  */
 export function TaskStrip({
   data,
@@ -395,11 +395,7 @@ export function TaskStrip({
         ) : (
           <span className="task-source-chip">{identity.label}</span>
         )}
-        {data.lead && data.lead.profileId !== data.project?.leadProfileId && (
-          <span className="task-strip-lead">
-            Lead · {data.lead?.name ?? "Unconfigured"}
-          </span>
-        )}
+        <AgentChip className="task-strip-lead" agent={data.lead} />
       </div>
       {children}
     </div>

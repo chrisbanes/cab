@@ -296,6 +296,8 @@ test("existing profiles read as Codex after migration and unknown runtimes fail 
     // Profiles written before skill plugins enable none, in the profile and its revision.
     assert.deepEqual(domain.profileSkills(profileId), { plugins: [] });
     assert.deepEqual(domain.profileSkills(profileId, 1), { plugins: [] });
+    // Profiles written before avatars have none.
+    assert.equal(domain.profile(profileId).avatar, null);
 
     db.prepare("UPDATE profiles SET runtime = ? WHERE id = ?").run(
       '{"harness":"unknown"}',

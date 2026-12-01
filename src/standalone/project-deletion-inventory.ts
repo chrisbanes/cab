@@ -1159,6 +1159,7 @@ export const projectDeletionInventory = {
       "summary",
       "runtime",
       "skills",
+      "avatar",
     ],
     ownership: "KEEP",
   },

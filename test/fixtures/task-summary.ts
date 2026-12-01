@@ -42,7 +42,7 @@ export function summary(o: Overrides = {}): TaskListSummary {
     lead:
       o.lead === undefined || o.lead === null
         ? null
-        : { profileId: randomUUID(), name: o.lead },
+        : { profileId: randomUUID(), name: o.lead, avatar: null },
     execution: {
       state: o.execution ?? "idle",
       holds: {

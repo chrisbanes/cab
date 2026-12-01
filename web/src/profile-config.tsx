@@ -12,6 +12,7 @@ import {
 } from "./components.js";
 import { useOperatorResource } from "./resource.js";
 import {
+  avatarChanged,
   privateField,
   profileChanges,
   runtimeChanged,
@@ -51,6 +52,9 @@ import {
 } from "./settings.js";
 import type { ConfigurationDraft } from "./settings-state.js";
 import { settingsSectionHref } from "./settings-sections.js";
+import { agentAvatarColors } from "../../src/core/agent-avatar.js";
+import { AgentChip } from "./agent-chip.js";
+import { avatarFromValues, avatarValues } from "./agent-identity.js";
 
 /** New agents start on the first enabled runtime (Codex, then Claude), else Codex. */
 export const defaultHarness = (workspace: SettingsProps["workspace"]) =>
@@ -290,6 +294,36 @@ export function ProfileCreate(p: SettingsProps) {
   );
 }
 
+/** An emoji, or initials on a colour; shown beside the agent's name on every item. */
+function AvatarFields({ draft }: { draft: ConfigurationDraft }) {
+  const avatar = avatarFromValues(draft.values);
+  return (
+    <>
+      <DraftField draft={draft} field="avatarText" label="Avatar" />
+      <DraftField draft={draft} field="avatarColor" label="Initials colour">
+        {agentAvatarColors.map((c) => (
+          <option key={c} value={c}>
+            {c[0]!.toUpperCase() + c.slice(1)}
+          </option>
+        ))}
+      </DraftField>
+      <p className="metadata muted agent-avatar-preview">
+        {avatar !== undefined && (
+          <AgentChip
+            agent={{
+              profileId: "",
+              name: String(draft.values.name ?? ""),
+              avatar,
+            }}
+          />
+        )}{" "}
+        One emoji, or one or two letters on the colour. Leave it empty to use
+        the name's first letter.
+      </p>
+    </>
+  );
+}
+
 export function ProfileConfiguration(p: SettingsProps & { profileId: string }) {
   const { profileId } = p,
     draftKey = `profile.configure:${profileId}`,
@@ -316,6 +350,7 @@ export function ProfileConfiguration(p: SettingsProps & { profileId: string }) {
         capabilities: data.capabilities ?? "",
         replaceCapabilities: false,
         revoked: data.profile.revoked,
+        ...avatarValues(data.profile.avatar),
         ...runtimeValues(data.runtime),
         expectedVersion: String(data.profile.version),
       }
@@ -372,6 +407,9 @@ export function ProfileConfiguration(p: SettingsProps & { profileId: string }) {
         : {}),
       ...(runtimeChanged(data.runtime, v)
         ? { runtime: runtimeCommand(v) }
+        : {}),
+      ...(avatarChanged(data.profile.avatar, v)
+        ? { avatar: avatarFromValues(v) }
         : {}),
     };
   };
@@ -434,6 +472,12 @@ export function ProfileConfiguration(p: SettingsProps & { profileId: string }) {
                               harnessSettings(p.workspace, d.values),
                             )
                           : {}),
+                        ...(avatarFromValues(d.values) === undefined
+                          ? {
+                              avatarText:
+                                "Enter one emoji, or one or two letters or digits.",
+                            }
+                          : {}),
                       },
                       holdSave,
                     )
@@ -441,6 +485,7 @@ export function ProfileConfiguration(p: SettingsProps & { profileId: string }) {
                 >
                   <DraftField draft={d} field="name" label="Agent name" />
                   <DraftField draft={d} field="summary" label="Summary" />
+                  <AvatarFields draft={d} />
                   <div>
                     <Button
                       type="button"

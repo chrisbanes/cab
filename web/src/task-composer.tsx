@@ -159,7 +159,7 @@ export function TaskComposer({
     input.profileId &&
     !fresh.profiles.some((p) => p.id === input.profileId)
   )
-    unavailable.profileId = "Choose a currently permitted assignee.";
+    unavailable.profileId = "Choose a currently permitted agent.";
   if (
     fresh &&
     input.blockerTaskIds.some(
@@ -385,8 +385,8 @@ export function TaskComposer({
                       draftingStart: undefined,
                     });
                     state.notice = staleDraft
-                      ? "Project changed. Assignee and dependency selections were cleared, and the draft for the previous project was ended."
-                      : "Project changed. Assignee and dependency selections were cleared.";
+                      ? "Project changed. Agent and dependency selections were cleared, and the draft for the previous project was ended."
+                      : "Project changed. Agent and dependency selections were cleared.";
                     setDependencyQuery("");
                   }}
                 >
@@ -482,10 +482,10 @@ export function TaskComposer({
                   {error("links")}
                 </label>
                 <label className="field body" htmlFor="composer-profileId">
-                  Assignee
+                  Agent
                   <NativeSelect
                     id="composer-profileId"
-                    aria-label="Assignee"
+                    aria-label="Agent"
                     value={input.profileId}
                     onChange={(e) => edit({ profileId: e.target.value })}
                     disabled={!o || options.state.status !== "fresh"}

@@ -182,7 +182,7 @@ test("Composer shows the inherited panel, one Optional settings panel and the st
   await page.keyboard.press("Enter");
   await page.getByLabel("Optional context").fill("final key bindings");
   await page.getByLabel("Reference links").fill("https://example.com/notes");
-  await page.getByLabel("Assignee").selectOption(leadId);
+  await page.getByLabel("Agent", { exact: true }).selectOption(leadId);
   await page.getByLabel("Command menu task", { exact: true }).check();
   await summary.focus();
   await page.keyboard.press("Space");
@@ -192,7 +192,7 @@ test("Composer shows the inherited panel, one Optional settings panel and the st
   assert.deepEqual(await chips.allInnerTexts(), [
     "Context · final key bindings",
     "Reference · https://example.com/notes",
-    "Assignee · Mira (permitted)",
+    "Agent · Mira (permitted)",
     "Depends on · Command menu task",
   ]);
   assert.equal(await summary.textContent(), "Optional settings · 4 supplied");
@@ -529,10 +529,10 @@ test("Composer predicts start or wait before submission from the same waits", as
   await verdict("Starts now");
 
   // An explicit assignee runs the turn, so its runtime waits replace the lead's.
-  await page.getByLabel("Assignee").selectOption(claude);
+  await page.getByLabel("Agent", { exact: true }).selectOption(claude);
   await verdict("Will wait");
   assert.equal((await labels())[0], "Claude native login unavailable");
-  await page.getByLabel("Assignee").selectOption("");
+  await page.getByLabel("Agent", { exact: true }).selectOption("");
   await verdict("Starts now");
 
   // A paused project leads with its Fix; the dependency is numbered after it.
@@ -666,9 +666,9 @@ test("Composer, post-create line and task detail show a power-supervision hold",
   await held();
   assert.equal(await prediction.getByText(/^Fix:/).count(), 0);
   await page.getByText(/^Optional settings/).click();
-  await page.getByLabel("Assignee").selectOption(worker);
+  await page.getByLabel("Agent", { exact: true }).selectOption(worker);
   await held();
-  await page.getByLabel("Assignee").selectOption("");
+  await page.getByLabel("Agent", { exact: true }).selectOption("");
 
   // The post-create line shows the same hold.
   await page.getByLabel("Task title").fill("Held by power");

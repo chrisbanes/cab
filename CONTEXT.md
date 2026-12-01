@@ -37,8 +37,8 @@ Its identity belongs to cab and is independent of the application hosting it.
 _Avoid_: Board or GitHub Project when referring to the cab container
 
 **Default agent**:
-A project's lead setting: the agent each of its tasks gets, which becomes the task's
-project lead. A task created with an explicit assignee still reports to it.
+A project's lead setting: the agent a task gets when its creator names none, including
+every imported issue. It becomes the task's lead.
 _Avoid_: Routing, assignee chooser
 
 **Permitted agents**:
@@ -284,6 +284,11 @@ _Avoid_: Task owner as a separate accountability role
 **Agent**:
 An operator-defined identity with reusable instructions and execution settings, selected for project leads and task assignments. One agent can serve multiple projects and assignments; each assignment keeps its own conversation history. Its execution settings are validated for the selected runtime. Authentication, personal instructions, skills, plugins, MCP servers and hooks use the service user's native harness setup. Those extensions are trusted and their effects are not confined by cab's action tools. Legacy selections remain historical data, not execution settings.
 _Avoid_: Profile alone, bot identity or assignment when referring to the agent
+
+**Avatar**:
+An agent's mark beside its name on every item: one emoji, or one or two letters on a
+colour. cab stores no picture.
+_Avoid_: Profile picture, icon
 
 **Assignment**:
 A durable unit of an agent's work within a task that can continue across agent conversations.

@@ -285,12 +285,15 @@ test("recovery distinguishes absent and withheld lead and task hold facts", () =
     taskHold: null,
   });
   assert.deepEqual(
-    recoveryTaskFacts({ profileId: "lead", name: null }, { reason: null }),
+    recoveryTaskFacts(
+      { profileId: "lead", name: null, avatar: null },
+      { reason: null },
+    ),
     { lead: "Name unavailable", taskHold: "Reason unavailable" },
   );
   assert.deepEqual(
     recoveryTaskFacts(
-      { profileId: "lead", name: "Lead" },
+      { profileId: "lead", name: "Lead", avatar: null },
       { reason: "Review" },
     ),
     { lead: "Lead", taskHold: "Review" },

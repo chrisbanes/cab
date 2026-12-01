@@ -15,6 +15,7 @@ import {
 } from "../../src/core/domain.js";
 import { materialDigest } from "../../src/core/delivery.js";
 import { Store } from "../../src/core/store.js";
+import { storedAvatar } from "../../src/core/agent-avatar.js";
 
 const p = "10000000-0000-4000-8000-000000000001";
 const q = "10000000-0000-4000-8000-000000000002";
@@ -1201,6 +1202,129 @@ test("rich task creation rolls back invalid setup and preserves legacy omitted-f
   }
 });
 const randomProfile = "20000000-0000-4000-8000-000000000099";
+
+test("a task created naming a permitted agent holds that agent; others get the default agent", () => {
+  const f = fixture();
+  const worker = "20000000-0000-4000-8000-000000000002",
+    outsider = "20000000-0000-4000-8000-000000000003";
+  try {
+    for (const [profileId, name] of [
+      [profile, "Lead"],
+      [worker, "Worker"],
+      [outsider, "Outsider"],
+    ] as const)
+      run(f.domain, {
+        type: "profile.create",
+        actor: "operator",
+        profileId,
+        name,
+        instructions: "private",
+        capabilities: "work",
+      });
+    run(f.domain, {
+      type: "project.create",
+      actor: "operator",
+      projectId: p,
+      name: "Project",
+      leadProfileId: profile,
+    });
+    run(f.domain, {
+      type: "permitted-agents.configure",
+      actor: "operator",
+      projectId: p,
+      expectedVersion: 1,
+      candidateProfileIds: [worker],
+    });
+    const create = (taskId: string, profileId?: string) =>
+      run(f.domain, {
+        type: "task.create",
+        actor: "operator",
+        projectId: p,
+        taskId,
+        title: "Task",
+        outcome: "Ship",
+        ready: false,
+        ...(profileId
+          ? { initialAssignment: { assignmentId: allocated, profileId } }
+          : {}),
+      });
+    assert.throws(
+      () => create(a, outsider),
+      (e) => e instanceof DomainPolicyError && /not permitted/.test(e.message),
+    );
+    assert.equal(f.domain.tasks(p).length, 0);
+    create(a, worker);
+    // The named agent is the task's one agent: its lead binding and only assignment.
+    assert.deepEqual(
+      f.domain
+        .assignments(a)
+        .map((x) => [x.id, x.profileId, x.resultDestination]),
+      [[allocated, worker, "lead"]],
+    );
+    assert.equal(
+      f.domain.leadBindings().find((x) => x.taskId === a)?.assignmentId,
+      allocated,
+    );
+    create(b);
+    assert.equal(f.domain.ensureLeadBinding(b)?.profileId, profile);
+  } finally {
+    f.close();
+  }
+});
+
+test("an agent's avatar is an emoji or initials on a colour, and can be cleared", () => {
+  const f = fixture();
+  try {
+    run(f.domain, {
+      type: "profile.create",
+      actor: "operator",
+      profileId: profile,
+      name: "Lead",
+      instructions: "private",
+      capabilities: "work",
+    });
+    assert.equal(f.domain.profile(profile).avatar, null);
+    const set = (version: number, avatar: unknown) =>
+      run(f.domain, {
+        type: "profile.configure",
+        actor: "operator",
+        profileId: profile,
+        expectedVersion: version,
+        avatar,
+      } as WithoutKey<DomainCommand>);
+    set(1, { emoji: "🦊" });
+    assert.deepEqual(storedAvatar(f.domain.profile(profile).avatar), {
+      emoji: "🦊",
+    });
+    set(2, { initials: "MB", color: "teal" });
+    assert.deepEqual(storedAvatar(f.domain.profile(profile).avatar), {
+      initials: "MB",
+      color: "teal",
+    });
+    for (const invalid of [
+      { emoji: "ab" },
+      { emoji: "🦊🦊" },
+      { initials: "ABC", color: "teal" },
+      { initials: "A", color: "plaid" },
+      { initials: "A" },
+      { url: "https://example.com/a.png" },
+    ])
+      assert.throws(() => set(3, invalid));
+    // Other edits keep it; null clears it.
+    run(f.domain, {
+      type: "profile.configure",
+      actor: "operator",
+      profileId: profile,
+      expectedVersion: 3,
+      summary: "Leads",
+    });
+    assert.notEqual(f.domain.profile(profile).avatar, null);
+    set(4, null);
+    assert.equal(f.domain.profile(profile).avatar, null);
+  } finally {
+    f.close();
+  }
+});
 
 test("committed rich creation replays its original receipt after wakeup failure and policy revocation", () => {
   const f = fixture();

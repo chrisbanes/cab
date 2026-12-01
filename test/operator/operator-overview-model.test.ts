@@ -36,6 +36,7 @@ function item(o: Partial<TaskInboxItem> = {}): TaskInboxItem {
     projectId: randomUUID(),
     projectName: "Project",
     taskTitle: "Task",
+    agent: null,
     requestingAssignmentId: null,
     requesterName: null,
     interactionId: null,

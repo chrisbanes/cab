@@ -5,6 +5,8 @@ import { randomUUID } from "./browser-crypto.js";
  * change on one line. Private values (instructions, guidance, queries, filters, paths and
  * reference names) never appear in a line.
  */
+import type { AgentAvatar } from "../../src/core/agent-avatar.js";
+import { avatarDescription, avatarFromValues } from "./agent-identity.js";
 import type { z } from "zod";
 import type {
   profileConfigurationSchema,
@@ -164,8 +166,16 @@ export function profileChanges(
     lines.push(
       `Runtime: ${runtimeSummary(data.runtime)} → ${runtimeSummary(runtimeCommand(v))}`,
     );
+  const avatar = avatarFromValues(v);
+  if (v.avatarText !== undefined && avatarChanged(data.profile.avatar, v))
+    lines.push(
+      `Avatar: ${avatarDescription(data.profile.avatar)} → ${avatar === undefined ? "invalid" : avatarDescription(avatar)}`,
+    );
   return lines;
 }
+export const avatarChanged = (avatar: AgentAvatar | null, v: Values) =>
+  JSON.stringify(avatarFromValues(v) ?? null) !== JSON.stringify(avatar) ||
+  avatarFromValues(v) === undefined;
 export const runtimeChanged = (runtime: ProfileRuntime, v: Values) =>
   JSON.stringify(runtimeCommand(v)) !== JSON.stringify(runtime);
 

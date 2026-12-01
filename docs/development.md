@@ -470,7 +470,9 @@ name, version and preview digest. The service rechecks every confirmation atomic
    (`integrity-mismatch`, exit 5) leaves no file.
 
 5. Configuration changes, with a read/write credential to apply:
-   - `profile prepare PROFILE_ID`, `profile prepare-create`, `project prepare
+   - `profile prepare PROFILE_ID` (`--avatar EMOJI|INITIALS:COLOUR|none` sets the
+     agent's avatar: one emoji, or one or two letters or digits with a colour such as
+     `MB:teal`; anything else is refused before sending), `profile prepare-create`, `project prepare
      PROJECT_ID`, `project prepare-create`, `project prepare-permitted-agents PROJECT_ID`
      (`--permitted-agents ID,ID|none`), and
      `capacity prepare` read the current state and write a change document with mode
@@ -738,7 +740,7 @@ name, version and preview digest. The service rechecks every confirmation atomic
    work with either scope; the rest need a read/write credential (a read-only one
    exits 3 before anything is sent):
    - `task create --project ID --title T (--outcome TEXT|- | --outcome-file FILE)
-     [--ready true|false] [--blocker ID]... [--assignee PROFILE_ID]`, `task configure
+     [--ready true|false] [--blocker ID]... [--agent PROFILE_ID]`, `task configure
      TASK_ID [--expected-version N] [--title T] [--outcome TEXT|- | --outcome-file
      FILE] [--ready true|false]` and `task add-dependency|remove-dependency TASK_ID
      --blocker ID --expected-version N`. `--outcome -` reads standard input (text
@@ -748,7 +750,9 @@ name, version and preview digest. The service rechecks every confirmation atomic
      before anything is sent. `task create` is ready unless `--ready false`.
      `task configure` without `--expected-version` sends the version of the task read
      it already makes; an edit between that read and the send is a `conflict` (exit
-     4). A lost reply is an unknown outcome (exit 6): repeat the command with the printed
+     4). `--agent` names the task's agent: the project's default agent or one of its
+     permitted agents (`forbidden`, exit 3, otherwise); without it the task gets the
+     default agent. A lost reply is an unknown outcome (exit 6): repeat the command with the printed
      `--request-id` and `--expected-version` to settle it. The same command without
      them reads the current version, which is a new request if the lost one applied
      and the same request if it did not; if it applied, the old `--request-id` alone is

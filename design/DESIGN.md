@@ -102,6 +102,12 @@ badge with a symbol and a word.
 Project identity uses a small square dot per project, coloured from `--accent-text`,
 `--fg-2` and `--fg-3`; it is never a state colour.
 
+Agent identity is a 20px round avatar before the agent's name (`AgentChip`): its
+emoji on `--raised`, or one or two letters on one of nine avatar hues (gray, red,
+orange, amber, green, teal, blue, violet, pink). Each hue is an OKLCH pair from its
+hue angle (light ground L 0.92 with text L 0.40, dark ground L 0.36 with text L 0.93),
+so initials stay legible in both themes. Avatar hues carry no state meaning.
+
 Code and evidence views take their colours from the tokens in both themes; the
 changed-files tree uses `--ok` for added, `--risk` for deleted, `--accent-text` for
 modified and renamed, `--fg-3` for ignored and untracked, and `--focus` for the
