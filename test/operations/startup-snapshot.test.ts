@@ -1079,7 +1079,7 @@ function restoreRequestSchema21(db: DatabaseSync) {
 /** The schema digest each migration level created. Append an entry with every level bump. */
 const SCHEMA_PINS: Record<number, string> = {
   // The change requests agents opened themselves and registered.
-  41: "PENDING",
+  41: "2f431682227fb74bac7c332cf8360b430b243f4b2f731a49765a6b3aae16596c",
   // Routing and delegation removed: no routing wake indexes; cab records a withdrawal.
   40: "dd01ad5c3ca50de8ca9ee7ecfc8edb1ac3dc023e07c61a9072edf53e032a285d",
   // What settled a closed task's leftover execution.
