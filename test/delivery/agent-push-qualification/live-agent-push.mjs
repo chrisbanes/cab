@@ -408,7 +408,7 @@ try {
   await service.provisionTask(taskId);
   const binding = await service.taskWorkspace(taskId);
   workspace = binding?.path;
-  const checkout = binding?.repositories?.[0]?.path;
+  const checkout = binding?.repositories?.[0]?.workspacePath;
   if (!workspace || !checkout) throw new Error("no task workspace");
   if (relative(workspace, checkout) !== dir)
     throw new Error("the task repository is not in repo-1");
