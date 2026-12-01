@@ -253,6 +253,8 @@ export interface DomainCommandResultMap {
   "project.delete": z.output<typeof projectDeletionCommandResultSchema>;
   "task.create": z.output<typeof taskCommandResultSchema>;
   "task.configure": z.output<typeof taskCommandResultSchema>;
+  "task.snooze": z.output<typeof taskCommandResultSchema>;
+  "task.priority.set": z.output<typeof taskCommandResultSchema>;
   "profile.create": z.output<typeof legacyProfileCommandResultSchema>;
   "profile.configure": z.output<typeof legacyProfileCommandResultSchema>;
   "permitted-agents.configure": z.output<
@@ -397,6 +399,8 @@ function parseCommandOutcome(
       };
     case "task.create":
     case "task.configure":
+    case "task.snooze":
+    case "task.priority.set":
     case "github.place":
     case "source.review":
     case "dependency.add":

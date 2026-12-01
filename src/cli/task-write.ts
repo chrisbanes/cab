@@ -23,6 +23,7 @@ import {
 } from "../operator/task-presentation.js";
 import { cliFix, type Wait, waitLabels } from "../operator/wait-reasons.js";
 import { builtInProject } from "../core/project-names.js";
+import { taskPriorities } from "../core/task-priority.js";
 import { uuidArg } from "./browse.js";
 import {
   boolFlag,
@@ -294,12 +295,14 @@ async function domainTaskWrite(
   fields: Record<string, unknown>,
   summary: string,
   notes: string[],
+  /** Snooze and priority take no version: they don't change the task's text. */
+  fenced = true,
 ) {
   const session = await connectWrite(ctx, TASK_WRITE);
   const read = (await readTask(session, taskId)).data.task;
   const { projectId } = read;
   // An omitted --expected-version is the version this read saw.
-  const filled = fields.expectedVersion === undefined;
+  const filled = fenced && fields.expectedVersion === undefined;
   if (filled) fields = { ...fields, expectedVersion: read.version };
   const scope = `project:${projectId}`;
   const { key, digest, reused } = await chooseKey(
@@ -319,7 +322,7 @@ async function domainTaskWrite(
         command: exactCommand({ type, projectId, taskId, ...fields }, key),
         match: (r) => isTask(r, taskId),
       }),
-    taskVersion(session, taskId, fields.expectedVersion as number),
+    taskVersion(session, taskId, fields.expectedVersion as number | undefined),
   ).catch((error: unknown) => {
     // The settling retry must carry the version this attempt sent, or its digest differs.
     if (filled)
@@ -636,6 +639,100 @@ export const taskWriteCommands = new Map<string, WriteCommand>([
       },
     },
   ]),
+  [
+    "task snooze",
+    {
+      usage: "task snooze TASK_ID --until TIME [--request-id UUID]",
+      positionals: 1,
+      flags: ["until", "request-id"],
+      async run(ctx) {
+        const taskId = uuidArg(ctx.positionals[2] ?? "", "TASK_ID");
+        // A zone is required: Date.parse reads a time without one as local or as UTC.
+        const raw = ctx.values.until ?? "";
+        const until =
+          /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})$/.test(
+            raw,
+          )
+            ? Date.parse(raw)
+            : Number.NaN;
+        if (!Number.isSafeInteger(until) || until <= 0)
+          throw new CliError(
+            "usage",
+            "--until TIME is required: an ISO 8601 time with Z or an offset, such as 2026-12-02T09:00:00Z.",
+          );
+        return domainTaskWrite(
+          ctx,
+          taskId,
+          "task.snooze",
+          { until },
+          `Snoozed task ${taskId} until ${new Date(until).toISOString()}`,
+          [
+            "It leaves Needs you, and sends no notification, until then; nothing is answered or dismissed.",
+            "Reverse with 'task unsnooze'.",
+          ],
+          false,
+        );
+      },
+    },
+  ],
+  [
+    "task unsnooze",
+    {
+      usage: "task unsnooze TASK_ID [--request-id UUID]",
+      positionals: 1,
+      flags: ["request-id"],
+      async run(ctx) {
+        const taskId = uuidArg(ctx.positionals[2] ?? "", "TASK_ID");
+        return domainTaskWrite(
+          ctx,
+          taskId,
+          "task.snooze",
+          { until: null },
+          `Ended the snooze of task ${taskId}`,
+          ["Reverse with 'task snooze --until TIME'."],
+          false,
+        );
+      },
+    },
+  ],
+  [
+    "task priority",
+    {
+      usage: `task priority TASK_ID (--level ${taskPriorities.join("|")} | --agent-decides) [--request-id UUID]`,
+      positionals: 1,
+      flags: ["level", "agent-decides", "request-id"],
+      async run(ctx) {
+        const taskId = uuidArg(ctx.positionals[2] ?? "", "TASK_ID");
+        const release = ctx.values["agent-decides"] === true;
+        const level = taskPriorities.find((p) => p === ctx.values.level);
+        if (
+          release === (ctx.values.level !== undefined) ||
+          (!release && !level)
+        )
+          throw new CliError(
+            "usage",
+            `Pass exactly one of --level (${taskPriorities.join(", ")}) or --agent-decides.`,
+          );
+        return domainTaskWrite(
+          ctx,
+          taskId,
+          "task.priority.set",
+          { priority: level ?? null },
+          release
+            ? `Task ${taskId}'s agent can set its priority again`
+            : `Set task ${taskId} priority to ${level}`,
+          release
+            ? [
+                "The priority stays until its agent changes it. Reverse with 'task priority --level'.",
+              ]
+            : [
+                "Orders Needs you, not which turn runs next. An agent can't change a priority you set; 'task priority --agent-decides' hands it back.",
+              ],
+          false,
+        );
+      },
+    },
+  ],
   [
     "task message",
     {

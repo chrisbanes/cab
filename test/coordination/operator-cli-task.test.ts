@@ -17,6 +17,7 @@ import {
   startCliOperator,
 } from "../fixtures/operator-cli.js";
 import { seedReviewTask } from "../fixtures/task-review.js";
+import { seedOwnQuestion } from "../fixtures/questions.js";
 
 type Operator = Awaited<ReturnType<typeof startCliOperator>>;
 
@@ -1762,5 +1763,114 @@ test("the task state suffix names what a closure hold waits on", () => {
   assert.equal(
     closureSuffix("completed", { kind: "change-request", number: 1 }),
     " (closed at source)",
+  );
+});
+
+test("task snooze, task unsnooze and task priority send their flags and task get prints them", async (t) => {
+  const o = await startCliOperator(t);
+  const { cli, s, d } = o;
+  const until = new Date(Date.now() + 3_600_000);
+  until.setUTCMilliseconds(0);
+  let r = await cli("rw", [
+    "task",
+    "snooze",
+    s.taskId,
+    "--until",
+    until.toISOString(),
+  ]);
+  assert.equal(r.code, 0, r.out);
+  assert.equal(d.taskInbox(s.taskId).snoozedUntil, until.getTime());
+  const human = await o.h.run(["task", "get", s.taskId, "--connection", "ro"]);
+  assert.equal(human.code, 0, human.err);
+  assert.ok(
+    human.out.includes(`\nSnoozed: until ${until.toISOString()}\n`),
+    human.out,
+  );
+  r = await cli("rw", ["task", "unsnooze", s.taskId]);
+  assert.equal(r.code, 0, r.out);
+  assert.equal(d.taskInbox(s.taskId).snoozedUntil, null);
+  // A missing or unreadable time, or one without a zone, is a usage error, sent nowhere.
+  const sent = posts(o);
+  for (const args of [
+    [],
+    ["--until", "next tuesday-ish"],
+    ["--until", "2099-12-02T09:00"],
+  ]) {
+    r = await cli("rw", ["task", "snooze", s.taskId, ...args]);
+    assert.equal(r.code, 2, r.out);
+  }
+  r = await cli("rw", ["task", "priority", s.taskId, "--level", "critical"]);
+  assert.equal(r.code, 2, r.out);
+  assert.equal(posts(o), sent);
+  r = await cli("rw", ["task", "priority", s.taskId, "--level", "urgent"]);
+  assert.equal(r.code, 0, r.out);
+  assert.deepEqual(d.taskInbox(s.taskId), {
+    priority: "urgent",
+    prioritySetBy: "operator",
+    snoozedUntil: null,
+  });
+  const after = await o.h.run(["task", "get", s.taskId, "--connection", "ro"]);
+  assert.ok(after.out.includes("\nPriority: urgent (set by you)\n"), after.out);
+  assert.ok(!after.out.includes("Snoozed:"), after.out);
+  r = await cli("rw", ["task", "priority", s.taskId, "--agent-decides"]);
+  assert.equal(r.code, 0, r.out);
+  assert.deepEqual(d.taskInbox(s.taskId), {
+    priority: "urgent",
+    prioritySetBy: null,
+    snoozedUntil: null,
+  });
+  r = await cli("rw", [
+    "task",
+    "priority",
+    s.taskId,
+    "--agent-decides",
+    "--level",
+    "low",
+  ]);
+  assert.equal(r.code, 2, r.out);
+});
+
+test("task list --snoozed lists snoozed tasks with priority and when each returns; inbox dismiss names a snoozed item's task", async (t) => {
+  const o = await startCliOperator(t);
+  const { cli } = o;
+  const q = await seedOwnQuestion(o.s.f as never);
+  const until = new Date(Date.now() + 3_600_000);
+  until.setUTCMilliseconds(0);
+  let r = await cli("rw", [
+    "task",
+    "snooze",
+    q.taskId,
+    "--until",
+    until.toISOString(),
+  ]);
+  assert.equal(r.code, 0, r.out);
+  r = await cli("ro", ["task", "list", "--snoozed"]);
+  assert.equal(r.code, 0, r.out);
+  assert.deepEqual(
+    r.json().data.tasks.map((t: { id: string }) => t.id),
+    [q.taskId],
+  );
+  const human = await o.h.run([
+    "task",
+    "list",
+    "--snoozed",
+    "--connection",
+    "ro",
+  ]);
+  assert.equal(human.code, 0, human.err);
+  assert.match(human.out, /Priority\s+Snoozed until/);
+  assert.ok(human.out.includes(`normal    ${until.toISOString()}`), human.out);
+  r = await cli("rw", [
+    "inbox",
+    "dismiss",
+    q.interactionId,
+    "--expected-revision",
+    "1",
+  ]);
+  assert.equal(r.code, 4, r.out);
+  assert.equal(r.json().error.code, "conflict");
+  assert.match(
+    r.json().error.message,
+    new RegExp(`snoozed with task ${q.taskId}`),
   );
 });

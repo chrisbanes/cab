@@ -962,3 +962,123 @@ test("each task lists under one Inbox tab: a task with an actionable Inbox reque
   });
   assert.equal((await tabs())[question.taskId], "in-progress");
 });
+test("a snooze hides an item from Needs you and the actionable Inbox until its time passes or it ends; priority orders Needs you", async (t) => {
+  const f = await createOperatorFixture();
+  t.after(() => f.close());
+  const older = await seedOwnQuestion(f, undefined, "Older", "Older project"),
+    newer = await seedOwnApproval(f, "Newer", "Newer project");
+  const api = new OperatorApi(f.service, [f.directory]);
+  const summary = async (taskId: string) =>
+    (await api.readTaskListPage()).data.tasks.find((t) => t.id === taskId)!;
+  const order = async () =>
+    (await api.readInbox()).data.items.flatMap((i) =>
+      "taskId" in i ? [i.taskId] : [],
+    );
+  const command = (taskId: string, projectId: string, body: object) =>
+    api.execute({
+      key: randomUUID(),
+      projectId,
+      taskId,
+      ...body,
+    } as never);
+  // Same urgency and priority keep the existing order, until a priority lifts the later one.
+  const [first, second] = (await order()).map((id) =>
+    id === older.taskId ? older : newer,
+  ) as [typeof older | typeof newer, typeof older | typeof newer];
+  assert.notEqual(first.taskId, second.taskId);
+  await command(second.taskId, second.projectId, {
+    type: "task.priority.set",
+    priority: "high",
+  });
+  assert.deepEqual(await order(), [second.taskId, first.taskId]);
+  assert.equal((await summary(second.taskId)).priority, "high");
+  assert.equal((await summary(second.taskId)).prioritySetBy, "operator");
+  assert.equal((await summary(first.taskId)).prioritySetBy, null);
+  assert.equal((await summary(first.taskId)).priority, "normal");
+  // A time already past is refused.
+  await assert.rejects(
+    command(older.taskId, older.projectId, {
+      type: "task.snooze",
+      until: Date.now() - 1,
+    }),
+    (e: unknown) => e instanceof OperatorApiError && e.status === 400,
+  );
+  const until = Date.now() + 60_000;
+  await command(older.taskId, older.projectId, { type: "task.snooze", until });
+  assert.equal((await summary(older.taskId)).inboxTab, "in-progress");
+  assert.equal((await summary(older.taskId)).snoozedUntil, until);
+  assert.deepEqual(await order(), [newer.taskId]);
+  // The Snoozed view's read, and an Inbox read that asks for snoozed requests too.
+  assert.deepEqual(
+    (
+      await api.readTaskListPage(new URLSearchParams({ snoozed: "true" }))
+    ).data.tasks.map((t) => t.id),
+    [older.taskId],
+  );
+  assert.ok(
+    (
+      await api.readInbox(new URLSearchParams({ snoozed: "include" }))
+    ).data.items.some((i) => "taskId" in i && i.taskId === older.taskId),
+  );
+  // Its request is not answered or dismissed: it stays actionable.
+  assert.equal(
+    (await api.readInbox(new URLSearchParams({ status: "dismissed" }))).data
+      .items.length,
+    0,
+  );
+  await command(older.taskId, older.projectId, {
+    type: "task.snooze",
+    until: null,
+  });
+  assert.equal((await summary(older.taskId)).inboxTab, "needs-you");
+  assert.equal((await summary(older.taskId)).snoozedUntil, null);
+  // A snooze whose time passes returns the item without any command.
+  await command(older.taskId, older.projectId, {
+    type: "task.snooze",
+    until: Date.now() + 1_000,
+  });
+  assert.equal((await summary(older.taskId)).inboxTab, "in-progress");
+  await new Promise((resolve) => setTimeout(resolve, 1_500));
+  assert.equal((await summary(older.taskId)).inboxTab, "needs-you");
+  assert.equal((await summary(older.taskId)).snoozedUntil, null);
+  assert.deepEqual(await order(), [second.taskId, first.taskId]);
+  // The operator hands the priority back: it stays, and its agent may change it again.
+  await command(second.taskId, second.projectId, {
+    type: "task.priority.set",
+    priority: null,
+  });
+  assert.equal((await summary(second.taskId)).priority, "high");
+  assert.equal((await summary(second.taskId)).prioritySetBy, null);
+  const d = f.service.domain();
+  d.execute({
+    type: "task.priority.set",
+    key: randomUUID(),
+    actor: "agent",
+    agentTaskId: second.taskId,
+    projectId: second.projectId,
+    taskId: second.taskId,
+    priority: "low",
+  });
+  assert.equal((await summary(second.taskId)).priority, "low");
+  // A closed task can't be snoozed; its snooze can still be ended.
+  d.execute({
+    type: "task.configure",
+    actor: "operator",
+    key: randomUUID(),
+    projectId: first.projectId,
+    taskId: first.taskId,
+    expectedVersion: Number(d.task(first.taskId).version),
+    state: "done",
+  });
+  await assert.rejects(
+    command(first.taskId, first.projectId, {
+      type: "task.snooze",
+      until: Date.now() + 60_000,
+    }),
+    (e: unknown) => e instanceof OperatorApiError && e.status === 400,
+  );
+  await command(first.taskId, first.projectId, {
+    type: "task.snooze",
+    until: null,
+  });
+});

@@ -5,6 +5,7 @@ import {
   type TaskListSummary,
 } from "../../src/operator/contracts.js";
 import type { InboxTab } from "../../src/operator/attention.js";
+import type { TaskPriority } from "../../src/core/task-priority.js";
 
 export type Overrides = {
   title?: string;
@@ -23,6 +24,8 @@ export type Overrides = {
   projectName?: string | null;
   openBlockers?: object[];
   inboxTab?: InboxTab;
+  priority?: TaskPriority;
+  snoozedUntil?: number | null;
 };
 /** A parsed task-list summary with only the facts a presentation test names. */
 export function summary(o: Overrides = {}): TaskListSummary {
@@ -90,5 +93,8 @@ export function summary(o: Overrides = {}): TaskListSummary {
     attention: { codes: o.codes ?? [], count: o.codes?.length ?? 0 },
     inboxTab:
       o.inboxTab ?? ((o.state ?? "open") === "open" ? "in-progress" : "closed"),
+    priority: o.priority ?? "normal",
+    prioritySetBy: null,
+    snoozedUntil: o.snoozedUntil ?? null,
   });
 }

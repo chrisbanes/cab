@@ -108,6 +108,11 @@ test("the Inbox is home: old addresses land on it, its tabs list items by state,
   await panel.getByRole("link", { name: "Ship the release" }).waitFor();
   assert.equal(await focusedId(page), "inbox-tab-closed");
   assert.deepEqual(await agents(), ["Task lead"]);
+  // Snoozed sits beside the tabs, in the same keyboard order.
+  await page.keyboard.press("ArrowRight");
+  await page.waitForURL(`${web.origin}/inbox?tab=snoozed`);
+  await panel.getByText("No snoozed items.").waitFor();
+  assert.equal(await focusedId(page), "inbox-tab-snoozed");
   await page.keyboard.press("ArrowRight");
   await page.waitForURL(`${web.origin}/inbox`);
   await page
@@ -115,8 +120,8 @@ test("the Inbox is home: old addresses land on it, its tabs list items by state,
     .waitFor();
   assert.equal(await focusedId(page), "inbox-tab-needs-you");
   await page.keyboard.press("End");
-  await page.waitForURL(`${web.origin}/inbox?tab=closed`);
-  assert.equal(await focusedId(page), "inbox-tab-closed");
+  await page.waitForURL(`${web.origin}/inbox?tab=snoozed`);
+  assert.equal(await focusedId(page), "inbox-tab-snoozed");
   await page.keyboard.press("Home");
   await page.waitForURL(`${web.origin}/inbox`);
   assert.equal(await focusedId(page), "inbox-tab-needs-you");
@@ -125,11 +130,14 @@ test("the Inbox is home: old addresses land on it, its tabs list items by state,
     await tabs
       .getByRole("tab")
       .evaluateAll((els) => els.map((e) => e.getAttribute("tabindex"))),
-    ["0", "-1", "-1"],
+    ["0", "-1", "-1", "-1"],
   );
 
   // Back returns to the previous tab.
   await page.goBack();
+  await page.waitForURL(`${web.origin}/inbox?tab=snoozed`);
+  await panel.getByText("No snoozed items.").waitFor();
+  await tab("Closed").click();
   await page.waitForURL(`${web.origin}/inbox?tab=closed`);
   await panel.getByRole("link", { name: "Ship the release" }).waitFor();
 
@@ -330,4 +338,75 @@ test("Dismiss takes an item's requests out of Needs you, and Restore brings them
   await page.goto(`${web.origin}/inbox`);
   await row.getByText("1 more request", { exact: true }).waitFor();
   assert.match((await needsYou.textContent()) ?? "", /2 items/);
+});
+
+test("Snooze moves an item from Needs you to Snoozed until a chosen time, End snooze brings it back, and priority leads Needs you", async (_t, j) => {
+  const f = await j.start("fixture.create", () =>
+    createOperatorFixture(undefined, undefined, j.fixtureOptions),
+  );
+  let browser: Browser | undefined;
+  j.cleanup(
+    (primary) => f.close(browser, primary),
+    "fixture.close",
+    () => f.lifecycle.steps,
+  );
+  const first = await seedOwnQuestion(f, undefined, "Snooze me"),
+    second = await seedOwnQuestion(f, undefined, "Stay put", "Second");
+  const web = await j.start("fixture.web", () => f.startWeb());
+  browser = await j.start("browser.launch", () => chromium.launch());
+  const page = await browser.newPage({
+    viewport: { width: 1366, height: 900 },
+  });
+  j.observe(page);
+  page.setDefaultTimeout(5000);
+  await page.goto(
+    `${web.origin}/inbox?task=${first.taskId}&request=${first.interactionId}`,
+  );
+  await page.getByLabel("Password").fill(web.password);
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  const row = (taskId: string) =>
+    page.locator(`.inbox-row[data-row-key="item:${taskId}"]`);
+  await row(first.taskId).waitFor();
+
+  // Priority: chosen, then set; Urgent shows on the row and puts it first. Focus stays put.
+  await page.getByLabel("Priority").selectOption("urgent");
+  const setPriority = page.getByRole("button", { name: "Set priority" });
+  await setPriority.click();
+  await row(first.taskId).getByText("Urgent priority").waitFor();
+  assert.equal(
+    await setPriority.evaluate((el) => el === document.activeElement),
+    true,
+  );
+  assert.equal(
+    await page.locator(".inbox-row").first().getAttribute("data-row-key"),
+    `item:${first.taskId}`,
+  );
+
+  // A time in the past can't be sent; the default (09:00 tomorrow) can.
+  const until = page.getByLabel("Snooze until"),
+    snooze = page.getByRole("button", { name: "Snooze", exact: true });
+  const chosen = await until.inputValue();
+  await until.fill("2020-01-01T09:00");
+  await snooze.click();
+  await page.getByText(/^That time has passed/).waitFor();
+  await until.fill(chosen);
+  await snooze.click();
+  await page.getByText(/^Snoozed\. Nothing was answered/).waitFor();
+  await page.goto(`${web.origin}/inbox`);
+  await row(second.taskId).waitFor();
+  assert.equal(await row(first.taskId).count(), 0);
+  const snoozedTab = page.getByRole("tab", { name: /^Snoozed/ });
+  assert.match((await snoozedTab.textContent()) ?? "", /1 item/);
+
+  // Snoozed lists it with when it returns; End snooze returns it to Needs you.
+  await snoozedTab.click();
+  await page.waitForURL(`${web.origin}/inbox?tab=snoozed`);
+  assert.equal(await focusedId(page), "inbox-tab-snoozed");
+  const panel = page.getByRole("tabpanel");
+  await panel.getByRole("link", { name: "Snooze me" }).waitFor();
+  await panel.getByText(/^Snoozed until /).waitFor();
+  await panel.getByRole("button", { name: "End snooze" }).click();
+  await panel.getByText("No snoozed items.").waitFor();
+  await page.getByRole("tab", { name: /^Needs you/ }).click();
+  await row(first.taskId).waitFor();
 });

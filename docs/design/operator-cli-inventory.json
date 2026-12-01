@@ -769,6 +769,48 @@
       "gap": "Exercised only through the in-process CLI against a real loopback service with fixture runtimes: not through the installed binary in the live journey, and no second machine or private HTTPS (prerequisite unavailable: no second trusted machine was granted)."
     },
     {
+      "id": "task snooze",
+      "kind": "command",
+      "area": "task",
+      "scenarios": ["CLI02"],
+      "evidence": ["test/coordination/operator-cli-task.test.ts"],
+      "effect": "Hides the task from Needs you, the actionable Inbox and push notifications until --until; nothing is answered or dismissed; the reverse of unsnooze.",
+      "denial": "A read-only credential exits 3 and a direct read-only bearer post is 403.",
+      "revision": "n/a: unfenced; it leaves the task version unchanged.",
+      "retry": "n/a: no retry case beyond the shared journal rules covered in operator-cli-write.",
+      "observation": "synthetic",
+      "state": "bounded",
+      "gap": "Exercised only through the in-process CLI against a real loopback service with fixture runtimes: not through the installed binary in the live journey, and no second machine or private HTTPS (prerequisite unavailable: no second trusted machine was granted)."
+    },
+    {
+      "id": "task unsnooze",
+      "kind": "command",
+      "area": "task",
+      "scenarios": ["CLI02"],
+      "evidence": ["test/coordination/operator-cli-task.test.ts"],
+      "effect": "Ends a task's snooze, returning it to Needs you if it has a request; the reverse of snooze.",
+      "denial": "A read-only credential exits 3 and a direct read-only bearer post is 403.",
+      "revision": "n/a: unfenced; it leaves the task version unchanged.",
+      "retry": "n/a: no retry case beyond the shared journal rules covered in operator-cli-write.",
+      "observation": "synthetic",
+      "state": "bounded",
+      "gap": "Exercised only through the in-process CLI against a real loopback service with fixture runtimes: not through the installed binary in the live journey, and no second machine or private HTTPS (prerequisite unavailable: no second trusted machine was granted)."
+    },
+    {
+      "id": "task priority",
+      "kind": "command",
+      "area": "task",
+      "scenarios": ["CLI02"],
+      "evidence": ["test/coordination/operator-cli-task.test.ts"],
+      "effect": "Sets the task's priority, which orders Needs you; an agent cannot change it back.",
+      "denial": "A read-only credential exits 3 and a direct read-only bearer post is 403.",
+      "revision": "n/a: unfenced; it leaves the task version unchanged.",
+      "retry": "n/a: no retry case beyond the shared journal rules covered in operator-cli-write.",
+      "observation": "synthetic",
+      "state": "bounded",
+      "gap": "Exercised only through the in-process CLI against a real loopback service with fixture runtimes: not through the installed binary in the live journey, and no second machine or private HTTPS (prerequisite unavailable: no second trusted machine was granted)."
+    },
+    {
       "id": "task message",
       "kind": "command",
       "area": "task",

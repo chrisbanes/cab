@@ -278,6 +278,8 @@ export function commandReceipt(
         };
       case "task.create":
       case "task.configure":
+      case "task.snooze":
+      case "task.priority.set":
       case "source.review":
       case "dependency.add":
       case "dependency.remove":

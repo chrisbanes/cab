@@ -107,6 +107,8 @@ const cases = {
   },
   "task.create": task,
   "task.configure": task,
+  "task.snooze": task,
+  "task.priority.set": task,
   "profile.create": profile,
   "profile.configure": profile,
   "permitted-agents.configure": {

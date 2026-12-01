@@ -469,11 +469,27 @@ function inboxVisibilityCommand(action: "dismiss" | "restore"): WriteCommand {
         } while (!item && cursor);
         if (item) break;
       }
-      if (!item)
+      if (!item) {
+        // A snoozed task's requests are hidden from the Inbox read; say so rather than "not found".
+        const snoozed = (
+          await session.client.get(
+            "/api/operator/inbox?snoozed=include",
+            inboxReadSchema,
+          )
+        ).data.items.find((i) => i.id === itemId);
+        if (snoozed && "taskId" in snoozed)
+          throw new CliError(
+            "conflict",
+            `Inbox item ${itemId} is snoozed with task ${snoozed.taskId}.`,
+            {
+              fix: `Run 'cab task unsnooze ${snoozed.taskId}' to show it again, then retry.`,
+            },
+          );
         throw new CliError(
           "not-found",
           "No visible Inbox item has that identity.",
         );
+      }
       const scope =
         item.kind === "runtime"
           ? `system:runtime:${item.harness}`

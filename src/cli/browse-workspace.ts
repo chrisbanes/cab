@@ -346,7 +346,7 @@ const profileGet: BrowseCommand = {
 
 const taskListCommand: BrowseCommand = {
   usage:
-    "task list [--project ID] [--state open|done|cancelled] [--limit N] [--cursor TOKEN]",
+    "task list [--project ID] [--state open|done|cancelled] [--snoozed] [--limit N] [--cursor TOKEN]",
   positionals: 0,
   capabilities: ["cli.identity", "task.list"],
   async run(ctx) {
@@ -358,12 +358,13 @@ const taskListCommand: BrowseCommand = {
       "--state",
     );
     const limit = pageLimit(values, { serverMax: 100 });
-    const q = cursorQuery({ project, state });
+    const snoozed = values.snoozed ? "true" : undefined;
+    const q = cursorQuery({ project, state, snoozed });
     const cursor = decodeCursor(values.cursor, "task list", q);
     const client = await ctx.connect();
     const read = await readWithCursor(!!cursor, () =>
       client.get(
-        `${API}/task-list?${query({ limit: limit.limit, cursor: cursor?.c, projectId: project, state })}`,
+        `${API}/task-list?${query({ limit: limit.limit, cursor: cursor?.c, projectId: project, state, snoozed })}`,
         taskListPageSchema,
       ),
     );
@@ -395,6 +396,8 @@ const taskListCommand: BrowseCommand = {
               "State",
               "Next",
               "Agent",
+              "Priority",
+              ...(snoozed ? ["Snoozed until"] : []),
               "Task id",
             ],
             page.tasks.map((t) => {
@@ -405,6 +408,10 @@ const taskListCommand: BrowseCommand = {
                 `${column}${closureSuffix(t.source?.closure, t.source?.closureWait)}`,
                 nextText(t.attention.codes, column).text,
                 t.lead ? oneLine(t.lead.name, 30) : "none",
+                t.priority,
+                ...(snoozed && t.snoozedUntil !== null
+                  ? [new Date(t.snoozedUntil).toISOString()]
+                  : []),
                 t.id,
               ];
             }),

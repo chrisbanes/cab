@@ -425,6 +425,41 @@ const ledger = (f: {
   return keys;
 };
 
+test("a snoozed item sends nothing until its snooze ends, then exactly one new push", async () => {
+  const x = await pushFixture();
+  try {
+    x.subscribe();
+    await x.tick();
+    const q = await seedOwnQuestion(x.f);
+    await x.tick();
+    assert.equal(x.fake.requests.length, 1);
+    const snooze = (until: number | null) =>
+      x.api.execute({
+        type: "task.snooze",
+        key: randomUUID(),
+        projectId: q.projectId,
+        taskId: q.taskId,
+        until,
+      });
+    // A complete read while it is snoozed leaves it out, so it is new when it returns.
+    await snooze(Date.now() + 1_000);
+    await x.tick();
+    assert.deepEqual(ledger(x.f), []);
+    await new Promise((resolve) => setTimeout(resolve, 1_200));
+    await x.tick();
+    await x.tick();
+    assert.equal(x.fake.requests.length, 2, "its return is announced once");
+    // Ending a snooze early announces it the same way.
+    await snooze(Date.now() + 60_000);
+    await x.tick();
+    await snooze(null);
+    await x.tick();
+    assert.equal(x.fake.requests.length, 3);
+  } finally {
+    await x.f.close();
+  }
+});
+
 test("a resolved item sends nothing more and leaves the ledger only after a complete read", async () => {
   const x = await pushFixture();
   try {
@@ -506,6 +541,8 @@ const intervention = (code: TaskInboxItem["attentionCode"]): TaskInboxItem => ({
   projectName: "Relay",
   taskTitle: "SECRET TASK TITLE",
   agent: null,
+  priority: "normal",
+  prioritySetBy: null,
   requestingAssignmentId: null,
   requesterName: null,
   interactionId: null,

@@ -1,3 +1,4 @@
+import { taskPriorities } from "../core/task-priority.js";
 import { projectDeletePreviewSchema } from "../operator/project-lifecycle-contracts.js";
 import { builtInProject } from "../core/project-names.js";
 import {
@@ -3335,15 +3336,22 @@ export class OperatorApi {
       source: this.sourceSummary(taskId, excluded, readiness),
       attention: this.taskAttention(task, view, execution, assignments),
     };
-    // The Inbox lists a task's request while its episode is actionable, so the tab reads the same.
+    // The Inbox lists a task's request while its episode is actionable and the task isn't
+    // snoozed, so the tab reads the same.
+    const inbox = d.taskInbox(taskId);
     const inboxTabOf = inboxTab(
       String(task.state),
       this.service
         .inboxLifecycle()
         .rows(taskId)
         .some((r) => r.status === "actionable"),
+      inbox.snoozedUntil !== null,
     );
-    return { summary: { ...summary, inboxTab: inboxTabOf }, view, excluded };
+    return {
+      summary: { ...summary, inboxTab: inboxTabOf, ...inbox },
+      view,
+      excluded,
+    };
   }
   async readTaskListPage(params = new URLSearchParams()) {
     // The Inbox tab reads request episodes, so a list's first page makes them current as the
@@ -3364,7 +3372,9 @@ export class OperatorApi {
         (query.projectId
           ? t.projectId === query.projectId
           : !this.requireProject(String(t.projectId)).archived) &&
-        (!query.state || t.state === query.state),
+        (!query.state || t.state === query.state) &&
+        (!query.snoozed ||
+          this.domain().taskInbox(String(t.id)).snoozedUntil !== null),
     );
     const catalogFingerprint = createHash("sha256")
       .update(JSON.stringify(catalog.map((t) => [t.id, t.projectId])))
@@ -3959,7 +3969,11 @@ export class OperatorApi {
     return this.readWithExclusionFence(() => this.readInboxOnce(params));
   }
   private async readInboxOnce(params: URLSearchParams) {
-    const allowed = ["cursor", "limit", "kind", "project", "status"];
+    const allowed = ["cursor", "limit", "kind", "project", "status", "snoozed"];
+    // `snoozed=include` also lists snoozed tasks' requests, for a client that names one.
+    const includeSnoozed = params.get("snoozed") === "include";
+    if (params.has("snoozed") && !includeSnoozed)
+      throw new OperatorApiError(400, "invalid-input");
     if (
       [...params.keys()].some((k) => !allowed.includes(k)) ||
       allowed.some((k) => params.getAll(k).length > 1)
@@ -4026,8 +4040,17 @@ export class OperatorApi {
           projectName: summary.project.name,
           taskTitle: summary.title,
           agent: summary.lead,
+          priority: summary.priority,
+          prioritySetBy: summary.prioritySetBy,
           evidence: `/tasks/${taskId}#conversation`,
         };
+        // A snoozed task's requests leave the actionable Inbox, and so its pushes, until it returns.
+        if (
+          status === "actionable" &&
+          !includeSnoozed &&
+          summary.snoozedUntil !== null
+        )
+          continue;
         const episodes = this.service.inboxLifecycle().rows(taskId);
         const conditions = this.service.inboxConditions(taskId);
         for (const row of episodes.filter((r) => r.kind === "intervention")) {
@@ -4170,9 +4193,13 @@ export class OperatorApi {
         (!kind || item.kind === kind) &&
         (!project || (isTaskInboxItem(item) && item.projectId === project)),
     );
+    // Within each urgency, higher priority first; problems without a task count as normal.
+    const rank = (item: InboxItem) =>
+      taskPriorities.indexOf(isTaskInboxItem(item) ? item.priority : "normal");
     filtered.sort(
       (a, b) =>
         a.urgency - b.urgency ||
+        rank(b) - rank(a) ||
         (a.createdAt ?? Number.MAX_SAFE_INTEGER) -
           (b.createdAt ?? Number.MAX_SAFE_INTEGER) ||
         a.id.localeCompare(b.id),
@@ -4507,6 +4534,7 @@ export class OperatorApi {
         issueChangedSinceHandback: this.service
           .leadText()
           .changedSinceHandback(taskId),
+        ...d.taskInbox(taskId),
       },
       lead: this.taskLead(t, excluded),
       leadAssignmentId,

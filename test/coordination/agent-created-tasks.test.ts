@@ -594,3 +594,78 @@ test("a text edit refuses a queued first turn that waits on a blocker an agent a
     await f.close();
   }
 });
+
+test("an agent sets the priority of its own task and of tasks it creates, but never one the operator set", async () => {
+  const f = await createOperatorFixture();
+  try {
+    const { domain, projectId, rootTaskId } = await project(f, 1);
+    await until(() => f.runtime.hasPending(1));
+    const root = await runningTurn(f, rootTaskId);
+    const call = (callId: string, tool: string, args: unknown) =>
+      f.runtime.callTool({ ...root, callId, tool, arguments: args as never });
+    const part = createdId(
+      (
+        await call("part", "cab_create_task", {
+          title: "Part",
+          outcome: "Part",
+          priority: "urgent",
+        })
+      ).text,
+    );
+    assert.deepEqual(domain.taskInbox(part), {
+      priority: "urgent",
+      prioritySetBy: "agent",
+      snoozedUntil: null,
+    });
+    const own = await call("own", "cab_set_priority", { priority: "high" });
+    assert.equal(own.success, true, own.text);
+    assert.equal(domain.taskInbox(rootTaskId).priority, "high");
+    const lowered = await call("part-low", "cab_set_priority", {
+      taskId: part,
+      priority: "low",
+    });
+    assert.equal(lowered.success, true, lowered.text);
+    assert.equal(domain.taskInbox(part).priority, "low");
+    // A task it didn't create is not its to order.
+    const other = randomUUID();
+    domain.execute({
+      type: "task.create",
+      key: randomUUID(),
+      actor: "operator",
+      projectId,
+      taskId: other,
+      title: "Other",
+      outcome: "Other",
+    });
+    const refused = await call("other", "cab_set_priority", {
+      taskId: other,
+      priority: "urgent",
+    });
+    assert.equal(refused.success, false);
+    assert.match(refused.text, /its own task or a task it created/);
+    assert.equal(domain.taskInbox(other).priority, "normal");
+    assert.equal(
+      (await call("bad", "cab_set_priority", { priority: "critical" })).success,
+      false,
+    );
+    // The operator's choice stands against the agent.
+    domain.execute({
+      type: "task.priority.set",
+      key: randomUUID(),
+      actor: "operator",
+      projectId,
+      taskId: rootTaskId,
+      priority: "low",
+    });
+    const back = await call("back", "cab_set_priority", { priority: "urgent" });
+    assert.equal(back.success, false);
+    assert.match(back.text, /only the operator can change it/);
+    assert.deepEqual(domain.taskInbox(rootTaskId), {
+      priority: "low",
+      prioritySetBy: "operator",
+      snoozedUntil: null,
+    });
+  } finally {
+    await f.close();
+  }
+});

@@ -170,11 +170,15 @@ export type InboxTab = (typeof inboxTabs)[number];
  * The one rule for a task's Inbox tab. A task needs the operator while the Inbox lists an
  * actionable request for it: a question (including an answer cab is still delivering),
  * approval, result review or intervention for a hold only the operator can clear. Dismissing
- * or resolving its last one takes it out. Otherwise an open task is in progress and a done or
- * cancelled one is closed.
+ * or resolving its last one takes it out, and so does a snooze until its time passes.
+ * Otherwise an open task is in progress and a done or cancelled one is closed.
  */
-export function inboxTab(state: string, actionableRequest: boolean): InboxTab {
-  if (actionableRequest) return "needs-you";
+export function inboxTab(
+  state: string,
+  actionableRequest: boolean,
+  snoozed: boolean,
+): InboxTab {
+  if (actionableRequest && !snoozed) return "needs-you";
   return state === "open" ? "in-progress" : "closed";
 }
 

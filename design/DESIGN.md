@@ -335,10 +335,15 @@ details:
 ### Entry points and return behaviour
 
 - The Inbox's In progress and Closed tabs and the project List and Board share the
-  compact facts and task detail. The Inbox's Needs you, In progress and Closed are tabs
-  with a roving tab stop: arrow keys, Home and End move between them, and focus stays on
+  compact facts and task detail. The Inbox's Needs you, In progress and Closed, and
+  Snoozed beside them, are tabs with a roving tab stop: arrow keys, Home and End move between them, and focus stays on
   the chosen tab when its panel replaces the previous one. Back restores filters, selection and position; Board also restores its
   column.
+- A Needs you row names a priority other than normal in `--fg-2`, high and urgent in
+  medium-weight `--attn`. The request pane's Priority select with Set priority, and its
+  Snooze until time with Snooze, sit under the request's identity line, and the item page's
+  Execution panel repeats them for an open item. Controls stay focusable while a command is
+  sent (`aria-disabled`). Snoozed rows add when the item returns and End snooze.
 - Inbox enters at the relevant request and returns to that queue item, keeping its
   request anchor, queue filters, selected item and position. Task → inspection does
   not answer the request.

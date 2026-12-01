@@ -29,6 +29,12 @@ import {
   inboxTabOf,
   itemCount,
   legacyHomeUrl,
+  agentDecidesLabel,
+  defaultSnoozeUntil,
+  priorityLabels,
+  snoozedUntilText,
+  snoozeInputValue,
+  snoozeUntilOf,
 } from "../../web/src/inbox-tabs.js";
 import type {
   RuntimeInboxItem,
@@ -126,6 +132,8 @@ const item = (
   projectName: "P",
   taskTitle: "T",
   agent: null,
+  priority: "normal",
+  prioritySetBy: null,
   requestingAssignmentId: null,
   requesterName: "R",
   interactionId: null,
@@ -1498,8 +1506,11 @@ test("Inbox tabs name items, open from their address and take the former home an
     "Needs you",
     "In progress",
     "Closed",
+    "Snoozed",
   ]);
   assert.equal(inboxTabOf("/inbox"), "needs-you");
+  assert.equal(inboxTabOf("/inbox?tab=snoozed"), "snoozed");
+  assert.equal(emptyTabText.snoozed, "No snoozed items.");
   assert.equal(inboxTabOf("/inbox?tab=closed"), "closed");
   assert.equal(inboxTabOf("/inbox?tab=unknown"), "needs-you");
   assert.equal(inboxTabHref("needs-you"), "/inbox");
@@ -1516,6 +1527,27 @@ test("Inbox tabs name items, open from their address and take the former home an
   assert.equal(itemCount(1), "1 item");
   assert.equal(itemCount(0), "0 items");
   assert.equal(emptyTabText["in-progress"], "No items in progress.");
+});
+
+test("a snooze form offers 09:00 tomorrow and takes only a future local time; priorities have labels", () => {
+  const now = new Date(2026, 11, 1, 15, 30).getTime();
+  assert.equal(snoozeInputValue(defaultSnoozeUntil(now)), "2026-12-02T09:00");
+  assert.equal(
+    snoozeUntilOf("2026-12-02T09:00", now),
+    new Date(2026, 11, 2, 9, 0).getTime(),
+  );
+  assert.equal(snoozeUntilOf("2026-12-01T15:30", now), null);
+  assert.equal(snoozeUntilOf("", now), null);
+  assert.match(snoozedUntilText(now), /^Snoozed until /);
+  assert.equal(agentDecidesLabel("high", "agent"), "Agent decides (High)");
+  assert.equal(agentDecidesLabel("normal", null), "Agent decides (Normal)");
+  assert.equal(agentDecidesLabel("low", "operator"), "Let the agent decide");
+  assert.deepEqual(Object.values(priorityLabels), [
+    "Low",
+    "Normal",
+    "High",
+    "Urgent",
+  ]);
 });
 
 test("Needs you rows are one per item, led by its first request, with problems without an item on their own", () => {

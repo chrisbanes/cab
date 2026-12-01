@@ -2,6 +2,7 @@ import {
   WorkspaceLifecycleStore,
   initializedWorkspaceLifecycle,
 } from "./workspace-lifecycle.js";
+import { taskPrioritySchema } from "./task-priority.js";
 import {
   initializeReasoningSummaryStorage,
   eraseReasoningSummaries,
@@ -279,6 +280,7 @@ const commandSchema = z.discriminatedUnion("type", [
         .optional(),
       /** The task whose agent creates this one; required when `actor` is `agent`. */
       agentTaskId: id.optional(),
+      priority: taskPrioritySchema.optional(),
     })
     .strict(),
   z
@@ -422,6 +424,29 @@ const commandSchema = z.discriminatedUnion("type", [
       projectId: id,
       assignmentId: id,
       expectedVersion: z.number().int().positive(),
+    })
+    .strict(),
+  // Hides the task from Needs you until `until` (epoch ms); null ends the snooze. Operator only.
+  z
+    .object({
+      ...commandBase,
+      type: z.literal("task.snooze"),
+      projectId: id,
+      taskId: id,
+      until: z.number().int().positive().safe().nullable(),
+    })
+    .strict(),
+  // An agent sets it on its own task or one it created, unless the operator set it.
+  z
+    .object({
+      ...commandBase,
+      type: z.literal("task.priority.set"),
+      projectId: id,
+      taskId: id,
+      /** Null, from the operator only, keeps the priority and lets the agent change it again. */
+      priority: taskPrioritySchema.nullable(),
+      /** The task whose agent sets it; required when `actor` is `agent`. */
+      agentTaskId: id.optional(),
     })
     .strict(),
   z
@@ -1105,6 +1130,19 @@ export class DomainStore {
         this.db.exec(
           "ALTER TABLE profiles ADD COLUMN summary TEXT NOT NULL DEFAULT ''",
         );
+      // Added by ALTER on every database, so dropping them restores the exact level 43 schema.
+      if (
+        !(
+          this.db.prepare("PRAGMA table_info(domain_tasks)").all() as Row[]
+        ).some((column) => column.name === "priority")
+      )
+        this.db.exec(`
+          ALTER TABLE domain_tasks ADD COLUMN priority TEXT NOT NULL DEFAULT 'normal'
+            CHECK(priority IN ('low','normal','high','urgent'));
+          ALTER TABLE domain_tasks ADD COLUMN prioritySetBy TEXT
+            CHECK(prioritySetBy IN ('agent','operator'));
+          ALTER TABLE domain_tasks ADD COLUMN snoozedUntil INTEGER;
+        `);
       // Added by ALTER on every database, so dropping it restores the exact level 42 schema.
       if (
         !(
@@ -1989,7 +2027,9 @@ export class DomainStore {
       !(
         command.type === "assignment.apply" ||
         command.type === "dependency.add" ||
-        command.type === "dependency.remove"
+        command.type === "dependency.remove" ||
+        command.type === "task.snooze" ||
+        command.type === "task.priority.set"
       )
     )
       return;
@@ -2241,6 +2281,26 @@ export class DomainStore {
       "SELECT t.id, t.projectId, t.version, t.outcome, t.ready, t.state, t.importedBlockers, base.title FROM domain_tasks t JOIN tasks base ON base.id = t.id WHERE t.id = ?",
       id.parse(taskId),
     );
+  }
+
+  /**
+   * How the Inbox shows a task: its priority, who set it (null while it is the default) and
+   * the snooze end, which is null once that time has passed.
+   */
+  taskInbox(taskId: string, now = Date.now()) {
+    const row = this.required(
+      "SELECT priority, prioritySetBy, snoozedUntil FROM domain_tasks WHERE id = ?",
+      id.parse(taskId),
+    );
+    const until = row.snoozedUntil === null ? null : Number(row.snoozedUntil);
+    return {
+      priority: taskPrioritySchema.parse(row.priority),
+      prioritySetBy: z
+        .enum(["agent", "operator"])
+        .nullable()
+        .parse(row.prioritySetBy),
+      snoozedUntil: until !== null && until > now ? until : null,
+    };
   }
 
   profile(profileId: string): Row {
@@ -3062,6 +3122,12 @@ export class DomainStore {
             agentTaskId: command.agentTaskId,
           });
         }
+        if (command.priority)
+          this.db
+            .prepare(
+              "UPDATE domain_tasks SET priority = ?, prioritySetBy = ? WHERE id = ?",
+            )
+            .run(command.priority, command.actor, command.taskId);
         if (command.agentTaskId)
           this.db
             .prepare(
@@ -3737,6 +3803,65 @@ export class DomainStore {
             command.assignmentId,
           );
         return this.assignment(command.assignmentId);
+      }
+      // Neither changes the task's version: they fence its text, not how the Inbox shows it.
+      case "task.snooze": {
+        this.operator(command);
+        const task = this.task(command.taskId);
+        this.projectMatch(task, command.projectId);
+        if (command.until !== null && command.until <= Date.now())
+          throw new DomainPolicyError(
+            "invalid-input",
+            "Snooze until a time in the future",
+          );
+        if (command.until !== null && task.state !== "open")
+          throw new DomainPolicyError(
+            "invalid-input",
+            "Only an open task can be snoozed",
+          );
+        this.db
+          .prepare("UPDATE domain_tasks SET snoozedUntil = ? WHERE id = ?")
+          .run(command.until, command.taskId);
+        return task;
+      }
+      case "task.priority.set": {
+        this.operatorOrAgent(command);
+        const task = this.task(command.taskId);
+        this.projectMatch(task, command.projectId);
+        if (command.agentTaskId) {
+          if (
+            command.taskId !== command.agentTaskId &&
+            !this.one(
+              "SELECT 1 AS present FROM agent_created_tasks WHERE taskId = ? AND creatorTaskId = ?",
+              command.taskId,
+              command.agentTaskId,
+            )
+          )
+            throw new DomainPolicyError(
+              "forbidden",
+              "An agent can set the priority only of its own task or a task it created",
+            );
+          if (this.taskInbox(command.taskId).prioritySetBy === "operator")
+            throw new DomainPolicyError(
+              "forbidden",
+              "The operator set this task's priority; only the operator can change it",
+            );
+        }
+        if (command.priority === null) {
+          if (command.actor !== "operator")
+            throw new DomainPolicyError("invalid-input", "Choose a priority");
+          this.db
+            .prepare(
+              "UPDATE domain_tasks SET prioritySetBy = NULL WHERE id = ?",
+            )
+            .run(command.taskId);
+        } else
+          this.db
+            .prepare(
+              "UPDATE domain_tasks SET priority = ?, prioritySetBy = ? WHERE id = ?",
+            )
+            .run(command.priority, command.actor, command.taskId);
+        return task;
       }
       case "dependency.add":
       case "dependency.remove": {

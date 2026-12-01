@@ -1455,6 +1455,8 @@ export function App() {
             ) : pathname === "/inbox" && !inboxQueue ? (
               <InboxTaskTab
                 tab={inboxTab}
+                client={client}
+                session={session}
                 tasks={tasks.state}
                 problems={inboxSummary.state.data?.items ?? []}
                 navigate={navigate}
