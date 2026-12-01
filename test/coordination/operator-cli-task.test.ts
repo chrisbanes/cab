@@ -1765,7 +1765,7 @@ test("the task state suffix names what a closure hold waits on", () => {
   );
 });
 
-test("task snooze, unsnooze and priority send their flags and task get prints them", async (t) => {
+test("task snooze, task unsnooze and task priority send their flags and task get prints them", async (t) => {
   const o = await startCliOperator(t);
   const { cli, s, d } = o;
   const until = new Date(Date.now() + 3_600_000);
