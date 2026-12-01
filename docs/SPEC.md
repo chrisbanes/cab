@@ -3841,8 +3841,8 @@ their receipts stay as history.
 
 Only proven own closure permits the retained lead's completion continuation. The
 service obtains a fresh closed-issue snapshot before open-only source reconciliation;
-merge attribution requires the exact PR in GitHub's latest ClosedEvent, and explicit
-issue closure requires a latest ClosedEvent with no closer. The proved ClosedEvent is
+only a recorded `issue.close` whose latest ClosedEvent has no closer counts as cab's own
+closure, and an earlier build's merge closure does not. The proved ClosedEvent is
 pinned to the closing operation; a fresh read showing the issue open, or closed by a
 different ClosedEvent, proves a reopen and supersedes that own closure. When a
 readiness rule exists, current label readiness must still hold, and

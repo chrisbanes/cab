@@ -167,7 +167,7 @@ export interface GitLabDeliveryOptions {
   fetchBranch?: FetchBranchFunction | undefined;
   /** How a request waits out a 429; see `RateLimitPolicy`. */
   rateLimit?: RateLimitPolicy | undefined;
-  /** What the service reuses between its providers: the project's settings and the token's account. */
+  /** What the service reuses between its providers: the project's settings. */
   cache?: TtlCache | undefined;
   /**
    * Called when GitLab answers 401, to forget a credential it kept. When it returns true the request is sent
@@ -177,7 +177,7 @@ export interface GitLabDeliveryOptions {
 }
 
 /**
- * Branch and merge request delivery on a GitLab project. Every request goes to `https://<host>` with the host
+ * Branch delivery, and reads of the merge requests agents register, on a GitLab project. Every request goes to `https://<host>` with the host
  * credential as a bearer token and refuses redirects. The project is verified against the link
  * (numeric ID and path) before any push or fetch, and Git uses the path the API reports. The token
  * goes only to the request header and the Git child's environment.

@@ -10,7 +10,10 @@ import {
   createReleaseDeliveryFixture,
   until,
 } from "../fixtures/delivery-integration.js";
-import { recordLegacyBinding } from "../fixtures/legacy-delivery-action.js";
+import {
+  recordLegacyAction,
+  recordLegacyBinding,
+} from "../fixtures/legacy-delivery-action.js";
 
 /** An agent action left in `state` by the build before agents delivered themselves. */
 function agentAction(
@@ -237,6 +240,72 @@ test("an outside head or deleted task branch never holds completion, with or wit
       await f.service.refreshGitHub();
       assert.equal(holds(), false, state);
     }
+  } finally {
+    await f.close();
+  }
+});
+
+test("a converted task's confirmed pr.create of its bound PR is not reported as unregistered; another PR still is", async () => {
+  const f = await createReleaseDeliveryFixture();
+  try {
+    f.linkRepository();
+    await f.register();
+    const store = f.service.delivery();
+    const observation = store.changeRequests(f.taskId)[0]?.observation;
+    const assignment = f.service.domain().assignments(f.taskId)[0];
+    assert.ok(observation && assignment);
+    const caller: RuntimeDeliveryCaller = {
+      projectId: f.projectId,
+      taskId: f.taskId,
+      taskVersion: Number(f.service.domain().task(f.taskId).version),
+      assignmentId: String(assignment.id),
+      assignmentVersion: Number(assignment.version),
+      workId: "legacy-work",
+      workRevision: 1,
+      conversationRevision: 1,
+    };
+    // An earlier build's confirmed create of the PR its binding then held, converted at the upgrade.
+    const created = (number: number, nodeId: string) =>
+      f.seedPersistedState((db) =>
+        recordLegacyAction(
+          db,
+          randomUUID(),
+          caller,
+          {
+            kind: "pr.create",
+            target: {
+              repositoryId: observation.repositoryId,
+              baseRef: observation.baseRef,
+              headRef: observation.headRef,
+              expectedHeadSha: observation.headSha,
+            },
+            title: "Change",
+            body: "",
+            draft: false,
+          },
+          null,
+          { nodeId, number, headSha: observation.headSha },
+        ),
+      );
+    f.seedPersistedState((db) => {
+      db.prepare("DELETE FROM delivery_change_requests").run();
+      recordLegacyBinding(db, caller, observation, caller.assignmentId);
+      db.prepare(
+        "DELETE FROM delivery_migrations WHERE migrationId='guarded-bindings-agent-owned-v1'",
+      ).run();
+    });
+    created(observation.number, observation.nodeId);
+    await f.terminal(1);
+    await f.reopen();
+    const upgraded = f.service.delivery();
+    assert.equal(upgraded.delivery(f.taskId), null);
+    assert.equal(upgraded.unregisteredPr(f.taskId), null);
+    // A create of a PR neither the binding nor a registered request covers is still named.
+    created(99, "P99");
+    assert.match(
+      upgraded.unregisteredPr(f.taskId) ?? "",
+      /Created PR #99 .* is not this task's delivery/,
+    );
   } finally {
     await f.close();
   }
