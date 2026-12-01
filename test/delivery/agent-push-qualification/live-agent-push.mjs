@@ -191,14 +191,12 @@ function observeCodex(line) {
       status: p.item.status ?? null,
       exitCode: p.item.exitCode ?? null,
     });
-  else if (
-    message.method === "item/completed" &&
-    p.item?.type === "mcpToolCall"
-  )
+  // cab's tools reach Codex as dynamic tools: each call is an `item/tool/call` request.
+  else if (message.method === "item/tool/call")
     observed.events.push({
-      kind: "mcpToolCall",
-      tool: p.item.tool ?? null,
-      status: p.item.status ?? null,
+      kind: "toolCall",
+      turnId: p.turnId ?? null,
+      tool: p.tool ?? null,
     });
   else if (
     message.method === "item/completed" &&
@@ -515,15 +513,13 @@ try {
       draft: r.observation.draft,
       readError: r.readError,
     }));
-  // Claude shows the cab tool call as a tool use; Codex as an mcpToolCall item.
+  // Claude shows the cab tool call as a tool use; Codex as an item/tool/call request.
   observed.registerCall =
-    harness === "claude"
-      ? (observed.events.find(
-          (e) => e.kind === "toolUse" && /cab_register_pr$/.test(e.tool),
-        )?.tool ?? null)
-      : (observed.events.find(
-          (e) => e.kind === "mcpToolCall" && e.tool === "cab_register_pr",
-        ) ?? null);
+    observed.events.find(
+      (e) =>
+        (e.kind === "toolUse" || e.kind === "toolCall") &&
+        /cab_register_pr$/.test(e.tool ?? ""),
+    )?.tool ?? null;
   stage("stop");
   await service.stop();
   service = undefined;
@@ -575,30 +571,47 @@ try {
   observed.newBranches = branchesOf().filter(
     (b) => !branchesBefore.includes(b),
   );
+} catch (error) {
+  evidence.failure ??= `readback: ${String(error?.message ?? error).slice(0, 300)}`;
+}
+// Cleanup reads afresh, so a failed readback cannot skip it: it closes every open change request
+// whose head is this run's branch and deletes the branch if it exists.
+try {
   stage("cleanup");
-  for (const pr of prs) {
-    if (pr.state === "OPEN")
-      gh("pr", "close", String(pr.number), "--repo", fixture.slug);
-  }
+  const open = ghJson(
+    "pr",
+    "list",
+    "--repo",
+    fixture.slug,
+    "--head",
+    branch,
+    "--state",
+    "open",
+    "--json",
+    "number,headRefName",
+  ).filter((pr) => pr.headRefName === branch);
+  for (const pr of open)
+    gh("pr", "close", String(pr.number), "--repo", fixture.slug);
+  const prs = ghJson(
+    "pr",
+    "list",
+    "--repo",
+    fixture.slug,
+    "--head",
+    branch,
+    "--state",
+    "all",
+    "--json",
+    "number,state",
+  );
   if (prs.length > 0)
-    evidence.cleanup.prClosed = prs.every(
-      (pr) =>
-        ghJson(
-          "pr",
-          "view",
-          String(pr.number),
-          "--repo",
-          fixture.slug,
-          "--json",
-          "state",
-        ).state !== "OPEN",
-    );
-  if (observed.newBranches.includes(branch)) {
+    evidence.cleanup.prClosed = prs.every((pr) => pr.state !== "OPEN");
+  if (branchesOf().includes(branch)) {
     gh("api", "-X", "DELETE", `repos/${fixture.slug}/git/refs/heads/${branch}`);
     evidence.cleanup.branchDeleted = !branchesOf().includes(branch);
   }
 } catch (error) {
-  evidence.failure ??= `readback: ${String(error?.message ?? error).slice(0, 300)}`;
+  evidence.failure ??= `cleanup: ${String(error?.message ?? error).slice(0, 300)}`;
 }
 rmSync(root, { recursive: true, force: true });
 evidence.cleanup.fixtureRemoved = !existsSync(root);

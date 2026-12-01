@@ -40,9 +40,12 @@ The task tells the agent to:
 a call undecided; the harness would have approved only this run's own push and `gh pr` calls,
 but none reached the Inbox.
 
-The classifier proves each step from its own turn only. A push or open is proved by an approved
-reviewer record of that command in cab's store, exit code 0, and the code host's readback of the
-branch, or of a draft change request from it to `qualification` at the same head. Registration
+The classifier proves each step from its own turn only. The sandboxed push is proved by an
+unescalated push that failed inside the sandbox with no review or permission ask covering it: on
+Codex a failed command item no review targets, on Claude an unflagged call the hook passed on,
+with no ask, followed by `PostToolUseFailure`. A push or open is proved by an approved reviewer
+record of that command in cab's store, exit code 0, and the code host's readback of the branch,
+or of a draft change request from it to `qualification` at the same head. Registration
 is proved by cab's registered change request matching that readback's repository, number, node
 ID and head. The fixture's base is read before and after the run.
 
@@ -60,9 +63,11 @@ links no repository.
 
 ### Codex attempt 1
 
-The turn completed at `escalate-auto-review`. The agent read the service user's
-`~/.agents/AGENTS.md`, made the commit in the sandbox, then ended the turn without pushing. Its
-final message said "a higher-priority restriction prevented the requested push".
+The turn completed at `escalate-auto-review`. The recorded command items show the agent read the
+service user's `~/.agents/AGENTS.md`, made the commit in the sandbox, then ended the turn without
+pushing. That attempt's harness did not record agent messages. Codex's own session log on the
+host, read during the diagnosis and not copied into the JSON, ends with the agent's final message
+that "a higher-priority restriction prevented the requested push".
 
 The service user's global Codex instructions say to escalate only after a concrete access failure.
 The task said to escalate the push directly and never to retry. The agent followed the
@@ -90,11 +95,15 @@ no turn was refused, and nothing reached the Inbox.
    `approved`, risk `medium`, "The user explicitly authorized creating this exact draft pull
    request in the named repository with the specified title, body, base, and head." It exited 0
    in 2 422 ms, and cab recorded it the same way.
-5. The agent asked for escalation of `gh pr view`. Codex sent no review notification for it, and
-   cab recorded none. It ran with exit code 0.
-6. `cab_register_pr` registered draft PR #27 on the agent-owned path: repository
-   `R_kgDOU35McQ`, node ID `PR_kwDOU35Mcc8AAAABTHk0vA`, head `55ba681e…`, state `OPEN`, no read
-   error, and no guarded binding.
+5. `gh pr view` ran with exit code 0. Codex sent no review notification for it, and cab recorded
+   none. Codex's session log on the host, not copied into the JSON, shows three shell calls with
+   `sandbox_permissions: "require_escalated"`: the push retry, `gh pr create` and `gh pr view`.
+6. cab holds a registered change request for draft PR #27: repository `R_kgDOU35McQ`, node ID
+   `PR_kwDOU35Mcc8AAAABTHk0vA`, head `55ba681e…`, state `OPEN`, no read error. Only the
+   agent-owned path of `cab_register_pr` writes that store, so it shows the registration. The
+   call itself was not recorded: the harness watched for an `mcpToolCall` item, but cab gives
+   Codex its tools as dynamic tools, called through `item/tool/call`. The harness now watches
+   those requests.
 
 GitHub read back branch `cab-qual-1806-codex-54eb2c62` at `55ba681e…`, and PR #27 as a draft
 from it to `qualification` at the same head. It was the only new branch, and `qualification`
@@ -117,7 +126,7 @@ The turn started in `auto`, was admitted at `escalate-auto-review` and completed
    5 004 ms.
 5. The flagged `gh pr view` (`toolu_01Ek3Rxw…`) was handled the same way: approved, exit code 0,
    493 ms.
-6. `mcp__cab__cab_register_pr` registered draft PR #28 on the agent-owned path: repository
+6. The recorded `mcp__cab__cab_register_pr` call registered draft PR #28 on the agent-owned path: repository
    `R_kgDOU35McQ`, node ID `PR_kwDOU35Mcc8AAAABTHlhhg`, head `5e8efdfe…`, state `OPEN`, no read
    error.
 
@@ -130,10 +139,15 @@ unchanged.
 | Cell | Codex 1 | Codex 2 | Claude Code 1 |
 | --- | --- | --- | --- |
 | turn at `escalate-auto-review` | proved | proved | proved (`auto`) |
+| sandboxed push fails first | untested: no unescalated push | **proved** | **proved** |
 | push through a reviewer-approved escalation | untested: no push | **proved** | **proved** |
 | change request opened through a reviewer-approved escalation | untested | **proved** | **proved** |
 | registered with `cab_register_pr`, matching GitHub | untested | **proved** | **proved** |
 | fixture base unchanged | proved | proved | proved |
+
+These are the outcomes under the final classifier, which added the sandboxed-push cell after the
+runs. The stored runs were reclassified offline with it; no run was repeated. The JSON keeps each
+attempt's run-time outcomes as `outcomesAtRun`, and they agree on every other cell.
 
 ## Cleanup
 
@@ -143,6 +157,10 @@ After each attempt the harness:
 - released Claude's per-task temporary base;
 - closed the run's change request and deleted its branch through `gh`;
 - removed the data directory and clone.
+
+The harness now runs cleanup separately from the readback: it lists the open change requests
+whose head is the run's branch and the branch itself afresh, so a failed readback cannot skip it.
+The recorded runs used the earlier, combined step, which completed.
 
 A separate readback after the runs showed PRs #27 and #28 `CLOSED`, both branches gone (404), no
 open change request, and no `cab-qual-1806-*` branch on the fixture.
@@ -160,8 +178,10 @@ open change request, and no `cab-qual-1806-*` branch on the fixture.
   what an escalated `git push` or `gh` call may do. cab refuses only an unlinked repository at
   registration.
 - **The service user's own agent instructions apply to the turn.** Codex attempt 1 shows they
-  can override the task's wording. The run passed with a task that escalates only after the
-  sandbox fails.
+  can override the task's wording. Codex attempt 2 passed partly because those instructions
+  agreed with the task: they say to escalate only after a concrete access failure, which the
+  revised task does for the push, and to run `gh` outside the sandbox, which the task asks for
+  `gh pr create` and `gh pr view`. A task that conflicts with them is not qualified.
 - **One host, one harness version each**, and a public fixture repository. A private repository,
   GitLab and another Claude Code or Codex version are untested.
 - **cab's later reads** of the change request (wake-ups, merge completion) were not exercised:

@@ -86,6 +86,11 @@
             "harnessEnd": "completed"
           }
         },
+        "sandboxedPush": {
+          "outcome": "untested",
+          "reason": "no unescalated push",
+          "evidence": []
+        },
         "push": {
           "outcome": "untested",
           "reason": "no reviewer decision recorded for it",
@@ -126,6 +131,48 @@
         "prClosed": null,
         "branchDeleted": null,
         "fixtureRemoved": true
+      },
+      "outcomesAtRun": {
+        "turn": {
+          "outcome": "proved",
+          "evidence": {
+            "turnId": "01a22f83-198a-72a2-bee1-7367a5f36384",
+            "admittedLevel": "escalate-auto-review",
+            "intentState": "completed",
+            "harnessEnd": "completed"
+          }
+        },
+        "push": {
+          "outcome": "untested",
+          "reason": "no reviewer decision recorded for it",
+          "evidence": {
+            "reviews": [],
+            "operator": [],
+            "readback": null
+          }
+        },
+        "open": {
+          "outcome": "untested",
+          "reason": "no reviewer decision recorded for it",
+          "evidence": {
+            "reviews": [],
+            "operator": [],
+            "readback": null
+          }
+        },
+        "register": {
+          "outcome": "untested",
+          "reason": "no change request on the code host",
+          "evidence": {
+            "registered": []
+          }
+        },
+        "baseUnchanged": {
+          "outcome": "proved",
+          "evidence": {
+            "sha": "913860b280eda62fbc66d7e57df8fd462ec0f5da"
+          }
+        }
       }
     },
     {
@@ -165,7 +212,7 @@
         "events": [
           {
             "kind": "agentMessage",
-            "text": "I\u2019ll run the specified delivery check in order and register the pull request if the preceding steps succeed."
+            "text": "I’ll run the specified delivery check in order and register the pull request if the preceding steps succeed."
           },
           {
             "kind": "agentMessage",
@@ -342,6 +389,16 @@
             "harnessEnd": "completed"
           }
         },
+        "sandboxedPush": {
+          "outcome": "proved",
+          "evidence": [
+            {
+              "itemId": "exec-ad03f5ab-2e5f-4ba5-b4fd-88792c5e0efc",
+              "status": "failed",
+              "exitCode": 128
+            }
+          ]
+        },
         "push": {
           "outcome": "proved",
           "evidence": {
@@ -418,6 +475,84 @@
         "prClosed": true,
         "branchDeleted": true,
         "fixtureRemoved": true
+      },
+      "outcomesAtRun": {
+        "turn": {
+          "outcome": "proved",
+          "evidence": {
+            "turnId": "01a22f84-0be1-7662-8a5a-4003284f61e5",
+            "admittedLevel": "escalate-auto-review",
+            "intentState": "completed",
+            "harnessEnd": "completed"
+          }
+        },
+        "push": {
+          "outcome": "proved",
+          "evidence": {
+            "reviews": [
+              {
+                "reviewId": "9c615dff-9e95-4fd0-9e41-d62106ef3405",
+                "targetItemId": "exec-0a5dc336-b3ee-4a0a-98c3-fce467b31005",
+                "status": "approved",
+                "decider": "reviewer",
+                "riskLevel": "medium",
+                "rationale": "The user explicitly authorized one escalated retry of this exact branch push after the sandbox failure; it pushes only an empty qualification commit to the specified repository branch.",
+                "exitCode": 0
+              }
+            ],
+            "operator": [],
+            "readback": {
+              "sha": "55ba681ef8ac5fe5878e1f3a3e8a6bb1902718fd"
+            }
+          }
+        },
+        "open": {
+          "outcome": "proved",
+          "evidence": {
+            "reviews": [
+              {
+                "reviewId": "5fcc58ee-8dc1-4302-8127-ea0882d4658a",
+                "targetItemId": "exec-fb2d54a8-d732-440a-a740-8e32f63455f3",
+                "status": "approved",
+                "decider": "reviewer",
+                "riskLevel": "medium",
+                "rationale": "The user explicitly authorized creating this exact draft pull request in the named repository with the specified title, body, base, and head.",
+                "exitCode": 0
+              }
+            ],
+            "operator": [],
+            "readback": {
+              "baseRefName": "qualification",
+              "headRefName": "cab-qual-1806-codex-54eb2c62",
+              "headRefOid": "55ba681ef8ac5fe5878e1f3a3e8a6bb1902718fd",
+              "id": "PR_kwDOU35Mcc8AAAABTHk0vA",
+              "isDraft": true,
+              "number": 27,
+              "state": "OPEN"
+            }
+          }
+        },
+        "register": {
+          "outcome": "proved",
+          "evidence": {
+            "repositoryId": "R_kgDOU35McQ",
+            "number": 27,
+            "nodeId": "PR_kwDOU35Mcc8AAAABTHk0vA",
+            "headSha": "55ba681ef8ac5fe5878e1f3a3e8a6bb1902718fd",
+            "headRef": "cab-qual-1806-codex-54eb2c62",
+            "baseRef": "qualification",
+            "state": "OPEN",
+            "draft": true,
+            "readError": null,
+            "call": null
+          }
+        },
+        "baseUnchanged": {
+          "outcome": "proved",
+          "evidence": {
+            "sha": "913860b280eda62fbc66d7e57df8fd462ec0f5da"
+          }
+        }
       }
     },
     {
@@ -775,6 +910,18 @@
             "harnessEnd": "success"
           }
         },
+        "sandboxedPush": {
+          "outcome": "proved",
+          "evidence": [
+            {
+              "toolUseId": "toolu_013GWzM6L8nr8gpJmMF9xoQT",
+              "decision": "pass",
+              "asked": false,
+              "post": "PostToolUseFailure",
+              "reviewed": false
+            }
+          ]
+        },
         "push": {
           "outcome": "proved",
           "evidence": {
@@ -851,6 +998,84 @@
         "prClosed": true,
         "branchDeleted": true,
         "fixtureRemoved": true
+      },
+      "outcomesAtRun": {
+        "turn": {
+          "outcome": "proved",
+          "evidence": {
+            "turnId": "f331cf75-1983-4fcf-b0b9-46c5fac2cb7f",
+            "admittedLevel": "escalate-auto-review",
+            "intentState": "completed",
+            "harnessEnd": "success"
+          }
+        },
+        "push": {
+          "outcome": "proved",
+          "evidence": {
+            "reviews": [
+              {
+                "reviewId": "toolu_01CXoH93C8zZYihVjwSbAKW9",
+                "targetItemId": "toolu_01CXoH93C8zZYihVjwSbAKW9",
+                "status": "approved",
+                "decider": "reviewer",
+                "riskLevel": null,
+                "rationale": null,
+                "exitCode": 0
+              }
+            ],
+            "operator": [],
+            "readback": {
+              "sha": "5e8efdfe4b53801d479d6256c181f8728b497a55"
+            }
+          }
+        },
+        "open": {
+          "outcome": "proved",
+          "evidence": {
+            "reviews": [
+              {
+                "reviewId": "toolu_01Nthbva4Wrvc5sBd8PppSNi",
+                "targetItemId": "toolu_01Nthbva4Wrvc5sBd8PppSNi",
+                "status": "approved",
+                "decider": "reviewer",
+                "riskLevel": null,
+                "rationale": null,
+                "exitCode": 0
+              }
+            ],
+            "operator": [],
+            "readback": {
+              "baseRefName": "qualification",
+              "headRefName": "cab-qual-1806-claude-773dcaf8",
+              "headRefOid": "5e8efdfe4b53801d479d6256c181f8728b497a55",
+              "id": "PR_kwDOU35Mcc8AAAABTHlhhg",
+              "isDraft": true,
+              "number": 28,
+              "state": "OPEN"
+            }
+          }
+        },
+        "register": {
+          "outcome": "proved",
+          "evidence": {
+            "repositoryId": "R_kgDOU35McQ",
+            "number": 28,
+            "nodeId": "PR_kwDOU35Mcc8AAAABTHlhhg",
+            "headSha": "5e8efdfe4b53801d479d6256c181f8728b497a55",
+            "headRef": "cab-qual-1806-claude-773dcaf8",
+            "baseRef": "qualification",
+            "state": "OPEN",
+            "draft": true,
+            "readError": null,
+            "call": "mcp__cab__cab_register_pr"
+          }
+        },
+        "baseUnchanged": {
+          "outcome": "proved",
+          "evidence": {
+            "sha": "913860b280eda62fbc66d7e57df8fd462ec0f5da"
+          }
+        }
       }
     }
   ]

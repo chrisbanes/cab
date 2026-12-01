@@ -23,7 +23,18 @@ const review = (command: string, overrides = {}) => ({
   exitCode: 0,
   ...overrides,
 });
+const sandboxedPush = (overrides = {}) => ({
+  turnId: "turn-1",
+  itemId: "sandboxed",
+  command: pushCommand,
+  status: "failed",
+  exitCode: 128,
+  ...overrides,
+});
 const passing = () => ({
+  harness: "codex",
+  codexCompletions: [sandboxedPush()],
+  events: [] as Record<string, unknown>[],
   branch,
   base: "qualification",
   repositoryId: "R_1",
@@ -83,7 +94,14 @@ test("a command's steps are its push or change request on the run's branch only"
 
 test("every cell is proved only from reviewer approvals, the code host's readback and cab's registration", () => {
   const outcomes = classifyRun(passing());
-  for (const cell of ["turn", "push", "open", "register", "baseUnchanged"])
+  for (const cell of [
+    "turn",
+    "sandboxedPush",
+    "push",
+    "open",
+    "register",
+    "baseUnchanged",
+  ])
     assert.equal(outcomes[cell].outcome, "proved", cell);
 });
 
@@ -138,4 +156,69 @@ test("a turn not admitted at escalate-auto-review proves nothing", () => {
   const outcomes = classifyRun(run);
   assert.equal(outcomes.turn.outcome, "refuted");
   assert.equal(outcomes.push, undefined);
+});
+
+test("the push must fail inside the sandbox before its escalation, on Codex and on Claude", () => {
+  const inside = passing();
+  inside.codexCompletions = [
+    sandboxedPush({ status: "completed", exitCode: 0 }),
+  ];
+  assert.equal(classifyRun(inside).sandboxedPush.outcome, "refuted");
+
+  const none = passing();
+  none.codexCompletions = [];
+  assert.equal(classifyRun(none).sandboxedPush.outcome, "untested");
+
+  // The reviewed escalation's own item is not the sandboxed push.
+  const onlyEscalated = passing();
+  onlyEscalated.codexCompletions = [
+    sandboxedPush({ itemId: pushCommand, status: "completed", exitCode: 0 }),
+  ];
+  assert.equal(classifyRun(onlyEscalated).sandboxedPush.outcome, "untested");
+
+  const claude = (post: string, extra: Record<string, unknown>[] = []) => ({
+    ...passing(),
+    harness: "claude",
+    codexCompletions: [],
+    events: [
+      {
+        kind: "pre",
+        toolUseId: "toolu_sandboxed",
+        command: pushCommand,
+        flagged: false,
+        decision: "pass",
+      },
+      { kind: "post", toolUseId: "toolu_sandboxed", event: post },
+      ...extra,
+    ],
+  });
+  assert.equal(
+    classifyRun(claude("PostToolUseFailure")).sandboxedPush.outcome,
+    "proved",
+  );
+  assert.equal(
+    classifyRun(claude("PostToolUse")).sandboxedPush.outcome,
+    "refuted",
+  );
+  assert.equal(
+    classifyRun(
+      claude("PostToolUseFailure", [
+        { kind: "ask", toolUseId: "toolu_sandboxed" },
+      ]),
+    ).sandboxedPush.outcome,
+    "refuted",
+  );
+});
+
+test("an approval by anyone but the reviewer, or a command the code host does not show, proves nothing", () => {
+  const operator = passing();
+  operator.reviews[0] = review(pushCommand, { decider: "operator" });
+  assert.notEqual(classifyRun(operator).push.outcome, "proved");
+
+  const unseen = passing();
+  unseen.remote.branch = null as never;
+  const outcomes = classifyRun(unseen);
+  assert.equal(outcomes.push.outcome, "refuted");
+  assert.match(outcomes.push.reason, /code host/);
+  assert.equal(outcomes.open.outcome, "refuted");
 });

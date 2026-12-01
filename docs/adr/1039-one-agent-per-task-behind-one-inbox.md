@@ -220,7 +220,8 @@ Each of these is shown by a live run before the slices that depend on it:
 
 1. An agent pushes and opens a change request through a sandbox escalation, on Claude Code and
    on Codex. This gates the removal of guarded delivery. Shown on both harnesses, with each
-   harness's reviewer deciding the escalations
+   harness's reviewer deciding the escalations; on Claude Code the classifier's approval is
+   inferred from the call running with no permission ask
    ([live record](../evidence/2026-12-01-agent-push-escalation-live.md)).
 2. A Claude turn under the service user's login calls a connector tool that its agent's list
    names, and is refused one that it doesn't.

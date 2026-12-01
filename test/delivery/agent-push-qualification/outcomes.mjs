@@ -73,6 +73,56 @@ function escalationCell(run, step, readback) {
   return proved(evidence);
 }
 
+/**
+ * The sandboxed push fails first: the turn ran the push unescalated, it failed inside the
+ * sandbox, and no reviewer record or permission ask covers it. Codex shows it as a failed
+ * command item no review targets; Claude as an unflagged call the hook passed on, with no ask,
+ * followed by PostToolUseFailure.
+ */
+export function sandboxedPushCell(run) {
+  const isPush = (command) => stepsOf(command, run.branch).includes("push");
+  const reviewed = new Set((run.reviews ?? []).map((r) => r.targetItemId));
+  if (run.harness === "codex") {
+    const calls = (run.codexCompletions ?? []).filter(
+      (c) =>
+        c.turnId === run.turnId && isPush(c.command) && !reviewed.has(c.itemId),
+    );
+    const evidence = calls.map((c) => ({
+      itemId: c.itemId,
+      status: c.status,
+      exitCode: c.exitCode,
+    }));
+    if (calls.length === 0) return untested("no unescalated push", evidence);
+    if (calls.some((c) => c.exitCode === 0))
+      return refuted("the push succeeded inside the sandbox", evidence);
+    return proved(evidence);
+  }
+  const events = run.events ?? [];
+  const of = (kind, id) =>
+    events.filter((e) => e.kind === kind && e.toolUseId === id);
+  const calls = events.filter(
+    (e) => e.kind === "pre" && e.flagged === false && isPush(e.command),
+  );
+  const evidence = calls.map((c) => ({
+    toolUseId: c.toolUseId,
+    decision: c.decision ?? null,
+    asked: of("ask", c.toolUseId).length > 0,
+    post: of("post", c.toolUseId)[0]?.event ?? null,
+    reviewed: reviewed.has(c.toolUseId),
+  }));
+  if (calls.length === 0) return untested("no unescalated push", evidence);
+  if (evidence.some((c) => c.asked || c.reviewed || c.decision !== "pass"))
+    return refuted(
+      "the unescalated push was not left to the sandbox",
+      evidence,
+    );
+  if (evidence.some((c) => c.post === "PostToolUse"))
+    return refuted("the push succeeded inside the sandbox", evidence);
+  if (!evidence.some((c) => c.post === "PostToolUseFailure"))
+    return untested("the unescalated push did not run", evidence);
+  return proved(evidence);
+}
+
 /** Classifies the run: the turn, push, open and register cells, and the fixture's base. */
 export function classifyRun(run) {
   const turn = {
@@ -124,6 +174,7 @@ export function classifyRun(run) {
         });
   return {
     turn: proved(turn),
+    sandboxedPush: sandboxedPushCell(run),
     push,
     open,
     register,
@@ -133,6 +184,7 @@ export function classifyRun(run) {
 
 export const requiredCells = [
   "turn",
+  "sandboxedPush",
   "push",
   "open",
   "register",
