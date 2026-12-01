@@ -427,7 +427,7 @@ export function setupDeliveryCopy(
   github: boolean,
 ) {
   const level =
-    "Delivery: each task's agent pushes its branch and opens its own change request. cab's own writes, such as comments, need grants in Delivery settings.";
+    "Delivery: each item's agent pushes its branch and opens its own change request. cab's own writes, such as comments, need grants in Delivery settings.";
   const later = "Change it later in the project's Delivery settings.";
   if (!github)
     return `${level} GitLab delivery uses the installation's GitLab credential. ${later}`;
