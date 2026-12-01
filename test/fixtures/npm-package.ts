@@ -81,11 +81,13 @@ export async function packCab(
   return packTarball(source, directory);
 }
 
+// No `--prefer-offline`: it trusts cached registry metadata, so a cache that predates a
+// dependency bump fails with ETARGET. Default npm revalidates cheaply and still serves
+// tarballs from the cache.
 const globalArgs = (prefix: string) => [
   "--global",
   "--prefix",
   prefix,
-  "--prefer-offline",
   "--no-audit",
   "--no-fund",
 ];
