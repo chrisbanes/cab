@@ -189,6 +189,17 @@ test("configuration journey through the CLI and the shared service", async (t) =
     assert.equal(refused.code, 2, tools);
     assert.match(refused.out, message);
   }
+  // A stored list the current rule refuses is shown as invalid, granting nothing.
+  (s.f.service as unknown as { db: import("node:sqlite").DatabaseSync }).db
+    .prepare("UPDATE profiles SET connectorTools = ? WHERE id = ?")
+    .run(
+      JSON.stringify(["mcp__claude_ai_Notion__notion-spawn-session"]),
+      seed.profileId,
+    );
+  assert.match(
+    (await h.run(["profile", "get", seed.profileId, "--connection", "ro"])).out,
+    /^Connector tools \(Claude\): +invalid, grants nothing \(refused: mcp__claude_ai_Notion__notion-spawn-session\)/m,
+  );
 
   // 2. Shared UI: a browser edit at the pre-edit version conflicts as before.
   const stale = await s.sessionPost("/api/operator/commands", {

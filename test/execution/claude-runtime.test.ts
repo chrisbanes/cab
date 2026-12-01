@@ -996,6 +996,45 @@ test("the PreToolUse hook allows calls inside policy and denies the rest", {
   }
 });
 
+test("a turn policy without a connector tool list grants none, even when the runtime has a default", async () => {
+  const decisions: unknown[] = [];
+  const f = fixture({
+    connectorTools: ["mcp__claude_ai_Gmail__search_threads"],
+    scripts: [
+      async function* (session) {
+        yield init(sessionOf(session));
+        decisions.push(
+          await session.hook("mcp__claude_ai_Gmail__search_threads", {}, "t0"),
+        );
+        yield result(sessionOf(session));
+      },
+    ],
+  });
+  try {
+    await f.runtime.start();
+    const threadId = await f.runtime.startThread(f.workspace, []);
+    // A writable turn whose policy (local listening) carries no list.
+    const turnId = await f.turn(
+      threadId,
+      undefined,
+      undefined,
+      undefined,
+      true,
+    );
+    assert.equal(await f.runtime.waitForTurn(threadId, turnId), "completed");
+    assert.equal(
+      (
+        decisions[0] as {
+          hookSpecificOutput?: { permissionDecision: string };
+        }
+      ).hookSpecificOutput?.permissionDecision,
+      "deny",
+    );
+  } finally {
+    await f.cleanup();
+  }
+});
+
 test("a turn with no connector tool list may call no native MCP tool, and a turn's own list replaces the default", async () => {
   const decisions: unknown[] = [];
   const f = fixture({

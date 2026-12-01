@@ -192,6 +192,9 @@ export const connectorToolsChanged = (tools: readonly string[], v: Values) =>
   JSON.stringify(connectorToolsFromValues(v)) !== JSON.stringify(tools);
 const connectorToolsDescription = (tools: readonly string[]) =>
   tools.length === 0 ? "none" : tools.join(", ");
+/** Shown when the stored list fails the current rule, so no turn gets any of it. */
+export const invalidConnectorToolsNotice = (invalid: readonly string[]) =>
+  `The stored list is invalid and grants nothing. The current rule refuses: ${invalid.join(", ")}. Remove them and save.`;
 /** Why a typed connector tool list can't be saved, or undefined. */
 export function connectorToolsError(v: Values): string | undefined {
   const names = connectorToolsFromValues(v);

@@ -3489,6 +3489,8 @@ export const operatorCommandSchema = z.discriminatedUnion("type", [
       skills: profileSkillsSchema.optional(),
       avatar: agentAvatarSchema.nullable().optional(),
       connectorTools: connectorToolListSchema.optional(),
+      /** The stored list the change was based on (`connectorTools` in the read). */
+      expectedConnectorTools: z.array(z.string().max(128)).max(200).optional(),
     })
     .strict(),
   z
@@ -4525,8 +4527,10 @@ export const profileConfigurationSchema = envelope(
       runtime: profileRuntimeSchema,
       /** Historical selections, retained for compatibility; native configuration controls execution. */
       skills: profileSkillsSchema,
-      /** The claude.ai connector tools the agent's Claude turns may call; empty by default. */
-      connectorTools: connectorToolListSchema,
+      /** The stored connector tool list; empty by default. */
+      connectorTools: z.array(z.string().max(128)).max(200),
+      /** Stored names the current rule refuses; when any are, the list grants nothing. */
+      invalidConnectorTools: z.array(z.string().max(128)).max(200),
     })
     .strict(),
 );

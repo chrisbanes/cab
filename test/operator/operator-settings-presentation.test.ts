@@ -44,6 +44,7 @@ import {
   profileChanges,
   connectorToolsError,
   connectorToolsFromValues,
+  invalidConnectorToolsNotice,
   projectChanges,
   privateField,
   removesAllAccess,
@@ -371,6 +372,12 @@ test("project and profile change lists name each change without private values",
     "mcp__claude_ai_Gmail__create_draft",
   ]);
   assert.equal(connectorToolsError({ connectorToolsText: tools }), undefined);
+  assert.equal(
+    invalidConnectorToolsNotice([
+      "mcp__claude_ai_Notion__notion-spawn-session",
+    ]),
+    "The stored list is invalid and grants nothing. The current rule refuses: mcp__claude_ai_Notion__notion-spawn-session. Remove them and save.",
+  );
   assert.equal(
     connectorToolsError({
       connectorToolsText:

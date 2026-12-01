@@ -541,6 +541,7 @@ test("an agent's connector tool list starts empty, saves no revision, and refuse
     profileId,
     expectedVersion: 1,
     connectorTools: listed,
+    expectedConnectorTools: [],
   });
   assert.equal(saved.status, 200);
   // A security control applied per turn, not a revision: running work never goes stale.
@@ -573,6 +574,7 @@ test("an agent's connector tool list starts empty, saves no revision, and refuse
       profileId,
       expectedVersion: 1,
       connectorTools: tools,
+      expectedConnectorTools: listed,
     });
     assert.equal(r.status, 400);
     const body = (await r.json()) as Json;
@@ -590,6 +592,7 @@ test("an agent's connector tool list starts empty, saves no revision, and refuse
       profileId,
       expectedVersion: 1,
       connectorTools: tools,
+      expectedConnectorTools: listed,
     });
     assert.equal(r.status, 400, JSON.stringify(tools));
   }
@@ -601,9 +604,31 @@ test("an agent's connector tool list starts empty, saves no revision, and refuse
         profileId,
         expectedVersion: 1,
         connectorTools: [],
+        expectedConnectorTools: listed,
       })
     ).status,
     200,
   );
   assert.deepEqual((await configuration()).connectorTools, []);
+  // A save based on the list before that change conflicts.
+  assert.equal(
+    (
+      await post({
+        type: "profile.configure",
+        profileId,
+        expectedVersion: 1,
+        connectorTools: listed,
+        expectedConnectorTools: listed,
+      })
+    ).status,
+    409,
+  );
+  // A stored list the current rule refuses reads as invalid, naming the refused tools.
+  const spawn = "mcp__claude_ai_Notion__notion-spawn-session";
+  (s.f.service as unknown as { db: import("node:sqlite").DatabaseSync }).db
+    .prepare("UPDATE profiles SET connectorTools = ? WHERE id = ?")
+    .run(JSON.stringify([listed[0], spawn]), profileId);
+  const invalid = await configuration();
+  assert.deepEqual(invalid.connectorTools, [listed[0], spawn]);
+  assert.deepEqual(invalid.invalidConnectorTools, [spawn]);
 });

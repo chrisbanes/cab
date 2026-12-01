@@ -374,6 +374,7 @@ export const profileWriteCommands = new Map<string, WriteCommand>([
           JSON.stringify(connectorTools) !== JSON.stringify(p.connectorTools)
         ) {
           command.connectorTools = connectorTools;
+          command.expectedConnectorTools = p.connectorTools;
           changes.push({
             field: "connectorTools",
             from: connectorToolsText(p.connectorTools),

@@ -16,6 +16,7 @@ import {
   connectorToolsChanged,
   connectorToolsError,
   connectorToolsFromValues,
+  invalidConnectorToolsNotice,
   privateField,
   profileChanges,
   runtimeChanged,
@@ -416,7 +417,10 @@ export function ProfileConfiguration(p: SettingsProps & { profileId: string }) {
         ? { avatar: avatarFromValues(v) }
         : {}),
       ...(connectorToolsChanged(data.connectorTools, v)
-        ? { connectorTools: connectorToolsFromValues(v) }
+        ? {
+            connectorTools: connectorToolsFromValues(v),
+            expectedConnectorTools: data.connectorTools,
+          }
         : {}),
     };
   };
@@ -559,6 +563,11 @@ export function ProfileConfiguration(p: SettingsProps & { profileId: string }) {
                     label="Connector tools"
                     multiline
                   />
+                  {data.invalidConnectorTools.length > 0 && (
+                    <Alert variant="warning">
+                      {invalidConnectorToolsNotice(data.invalidConnectorTools)}
+                    </Alert>
+                  )}
                   <p className="metadata muted">
                     The claude.ai connector tools this agent's Claude turns may
                     call, one full name per line, such as

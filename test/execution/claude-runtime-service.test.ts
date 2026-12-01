@@ -739,6 +739,7 @@ test("a Claude turn calls only the connector tools its agent's list names, read 
       profileId: worker,
       expectedVersion: 1,
       connectorTools: [listed, "mcp__claude_ai_Gmail__send_message"],
+      expectedConnectorTools: [],
     }),
   );
   run.execute({
@@ -746,6 +747,7 @@ test("a Claude turn calls only the connector tools its agent's list names, read 
     profileId: worker,
     expectedVersion: 1,
     connectorTools: [listed],
+    expectedConnectorTools: [],
   });
   // No revision: the agent's assignments stay current.
   assert.equal(Number(run.service.domain().profile(worker).version), 1);

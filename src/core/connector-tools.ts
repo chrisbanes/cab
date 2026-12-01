@@ -1,7 +1,7 @@
 import { z } from "zod";
 
-/** Words in a tool name that mark it as sending a message or deleting something. */
-const sendOrDeleteWords = new Set([
+/** Words in a tool name that mark it as sending, deleting, or acting for the operator. */
+const refusedWords = new Set([
   "send",
   "forward",
   "reply",
@@ -9,9 +9,13 @@ const sendOrDeleteWords = new Set([
   "post",
   "publish",
   "share",
+  "unshare",
   "invite",
   "notify",
   "comment",
+  "schedule",
+  "meeting",
+  "spawn",
   "delete",
   "trash",
   "remove",
@@ -20,37 +24,56 @@ const sendOrDeleteWords = new Set([
   "destroy",
   "archive",
   "cancel",
+  "revoke",
   "unsubscribe",
 ]);
-/** Writes whose names don't say they send: a calendar event write mails its attendees. */
-const sendingEventWords = new Set(["create", "update"]);
-/** Known connector tools that send although no word in the name says so. */
-const sendingTools = new Set(["request_access"]);
+/** A label change can trash or archive (removing a mail's inbox label archives it). */
+const labelWords = new Set(["label", "unlabel"]);
+const readWords = new Set(["list", "get", "search", "read"]);
+/** An event or calendar write mails its attendees. */
+const eventWords = new Set(["event", "calendar"]);
+const eventWriteWords = new Set(["create", "update", "insert"]);
 
-/** The tool part of a full name, split into lower-case words. */
-function toolWords(name: string): { tool: string; words: string[] } {
-  const tool = name.slice(name.lastIndexOf("__") + 2);
-  return {
-    tool,
-    words: tool
-      .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
-      .toLowerCase()
-      .split(/[_-]+/)
-      .filter(Boolean),
-  };
+/** The word and its uninflected forms: `deleted` → `delete`, `sharing` → `share`, `resend` → `send`. */
+function forms(word: string): string[] {
+  const stems = [word];
+  for (const suffix of ["s", "es", "d", "ed", "ing"])
+    if (word.length > suffix.length + 2 && word.endsWith(suffix))
+      stems.push(word.slice(0, -suffix.length));
+  if (word.endsWith("ing")) stems.push(`${word.slice(0, -3)}e`);
+  return [
+    ...stems,
+    ...stems.flatMap((stem) =>
+      stem.startsWith("re") && stem.length > 4 ? [stem.slice(2)] : [],
+    ),
+  ];
+}
+
+/** Every word after `mcp__claude_ai_<connector>__`, lower-cased, split at `_`, `-` and case changes. */
+function toolWords(name: string): string[] {
+  const rest = name.slice("mcp__claude_ai_".length);
+  return rest
+    .slice(rest.indexOf("__") + 2)
+    .replace(/([A-Z]+)([A-Z][a-z])/g, "$1_$2")
+    .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
+    .toLowerCase()
+    .split(/[_-]+/)
+    .filter(Boolean);
 }
 
 /**
- * Whether a connector tool's name says it sends a message or deletes something. Name-based: a
- * tool whose name hides what it does is not caught.
+ * Whether a connector tool's name says it sends a message, deletes something, or acts for the
+ * operator. Name-based: a tool whose name hides what it does is not caught.
  */
 export function sendsOrDeletes(name: string): boolean {
-  const { tool, words } = toolWords(name);
+  const words = toolWords(name);
+  const has = (set: ReadonlySet<string>) =>
+    words.some((word) => forms(word).some((form) => set.has(form)));
   return (
-    sendingTools.has(tool.toLowerCase()) ||
-    words.some((word) => sendOrDeleteWords.has(word)) ||
-    (words.some((word) => word === "event" || word === "events") &&
-      words.some((word) => sendingEventWords.has(word)))
+    has(refusedWords) ||
+    (has(labelWords) && !readWords.has(words[0] ?? "")) ||
+    (has(eventWords) && has(eventWriteWords)) ||
+    words.join("").includes("requestaccess")
   );
 }
 
@@ -98,11 +121,29 @@ export const connectorToolListSchema = z
     "A connector tool is listed twice",
   );
 
-/** A stored list; one that no longer validates grants nothing. */
-export function storedConnectorTools(value: unknown): string[] {
+/**
+ * A stored list as written, and the names in it the current rule refuses. A list with any
+ * refused name grants nothing.
+ */
+export function storedConnectorTools(value: unknown): {
+  stored: string[];
+  invalid: string[];
+} {
+  let stored: string[];
   try {
-    return connectorToolListSchema.parse(JSON.parse(String(value)));
+    const parsed: unknown = JSON.parse(String(value));
+    stored = Array.isArray(parsed)
+      ? parsed.filter((name): name is string => typeof name === "string")
+      : [];
+    if (stored.length !== (Array.isArray(parsed) ? parsed.length : 0))
+      return { stored, invalid: stored };
   } catch {
-    return [];
+    return { stored: [], invalid: [] };
   }
+  if (connectorToolListSchema.safeParse(stored).success)
+    return { stored, invalid: [] };
+  const invalid = stored.filter(
+    (name) => !connectorToolNameSchema.safeParse(name).success,
+  );
+  return { stored, invalid: invalid.length > 0 ? invalid : stored };
 }

@@ -11270,7 +11270,11 @@ export class StandaloneService {
       const escalate =
         level === "escalate-approval" || level === "escalate-auto-review";
       // The agent's connector tool list, read per turn so a change applies to the next one.
-      const bound = request.draftTurn ? undefined : this.boundProfile(request);
+      // Draft turns and project drafting runs get no connector tools.
+      const bound =
+        request.draftTurn || request.kind === "drafting"
+          ? undefined
+          : this.boundProfile(request);
       const connectorTools =
         harness === "claude" && bound
           ? this.domain().profileConnectorTools(bound.profileId)

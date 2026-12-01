@@ -2174,24 +2174,36 @@ as its server's source, so a project or user server that takes a connector tool'
 is refused too. cab's own `cab` tools are unaffected, subagent calls get the same
 checks, and the hook fails closed: an error in cab's check, or a hook the CLI cannot
 run, blocks the call. The model still sees unlisted tools; it can't run them. Draft
-turns get no connector tools.
+turns and project drafting runs get no connector tools.
 
 A list holds full tool names, each `mcp__claude_ai_<connector>__<tool>` (for example
 `mcp__claude_ai_Gmail__search_threads`), at most 200, each once; only claude.ai
 connectors can be listed. The operator edits it in the agent's settings or with
 `profile prepare PROFILE_ID --connector-tools TOOL[,TOOL...]|none`, and `profile get`
-prints it. The service validates every list and refuses, with nothing saved, any tool
-that sends a message or deletes something. Such a tool is identified by its name: the
-tool part, split into words at `_`, `-` and case changes, contains one of send,
-forward, reply, respond, post, publish, share, invite, notify, comment, delete, trash,
-remove, erase, purge, destroy, archive, cancel or unsubscribe; or it creates or updates
-a calendar event (a word event or events with create or update), which mails the
-attendees; or it is `request_access`, which mails a file's owner. This is name-based:
-cab does not inspect what a tool does, so a tool whose name hides a send or delete is
-not caught, and a listed tool can still change what it reaches, such as saving a draft
-or a label. A list change saves no agent revision: running assignments don't go stale,
-and the next Claude turn of the agent uses the new list. Codex turns don't use the list;
-Codex servers are a later change.
+prints it. A change carries the list it was based on; if the stored list has changed
+since, the save is refused as a conflict, so a stale edit can't re-grant a tool removed
+meanwhile. The service validates every list and refuses, with nothing saved, any tool
+that sends a message, deletes something or acts for the operator. Such a tool is
+identified by its name. Every word after `mcp__claude_ai_<connector>__` is taken,
+split at `_`, `-` and case changes (`SENDMessage` is send, message), and compared
+without a trailing s, es, d, ed or ing and without a leading re (`deleted` is delete,
+`resend` is send). A tool is refused when a word is one of send, forward, reply,
+respond, post, publish, share, unshare, invite, notify, comment, schedule, meeting,
+spawn, delete, trash, remove, erase, purge, destroy, archive, cancel, revoke or
+unsubscribe (so `notion-spawn-session` is refused); when it changes labels (label or
+unlabel, unless the tool starts with list, get, search or read), because removing a
+mail's inbox label archives it and a label can trash it; when it creates, updates or
+inserts an event or calendar item, which mails the attendees; or when its words join
+to request access (`request_access`, `requestAccess`), which mails a file's owner. The
+rule refuses some read-only tools too, such as one that lists posts or comments. It
+is name-based: cab does not inspect what a tool does, so a tool whose name hides a
+send or delete is not caught, and a listed tool can still change what it reaches, such
+as saving a draft. When a stored list fails the current rule, for example after the
+rule grew, the agent's turns get none of it; settings and `profile get` say the stored
+list is invalid and grants nothing, and name the refused tools. A list change saves no
+agent revision: running assignments don't go stale, and the agent's next Claude turn
+uses the new list. A turn already running keeps the list it started with; the change
+doesn't stop it. Codex turns don't use the list; Codex servers are a later change.
 
 The operator enables or disables each execution runtime for the installation in
 Settings → Runtime or with `cab runtime enable|disable`

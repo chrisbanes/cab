@@ -110,7 +110,7 @@ export interface ClaudeRuntimeOptions {
   /** Bounds a turn's admission checks; defaults to the 30 s settings-read bound. */
   admissionTimeoutMs?: number;
   /**
-   * The connector tool list for a turn whose policy names none; unset, such a turn may call
+   * The connector tool list for a turn started with no policy; unset, such a turn may call
    * none. The service passes each agent's own list in the turn policy (ADR-1039).
    */
   connectorTools?: readonly string[];
@@ -1224,8 +1224,10 @@ export class ClaudeRuntime implements Runtime {
       release = resolve;
     });
     const turn: ClaudeTurn = {
-      connectorTools:
-        policy?.connectorTools ?? this.options.connectorTools ?? [],
+      // A policy without a list grants none; the runtime option covers only policy-less turns.
+      connectorTools: policy
+        ? (policy.connectorTools ?? [])
+        : (this.options.connectorTools ?? []),
       reasoningSummary:
         policy?.reasoningSummary === true && policy.access !== "read-only",
       threadId,

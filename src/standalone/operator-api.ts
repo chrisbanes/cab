@@ -7682,7 +7682,10 @@ export class OperatorApi {
         capabilities: this.safe(row.capabilities, excluded),
         runtime,
         skills: this.domain().profileSkills(profileId),
-        connectorTools: this.domain().profileConnectorTools(profileId),
+        ...(({ stored, invalid }) => ({
+          connectorTools: stored,
+          invalidConnectorTools: invalid,
+        }))(this.domain().profileStoredConnectorTools(profileId)),
       },
       observedAt: Date.now(),
     });

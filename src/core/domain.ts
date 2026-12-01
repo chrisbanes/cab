@@ -344,6 +344,8 @@ const commandSchema = z.discriminatedUnion("type", [
       avatar: agentAvatarSchema.nullable().optional(),
       // Never in a revision: a change applies from the agent's next Claude turn.
       connectorTools: connectorToolListSchema.optional(),
+      // The stored list the change was based on; a different stored list is a conflict.
+      expectedConnectorTools: z.array(z.string().max(128)).max(200).optional(),
     })
     .strict(),
   z
@@ -687,6 +689,7 @@ function unrevised(
     expectedVersion: _expectedVersion,
     avatar,
     connectorTools,
+    expectedConnectorTools: _expectedConnectorTools,
     ...rest
   } = command;
   return (
@@ -2421,9 +2424,11 @@ export class DomainStore {
     return profileRuntimeSchema.parse(JSON.parse(String(row.runtime)));
   }
 
-  /** The skill plugins the profile enables, or those of one immutable revision. */
-  /** The claude.ai connector tools the agent's turns may call; empty by default. */
-  profileConnectorTools(profileId: string): string[] {
+  /** The agent's stored connector tool list and the names the current rule refuses. */
+  profileStoredConnectorTools(profileId: string): {
+    stored: string[];
+    invalid: string[];
+  } {
     return storedConnectorTools(
       this.required(
         "SELECT connectorTools FROM profiles WHERE id = ?",
@@ -2432,6 +2437,13 @@ export class DomainStore {
     );
   }
 
+  /** The claude.ai connector tools the agent's turns may call; none when the stored list is invalid. */
+  profileConnectorTools(profileId: string): string[] {
+    const { stored, invalid } = this.profileStoredConnectorTools(profileId);
+    return invalid.length > 0 ? [] : stored;
+  }
+
+  /** The skill plugins the profile enables, or those of one immutable revision. */
   profileSkills(profileId: string, revision?: number): ProfileSkills {
     const row =
       revision === undefined
@@ -3388,10 +3400,22 @@ export class DomainStore {
         const current = this.profile(command.profileId);
         this.version(current, command.expectedVersion);
         // Outside revisions, so running work never goes stale; the next turn reads it.
-        if (command.connectorTools !== undefined)
+        if (command.connectorTools !== undefined) {
+          // A save based on an older list must not re-grant a tool removed since.
+          if (
+            command.expectedConnectorTools === undefined ||
+            JSON.stringify(command.expectedConnectorTools) !==
+              JSON.stringify(
+                this.profileStoredConnectorTools(command.profileId).stored,
+              )
+          )
+            throw new DomainConflictError(
+              "The agent's connector tool list changed; review the current list",
+            );
           this.db
             .prepare("UPDATE profiles SET connectorTools = ? WHERE id = ?")
             .run(JSON.stringify(command.connectorTools), command.profileId);
+        }
         if (unrevised(command)) {
           // No revision, so no bound assignment goes stale. Last write wins.
           if (command.avatar !== undefined)
