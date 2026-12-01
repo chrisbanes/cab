@@ -262,7 +262,10 @@ test("a draft turn is refused with its reason and records nothing", async (t) =>
       .prepare("UPDATE domain_projects SET leadProfileId=NULL WHERE id=?")
       .run(noLead.projectId),
   );
-  await refuse(noLead, "lead-unconfigured", /no project lead/);
+  // The task keeps the agent bound to it, so clearing the default doesn't refuse it.
+  configure(f, noLead.projectId, true);
+  await noLead.api.execute(startCommand(f, noLead.taskId));
+  assert.equal(rows(f, noLead.taskId).draftRequests, 1);
 
   // Ready tasks use the ordinary reply, and a queued draft turn blocks a second.
   const ready = await draftTask(f, "Ready draft");
