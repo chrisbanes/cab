@@ -5,7 +5,7 @@ import {
   projectAcceptsWrites,
   projectLifecycle,
 } from "./project-lifecycle.js";
-import { DeliveryStore } from "./delivery.js";
+import { DeliveryStore, withdrawChangeRequestsOnReopen } from "./delivery.js";
 import type { ReadinessInputs } from "./delivery-readiness.js";
 import { composeIssueBrief, type IssueCommentsRead } from "./issue-brief.js";
 import { LeadTextStore } from "./lead-text.js";
@@ -1680,6 +1680,7 @@ export class GitHubSourceStore {
           taskId,
           "open",
         );
+        withdrawChangeRequestsOnReopen(this.db, taskId);
       }
       const facts = this.readinessFacts(external);
       const memberships = facts.memberships;

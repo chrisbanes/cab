@@ -917,11 +917,30 @@ export const changeRequestSchema = z
     observedAt: z.number(),
     /** Why the last read failed; the observation is the last successful one. */
     readError: identity.nullable(),
-    /** Merged or withdrawn before its task was reopened, so it no longer completes the task. */
+    /** Withdrawn when its task was reopened: no longer read and no longer counts. */
     settled: z.boolean().optional(),
   })
   .strict();
 export type AgentChangeRequest = z.output<typeof changeRequestSchema>;
+/**
+ * Reopening a task withdraws every change request registered on it: none is read, holds
+ * completion or completes the task until its agent registers it again.
+ */
+export function withdrawChangeRequestsOnReopen(
+  db: Database,
+  taskId: string,
+): void {
+  if (
+    db
+      .prepare(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'delivery_change_requests'",
+      )
+      .get()
+  )
+    db.prepare(
+      "UPDATE delivery_change_requests SET recordJson = json_set(recordJson, '$.settled', json('true')) WHERE taskId = ?",
+    ).run(taskId);
+}
 export type TaskDeliveryView = ReturnType<DeliveryStore["publicTask"]>;
 /** Immutable identities for the second effect of one stacked PR create. */
 export const stackLinkIdentitySchema = z
@@ -3183,6 +3202,8 @@ export class DeliveryStore {
       registeredAt: prior?.registeredAt ?? now,
       observedAt: now,
       readError: null,
+      // Registering again brings a request withdrawn by a reopen back into play.
+      ...(prior?.settled && !registrant ? { settled: true } : {}),
     });
     this.saveChangeRequest(record);
     return { record, changed };
@@ -3687,7 +3708,7 @@ export class DeliveryStore {
       binding = this.delivery(taskId);
     // Merged and closed requests no longer hold: a request closed without a merge is withdrawn.
     for (const r of this.changeRequests(taskId))
-      if (r.observation.state === "OPEN")
+      if (r.observation.state === "OPEN" && !r.settled)
         reasons.push(
           "change-request-open",
           ...(r.readError ? ["delivery-provider-read-unavailable"] : []),

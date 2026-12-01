@@ -1501,7 +1501,7 @@ export class DeliveryCoordinator {
     if (
       !this.store
         .changeRequests(taskId)
-        .some((r) => r.observation.state === "OPEN")
+        .some((r) => r.observation.state === "OPEN" && !r.settled)
     )
       return Promise.resolve();
     const run = async (current: () => boolean) => {
@@ -1509,6 +1509,7 @@ export class DeliveryCoordinator {
         if (
           this.stopped ||
           request.observation.state !== "OPEN" ||
+          request.settled ||
           !this.store.isTaskWritable(taskId)
         )
           continue;

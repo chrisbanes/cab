@@ -279,30 +279,90 @@ test("on GitHub an unreadable request says why it holds completion, and each rep
   }
 });
 
-test("on GitHub a task the operator reopens after cab completed it on a merge stays open until a new request merges", async () => {
+test("on GitHub reopening a task withdraws its registered requests, even one that merged while it was closed, until the agent registers one again", async () => {
   const f = await githubAgentOwned();
   try {
     const registered = await f.call("cab_register_pr", githubIdentity(f));
     assert.equal(registered.success, true, registered.text);
     await f.terminal(1);
+    // Done with its request still open; the request merges while the task is closed.
+    const configure = (state: "open" | "done") =>
+      f.service.domain().execute({
+        type: "task.configure",
+        actor: "operator",
+        key: randomUUID(),
+        projectId: f.projectId,
+        taskId: f.taskId,
+        expectedVersion: Number(f.service.domain().task(f.taskId).version),
+        state,
+      });
+    configure("done");
     f.scripted.state.merged = true;
     await f.service.refreshGitHub();
-    assert.equal(f.service.domain().task(f.taskId).state, "done");
-    f.service.domain().execute({
-      type: "task.configure",
-      actor: "operator",
-      key: randomUUID(),
-      projectId: f.projectId,
-      taskId: f.taskId,
-      expectedVersion: Number(f.service.domain().task(f.taskId).version),
-      state: "open",
-    });
+    configure("open");
     await f.service.refreshGitHub();
     assert.equal(f.service.domain().task(f.taskId).state, "open");
     assert.equal(
       f.service.delivery().changeRequests(f.taskId)[0]?.settled,
       true,
     );
+    assert.deepEqual(f.service.delivery().completionBlockers(f.taskId), []);
+
+    // The agent registers it again, which brings it back: its merge completes the task.
+    const lead = f.service.domain().assignments(f.taskId)[0]!;
+    await f.service.coordinationView().postOperatorMessage({
+      key: randomUUID(),
+      taskId: f.taskId,
+      recipientAssignmentId: String(lead.id),
+      expectedAssignmentVersion: Number(lead.version),
+      message: "Track the pull request again",
+    });
+    await f.waitTurn(2);
+    const again = await f.call("cab_register_pr", githubIdentity(f), 2);
+    assert.equal(again.success, true, again.text);
+    assert.equal(
+      f.service.delivery().changeRequests(f.taskId)[0]?.settled,
+      undefined,
+    );
+    await f.terminal(2);
+    await f.service.refreshGitHub();
+    assert.equal(f.service.domain().task(f.taskId).state, "done");
+  } finally {
+    await f.close();
+  }
+});
+
+test("on GitHub a task its issue's closure completed stays open after the issue reopens and its agent's turn ends, though its request merged", async () => {
+  const f = await createReleaseDeliveryFixture();
+  try {
+    f.grant();
+    f.linkRepository();
+    const registered = await f.call("cab_register_pr", githubIdentity(f));
+    assert.equal(registered.success, true, registered.text);
+    await f.terminal(1);
+    f.scripted.state.merged = true;
+    await f.service.refreshGitHub();
+    assert.equal(f.service.domain().task(f.taskId).state, "done");
+    // As when the merge closed the imported issue and that closure completed the task first.
+    f.seedPersistedState((db) =>
+      db
+        .prepare(
+          "INSERT INTO source_completions (taskId, provider, instance, externalId, completedAt) VALUES (?, 'github', 'github.com', 'I1', ?)",
+        )
+        .run(f.taskId, new Date().toISOString()),
+    );
+    // The issue reopens, which reopens the task; its merged request no longer completes it.
+    f.scripted.state.merged = false;
+    await f.service.refreshGitHub();
+    assert.equal(f.service.domain().task(f.taskId).state, "open");
+    assert.equal(
+      f.service.delivery().changeRequests(f.taskId)[0]?.settled,
+      true,
+    );
+    await f.waitTurn(2);
+    await f.terminal(2);
+    await f.service.refreshGitHub();
+    assert.equal(f.service.domain().task(f.taskId).state, "open");
     assert.deepEqual(f.service.delivery().mergedChangeRequestTasks(), []);
   } finally {
     await f.close();

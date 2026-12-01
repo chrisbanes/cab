@@ -164,8 +164,8 @@ _Avoid_: Bound PR, which is guarded delivery's one change request per task
 
 **Withdrawn change request**:
 A registered change request that no longer counts toward its task: it closed without a
-merge, or its task closed while it was open. cab stops reading it and never closes it on
-the code host.
+merge, its task closed while it was open, or its task was reopened. cab stops reading it and
+never closes it on the code host. Its agent registers it again to bring it back.
 
 **Merge method**:
 How a change request merges on a repository: a merge commit, a squash or a rebase.
