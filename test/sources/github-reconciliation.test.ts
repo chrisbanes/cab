@@ -20,7 +20,7 @@ import { Store } from "../../src/core/store.js";
 import { TaskReviewStore } from "../../src/core/task-review.js";
 import {
   seedDeliveryAction,
-  seedPrBinding,
+  seedChangeRequest,
 } from "../fixtures/closure-delivery.js";
 import {
   previousSchemaDatabase,
@@ -609,7 +609,7 @@ function closedIssueWorld(
       taskId: string,
       state: "OPEN" | "CLOSED" | "MERGED",
       readError: string | null = null,
-    ) => seedPrBinding(db, { taskId, projectId, state, readError }),
+    ) => seedChangeRequest(db, { taskId, projectId, state, readError }),
     seedAction: (
       taskId: string,
       state: "uncertain" | "confirmed-success",

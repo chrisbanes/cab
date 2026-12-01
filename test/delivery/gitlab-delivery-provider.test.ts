@@ -17,7 +17,6 @@ import {
 import {
   gitLabDiscussion,
   gitLabMergeRequest,
-  gitLabUser,
   scriptedGitLabRemote,
   type ScriptedMergeRequest,
 } from "../fixtures/gitlab-remote.js";
@@ -37,7 +36,6 @@ const target = {
   commonDirectory: "/work/.git",
   managed: false,
 };
-const createContext = { target };
 const policy = { requiredChecks: [] } as unknown as DeliveryPolicy;
 
 function world(options: { token?: string | null } = {}) {
@@ -419,21 +417,17 @@ test("an absent branch reads as absent only while the project still reads", asyn
   assert.deepEqual(unreadable.adopts, []);
 });
 
-test("the provider delivers branch and merge request actions, including a merge, but not an issue", async () => {
+test("the provider delivers branch actions only: no merge request action and no issue", async () => {
   const w = world();
   for (const kind of [
     "branch.push",
     "branch.force-push",
     "branch.adopt",
-    "pr.create",
-    "pr.edit",
-    "pr.ready",
-    "pr.merge",
-    "pr.thread.reply",
-    "pr.thread.resolve",
   ] as const)
     assert.equal(w.provider.supportsAction(kind), true, kind);
   for (const kind of [
+    "pr.create",
+    "pr.merge",
     "issue.comment",
     "issue.create",
     "project.field",
@@ -548,15 +542,6 @@ test("a response that was redirected or came from another origin is refused", as
 });
 
 const iid = 12;
-const prTarget = {
-  repositoryId,
-  number: iid,
-  nodeId: "9001",
-  baseRef: "main",
-  headRef: branch,
-  expectedHeadSha: commit,
-};
-const threadTarget = { ...prTarget, threadNodeId: "abc" };
 const identity = {
   repositoryId,
   prNumber: iid,
@@ -571,23 +556,6 @@ function mergeRequestWorld(mr: Partial<ScriptedMergeRequest> = {}) {
   w.state.mergeRequests.push(gitLabMergeRequest(mr));
   return w;
 }
-
-const created = (
-  a: Partial<Extract<ExternalAction, { kind: "pr.create" }>> = {},
-) =>
-  ({
-    kind: "pr.create",
-    target: {
-      repositoryId,
-      baseRef: "main",
-      headRef: branch,
-      expectedHeadSha: commit,
-    },
-    title: "Change",
-    body: "Body",
-    draft: false,
-    ...a,
-  }) as ExternalAction;
 
 test("a merge request is observed as the same facts on every unchanged read", async () => {
   const w = mergeRequestWorld({
@@ -724,247 +692,6 @@ test("a merge request from a fork, another ID or without a base is never observe
   assert.deepEqual([observed.state, observed.merged], ["MERGED", true]);
 });
 
-test("a merge request is created as a draft by title and settles only on the exact marker read", async () => {
-  const w = world();
-  w.state.head = commit;
-  const action = created({ draft: true });
-  const before = await w.provider.preflight(action, policy, createContext);
-  assert.equal(before.headSha, commit);
-  const done = await w.provider.performAction(record(action, before));
-  assert.equal(done.state, "confirmed-success");
-  const post = w.requests.find((r) => r.init.method === "POST");
-  const body = JSON.parse(String(post?.init.body));
-  assert.equal(body.title, "Draft: Change");
-  assert.match(body.description, /^Body\n\n<!-- cab-operation:[0-9a-f-]+ -->$/);
-  assert.equal("target_project_id" in body, false);
-  assert.deepEqual(done.receipt, {
-    nodeId: String(w.state.mergeRequests[0]?.id),
-    number: w.state.mergeRequests[0]?.iid,
-    headSha: commit,
-  });
-  assert.equal(JSON.stringify(done).includes(token), false);
-});
-
-test("a created merge request that is duplicated, by another author or on another commit stays unproved", async () => {
-  for (const change of [
-    (w: ReturnType<typeof world>) => {
-      w.state.mergeRequests.push({
-        ...w.state.mergeRequests[0]!,
-        id: 1,
-        iid: 99,
-      });
-    },
-    (w: ReturnType<typeof world>) => {
-      w.state.mergeRequests[0]!.author = { id: gitLabUser.id + 1 };
-    },
-    (w: ReturnType<typeof world>) => {
-      w.state.mergeRequests[0]!.sha = old;
-    },
-    (w: ReturnType<typeof world>) => {
-      w.state.mergeRequests[0]!.source_project_id = 43;
-    },
-  ]) {
-    const w = world();
-    w.state.head = commit;
-    const action = created();
-    const before = await w.provider.preflight(action, policy, createContext);
-    const r = record(action, before);
-    // The first answer is the write; the change then lands before the independent read.
-    w.state.intercept = (method) => {
-      if (method !== "GET") return undefined;
-      w.state.intercept = undefined;
-      change(w);
-      return undefined;
-    };
-    await w.provider.performAction(r);
-    const observed = await w.provider.inspectAction(r);
-    assert.equal(observed.state, "uncertain");
-    assert.equal(observed.receipt, null);
-  }
-});
-
-test("a rejected create is a definitive failure and a lost one is unproved and not replayed", async () => {
-  const w = world();
-  w.state.head = commit;
-  const action = created();
-  const before = await w.provider.preflight(action, policy, createContext);
-  w.state.intercept = (method) =>
-    method === "POST" ? new Response("{}", { status: 409 }) : undefined;
-  const rejected = await w.provider.performAction(record(action, before));
-  assert.deepEqual(
-    [rejected.state, rejected.reason],
-    ["confirmed-failure", "provider-http-409"],
-  );
-  w.state.intercept = (method) => {
-    if (method === "POST") throw new Error("connection lost");
-    return undefined;
-  };
-  const posts = () => w.requests.filter((r) => r.init.method === "POST").length;
-  const before409 = posts();
-  const lost = await w.provider.performAction(record(action, before));
-  assert.deepEqual(
-    [lost.state, lost.reason],
-    ["uncertain", "provider-effect-unproved"],
-  );
-  assert.equal(posts(), before409 + 1);
-  assert.equal(w.state.mergeRequests.length, 0);
-});
-
-test("create is held when the branch moved, the base is missing or the title already says draft", async () => {
-  const moved = world();
-  moved.state.head = old;
-  await assert.rejects(
-    moved.provider.preflight(created(), policy, createContext),
-    /provider-head-changed/,
-  );
-  const prefixed = world();
-  prefixed.state.head = commit;
-  await assert.rejects(
-    prefixed.provider.preflight(
-      created({ title: "draft: Change" }),
-      policy,
-      createContext,
-    ),
-    /provider-title-draft-prefix/,
-  );
-});
-
-test("an edit keeps the merge request's draft status and settles on the written fields", async () => {
-  for (const draft of [true, false]) {
-    const w = mergeRequestWorld({
-      draft,
-      title: draft ? "Draft: Change" : "Change",
-    });
-    const action = {
-      kind: "pr.edit",
-      target: prTarget,
-      fields: { title: "Renamed", body: "New body" },
-    } as ExternalAction;
-    const before = await w.provider.preflight(action, policy, createContext);
-    assert.equal(before.draft, draft);
-    const done = await w.provider.performAction(record(action, before));
-    assert.equal(done.state, "confirmed-success");
-    const put = w.requests.find((r) => r.init.method === "PUT");
-    assert.deepEqual(JSON.parse(String(put?.init.body)), {
-      title: draft ? "Draft: Renamed" : "Renamed",
-      description: "New body",
-    });
-    assert.equal(w.state.mergeRequests[0]?.draft, draft);
-  }
-});
-
-test("ready clears the draft with GraphQL on the verified project path and settles on the re-read", async () => {
-  const w = mergeRequestWorld({ draft: true, title: "Draft: Change" });
-  const action = { kind: "pr.ready", target: prTarget } as ExternalAction;
-  const before = await w.provider.preflight(action, policy, createContext);
-  const done = await w.provider.performAction(record(action, before));
-  assert.equal(done.state, "confirmed-success");
-  const graphql = w.requests.filter((r) => r.url.endsWith("/api/graphql"));
-  assert.equal(graphql.length, 1);
-  assert.equal(graphql[0]?.url, `https://${host}/api/graphql`);
-  const sent = JSON.parse(String(graphql[0]?.init.body));
-  assert.deepEqual(sent.variables, { projectPath: "Group/Sub/App", iid: "12" });
-  assert.equal(
-    (graphql[0]?.init.headers as Record<string, string> | undefined)
-      ?.authorization,
-    `Bearer ${token}`,
-  );
-  // A mutation that reports success but changed nothing is not success.
-  const w2 = mergeRequestWorld({ draft: true, title: "Draft: Change" });
-  const before2 = await w2.provider.preflight(action, policy, createContext);
-  w2.state.intercept = (_m, path) =>
-    path === "/api/graphql"
-      ? new Response('{"errors":[{"message":"no"}]}', { status: 200 })
-      : undefined;
-  const none = await w2.provider.performAction(record(action, before2));
-  assert.equal(none.state, "uncertain");
-});
-
-test("edit and ready refuse a merge request that changed or is not the target's", async () => {
-  for (const mr of [
-    { sha: old },
-    { source_branch: "other" },
-    { target_branch: "other" },
-    { id: 5 },
-    { source_project_id: 43 },
-  ]) {
-    const w = mergeRequestWorld(mr);
-    await assert.rejects(
-      w.provider.preflight(
-        { kind: "pr.ready", target: prTarget } as ExternalAction,
-        policy,
-      ),
-    );
-  }
-});
-
-test("a thread reply settles on exactly one marker note by the credential user", async () => {
-  const w = mergeRequestWorld();
-  w.state.discussions.push(gitLabDiscussion("abc", [{}]));
-  const action = {
-    kind: "pr.thread.reply",
-    target: threadTarget,
-    body: "Fixed",
-  } as ExternalAction;
-  const before = await w.provider.preflight(action, policy, createContext);
-  const r = record(action, before);
-  const done = await w.provider.performAction(r);
-  assert.equal(done.state, "confirmed-success");
-  const post = w.requests.find((x) => x.init.method === "POST");
-  assert.match(post?.url ?? "", /merge_requests\/12\/discussions\/abc\/notes$/);
-  // The same marker twice proves nothing.
-  const discussion = w.state.discussions[0]!;
-  discussion.notes.push({ ...discussion.notes[1]! });
-  const twice = await w.provider.inspectAction(r);
-  assert.equal(twice.state, "uncertain");
-  // A thread on another merge request's discussion list does not exist here.
-  await assert.rejects(
-    w.provider.preflight(
-      {
-        ...action,
-        target: { ...threadTarget, threadNodeId: "zzz" },
-      } as ExternalAction,
-      policy,
-    ),
-  );
-});
-
-test("a resolve is refused without a write when the thread is resolved or has a newer note", async () => {
-  const resolve = (latest: string) =>
-    ({
-      kind: "pr.thread.resolve",
-      target: threadTarget,
-      expectedLatestCommentNodeId: latest,
-    }) as ExternalAction;
-  const latest = String(0xabc * 10 + 1);
-  const open = () => {
-    const w = mergeRequestWorld();
-    w.state.discussions.push(gitLabDiscussion("abc", [{}, {}]));
-    return w;
-  };
-  const stale = open();
-  await assert.rejects(
-    stale.provider.preflight(resolve(String(0xabc * 10)), policy),
-    /provider-thread-resolve-held/,
-  );
-  const done = open();
-  const action = resolve(latest);
-  const before = await done.provider.preflight(action, policy, createContext);
-  const settled = await done.provider.performAction(record(action, before));
-  assert.equal(settled.state, "confirmed-success");
-  assert.deepEqual(settled.receipt, { nodeId: "abc" });
-  const put = done.requests.find((r) => r.init.method === "PUT");
-  assert.match(put?.url ?? "", /discussions\/abc\?resolved=true$/);
-  const puts = () =>
-    done.requests.filter((r) => r.init.method === "PUT").length;
-  const written = puts();
-  await assert.rejects(
-    done.provider.preflight(action, policy, createContext),
-    /provider-thread-resolve-held/,
-  );
-  assert.equal(puts(), written);
-});
-
 test("a redirect on a merge request route is refused and nothing carries the token", async () => {
   const w = mergeRequestWorld();
   w.state.discussions.push(gitLabDiscussion("abc", [{}]));
@@ -990,155 +717,6 @@ test("a redirect on a merge request route is refused and nothing carries the tok
   assert.equal(w2.requests.length, 0);
 });
 
-test("text GitLab would run as a quick action is held before any write", async () => {
-  const w = mergeRequestWorld();
-  w.state.head = commit;
-  w.state.discussions.push(gitLabDiscussion("abc", [{}]));
-  for (const text of [
-    "/merge",
-    "Done\n/ready",
-    "ok\n  /approve now",
-    "\u00a0/merge",
-    "/\rmerge",
-    "a\n/me\rrge",
-  ]) {
-    for (const action of [
-      created({ body: text }),
-      {
-        kind: "pr.edit",
-        target: prTarget,
-        fields: { body: text },
-      } as ExternalAction,
-      {
-        kind: "pr.thread.reply",
-        target: threadTarget,
-        body: text,
-      } as ExternalAction,
-    ])
-      await assert.rejects(
-        w.provider.preflight(action, policy, createContext),
-        /provider-quick-action-held/,
-        `${action.kind} ${JSON.stringify(text)}`,
-      );
-  }
-  assert.equal(w.requests.filter((r) => r.init.method !== "GET").length, 0);
-  // A slash inside a line is ordinary text.
-  const fine = await w.provider.preflight(
-    {
-      kind: "pr.thread.reply",
-      target: threadTarget,
-      body: "see src/a.ts and https://x/y",
-    } as ExternalAction,
-    policy,
-  );
-  assert.equal(fine.threadNodeId, "abc");
-});
-
-test("a redirect on a write or the GraphQL route is refused and never followed", async () => {
-  for (const [kind, path] of [
-    ["pr.edit", "/merge_requests/12"],
-    ["pr.ready", "/api/graphql"],
-    ["pr.thread.reply", "/notes"],
-  ] as const) {
-    const w = mergeRequestWorld({ draft: true, title: "Draft: Change" });
-    w.state.discussions.push(gitLabDiscussion("abc", [{}]));
-    const action = (
-      kind === "pr.edit"
-        ? { kind, target: prTarget, fields: { title: "T" } }
-        : kind === "pr.ready"
-          ? { kind, target: prTarget }
-          : { kind, target: threadTarget, body: "B" }
-    ) as ExternalAction;
-    const before = await w.provider.preflight(action, policy, createContext);
-    w.state.intercept = (method, requestPath) =>
-      method !== "GET" && requestPath.endsWith(path)
-        ? new Response(null, {
-            status: 302,
-            headers: { location: "https://evil.example/" },
-          })
-        : undefined;
-    const done = await w.provider.performAction(record(action, before));
-    assert.equal(done.state, "uncertain", kind);
-    assert.ok(
-      w.requests.some(
-        (r) =>
-          r.init.method !== "GET" && r.url.includes(path.replace(/^\//, "")),
-      ),
-      `${kind} was attempted`,
-    );
-    for (const { url } of w.requests)
-      assert.equal(new URL(url).origin, `https://${host}`);
-  }
-});
-
-test("a resolve settles on the latest resolution even when the last note was resolved by someone else earlier", async () => {
-  const w = mergeRequestWorld();
-  w.state.discussions.push(
-    gitLabDiscussion("abc", [
-      {},
-      {
-        resolved: true,
-        resolved_by: { id: gitLabUser.id + 1 },
-        resolved_at: "2026-01-01T00:00:00.000Z",
-      },
-    ]),
-  );
-  const action = {
-    kind: "pr.thread.resolve",
-    target: threadTarget,
-    expectedLatestCommentNodeId: String(0xabc * 10 + 1),
-  } as ExternalAction;
-  const before = await w.provider.preflight(action, policy, createContext);
-  const done = await w.provider.performAction(record(action, before));
-  assert.equal(done.state, "confirmed-success");
-  assert.deepEqual(done.receipt, { nodeId: "abc" });
-});
-
-test("a reply that GitLab normalizes on save still settles on its marker note", async () => {
-  const w = mergeRequestWorld();
-  w.state.discussions.push(gitLabDiscussion("abc", [{}]));
-  const action = {
-    kind: "pr.thread.reply",
-    target: threadTarget,
-    body: "First  \r\nSecond  ",
-  } as ExternalAction;
-  const before = await w.provider.preflight(action, policy, createContext);
-  const done = await w.provider.performAction(record(action, before));
-  assert.equal(done.state, "confirmed-success");
-  assert.doesNotMatch(w.state.discussions[0]?.notes[1]?.body ?? "", /\r/);
-});
-
-test("a create and an edit that GitLab normalizes on save still settle", async () => {
-  const w = world();
-  w.state.head = commit;
-  const create = created({ body: "First  \r\nSecond\n" });
-  const made = await w.provider.performAction(
-    record(create, await w.provider.preflight(create, policy, createContext)),
-  );
-  assert.equal(made.state, "confirmed-success");
-  assert.equal(w.state.mergeRequests[0]?.description?.includes("\r"), false);
-  const edit = {
-    kind: "pr.edit",
-    target: {
-      ...prTarget,
-      number: Number(made.receipt?.number),
-      nodeId: String(made.receipt?.nodeId),
-    },
-    fields: { body: "Third \r\nFourth\n" },
-  } as ExternalAction;
-  const edited = await w.provider.performAction(
-    record(edit, await w.provider.preflight(edit, policy, createContext)),
-  );
-  assert.equal(edited.state, "confirmed-success");
-});
-
-const merge = (method: "merge" | "squash" | "rebase" = "squash") =>
-  ({
-    kind: "pr.merge",
-    target: prTarget,
-    method,
-    reviewedResultIds: [],
-  }) as ExternalAction;
 const pipelineOf = (status: string) => ({
   id: 5,
   sha: commit,
@@ -1157,10 +735,6 @@ const passing = () => {
   const w = mergeRequestWorld({ head_pipeline: pipelineOf("success") });
   w.state.project = pipelineRequired;
   return w;
-};
-const trainProject = {
-  ...pipelineRequired,
-  merge_trains_enabled: true,
 };
 
 test("a merge request is mergeable only when GitLab says so and its required pipeline passed", async () => {
@@ -1226,22 +800,6 @@ test("the project's squash setting decides the allowed merge methods, and rebase
   }
 });
 
-test("a merge is held before any write while a gate refuses it, or the head moved", async () => {
-  const w = passing();
-  w.state.mergeRequests[0]!.detailed_merge_status = "ci_still_running";
-  await assert.rejects(
-    w.provider.preflight(merge(), policy),
-    /provider-merge-gates-held/,
-  );
-  w.state.mergeRequests[0]!.detailed_merge_status = "mergeable";
-  w.state.mergeRequests[0]!.sha = old;
-  await assert.rejects(
-    w.provider.preflight(merge("squash"), policy),
-    /provider-head-changed/,
-  );
-  assert.equal(w.requests.filter((r) => r.init.method !== "GET").length, 0);
-});
-
 test('"Pipelines must succeed" makes the pipeline a code-host check; without it the merge is held', async () => {
   const w = passing();
   const required = await w.provider.inspectPr(identity);
@@ -1249,236 +807,14 @@ test('"Pipelines must succeed" makes the pipeline a code-host check; without it 
   assert.deepEqual(required.requiredChecks, [
     { name: "pipeline", source: "code-host" },
   ]);
-  await w.provider.preflight(merge("squash"), policy);
-  // The setting turned off between reads: the merge's fresh project read holds it.
+  // The setting turned off between reads: the next read holds the merge.
   w.state.project = {
     id: 42,
     path_with_namespace: "Group/Sub/App",
     only_allow_merge_if_pipeline_succeeds: false,
   };
-  await assert.rejects(
-    w.provider.preflight(merge("squash"), policy),
-    /provider-merge-gates-held/,
-  );
   assert.deepEqual((await w.provider.inspectPr(identity)).mergeBlockers, [
     "no-required-checks",
   ]);
-  assert.equal(w.merges.length, 0);
   assert.equal(w.requests.filter((r) => r.init.method !== "GET").length, 0);
-});
-
-test("a merge sends the expected head and never auto-merge, and settles only on a merged read", async () => {
-  const w = passing();
-  const action = merge("squash");
-  const before = await w.provider.preflight(action, policy);
-  assert.equal(before.mergeTrain, false);
-  const done = await w.provider.performAction(record(action, before));
-  assert.deepEqual(w.merges, [
-    { route: "merge", body: { sha: commit, squash: true, auto_merge: false } },
-  ]);
-  assert.equal(done.state, "confirmed-success");
-  assert.deepEqual(done.receipt, {
-    nodeId: "9001",
-    number: iid,
-    headSha: commit,
-    merged: true,
-  });
-  const direct = passing();
-  const plain = merge("merge");
-  await direct.provider.performAction(
-    record(plain, await direct.provider.preflight(plain, policy)),
-  );
-  assert.deepEqual(direct.merges[0]?.body, {
-    sha: commit,
-    squash: false,
-    auto_merge: false,
-  });
-  assert.equal(JSON.stringify(done).includes(token), false);
-});
-
-test("a rejected merge is a definitive failure, and a lost response is settled by a read without a second write", async () => {
-  const rejected = passing();
-  const action = merge();
-  const before = await rejected.provider.preflight(action, policy);
-  // The request stopped being mergeable after preflight: GitLab answers 405.
-  rejected.state.mergeRequests[0]!.detailed_merge_status = "conflict";
-  const refused = await rejected.provider.performAction(record(action, before));
-  assert.deepEqual(
-    [refused.state, refused.reason],
-    ["confirmed-failure", "provider-http-405"],
-  );
-  // The head moved after preflight: GitLab answers 409.
-  rejected.state.mergeRequests[0]!.detailed_merge_status = "mergeable";
-  rejected.state.mergeRequests[0]!.sha = old;
-  const moved = await rejected.provider.performAction(record(action, before));
-  assert.equal(moved.reason, "provider-http-409");
-
-  const lost = passing();
-  lost.state.loseMergeResponse = true;
-  const rec = record(action, await lost.provider.preflight(action, policy));
-  const unknown = await lost.provider.performAction(rec);
-  assert.deepEqual(
-    [unknown.state, unknown.reason],
-    ["uncertain", "provider-effect-unproved"],
-  );
-  assert.equal(
-    (await lost.provider.inspectAction(rec)).state,
-    "confirmed-success",
-  );
-  assert.equal(lost.merges.length, 1);
-
-  // A write whose response is lost before it took effect stays unproved while the read shows the request open.
-  const unseen = passing();
-  unseen.state.intercept = (method, path) => {
-    if (method === "PUT" && path.endsWith("/merge"))
-      throw new TypeError("fetch failed");
-    return undefined;
-  };
-  const unseenRec = record(
-    action,
-    await unseen.provider.preflight(action, policy),
-  );
-  const open = await unseen.provider.performAction(unseenRec);
-  assert.deepEqual(
-    [open.state, open.reason],
-    ["uncertain", "provider-effect-unproved"],
-  );
-  const again = await unseen.provider.inspectAction(unseenRec);
-  assert.deepEqual(
-    [again.state, again.reason],
-    ["uncertain", "provider-effect-unproved"],
-  );
-  assert.equal(unseen.merges.length, 0);
-});
-
-test("a request GitLab holds for auto-merge stays unproved with the operator to recover", async () => {
-  const w = passing();
-  const action = merge();
-  const rec = record(action, await w.provider.preflight(action, policy));
-  w.state.mergeRequests[0]!.merge_when_pipeline_succeeds = true;
-  const seen = await w.provider.inspectAction(rec);
-  assert.deepEqual(
-    [seen.state, seen.reason],
-    ["uncertain", "provider-auto-merge-set"],
-  );
-});
-
-test("a merge train merge joins the train, stays pending, and ends merged or dropped", async () => {
-  const w = passing();
-  w.state.project = trainProject;
-  const action = merge();
-  const before = await w.provider.preflight(action, policy);
-  assert.equal(before.mergeTrain, true);
-  const first = await w.provider.performAction(record(action, before));
-  assert.deepEqual(w.merges, [
-    { route: "train", body: { sha: commit, squash: true, auto_merge: false } },
-  ]);
-  assert.deepEqual(
-    [first.state, first.reason],
-    ["uncertain", "provider-merge-train-pending"],
-  );
-  // Later passes re-read without sending again.
-  const rec = record(action, before, {
-    state: "uncertain",
-    observation: first,
-  });
-  for (const car of ["fresh", "stale", "merging", "idle"]) {
-    w.state.cars.set(iid, car);
-    assert.equal(
-      (await w.provider.inspectAction(rec)).reason,
-      "provider-merge-train-pending",
-    );
-  }
-  w.state.cars.set(iid, "merged");
-  w.state.mergeRequests[0]!.state = "merged";
-  const merged = await w.provider.inspectAction(rec);
-  assert.equal(merged.state, "confirmed-success");
-  assert.equal(merged.receipt?.merged, true);
-  assert.equal(w.merges.length, 1);
-
-  // The request leaves the train and stays open: dropped, but only after the train was seen holding it.
-  const dropped = passing();
-  dropped.state.project = trainProject;
-  const start = await dropped.provider.performAction(record(action, before));
-  const seen = record(action, before, {
-    state: "uncertain",
-    observation: start,
-  });
-  for (const gone of [undefined, "skip_merged", "merged"]) {
-    if (gone) dropped.state.cars.set(iid, gone);
-    else dropped.state.cars.delete(iid);
-    dropped.state.mergeRequests[0]!.merge_when_pipeline_succeeds = false;
-    const out = await dropped.provider.inspectAction(seen);
-    assert.deepEqual(
-      [out.state, out.reason, out.receipt],
-      ["confirmed-failure", "provider-merge-train-dropped", null],
-      String(gone),
-    );
-  }
-  dropped.state.mergeRequests[0]!.state = "closed";
-  assert.equal(
-    (await dropped.provider.inspectAction(seen)).reason,
-    "provider-merge-train-dropped",
-  );
-  // Someone queueing auto-merge after the car left does not erase that the train held the merge.
-  dropped.state.cars.delete(iid);
-  dropped.state.mergeRequests[0]!.state = "opened";
-  dropped.state.mergeRequests[0]!.merge_when_pipeline_succeeds = true;
-  assert.equal(
-    (await dropped.provider.inspectAction(seen)).reason,
-    "provider-merge-train-dropped",
-  );
-  dropped.state.mergeRequests[0]!.merge_when_pipeline_succeeds = false;
-  // A push to the branch takes the request off the train: the moved head reads as dropped, not as an unreadable request.
-  dropped.state.mergeRequests[0]!.state = "opened";
-  dropped.state.mergeRequests[0]!.sha = old;
-  assert.equal(
-    (await dropped.provider.inspectAction(seen)).reason,
-    "provider-merge-train-dropped",
-  );
-  // A merge at another head is not the merge cab asked for.
-  dropped.state.mergeRequests[0]!.state = "merged";
-  assert.equal((await dropped.provider.inspectAction(seen)).state, "uncertain");
-  // A failed read keeps the train's evidence, so a later drop is still concluded.
-  const flaky = passing();
-  flaky.state.project = trainProject;
-  const held = await flaky.provider.performAction(record(action, before));
-  const heldRec = record(action, before, {
-    state: "uncertain",
-    observation: held,
-  });
-  flaky.state.intercept = (_m, path) =>
-    path.includes("/merge_trains/")
-      ? Response.json({}, { status: 503 })
-      : undefined;
-  const failed = await flaky.provider.inspectAction(heldRec);
-  assert.equal(failed.reason, "provider-merge-train-pending");
-  flaky.state.intercept = undefined;
-  flaky.state.cars.delete(iid);
-  flaky.state.mergeRequests[0]!.merge_when_pipeline_succeeds = false;
-  assert.equal(
-    (await flaky.provider.inspectAction({ ...heldRec, observation: failed }))
-      .reason,
-    "provider-merge-train-dropped",
-  );
-
-  // A car that was never seen proves nothing: the request may not have been added yet.
-  const unseen = passing();
-  unseen.state.project = trainProject;
-  for (const observation of [
-    null,
-    {
-      state: "uncertain" as const,
-      reason: "provider-readback-unavailable",
-      receipt: null,
-    },
-  ]) {
-    const out = await unseen.provider.inspectAction(
-      record(action, before, { state: "uncertain", observation }),
-    );
-    assert.deepEqual(
-      [out.state, out.reason],
-      ["uncertain", "provider-effect-unproved"],
-    );
-  }
 });

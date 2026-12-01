@@ -162,8 +162,6 @@ export class TtlCache {
 export const cacheTtlMs = {
   /** A `glab` login's token; a 401 drops it sooner. */
   token: 5 * 60_000,
-  /** The account a token acts as. */
-  account: 10 * 60_000,
-  /** A project's identity and merge settings; a merge reads them fresh. */
+  /** A project's identity and merge settings. */
   project: 30_000,
 } as const;

@@ -22,7 +22,6 @@ import type {
 import { OperatorApi } from "../../src/standalone/operator-api.js";
 import type { NoTurnRecoveryCommand } from "../../src/standalone/pre-turn-recovery.js";
 import type { RuntimeProcessIdentity } from "../../src/standalone/recovery-types.js";
-import { startedOf } from "../fixtures/service-internals.js";
 import { until } from "../fixtures/until.js";
 
 class NoTurnRuntime implements Runtime {
@@ -661,7 +660,7 @@ test("JSON no-turn commands retain bounded witnesses in the curated API", async 
   }
 });
 
-test("R4 current external completion actions and terminal completion reject invalidated historical proof", async () => {
+test("R4 terminal completion rejects invalidated historical proof", async () => {
   const f = await fixture();
   try {
     const adopted = { witnessId: adoptAsBefore(f.service, f.adoption) };
@@ -669,31 +668,13 @@ test("R4 current external completion actions and terminal completion reject inva
     replace(f);
     let before = snapshot(f.service, f.old.workId);
     let checked = false;
-    f.runtime.onTurn = (threadId, turnId) => {
+    f.runtime.onTurn = () => {
       before = snapshot(f.service, f.old.workId);
-      const coordination = startedOf(f.service).coordination;
-      const call = {
-        threadId,
-        turnId,
-        callId: "proof-check",
-        tool: "cab_request_completion",
-        arguments: { reviewedResultIds: [] },
-      };
-      const caller = coordination.deliveryCaller(call);
-      assert.deepEqual(
-        coordination.deliveryActionBlockers(caller, [], randomUUID()),
-        [],
-      );
       db(f.service)
         .prepare(
           "UPDATE execution_no_turn_submissions SET evidenceMaterial='{}' WHERE workId=?",
         )
         .run(f.old.workId);
-      assert.ok(
-        coordination
-          .deliveryActionBlockers(caller, [], randomUUID())
-          .includes("unfinished-turn-request"),
-      );
       checked = true;
     };
     f.runtime.rejectStart = false;

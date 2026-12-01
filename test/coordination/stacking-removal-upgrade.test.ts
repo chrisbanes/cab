@@ -176,6 +176,10 @@ async function databaseWithStackedTask() {
       updatedAt: Date.now(),
     }),
   );
+  // The database comes from before agents delivered themselves, so that upgrade runs too.
+  db.prepare(
+    "DELETE FROM delivery_migrations WHERE migrationId='guarded-bindings-agent-owned-v1'",
+  ).run();
   db.close();
   return { f, blockerTaskId, unstackedTaskId, interventionId, createId };
 }
@@ -197,11 +201,12 @@ test("upgrading settles a stacked task as an ordinary dependent and keeps its hi
         .admission(unstackedTaskId)
         .reasons.includes("local-dependency"),
     );
-    // The stacked create confirms from its recorded receipt; nothing holds the task for it.
+    // The unfinished stacked create is settled by the agent-delivery upgrade and never sent;
+    // nothing holds the task for it.
     await service.coordinationView().refreshDelivery(f.taskId);
     const create = service.delivery().action(createId);
-    assert.equal(create.state, "confirmed-success");
-    assert.equal(create.observation?.receipt?.number, 8);
+    assert.equal(create.state, "confirmed-failure");
+    assert.equal(create.observation?.reason, "agent-delivery-removed");
     // The unfinished Unstack is history: it holds no action and no project archive.
     assert.deepEqual(service.delivery().actionBlockers(f.taskId), []);
     const db = (service as unknown as { db: DatabaseSync }).db;

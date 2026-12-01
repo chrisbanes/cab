@@ -49,11 +49,6 @@ const comment = (body = "Progress\n\nSecond paragraph"): ExternalAction => ({
   target,
   body,
 });
-const close: ExternalAction = {
-  kind: "issue.close",
-  target,
-  reviewedResultIds: [],
-};
 
 test("Markdown becomes plain ADF paragraphs, hard breaks and code blocks, never an active node", () => {
   assert.deepEqual(markdownToAdf("One\ntwo\n\nThree"), {
@@ -194,53 +189,20 @@ test("preflight refuses a target that is not the named issue, and text Jira cann
       /provider-target-mismatch/,
     );
   await assert.rejects(w.writer.preflight(comment(" \n ")), /no content/);
-  await assert.rejects(
-    w.writer.preflight({
-      kind: "issue.labels",
-      target,
-      add: ["has space"],
-      remove: [],
-    }),
-    /provider-label-invalid/,
-  );
   assert.deepEqual(w.writes(), []);
 });
 
-test("labels change in one request and are confirmed by exact readback", async () => {
-  const w = world();
-  const action: ExternalAction = {
-    kind: "issue.labels",
-    target,
-    add: ["Urgent", "backend"],
-    remove: ["ready"],
-  };
-  const { record, observation } = await perform(w, action);
-  assert.equal(observation.state, "confirmed-success");
-  assert.deepEqual(w.state.labels, ["Urgent", "backend"]);
-  assert.deepEqual(w.writes(), ["PUT issue"]);
-  assert.deepEqual(w.requests.find((r) => r.method === "PUT")?.body, {
-    update: {
-      labels: [{ add: "Urgent" }, { add: "backend" }, { remove: "ready" }],
-    },
-  });
-  // Jira labels are case-sensitive, so a differently cased label is not the one added.
-  w.state.labels = ["urgent", "backend"];
-  assert.equal((await w.writer.inspectAction(record)).state, "uncertain");
-  w.state.labels = ["Urgent", "backend", "ready"];
-  assert.equal((await w.writer.inspectAction(record)).state, "uncertain");
-});
-
-test("the writer delivers comments, labels, closure and mapped statuses only", async () => {
+test("the writer delivers comments and mapped statuses only", async () => {
   const w = world();
   const supported = (kind: ExternalAction["kind"]) =>
     w.writer.supportsAction(kind);
   assert.deepEqual(
-    (
-      ["issue.comment", "issue.labels", "issue.close", "issue.status"] as const
-    ).map(supported),
-    [true, true, true, true],
+    (["issue.comment", "issue.status"] as const).map(supported),
+    [true, true],
   );
   for (const kind of [
+    "issue.labels",
+    "issue.close",
     "issue.edit",
     "issue.create",
     "project.item.add",
@@ -272,110 +234,18 @@ test("a credential that no longer resolves sends nothing and fails definitively"
   await assert.rejects(missing.preflight(action));
 });
 
-test("closure transitions through the one Done transition and is proven by a changelog entry of the credential user", async () => {
-  const w = world();
-  const { record, observation } = await perform(w, close);
-  assert.equal(observation.state, "confirmed-success");
-  assert.deepEqual(observation.receipt, {
-    nodeId: "10007",
-    number: 7,
-    issueClosed: true,
-  });
-  assert.deepEqual(w.writes(), ["POST transitions"]);
-  assert.deepEqual(w.requests.find((r) => r.method === "POST")?.body, {
-    transition: { id: "31" },
-  });
-  assert.equal(record.beforeState?.state, "open");
-  assert.equal(record.beforeState?.changelogHighWater, "500");
-});
-
-test("closure is refused before any write when the issue is done or Done is not one transition", async () => {
-  const done = world();
-  done.state.status = { id: "9", name: "Done", category: "done" };
-  await assert.rejects(done.writer.preflight(close), /not-open/);
-
-  const none = world();
-  none.state.transitions = [];
-  await assert.rejects(none.writer.preflight(close), /ambiguous/);
-
-  const two = world();
-  two.state.transitions.push({
-    id: "41",
-    to: { id: "10", name: "Won't do", category: "done" },
-  });
-  await assert.rejects(two.writer.preflight(close), /ambiguous/);
-  for (const w of [done, none, two]) assert.deepEqual(w.writes(), []);
-});
-
-test("a closure by another account, a second status move, or a lost response is not proved", async () => {
-  const person = world();
-  person.state.writer = otherAccountId;
-  assert.equal((await perform(person, close)).observation.state, "uncertain");
-
-  const twice = world();
-  const first = await perform(twice, close);
-  twice.state.history.push({
-    id: "900",
-    accountId: otherAccountId,
-    items: [{ field: "status", to: "1" }],
-  });
-  assert.equal(
-    (await twice.writer.inspectAction(first.record)).state,
-    "uncertain",
-  );
-
-  // Unrelated edits after preflight do not hide the closure.
-  const edited = world();
-  const preflight = await edited.writer.preflight(close);
-  edited.state.history.push({
-    id: "550",
-    accountId: otherAccountId,
-    items: [{ field: "labels", to: "x" }],
-  });
-  const record = recordOf(close, preflight);
-  assert.equal(
-    (await edited.writer.performAction(record)).state,
-    "confirmed-success",
-  );
-
-  const lost = world();
-  lost.state.fail["POST transitions"] = { apply: true };
-  const attempt = await perform(lost, close);
-  assert.equal(attempt.observation.state, "uncertain");
-  assert.equal(
-    (await lost.writer.inspectAction(attempt.record)).state,
-    "confirmed-success",
-  );
-  assert.deepEqual(lost.writes(), ["POST transitions"]);
-
-  const missing = world();
-  missing.state.fail["POST transitions"] = { status: 503 };
-  assert.equal((await perform(missing, close)).observation.state, "uncertain");
-});
-
-test("an unpaged or malformed changelog never proves a closure", async () => {
-  const w = world();
-  const { record } = await perform(w, close);
-  const fetcher: typeof fetch = async (input, init) => {
-    const response = await w.fetcher(input, init);
-    return String(input).includes("/changelog")
-      ? Response.json({ values: [], total: 3, startAt: 0 })
-      : response;
-  };
-  const broken = new JiraIssueTrackerWriter(
-    () => ({ instance: site, email: "e", token: "t" }),
-    fetcher,
-  );
-  assert.equal((await broken.inspectAction(record)).state, "uncertain");
-  await assert.rejects(broken.inspectClosedIssue(target));
-});
-
 test("closed-issue inspection names who made the latest move to the current Done status", async () => {
   const w = world();
   assert.deepEqual(await w.writer.inspectClosedIssue(target), {
     state: "open",
   });
-  await perform(w, close);
+  // cab's own closure, made by an earlier build: the credential user moved the issue to Done.
+  w.state.status = { id: "9", name: "Done", category: "done" };
+  w.state.history.push({
+    id: "700",
+    accountId,
+    items: [{ field: "status", to: "9" }],
+  });
   const own = await w.writer.inspectClosedIssue(target);
   assert.ok(own.state === "closed");
   assert.equal(own.closedEvent?.closerKind, "none");
@@ -516,35 +386,4 @@ test("a mapped status is not confirmed when the readback shows another status", 
   assert.equal((await w.writer.inspectAction(record)).state, "uncertain");
   w.state.status = { id: "9", name: "Done", category: "done" };
   assert.equal((await w.writer.inspectAction(record)).state, "uncertain");
-});
-
-test("closure takes the transition to the mapped done status among several Done transitions, else stays ambiguous", async () => {
-  const two = () => {
-    const w = world();
-    w.state.transitions.push({
-      id: "41",
-      to: { id: "10", name: "Won't do", category: "done" },
-    });
-    return w;
-  };
-  const w = two();
-  const writer = new JiraIssueTrackerWriter(
-    () => ({ instance: site, email: "cab@example.test", token: "token" }),
-    w.fetcher,
-    "9",
-  );
-  const record = recordOf(close, await writer.preflight(close));
-  assert.equal(record.beforeState?.transitionId, "31");
-  assert.equal((await writer.performAction(record)).state, "confirmed-success");
-  // A mapped status no Done transition reaches leaves the single-Done-transition rule.
-  const other = two();
-  await assert.rejects(
-    new JiraIssueTrackerWriter(
-      () => ({ instance: site, email: "cab@example.test", token: "token" }),
-      other.fetcher,
-      "5",
-    ).preflight(close),
-    /ambiguous/,
-  );
-  await assert.rejects(two().writer.preflight(close), /ambiguous/);
 });

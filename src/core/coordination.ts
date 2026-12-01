@@ -943,60 +943,6 @@ export class CoordinationStore {
     );
   }
 
-  /** Called only inside a successful, fenced provider-observation transaction. */
-  supersedePrApprovalsWithinTransaction(
-    taskId: string,
-    pr: { repositoryId: string; number: number; nodeId: string; state: string },
-  ) {
-    if (pr.state !== "MERGED" && pr.state !== "CLOSED") return;
-    const lifecycle = this.inboxLifecycle();
-    for (const request of this.interactions(taskId)) {
-      if (
-        request.kind !== "approval" ||
-        request.status !== "open" ||
-        !request.materialJson
-      )
-        continue;
-      const material = externalActionSchema.safeParse(
-        JSON.parse(request.materialJson),
-      );
-      if (
-        !material.success ||
-        request.action !== material.data.kind ||
-        !material.data.kind.startsWith("pr.") ||
-        !("number" in material.data.target) ||
-        !("nodeId" in material.data.target)
-      )
-        continue;
-      const target = material.data.target;
-      if (
-        target.repositoryId !== pr.repositoryId ||
-        target.number !== pr.number ||
-        target.nodeId !== pr.nodeId
-      )
-        continue;
-      const row = lifecycle.observe({
-        id: request.interactionId,
-        taskId,
-        kind: "approval",
-        sourceKey: request.interactionId,
-        createdAt: request.createdAt * 1000,
-      });
-      if (row.status === "resolved") continue;
-      const reason = `Approval superseded: exact PR ${pr.state === "MERGED" ? "merged" : "closed"}; no approval was granted`;
-      lifecycle.resolve(row.id, reason, true);
-      this.resolveAttention(request.interactionId);
-      if (this.domain.task(taskId).state === "open")
-        this.insertInteractionEvent(
-          taskId,
-          request.requestingAssignmentId,
-          request.interactionId,
-          "approval-superseded",
-          { message: reason },
-        );
-    }
-  }
-
   taskReview(): TaskReviewStore {
     return new TaskReviewStore(this.db);
   }
@@ -1525,38 +1471,6 @@ export class CoordinationStore {
       )
       .run(taskId, identity, event.eventId);
     return true;
-  }
-  deliveryActionBlockers(
-    caller: RuntimeDeliveryCaller,
-    reviewedResultIds: string[],
-    exceptOperationId: string,
-  ): string[] {
-    const request: TaskCompletionRequest = {
-      requestId: exceptOperationId,
-      taskId: caller.taskId,
-      leadAssignmentId: caller.assignmentId,
-      leadWorkId: caller.workId,
-      leadWorkRevision: caller.workRevision,
-      taskVersion: caller.taskVersion,
-      reviewedResultIds: [...new Set(reviewedResultIds)].sort(),
-      status: "pending",
-      rejectionReasons: [],
-      revision: 1,
-      createdAt: Date.now(),
-      finalizedAt: null,
-    };
-    return [
-      ...new Set([
-        ...this.completionBlockers(request, "completed", true),
-        ...new DeliveryStore(this.db).actionBlockers(
-          caller.taskId,
-          exceptOperationId,
-        ),
-        ...this.domain
-          .admission(caller.taskId)
-          .reasons.filter((r) => !r.startsWith("external-action-")),
-      ]),
-    ];
   }
   deliveryCaller(call: CoordinationCall): RuntimeDeliveryCaller {
     const parsed = generalCallSchema.parse(call),

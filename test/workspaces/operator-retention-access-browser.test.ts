@@ -14,6 +14,7 @@ import { seedRetainedReviewWindow } from "../fixtures/task-review.js";
 import { openOverviewCard, openTaskTab } from "../fixtures/task-tabs.js";
 import { searchRecords } from "../fixtures/shell-search.js";
 import { ConversationHistoryStore } from "../../src/standalone/conversation-history.js";
+import { recordLegacyBinding } from "../fixtures/legacy-delivery-action.js";
 // Retained-history seeding shares the startup deadline with web/browser launch.
 // These journeys assert no deadline of their own, so every budget is wide
 // headroom for a loaded runner: with 24 concurrent copies on 10 cores, setup
@@ -116,21 +117,25 @@ async function retainedJourney(j: BrowserJourney, counterpart: boolean) {
     mergeBlockers: [],
     allowedMethods: ["squash" as const],
   };
-  f.service.delivery().registerPrWithinTransaction(
-    {
-      projectId: a.projectId,
-      taskId: a.taskId,
-      taskVersion: Number(f.service.domain().task(a.taskId).version),
-      assignmentId: a.assignmentId,
-      assignmentVersion: Number(
-        f.service.domain().assignment(a.assignmentId).version,
-      ),
-      workId: a.old.workId,
-      workRevision: 1,
-      conversationRevision: 1,
-    },
-    observation,
-    a.assignmentId,
+  // An earlier build's guarded PR binding: only its history is read now.
+  f.seedPersistedState((db) =>
+    recordLegacyBinding(
+      db,
+      {
+        projectId: a.projectId,
+        taskId: a.taskId,
+        taskVersion: Number(f.service.domain().task(a.taskId).version),
+        assignmentId: a.assignmentId,
+        assignmentVersion: Number(
+          f.service.domain().assignment(a.assignmentId).version,
+        ),
+        workId: a.old.workId,
+        workRevision: 1,
+        conversationRevision: 1,
+      },
+      observation,
+      a.assignmentId,
+    ),
   );
   // Simulate retained pre-fix metadata; parsing remains compatible, links do not.
   f.seedPersistedState((db) => {
@@ -441,9 +446,14 @@ async function retainedJourney(j: BrowserJourney, counterpart: boolean) {
       [],
     );
   });
-  f.service
-    .delivery()
-    .observePrWithinTransaction(a.taskId, { ...observation, headSha: headB });
+  // A later observation the binding recorded: the PR head moved.
+  f.seedPersistedState((db) =>
+    db
+      .prepare(
+        "UPDATE delivery_pr_bindings SET recordJson=json_set(recordJson,'$.observation.headSha',?,'$.revision',json_extract(recordJson,'$.revision')+1) WHERE taskId=?",
+      )
+      .run(headB, a.taskId),
+  );
   await readingDiagnostic("before-header");
   await page.evaluate(() =>
     window.dispatchEvent(new Event("cab-task-changed")),
@@ -587,7 +597,14 @@ async function retainedJourney(j: BrowserJourney, counterpart: boolean) {
     { times: 1 },
   );
   stage("bound-head-read-begin");
-  f.service.delivery().recordPrReadFailure(a.taskId);
+  // The binding's last read failed.
+  f.seedPersistedState((db) =>
+    db
+      .prepare(
+        "UPDATE delivery_pr_bindings SET recordJson=json_set(recordJson,'$.readError','provider-read-unavailable','$.revision',json_extract(recordJson,'$.revision')+1) WHERE taskId=?",
+      )
+      .run(a.taskId),
+  );
   try {
     await page.evaluate(() =>
       window.dispatchEvent(new Event("cab-task-changed")),

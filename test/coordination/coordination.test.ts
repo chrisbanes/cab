@@ -2588,23 +2588,6 @@ for (const prior of [
         tool: "cab_request_completion",
         arguments: { reviewedResultIds },
       });
-      if (prior === "completed")
-        assert.ok(
-          f.coordination
-            .deliveryActionBlockers(
-              f.coordination.deliveryCaller({
-                threadId: "final-thread",
-                turnId: "final-turn",
-                callId: "external-action",
-                tool: "cab_external_action",
-                arguments: {},
-              }),
-              reviewedResultIds,
-              nextCommand(),
-            )
-            .includes("unfinished-callback-effect"),
-          "external actions retain their existing callback gate",
-        );
       f.db
         .prepare(
           "UPDATE execution_intents SET state = 'completed' WHERE workId = 'final-lead'",

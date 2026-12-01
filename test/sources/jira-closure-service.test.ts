@@ -9,7 +9,7 @@ import { OperatorApi } from "../../src/standalone/operator-api.js";
 import { databaseOf } from "../fixtures/service-internals.js";
 import { jiraIssue, json } from "../fixtures/fake-jira.js";
 import { tmpdir } from "../fixtures/temp.js";
-import { seedPrBinding } from "../fixtures/closure-delivery.js";
+import { seedChangeRequest } from "../fixtures/closure-delivery.js";
 
 async function fixture(
   t: { after: (f: () => Promise<void> | void) => void },
@@ -272,9 +272,9 @@ for (const mode of ["skip", "done"] as const)
     assert.equal(f.service.domain().task(f.taskId).state, "done");
   });
 
-test("a Jira closure under Skip waits for and names an open bound PR, then completes once unbound", async (t) => {
+test("a Jira closure under Skip waits for and names an open registered change request, then completes once it is withdrawn", async (t) => {
   const f = await fixture(t, "skip");
-  seedPrBinding(databaseOf(f.service), {
+  seedChangeRequest(databaseOf(f.service), {
     taskId: f.taskId,
     projectId: f.projectId,
     state: "OPEN",
@@ -287,10 +287,10 @@ test("a Jira closure under Skip waits for and names an open bound PR, then compl
   const held = (await f.read()).source;
   assert.equal(held?.closure, "held");
   assert.deepEqual(held?.closureWait, { kind: "change-request", number: 7 });
-  // This fixture's PR reads fail, which also keeps the wait; unbinding stands in for the PR
-  // closing. A read that shows the PR closed is covered by the GitHub service test.
+  // This fixture's PR reads fail, which also keeps the wait; withdrawing the request stands in for
+  // the PR closing. A read that shows the PR closed is covered by the GitHub service test.
   databaseOf(f.service)
-    .prepare("DELETE FROM delivery_pr_bindings WHERE taskId = ?")
+    .prepare("DELETE FROM delivery_change_requests WHERE taskId = ?")
     .run(f.taskId);
   await f.service.refreshGitHub();
   assert.equal(f.service.domain().task(f.taskId).state, "done");

@@ -19,8 +19,8 @@ export const prObservation = (state: "OPEN" | "CLOSED" | "MERGED") => ({
   allowedMethods: ["merge"],
 });
 
-/** A schema-valid bound PR #7 last observed in `state`, replacing any earlier binding. */
-export function seedPrBinding(
+/** PR #7 in R_1, registered by the task's agent and last observed in `state`, replacing any earlier one. */
+export function seedChangeRequest(
   db: DatabaseSync,
   {
     taskId,
@@ -36,21 +36,20 @@ export function seedPrBinding(
   },
 ): void {
   db.prepare(
-    "INSERT INTO delivery_pr_bindings VALUES (?,?) ON CONFLICT(taskId) DO UPDATE SET recordJson=excluded.recordJson",
+    "INSERT INTO delivery_change_requests (taskId,repositoryId,number,recordJson) VALUES (?,?,?,?) ON CONFLICT DO UPDATE SET recordJson=excluded.recordJson",
   ).run(
     taskId,
+    "R_1",
+    7,
     JSON.stringify({
       taskId,
       projectId,
-      leadAssignmentId: randomUUID(),
-      registeredWorkId: "work",
       revision: 1,
-      mode: "reviewable-pr",
       observation: prObservation(state),
       observationDigest: "c".repeat(64),
+      registeredAt: 1,
       observedAt: 1,
       readError,
-      settlement: null,
     }),
   );
 }
