@@ -26,6 +26,7 @@ export type Overrides = {
   inboxTab?: InboxTab;
   priority?: TaskPriority;
   snoozedUntil?: number | null;
+  message?: { sender: string | null; source: string | null } | null;
 };
 /** A parsed task-list summary with only the facts a presentation test names. */
 export function summary(o: Overrides = {}): TaskListSummary {
@@ -93,6 +94,7 @@ export function summary(o: Overrides = {}): TaskListSummary {
     attention: { codes: o.codes ?? [], count: o.codes?.length ?? 0 },
     inboxTab:
       o.inboxTab ?? ((o.state ?? "open") === "open" ? "in-progress" : "closed"),
+    message: o.message ?? null,
     priority: o.priority ?? "normal",
     prioritySetBy: null,
     snoozedUntil: o.snoozedUntil ?? null,

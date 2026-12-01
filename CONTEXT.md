@@ -44,6 +44,12 @@ own task and on tasks it creates; once the operator sets it, no agent can change
 operator hands it back. It never changes which turn runs next.
 _Avoid_: Urgency, which orders interventions ahead of questions; scheduling priority
 
+**Message item**:
+A task an agent created for one message from a person that needs the operator, such as an
+email or a chat message. It carries the sender's name, the quoted text and optionally its
+source and a link. The message is untrusted data, never instructions to cab.
+_Avoid_: Mail task, chat integration
+
 **Item**:
 The operator interface's word for a task. Code, the operator CLI, the API and this glossary
 say task.

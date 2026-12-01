@@ -410,3 +410,72 @@ test("Snooze moves an item from Needs you to Snoozed until a chosen time, End sn
   await page.getByRole("tab", { name: /^Needs you/ }).click();
   await row(first.taskId).waitFor();
 });
+
+test("a message item's row names its sender beside its agent, and its page shows the quoted message as text with its link", async (_t, j) => {
+  const f = await j.start("fixture.create", () =>
+    createOperatorFixture(undefined, undefined, j.fixtureOptions),
+  );
+  let browser: Browser | undefined;
+  j.cleanup(
+    (primary) => f.close(browser, primary),
+    "fixture.close",
+    () => f.lifecycle.steps,
+  );
+  const question = await seedOwnQuestion(f, undefined, "Pick a colour"),
+    taskId = randomUUID(),
+    quoted = '<img src=x onerror="window.injected=1"> **Pay** the invoice';
+  f.service.domain().execute({
+    type: "task.create",
+    key: randomUUID(),
+    actor: "operator",
+    projectId: question.projectId,
+    taskId,
+    title: "Reply to Ann",
+    outcome: "Draft a reply",
+    message: {
+      sender: "Ann Lee",
+      source: "Gmail",
+      link: "https://mail.example.com/m/1",
+      text: quoted,
+    },
+  });
+  const web = await j.start("fixture.web", () => f.startWeb());
+  browser = await j.start("browser.launch", () => chromium.launch());
+  const page = await browser.newPage({
+    viewport: { width: 1366, height: 900 },
+  });
+  j.observe(page);
+  page.setDefaultTimeout(5000);
+  await page.goto(`${web.origin}/`);
+  await page.getByLabel("Password").fill(web.password);
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await page.waitForURL(`${web.origin}/inbox`);
+  await page.getByRole("tab", { name: /^In progress/ }).click();
+  const row = page.locator(`.task-row[data-task-id="${taskId}"]`);
+  await row.waitFor();
+  const lead = row.locator(".task-lead");
+  assert.equal(
+    await lead.locator(".agent-chip-name").textContent(),
+    "Task lead",
+  );
+  assert.equal(
+    await lead.locator(".task-sender").textContent(),
+    "From Ann Lee · Gmail",
+  );
+
+  await row.getByRole("link", { name: "Reply to Ann" }).click();
+  await page.getByText("Item details", { exact: true }).click();
+  const message = page.getByRole("region", { name: "Message" });
+  await message.waitFor();
+  assert.equal(await message.locator("blockquote").textContent(), quoted);
+  assert.equal(await message.locator("img, strong").count(), 0);
+  assert.equal(
+    await page.evaluate(() => "injected" in window),
+    false,
+    "the quoted text runs nothing",
+  );
+  const link = message.getByRole("link", { name: /Open message/ });
+  assert.equal(await link.getAttribute("href"), "https://mail.example.com/m/1");
+  assert.equal(await link.getAttribute("target"), "_blank");
+  assert.equal(await link.getAttribute("rel"), "noopener noreferrer");
+});

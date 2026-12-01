@@ -66,6 +66,7 @@ import {
 } from "./tasks.js";
 import "./work.css";
 import { AgentChip } from "./agent-chip.js";
+import { messageSenderText } from "./inbox-presentation.js";
 import { taskIdentity, trackerName, sourceStateText } from "./task-overview.js";
 
 export const stateIcons: Record<TaskColumn, LucideIcon> = {
@@ -163,6 +164,9 @@ export function TaskRow({
       </div>
       <p className="metadata muted task-lead">
         <AgentChip agent={task.lead} />
+        {task.message && (
+          <span className="task-sender">{messageSenderText(task.message)}</span>
+        )}
       </p>
       <ChevronRight aria-hidden="true" className="task-chevron" />
     </article>

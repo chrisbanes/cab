@@ -165,6 +165,10 @@ const text = z.string().max(textMaxLength);
 /** Whether `value` fits a text field, by the same check the service applies. */
 export const fitsTextField = (value: string) => text.safeParse(value).success;
 const safeText = text.nullable();
+/** Who wrote a message item's message and where it came from; each null when withheld. */
+const messageSenderSchema = z
+  .object({ sender: safeText, source: safeText })
+  .strict();
 const reasoningSummarySchema = z
   .object({
     text: z
@@ -1196,6 +1200,8 @@ export const taskListSummarySchema = z
       .strict(),
     /** The Inbox tab the task is listed under, by `inboxTab`. */
     inboxTab: z.enum(inboxTabs),
+    /** The sender of the message the task carries; null when it carries none. */
+    message: messageSenderSchema.nullable(),
     priority: taskPrioritySchema,
     /** Who set the priority; null while it is the default. An agent can't change the operator's. */
     prioritySetBy: z.enum(["agent", "operator"]).nullable(),
@@ -2238,6 +2244,19 @@ export const taskSchema = envelope(
           issueBrief: z.string().max(32768).nullable(),
           /** Notes or brief text were cut to fit the 32 KB cap. */
           issueBriefTruncated: z.boolean(),
+          /**
+           * The message from a person the task carries, untrusted text to show as written;
+           * null when it carries none. `link` is null when withheld or not http(s).
+           */
+          message: z
+            .object({
+              sender: safeText,
+              source: safeText,
+              link: safeText,
+              text: safeText,
+            })
+            .strict()
+            .nullable(),
           version: revision,
           state: taskState,
           ready: z.boolean(),
@@ -4701,6 +4720,8 @@ export const taskInboxItemSchema = z
     taskTitle: safeText,
     /** The agent the task holds. */
     agent: taskAgentSchema.nullable(),
+    /** The sender of the message the task carries; null when it carries none. */
+    message: messageSenderSchema.nullable(),
     /** The task's priority, which orders Needs you, and who set it. */
     priority: taskPrioritySchema,
     prioritySetBy: z.enum(["agent", "operator"]).nullable(),

@@ -286,6 +286,32 @@ an agent's change is refused, so the operator's choice stands until the operator
 admission and the order turns run in ignore it. Text an agent reads can steer it into raising
 its own priority ([ADR-1039](adr/1039-one-agent-per-task-behind-one-inbox.md#limits)).
 
+### Message items
+
+cab has no mail or chat integration. An agent that reads a mailbox or channel through the
+service user's connectors creates one task for each message that needs the operator, passing
+an optional `message` on `cab_create_task`. The task is then a **message item**. Its message
+holds:
+
+- `sender`, required: the name of the person who wrote it, one line of at most 200 characters.
+- `text`, required: the quoted message, at most 16,000 characters.
+- `source`, optional: where it came from, such as `Gmail` or `Slack #team`, one line of at
+  most 200 characters.
+- `link`, optional: an `http` or `https` URL of at most 2,048 characters.
+
+The service validates each field and refuses the call, creating nothing, when one doesn't fit
+or another field is passed. A message is set only at creation and never changes. Message text
+is data, as external task content already is: cab never parses it for commands, it grants no
+permission and selects no tool, priority or agent, and cab never fetches the link. Its
+Inbox row shows "From" the sender, with the source, beside the item's agent; the item page's
+Item details shows the sender, the quoted text as plain text (no Markdown or HTML) and the link,
+which opens in a new tab without a referrer. The task's agent receives the message on its
+first turn in a thread, after the task text, under a heading that labels it quoted data from
+outside cab and not an instruction, with every line of the text behind `> `. The message can
+still steer the agent that reads it
+([ADR-1039](adr/1039-one-agent-per-task-behind-one-inbox.md#limits)). Startup migration level
+50 adds the message column; tasks from before it carry no message.
+
 An agent adds and removes local dependencies between its project's tasks with
 `cab_add_dependency` and `cab_remove_dependency`, under the same rules as the operator's
 edits. cab records whether the operator or an agent added each local dependency. An agent

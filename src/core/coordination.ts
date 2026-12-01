@@ -46,6 +46,7 @@ import {
 } from "./domain.js";
 import { RetainedEvidenceStore } from "./retained-evidence.js";
 import { taskPrioritySchema } from "./task-priority.js";
+import { taskMessageSchema } from "./task-message.js";
 import {
   DeliveryStore,
   externalActionSchema,
@@ -293,6 +294,7 @@ const createTaskCallSchema = z
         outcome: z.string().trim().min(1).max(16000),
         agent: z.string().trim().min(1).max(512).optional(),
         priority: taskPrioritySchema.optional(),
+        message: taskMessageSchema.optional(),
         blockedBy: z
           .array(uuid)
           .max(128)
@@ -4518,6 +4520,7 @@ export class CoordinationStore {
         ...(call.arguments.blockedBy?.length
           ? { blockerTaskIds: call.arguments.blockedBy }
           : {}),
+        ...(call.arguments.message ? { message: call.arguments.message } : {}),
         ...(profileId
           ? {
               initialAssignment: {

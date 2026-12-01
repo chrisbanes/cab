@@ -725,6 +725,7 @@ export const projectDeletionInventory = {
       "priority",
       "prioritySetBy",
       "snoozedUntil",
+      "message",
     ],
     ownership: "projectId=P",
   },

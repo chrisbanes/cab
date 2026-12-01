@@ -245,6 +245,10 @@
   grid-area: lead;
   text-align: right;
 }
+.task-sender {
+  display: block;
+  overflow-wrap: anywhere;
+}
 
 .task-row .task-chevron {
   display: none;
