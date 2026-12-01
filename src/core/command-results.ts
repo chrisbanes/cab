@@ -71,6 +71,8 @@ export const profileCommandResultSchema = z
     revoked: sqliteFlag,
     // Avatar JSON; absent from receipts recorded before avatars.
     avatar: z.string().nullable().optional(),
+    // An avatar-only change, which saves no revision.
+    avatarOnly: z.literal(1).optional(),
   })
   .strict();
 

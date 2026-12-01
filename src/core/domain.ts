@@ -3108,7 +3108,8 @@ export class DomainStore {
               command.avatar ? canonical(command.avatar) : null,
               command.profileId,
             );
-          return this.profile(command.profileId);
+          // Marks the receipt: its version can't tell it from a creation's.
+          return { ...this.profile(command.profileId), avatarOnly: 1 };
         }
         this.db
           .prepare(

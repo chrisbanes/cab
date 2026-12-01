@@ -305,8 +305,16 @@ export function commandReceipt(
   })();
   switch (outcome.type) {
     case "project.create":
-    case "profile.create":
       if (outcome.result.version !== 1) throw new ReceiptShapeError();
+      break;
+    case "profile.create":
+      if (outcome.result.version !== 1 || outcome.result.avatarOnly)
+        throw new ReceiptShapeError();
+      break;
+    case "profile.configure":
+      // An avatar-only change keeps the version, so its marker identifies it.
+      if (outcome.result.version === 1 && !outcome.result.avatarOnly)
+        throw new ReceiptShapeError();
       break;
     case "project.configure":
     case "project.reasoning.delete":
