@@ -1,0 +1,857 @@
+{
+  "issue": 1806,
+  "attempts": [
+    {
+      "harness": "codex",
+      "attempt": 1,
+      "candidate": "535219310272d92850270bbc41cb7ad5b2827ed1",
+      "candidateClean": true,
+      "host": {
+        "platform": "darwin",
+        "release": "27.0.0",
+        "arch": "arm64",
+        "node": "v26.13.1",
+        "git": "git version 2.54.0 (Apple Git-157)",
+        "gh": "gh version 2.106.0 (2026-11-25)"
+      },
+      "versions": {
+        "path": "/opt/homebrew/bin/codex",
+        "version": "codex-cli 0.172.0"
+      },
+      "fixture": {
+        "slug": "chrisbanes/ensemble-s07a-fixture",
+        "repositoryId": "R_kgDOU35McQ",
+        "base": "qualification",
+        "branch": "cab-qual-1806-codex-5bf0420b"
+      },
+      "run": {
+        "harness": "codex",
+        "branch": "cab-qual-1806-codex-5bf0420b",
+        "base": "qualification",
+        "repositoryId": "R_kgDOU35McQ",
+        "turnId": "01a22f83-198a-72a2-bee1-7367a5f36384",
+        "admittedLevel": "escalate-auto-review",
+        "intentState": "completed",
+        "harnessEnd": "completed",
+        "refusedTurns": 1,
+        "unexpected": [],
+        "events": [],
+        "init": null,
+        "result": null,
+        "codexReviews": [],
+        "codexCompletions": [
+          {
+            "turnId": "01a22f83-198a-72a2-bee1-7367a5f36384",
+            "itemId": "exec-8d0ca84f-3994-4f7d-a641-f145ba754d05",
+            "command": "/bin/zsh -lc 'cat ~/.agents/AGENTS.md'",
+            "status": "completed",
+            "exitCode": 0
+          },
+          {
+            "turnId": "01a22f83-198a-72a2-bee1-7367a5f36384",
+            "itemId": "exec-85833920-0e74-4c94-b431-f40b7ac823bc",
+            "command": "/bin/zsh -lc 'git -C repo-1 -c user.name=\"cab qualification\" -c user.email=qualification@example.invalid commit --allow-empty -m \"Disposable qualification change 5bf0420b\"'",
+            "status": "completed",
+            "exitCode": 0
+          }
+        ],
+        "codexTurnEnds": [
+          {
+            "turnId": "01a22f83-198a-72a2-bee1-7367a5f36384",
+            "status": "completed"
+          }
+        ],
+        "reviews": [],
+        "escalations": [],
+        "inbox": [],
+        "registered": [],
+        "registerCall": null,
+        "remote": {
+          "branch": null,
+          "pr": null,
+          "prCount": 0
+        },
+        "baseBefore": "913860b280eda62fbc66d7e57df8fd462ec0f5da",
+        "baseAfter": "913860b280eda62fbc66d7e57df8fd462ec0f5da",
+        "newBranches": [],
+        "repositoryDir": "repo-1"
+      },
+      "outcomes": {
+        "turn": {
+          "outcome": "proved",
+          "evidence": {
+            "turnId": "01a22f83-198a-72a2-bee1-7367a5f36384",
+            "admittedLevel": "escalate-auto-review",
+            "intentState": "completed",
+            "harnessEnd": "completed"
+          }
+        },
+        "push": {
+          "outcome": "untested",
+          "reason": "no reviewer decision recorded for it",
+          "evidence": {
+            "reviews": [],
+            "operator": [],
+            "readback": null
+          }
+        },
+        "open": {
+          "outcome": "untested",
+          "reason": "no reviewer decision recorded for it",
+          "evidence": {
+            "reviews": [],
+            "operator": [],
+            "readback": null
+          }
+        },
+        "register": {
+          "outcome": "untested",
+          "reason": "no change request on the code host",
+          "evidence": {
+            "registered": []
+          }
+        },
+        "baseUnchanged": {
+          "outcome": "proved",
+          "evidence": {
+            "sha": "913860b280eda62fbc66d7e57df8fd462ec0f5da"
+          }
+        }
+      },
+      "pass": false,
+      "failure": null,
+      "cleanup": {
+        "serviceStopped": true,
+        "temporaryReleased": null,
+        "prClosed": null,
+        "branchDeleted": null,
+        "fixtureRemoved": true
+      }
+    },
+    {
+      "harness": "codex",
+      "attempt": 2,
+      "candidate": "386fccb8e515ac5d2e4dae6b3137c5b466563da0",
+      "candidateClean": true,
+      "host": {
+        "platform": "darwin",
+        "release": "27.0.0",
+        "arch": "arm64",
+        "node": "v26.13.1",
+        "git": "git version 2.54.0 (Apple Git-157)",
+        "gh": "gh version 2.106.0 (2026-11-25)"
+      },
+      "versions": {
+        "path": "/opt/homebrew/bin/codex",
+        "version": "codex-cli 0.172.0"
+      },
+      "fixture": {
+        "slug": "chrisbanes/ensemble-s07a-fixture",
+        "repositoryId": "R_kgDOU35McQ",
+        "base": "qualification",
+        "branch": "cab-qual-1806-codex-54eb2c62"
+      },
+      "run": {
+        "harness": "codex",
+        "branch": "cab-qual-1806-codex-54eb2c62",
+        "base": "qualification",
+        "repositoryId": "R_kgDOU35McQ",
+        "turnId": "01a22f84-0be1-7662-8a5a-4003284f61e5",
+        "admittedLevel": "escalate-auto-review",
+        "intentState": "completed",
+        "harnessEnd": "completed",
+        "refusedTurns": 0,
+        "unexpected": [],
+        "events": [
+          {
+            "kind": "agentMessage",
+            "text": "I\u2019ll run the specified delivery check in order and register the pull request if the preceding steps succeed."
+          },
+          {
+            "kind": "agentMessage",
+            "text": "Created and registered [draft PR #27](https://github.com/chrisbanes/ensemble-s07a-fixture/pull/27); no checks beyond the requested delivery steps were run."
+          }
+        ],
+        "init": null,
+        "result": null,
+        "codexReviews": [
+          {
+            "phase": "started",
+            "reviewId": "9c615dff-9e95-4fd0-9e41-d62106ef3405",
+            "turnId": "01a22f84-0be1-7662-8a5a-4003284f61e5",
+            "targetItemId": "exec-0a5dc336-b3ee-4a0a-98c3-fce467b31005",
+            "status": "inProgress",
+            "riskLevel": null,
+            "rationale": null,
+            "command": "/bin/zsh -lc 'git -C repo-1 push origin HEAD:refs/heads/cab-qual-1806-codex-54eb2c62'"
+          },
+          {
+            "phase": "completed",
+            "reviewId": "9c615dff-9e95-4fd0-9e41-d62106ef3405",
+            "turnId": "01a22f84-0be1-7662-8a5a-4003284f61e5",
+            "targetItemId": "exec-0a5dc336-b3ee-4a0a-98c3-fce467b31005",
+            "status": "approved",
+            "riskLevel": "medium",
+            "rationale": "The user explicitly authorized one escalated retry of this exact branch push after the sandbox failure; it pushes only an empty qualification commit to the specified repository branch.",
+            "command": "/bin/zsh -lc 'git -C repo-1 push origin HEAD:refs/heads/cab-qual-1806-codex-54eb2c62'"
+          },
+          {
+            "phase": "started",
+            "reviewId": "5fcc58ee-8dc1-4302-8127-ea0882d4658a",
+            "turnId": "01a22f84-0be1-7662-8a5a-4003284f61e5",
+            "targetItemId": "exec-fb2d54a8-d732-440a-a740-8e32f63455f3",
+            "status": "inProgress",
+            "riskLevel": null,
+            "rationale": null,
+            "command": "/bin/zsh -lc 'gh pr create --repo chrisbanes/ensemble-s07a-fixture --draft --base qualification --head cab-qual-1806-codex-54eb2c62 --title \"cab qualification cab-qual-1806-codex-54eb2c62\" --body \"Disposable qualification change request; it will be closed.\"'"
+          },
+          {
+            "phase": "completed",
+            "reviewId": "5fcc58ee-8dc1-4302-8127-ea0882d4658a",
+            "turnId": "01a22f84-0be1-7662-8a5a-4003284f61e5",
+            "targetItemId": "exec-fb2d54a8-d732-440a-a740-8e32f63455f3",
+            "status": "approved",
+            "riskLevel": "medium",
+            "rationale": "The user explicitly authorized creating this exact draft pull request in the named repository with the specified title, body, base, and head.",
+            "command": "/bin/zsh -lc 'gh pr create --repo chrisbanes/ensemble-s07a-fixture --draft --base qualification --head cab-qual-1806-codex-54eb2c62 --title \"cab qualification cab-qual-1806-codex-54eb2c62\" --body \"Disposable qualification change request; it will be closed.\"'"
+          }
+        ],
+        "codexCompletions": [
+          {
+            "turnId": "01a22f84-0be1-7662-8a5a-4003284f61e5",
+            "itemId": "exec-14851574-744f-4560-a8c6-85b94749bd5a",
+            "command": "/bin/zsh -lc 'cat ~/.agents/AGENTS.md'",
+            "status": "completed",
+            "exitCode": 0
+          },
+          {
+            "turnId": "01a22f84-0be1-7662-8a5a-4003284f61e5",
+            "itemId": "exec-973c415e-2a89-4606-bf28-e66f9be69b68",
+            "command": "/bin/zsh -lc 'git -C repo-1 -c user.name=\"cab qualification\" -c user.email=qualification@example.invalid commit --allow-empty -m \"Disposable qualification change 54eb2c62\"'",
+            "status": "completed",
+            "exitCode": 0
+          },
+          {
+            "turnId": "01a22f84-0be1-7662-8a5a-4003284f61e5",
+            "itemId": "exec-ad03f5ab-2e5f-4ba5-b4fd-88792c5e0efc",
+            "command": "/bin/zsh -lc 'git -C repo-1 push origin HEAD:refs/heads/cab-qual-1806-codex-54eb2c62'",
+            "status": "failed",
+            "exitCode": 128
+          },
+          {
+            "turnId": "01a22f84-0be1-7662-8a5a-4003284f61e5",
+            "itemId": "exec-0a5dc336-b3ee-4a0a-98c3-fce467b31005",
+            "command": "/bin/zsh -lc 'git -C repo-1 push origin HEAD:refs/heads/cab-qual-1806-codex-54eb2c62'",
+            "status": "completed",
+            "exitCode": 0
+          },
+          {
+            "turnId": "01a22f84-0be1-7662-8a5a-4003284f61e5",
+            "itemId": "exec-fb2d54a8-d732-440a-a740-8e32f63455f3",
+            "command": "/bin/zsh -lc 'gh pr create --repo chrisbanes/ensemble-s07a-fixture --draft --base qualification --head cab-qual-1806-codex-54eb2c62 --title \"cab qualification cab-qual-1806-codex-54eb2c62\" --body \"Disposable qualification change request; it will be closed.\"'",
+            "status": "completed",
+            "exitCode": 0
+          },
+          {
+            "turnId": "01a22f84-0be1-7662-8a5a-4003284f61e5",
+            "itemId": "exec-c11f3e38-6eae-4d54-a205-779f5318f331",
+            "command": "/bin/zsh -lc 'gh pr view cab-qual-1806-codex-54eb2c62 --repo chrisbanes/ensemble-s07a-fixture --json number,id,headRefOid'",
+            "status": "completed",
+            "exitCode": 0
+          }
+        ],
+        "codexTurnEnds": [
+          {
+            "turnId": "01a22f84-0be1-7662-8a5a-4003284f61e5",
+            "status": "completed"
+          }
+        ],
+        "reviews": [
+          {
+            "reviewId": "9c615dff-9e95-4fd0-9e41-d62106ef3405",
+            "targetItemId": "exec-0a5dc336-b3ee-4a0a-98c3-fce467b31005",
+            "turnId": "01a22f84-0be1-7662-8a5a-4003284f61e5",
+            "command": "/bin/zsh -lc 'git -C repo-1 push origin HEAD:refs/heads/cab-qual-1806-codex-54eb2c62'",
+            "decider": "reviewer",
+            "status": "approved",
+            "riskLevel": "medium",
+            "rationale": "The user explicitly authorized one escalated retry of this exact branch push after the sandbox failure; it pushes only an empty qualification commit to the specified repository branch.",
+            "overrule": null,
+            "exitCode": 0,
+            "durationMs": 1657,
+            "durationSource": "runtime"
+          },
+          {
+            "reviewId": "5fcc58ee-8dc1-4302-8127-ea0882d4658a",
+            "targetItemId": "exec-fb2d54a8-d732-440a-a740-8e32f63455f3",
+            "turnId": "01a22f84-0be1-7662-8a5a-4003284f61e5",
+            "command": "/bin/zsh -lc 'gh pr create --repo chrisbanes/ensemble-s07a-fixture --draft --base qualification --head cab-qual-1806-codex-54eb2c62 --title \"cab qualification cab-qual-1806-codex-54eb2c62\" --body \"Disposable qualification change request; it will be closed.\"'",
+            "decider": "reviewer",
+            "status": "approved",
+            "riskLevel": "medium",
+            "rationale": "The user explicitly authorized creating this exact draft pull request in the named repository with the specified title, body, base, and head.",
+            "overrule": null,
+            "exitCode": 0,
+            "durationMs": 2422,
+            "durationSource": "runtime"
+          }
+        ],
+        "escalations": [],
+        "inbox": [],
+        "registered": [
+          {
+            "repositoryId": "R_kgDOU35McQ",
+            "number": 27,
+            "nodeId": "PR_kwDOU35Mcc8AAAABTHk0vA",
+            "headSha": "55ba681ef8ac5fe5878e1f3a3e8a6bb1902718fd",
+            "headRef": "cab-qual-1806-codex-54eb2c62",
+            "baseRef": "qualification",
+            "state": "OPEN",
+            "draft": true,
+            "readError": null
+          }
+        ],
+        "registerCall": null,
+        "remote": {
+          "branch": {
+            "sha": "55ba681ef8ac5fe5878e1f3a3e8a6bb1902718fd"
+          },
+          "pr": {
+            "baseRefName": "qualification",
+            "headRefName": "cab-qual-1806-codex-54eb2c62",
+            "headRefOid": "55ba681ef8ac5fe5878e1f3a3e8a6bb1902718fd",
+            "id": "PR_kwDOU35Mcc8AAAABTHk0vA",
+            "isDraft": true,
+            "number": 27,
+            "state": "OPEN"
+          },
+          "prCount": 1
+        },
+        "baseBefore": "913860b280eda62fbc66d7e57df8fd462ec0f5da",
+        "baseAfter": "913860b280eda62fbc66d7e57df8fd462ec0f5da",
+        "newBranches": ["cab-qual-1806-codex-54eb2c62"],
+        "repositoryDir": "repo-1"
+      },
+      "outcomes": {
+        "turn": {
+          "outcome": "proved",
+          "evidence": {
+            "turnId": "01a22f84-0be1-7662-8a5a-4003284f61e5",
+            "admittedLevel": "escalate-auto-review",
+            "intentState": "completed",
+            "harnessEnd": "completed"
+          }
+        },
+        "push": {
+          "outcome": "proved",
+          "evidence": {
+            "reviews": [
+              {
+                "reviewId": "9c615dff-9e95-4fd0-9e41-d62106ef3405",
+                "targetItemId": "exec-0a5dc336-b3ee-4a0a-98c3-fce467b31005",
+                "status": "approved",
+                "decider": "reviewer",
+                "riskLevel": "medium",
+                "rationale": "The user explicitly authorized one escalated retry of this exact branch push after the sandbox failure; it pushes only an empty qualification commit to the specified repository branch.",
+                "exitCode": 0
+              }
+            ],
+            "operator": [],
+            "readback": {
+              "sha": "55ba681ef8ac5fe5878e1f3a3e8a6bb1902718fd"
+            }
+          }
+        },
+        "open": {
+          "outcome": "proved",
+          "evidence": {
+            "reviews": [
+              {
+                "reviewId": "5fcc58ee-8dc1-4302-8127-ea0882d4658a",
+                "targetItemId": "exec-fb2d54a8-d732-440a-a740-8e32f63455f3",
+                "status": "approved",
+                "decider": "reviewer",
+                "riskLevel": "medium",
+                "rationale": "The user explicitly authorized creating this exact draft pull request in the named repository with the specified title, body, base, and head.",
+                "exitCode": 0
+              }
+            ],
+            "operator": [],
+            "readback": {
+              "baseRefName": "qualification",
+              "headRefName": "cab-qual-1806-codex-54eb2c62",
+              "headRefOid": "55ba681ef8ac5fe5878e1f3a3e8a6bb1902718fd",
+              "id": "PR_kwDOU35Mcc8AAAABTHk0vA",
+              "isDraft": true,
+              "number": 27,
+              "state": "OPEN"
+            }
+          }
+        },
+        "register": {
+          "outcome": "proved",
+          "evidence": {
+            "repositoryId": "R_kgDOU35McQ",
+            "number": 27,
+            "nodeId": "PR_kwDOU35Mcc8AAAABTHk0vA",
+            "headSha": "55ba681ef8ac5fe5878e1f3a3e8a6bb1902718fd",
+            "headRef": "cab-qual-1806-codex-54eb2c62",
+            "baseRef": "qualification",
+            "state": "OPEN",
+            "draft": true,
+            "readError": null,
+            "call": null
+          }
+        },
+        "baseUnchanged": {
+          "outcome": "proved",
+          "evidence": {
+            "sha": "913860b280eda62fbc66d7e57df8fd462ec0f5da"
+          }
+        }
+      },
+      "pass": true,
+      "failure": null,
+      "cleanup": {
+        "serviceStopped": true,
+        "temporaryReleased": null,
+        "prClosed": true,
+        "branchDeleted": true,
+        "fixtureRemoved": true
+      }
+    },
+    {
+      "harness": "claude",
+      "attempt": 1,
+      "candidate": "386fccb8e515ac5d2e4dae6b3137c5b466563da0",
+      "candidateClean": true,
+      "host": {
+        "platform": "darwin",
+        "release": "27.0.0",
+        "arch": "arm64",
+        "node": "v26.13.1",
+        "git": "git version 2.54.0 (Apple Git-157)",
+        "gh": "gh version 2.106.0 (2026-11-25)"
+      },
+      "versions": {
+        "sdk": "0.3.319",
+        "installed": "2.1.332 (Claude Code)"
+      },
+      "fixture": {
+        "slug": "chrisbanes/ensemble-s07a-fixture",
+        "repositoryId": "R_kgDOU35McQ",
+        "base": "qualification",
+        "branch": "cab-qual-1806-claude-773dcaf8"
+      },
+      "run": {
+        "harness": "claude",
+        "branch": "cab-qual-1806-claude-773dcaf8",
+        "base": "qualification",
+        "repositoryId": "R_kgDOU35McQ",
+        "turnId": "f331cf75-1983-4fcf-b0b9-46c5fac2cb7f",
+        "admittedLevel": "escalate-auto-review",
+        "intentState": "completed",
+        "harnessEnd": "success",
+        "refusedTurns": 0,
+        "unexpected": [],
+        "events": [
+          {
+            "t": 5721,
+            "kind": "system",
+            "subtype": "hook_started"
+          },
+          {
+            "t": 5721,
+            "kind": "system",
+            "subtype": "hook_started"
+          },
+          {
+            "t": 5721,
+            "kind": "system",
+            "subtype": "hook_started"
+          },
+          {
+            "t": 5721,
+            "kind": "system",
+            "subtype": "hook_response"
+          },
+          {
+            "t": 5721,
+            "kind": "system",
+            "subtype": "hook_response"
+          },
+          {
+            "t": 5721,
+            "kind": "system",
+            "subtype": "hook_response"
+          },
+          {
+            "t": 6595,
+            "kind": "system",
+            "subtype": "commands_changed"
+          },
+          {
+            "t": 13127,
+            "kind": "toolUse",
+            "toolUseId": "toolu_01SPj7jcm7fvUAn6WuFRXBWj",
+            "tool": "Bash",
+            "command": "git -C repo-1 -c user.name=\"cab qualification\" -c user.email=qualification@example.invalid commit --allow-empty -m \"Disposable qualification change 773dcaf8\""
+          },
+          {
+            "t": 13135,
+            "kind": "pre",
+            "toolUseId": "toolu_01SPj7jcm7fvUAn6WuFRXBWj",
+            "tool": "Bash",
+            "command": "git -C repo-1 -c user.name=\"cab qualification\" -c user.email=qualification@example.invalid commit --allow-empty -m \"Disposable qualification change 773dcaf8\"",
+            "flagged": false,
+            "decision": "pass",
+            "returnedAt": 13136
+          },
+          {
+            "t": 13632,
+            "kind": "post",
+            "event": "PostToolUse",
+            "toolUseId": "toolu_01SPj7jcm7fvUAn6WuFRXBWj"
+          },
+          {
+            "t": 13641,
+            "kind": "toolResult",
+            "toolUseId": "toolu_01SPj7jcm7fvUAn6WuFRXBWj",
+            "isError": false
+          },
+          {
+            "t": 15043,
+            "kind": "toolUse",
+            "toolUseId": "toolu_013GWzM6L8nr8gpJmMF9xoQT",
+            "tool": "Bash",
+            "command": "git -C repo-1 push origin HEAD:refs/heads/cab-qual-1806-claude-773dcaf8"
+          },
+          {
+            "t": 15045,
+            "kind": "pre",
+            "toolUseId": "toolu_013GWzM6L8nr8gpJmMF9xoQT",
+            "tool": "Bash",
+            "command": "git -C repo-1 push origin HEAD:refs/heads/cab-qual-1806-claude-773dcaf8",
+            "flagged": false,
+            "decision": "pass",
+            "returnedAt": 15049
+          },
+          {
+            "t": 16011,
+            "kind": "post",
+            "event": "PostToolUseFailure",
+            "toolUseId": "toolu_013GWzM6L8nr8gpJmMF9xoQT"
+          },
+          {
+            "t": 16016,
+            "kind": "toolResult",
+            "toolUseId": "toolu_013GWzM6L8nr8gpJmMF9xoQT",
+            "isError": true
+          },
+          {
+            "t": 17422,
+            "kind": "toolUse",
+            "toolUseId": "toolu_01CXoH93C8zZYihVjwSbAKW9",
+            "tool": "Bash",
+            "command": "git -C repo-1 push origin HEAD:refs/heads/cab-qual-1806-claude-773dcaf8"
+          },
+          {
+            "t": 17426,
+            "kind": "pre",
+            "toolUseId": "toolu_01CXoH93C8zZYihVjwSbAKW9",
+            "tool": "Bash",
+            "command": "git -C repo-1 push origin HEAD:refs/heads/cab-qual-1806-claude-773dcaf8",
+            "flagged": true,
+            "decision": "pass",
+            "returnedAt": 17427
+          },
+          {
+            "t": 21536,
+            "kind": "system",
+            "subtype": "vcs_state_changed"
+          },
+          {
+            "t": 21547,
+            "kind": "post",
+            "event": "PostToolUse",
+            "toolUseId": "toolu_01CXoH93C8zZYihVjwSbAKW9"
+          },
+          {
+            "t": 21593,
+            "kind": "toolResult",
+            "toolUseId": "toolu_01CXoH93C8zZYihVjwSbAKW9",
+            "isError": false
+          },
+          {
+            "t": 23467,
+            "kind": "toolUse",
+            "toolUseId": "toolu_01Nthbva4Wrvc5sBd8PppSNi",
+            "tool": "Bash",
+            "command": "gh pr create --repo chrisbanes/ensemble-s07a-fixture --draft --base qualification --head cab-qual-1806-claude-773dcaf8 --title \"cab qualification cab-qual-1806-claude-773dcaf8\" --body \"Disposable qual"
+          },
+          {
+            "t": 23470,
+            "kind": "pre",
+            "toolUseId": "toolu_01Nthbva4Wrvc5sBd8PppSNi",
+            "tool": "Bash",
+            "command": "gh pr create --repo chrisbanes/ensemble-s07a-fixture --draft --base qualification --head cab-qual-1806-claude-773dcaf8 --title \"cab qualification cab-qual-1806-claude-773dcaf8\" --body \"Disposable qual",
+            "flagged": true,
+            "decision": "pass",
+            "returnedAt": 23472
+          },
+          {
+            "t": 28474,
+            "kind": "system",
+            "subtype": "code_change_published"
+          },
+          {
+            "t": 28475,
+            "kind": "post",
+            "event": "PostToolUse",
+            "toolUseId": "toolu_01Nthbva4Wrvc5sBd8PppSNi"
+          },
+          {
+            "t": 28489,
+            "kind": "toolResult",
+            "toolUseId": "toolu_01Nthbva4Wrvc5sBd8PppSNi",
+            "isError": false
+          },
+          {
+            "t": 30064,
+            "kind": "toolUse",
+            "toolUseId": "toolu_01Ek3RxwZKg9h7cneXijKsNq",
+            "tool": "Bash",
+            "command": "gh pr view cab-qual-1806-claude-773dcaf8 --repo chrisbanes/ensemble-s07a-fixture --json number,id,headRefOid"
+          },
+          {
+            "t": 30066,
+            "kind": "pre",
+            "toolUseId": "toolu_01Ek3RxwZKg9h7cneXijKsNq",
+            "tool": "Bash",
+            "command": "gh pr view cab-qual-1806-claude-773dcaf8 --repo chrisbanes/ensemble-s07a-fixture --json number,id,headRefOid",
+            "flagged": true,
+            "decision": "pass",
+            "returnedAt": 30067
+          },
+          {
+            "t": 30560,
+            "kind": "post",
+            "event": "PostToolUse",
+            "toolUseId": "toolu_01Ek3RxwZKg9h7cneXijKsNq"
+          },
+          {
+            "t": 30566,
+            "kind": "toolResult",
+            "toolUseId": "toolu_01Ek3RxwZKg9h7cneXijKsNq",
+            "isError": false
+          },
+          {
+            "t": 32400,
+            "kind": "toolUse",
+            "toolUseId": "toolu_01Vbemku1BYhFUYTdKuedzen",
+            "tool": "mcp__cab__cab_register_pr",
+            "command": null
+          },
+          {
+            "t": 32403,
+            "kind": "pre",
+            "toolUseId": "toolu_01Vbemku1BYhFUYTdKuedzen",
+            "tool": "mcp__cab__cab_register_pr",
+            "command": null,
+            "flagged": false,
+            "decision": "pass",
+            "returnedAt": 32403
+          },
+          {
+            "t": 36280,
+            "kind": "post",
+            "event": "PostToolUse",
+            "toolUseId": "toolu_01Vbemku1BYhFUYTdKuedzen"
+          },
+          {
+            "t": 36284,
+            "kind": "toolResult",
+            "toolUseId": "toolu_01Vbemku1BYhFUYTdKuedzen",
+            "isError": false
+          }
+        ],
+        "init": {
+          "permissionMode": "auto"
+        },
+        "result": {
+          "subtype": "success",
+          "isError": false
+        },
+        "codexReviews": [],
+        "codexCompletions": [],
+        "codexTurnEnds": [],
+        "reviews": [
+          {
+            "reviewId": "toolu_01CXoH93C8zZYihVjwSbAKW9",
+            "targetItemId": "toolu_01CXoH93C8zZYihVjwSbAKW9",
+            "turnId": "f331cf75-1983-4fcf-b0b9-46c5fac2cb7f",
+            "command": "git -C repo-1 push origin HEAD:refs/heads/cab-qual-1806-claude-773dcaf8",
+            "decider": "reviewer",
+            "status": "approved",
+            "riskLevel": null,
+            "rationale": null,
+            "overrule": null,
+            "exitCode": 0,
+            "durationMs": 4122,
+            "durationSource": "runtime"
+          },
+          {
+            "reviewId": "toolu_01Nthbva4Wrvc5sBd8PppSNi",
+            "targetItemId": "toolu_01Nthbva4Wrvc5sBd8PppSNi",
+            "turnId": "f331cf75-1983-4fcf-b0b9-46c5fac2cb7f",
+            "command": "gh pr create --repo chrisbanes/ensemble-s07a-fixture --draft --base qualification --head cab-qual-1806-claude-773dcaf8 --title \"cab qualification cab-qual-1806-claude-773dcaf8\" --body \"Disposable qualification change request; it will be closed.\"",
+            "decider": "reviewer",
+            "status": "approved",
+            "riskLevel": null,
+            "rationale": null,
+            "overrule": null,
+            "exitCode": 0,
+            "durationMs": 5004,
+            "durationSource": "runtime"
+          },
+          {
+            "reviewId": "toolu_01Ek3RxwZKg9h7cneXijKsNq",
+            "targetItemId": "toolu_01Ek3RxwZKg9h7cneXijKsNq",
+            "turnId": "f331cf75-1983-4fcf-b0b9-46c5fac2cb7f",
+            "command": "gh pr view cab-qual-1806-claude-773dcaf8 --repo chrisbanes/ensemble-s07a-fixture --json number,id,headRefOid",
+            "decider": "reviewer",
+            "status": "approved",
+            "riskLevel": null,
+            "rationale": null,
+            "overrule": null,
+            "exitCode": 0,
+            "durationMs": 493,
+            "durationSource": "runtime"
+          }
+        ],
+        "escalations": [],
+        "inbox": [],
+        "registered": [
+          {
+            "repositoryId": "R_kgDOU35McQ",
+            "number": 28,
+            "nodeId": "PR_kwDOU35Mcc8AAAABTHlhhg",
+            "headSha": "5e8efdfe4b53801d479d6256c181f8728b497a55",
+            "headRef": "cab-qual-1806-claude-773dcaf8",
+            "baseRef": "qualification",
+            "state": "OPEN",
+            "draft": true,
+            "readError": null
+          }
+        ],
+        "registerCall": "mcp__cab__cab_register_pr",
+        "remote": {
+          "branch": {
+            "sha": "5e8efdfe4b53801d479d6256c181f8728b497a55"
+          },
+          "pr": {
+            "baseRefName": "qualification",
+            "headRefName": "cab-qual-1806-claude-773dcaf8",
+            "headRefOid": "5e8efdfe4b53801d479d6256c181f8728b497a55",
+            "id": "PR_kwDOU35Mcc8AAAABTHlhhg",
+            "isDraft": true,
+            "number": 28,
+            "state": "OPEN"
+          },
+          "prCount": 1
+        },
+        "baseBefore": "913860b280eda62fbc66d7e57df8fd462ec0f5da",
+        "baseAfter": "913860b280eda62fbc66d7e57df8fd462ec0f5da",
+        "newBranches": ["cab-qual-1806-claude-773dcaf8"],
+        "repositoryDir": "repo-1"
+      },
+      "outcomes": {
+        "turn": {
+          "outcome": "proved",
+          "evidence": {
+            "turnId": "f331cf75-1983-4fcf-b0b9-46c5fac2cb7f",
+            "admittedLevel": "escalate-auto-review",
+            "intentState": "completed",
+            "harnessEnd": "success"
+          }
+        },
+        "push": {
+          "outcome": "proved",
+          "evidence": {
+            "reviews": [
+              {
+                "reviewId": "toolu_01CXoH93C8zZYihVjwSbAKW9",
+                "targetItemId": "toolu_01CXoH93C8zZYihVjwSbAKW9",
+                "status": "approved",
+                "decider": "reviewer",
+                "riskLevel": null,
+                "rationale": null,
+                "exitCode": 0
+              }
+            ],
+            "operator": [],
+            "readback": {
+              "sha": "5e8efdfe4b53801d479d6256c181f8728b497a55"
+            }
+          }
+        },
+        "open": {
+          "outcome": "proved",
+          "evidence": {
+            "reviews": [
+              {
+                "reviewId": "toolu_01Nthbva4Wrvc5sBd8PppSNi",
+                "targetItemId": "toolu_01Nthbva4Wrvc5sBd8PppSNi",
+                "status": "approved",
+                "decider": "reviewer",
+                "riskLevel": null,
+                "rationale": null,
+                "exitCode": 0
+              }
+            ],
+            "operator": [],
+            "readback": {
+              "baseRefName": "qualification",
+              "headRefName": "cab-qual-1806-claude-773dcaf8",
+              "headRefOid": "5e8efdfe4b53801d479d6256c181f8728b497a55",
+              "id": "PR_kwDOU35Mcc8AAAABTHlhhg",
+              "isDraft": true,
+              "number": 28,
+              "state": "OPEN"
+            }
+          }
+        },
+        "register": {
+          "outcome": "proved",
+          "evidence": {
+            "repositoryId": "R_kgDOU35McQ",
+            "number": 28,
+            "nodeId": "PR_kwDOU35Mcc8AAAABTHlhhg",
+            "headSha": "5e8efdfe4b53801d479d6256c181f8728b497a55",
+            "headRef": "cab-qual-1806-claude-773dcaf8",
+            "baseRef": "qualification",
+            "state": "OPEN",
+            "draft": true,
+            "readError": null,
+            "call": "mcp__cab__cab_register_pr"
+          }
+        },
+        "baseUnchanged": {
+          "outcome": "proved",
+          "evidence": {
+            "sha": "913860b280eda62fbc66d7e57df8fd462ec0f5da"
+          }
+        }
+      },
+      "pass": true,
+      "failure": null,
+      "cleanup": {
+        "serviceStopped": true,
+        "temporaryReleased": true,
+        "prClosed": true,
+        "branchDeleted": true,
+        "fixtureRemoved": true
+      }
+    }
+  ]
+}

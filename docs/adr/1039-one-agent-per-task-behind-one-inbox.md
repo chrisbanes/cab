@@ -216,11 +216,12 @@ installations that use no connectors.
 
 ## To qualify
 
-No recorded run has pushed from a turn or called one of the service user's connectors. Each of
-these is shown by a live run before the slices that depend on it:
+Each of these is shown by a live run before the slices that depend on it:
 
 1. An agent pushes and opens a change request through a sandbox escalation, on Claude Code and
-   on Codex. This gates the removal of guarded delivery.
+   on Codex. This gates the removal of guarded delivery. Shown on both harnesses, with each
+   harness's reviewer deciding the escalations
+   ([live record](../evidence/2026-12-01-agent-push-escalation-live.md)).
 2. A Claude turn under the service user's login calls a connector tool that its agent's list
    names, and is refused one that it doesn't.
 3. A Codex turn calls a server from the service user's Codex configuration. This doesn't gate
