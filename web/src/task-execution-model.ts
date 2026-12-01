@@ -1,5 +1,10 @@
 import type { Execution, TaskRead } from "../../src/operator/contracts.js";
-import { type HoldLine, holdLines } from "../../src/operator/wait-reasons.js";
+import { sayAgain } from "../../src/operator/task-noun.js";
+import {
+  type HoldLine,
+  holdLines,
+  taskHoldReasons,
+} from "../../src/operator/wait-reasons.js";
 import {
   allowanceExcludedText,
   allowanceSummary,
@@ -223,6 +228,10 @@ export function recoveryTaskFacts(
     lead: lead
       ? (lead.name ?? "Name unavailable")
       : "No project lead is configured",
-    taskHold: taskHold ? (taskHold.reason ?? "Reason unavailable") : null,
+    taskHold: taskHold
+      ? taskHold.reason === null
+        ? "Reason unavailable"
+        : sayAgain(taskHoldReasons, taskHold.reason, "item")
+      : null,
   };
 }

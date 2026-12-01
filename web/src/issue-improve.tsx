@@ -5,6 +5,10 @@ import {
   draftingRunReadSchema,
   type OperatorCommand,
 } from "../../src/operator/contracts.js";
+import {
+  issueEditReasonSentences,
+  reasonFromCode,
+} from "../../src/operator/github-reasons.js";
 import { ClientError, type OperatorClient } from "./api.js";
 import { Button, StatusBadge } from "./components.js";
 import type { IssueDraftStart } from "./composer-release.js";
@@ -638,7 +642,11 @@ export function IssueImprovePanel({
 
       {view === "unavailable" && (
         <p className="body" role="status">
-          {policy.reason ?? "Improve with lead isn’t available for this item."}
+          {reasonFromCode(
+            issueEditReasonSentences("item"),
+            policy.reasonCode,
+            policy.reason,
+          ) ?? "Improve with lead isn’t available for this item."}
         </p>
       )}
 

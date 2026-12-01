@@ -287,6 +287,7 @@ const maintenanceItem = (): WorkspaceMaintenanceInboxItem => ({
   reason: maintenanceInboxReason(
     { measuredBytes: 12_300_000_000, capBytes: 10_000_000_000 },
     [{ condition: "retention", reason: "unsettled" }],
+    "task",
   ),
   usage: { measuredBytes: 12_300_000_000, capBytes: 10_000_000_000 },
   blockers: [],
@@ -302,24 +303,28 @@ test("the maintenance item is named by its kind, says what is unresolved and bel
   assert.deepEqual(requestHeading(maintenance), {
     title: "Workspace maintenance needs attention",
     subtitle: null,
-    reason:
-      "Task workspaces use 12.3 GB, over the 10.0 GB disk limit; a workspace past its retention was not removed.",
+    // Rebuilt from the item's usage and listed blockers, with item wording, not the service's text.
+    reason: "Item workspaces use 12.3 GB, over the 10.0 GB disk limit.",
   });
   assert.equal(
-    maintenanceInboxReason(null, [
-      { condition: "retention", reason: "unsettled" },
-    ]),
+    maintenanceInboxReason(
+      null,
+      [{ condition: "retention", reason: "unsettled" }],
+      "task",
+    ),
     "A workspace past its retention was not removed.",
   );
   // An unknown size never reads as resolved, and an emptied list still reads truthfully.
   assert.equal(
-    maintenanceInboxReason(null, [
-      { condition: "disk-cap", reason: "unmeasured" },
-    ]),
+    maintenanceInboxReason(
+      null,
+      [{ condition: "disk-cap", reason: "unmeasured" }],
+      "task",
+    ),
     "The disk usage of some workspaces could not be measured, so the disk limit is unconfirmed.",
   );
   assert.equal(
-    maintenanceInboxReason(null, []),
+    maintenanceInboxReason(null, [], "task"),
     "No blocking workspace remains; the next pass resolves this item.",
   );
   // Blockers beyond the stored bound are counted, never silently cut.

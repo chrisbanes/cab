@@ -417,7 +417,7 @@ async function retire(ctx: Parameters<WriteCommand["run"]>[0]) {
       human: [
         `Task ${taskId} (${d.taskState})`,
         ...(d.items.length
-          ? d.items.map(leftoverItemText)
+          ? d.items.map((item) => leftoverItemText(item, "task"))
           : ["No leftover execution or task holds."]),
         "",
         `Digest: ${d.digest}`,
@@ -475,7 +475,9 @@ async function retire(ctx: Parameters<WriteCommand["run"]>[0]) {
         (r) =>
           `Retired request ${r.workId} (assignment ${r.assignmentId}): ${r.reason}`,
       ),
-      ...(receipt?.holds ?? []).map((h) => `Removed ${leftoverHoldText(h)}`),
+      ...(receipt?.holds ?? []).map(
+        (h) => `Removed ${leftoverHoldText(h, "task")}`,
+      ),
       leftoverRetireNote,
     ],
     data: { taskId },

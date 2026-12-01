@@ -9,7 +9,10 @@ import {
 } from "../../src/operator/contracts.js";
 import type { OperatorClient } from "./api.js";
 import { failureText } from "../../src/operator/runtime-restart-copy.js";
-import { moreBlockersText } from "../../src/operator/workspace-maintenance-copy.js";
+import {
+  maintenanceReasonLabels,
+  moreBlockersText,
+} from "../../src/operator/workspace-maintenance-copy.js";
 import { ActionLink, Button } from "./components.js";
 import { approvalActsOn } from "./delivery-presentation.js";
 import { clockLabel } from "./presentation.js";
@@ -318,7 +321,7 @@ export function WorkspaceMaintenanceDetail({
                     </a>
                     {b.projectName && ` · ${b.projectName}`}
                     {" — "}
-                    {b.reasonText}
+                    {maintenanceReasonLabels("item")[b.reason] ?? b.reasonText}
                   </li>
                 ))}
               </ul>

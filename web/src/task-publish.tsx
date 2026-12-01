@@ -1,6 +1,11 @@
 import { randomUUID } from "./browser-crypto.js";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { OperatorCommand } from "../../src/operator/contracts.js";
+import {
+  publicationReasonSentences,
+  publicationTargetReasonSentences,
+  reasonFromCode,
+} from "../../src/operator/github-reasons.js";
 import type { OperatorClient } from "./api.js";
 import { Button, StatusBadge } from "./components.js";
 import { Input } from "./ui/input.js";
@@ -219,7 +224,11 @@ export function PublishToGitHub({
       {view === "unavailable" && (
         <>
           <p className="body" role="status">
-            {policy.reason ?? "This item can’t be published."}
+            {reasonFromCode(
+              publicationReasonSentences("item"),
+              policy.reasonCode,
+              policy.reason,
+            ) ?? "This item can’t be published."}
           </p>
           <div className="issue-improve-actions">
             <Button type="button" disabled>
@@ -259,7 +268,11 @@ export function PublishToGitHub({
                   >
                     {t.enabled
                       ? `The new issue is selected here, and the item stays ${readyWord(t.predictedReady)}.${t.labels.length ? ` Adds the label ${t.labels.map((l) => l ?? "(hidden)").join(", ")}.` : ""}`
-                      : (t.reason ?? "Can’t publish here.")}
+                      : (reasonFromCode(
+                          publicationTargetReasonSentences("item"),
+                          t.reasonCode,
+                          t.reason,
+                        ) ?? "Can’t publish here.")}
                   </span>
                 </span>
               </label>

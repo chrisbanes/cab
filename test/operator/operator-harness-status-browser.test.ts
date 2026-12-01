@@ -21,8 +21,14 @@ import { openSearchFromSidebar } from "../fixtures/shell-search.js";
 import { clockLabel } from "../../src/operator/clock-label.js";
 import { exhaustibleRuntime } from "../fixtures/runtime-exhaustion.js";
 import { ManualRestartClock } from "../fixtures/restart-clock.js";
-import { claudePolicyLimits } from "../../src/standalone/claude.js";
-import { codexPolicyDisclosure } from "../../src/standalone/execution-policy.js";
+import {
+  claudePolicyLimits as claudePolicyLimitLines,
+  codexPolicyDisclosure as codexDisclosure,
+} from "../../src/operator/policy-disclosure.js";
+
+// The web shows the disclosure with item (ADR-1039).
+const claudePolicyLimits = claudePolicyLimitLines("item");
+const codexPolicyDisclosure = () => codexDisclosure("item");
 
 const test = browserSuite("operator-harness-status-browser");
 

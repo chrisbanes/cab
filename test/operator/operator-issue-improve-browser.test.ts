@@ -368,7 +368,7 @@ test("without an issue edit grant the panel says why and starts nothing", async 
   await open();
   await openPanel(page);
   await panel(page)
-    .getByText(issueEditReasonSentences["no-edit-grant"])
+    .getByText(issueEditReasonSentences("item")["no-edit-grant"])
     .waitFor();
   assert.equal(await startButton(page).isDisabled(), true);
   assert.equal(commands("issue.draft.start").length, 0);

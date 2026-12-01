@@ -12,8 +12,11 @@ import {
   isTaskInboxItem,
   kindLabels,
   nextAttention,
+  notStartedReasons,
 } from "../../src/operator/attention.js";
 import { holdLines } from "../../src/operator/wait-reasons.js";
+import { sayAgain } from "../../src/operator/task-noun.js";
+import { maintenanceInboxReason } from "../../src/operator/workspace-maintenance-copy.js";
 import {
   retriesExhausted,
   runtimeSettingsAction,
@@ -65,14 +68,22 @@ export function requestHeading(
         | "attentionCode"
       >
     | Pick<RuntimeInboxItem, "kind" | "headline">
-    | Pick<WorkspaceMaintenanceInboxItem, "kind" | "headline" | "reason">,
+    | Pick<
+        WorkspaceMaintenanceInboxItem,
+        "kind" | "headline" | "usage" | "blockers"
+      >,
 ) {
   // A runtime problem names the runtime; the queue says only that retries ran out.
   if (item.kind === "runtime")
     return { title: item.headline, subtitle: null, reason: retriesExhausted };
   // The installation's maintenance item says what is unresolved; its pane lists the workspaces.
+  // The service writes it with task; the web rebuilds it from the same facts with item.
   if (item.kind === "workspace-maintenance")
-    return { title: item.headline, subtitle: null, reason: item.reason };
+    return {
+      title: item.headline,
+      subtitle: null,
+      reason: maintenanceInboxReason(item.usage, item.blockers, "item"),
+    };
   // Stored headlines may span lines; the queue shows one.
   const title =
       (item.headline ?? item.taskTitle)?.replace(/\s+/g, " ").trim() ?? null,
@@ -87,9 +98,11 @@ export function requestHeading(
     reason:
       item.attentionCode && cabWrittenReasonCodes.has(item.attentionCode)
         ? attentionNext("item")[item.attentionCode].reason
-        : item.kind === "intervention" || item.attentionCode
-          ? item.reason
-          : null,
+        : item.attentionCode === "not-started" && item.reason
+          ? sayAgain(notStartedReasons, item.reason, "item")
+          : item.kind === "intervention" || item.attentionCode
+            ? item.reason
+            : null,
   };
 }
 

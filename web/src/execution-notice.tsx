@@ -13,6 +13,7 @@ import {
 import type { SandboxLevel } from "../../src/core/sandbox-level.js";
 import { ActionLink } from "./components.js";
 import { failureNotice, waitRoute } from "./execution-runtime.js";
+import { policyDisclosureAgain } from "../../src/operator/policy-disclosure.js";
 
 /** Runtime wait and failure explanations for one assignment, with recovery routes. */
 export function ExecutionNotices({
@@ -86,9 +87,7 @@ export function PolicyDisclosure({
   harness: ExecutionHarness;
   workspace: Workspace | null | undefined;
 }) {
-  const policy = workspace?.data.harnesses.find(
-    (h) => h.harness === harness,
-  )?.policy;
+  const policy = harnessPolicy(workspace, harness);
   if (!policy)
     return (
       <p className="metadata muted">
@@ -125,9 +124,7 @@ export function RuntimePolicy({
   harness: ExecutionHarness;
   workspace: Workspace | null | undefined;
 }) {
-  const policy = workspace?.data.harnesses.find(
-    (h) => h.harness === harness,
-  )?.policy;
+  const policy = harnessPolicy(workspace, harness);
   if (!policy)
     return <PolicyDisclosure harness={harness} workspace={workspace} />;
   const more = policy.lines.slice(visiblePolicyLines),
@@ -161,3 +158,14 @@ export function RuntimePolicy({
     </div>
   );
 }
+
+/** The harness's disclosure, which the service writes with task, said with item. */
+const harnessPolicy = (
+  workspace: Workspace | null | undefined,
+  harness: ExecutionHarness,
+) => {
+  const policy = workspace?.data.harnesses.find(
+    (h) => h.harness === harness,
+  )?.policy;
+  return policy ? policyDisclosureAgain(policy, "item") : policy;
+};
