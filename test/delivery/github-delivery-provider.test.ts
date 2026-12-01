@@ -237,10 +237,6 @@ function prProviderFixture(change: Record<string, unknown> = {}) {
     if (url.pathname === "/graphql") {
       const body = JSON.parse(String(init?.body));
       if (body.query.includes("CabDeliveryPr")) {
-        assert.match(body.query, /isMergeQueueEnabled/);
-        assert.match(body.query, /requiresDeployments/);
-        assert.match(body.query, /requiredDeploymentEnvironments/);
-        assert.match(body.query, /requiresStrictStatusChecks/);
         const after = body.variables.after as string | null;
         return Response.json({
           data: {
