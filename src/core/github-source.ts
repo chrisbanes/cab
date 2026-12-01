@@ -1711,30 +1711,6 @@ export class GitHubSourceStore {
               : "readiness-lost",
         );
       if (Number(row.ready) !== Number(ready)) {
-        const { version } = this.db
-          .prepare("SELECT version FROM domain_tasks WHERE id = ?")
-          .get(taskId) as { version: number };
-        // The readiness the closure itself removed, were the issue still open.
-        const change =
-          closed &&
-          Number(row.ready) === 1 &&
-          memberships > 0 &&
-          closureReadinessProof(
-            parseRule(config.readiness),
-            facts,
-            external.observedStatus != null,
-          )
-            ? "closed"
-            : !closed && ready
-              ? "reopened-read"
-              : undefined;
-        if (change)
-          new DeliveryStore(this.db).carryClosureVersionWithinTransaction(
-            taskId,
-            nodeId,
-            version,
-            change,
-          );
         this.db
           .prepare(
             "UPDATE domain_tasks SET ready = ?, readinessRule = ?, version = version + 1 WHERE id = ?",

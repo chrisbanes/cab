@@ -222,7 +222,6 @@ export const recordedPolicySchema = z
     repositories: repositorySettingsSchema.optional(),
   })
   .strict();
-export type RequiredCheck = z.output<typeof requiredCheckSchema>;
 
 /**
  * The bases a bound change request may be retargeted to: the one named by the base ref the caller passes,
@@ -1085,10 +1084,15 @@ export class DeliveryStore {
     this.supersedeMergeClosures();
   }
   /**
-   * Once per store: a recorded own closure an earlier build's `pr.merge` made (a closure with a
-   * closer change request) no longer counts as cab's own, so it is superseded and the task's
-   * provider closure can complete it. Only a recorded `issue.close` with no closer stays cab's own.
-   * Data only: the task's version and holds are unchanged; the next reconciliation decides.
+   * Once per store, after the source tables exist: an earlier build's `pr.merge` closure (a recorded
+   * own closure with a closer change request) no longer counts as cab's own, so it is superseded and
+   * provider closure can complete the task. Only a recorded `issue.close` with no closer stays cab's
+   * own. A task held for proof of an own closure (`closure-read-unavailable` or
+   * `closure-attribution-unproved`) with no own `issue.close` is held as `closed`, the provider
+   * closure path. Data only: the task's version is unchanged; the next reconciliation decides. The
+   * domain migrates delivery before its sources, so on an older store the source tables, and any
+   * legacy closures moved into them, may not exist yet: then nothing is recorded, and the service's
+   * later migration does it once they do.
    */
   private supersedeMergeClosures(): void {
     const migrationId = "merge-closures-not-own-v1";
@@ -1099,21 +1103,40 @@ export class DeliveryStore {
           .get(migrationId)
       )
         return;
-      // The source tables are created before delivery's; a store without them holds no closure.
-      if (
-        this.db
-          .prepare(
-            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='source_closure_supersessions'",
-          )
-          .get()
-      )
-        this.db
-          .prepare(
-            `INSERT OR IGNORE INTO source_closure_supersessions (provider, instance, externalId, operationId, supersededAt)
-             SELECT provider, instance, externalId, operationId, ? FROM source_closures
-             WHERE closerChangeRequestId IS NOT NULL`,
-          )
-          .run(new Date().toISOString());
+      const tables = this.db
+        .prepare(
+          "SELECT count(*) AS n FROM sqlite_master WHERE type='table' AND name IN ('source_closures','source_closure_supersessions','source_holds','external_items')",
+        )
+        .get() as { n: number };
+      if (tables.n !== 4) return;
+      this.db
+        .prepare(
+          `INSERT OR IGNORE INTO source_closure_supersessions (provider, instance, externalId, operationId, supersededAt)
+           SELECT provider, instance, externalId, operationId, ? FROM source_closures
+           WHERE closerChangeRequestId IS NOT NULL`,
+        )
+        .run(new Date().toISOString());
+      const held = this.db
+        .prepare(
+          `SELECT h.provider, h.instance, h.externalId, e.taskId FROM source_holds h
+           JOIN external_items e ON e.provider = h.provider AND e.instance = h.instance AND e.externalId = h.externalId
+           JOIN domain_tasks t ON t.id = e.taskId
+           WHERE h.active = 1 AND h.reason IN ('closure-read-unavailable','closure-attribution-unproved')
+             AND t.state = 'open'`,
+        )
+        .all() as {
+        provider: string;
+        instance: string;
+        externalId: string;
+        taskId: string;
+      }[];
+      for (const h of held)
+        if (!this.ownsConfirmedClosure(h.taskId, h.externalId))
+          this.db
+            .prepare(
+              "UPDATE source_holds SET reason='closed', generation=generation+1 WHERE provider=? AND instance=? AND externalId=?",
+            )
+            .run(h.provider, h.instance, h.externalId);
       this.db
         .prepare("INSERT INTO delivery_migrations VALUES (?)")
         .run(migrationId);
@@ -3029,65 +3052,6 @@ export class DeliveryStore {
         }[]
       ).map((row) => row.operationId),
     );
-  }
-  /**
-   * Called from the Ready bump in `updateReadiness`, before its UPDATE, with the pre-bump `version`.
-   * A settlement survives a version change only when every bump since it is one of cab's own
-   * `issue.close` (the closure removing Ready, or a read that lags it); any other bump moves
-   * the task version without moving this row, so the match breaks. A later closure-classified flip
-   * then restarts the chain, which only a settlement made after the break can ride.
-   */
-  carryClosureVersionWithinTransaction(
-    taskId: string,
-    nodeId: string,
-    version: number,
-    change: "closed" | "reopened-read",
-  ): void {
-    assertOwnedTaskWritable(this.db, taskId);
-    // Most Ready flips belong to tasks that never had a cab close: skip the lookups for them.
-    if (
-      change === "reopened-read" &&
-      !this.db
-        .prepare("SELECT 1 FROM delivery_closure_versions WHERE taskId=?")
-        .get(taskId)
-    )
-      return;
-    const superseded = this.supersededClosures(taskId, nodeId);
-    const operation = this.actions(taskId)
-      .filter(
-        (a) =>
-          a.request.action.kind === "issue.close" &&
-          a.request.action.target.nodeId === nodeId &&
-          ["attempting", "uncertain", "confirmed-success"].includes(a.state) &&
-          a.beforeState?.state === "open" &&
-          !superseded.has(a.operationId),
-      )
-      .at(-1);
-    if (!operation) return;
-    const row = this.db
-      .prepare(
-        "SELECT version FROM delivery_closure_versions WHERE operationId=?",
-      )
-      .get(operation.operationId) as { version: number } | undefined;
-    if (!row) {
-      if (change === "closed")
-        this.db
-          .prepare("INSERT INTO delivery_closure_versions VALUES (?,?,?,?)")
-          .run(operation.operationId, taskId, version, version + 1);
-    } else if (row.version === version)
-      this.db
-        .prepare(
-          "UPDATE delivery_closure_versions SET version=? WHERE operationId=?",
-        )
-        .run(version + 1, operation.operationId);
-    // Another change moved the task past the chain: a new chain starts here, so only a settlement
-    // made after that change can ride it.
-    else
-      this.db
-        .prepare(
-          "UPDATE delivery_closure_versions SET baseVersion=?, version=? WHERE operationId=?",
-        )
-        .run(version, version + 1, operation.operationId);
   }
   /** The latest confirmed operation that closed the issue, unless a reopen superseded it. */
   ownClosureOperation(

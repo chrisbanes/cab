@@ -405,10 +405,6 @@ export class GitHubHttpDeliveryProvider
       .object({
         node_id: name,
         full_name: name,
-        allow_merge_commit: z.boolean(),
-        allow_squash_merge: z.boolean(),
-        allow_rebase_merge: z.boolean(),
-        default_branch: name.optional(),
       })
       .parse((await this.request(path)).json);
     if (repo.node_id !== id || repo.full_name !== data.node.nameWithOwner)
@@ -416,12 +412,6 @@ export class GitHubHttpDeliveryProvider
     return {
       path,
       owner: data.node.nameWithOwner.split("/")[0] ?? "",
-      defaultBranch: repo.default_branch,
-      methods: [
-        ...(repo.allow_merge_commit ? ["merge"] : []),
-        ...(repo.allow_squash_merge ? ["squash"] : []),
-        ...(repo.allow_rebase_merge ? ["rebase"] : []),
-      ] as PrDeliveryObservation["allowedMethods"],
     };
   }
   private async issue(

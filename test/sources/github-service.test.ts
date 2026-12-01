@@ -2424,3 +2424,74 @@ test("upgrading supersedes an own closure an earlier build's merge made, so prov
     await w.close();
   }
 });
+
+test("on a store from before provider-neutral source tables, an earlier merge closure is still superseded at upgrade", () => {
+  const db = new DatabaseSync(":memory:");
+  try {
+    // The legacy table the source storage migration moves into `source_closures`.
+    db.exec(`CREATE TABLE github_delivery_closures (nodeId TEXT PRIMARY KEY, operationId TEXT NOT NULL, closerPrNodeId TEXT, snapshotJson TEXT NOT NULL, closedEventId TEXT);
+      INSERT INTO github_delivery_closures VALUES ('I_1','op-merge','PR_7','{}','CE_1');`);
+    // The domain migrates delivery before its sources; the service migrates delivery again later.
+    new DomainStore(db).migrate();
+    new DeliveryStore(db).migrate();
+    assert.deepEqual(
+      db
+        .prepare(
+          "SELECT externalId, operationId FROM source_closure_supersessions",
+        )
+        .all()
+        .map((r) => ({ ...r })),
+      [{ externalId: "I_1", operationId: "op-merge" }],
+    );
+    assert.ok(
+      db
+        .prepare(
+          "SELECT 1 FROM delivery_migrations WHERE migrationId = 'merge-closures-not-own-v1'",
+        )
+        .get(),
+    );
+  } finally {
+    db.close();
+  }
+});
+
+test("upgrading moves a task held for proof of an own closure it never made to the provider-closure path", async () => {
+  const w = await closedIssueService("skip");
+  try {
+    w.reader.state = "closed";
+    await w.service.refreshGitHub();
+    await w.finishTurn();
+    const item = w.db
+      .prepare(
+        "SELECT provider, instance, externalId FROM external_items WHERE taskId = ?",
+      )
+      .get(w.taskId) as {
+      provider: string;
+      instance: string;
+      externalId: string;
+    };
+    // As an earlier build left it: waiting to prove a closure no `issue.close` of its own made.
+    w.db
+      .prepare(
+        "UPDATE source_holds SET active = 1, reason = 'closure-attribution-unproved' WHERE provider = ? AND instance = ? AND externalId = ?",
+      )
+      .run(item.provider, item.instance, item.externalId);
+    w.db
+      .prepare("UPDATE domain_tasks SET state = 'open' WHERE id = ?")
+      .run(w.taskId);
+    w.db
+      .prepare("DELETE FROM source_completions WHERE taskId = ?")
+      .run(w.taskId);
+    w.db
+      .prepare(
+        "DELETE FROM delivery_migrations WHERE migrationId = 'merge-closures-not-own-v1'",
+      )
+      .run();
+    w.service.delivery().migrate();
+    assert.equal(w.hold()?.reason, "closed");
+    await w.service.refreshGitHub();
+    assert.equal(w.domain.task(w.taskId).state, "done");
+  } finally {
+    await w.close();
+  }
+});

@@ -73,7 +73,6 @@ const mergeRequestSchema = z.object({
   ...mergeRequestFields,
   state: z.enum(["opened", "locked", "merged", "closed"]),
   diff_refs: z.object({ base_sha: sha.nullable() }).nullable(),
-  detailed_merge_status: z.string().nullish(),
   merge_when_pipeline_succeeds: z.boolean().nullish(),
   head_pipeline: z
     .object({
