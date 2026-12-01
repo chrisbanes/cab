@@ -2,24 +2,22 @@
 
 # cab
 
-cab coordinates coding agents across your projects.
+cab runs your agents' work, coding and routines alike, behind one Inbox.
 
 **Get your work from A to B.**
 
-Give a task to a project lead, let it organise the work, and keep track of the
+Give an item to an agent, or let a schedule start one, and keep track of the
 results and decisions that need you. Your instructions shape how the agents
 work; cab keeps track of who's responsible and what happens next.
 
-> **In development.** The service and operator UI exist, but the complete
-> task-to-delivery journey is still being built and qualified. This isn't a
-> ready-to-install release yet.
->
-> **Changing direction.** [ADR-1039](docs/adr/1039-one-agent-per-task-behind-one-inbox.md)
-> gives each task one agent, makes the Inbox the home page for any kind of work, and
-> has agents push with their own access. The rest of this page describes the current
-> implementation, which that decision changes.
+> **First release qualified, not yet packaged.** Each task has one agent, the Inbox is
+> the home page for any kind of work, and agents push and open change requests with the
+> service user's own access ([ADR-1039](docs/adr/1039-one-agent-per-task-behind-one-inbox.md)).
+> A [live run](docs/evidence/2026-12-01-release-qualification-live.md) took a scheduled
+> routine, a mail triage routine and a Haze coding task through the Inbox. The npm release
+> and the Haze cutover are still to come.
 
-[Follow the roadmap](https://github.com/chrisbanes/cab/issues/649) ·
+[Follow the roadmap](https://github.com/chrisbanes/cab/issues/1799) ·
 [Current status](#where-it-stands) · [Development](#development)
 
 ## Give it an outcome
@@ -29,14 +27,22 @@ The intended experience starts with a task, such as:
 > “Add keyboard navigation to the settings screen. Follow the project's
 > accessibility conventions and have the changes reviewed.”
 
-The project's default agent would take the task, do the work and bring the
-results together, asking for the review its instructions call for. A decision
-needing your input would appear in the operator interface, alongside the work
-it belongs to.
+The project's default agent takes the task, does the work, pushes a branch and
+opens and registers its change request; cab follows the change request and completes
+the task when it merges. A decision needing your input appears in the Inbox's
+*Needs you* tab, alongside the work it belongs to.
 
-The lead stays accountable for the outcome. Planning, implementation and review
-come from the agents' instructions, so each project can have its own way of
-working.
+Routines work the same way. A schedule creates a new task at each due time, and a time
+missed while the Mac was off or asleep runs once, marked late. A triage agent given read
+and draft connector tools creates an item for each message its instructions select, with
+the sender, a link and the quoted text, and saves draft replies you send yourself. How
+well an agent judges which messages need you is untested
+([release record](docs/evidence/2026-12-01-release-qualification-live.md)). cab refuses to
+list a connector tool whose name says it sends or deletes.
+
+The agent stays accountable for the outcome. Planning, implementation and review
+come from the agents' instructions, and an agent that wants a review or a split
+creates another task.
 
 Both coding harnesses use the service user's native subscription login, instructions,
 skills, plugins, MCP connections and hooks. cab keeps explicit execution controls,
@@ -88,6 +94,16 @@ owns delivery scope and status.
   through an explicit Start again. Task coordination covers assignments, results, inboxes,
   questions, approvals and lead-gated completion. Each task has one accountable agent,
   its project's default agent; there is no delegation or routing.
+- **Routines and agent work.** A built-in project holds work that belongs to no
+  project. Schedules (`HH:MM` on chosen weekdays in an IANA zone) create a root task at
+  each due time and run a missed time once, marked late. Agents create tasks and local
+  dependencies in their own project (at most 20 beneath a root task), create message
+  items that carry a person's message, push and open change requests with the service
+  user's `gh` or `glab` login and register them with `cab_register_pr`; cab completes the
+  task when they merge. Each agent's connector list grants claude.ai tools to Claude
+  turns and servers from the service user's Codex configuration to Codex turns, and
+  refuses tools whose names say they send or delete; a tool whose name hides that is
+  not caught ([#1860](https://github.com/chrisbanes/cab/issues/1860)).
 - **Operator UI.** An authenticated React interface whose home page is the Inbox: every
   task, shown as an item, under Needs you (ordered by priority), In progress or Closed,
   with a Snoozed view beside them and problems that belong to no task pinned above. Per-project List and Board views, a local task
@@ -246,12 +262,15 @@ each acceptance scenario to its evidence and disposition.
 
 **Not yet qualified**
 
-- **Release and cutover.** Operational release is not qualified. Physical
-  sleep/wake behaviour ([#732](https://github.com/chrisbanes/cab/issues/732))
-  and access from an independent device are unproved. The Haze cutover
-  ([#761](https://github.com/chrisbanes/cab/issues/761)) is a separate, reviewed
-  step ([proposal](docs/operations/standalone-cutover-proposal.md)); the installed
-  Haze prototype stays in place until then.
+- **Release and cutover.** Routines and Haze coding work passed through the Inbox in
+  [one live qualification](docs/evidence/2026-12-01-release-qualification-live.md), in
+  process with power supervision off. Sleep and wake under the installed service
+  ([#1829](https://github.com/chrisbanes/cab/issues/1829)) and access from an
+  independent device are unproved. cab can take over Haze work for an operator who runs
+  it interactively on an awake Mac, with sleep and wake still pending; retiring the installed
+  Haze prototype ([#761](https://github.com/chrisbanes/cab/issues/761),
+  [proposal](docs/operations/standalone-cutover-proposal.md)) is the operator's
+  decision.
 - **Packaging.** `scripts/package-release.mjs` builds a self-contained `darwin-arm64`
   release tarball with bundled Node, and a tag-triggered workflow attaches it to a
   GitHub Release ([standalone operations](docs/operations/standalone-macos.md#release-build));
