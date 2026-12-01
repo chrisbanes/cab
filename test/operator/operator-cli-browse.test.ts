@@ -956,12 +956,14 @@ test("task list leads with the title and ends with the task id", async (t) => {
     "State",
     "Next",
     "Agent",
+    "Priority",
     "Task id",
   ]);
   assert.equal(rows.length, json.data.tasks.length);
   json.data.tasks.forEach((task: Json, i: number) => {
     const row = rows[i] ?? [];
-    assert.equal(row.length, 6, task.id);
+    assert.equal(row.length, 7, task.id);
+    assert.equal(row[5], task.priority);
     assert.equal(row.at(-1), task.id);
     assert.match(row.at(-1) ?? "", UUID);
     assert.equal(row[1], task.project.name);
@@ -987,6 +989,7 @@ test("task list leads with the title and ends with the task id", async (t) => {
     "State",
     "Next",
     "Agent",
+    "Priority",
     "Task id",
   ]);
   assert.ok(beta.out.includes(seed.betaSharedTaskId));
