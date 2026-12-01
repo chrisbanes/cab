@@ -1227,18 +1227,20 @@ export class DeliveryStore {
         } catch {
           continue;
         }
-        const policy = deliveryPolicySchema.parse({
+        const policy = deliveryPolicySchema.safeParse({
           credentialRef: parsed.credentialRef,
           ...(parsed.branchPrefix !== undefined
             ? { branchPrefix: parsed.branchPrefix }
             : {}),
           grants: parsed.grants.filter((grant) => kinds.includes(grant.action)),
         });
+        // A kept grant no current policy accepts leaves the row as it is, still reported invalid.
+        if (!policy.success) continue;
         this.db
           .prepare(
             "UPDATE delivery_policies SET policyJson=? WHERE projectId=?",
           )
-          .run(canonicalMaterial(policy), projectId);
+          .run(canonicalMaterial(policy.data), projectId);
       }
       this.db
         .prepare("INSERT INTO delivery_migrations VALUES (?)")
@@ -3547,20 +3549,30 @@ export class DeliveryStore {
     const { credentialRef, ...policy } = this.configuration(projectId);
     return { ...policy, credentialConfigured: credentialRef !== null };
   }
-  /** Guided setup's default, written with the project it belongs to: the optional credential, at version 1. */
+  /**
+   * Guided setup's default, written with the project it belongs to at version 1: the optional
+   * credential, and `branch.push` on each repository it links, which workspace removal needs to push
+   * a finished task's committed work until cab's push transport is removed.
+   */
   recordDefaultWithinTransaction(
     projectId: string,
+    repositoryIds: readonly string[],
     credentialRef: DeliveryPolicy["credentialRef"],
   ): void {
     assertProjectWritable(this.db, projectId);
-    this.db
-      .prepare("INSERT INTO delivery_policies VALUES (?, 1, ?)")
-      .run(
-        projectId,
-        canonicalMaterial(
-          deliveryPolicySchema.parse({ credentialRef, grants: [] }),
-        ),
-      );
+    this.db.prepare("INSERT INTO delivery_policies VALUES (?, 1, ?)").run(
+      projectId,
+      canonicalMaterial(
+        deliveryPolicySchema.parse({
+          credentialRef,
+          grants: repositoryIds.map((repositoryId) => ({
+            action: "branch.push",
+            repositoryId,
+            mode: "allow",
+          })),
+        }),
+      ),
+    );
   }
   configureWithinTransaction(
     projectId: string,

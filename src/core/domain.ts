@@ -190,7 +190,7 @@ const commandSchema = z.discriminatedUnion("type", [
       githubProject: z.object({ projectNodeId: label }).strict().optional(),
       // Guided setup's default: the detected GitHub CLI login, stated before creation.
       sourceCredentialRef: z.literal("gh:github.com").optional(),
-      // Guided setup's delivery default: the same login for cab's own writes, and no grants.
+      // Guided setup's delivery default: the same login for cab's own writes, and branch pushes.
       deliveryDefault: z
         .object({ credentialRef: z.literal("gh:github.com").optional() })
         .strict()
@@ -2991,6 +2991,7 @@ export class DomainStore {
         if (command.deliveryDefault)
           new DeliveryStore(this.db).recordDefaultWithinTransaction(
             command.projectId,
+            repositories.map((repository) => repository.repositoryId),
             command.deliveryDefault.credentialRef ?? null,
           );
         return this.project(command.projectId);

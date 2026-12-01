@@ -484,7 +484,16 @@ test("guided create records the delivery default with the project, and only when
   const delivery = (command: { projectId: unknown }) =>
     f.service.delivery().configuration(String(command.projectId));
 
-  // A signed-in login: the login for cab's own writes, and no grants: the agent delivers its change.
+  // Workspace removal pushes a finished task's committed work, so each linked repository is granted
+  // `branch.push`; the agent delivers its change itself, so nothing else is granted.
+  const pushes = (...ids: string[]) =>
+    ids.map((repositoryId) => ({
+      action: "branch.push",
+      repositoryId,
+      mode: "allow",
+    }));
+
+  // A signed-in login: the login for cab's own writes, and branch pushes.
   const signedIn = create({
     repositories: [atlas("~/src/atlas"), glRow("~/src/gitlab")],
     deliveryDefault: { credentialRef: "gh:github.com" },
@@ -492,7 +501,7 @@ test("guided create records the delivery default with the project, and only when
   const receipt = await api.execute(signedIn);
   assert.equal(delivery(signedIn).version, 1);
   assert.equal(delivery(signedIn).credentialRef, "gh:github.com");
-  assert.deepEqual(delivery(signedIn).grants, []);
+  assert.deepEqual(delivery(signedIn).grants, pushes("R_atlas", "42"));
   const read = await api.readProjectConfiguration(String(signedIn.projectId));
   assert.equal(read.data.delivery?.credentialConfigured, true);
 
@@ -503,7 +512,7 @@ test("guided create records the delivery default with the project, and only when
   });
   await api.execute(noLogin);
   assert.equal(delivery(noLogin).credentialRef, null);
-  assert.deepEqual(delivery(noLogin).grants, []);
+  assert.deepEqual(delivery(noLogin).grants, pushes("R_atlas"));
 
   // The fallback and CLI shape sends no default, so nothing is granted.
   const none = create({ repositories: [atlas("~/src/atlas")] });

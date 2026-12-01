@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
+import { DeliveryStore } from "../../src/core/delivery.js";
+import { DomainStore } from "../../src/core/domain.js";
+import { Store } from "../../src/core/store.js";
 import { OperatorApi } from "../../src/standalone/operator-api.js";
 import { createReleaseDeliveryFixture } from "../fixtures/delivery-integration.js";
 
@@ -100,5 +104,62 @@ test("upgrading keeps a policy's credential, branch prefix and the grants a proj
     assert.deepEqual(f.service.delivery().configuration(f.projectId), settled);
   } finally {
     await f.close();
+  }
+});
+
+test("a policy the upgrade cannot settle, or cannot read, is left as it is and the rest are settled", () => {
+  const db = new DatabaseSync(":memory:");
+  try {
+    new Store(db).ensureHost("test");
+    const domain = new DomainStore(db);
+    domain.migrate();
+    const delivery = new DeliveryStore(db);
+    const [settled, unsettled, unreadable] = [0, 1, 2].map(() => {
+      const projectId = randomUUID();
+      domain.execute({
+        type: "project.create",
+        actor: "operator",
+        key: randomUUID(),
+        projectId,
+        name: `P-${projectId}`,
+        leadProfileId: null,
+      });
+      return projectId;
+    });
+    const seed = (projectId: string, json: string) =>
+      db
+        .prepare(
+          "INSERT INTO delivery_policies VALUES (?, 3, ?) ON CONFLICT(projectId) DO UPDATE SET version=excluded.version, policyJson=excluded.policyJson",
+        )
+        .run(projectId, json);
+    seed(settled!, JSON.stringify(legacyPolicy));
+    // Branch adoption is only grantable with approval, so this kept grant fits no current policy.
+    const adoptAllowed = JSON.stringify({
+      ...legacyPolicy,
+      grants: [{ action: "branch.adopt", repositoryId: "R1", mode: "allow" }],
+    });
+    seed(unsettled!, adoptAllowed);
+    seed(unreadable!, "{not json");
+    // As a database from before the upgrade: the settlement has not run.
+    db.prepare(
+      "DELETE FROM delivery_migrations WHERE migrationId='agent-policy-removed-v1'",
+    ).run();
+
+    delivery.migrate();
+    assert.deepEqual(delivery.configuration(settled!).grants, [comment, push]);
+    const raw = (projectId: string) =>
+      (
+        db
+          .prepare("SELECT policyJson FROM delivery_policies WHERE projectId=?")
+          .get(projectId) as { policyJson: string }
+      ).policyJson;
+    assert.equal(raw(unsettled!), adoptAllowed);
+    assert.equal(raw(unreadable!), "{not json");
+    assert.throws(
+      () => delivery.configuration(unsettled!),
+      /Invalid persisted delivery policy/,
+    );
+  } finally {
+    db.close();
   }
 });

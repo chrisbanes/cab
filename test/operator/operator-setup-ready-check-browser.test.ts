@@ -664,7 +664,7 @@ test("Setup states and records the delivery default with the signed-in GitHub CL
   const sent = sentCommands(page);
   await page.getByLabel("Project name", { exact: true }).fill("Atlas");
   const line = page.getByText(
-    /^Delivery: each task's agent pushes its branch and opens its own change request\. .*Delivery credential: GitHub CLI · @octo\. /,
+    /^Delivery: each task's agent pushes its branch and opens its own change request\. .*may push a finished task's committed work.*Delivery credential: GitHub CLI · @octo\. /,
   );
   assert.equal(await line.count(), 0);
   await addRepository(page);
@@ -677,7 +677,10 @@ test("Setup states and records the delivery default with the signed-in GitHub CL
   const policy = f.service.delivery().configuration(projectId);
   assert.equal(policy.version, 1);
   assert.equal(policy.credentialRef, "gh:github.com");
-  assert.deepEqual(policy.grants, []);
+  assert.deepEqual(
+    policy.grants.map((g) => g.action),
+    ["branch.push"],
+  );
   await ready
     .getByText("Delivery: credential set · GitHub CLI · @octo", {
       exact: true,
