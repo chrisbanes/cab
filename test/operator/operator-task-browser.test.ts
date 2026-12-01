@@ -98,7 +98,11 @@ test("hidden-draft controls preserve provider identities and source facts in Lis
           identity,
         ),
       );
-      assert.equal(await card.locator(".task-lead").count(), 0);
+      // Every item names its agent, the default one included.
+      assert.equal(
+        await card.locator(".task-lead .agent-chip-name").count(),
+        1,
+      );
       assert.equal(
         await card
           .locator(".task-reason")
@@ -1140,13 +1144,6 @@ test("populated task List and Board keep the approved hierarchy at responsive wi
   });
   const facts = (id: string) =>
     taskFacts.find((task: { id: string }) => task.id === id);
-  const leadIsProjectDefault = (id: string) => {
-    const task = facts(id);
-    return Boolean(
-      task?.lead?.profileId &&
-        task.project.leadProfileId === task.lead.profileId,
-    );
-  };
   let commandPosts = 0;
   page.on("request", (request) => {
     if (
@@ -1203,13 +1200,10 @@ test("populated task List and Board keep the approved hierarchy at responsive wi
       .innerText();
     assert.match(importedMetadata, /Service integration/);
     assert.match(importedMetadata, /fixture\/source#42/);
-    if (leadIsProjectDefault(ids.importedId))
-      assert.equal(await importedRow.locator(".task-lead").count(), 0);
-    else
-      assert.equal(
-        await importedRow.locator(".task-lead").innerText(),
-        facts(ids.importedId).lead.name,
-      );
+    assert.equal(
+      await importedRow.locator(".task-lead .agent-chip-name").innerText(),
+      facts(ids.importedId).lead.name,
+    );
     assert.equal(await importedRow.locator(".task-source-state").count(), 0);
     const questionRow = page.locator(
       `.task-list [data-task-id="${ids.question.id}"]`,
@@ -1221,13 +1215,10 @@ test("populated task List and Board keep the approved hierarchy at responsive wi
     await questionRow
       .getByText("Question needs an answer", { exact: true })
       .waitFor({ state: "visible" });
-    if (leadIsProjectDefault(ids.question.id))
-      assert.equal(await questionRow.locator(".task-lead").count(), 0);
-    else
-      assert.equal(
-        await questionRow.locator(".task-lead").innerText(),
-        facts(ids.question.id).lead.name,
-      );
+    assert.equal(
+      await questionRow.locator(".task-lead .agent-chip-name").innerText(),
+      facts(ids.question.id).lead.name,
+    );
     const rowOverflow = await page
       .locator(".task-list .task-row")
       .evaluateAll((rows) =>

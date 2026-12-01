@@ -197,6 +197,7 @@ test("task summary retains captured lead after project lead reconfiguration", as
     assert.deepEqual(tasks.find((t) => t.id === taskId)?.lead, {
       profileId: ids.profileId,
       name: "Original lead",
+      avatar: null,
     });
     assert.equal(
       tasks.find((t) => t.id === taskId)?.project.leadProfileId,
@@ -205,6 +206,7 @@ test("task summary retains captured lead after project lead reconfiguration", as
     assert.deepEqual(tasks.find((t) => t.id === unbound)?.lead, {
       profileId: newLead,
       name: "Configured lead",
+      avatar: null,
     });
     if (!restart) {
       await f.service.stop();

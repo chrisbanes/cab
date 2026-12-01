@@ -208,7 +208,7 @@ test("task create derives ids from the request key and reports admission", async
   );
   await o.s.f.service.stopTask(runs);
 
-  // A blocker and an assignee are sent with derived assignment ids.
+  // A blocker and an agent are sent with derived assignment ids.
   r = await cli("rw", [
     "task",
     "create",
@@ -222,7 +222,7 @@ test("task create derives ids from the request key and reports admission", async
     "true",
     "--blocker",
     runs,
-    "--assignee",
+    "--agent",
     lead.profileId,
   ]);
   assert.equal(r.code, 0, r.out);

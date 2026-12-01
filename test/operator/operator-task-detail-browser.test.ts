@@ -898,7 +898,13 @@ test("The strip and decision card follow the server's attention codes, not a cli
         ? facts.map((f) => f.name)
         : ["out of order", ...facts.map((f) => f.name)];
     }),
-    ["task-state", "reason", "task-next", "task-source-chip"],
+    [
+      "task-state",
+      "reason",
+      "task-next",
+      "task-source-chip",
+      "agent-chip task-strip-lead",
+    ],
   );
   // The reason and identity are each shown whole.
   for (const fact of ["[data-task-reason]", ".task-source-chip"])

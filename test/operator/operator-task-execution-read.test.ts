@@ -220,9 +220,10 @@ test("assignment recovery retains null and withheld task facts from the task rea
       "INSERT INTO task_archival_holds (taskId, reason) VALUES (?, ?)",
     ).run(taskId, "Private hold");
   });
+  // Clearing the default agent leaves the task with the agent bound to it.
   assert.equal(
-    (await api.readAssignmentRecovery(workerAssignment)).data.lead,
-    null,
+    (await api.readAssignmentRecovery(workerAssignment)).data.lead?.name,
+    "Lead",
   );
   f.seedPersistedState((db) => {
     db.prepare(
@@ -237,7 +238,7 @@ test("assignment recovery retains null and withheld task facts from the task rea
   });
   const task = (await api.readTask(taskId)).data;
   const recovery = (await api.readAssignmentRecovery(workerAssignment)).data;
-  assert.equal(recovery.lead, null);
+  assert.deepEqual(recovery.lead, task.lead);
   assert.deepEqual(recovery.taskHold, task.taskHold);
   assert.equal(recovery.taskHold?.reason, null);
   assert.equal(recovery.assignment.resultDestination, null);

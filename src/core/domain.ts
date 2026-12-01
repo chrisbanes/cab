@@ -864,8 +864,7 @@ export class DomainStore {
           revoked INTEGER NOT NULL CHECK(revoked IN (0,1)),
           summary TEXT NOT NULL DEFAULT '',
           runtime TEXT NOT NULL DEFAULT '{"harness":"codex"}',
-          skills TEXT NOT NULL DEFAULT '{"plugins":[]}',
-          avatar TEXT
+          skills TEXT NOT NULL DEFAULT '{"plugins":[]}'
         );
         CREATE TABLE IF NOT EXISTS profile_revisions (
           profileId TEXT NOT NULL REFERENCES profiles(id), revision INTEGER NOT NULL,
@@ -1062,6 +1061,7 @@ export class DomainStore {
         this.db.exec(
           "ALTER TABLE profiles ADD COLUMN summary TEXT NOT NULL DEFAULT ''",
         );
+      // Added by ALTER on every database, so dropping it restores the exact level 41 schema.
       if (!profileColumns.some((column) => column.name === "avatar"))
         this.db.exec("ALTER TABLE profiles ADD COLUMN avatar TEXT");
       // Profiles written before runtime selection all ran on Codex.
