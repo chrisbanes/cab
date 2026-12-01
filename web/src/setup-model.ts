@@ -22,7 +22,6 @@ import {
 import type { z } from "zod";
 import { unavailableAlert } from "./execution-runtime.js";
 import { addClaudeHref } from "./settings-sections.js";
-import { isCodeHostGrant } from "../../src/core/delivery-levels.js";
 import type { RepositoryBaseMode } from "../../src/core/github-source-contracts.js";
 
 /** A setup row's base fields, sent only when the operator chose a base other than the default. */
@@ -182,7 +181,7 @@ export function buildProjectCreate(
     included.length
       ? { sourceCredentialRef: "gh:github.com" }
       : {}),
-    // Guided setup grants Open PRs on what it links, and delivers with the same login when it is usable.
+    // Guided setup grants branch pushes on what it links, and the same login for cab's writes when it is usable.
     ...(included.length
       ? {
           deliveryDefault:
@@ -426,14 +425,14 @@ export function setupDeliveryCopy(
   github: boolean,
 ) {
   const level =
-    "Delivery: Open PRs on each repository. cab can push item branches, open and update pull requests and answer review threads; it can't merge, and a force-push needs your approval.";
+    "Delivery: each task's agent pushes its branch and opens its own change request. cab may push a finished task's committed work on each repository; its other writes, such as comments, need grants in Delivery settings.";
   const later = "Change it later in the project's Delivery settings.";
   if (!github)
     return `${level} GitLab delivery uses the installation's GitLab credential. ${later}`;
   if (sourceGh === undefined) return `${level} Checking the GitHub CLI login…`;
   return sourceGh?.state === "signed-in"
     ? `${level} Delivery credential: GitHub CLI · @${sourceGh.login}. ${later}`
-    : `${level} Delivery credential: none. ${sourceGh ? "No usable GitHub CLI login was detected" : "The GitHub CLI login could not be checked"}, so cab can't push or open pull requests on GitHub until one is set. ${later}`;
+    : `${level} Delivery credential: none. ${sourceGh ? "No usable GitHub CLI login was detected" : "The GitHub CLI login could not be checked"}, so cab can't write to GitHub until one is set. ${later}`;
 }
 
 /**
@@ -460,14 +459,15 @@ export function deliveryReadyLine(
     label: "Delivery settings",
     href: `/projects/${projectId}/settings?tab=delivery`,
   };
+  // Workspace removal pushes a finished task's committed work, which needs `branch.push`.
   const unset = links.filter(
     (l) =>
       l.repositoryId === null ||
       !delivery.grants.some(
         (g) =>
           "action" in g &&
-          g.repositoryId === l.repositoryId &&
-          isCodeHostGrant(g),
+          g.action === "branch.push" &&
+          g.repositoryId === l.repositoryId,
       ),
   ).length;
   const github = links.some((l) => l.codeHost === "github");
@@ -475,7 +475,7 @@ export function deliveryReadyLine(
   const problems = [
     ...(unset
       ? [
-          `${unset} linked ${unset === 1 ? "repository has" : "repositories have"} no delivery authority, so cab can't push or open pull requests there.`,
+          `${unset} linked ${unset === 1 ? "repository has" : "repositories have"} no branch push grant, so cab can't push a finished task's committed work there when it removes the workspace.`,
         ]
       : []),
     ...(github && !delivery.credentialConfigured
@@ -488,8 +488,8 @@ export function deliveryReadyLine(
   return {
     text:
       github && status?.source === "gh" && status.gh.state === "signed-in"
-        ? `Delivery: granted · GitHub CLI · @${status.gh.login}`
-        : "Delivery: granted",
+        ? `Delivery: credential set · GitHub CLI · @${status.gh.login}`
+        : "Delivery: ready",
   };
 }
 

@@ -279,7 +279,6 @@ export async function runStatusMappingJourney(
       key: randomUUID(),
       projectId,
       expectedVersion: 1,
-      mode: "reviewable-pr",
       credentialRef: null,
       grants: [
         {
@@ -291,7 +290,6 @@ export async function runStatusMappingJourney(
           optionNodeIds: options.map((o) => o.id),
         },
       ],
-      requiredChecks: [],
     });
     domain.execute({
       type: "status-mapping.configure",

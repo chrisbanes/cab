@@ -120,10 +120,7 @@ function deliveryLines(view: ReturnType<typeof deliveryView>): string[] {
             : `unavailable: ${p.reason ?? "not permitted"}`
           : "not reported",
       ],
-      [
-        "Delivery",
-        d ? `${d.mode}, policy version ${d.policyVersion}` : "not reported",
-      ],
+      ["Delivery", d ? `policy version ${d.policyVersion}` : "not reported"],
       [
         "Status mapping",
         d?.statusMappingAuthority === undefined

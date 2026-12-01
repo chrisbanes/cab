@@ -1550,10 +1550,8 @@ test("source conflict review replaces an unsaved ID when a concurrent saved iden
     key: randomUUID(),
     projectId: ids.atlas,
     expectedVersion: f.service.delivery().configuration(ids.atlas).version,
-    mode: "reviewable-pr",
     credentialRef: "env:HIDDEN_REVIEW_SOURCE",
     grants: [],
-    requiredChecks: [],
   });
   const hidden = {
     id: "S-1",
@@ -1637,10 +1635,8 @@ test("opaque saved rows support keyboard remove undo and discard while a visible
     key: randomUUID(),
     projectId: ids.atlas,
     expectedVersion: f.service.delivery().configuration(ids.atlas).version,
-    mode: "reviewable-pr",
     credentialRef: "env:HIDDEN_UI_SOURCE",
     grants: [],
-    requiredChecks: [],
   });
   d.execute({
     type: "github.configure",

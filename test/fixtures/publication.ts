@@ -91,16 +91,7 @@ const header = { "content-type": "application/json" };
 export function publicationWorld(
   t: TestContext,
   options: {
-    grants?: Array<
-      | "branch.push"
-      | "branch.force-push"
-      | "branch.adopt"
-      | "pr.create"
-      | "pr.merge"
-      | "pr.ready"
-      | "pr.edit"
-    >;
-    deliveryMode?: "reviewable-pr" | "through-merge";
+    grants?: Array<"branch.push" | "branch.force-push" | "branch.adopt">;
     mode?: "allow" | "approval";
     branchPrefix?: string;
     title?: string;
@@ -143,7 +134,6 @@ export function publicationWorld(
       key: randomUUID(),
       projectId,
       expectedVersion: store.configuration(projectId).version,
-      mode: options.deliveryMode ?? "reviewable-pr",
       credentialRef: null,
       ...(options.branchPrefix === undefined
         ? {}
@@ -155,7 +145,6 @@ export function publicationWorld(
         mode:
           action === "branch.adopt" ? "approval" : (options.mode ?? "allow"),
       })),
-      requiredChecks: [],
     });
   configure(options.grants ?? ["branch.push", "branch.force-push"]);
 

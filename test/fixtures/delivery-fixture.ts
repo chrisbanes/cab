@@ -40,7 +40,8 @@ export const fixtureProject = {
 } as const;
 
 export async function deliveryFixture(
-  mode: "reviewable-pr" | "through-merge" = "reviewable-pr",
+  /** Ignored: a project no longer chooses a completion mode. */
+  _mode: "reviewable-pr" | "through-merge" = "reviewable-pr",
   imported = false,
   /** An imported task read from a Project selection whose Status the fake GitHub holds. */
   projectStatus = false,
@@ -458,17 +459,12 @@ export async function deliveryFixture(
     key: randomUUID(),
     projectId,
     expectedVersion: 1,
-    mode,
     credentialRef: null,
     grants: [
       { action: "issue.comment", repositoryId: "R1", mode: "allow" },
       { action: "issue.edit", repositoryId: "R1", mode: "allow" },
-      { action: "issue.close", repositoryId: "R1", mode: "allow" },
-      ...(setup.codeHostGrants ?? [
-        { action: "pr.merge", repositoryId: "R1", mode: "allow" },
-      ]),
+      ...(setup.codeHostGrants ?? []),
     ],
-    requiredChecks: [],
   });
   await service.provisionTask(taskId);
   // R1 is linked, so the agent can register the change requests it opens there.

@@ -35,12 +35,10 @@ async function world(
       key: randomUUID(),
       projectId: f.projectId,
       expectedVersion: f.service.delivery().configuration(f.projectId).version,
-      mode: "reviewable-pr",
       credentialRef: credential ? `env:${credentialName}` : null,
       grants: grant
         ? [{ action: "issue.edit", repositoryId: "R1", mode: "allow" }]
         : [],
-      requiredChecks: [],
     });
   configure(options.grant ?? true, options.credential ?? true);
   const api = new OperatorApi(f.service, [f.root]);

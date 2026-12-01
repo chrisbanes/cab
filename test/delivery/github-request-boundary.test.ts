@@ -25,6 +25,13 @@ function fixture(boundary: GitHubDeliveryRequestBoundary) {
   return { provider, counts: () => ({ lookups, dispatches }) };
 }
 const allowed = async () => {};
+/** Any provider read starts by reading the repository; this one is never answered. */
+const pr = {
+  repositoryId: "R1",
+  prNumber: 1,
+  expectedPrNodeId: "P1",
+  expectedHeadSha: "a".repeat(40),
+};
 
 test("unexpected HTTP request refuses before credential lookup", async () => {
   const f = fixture({
@@ -39,10 +46,7 @@ test("unexpected HTTP request refuses before credential lookup", async () => {
     beforeCredentialLookup: allowed,
     beforeDispatch: allowed,
   });
-  await assert.rejects(
-    f.provider.repositoryRequirements("R1"),
-    /unlisted-request/,
-  );
+  await assert.rejects(f.provider.inspectPr(pr), /unlisted-request/);
   assert.deepEqual(f.counts(), { lookups: 0, dispatches: 0 });
 });
 
@@ -54,7 +58,7 @@ test("credential allowance failure cannot reach credential resolver", async () =
     },
     beforeDispatch: allowed,
   });
-  await assert.rejects(f.provider.repositoryRequirements("R1"));
+  await assert.rejects(f.provider.inspectPr(pr));
   assert.deepEqual(f.counts(), { lookups: 0, dispatches: 0 });
 });
 
@@ -72,7 +76,7 @@ test("post-credential authority failure refuses actual dispatch", async () => {
       throw Error("expired");
     },
   });
-  await assert.rejects(f.provider.repositoryRequirements("R1"), /expired/);
+  await assert.rejects(f.provider.inspectPr(pr), /expired/);
   assert.deepEqual(order, ["request", "lookup", "dispatch"]);
   assert.deepEqual(f.counts(), { lookups: 1, dispatches: 0 });
 });
@@ -86,12 +90,9 @@ test("cached credential does not bypass a newly closed request boundary", async 
     beforeCredentialLookup: allowed,
     beforeDispatch: allowed,
   });
-  await assert.rejects(
-    f.provider.repositoryRequirements("R1"),
-    /offline-transport-stop/,
-  );
+  await assert.rejects(f.provider.inspectPr(pr), /offline-transport-stop/);
   open = false;
-  await assert.rejects(f.provider.repositoryRequirements("R1"), /closed/);
+  await assert.rejects(f.provider.inspectPr(pr), /closed/);
   assert.deepEqual(f.counts(), { lookups: 1, dispatches: 1 });
 });
 

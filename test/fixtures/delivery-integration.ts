@@ -650,7 +650,8 @@ export interface JiraSource {
 }
 
 export async function createReleaseDeliveryFixture(
-  mode: "reviewable-pr" | "through-merge" = "reviewable-pr",
+  /** Ignored: a project no longer chooses a completion mode. */
+  _mode: "reviewable-pr" | "through-merge" = "reviewable-pr",
   lifecycleOptions: FixtureLifecycleOptions = {},
   localTask = false,
   /** A local Git repository to provision as repository R1 (local tasks only). */
@@ -816,17 +817,8 @@ export async function createReleaseDeliveryFixture(
     key: randomUUID(),
     projectId,
     expectedVersion: 1,
-    mode,
     credentialRef: null,
-    grants: [{ action: "pr.merge", repositoryId: "R1", mode: "allow" }],
-    requiredChecks: [{ name: "build", appId: 17 }],
-    repositories: [
-      {
-        repositoryId: gitlab?.repositoryId ?? "R1",
-        mergeMethod: "squash",
-        requiredChecks: [],
-      },
-    ],
+    grants: [],
   });
   await f.service.provisionTask(
     taskId,
@@ -924,16 +916,11 @@ export async function createReleaseDeliveryFixture(
         key: randomUUID(),
         projectId,
         expectedVersion: f.service.delivery().configuration(projectId).version,
-        mode,
         credentialRef: null,
         grants: grants.map((g) => ({
           ...g,
           repositoryId: gitlab?.repositoryId ?? "R1",
         })) as never,
-        requiredChecks: f.service.delivery().configuration(projectId)
-          .requiredChecks,
-        repositories: f.service.delivery().configuration(projectId)
-          .repositories,
       });
     },
     async terminal(index = f.runtime.turns) {
@@ -1010,7 +997,6 @@ export async function publicationWorld(
     // Recovery is approval-gated whatever the grant: an overwrite is granted as allow on purpose.
     { action: "branch.force-push", mode: "allow" },
     { action: "branch.adopt", mode: "approval" },
-    { action: "pr.create", mode: "allow" },
   );
   const binding = await f.service.taskWorkspace(f.taskId);
   const workspace = binding?.repositories[0]?.workspacePath;

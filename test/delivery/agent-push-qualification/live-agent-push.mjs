@@ -377,7 +377,6 @@ try {
     type: "delivery.configure",
     projectId,
     expectedVersion: service.delivery().configuration(projectId).version,
-    mode: "reviewable-pr",
     credentialRef: "gh:github.com",
     grants: [],
   });

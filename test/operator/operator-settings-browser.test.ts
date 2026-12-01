@@ -91,7 +91,7 @@ test("Task source chooser supports both old aliases and locks all saved selectio
     .click();
   assert.equal(new URL(page.url()).search, "?tab=source");
 });
-import { actionKinds } from "../../src/core/delivery.js";
+import { grantKinds } from "../../src/core/delivery.js";
 import {
   openAccountMenu,
   signOutFromSidebar,
@@ -1677,7 +1677,7 @@ test("Settings retains exact delivery authority and bound-PR detail without prov
   );
   const ids = seedSettings(f),
     d = f.service.domain();
-  const grants = actionKinds.map((action) => ({
+  const grants = grantKinds.map((action) => ({
     action,
     repositoryId: "R1",
     mode: "approval" as const,
@@ -1693,10 +1693,8 @@ test("Settings retains exact delivery authority and bound-PR detail without prov
     key: randomUUID(),
     projectId: ids.projectId,
     expectedVersion: 1,
-    mode: "reviewable-pr",
     credentialRef: null,
     grants,
-    requiredChecks: [{ name: "check", appId: 42 }],
   });
   const caller = seedOperatorDelivery(f, ids),
     web = await journey.start("fixture.web", () => f.startWeb());
@@ -1716,11 +1714,8 @@ test("Settings retains exact delivery authority and bound-PR detail without prov
   await page
     .getByRole("link", { name: "Change in Delivery", exact: true })
     .click();
-  await page.getByLabel("Completion mode", { exact: true }).waitFor();
-  assert.equal(
-    await page.getByLabel("Completion mode", { exact: true }).inputValue(),
-    "reviewable-pr",
-  );
+  await page.getByLabel("Branch prefix choice", { exact: true }).waitFor();
+  assert.equal(await page.getByLabel("Completion mode").count(), 0);
   for (const viewport of [
     { width: 1366, height: 820 },
     { width: 390, height: 844 },

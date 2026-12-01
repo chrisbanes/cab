@@ -200,7 +200,7 @@ test("delivery reads wait out a 429 and then succeed, and give up past the bound
     path.endsWith("/merge_requests/12") && limitedOnce-- > 0
       ? limited({ "retry-after": "4" })
       : undefined;
-  const observed = await w.provider.inspectPr(identity, policy);
+  const observed = await w.provider.inspectPr(identity);
   assert.equal(observed.number, 12);
   assert.deepEqual(waits, [4_000]);
 
@@ -209,10 +209,7 @@ test("delivery reads wait out a 429 and then succeed, and give up past the bound
     path.endsWith("/merge_requests/12")
       ? limited({ "retry-after": "1" })
       : undefined;
-  await assert.rejects(
-    stuck.provider.inspectPr(identity, policy),
-    /provider-http-429/,
-  );
+  await assert.rejects(stuck.provider.inspectPr(identity), /provider-http-429/);
 });
 
 test("a write answered 429 is sent again once, and the merge request exists once", async () => {

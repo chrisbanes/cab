@@ -334,7 +334,6 @@ export async function runTaskPublicationJourney(
       key: randomUUID(),
       projectId,
       expectedVersion: started.delivery().configuration(projectId).version,
-      mode: "reviewable-pr",
       credentialRef: `env:${credentialName}`,
       grants: [
         { action: "issue.create", repositoryId, mode: "allow" },
@@ -353,7 +352,6 @@ export async function runTaskPublicationJourney(
           optionNodeIds: [readyOption],
         },
       ],
-      requiredChecks: [],
     });
     const task = (suffix: string) => {
       const taskId = randomUUID();

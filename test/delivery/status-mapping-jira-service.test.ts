@@ -278,10 +278,8 @@ async function fixture(
     key: randomUUID(),
     projectId,
     expectedVersion: 1,
-    mode: "reviewable-pr",
     credentialRef: null,
     grants: [],
-    requiredChecks: [],
   });
   domain().execute({
     type: "status-mapping.configure",
@@ -510,10 +508,8 @@ test("a Jira mapping saves and writes with an empty delivery policy", async (t) 
     key: randomUUID(),
     projectId: f.projectId,
     expectedVersion: f.service.delivery().configuration(f.projectId).version,
-    mode: "reviewable-pr",
     credentialRef: null,
     grants: [],
-    requiredChecks: [],
   });
   await f.run();
   assert.deepEqual(f.posted(), [PROGRESS]);

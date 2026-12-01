@@ -3846,7 +3846,6 @@ test("Task detail keeps exact attribution in local Details and names result link
       const response = await route.fetch();
       const json = await response.json();
       json.data.delivery = {
-        mode: "reviewable-pr",
         policyVersion: 1,
         blockers: [],
         omittedBlockerCount: 0,
@@ -3902,7 +3901,6 @@ test("The delivery block names a GitLab merge request, its link and its read", a
     observedAt = new Date(2026, 9, 16, 9, 7, 30).getTime(),
     url = "https://gitlab.example.com/group/sub/app/-/merge_requests/12";
   const read = (binding: Record<string, unknown>, blockers: string[] = []) => ({
-    mode: "reviewable-pr",
     policyVersion: 1,
     blockers,
     omittedBlockerCount: 0,
@@ -4031,7 +4029,6 @@ test("The delivery block links the PR, says its state and blockers in words, and
     binding: Record<string, unknown> | null,
     blockers: string[] = [],
   ) => ({
-    mode: "reviewable-pr",
     policyVersion: 1,
     blockers,
     omittedBlockerCount: 0,

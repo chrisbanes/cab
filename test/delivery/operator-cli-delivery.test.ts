@@ -528,33 +528,13 @@ test("delivery configure refuses bad flags before writing a document", async (t)
     assert.equal(r.code, code, `${args.join(" ")}: ${r.err}${r.out}`);
     assert.equal(existsSync(out), false, args.join(" "));
   };
-  await refused(2, "--repository", "R1", "--level", "everything");
-  await refused(2, "--repository", "R1", "--merge-method", "fast-forward");
-  // Per-repository flags need a repository, and a repository needs a flag.
-  await refused(2, "--level", "open-prs");
-  await refused(2, "--repository", "R1");
-  await refused(
-    2,
-    "--repository",
-    "R1",
-    "--required-check",
-    "ci",
-    "--required-checks",
-    "none",
-  );
   await refused(2, "--credential-ref", "gh:example.com");
   await refused(2, "--credential-ref", "GH_TOKEN");
   await refused(2, "--branch-prefix", "x", "--branch-prefix-default");
-  await refused(2, "--repository", "R9", "--level", "open-prs");
-  await refused(
-    2,
-    "--repository",
-    "R1",
-    "--repository",
-    "R1",
-    "--level",
-    "open-prs",
-  );
+  await refused(2, "--branch-prefix", "../unsafe");
+  // The removed per-repository settings are unknown flags now.
+  for (const flag of ["--repository", "--level", "--merge-method"])
+    await refused(2, flag, "R1");
   assert.equal(w.delivery().grants.length, 0);
   assert.deepEqual(w.journal(), []);
 });
@@ -567,14 +547,6 @@ test("delivery configure prepares the exact delivery.configure, applies once and
     "delivery",
     "configure",
     w.project,
-    "--repository",
-    "R1",
-    "--level",
-    "merge-when-ready",
-    "--merge-method",
-    "squash",
-    "--required-check",
-    "ci",
     "--credential-ref",
     "gh:github.com",
     "--branch-prefix",
@@ -590,59 +562,35 @@ test("delivery configure prepares the exact delivery.configure, applies once and
   assert.equal(document.expected.version, before.version);
   assert.deepEqual(
     document.preview.changes.map((c: Json) => c.field),
-    [
-      "level R1",
-      "mode",
-      "mergeMethod R1",
-      "requiredChecks R1",
-      "credentialRef",
-      "branchPrefix",
-    ],
+    ["credentialRef", "branchPrefix"],
   );
   const { command } = document;
-  assert.equal(command.mode, "through-merge");
+  assert.deepEqual(Object.keys(command).sort(), [
+    "branchPrefix",
+    "credentialRef",
+    "expectedVersion",
+    "grants",
+    "projectId",
+    "type",
+  ]);
   assert.equal(command.credentialRef, "gh:github.com");
   assert.equal(command.branchPrefix, "cab/");
-  assert.deepEqual(command.requiredChecks, []);
-  assert.deepEqual(
-    command.grants.map((g: Json) => `${g.repositoryId}:${g.action}:${g.mode}`),
-    [
-      "R1:branch.push:allow",
-      "R1:branch.force-push:approval",
-      "R1:pr.create:allow",
-      "R1:pr.edit:allow",
-      "R1:pr.ready:allow",
-      "R1:pr.thread.reply:allow",
-      "R1:pr.thread.resolve:allow",
-      "R1:pr.update-branch:allow",
-      "R1:pr.merge:allow",
-    ],
-  );
-  assert.deepEqual(command.repositories, [
-    {
-      repositoryId: "R1",
-      mergeMethod: "squash",
-      requiredChecks: [{ name: "ci" }],
-    },
-    { repositoryId: "R2", requiredChecks: [] },
-  ]);
+  assert.deepEqual(command.grants, []);
   assert.match(document.preview.notes.join(" "), /same OS user/);
 
   const human = await w.h.run([
     "delivery",
     "configure",
     w.project,
-    "--repository",
-    "R2",
-    "--level",
-    "open-prs",
+    "--branch-prefix",
+    "work/",
     "--out",
     w.doc(),
     "--connection",
     "ro",
   ]);
   assert.match(human.out, /Prepared delivery\.configure for project:/);
-  assert.match(human.out, /level R2: not-set-up -> open-prs/);
+  assert.match(human.out, /branchPrefix: none -> work\//);
 
   const applied = await w.cli("rw", ["project", "apply", "--file", doc]);
   assert.equal(applied.code, 0, applied.err + applied.out);
@@ -656,19 +604,8 @@ test("delivery configure prepares the exact delivery.configure, applies once and
   );
   const after = w.delivery();
   assert.equal(after.version, before.version + 1);
-  assert.equal(after.mode, "through-merge");
   assert.equal(after.credentialRef, "gh:github.com");
   assert.equal(after.branchPrefix, "cab/");
-  assert.equal(
-    after.repositories?.find((r) => r.repositoryId === "R1")?.mergeMethod,
-    "squash",
-  );
-  const read = await w.cli("ro", ["project", "get", w.project]);
-  assert.equal(
-    read.json().data.delivery.grants.length,
-    9,
-    "the read shows the level",
-  );
   const recorded = await w.cli("ro", [
     "operation",
     "get",
@@ -689,19 +626,20 @@ test("delivery configure prepares the exact delivery.configure, applies once and
 
 test("delivery configure keeps what it was not asked to change and reports no change and conflicts", async (t) => {
   const w = await configureWorld(t);
+  w.s.f.service.domain().execute({
+    type: "delivery.configure",
+    actor: "operator",
+    key: randomUUID(),
+    projectId: w.project,
+    expectedVersion: 1,
+    credentialRef: null,
+    grants: [{ action: "issue.comment", repositoryId: "R1", mode: "allow" }],
+  });
   const first = w.doc();
   let r = await w.cli("ro", [
     "delivery",
     "configure",
     w.project,
-    "--repository",
-    "R1",
-    "--repository",
-    "R2",
-    "--level",
-    "open-prs",
-    "--required-check",
-    "ci",
     "--branch-prefix",
     "cab/",
     "--out",
@@ -718,10 +656,8 @@ test("delivery configure keeps what it was not asked to change and reports no ch
     "delivery",
     "configure",
     w.project,
-    "--repository",
-    "R1",
-    "--level",
-    "open-prs",
+    "--branch-prefix",
+    "cab/",
     "--out",
     noop,
   ]);
@@ -729,16 +665,14 @@ test("delivery configure keeps what it was not asked to change and reports no ch
   assert.match(r.json().error.message, /No change/);
   assert.equal(existsSync(noop), false);
 
-  // An unrelated change keeps the level, checks and prefix.
+  // An unrelated change keeps the grants and prefix.
   const keepDoc = w.doc();
   r = await w.cli("ro", [
     "delivery",
     "configure",
     w.project,
-    "--repository",
-    "R1",
-    "--merge-method",
-    "rebase",
+    "--credential-ref",
+    "gh:github.com",
     "--out",
     keepDoc,
   ]);
@@ -746,28 +680,20 @@ test("delivery configure keeps what it was not asked to change and reports no ch
   assert.equal(r.json().data.document.command.branchPrefix, "cab/");
   assert.deepEqual(
     r.json().data.document.preview.changes.map((c: Json) => c.field),
-    ["mergeMethod R1"],
+    ["credentialRef"],
   );
   r = await w.cli("rw", ["project", "apply", "--file", keepDoc]);
   assert.equal(r.code, 0, r.err + r.out);
   const kept = w.delivery();
   assert.deepEqual(kept.grants, saved.grants);
   assert.equal(kept.branchPrefix, "cab/");
-  assert.deepEqual(
-    kept.repositories?.find((x) => x.repositoryId === "R1")?.requiredChecks,
-    [{ name: "ci" }],
-  );
 
-  // Clearing the checks and the prefix.
+  // Clearing the prefix and the credential.
   const clearDoc = w.doc();
   r = await w.cli("ro", [
     "delivery",
     "configure",
     w.project,
-    "--repository",
-    "R1",
-    "--required-checks",
-    "none",
     "--branch-prefix-default",
     "--credential-ref",
     "none",
@@ -780,20 +706,15 @@ test("delivery configure keeps what it was not asked to change and reports no ch
   const cleared = w.delivery();
   assert.equal(cleared.branchPrefix, undefined);
   assert.equal(cleared.credentialRef, null);
-  assert.deepEqual(
-    cleared.repositories?.find((x) => x.repositoryId === "R1")?.requiredChecks,
-    [],
-  );
+  assert.deepEqual(cleared.grants, saved.grants);
 
   // A stale expected version conflicts; so does an apply after another change.
   r = await w.cli("ro", [
     "delivery",
     "configure",
     w.project,
-    "--repository",
-    "R1",
-    "--merge-method",
-    "merge",
+    "--branch-prefix",
+    "x/",
     "--expected-version",
     "1",
     "--out",
@@ -805,10 +726,8 @@ test("delivery configure keeps what it was not asked to change and reports no ch
     "delivery",
     "configure",
     w.project,
-    "--repository",
-    "R2",
-    "--merge-method",
-    "merge",
+    "--branch-prefix",
+    "stale/",
     "--out",
     stale,
   ]);
@@ -818,10 +737,8 @@ test("delivery configure keeps what it was not asked to change and reports no ch
     "delivery",
     "configure",
     w.project,
-    "--repository",
-    "R2",
-    "--merge-method",
-    "squash",
+    "--branch-prefix",
+    "other/",
     "--out",
     other,
   ]);

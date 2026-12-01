@@ -654,7 +654,7 @@ test("Setup records the signed-in GitHub CLI login as the source credential and 
   assert.equal(await resume.isEnabled(), true);
 });
 
-test("Setup states and records the Open PRs delivery default with the signed-in GitHub CLI login", async (_t, journey) => {
+test("Setup states and records the delivery default with the signed-in GitHub CLI login", async (_t, journey) => {
   const gh = createFakeGh();
   journey.cleanup(async () => gh.close(), "fake-gh.close");
   const { f, page } = await setupJourney(journey, {
@@ -664,7 +664,7 @@ test("Setup states and records the Open PRs delivery default with the signed-in 
   const sent = sentCommands(page);
   await page.getByLabel("Project name", { exact: true }).fill("Atlas");
   const line = page.getByText(
-    /^Delivery: Open PRs on each repository\. .*can't merge.*Delivery credential: GitHub CLI · @octo\. /,
+    /^Delivery: each task's agent pushes its branch and opens its own change request\. .*may push a finished task's committed work.*Delivery credential: GitHub CLI · @octo\. /,
   );
   assert.equal(await line.count(), 0);
   await addRepository(page);
@@ -677,10 +677,14 @@ test("Setup states and records the Open PRs delivery default with the signed-in 
   const policy = f.service.delivery().configuration(projectId);
   assert.equal(policy.version, 1);
   assert.equal(policy.credentialRef, "gh:github.com");
-  assert.equal(policy.mode, "reviewable-pr");
-  assert.equal(policy.grants.length, 8);
+  assert.deepEqual(
+    policy.grants.map((g) => g.action),
+    ["branch.push"],
+  );
   await ready
-    .getByText("Delivery: granted · GitHub CLI · @octo", { exact: true })
+    .getByText("Delivery: credential set · GitHub CLI · @octo", {
+      exact: true,
+    })
     .waitFor();
   await resume.waitFor();
   assert.equal(await resume.isEnabled(), true);
@@ -698,14 +702,14 @@ test("Setup records no source credential without a signed-in GitHub CLI login", 
   await page.getByText(/^GitHub source credential: none\. /).waitFor();
   await page
     .getByText(
-      /^Delivery: Open PRs on each repository\. .*Delivery credential: none\. No usable GitHub CLI login was detected/,
+      /^Delivery: each task's agent pushes its branch .*Delivery credential: none\. No usable GitHub CLI login was detected/,
     )
     .waitFor();
   const { ready, projectId, resume } = await createProject(page, sent);
   const create = sent.find((c) => c.type === "project.create");
   assert.equal(create && "sourceCredentialRef" in create, false);
   assert.deepEqual(create?.deliveryDefault, {});
-  // Open PRs is granted, but nothing can reach GitHub: the ready check says so and links to the tab.
+  // No credential can reach GitHub: the ready check says so and links to the tab.
   const missing = ready.getByText(
     "Delivery: No GitHub delivery credential is set.",
   );
@@ -765,14 +769,14 @@ test("Setup records no source credential without a signed-in GitHub CLI login", 
     key: randomUUID(),
     projectId,
     expectedVersion: 1,
-    mode: "reviewable-pr",
     credentialRef: "gh:github.com",
     grants: f.service.delivery().configuration(projectId).grants,
-    requiredChecks: [],
   });
   await ready.getByRole("button", { name: "Check again" }).click();
   await ready
-    .getByText("Delivery: granted · GitHub CLI · @octo", { exact: true })
+    .getByText("Delivery: credential set · GitHub CLI · @octo", {
+      exact: true,
+    })
     .waitFor();
   await missing.waitFor({ state: "detached" });
   assert.equal(

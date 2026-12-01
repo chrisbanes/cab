@@ -1320,9 +1320,7 @@ test("a refused status mapping or delivery policy puts the service's sentence in
     key: randomUUID(),
     projectId: randomUUID(),
     expectedVersion: 1,
-    mode: "reviewable-pr" as const,
     grants: [],
-    requiredChecks: [],
   };
   const cases = [
     [
@@ -1453,9 +1451,7 @@ const deliverySave = () => ({
   key: randomUUID(),
   projectId: randomUUID(),
   expectedVersion: 3,
-  mode: "reviewable-pr" as const,
   grants: [],
-  requiredChecks: [],
 });
 const deliveryReceipt = (command: ReturnType<typeof deliverySave>) => ({
   kind: "configuration" as const,
@@ -2118,9 +2114,6 @@ test("delivery JSON row comparison ignores UI keys but retains optional presence
     key: randomUUID(),
     expectedVersion: "1",
     grants: JSON.stringify([grant, grant]),
-    requiredChecks: JSON.stringify([
-      { name: "Build", appId: "42", rowKey: "check" },
-    ]),
   });
   d.set(
     "grants",
@@ -2128,10 +2121,6 @@ test("delivery JSON row comparison ignores UI keys but retains optional presence
       { ...grant, rowKey: "new" },
       { ...grant, rowKey: "new-2" },
     ]),
-  );
-  d.set(
-    "requiredChecks",
-    JSON.stringify([{ rowKey: "other", appId: "42", name: "Build" }]),
   );
   assert.equal(d.dirty, false);
   d.set("grants", JSON.stringify([{ ...grant, optionNodeIds: [] }, grant]));

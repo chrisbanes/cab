@@ -236,14 +236,13 @@ test("executionFacts counts running assignments and states delivery", () => {
   };
   const facts = (delivery?: unknown) =>
     executionFacts({ ...base, delivery } as unknown as Data);
-  assert.deepEqual(facts({ mode: "reviewable-pr", binding: null }), {
+  assert.deepEqual(facts({ binding: null }), {
     running: 2,
     lead: "Codex",
-    delivery: "Reviewable PR · no PR yet",
+    delivery: "No PR yet",
   });
   assert.equal(
     facts({
-      mode: "through-merge",
       binding: {
         repositoryName: "acme/app",
         url: "https://github.com/acme/app/pull/7",
@@ -251,18 +250,16 @@ test("executionFacts counts running assignments and states delivery", () => {
         state: "OPEN",
       },
     }).delivery,
-    "Through merge · acme/app#7 · open",
+    "acme/app#7 · open",
   );
   const recovery =
     "Created PR #7 in repository R1 (node P7); register PR #7 with cab_register_pr.";
   assert.equal(
-    facts({ mode: "reviewable-pr", binding: null, unregisteredPr: recovery })
-      .delivery,
+    facts({ binding: null, unregisteredPr: recovery }).delivery,
     recovery,
   );
   assert.match(
     facts({
-      mode: "reviewable-pr",
       binding: { repositoryName: "R1", number: 9, state: "OPEN" },
       unregisteredPr: recovery,
     }).delivery,
@@ -276,10 +273,9 @@ test("executionFacts counts running assignments and states delivery", () => {
   ])
     assert.equal(
       facts({
-        mode: "through-merge",
         binding: { repositoryName: "R_kgDOabc", url, number: 7, state: "OPEN" },
       }).delivery,
-      "Through merge · PR #7 · open",
+      "PR #7 · open",
     );
   assert.equal(facts().delivery, "Delivery not recorded");
   assert.equal(

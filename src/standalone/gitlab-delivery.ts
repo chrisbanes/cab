@@ -9,7 +9,6 @@ import {
   type ProviderActionObservation,
   isRuntimeDeliveryCaller,
   prObservationSchema,
-  repositoryDeliverySettings,
 } from "../core/delivery.js";
 import { isGitLabProjectPath } from "../core/github-source.js";
 import {
@@ -512,7 +511,7 @@ export class GitLabHttpDeliveryProvider implements CodeHostDeliveryProvider {
   }
   async preflight(
     action: ExternalAction,
-    policy: DeliveryPolicy,
+    _policy: DeliveryPolicy,
     publication?: PublicationContext | CreateContext,
     adoption?: AdoptionContext,
   ): ReturnType<CodeHostDeliveryProvider["preflight"]> {
@@ -603,27 +602,19 @@ export class GitLabHttpDeliveryProvider implements CodeHostDeliveryProvider {
       };
     }
     if (action.kind === "pr.merge") {
-      const observation = await this.observe(
-        project,
-        {
-          repositoryId,
-          prNumber: action.target.number,
-          expectedPrNodeId: action.target.nodeId,
-          expectedHeadSha: action.target.expectedHeadSha,
-        },
-        policy,
-      );
+      const observation = await this.observe(project, {
+        repositoryId,
+        prNumber: action.target.number,
+        expectedPrNodeId: action.target.nodeId,
+        expectedHeadSha: action.target.expectedHeadSha,
+      });
       if (
         observation.headSha !== action.target.expectedHeadSha ||
         observation.baseRef !== action.target.baseRef ||
         observation.headRef !== action.target.headRef
       )
         throw new Error("provider-head-changed");
-      if (
-        observation.mergeBlockers.length ||
-        action.method !==
-          repositoryDeliverySettings(policy, repositoryId).mergeMethod
-      )
+      if (observation.mergeBlockers.length)
         throw new Error("provider-merge-gates-held");
       return {
         ...recorded,
@@ -929,25 +920,15 @@ export class GitLabHttpDeliveryProvider implements CodeHostDeliveryProvider {
         : "provider-effect-unproved",
     );
   }
-  async repositoryRequirements(
-    repositoryId: string,
-  ): Promise<RepositoryRequirements> {
-    return projectRequirements(await this.projectInfo(repositoryId, true));
-  }
-  async inspectPr(
-    identity: PrIdentity,
-    policy: DeliveryPolicy,
-  ): Promise<PrDeliveryObservation> {
+  async inspectPr(identity: PrIdentity): Promise<PrDeliveryObservation> {
     return this.observe(
       await this.projectInfo(identity.repositoryId),
       identity,
-      policy,
     );
   }
   private async observe(
     project: z.output<typeof projectSchema>,
     identity: PrIdentity,
-    policy: DeliveryPolicy,
   ): Promise<PrDeliveryObservation> {
     const id = identity.repositoryId;
     const mr = await this.boundMergeRequest({
@@ -1010,8 +991,7 @@ export class GitLabHttpDeliveryProvider implements CodeHostDeliveryProvider {
         ]
       : [];
     const { hostChecks, allowedMethods } = projectRequirements(project);
-    const { mergeMethod, cabChecks } = repositoryDeliverySettings(policy, id);
-    // GitLab's own verdict covers approvals, discussions and pipelines; cab's required checks still apply.
+    // GitLab's own verdict covers approvals, discussions and pipelines.
     const mergeBlockers = mergeGateReasons({
       draft: mr.draft,
       merged: mr.state === "merged",
@@ -1028,8 +1008,6 @@ export class GitLabHttpDeliveryProvider implements CodeHostDeliveryProvider {
       requiredEnvironments: [],
       checks,
       hostChecks,
-      cabChecks,
-      configuredMethod: mergeMethod,
       unsupportedRules: [],
       allowedMethods,
     });
@@ -1070,7 +1048,7 @@ export class GitLabHttpDeliveryProvider implements CodeHostDeliveryProvider {
       feedback,
       reviewThreads,
       mergeBlockers,
-      requiredChecks: requiredCheckSources(hostChecks, cabChecks),
+      requiredChecks: requiredCheckSources(hostChecks),
       closedIssueNodeIds: [],
       allowedMethods,
       ...(retarget ? { retarget } : {}),

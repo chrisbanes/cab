@@ -28,10 +28,8 @@ for (const disposition of ["open", "cancelled", "unbound"] as const)
       key: randomUUID(),
       projectId,
       expectedVersion: 1,
-      mode: "through-merge",
       credentialRef: null,
       grants: [{ action: "branch.push", repositoryId: "R1", mode: "allow" }],
-      requiredChecks: [],
     });
     const caller: DeliveryCaller = {
       projectId,

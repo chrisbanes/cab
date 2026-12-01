@@ -105,9 +105,6 @@ export type Values = {
   repository?: string[] | undefined;
   level?: string | undefined;
   until?: string | undefined;
-  "merge-method"?: string | undefined;
-  "required-check"?: string[] | undefined;
-  "required-checks"?: string | undefined;
   "branch-prefix"?: string | undefined;
   "branch-prefix-default"?: boolean | undefined;
   "global-limit"?: string | undefined;

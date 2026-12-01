@@ -106,10 +106,8 @@ async function fixture(t: TestContext, credentialRef: string | null) {
       type: "delivery.configure",
       projectId,
       expectedVersion: service.delivery().configuration(projectId).version,
-      mode: "reviewable-pr",
       credentialRef: ref,
       grants: [],
-      requiredChecks: [],
     });
   configure(credentialRef);
   return {
@@ -131,16 +129,39 @@ async function fixture(t: TestContext, credentialRef: string | null) {
   };
 }
 
+/** One GitHub read through the project's delivery provider; how it ends is what the caller checks. */
+const readR1 = (service: StandaloneService, projectId: string) =>
+  (
+    service as unknown as {
+      current: {
+        deliveryCoordinator: {
+          provider(
+            projectId: string,
+            repositoryId: string,
+          ): { inspectPr(identity: object): Promise<unknown> };
+        };
+      };
+    }
+  ).current.deliveryCoordinator
+    .provider(projectId, "R1")
+    .inspectPr({
+      repositoryId: "R1",
+      prNumber: 1,
+      expectedPrNodeId: "P1",
+      expectedHeadSha: "a".repeat(40),
+    })
+    .then(
+      () => "read",
+      (error: Error) => error.message,
+    );
+
 test("a gh delivery credential is read afresh for every provider use and never falls back", async (t) => {
   environment(t, { GH_TOKEN: "host-gh-token", GITHUB_TOKEN: undefined });
   const f = await fixture(t, "gh:github.com");
   f.gh.setToken("delivery-token-one");
-  assert.equal(
-    (await f.service.repositoryRequirements(f.projectId, "R1")).status,
-    "unavailable",
-  );
+  assert.notEqual(await readR1(f.service, f.projectId), "read");
   f.gh.setToken("delivery-token-two");
-  await f.service.repositoryRequirements(f.projectId, "R1");
+  await readR1(f.service, f.projectId);
   assert.deepEqual(f.authorizations, [
     "Bearer delivery-token-one",
     "Bearer delivery-token-two",
@@ -149,17 +170,17 @@ test("a gh delivery credential is read afresh for every provider use and never f
 
   f.gh.set("not-signed-in");
   f.authorizations.length = 0;
-  assert.deepEqual(await f.service.repositoryRequirements(f.projectId, "R1"), {
-    status: "unavailable",
-    reason: "credential-missing",
-  });
+  assert.equal(
+    await readR1(f.service, f.projectId),
+    "provider-credential-unavailable",
+  );
   assert.deepEqual(f.authorizations, [], "no request, no fallback to GH_TOKEN");
 });
 
 test("an env delivery credential keeps reading its variable", async (t) => {
   environment(t, { FIXTURE_DELIVERY_ENV: "delivery-env-value" });
   const f = await fixture(t, "env:FIXTURE_DELIVERY_ENV");
-  await f.service.repositoryRequirements(f.projectId, "R1");
+  await readR1(f.service, f.projectId);
   assert.deepEqual(f.authorizations, ["Bearer delivery-env-value"]);
   assert.equal(
     f.gh.commands().some((c) => c === "token"),

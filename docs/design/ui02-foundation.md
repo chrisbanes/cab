@@ -18,7 +18,7 @@ Each semicolon-separated control has an individual disposition. Project controls
 | Project Settings | github.preview | preview selections; activation via preview receipt | `/projects/:id/settings?tab=sync` | yes |
 | Project Settings | github.refresh | refresh observation | `/projects/:id/settings?tab=sync` | guarded observation POST |
 | Project Settings | github.place | conflicting placement | `/projects/:id/settings?tab=sync` | yes |
-| Project Settings | delivery.configure | completion mode; branch prefix; scoped grants; required checks; set/clear credential reference | `/projects/:id/settings?tab=delivery` | yes |
+| Project Settings | delivery.configure | branch prefix; scoped grants; set/clear credential reference | `/projects/:id/settings?tab=delivery` | yes |
 | /tasks/:id | delivery.read | issue observation; Project field observations; PR identity/head/state; provider feedback; external action states; local task state; delivery holds | Task Changes tab | yes |
 | /tasks/:id | delivery.refresh | refresh delivery observations | Task Changes tab | yes |
 | Task composer | task.create | draft; create and start; shared task creation capability | Task composer (`/tasks/new`) | yes |

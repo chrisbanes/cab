@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import type { DatabaseSync } from "node:sqlite";
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -14,6 +15,7 @@ import {
   target,
 } from "../fixtures/fake-jira-issue.js";
 import { tmpdir } from "../fixtures/temp.js";
+import { recordLegacyAction } from "../fixtures/legacy-delivery-action.js";
 
 class IdleRuntime implements Runtime {
   async start() {}
@@ -47,10 +49,7 @@ const values = {
 /** A service on a scripted Jira site with ABC-7 imported into a project that grants issue actions. */
 async function fixture(
   t: { after: (fn: () => void | Promise<void>) => void },
-  grants: ("issue.comment" | "issue.close")[] = [
-    "issue.comment",
-    "issue.close",
-  ],
+  grants: "issue.comment"[] = ["issue.comment"],
   readiness: unknown = null,
 ) {
   for (const key of Object.keys(names) as (keyof typeof names)[]) {
@@ -138,24 +137,19 @@ async function fixture(
     .githubSources()
     .forTracker({ provider: "jira", instance: site });
   const taskId = String(store.issue(issueId)?.taskId);
-  const configureGrants = (
-    next: ("issue.comment" | "issue.close")[],
-    expectedVersion: number,
-  ) =>
+  const configureGrants = (next: "issue.comment"[], expectedVersion: number) =>
     domain.execute({
       type: "delivery.configure",
       actor: "operator",
       key: randomUUID(),
       projectId,
       expectedVersion,
-      mode: "reviewable-pr",
       credentialRef: null,
       grants: next.map((action) => ({
         action,
         repositoryId: target.repositoryId,
         mode: "allow" as const,
       })),
-      requiredChecks: [],
     });
   configureGrants(grants, 1);
   domain.execute({
@@ -215,13 +209,10 @@ test("the comment policy of a Jira task names its reason without GitHub wording"
 
 /** Records a confirmed cab `issue.close` of ABC-7 and Jira's matching state, made by `who`. */
 function closeAs(f: Awaited<ReturnType<typeof fixture>>, who: string) {
-  const store = f.service.delivery();
   const operationId = randomUUID();
-  store.prepareAction(
-    {
-      operationId,
-      action: { kind: "issue.close", target, reviewedResultIds: [] },
-    },
+  recordLegacyAction(
+    (f.service as unknown as { db: DatabaseSync }).db,
+    operationId,
     {
       projectId: f.projectId,
       taskId: f.taskId,
@@ -232,14 +223,10 @@ function closeAs(f: Awaited<ReturnType<typeof fixture>>, who: string) {
       workRevision: 1,
       conversationRevision: 1,
     },
-    false,
+    { kind: "issue.close", target, reviewedResultIds: [] },
+    { state: "open", issueId },
+    { nodeId: issueId, number: 7, issueClosed: true },
   );
-  store.beginAttempt(operationId, { state: "open", issueId });
-  store.recordObservation(operationId, {
-    state: "confirmed-success",
-    reason: null,
-    receipt: { nodeId: issueId, number: 7, issueClosed: true },
-  });
   f.jira.state.status = { id: "9", name: "Done", category: "done" };
   f.jira.state.history.push({
     id: "700",

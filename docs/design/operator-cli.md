@@ -627,9 +627,8 @@ document the same way: kept links are sent as `{codeHost, host, repositoryId, re
 without their path, plus `baseMode` and `fetchBeforeProvisioning` when `setBases` changes them
 (omitted base fields keep the saved ones), and a link change leaves the source version and
 selections alone.
-`delivery configure` writes a `delivery.configure` change document the same way,
-from the Delivery tab's own level and merge-mode rules, keeping every saved row it is
-not asked to change; `project apply` sends it.
+`delivery configure` writes a `delivery.configure` change document the same way for the
+credential and branch prefix, keeping every saved grant; `project apply` sends it.
 `project preview-source` records `github.preview` after a complete provider read;
 its receipt is the original activation, so the CLI also reports the live state.
 `project place-task` records `github.place`; its receipt is not readable through

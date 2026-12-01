@@ -4273,7 +4273,6 @@ test("the status mapping is read with its Project selections, saved with no gran
       actor: "operator",
       projectId,
       expectedVersion: f.service.delivery().configuration(projectId).version,
-      mode: "reviewable-pr",
       credentialRef: null,
       grants: options.length
         ? [
@@ -4287,7 +4286,6 @@ test("the status mapping is read with its Project selections, saved with no gran
             },
           ]
         : [],
-      requiredChecks: [],
     });
   grant(["O_todo", "O_done"]);
   let fields: Array<{

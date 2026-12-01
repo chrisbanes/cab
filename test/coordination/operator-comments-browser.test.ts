@@ -181,10 +181,8 @@ async function approvalModeJourney(_t: TestContext, j: BrowserJourney) {
     key: randomUUID(),
     projectId,
     expectedVersion: 1,
-    mode: "reviewable-pr",
     credentialRef: "env:FIXTURE_COMMENTS_DELIVERY_CREDENTIAL",
     grants: [{ action: "issue.comment", repositoryId: "R1", mode: "approval" }],
-    requiredChecks: [],
   });
   d.execute({
     type: "project.configure",

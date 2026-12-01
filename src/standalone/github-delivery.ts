@@ -27,10 +27,7 @@ import {
   fetchBranchHead,
 } from "./git-fetch.js";
 import { type PushOutcome, pushTaskCommit } from "./git-push.js";
-import type {
-  CodeHostDeliveryProvider,
-  RepositoryRequirements,
-} from "./code-host.js";
+import type { CodeHostDeliveryProvider } from "./code-host.js";
 import type { IssueTrackerWriter } from "./issue-tracker.js";
 import {
   type BranchRemote,
@@ -46,7 +43,6 @@ import {
 import {
   actionObservationSchema,
   prObservationSchema,
-  repositoryDeliverySettings,
   type DeliveryActionRecord,
   type DeliveryPolicy,
   type ExternalAction,
@@ -211,10 +207,8 @@ export function mergeGateReasons(g: {
   deployments: Array<{ environment: string; sha: string; success: boolean }>;
   requiredEnvironments: string[];
   checks: PrDeliveryObservation["checks"];
-  /** What the code host requires; with cab's checks, empty means nothing guards the merge. */
+  /** What the code host requires; empty means nothing guards the merge. */
   hostChecks: RequiredCheck[];
-  cabChecks: RequiredCheck[];
-  configuredMethod: string | undefined;
   unsupportedRules: string[];
   allowedMethods: string[];
 }): string[] {
@@ -235,9 +229,8 @@ export function mergeGateReasons(g: {
   )
     reasons.push("review-not-satisfied");
   if (g.unresolvedThreads) reasons.push("unresolved-review-thread");
-  if (!g.hostChecks.length && !g.cabChecks.length)
-    reasons.push("no-required-checks");
-  for (const check of [...g.hostChecks, ...g.cabChecks])
+  if (!g.hostChecks.length) reasons.push("no-required-checks");
+  for (const check of g.hostChecks)
     if (
       !g.checks.some(
         (c) =>
@@ -257,19 +250,13 @@ export function mergeGateReasons(g: {
     )
       reasons.push(`deployment-${environment}-unproved`);
   if (!g.allowedMethods.length) reasons.push("merge-method-unavailable");
-  if (!g.configuredMethod || !g.allowedMethods.includes(g.configuredMethod))
-    reasons.push("merge-method-not-configured");
   return [...new Set(reasons)];
 }
-/** The observation's record of the checks the gate required, by source. */
+/** The observation's record of the checks the gate required: the code host's own. */
 export function requiredCheckSources(
   hostChecks: RequiredCheck[],
-  cabChecks: RequiredCheck[],
 ): NonNullable<PrDeliveryObservation["requiredChecks"]> {
-  return [
-    ...hostChecks.map((c) => ({ ...c, source: "code-host" as const })),
-    ...cabChecks.map((c) => ({ ...c, source: "cab" as const })),
-  ];
+  return hostChecks.map((c) => ({ ...c, source: "code-host" as const }));
 }
 
 export interface GitHubDeliveryRequest {
@@ -1049,30 +1036,7 @@ export class GitHubHttpDeliveryProvider
     await this.request("/user");
     await this.repository(repositoryId);
   }
-  async repositoryRequirements(
-    repositoryId: string,
-  ): Promise<RepositoryRequirements> {
-    const repo = await this.repository(repositoryId);
-    if (!repo.defaultBranch) throw new Error("provider-default-branch-unknown");
-    // Without a PR there is no GraphQL rule to tell "unprotected" from "unreadable", so a 404 reads as
-    // unprotected. The merge gate still proves classic protection from GraphQL on every merge.
-    const branch = await this.branchRequirements(
-      repo,
-      repo.defaultBranch,
-      true,
-      true,
-    );
-    if (branch.unsupportedRules.includes("classic-protection-unproved"))
-      throw new Error("provider-protection-unproved");
-    return {
-      hostChecks: branch.hostChecks,
-      allowedMethods: branch.allowedMethods,
-    };
-  }
-  async inspectPr(
-    identity: PrIdentity,
-    policy: DeliveryPolicy,
-  ): Promise<PrDeliveryObservation> {
+  async inspectPr(identity: PrIdentity): Promise<PrDeliveryObservation> {
     const repo = await this.repository(identity.repositoryId);
     const raw = z
       .object({
@@ -1290,10 +1254,6 @@ export class GitHubHttpDeliveryProvider
         []),
       ...branch.environments,
     ];
-    const { mergeMethod, cabChecks } = repositoryDeliverySettings(
-      policy,
-      identity.repositoryId,
-    );
     if (
       graph.baseRef?.branchProtectionRule?.requiresDeployments &&
       !environments.length
@@ -1340,8 +1300,6 @@ export class GitHubHttpDeliveryProvider
       deployments,
       checks,
       hostChecks,
-      cabChecks,
-      configuredMethod: mergeMethod,
       unsupportedRules,
       allowedMethods,
     });
@@ -1412,7 +1370,7 @@ export class GitHubHttpDeliveryProvider
       feedback,
       reviewThreads,
       mergeBlockers,
-      requiredChecks: requiredCheckSources(hostChecks, cabChecks),
+      requiredChecks: requiredCheckSources(hostChecks),
       closedIssueNodeIds: graph.closingIssuesReferences.pageInfo.hasNextPage
         ? []
         : graph.closingIssuesReferences.nodes
@@ -1484,7 +1442,7 @@ export class GitHubHttpDeliveryProvider
   }
   async preflight(
     action: ExternalAction,
-    policy: DeliveryPolicy,
+    _policy: DeliveryPolicy,
     publication?: PublicationContext | CreateContext,
     adoption?: AdoptionContext,
   ) {
@@ -1547,28 +1505,19 @@ export class GitHubHttpDeliveryProvider
       };
     }
     if (action.kind.startsWith("pr.") && "expectedHeadSha" in action.target) {
-      const observation = await this.inspectPr(
-        {
-          repositoryId: action.target.repositoryId,
-          prNumber: action.target.number,
-          expectedPrNodeId: action.target.nodeId,
-          expectedHeadSha: action.target.expectedHeadSha,
-        },
-        policy,
-      );
+      const observation = await this.inspectPr({
+        repositoryId: action.target.repositoryId,
+        prNumber: action.target.number,
+        expectedPrNodeId: action.target.nodeId,
+        expectedHeadSha: action.target.expectedHeadSha,
+      });
       if (
         observation.headSha !== action.target.expectedHeadSha ||
         observation.baseRef !== action.target.baseRef ||
         observation.headRef !== action.target.headRef
       )
         throw new Error("provider-head-changed");
-      if (
-        action.kind === "pr.merge" &&
-        (observation.mergeBlockers.length ||
-          action.method !==
-            repositoryDeliverySettings(policy, action.target.repositoryId)
-              .mergeMethod)
-      )
+      if (action.kind === "pr.merge" && observation.mergeBlockers.length)
         throw new Error("provider-merge-gates-held");
       // Only a PR an up-to-date rule holds, and that the host reports conflict-free, is updated.
       if (

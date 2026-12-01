@@ -1,6 +1,5 @@
 import { purgeProposalRecovery } from "./instruction-proposal-model.js";
 import { randomUUID } from "./browser-crypto.js";
-import { ProjectDeliveryWarning } from "./project-delivery-warning.js";
 import { visibleProjects } from "./project-lifecycle-model.js";
 import { Inbox, InboxState, loadInbox, type InboxHeader } from "./inbox.js";
 import { InboxTaskTab } from "./inbox-home.js";
@@ -1540,33 +1539,25 @@ export function App() {
             ) : pathname === "/getting-started" ? (
               <GettingStarted mode="page" {...waitProps} />
             ) : (
-              <>
-                <ProjectDeliveryWarning
-                  client={client}
-                  projectId={projectId ?? ""}
-                  scope={session.csrfToken}
-                  refreshNonce={refreshNonce}
-                />
-                <TaskViews
-                  state={tasks.state}
-                  requests={inboxSummary.state}
-                  refresh={() => {
+              <TaskViews
+                state={tasks.state}
+                requests={inboxSummary.state}
+                refresh={() => {
+                  tasks.refresh();
+                  refreshAll();
+                }}
+                workspace={workspace.state.data}
+                path={path}
+                navigate={navigate}
+                projectId={projectId ?? ""}
+                resume={{
+                  ...waitProps,
+                  onChanged: () => {
                     tasks.refresh();
                     refreshAll();
-                  }}
-                  workspace={workspace.state.data}
-                  path={path}
-                  navigate={navigate}
-                  projectId={projectId ?? ""}
-                  resume={{
-                    ...waitProps,
-                    onChanged: () => {
-                      tasks.refresh();
-                      refreshAll();
-                    },
-                  }}
-                />
-              </>
+                  },
+                }}
+              />
             )}
           </main>
         </div>

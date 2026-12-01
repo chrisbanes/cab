@@ -810,10 +810,8 @@ test("delivery and source credential reference, key and value are excluded from 
       key: randomUUID(),
       projectId,
       expectedVersion: 1,
-      mode: "reviewable-pr",
       credentialRef: reference,
       grants: [],
-      requiredChecks: [],
     });
     d.execute({
       type: "github.configure",
@@ -869,10 +867,8 @@ test("delivery and source credential reference, key and value are excluded from 
       key: randomUUID(),
       projectId,
       expectedVersion: 2,
-      mode: "reviewable-pr",
       credentialRef: reference,
       grants: [],
-      requiredChecks: [],
     });
     assert.deepEqual(configured, {
       kind: "configuration",
@@ -1177,10 +1173,8 @@ test("a GitHub link reads its observed or setup-verified name, withheld with its
     key: randomUUID(),
     projectId,
     expectedVersion: 1,
-    mode: "reviewable-pr",
     credentialRef: `env:${envKey}`,
     grants: [],
-    requiredChecks: [],
   });
   assert.deepEqual(await names(), [
     ["R_named", null],
@@ -1844,9 +1838,7 @@ const deliveryInput = (projectId: string, extra: object = {}) => ({
   key: randomUUID(),
   projectId,
   expectedVersion: 1,
-  mode: "reviewable-pr" as const,
   grants: [],
-  requiredChecks: [],
   ...extra,
 });
 
@@ -1878,10 +1870,10 @@ const historicalDeliveryHash = (value: unknown): string => {
   return createHash("sha256").update(canonical(value)).digest("hex");
 };
 
-test("delivery JSON preserves every accepted action, supplemental scope and optional shape", async (t) => {
+test("delivery JSON preserves every grantable action, supplemental scope and optional shape", async (t) => {
   const { f, api, projectId } = await deliveryFixture(t);
-  const { actionKinds } = await import("../../src/core/delivery.js");
-  const grants = actionKinds.flatMap((action) => {
+  const { grantKinds } = await import("../../src/core/delivery.js");
+  const grants = grantKinds.flatMap((action) => {
     const grant = {
       action,
       repositoryId: "container",
@@ -1893,14 +1885,7 @@ test("delivery JSON preserves every accepted action, supplemental scope and opti
     };
     return [grant, grant];
   });
-  const requiredChecks = [
-    { name: "build" },
-    { name: "build", appId: 42 },
-    { name: "build", appId: 42 },
-  ];
-  const first = await api.execute(
-    deliveryInput(projectId, { mode: "through-merge", grants, requiredChecks }),
-  );
+  const first = await api.execute(deliveryInput(projectId, { grants }));
   assert.deepEqual(first.kind === "configuration" && first.result, {
     commandType: "delivery.configure",
     resourceId: projectId,
@@ -1914,19 +1899,15 @@ test("delivery JSON preserves every accepted action, supplemental scope and opti
   assert.equal(credential?.configured, false);
   assert.deepEqual(visible, {
     version: 2,
-    mode: "through-merge",
     credentialConfigured: false,
     statusMappingAuthority: null,
     grants,
-    requiredChecks,
-    repositories: [],
   });
   assert.equal(Object.hasOwn(visible, "branchPrefix"), false);
   await api.execute(
     deliveryInput(projectId, {
       expectedVersion: 2,
       grants,
-      requiredChecks,
       branchPrefix: "",
     }),
   );
@@ -2015,19 +1996,15 @@ test("delivery excluded rows and prefix expose only version-bound references and
     repositoryId: "ordinary",
     optionNodeIds: [],
   };
-  const hiddenCheck = { name: `env:${envKey}`, appId: 7 };
-  const visibleCheck = { name: "build" };
   f.service.domain().execute({
     ...deliveryInput(projectId),
     credentialRef: `env:${envKey}`,
     grants: [hiddenGrant, visibleGrant, hiddenGrant],
-    requiredChecks: [hiddenCheck, visibleCheck],
     branchPrefix: "private-prefix/",
     actor: "operator",
   });
   const read = (await api.readProjectConfiguration(projectId)).data.delivery!;
   assert.deepEqual(read.grants[1], visibleGrant);
-  assert.deepEqual(read.requiredChecks[1], visibleCheck);
   assert.deepEqual(read.grants[0], {
     kind: "unavailable",
     label: "Unavailable saved row",
@@ -2036,36 +2013,26 @@ test("delivery excluded rows and prefix expose only version-bound references and
       section: "delivery-grants",
       version: 2,
       index: 0,
-      format: "post-status-strip-v1",
+      format: "post-policy-removal-v1",
     },
-  });
-  assert.deepEqual(read.requiredChecks[0], {
-    kind: "unavailable",
-    label: "Unavailable saved row",
-    savedRow: { projectId, section: "delivery-checks", version: 2, index: 0 },
   });
   assert.equal(read.branchPrefix, null);
   assert.equal(read.branchPrefixUnavailable, true);
   for (const secret of [envKey, `env:${envKey}`, "private-prefix/"])
     assert.equal(JSON.stringify(read).includes(secret), false);
-  const grant = read.grants[0]!,
-    check = read.requiredChecks[0]!;
-  assert.ok("savedRow" in grant && "savedRow" in check);
+  const grant = read.grants[0]!;
+  assert.ok("savedRow" in grant);
   const keep = deliveryInput(projectId, {
     expectedVersion: 2,
     preserveBranchPrefix: true,
     grants: [{ savedRow: grant.savedRow, keep: true }, visibleGrant],
-    requiredChecks: [visibleCheck, { savedRow: check.savedRow, keep: true }],
   });
   const receipt = await api.execute(keep);
   assert.deepEqual(f.service.delivery().configuration(projectId), {
     version: 3,
-    mode: "reviewable-pr",
     credentialRef: `env:${envKey}`,
     branchPrefix: "private-prefix/",
     grants: [hiddenGrant, visibleGrant],
-    requiredChecks: [visibleCheck, hiddenCheck],
-    repositories: [],
   });
   assert.equal(JSON.stringify(receipt).includes(envKey), false);
   f.seedPersistedState((db) => {
@@ -2083,7 +2050,6 @@ test("delivery excluded rows and prefix expose only version-bound references and
           credentialRef: `env:${envKey}`,
           branchPrefix: "private-prefix/",
           grants: [hiddenGrant, visibleGrant],
-          requiredChecks: [visibleCheck, hiddenCheck],
         }),
         actor: "operator",
       }),
@@ -2094,30 +2060,23 @@ test("delivery excluded rows and prefix expose only version-bound references and
       expectedVersion: 3,
       branchPrefix: "",
       grants: [visibleGrant],
-      requiredChecks: [visibleCheck],
     }),
   );
   const after = (await api.readProjectConfiguration(projectId)).data.delivery!;
   assert.deepEqual(after.grants, [visibleGrant]);
-  assert.deepEqual(after.requiredChecks, [visibleCheck]);
   assert.equal(after.branchPrefix, "");
 });
 
-test("delivery saved row references reject duplicates foreign sections indexes and revisions without recording", async (t) => {
+test("delivery saved row references reject duplicates foreign projects indexes and revisions without recording", async (t) => {
   const { f, api, projectId } = await deliveryFixture(t);
   const grant = { action: "issue.comment", repositoryId: "R", mode: "allow" };
-  await api.execute(
-    deliveryInput(projectId, {
-      grants: [grant],
-      requiredChecks: [{ name: "build" }],
-    }),
-  );
+  await api.execute(deliveryInput(projectId, { grants: [grant] }));
   const savedRow = {
     projectId,
     section: "delivery-grants",
     version: 2,
     index: 0,
-    format: "post-status-strip-v1",
+    format: "post-policy-removal-v1",
   };
   for (const [extra, status, paths] of [
     [
@@ -2140,23 +2099,6 @@ test("delivery saved row references reject duplicates foreign sections indexes a
       ["grants.0.savedRow"],
     ],
     [
-      {
-        grants: [
-          {
-            savedRow: {
-              projectId,
-              section: "delivery-checks",
-              version: 2,
-              index: 0,
-            },
-            keep: true,
-          },
-        ],
-      },
-      400,
-      ["grants.0.savedRow"],
-    ],
-    [
       { grants: [{ savedRow: { ...savedRow, index: 1 }, keep: true }] },
       400,
       ["grants.0.savedRow"],
@@ -2165,11 +2107,6 @@ test("delivery saved row references reject duplicates foreign sections indexes a
       { grants: [{ savedRow: { ...savedRow, version: 1 }, keep: true }] },
       409,
       undefined,
-    ],
-    [
-      { requiredChecks: [{ savedRow, keep: true }] },
-      400,
-      ["requiredChecks.0.savedRow"],
     ],
   ] as const) {
     const input = deliveryInput(projectId, { expectedVersion: 2, ...extra });
@@ -2203,7 +2140,7 @@ test("a pre-migration kept grant cannot select a different grant after restart",
     mode: "allow",
   };
   const b = {
-    action: "issue.close",
+    action: "issue.edit",
     repositoryId: "PRIVATE_A_B",
     mode: "allow",
   };
@@ -2214,7 +2151,6 @@ test("a pre-migration kept grant cannot select a different grant after restart",
       projectId,
       4,
       JSON.stringify({
-        mode: "reviewable-pr",
         credentialRef: "env:PRIVATE_A",
         branchPrefix: "cab/",
         grants: [
@@ -2222,8 +2158,6 @@ test("a pre-migration kept grant cannot select a different grant after restart",
           a,
           b,
         ],
-        requiredChecks: [],
-        repositories: [],
       }),
     );
   });
@@ -2243,13 +2177,31 @@ test("a pre-migration kept grant cannot select a different grant after restart",
       },
     ],
   });
-  await assert.rejects(api.execute(stale), (error: unknown) => {
-    assert.ok(error instanceof OperatorApiError);
-    assert.equal(error.status, 409);
-    assert.match(error.publicMessage ?? "", /Discard/);
-    assert.doesNotMatch(JSON.stringify(error), /PRIVATE_A/);
-    return true;
-  });
+  // A reference made before agents' grants were dropped may index another grant too.
+  const beforeRemoval = {
+    ...stale,
+    key: randomUUID(),
+    grants: [
+      {
+        savedRow: {
+          projectId,
+          section: "delivery-grants",
+          version: 4,
+          index: 1,
+          format: "post-status-strip-v1",
+        },
+        keep: true,
+      },
+    ],
+  };
+  for (const command of [stale, beforeRemoval])
+    await assert.rejects(api.execute(command), (error: unknown) => {
+      assert.ok(error instanceof OperatorApiError);
+      assert.equal(error.status, 409);
+      assert.match(error.publicMessage ?? "", /Discard/);
+      assert.doesNotMatch(JSON.stringify(error), /PRIVATE_A/);
+      return true;
+    });
   assert.deepEqual(f.service.delivery().configuration(projectId).grants, [
     a,
     b,
@@ -2267,7 +2219,7 @@ test("a pre-migration kept grant cannot select a different grant after restart",
   assert.doesNotMatch(JSON.stringify(read), /PRIVATE_A/);
   const first = read.grants[0]!;
   assert.ok("savedRow" in first);
-  assert.equal(first.savedRow.format, "post-status-strip-v1");
+  assert.equal(first.savedRow.format, "post-policy-removal-v1");
   await api.execute(
     deliveryInput(projectId, {
       expectedVersion: 4,
@@ -2306,7 +2258,7 @@ test("CLI delivery preparation preserves the opaque grant reference", async (t) 
   ]);
   assert.equal(result.code, 0, result.err);
   const command = result.json().data.document.command;
-  assert.equal(command.grants[0].savedRow.format, "post-status-strip-v1");
+  assert.equal(command.grants[0].savedRow.format, "post-policy-removal-v1");
   assert.doesNotMatch(JSON.stringify(command), new RegExp(hidden));
 });
 
@@ -2322,7 +2274,6 @@ test("delivery missing exclusion evidence withholds policy text and refuses norm
           mode: "allow",
         },
       ],
-      requiredChecks: [{ name: "private-check", appId: 42 }],
     }),
   );
   const original = DomainStore.prototype.deliveryCredentialReference;
@@ -2335,10 +2286,9 @@ test("delivery missing exclusion evidence withholds policy text and refuses norm
     assert.equal(policy.branchPrefix, null);
     assert.equal(policy.branchPrefixUnavailable, true);
     assert.ok(policy.grants.every((row) => "savedRow" in row));
-    assert.ok(policy.requiredChecks.every((row) => "savedRow" in row));
     assert.doesNotMatch(
       JSON.stringify(policy),
-      /private-repo|private-check|private\/|unavailable private lookup/,
+      /private-repo|private\/|unavailable private lookup/,
     );
     const input = deliveryInput(projectId, { expectedVersion: 2 });
     await assert.rejects(
@@ -2488,10 +2438,6 @@ test("delivery exclusion collisions reject explicit policy text but permit opaqu
       },
       "grants.0",
     ],
-    [
-      { requiredChecks: [{ name: "env:DELIVERY_POLICY_COLLISION" }] },
-      "requiredChecks.0.name",
-    ],
     [{ branchPrefix: "DELIVERY_POLICY_COLLISION" }, "branchPrefix"],
   ] as const) {
     const input = deliveryInput(projectId, { expectedVersion: 2, ...extra });
@@ -2604,7 +2550,7 @@ test("delivery final domain CAS rejects a policy changed between normalization a
         ...deliveryInput(projectId),
         actor: "operator",
         credentialRef: null,
-        mode: "through-merge",
+        branchPrefix: "raced/",
       });
     return original(command);
   };
@@ -2616,8 +2562,8 @@ test("delivery final domain CAS rejects a policy changed between normalization a
     );
     assert.equal(f.service.delivery().configuration(projectId).version, 2);
     assert.equal(
-      f.service.delivery().configuration(projectId).mode,
-      "through-merge",
+      f.service.delivery().configuration(projectId).branchPrefix,
+      "raced/",
     );
     assert.deepEqual(
       (
@@ -2641,12 +2587,6 @@ test("delivery accepts policy row limits and rejects malformed shapes without wr
   const grant = { action: "issue.comment", repositoryId: "R", mode: "allow" };
   const failures: [object, string][] = [
     [{ grants: Array.from({ length: 257 }, () => grant) }, "grants"],
-    [
-      {
-        requiredChecks: Array.from({ length: 101 }, () => ({ name: "build" })),
-      },
-      "requiredChecks",
-    ],
     [{ credentialRef: "gh:example.com" }, "credentialRef"],
     [{ credentialRef: "env:not_valid" }, "credentialRef"],
     [{ branchPrefix: "../unsafe" }, "branchPrefix"],
@@ -2654,15 +2594,7 @@ test("delivery accepts policy row limits and rejects malformed shapes without wr
     [{ preserveBranchPrefix: true, branchPrefix: "" }, "branchPrefix"],
     [{ grants: [{ ...grant, action: "branch.adopt" }] }, "grants.0.mode"],
     [{ grants: [{ ...grant, repositoryId: "" }] }, "grants.0.repositoryId"],
-    [
-      { requiredChecks: [{ name: "build", appId: 0 }] },
-      "requiredChecks.0.appId",
-    ],
-    [
-      { requiredChecks: [{ name: "build", appId: 1.5 }] },
-      "requiredChecks.0.appId",
-    ],
-    [{ requiredChecks: [{ name: "" }] }, "requiredChecks.0.name"],
+    [{ grants: [{ ...grant, action: "pr.merge" }] }, "grants.0.action"],
     [
       {
         grants: [
@@ -2725,14 +2657,9 @@ test("delivery accepts policy row limits and rejects malformed shapes without wr
     );
   }
   const grants = Array.from({ length: 256 }, () => grant);
-  const requiredChecks = Array.from({ length: 100 }, () => ({
-    name: "build",
-    appId: 1,
-  }));
-  await api.execute(deliveryInput(projectId, { grants, requiredChecks }));
+  await api.execute(deliveryInput(projectId, { grants }));
   const read = (await api.readProjectConfiguration(projectId)).data.delivery!;
   assert.deepEqual(read.grants, grants);
-  assert.deepEqual(read.requiredChecks, requiredChecks);
   assert.equal(f.runtime.turns, 0);
 });
 
@@ -2848,10 +2775,6 @@ test("delivery HTTP writes retain session Origin CSRF and bearer scopes with ind
       },
       "grants.0.mode",
     ],
-    [
-      { requiredChecks: [{ name: "build", appId: 0 }] },
-      "requiredChecks.0.appId",
-    ],
     [{ branchPrefix: "../bad" }, "branchPrefix"],
     [{ credentialRef: "env:invalid" }, "credentialRef"],
   ] as const) {
@@ -2894,7 +2817,7 @@ test("delivery HTTP writes retain session Origin CSRF and bearer scopes with ind
     endpoint,
     deliveryInput(projectId, {
       expectedVersion: 2,
-      requiredChecks: [{ name: "HTTP_DELIVERY" }],
+      branchPrefix: "HTTP_DELIVERY",
     }),
   );
   assert.equal(collision.status, 400);
@@ -4133,104 +4056,18 @@ test("Permitted agents save and read back a 129-agent set through the keyed API"
   assert.equal(f.runtime.turns, 0);
 });
 
-import { repositoryLevelGrants } from "../../src/core/delivery-levels.js";
 import {
-  applyRepositoryDeliveryLevel,
   deliveryPolicyDraft,
   deliveryPolicySubmission,
 } from "../../web/src/delivery-policy-draft.js";
 
-test("repository preset submissions persist complete policy atomically through the keyed API", async (t) => {
-  const { f, api, projectId } = await deliveryFixture(t);
-  const retained = [
-    {
-      action: "issue.comment",
-      repositoryId: "R",
-      mode: "allow",
-      optionNodeIds: ["O", "O"],
-    },
-    {
-      action: "branch.adopt",
-      repositoryId: "R",
-      mode: "approval",
-      projectNodeId: "P",
-    },
-    {
-      action: "issue.comment",
-      repositoryId: "R",
-      mode: "allow",
-      optionNodeIds: ["O", "O"],
-    },
-  ];
-  const requiredChecks = [{ name: "build", appId: 42 }, { name: "build" }];
-  await api.execute(
-    deliveryInput(projectId, {
-      credentialRef: "env:PRESET_CREDENTIAL",
-      branchPrefix: "",
-      requiredChecks,
-      grants: [
-        ...retained,
-        ...repositoryLevelGrants("unlinked", "merge-with-approval"),
-      ],
-    }),
-  );
-  for (const [targets, level, mode] of [
-    [["R", "42"], "open-prs", "through-merge"],
-    [["R"], "merge-with-approval", "through-merge"],
-    [["R"], "merge-when-ready", "through-merge"],
-    [["unlinked", "R"], "open-prs", "reviewable-pr"],
-  ] as const) {
-    const saved = (await api.readProjectConfiguration(projectId)).data
-      .delivery!;
-    const result = applyRepositoryDeliveryLevel(
-      deliveryPolicyDraft(saved),
-      targets,
-      level,
-    );
-    assert.equal(result.kind, "applied");
-    if (result.kind !== "applied") throw Error("Preset unexpectedly refused");
-    const command = {
-      type: "delivery.configure",
-      key: randomUUID(),
-      projectId,
-      expectedVersion: saved.version,
-      ...deliveryPolicySubmission(result.draft),
-    };
-    await api.execute(command);
-    const read = (await api.readProjectConfiguration(projectId)).data.delivery!;
-    assert.equal(read.version, saved.version + 1);
-    assert.equal(read.mode, mode);
-    assert.deepEqual(read.grants, result.draft.grants);
-    assert.deepEqual(read.grants.slice(0, 3), retained);
-    for (const id of targets)
-      assert.deepEqual(
-        read.grants.filter(
-          (g) =>
-            !("savedRow" in g) &&
-            g.repositoryId === id &&
-            !g.action.startsWith("issue.") &&
-            g.action !== "branch.adopt",
-        ),
-        repositoryLevelGrants(id, level),
-      );
-    assert.equal(read.branchPrefix, "");
-    assert.deepEqual(read.requiredChecks, requiredChecks);
-    assert.equal(
-      f.service.domain().deliveryCredentialReference(projectId),
-      "env:PRESET_CREDENTIAL",
-    );
-  }
-  assert.equal(f.runtime.turns, 0);
-  assert.deepEqual(f.service.delivery().actions(), []);
-});
-
-test("advanced submission preserves opaque grants checks and prefix alongside public edits", async (t) => {
+test("advanced submission preserves opaque grants and prefix alongside public edits", async (t) => {
   const { f, api, projectId } = await deliveryFixture(t);
   const hidden = "PRESET_PRIVATE_MATERIAL";
   const grants: import("../../src/core/delivery.js").DeliveryPolicy["grants"] =
     [
       { action: "issue.comment", repositoryId: hidden, mode: "approval" },
-      { action: "issue.labels", repositoryId: "public", mode: "allow" },
+      { action: "issue.edit", repositoryId: "public", mode: "approval" },
     ];
   f.service.domain().execute({
     ...deliveryInput(projectId),
@@ -4238,7 +4075,6 @@ test("advanced submission preserves opaque grants checks and prefix alongside pu
     credentialRef: `env:${hidden}`,
     branchPrefix: hidden,
     grants,
-    requiredChecks: [{ name: hidden }],
   });
   const saved = (await api.readProjectConfiguration(projectId)).data.delivery!;
   assert.ok(saved.grants.some((row) => "savedRow" in row));
@@ -4264,7 +4100,6 @@ test("advanced submission preserves opaque grants checks and prefix alongside pu
     ...grants,
     { action: "issue.comment", repositoryId: "public", mode: "allow" },
   ]);
-  assert.deepEqual(persisted.requiredChecks, [{ name: hidden }]);
   assert.equal(persisted.branchPrefix, hidden);
   assert.equal(persisted.version, saved.version + 1);
   assert.equal(f.runtime.turns, 0);
@@ -4280,7 +4115,6 @@ test("a field-specific delivery refusal carries its fixed sentence and a stale v
         key: randomUUID(),
         projectId,
         expectedVersion,
-        mode: saved.mode,
         grants: [
           {
             action: "project.field",
@@ -4289,7 +4123,6 @@ test("a field-specific delivery refusal carries its fixed sentence and a stale v
             projectNodeId: "PVT_x",
           },
         ],
-        requiredChecks: [],
       })
       .then(
         () => assert.fail("expected rejection"),
@@ -4318,355 +4151,3 @@ test("a field-specific delivery refusal carries its fixed sentence and a stale v
 });
 
 /** A project with a linked repository the operator cannot see (its ID is a credential's name) and a visible one. */
-async function hiddenRepositoryFixture(t: TestContext) {
-  const { f, api, projectId } = await deliveryFixture(t);
-  const hiddenPath = join(f.directory, "hidden-repository"),
-    visiblePath = join(f.directory, "visible-repository");
-  await checkout(hiddenPath, "https://github.com/acme/hidden.git");
-  await checkout(visiblePath, "https://github.com/acme/visible.git");
-  const hidden = "HIDDEN_REPOSITORY_ID",
-    previous = process.env[hidden];
-  process.env[hidden] = "hidden-repository-value";
-  t.after(() => {
-    if (previous === undefined) delete process.env[hidden];
-    else process.env[hidden] = previous;
-  });
-  await api.execute({
-    type: "repositories.configure",
-    key: randomUUID(),
-    projectId,
-    expectedVersion: 1,
-    repositories: [
-      {
-        codeHost: "github",
-        host: "github.com",
-        repositoryId: hidden,
-        path: hiddenPath,
-        ref: "main",
-      },
-      {
-        codeHost: "github",
-        host: "github.com",
-        repositoryId: "visible",
-        path: visiblePath,
-        ref: "main",
-      },
-    ],
-  });
-  const policy = (
-    requiredChecks: Array<{ name: string }>,
-    repositories?: unknown[],
-  ) =>
-    f.service.domain().execute({
-      ...deliveryInput(projectId, {
-        expectedVersion: f.service.delivery().configuration(projectId).version,
-        credentialRef: `env:${hidden}`,
-        requiredChecks,
-        ...(repositories ? { repositories } : {}),
-      }),
-      actor: "operator",
-    } as never);
-  const save = (repositories: unknown[], key = randomUUID()) =>
-    api.execute(
-      deliveryInput(projectId, {
-        key,
-        expectedVersion: f.service.delivery().configuration(projectId).version,
-        repositories,
-      }),
-    );
-  const visible = {
-    repositoryId: "visible",
-    mergeMethod: "squash",
-    requiredChecks: [{ name: "build" }],
-  };
-  return { f, api, projectId, hidden, policy, save, visible };
-}
-
-test("a per-repository save carries the project-wide list to repositories the operator cannot see", async (t) => {
-  const { f, projectId, hidden, policy, save, visible } =
-    await hiddenRepositoryFixture(t);
-  const saved = () => f.service.delivery().configuration(projectId);
-  // A hidden linked repository without an entry gets one carrying the list the save empties.
-  policy([{ name: "legacy" }]);
-  await save([visible]);
-  assert.deepEqual(saved().requiredChecks, []);
-  assert.deepEqual(saved().repositories, [
-    visible,
-    { repositoryId: hidden, requiredChecks: [{ name: "legacy" }] },
-  ]);
-  // A hidden repository's saved entry is kept, with a project-wide list re-added since appended to it.
-  policy(
-    [{ name: "late" }],
-    [
-      visible,
-      {
-        repositoryId: hidden,
-        mergeMethod: "merge",
-        requiredChecks: [{ name: "own" }],
-      },
-    ],
-  );
-  await save([visible]);
-  assert.deepEqual(saved().repositories, [
-    visible,
-    {
-      repositoryId: hidden,
-      mergeMethod: "merge",
-      requiredChecks: [{ name: "own" }, { name: "late" }],
-    },
-  ]);
-  // A command cannot name a repository the operator cannot see.
-  const version = saved().version;
-  await assert.rejects(
-    save([{ repositoryId: hidden, requiredChecks: [] }]),
-    (error: unknown) => {
-      assert.ok(error instanceof OperatorApiError);
-      assert.equal(error.status, 400);
-      assert.deepEqual(error.fieldPaths, ["repositories.0.repositoryId"]);
-      return true;
-    },
-  );
-  assert.equal(saved().version, version);
-});
-
-test("a retried command without per-repository settings replays on a project that has them", async (t) => {
-  const { f, api, projectId, save, visible } = await hiddenRepositoryFixture(t);
-  await save([visible]);
-  const before = f.service.delivery().configuration(projectId);
-  const retry = deliveryInput(projectId, {
-    expectedVersion: before.version,
-    credentialRef: null,
-    requiredChecks: [{ name: "lint" }],
-  });
-  const first = await api.execute(retry);
-  const after = f.service.delivery().configuration(projectId);
-  assert.deepEqual(after.repositories, before.repositories);
-  assert.deepEqual(await api.execute(retry), first);
-  assert.equal(
-    f.service.delivery().configuration(projectId).version,
-    after.version,
-  );
-});
-
-test("a retried per-repository save replays its receipt, and the same key with other settings is refused", async (t) => {
-  const { f, api, projectId, hidden, policy, visible } =
-    await hiddenRepositoryFixture(t);
-  const key = randomUUID();
-  const expectedVersion = f.service.delivery().configuration(projectId).version;
-  const send = (repositories: unknown[]) =>
-    api.execute(
-      deliveryInput(projectId, { key, expectedVersion, repositories }),
-    );
-  const first = await send([visible]);
-  const after = f.service.delivery().configuration(projectId);
-  assert.equal(after.version, expectedVersion + 1);
-  // A lost response is retried with the version the first run started from: it replays, not conflicts.
-  assert.deepEqual(await send([visible]), first);
-  assert.deepEqual(f.service.delivery().configuration(projectId), after);
-  for (const changed of [
-    [{ ...visible, mergeMethod: "merge" }],
-    [{ ...visible, requiredChecks: [{ name: "lint" }] }],
-    [],
-  ])
-    await assert.rejects(send(changed), (error: unknown) => {
-      assert.ok(error instanceof OperatorApiError);
-      assert.deepEqual([error.status, error.code], [409, "conflict"]);
-      return true;
-    });
-  assert.deepEqual(f.service.delivery().configuration(projectId), after);
-  // A kept row resolves against the policy the first run changed, so its retry replays by the recorded save.
-  policy([], [{ repositoryId: "visible", requiredChecks: [{ name: hidden }] }]);
-  const keptVersion = f.service.delivery().configuration(projectId).version;
-  const keptKey = randomUUID();
-  const kept = () =>
-    api.execute(
-      deliveryInput(projectId, {
-        key: keptKey,
-        expectedVersion: keptVersion,
-        repositories: [
-          {
-            repositoryId: "visible",
-            mergeMethod: "squash",
-            requiredChecks: [
-              {
-                savedRow: {
-                  projectId,
-                  section: "delivery-checks",
-                  version: keptVersion,
-                  index: 0,
-                  repositoryId: "visible",
-                },
-                keep: true,
-              },
-            ],
-          },
-        ],
-      }),
-    );
-  const keptFirst = await kept();
-  assert.deepEqual(
-    f.service.delivery().configuration(projectId).repositories?.[0],
-    {
-      repositoryId: "visible",
-      mergeMethod: "squash",
-      requiredChecks: [{ name: hidden }],
-    },
-  );
-  assert.deepEqual(await kept(), keptFirst);
-});
-
-test("a retried per-repository save replays only with the credential reference its first run saved", async (t) => {
-  const { f, api, projectId, visible } = await hiddenRepositoryFixture(t);
-  const key = randomUUID();
-  const expectedVersion = f.service.delivery().configuration(projectId).version;
-  const send = (credentialRef: string | null) =>
-    api.execute(
-      deliveryInput(projectId, {
-        key,
-        expectedVersion,
-        credentialRef,
-        repositories: [visible],
-      }),
-    );
-  const first = await send("env:DELIVERY_RETRY_FIRST");
-  const after = f.service.delivery().configuration(projectId);
-  assert.deepEqual(await send("env:DELIVERY_RETRY_FIRST"), first);
-  for (const other of ["env:DELIVERY_RETRY_OTHER", null])
-    await assert.rejects(send(other), (error: unknown) => {
-      assert.ok(error instanceof OperatorApiError);
-      assert.deepEqual([error.status, error.code], [409, "conflict"]);
-      return true;
-    });
-  assert.deepEqual(f.service.delivery().configuration(projectId), after);
-  assert.equal(
-    f.service.domain().deliveryCredentialReference(projectId),
-    "env:DELIVERY_RETRY_FIRST",
-  );
-});
-
-test("a retried per-repository save replays only the exact request, kept-row references included", async (t) => {
-  const { f, api, projectId, hidden } = await hiddenRepositoryFixture(t);
-  const withheld = [{ name: hidden }, { name: `env:${hidden}` }];
-  f.service.domain().execute({
-    ...deliveryInput(projectId, {
-      expectedVersion: f.service.delivery().configuration(projectId).version,
-      credentialRef: `env:${hidden}`,
-      grants: [
-        { action: "issue.comment", repositoryId: hidden, mode: "approval" },
-        { action: "issue.labels", repositoryId: hidden, mode: "approval" },
-      ],
-      requiredChecks: [],
-      repositories: [{ repositoryId: "visible", requiredChecks: withheld }],
-    }),
-    actor: "operator",
-  } as never);
-  const version = f.service.delivery().configuration(projectId).version;
-  const key = randomUUID();
-  const kept = (
-    section: "delivery-grants" | "delivery-checks",
-    index: number,
-  ) => ({
-    savedRow: {
-      projectId,
-      section,
-      version,
-      index,
-      ...(section === "delivery-grants"
-        ? { format: "post-status-strip-v1" }
-        : {}),
-      ...(section === "delivery-checks" ? { repositoryId: "visible" } : {}),
-    },
-    keep: true,
-  });
-  const send = (grant: number, check: number) =>
-    api.execute(
-      deliveryInput(projectId, {
-        key,
-        expectedVersion: version,
-        preserveBranchPrefix: true,
-        grants: [kept("delivery-grants", grant)],
-        repositories: [
-          {
-            repositoryId: "visible",
-            mergeMethod: "squash",
-            requiredChecks: [kept("delivery-checks", check)],
-          },
-        ],
-      }),
-    );
-  const first = await send(0, 0);
-  const after = f.service.delivery().configuration(projectId);
-  assert.deepEqual(after.grants, [
-    { action: "issue.comment", repositoryId: hidden, mode: "approval" },
-  ]);
-  assert.deepEqual(after.repositories?.[0]?.requiredChecks, [withheld[0]]);
-  assert.deepEqual(await send(0, 0), first);
-  // Another saved row was never applied under this key, so pointing at it is a different request.
-  for (const [grant, check] of [
-    [1, 0],
-    [0, 1],
-  ] as const)
-    await assert.rejects(send(grant, check), (error: unknown) => {
-      assert.ok(error instanceof OperatorApiError);
-      assert.deepEqual([error.status, error.code], [409, "conflict"]);
-      return true;
-    });
-  assert.deepEqual(f.service.delivery().configuration(projectId), after);
-  // The recorded receipt carries no request digest.
-  const recorded = await api.readOperation(
-    new URLSearchParams({
-      scope: `project:${projectId}`,
-      type: "delivery.configure",
-      key,
-    }),
-  );
-  assert.doesNotMatch(JSON.stringify(recorded), /requestDigest/);
-  // Simulate a receipt made by the earlier client, retaining the digest of its exact request.
-  const legacy = deliveryInput(projectId, {
-    key,
-    expectedVersion: version,
-    preserveBranchPrefix: true,
-    grants: [
-      {
-        savedRow: { projectId, section: "delivery-grants", version, index: 0 },
-        keep: true,
-      },
-    ],
-    repositories: [
-      {
-        repositoryId: "visible",
-        mergeMethod: "squash",
-        requiredChecks: [kept("delivery-checks", 0)],
-      },
-    ],
-  });
-  const { key: _key, ...legacyRequest } = legacy;
-  f.seedPersistedState((db) => {
-    const row = db
-      .prepare("SELECT result FROM command_receipts WHERE scope=? AND key=?")
-      .get(projectId, key) as { result: string };
-    const result = JSON.parse(row.result);
-    result.requestDigest = historicalDeliveryHash(legacyRequest);
-    db.prepare(
-      "UPDATE command_receipts SET result=? WHERE scope=? AND key=?",
-    ).run(JSON.stringify(result), projectId, key);
-  });
-  assert.deepEqual(await api.execute(legacy), first);
-  assert.equal(
-    (
-      await api.readOperation(
-        new URLSearchParams({
-          scope: `project:${projectId}`,
-          type: "delivery.configure",
-          key,
-        }),
-      )
-    ).data.state,
-    "recorded",
-  );
-  await assert.rejects(
-    api.execute({ ...legacy, mode: "through-merge" }),
-    (error: unknown) =>
-      error instanceof OperatorApiError && error.status === 409,
-  );
-});
