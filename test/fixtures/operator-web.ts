@@ -10,7 +10,6 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import type { Browser } from "playwright";
-import { DeliveryStore } from "../../src/core/delivery.js";
 import type { ExecutionHarness } from "../../src/core/execution-runtime.js";
 import {
   claudePolicyLimits,
@@ -127,6 +126,7 @@ export class OperatorFixtureRuntime implements Runtime {
 }
 
 import type { GitHubReaderFactory } from "../../src/standalone/github-sync.js";
+import { recordLegacyBinding } from "./legacy-delivery-action.js";
 
 interface OwnedWeb {
   id: number;
@@ -792,7 +792,8 @@ export function seedOperatorDelivery(
         Number(assignment.profileRevision),
         caller.conversationRevision,
       );
-      const binding = new DeliveryStore(db).registerPrWithinTransaction(
+      recordLegacyBinding(
+        db,
         caller,
         {
           repositoryId: "R1",
@@ -814,7 +815,6 @@ export function seedOperatorDelivery(
         ids.assignmentId,
       );
       db.exec("COMMIT");
-      return binding;
     } catch (error) {
       db.exec("ROLLBACK");
       throw error;

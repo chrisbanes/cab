@@ -10,7 +10,6 @@ import type {
 import type { StoredRepositoryLink } from "../core/repository-links.js";
 import type {
   AdoptionContext,
-  CreateContext,
   PrIdentity,
   PublicationContext,
 } from "./github-delivery.js";
@@ -34,7 +33,7 @@ export interface CodeHostDeliveryProvider {
     action: ExternalAction,
     policy: DeliveryPolicy,
     /** A branch push's facts, or a change request create's target-check location. */
-    publication?: PublicationContext | CreateContext,
+    publication?: PublicationContext,
     adoption?: AdoptionContext,
   ): Promise<Record<string, z.output<ReturnType<typeof z.json>>>>;
   performAction(

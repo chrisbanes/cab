@@ -89,11 +89,6 @@ export class StatusMappingStore {
       .parse(row ? JSON.parse(row.selections) : [])
       .flatMap((s) => (s.kind === "project" ? [s] : []));
   }
-  /** The Jira status the mapping moves a finished task to, if the project has a Jira mapping with one. */
-  jiraDoneStatus(projectId: string): string | null {
-    const { mapping } = this.current(projectId);
-    return mapping && isJiraMapping(mapping) ? mapping.events.done : null;
-  }
   private isJiraProject(projectId: string): boolean {
     return (
       (

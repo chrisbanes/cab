@@ -12,9 +12,7 @@ import {
   isServiceDeliveryCaller,
 } from "../core/delivery.js";
 import { DomainPolicyError } from "../core/domain.js";
-import { mergeBlockerSentence } from "../operator/delivery-action-copy.js";
 import {
-  DeliveryActionHeldError,
   DeliveryApprovalRequiredError,
   DeliveryHoldError,
   DomainConflictError,
@@ -24,13 +22,12 @@ import {
   type DeliveryStore,
   externalActionArgumentsSchema,
   registerPrArgumentsSchema,
-  materialDigest,
+  isSubmittableAction,
   type AgentChangeRequest,
   type DeliveryActionRecord,
   type DeliveryCaller,
   type ExternalActionArguments,
   type DeliveryPolicy,
-  type PrDeliveryBinding,
   type PrDeliveryObservation,
   type ProviderActionObservation,
 } from "../core/delivery.js";
@@ -42,7 +39,6 @@ import {
   IssueChangedRefusal,
   ProjectFieldChangedRefusal,
   PublicationRefusal,
-  type CreateContext,
   type PublicationContext,
   type PushFunction,
   type PushVerification,
@@ -82,25 +78,6 @@ function changeRequestFeedback(o: PrDeliveryObservation, open: number): string {
     .map((f) => `${f.kind} ${f.nodeId} (${f.state}): ${f.body}`)
     .join("\n")}\n${unresolvedThreadSummary(o)}`.trimEnd();
 }
-/** What the lead needs to know while the delivery's base change is held. */
-function baseSummary(binding: PrDeliveryBinding): string {
-  return binding.baseChange
-    ? `\nPR base change held: the code host shows base ${binding.baseChange.observedRef} but the delivery's accepted base is ${binding.acceptedBaseRef} (${binding.baseChange.reason}); edit, ready, merge and thread actions are refused until it is accepted or restored on the code host.`
-    : "";
-}
-/** Each merge blocker about the PR's base branch, in the words the CLI and Delivery tab use. */
-function mergeBaseSummary(
-  observation: PrDeliveryObservation,
-  codeHost: CodeHost,
-): string {
-  return observation.mergeBlockers
-    .map((code) =>
-      mergeBlockerSentence(code, { codeHost, baseRef: observation.baseRef }),
-    )
-    .filter((sentence) => sentence !== undefined)
-    .map((sentence) => `\n${sentence}`)
-    .join("");
-}
 /** The unresolved review threads a lead can reply to or resolve, capped with an omitted count. */
 export function unresolvedThreadSummary(
   observation: PrDeliveryObservation,
@@ -117,13 +94,6 @@ export function unresolvedThreadSummary(
       ? [`${open.length - 20} more unresolved review threads omitted`]
       : []),
   ].join("\n");
-}
-
-/** Only provider inspection failures are recoverable per-binding read holds. */
-class DeliveryReadUnavailable extends Error {
-  constructor() {
-    super("Delivery provider inspection unavailable");
-  }
 }
 
 export interface DeliveryCoordinatorOptions {
@@ -156,7 +126,6 @@ export interface DeliveryCoordinatorOptions {
     run: (current: () => boolean) => Promise<T>,
   ) => Promise<T>;
   leadAssignmentId?: (taskId: string) => string;
-  observedPr?: (taskId: string, observation: PrDeliveryObservation) => void;
   /** Return false when no new notice was recorded (for example, a duplicate). */
   feedback?: (taskId: string, reason: string, identity: string) => unknown;
   /** Offline check of a push's commit in the task worktree; null when it cannot be verified. */
@@ -166,11 +135,6 @@ export interface DeliveryCoordinatorOptions {
     commitSha: string;
     lastPushedSha: string | null;
   }) => Promise<PushVerification | null>;
-  /**
-   * The branch a task's workspace resolved its remote base to, or null for an explicit ref; read
-   * synchronously so a retarget is judged against the base the work started from.
-   */
-  remoteBaseBranch?: (taskId: string, repositoryId: string) => string | null;
   /** The repository's task worktree and the base it was provisioned at; null when unavailable. */
   taskWorkspace?: (
     taskId: string,
@@ -208,12 +172,6 @@ function retryDue(record: DeliveryActionRecord): boolean {
     (record.observation.resumeAt ?? 0) <= Date.now()
   );
 }
-/** The gates a held completion action names, kept on its refused operation. */
-const heldReasons = (error: unknown) =>
-  error instanceof DeliveryActionHeldError
-    ? { refusalReasons: [...error.reasons] }
-    : {};
-/** The agent's own tool arguments failed validation; a provider payload's `ZodError` is never one. */
 export class DeliveryArgumentsError extends Error {
   constructor(override readonly cause: z.ZodError) {
     super("Invalid delivery tool arguments");
@@ -333,37 +291,6 @@ export class DeliveryCoordinator {
             : "fetch-failed",
       };
     }
-  }
-  /**
-   * The repository base a change request may be retargeted to: the branch the task's
-   * remote base resolved to (the code host's default may differ from the saved ref), else the
-   * repository link's ref.
-   */
-  private repositoryBase(
-    taskId: string,
-    projectId: string,
-    observation: { repositoryId: string },
-  ): string | null | undefined {
-    return (
-      this.options.remoteBaseBranch?.(taskId, observation.repositoryId) ??
-      this.codeHost(projectId, observation.repositoryId).ref
-    );
-  }
-  /**
-   * The change request target a publication is checked against: the bound change request's
-   * accepted base, else the branch the workspace started from.
-   * Null when none names a branch, such as an explicit commit.
-   */
-  private publicationTargetBranch(
-    taskId: string,
-    repositoryId: string,
-    baseBranch: string | null,
-  ): string | null {
-    const bound = this.store.delivery(taskId);
-    if (bound?.observation.repositoryId === repositoryId)
-      return bound.acceptedBaseRef;
-    // Never the link's current ref: a bound workspace's target does not move with settings.
-    return baseBranch;
   }
   private issueTrackerFor(projectId: string): {
     issueTracker: IssueTracker;
@@ -557,23 +484,6 @@ export class DeliveryCoordinator {
       policy = this.store.configuration(caller.projectId);
     const action = record.request.action;
     const target = action.target.repositoryId;
-    const mergeHost =
-      action.kind === "pr.merge"
-        ? this.codeHost(caller.projectId, target)
-        : null;
-    // Only provably unsent/rejected creates may enter preparation again. Recovery with
-    // a receipt or any possibly sent attempt belongs to reconcile's readback path.
-    if (
-      action.kind === "pr.create" &&
-      (record.observation?.receipt ||
-        this.store.mayHaveLanded(record.operationId))
-    )
-      return this.store.recordObservation(record.operationId, {
-        ...record.observation,
-        state: "uncertain",
-        reason: "provider-effect-unproved",
-        receipt: record.observation?.receipt ?? null,
-      });
     let validationRefused: { error: unknown } | undefined;
     const validatePreparation = <T>(validate: () => T): T => {
       try {
@@ -595,73 +505,10 @@ export class DeliveryCoordinator {
         throw error;
       }
     };
-    let reused: PrDeliveryObservation | undefined;
     try {
-      if (action.kind !== "pr.create")
-        validatePreparation(() => {
-          this.options.authorize(caller, record.operationId, record.request);
-        });
-      try {
-        if (action.kind === "pr.create") {
-          const bound = this.store.delivery(caller.taskId);
-          const candidates = [
-            ...(bound?.observation.repositoryId === target &&
-            bound.observation.headRef === action.target.headRef
-              ? [
-                  {
-                    nodeId: bound.observation.nodeId,
-                    number: bound.observation.number,
-                  },
-                ]
-              : []),
-            ...this.store.actions(caller.taskId).flatMap((prior) => {
-              const a = prior.request.action,
-                receipt = prior.observation?.receipt;
-              return prior.state === "confirmed-success" &&
-                a.kind === "pr.create" &&
-                a.target.repositoryId === target &&
-                a.target.headRef === action.target.headRef &&
-                receipt?.number
-                ? [{ nodeId: receipt.nodeId, number: receipt.number }]
-                : [];
-            }),
-          ];
-          for (const candidate of candidates) {
-            const observed = await this.bounded(
-              caller,
-              this.provider(caller.projectId, target, policy).inspectPr({
-                repositoryId: target,
-                prNumber: candidate.number,
-                expectedPrNodeId: candidate.nodeId,
-                expectedHeadSha: action.target.expectedHeadSha,
-                ...(bound ? { recordedBaseRef: bound.acceptedBaseRef } : {}),
-              }),
-            );
-            if (
-              observed.repositoryId !== target ||
-              observed.nodeId !== candidate.nodeId ||
-              observed.number !== candidate.number
-            )
-              throw new Error("Existing PR identity changed");
-            if (observed.state !== "OPEN") continue;
-            if (
-              observed.headRef !== action.target.headRef ||
-              observed.headSha !== action.target.expectedHeadSha
-            )
-              throw new Error("Existing PR identity changed");
-            if (observed.baseRef !== action.target.baseRef)
-              throw new Error("Existing PR base changed");
-            reused = observed;
-            break;
-          }
-        }
-      } catch {
-        return this.store.recordObservation(record.operationId, {
-          state: "confirmed-failure",
-          reason: "provider-preflight-held",
-          receipt: null,
-        });
-      }
+      validatePreparation(() => {
+        this.options.authorize(caller, record.operationId, record.request);
+      });
     } catch (error) {
       // Catch only the side-effect-free authority callbacks above, never a failed
       // journal read/write.
@@ -670,7 +517,6 @@ export class DeliveryCoordinator {
         state: "confirmed-failure",
         reason: "delivery-authority-stale-or-held",
         receipt: null,
-        ...heldReasons(error),
       });
       onRefused?.(error);
       return refused;
@@ -698,7 +544,7 @@ export class DeliveryCoordinator {
           receipt: null,
         });
     } else {
-      const resolved = mergeHost ?? this.codeHost(caller.projectId, target);
+      const resolved = this.codeHost(caller.projectId, target);
       if (
         resolved.codeHost !== "github" &&
         !this.options.providerFactories?.[resolved.codeHost]
@@ -784,25 +630,8 @@ export class DeliveryCoordinator {
         retry: this.store.mayHaveLanded(record.operationId),
         // Without a workspace the provider's check holds as `target-unavailable`.
         target: {
-          branch: workspace
-            ? this.publicationTargetBranch(
-                caller.taskId,
-                action.target.repositoryId,
-                workspace.baseBranch,
-              )
-            : null,
-          commonDirectory: workspace?.commonDirectory ?? null,
-          managed: workspace?.managed ?? false,
-        },
-      };
-    }
-    let create: CreateContext | undefined;
-    if (action.kind === "pr.create" && !reused) {
-      const workspace = await this.options
-        .taskWorkspace?.(caller.taskId, action.target.repositoryId)
-        .catch(() => null);
-      create = {
-        target: {
+          // Never the link's current ref: a workspace's target does not move with settings.
+          branch: workspace?.baseBranch ?? null,
           commonDirectory: workspace?.commonDirectory ?? null,
           managed: workspace?.managed ?? false,
         },
@@ -810,12 +639,10 @@ export class DeliveryCoordinator {
     }
     let before: Record<string, z.output<ReturnType<typeof z.json>>>;
     try {
-      before = reused
-        ? { nodeId: reused.nodeId }
-        : await this.bounded(
-            caller,
-            provider.preflight(action, policy, publication ?? create, adoption),
-          );
+      before = await this.bounded(
+        caller,
+        provider.preflight(action, policy, publication, adoption),
+      );
     } catch (error) {
       // The issue no longer shows the text the operator edit replaces, or the item the Status
       // the mapped write expected: nothing is written.
@@ -888,22 +715,11 @@ export class DeliveryCoordinator {
       before.beforeHead === assigned.lastPushedSha
     )
       this.store.clearOutsideHead(caller.taskId, assigned.repositoryId);
-    // Reuse final-completion evidence under the already-held task serialization.
-    // The action's own prepared intent is the only delivery effect excluded.
-    const closureGuard =
-      record.request.action.kind === "issue.close"
-        ? await this.qualifyCompletionWithinTask(
-            caller.taskId,
-            record.operationId,
-          )
-        : undefined;
     // All new authority is checked synchronously after the final provider await.
     let attempting: DeliveryActionRecord;
     try {
       const validate = () =>
         validatePreparation(() => {
-          if (closureGuard?.().length)
-            throw new Error("PR delivery boundary held");
           if (assigned) {
             // The branch and the last push must be what preflight saw after the final await.
             const current = this.store.taskBranch(
@@ -931,36 +747,20 @@ export class DeliveryCoordinator {
             record.policyVersion,
           );
         });
-      // Reuse has no send boundary: persist its verified receipt and authority check atomically.
-      attempting = reused
-        ? this.store.recordObservation(
-            record.operationId,
-            {
-              state: "confirmed-success",
-              reason: null,
-              receipt: {
-                nodeId: reused.nodeId,
-                number: reused.number,
-                headSha: reused.headSha,
-              },
-            },
-            validate,
-          )
-        : this.store.beginAttempt(record.operationId, before, validate);
+      attempting = this.store.beginAttempt(
+        record.operationId,
+        before,
+        validate,
+      );
     } catch (error) {
       if (!validationRefused || validationRefused.error !== error) throw error;
       const refused = this.store.recordObservation(record.operationId, {
         state: "confirmed-failure",
         reason: "delivery-authority-stale-or-held",
         receipt: null,
-        ...heldReasons(error),
       });
       onRefused?.(error);
       return refused;
-    }
-    if (reused) {
-      await this.bindCreatedPr(attempting);
-      return attempting;
     }
     let observation: ProviderActionObservation;
     try {
@@ -976,16 +776,7 @@ export class DeliveryCoordinator {
       };
     }
     // A retryable failure waits for reconcile() once its resume time passes.
-    const recorded = this.recordPublicationAware(record, observation);
-    // The PR head moved with the push or the host's update: observe it now, under the task's serialization.
-    if (
-      (assigned || action.kind === "pr.update-branch") &&
-      recorded.state === "confirmed-success" &&
-      this.store.delivery(caller.taskId)
-    )
-      await this.inspectBinding(caller.taskId).catch(() => {});
-    await this.bindCreatedPr(recorded);
-    return recorded;
+    return this.recordPublicationAware(record, observation);
   }
   private actionResolved(
     before: DeliveryActionRecord,
@@ -1205,31 +996,6 @@ export class DeliveryCoordinator {
       ? this.options.projectWrite(taskId, run)
       : run(() => true);
   }
-  private async bindCreatedPr(record: DeliveryActionRecord): Promise<void> {
-    const action = record.request.action,
-      receipt = record.observation?.receipt;
-    if (
-      action.kind !== "pr.create" ||
-      record.state !== "confirmed-success" ||
-      !receipt?.number ||
-      !isRuntimeDeliveryCaller(record.binding)
-    )
-      return;
-    try {
-      // A create sent before agents delivered themselves becomes an agent-owned change request.
-      await this.registerChangeRequestWithinTask(
-        {
-          repositoryId: action.target.repositoryId,
-          prNumber: receipt.number,
-          expectedPrNodeId: receipt.nodeId,
-          expectedHeadSha: receipt.headSha ?? action.target.expectedHeadSha,
-        },
-        record.binding,
-      );
-    } catch {
-      // Creation is already confirmed; its receipt remains the manual registration recovery path.
-    }
-  }
   /**
    * Classifies a fresh read of an issue the task's confirmed delivery closed: `reopened`
    * supersedes that own closure, `proved` pins its ClosedEvent, and `attribution-unproved`
@@ -1257,10 +1023,6 @@ export class DeliveryCoordinator {
       [`task:${taskId}`, `target:${target.repositoryId}:${target.number}`],
       async () => {
         const provider = this.issueTracker(record.binding.projectId);
-        const closerPrNodeId =
-          record.request.action.kind === "pr.merge"
-            ? record.request.action.target.nodeId
-            : null;
         const inspection = await provider.inspectClosedIssue(target);
         if (inspection.state === "open")
           return { kind: "reopened", operationId };
@@ -1270,18 +1032,15 @@ export class DeliveryCoordinator {
         // A different later ClosedEvent exists only after a reopen.
         if (pinned !== null && event !== null && event.id !== pinned)
           return { kind: "reopened", operationId };
+        // cab's own `issue.close` is a closure with no closer.
         const attributed =
-          event !== null &&
-          (pinned !== null ||
-            (closerPrNodeId
-              ? event.closerPrNodeId === closerPrNodeId
-              : event.closerKind === "none"));
+          event !== null && (pinned !== null || event.closerKind === "none");
         return attributed
           ? {
               kind: "proved",
               operationId,
               snapshot: inspection.snapshot,
-              closerPrNodeId,
+              closerPrNodeId: null,
               closedEventId: event.id,
             }
           : { kind: "attribution-unproved", operationId };
@@ -1291,98 +1050,6 @@ export class DeliveryCoordinator {
   async refresh(): Promise<void> {
     await this.reconcile();
     await this.refreshChangeRequests();
-    for (const binding of this.store
-      .deliveries()
-      .filter((binding) => this.store.isTaskWritable(binding.taskId)))
-      await this.serialize([`task:${binding.taskId}`], async () => {
-        if (this.stopped) return;
-        try {
-          await this.inspectBinding(binding.taskId);
-        } catch (error) {
-          if (
-            !(error instanceof DeliveryReadUnavailable) &&
-            !(error instanceof DomainConflictError)
-          )
-            throw error;
-        }
-      }).catch((error) => {
-        if (this.store.isTaskWritable(binding.taskId)) throw error;
-      });
-  }
-  private inspectBinding(taskId: string): Promise<PrDeliveryBinding> {
-    const run = (current: () => boolean) =>
-      this.inspectBindingWithinLease(taskId, current);
-    return this.options.projectWrite
-      ? this.options.projectWrite(taskId, run)
-      : run(() => true);
-  }
-  private async inspectBindingWithinLease(
-    taskId: string,
-    lifecycleCurrent: () => boolean,
-  ) {
-    const binding = this.store.delivery(taskId);
-    if (!binding) throw new Error("Unknown PR delivery");
-    const policy = this.store.configuration(binding.projectId),
-      p = binding.observation,
-      provider = this.provider(binding.projectId, p.repositoryId, policy);
-    // ProjectWrites tracks lifetime; renew the CAS fence in each write transaction.
-    const inspectionCurrent = () => {
-      const current = this.store.delivery(taskId);
-      if (!current)
-        throw new DomainConflictError(
-          "PR delivery disappeared during inspection",
-        );
-      if (!lifecycleCurrent() || current.revision !== binding.revision)
-        throw new DomainConflictError("PR delivery changed during inspection");
-      return current;
-    };
-    let observation: PrDeliveryObservation;
-    try {
-      observation = await provider.inspectPr({
-        repositoryId: p.repositoryId,
-        prNumber: p.number,
-        expectedPrNodeId: p.nodeId,
-        expectedHeadSha: p.headSha,
-        recordedBaseRef: binding.acceptedBaseRef,
-      });
-    } catch {
-      const failed = this.store.transaction(() => {
-        if (!inspectionCurrent()) return false;
-        this.store.recordPrReadFailureWithinTransaction(taskId);
-        return true;
-      });
-      if (!failed) return this.store.delivery(taskId) ?? binding;
-      throw new DeliveryReadUnavailable();
-    }
-    const updated = this.store.transaction(() => {
-      const current = inspectionCurrent();
-      if (!current) return null;
-      const result = this.store.observePrWithinTransaction(
-        taskId,
-        observation,
-        this.repositoryBase(taskId, current.projectId, observation),
-      );
-      this.options.observedPr?.(taskId, observation);
-      // One event: an outside head is the more specific notice for a changed PR.
-      if (result.outsideHead)
-        this.outsidePush(taskId, observation.repositoryId, observation.headSha);
-      else if (result.changed)
-        this.options.feedback?.(
-          taskId,
-          `PR delivery feedback changed: ${observation.checks.map((c) => `${c.name}: ${c.status}`).join("; ")}. ${(
-            observation.feedback ?? []
-          )
-            .slice(-10)
-            .map((f) => `${f.kind} ${f.nodeId} (${f.state}): ${f.body}`)
-            .join(
-              "\n",
-            )}\n${unresolvedThreadSummary(observation)}${baseSummary(result.binding)}${mergeBaseSummary(observation, this.codeHost(current.projectId, observation.repositoryId).codeHost)}`.trimEnd(),
-          `${result.binding.revision}:${result.binding.observationDigest}`,
-        );
-      return result.binding;
-    });
-    if (!updated) return this.store.delivery(taskId) ?? binding;
-    return this.store.delivery(taskId) ?? updated;
   }
   async qualifyCompletion(taskId: string): Promise<() => string[]> {
     return this.serialize([`task:${taskId}`], () =>
@@ -1391,40 +1058,9 @@ export class DeliveryCoordinator {
   }
   private async qualifyCompletionWithinTask(
     taskId: string,
-    exceptOperationId?: string,
   ): Promise<() => string[]> {
     await this.readChangeRequests(taskId, true);
-    const binding = this.store.delivery(taskId),
-      taskVersion = this.options.taskVersion?.(taskId);
-    if (!binding)
-      return () =>
-        this.store.delivery(taskId)
-          ? ["delivery-completion-evidence-changed"]
-          : this.store.completionBlockers(taskId, exceptOperationId);
-    const policyVersion = this.store.configuration(binding.projectId).version;
-    let observed: PrDeliveryBinding;
-    try {
-      observed = await this.inspectBinding(taskId);
-    } catch (error) {
-      if (!(error instanceof DeliveryReadUnavailable)) throw error;
-      return () => ["delivery-provider-read-unavailable"];
-    }
-    const revision = observed.revision,
-      digest = materialDigest(observed.observation);
-    return () => {
-      const current = this.store.delivery(taskId);
-      if (
-        !current ||
-        current.revision !== revision ||
-        materialDigest(current.observation) !== digest ||
-        this.store.configuration(binding.projectId).version !== policyVersion ||
-        this.options.taskVersion?.(taskId) !== taskVersion
-      )
-        return ["delivery-completion-evidence-changed"];
-      if (revision !== binding.revision)
-        return ["delivery-changed-before-completion"];
-      return this.store.completionBlockers(taskId, exceptOperationId);
-    };
+    return () => this.store.completionBlockers(taskId);
   }
   async reconcile(): Promise<void> {
     if (this.stopped) return;
@@ -1435,6 +1071,8 @@ export class DeliveryCoordinator {
         !retryDue(record)
       )
         continue;
+      // A kind cab no longer takes is history: the upgrade settled every one left unfinished.
+      if (!isSubmittableAction(record.request.action)) continue;
       await this.serialize(actionKeys(record), async () => {
         const current = this.store.action(record.operationId);
         if (current.state === "prepared" || retryDue(current)) {
@@ -1451,21 +1089,6 @@ export class DeliveryCoordinator {
           this.store.latestSentServiceOperation(current.binding.taskId) !==
             current.operationId
         ) {
-          return;
-        }
-        // A stacked create whose PR receipt was recorded before stacking was removed: the PR
-        // exists, and only its stack link was unfinished.
-        const stackedReceipt = current.stackLink
-          ? current.observation?.receipt
-          : undefined;
-        if (stackedReceipt) {
-          await this.bindCreatedPr(
-            this.recordPublicationAware(current, {
-              state: "confirmed-success",
-              reason: null,
-              receipt: stackedReceipt,
-            }),
-          );
           return;
         }
         let observation: ProviderActionObservation;
@@ -1490,9 +1113,7 @@ export class DeliveryCoordinator {
             ...(current.observation?.ambiguous ? { ambiguous: true } : {}),
           };
         }
-        await this.bindCreatedPr(
-          this.recordPublicationAware(current, observation),
-        );
+        this.recordPublicationAware(current, observation);
       }).catch((error) => {
         if (this.store.isTaskWritable(record.binding.taskId)) throw error;
       });

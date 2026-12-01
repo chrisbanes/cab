@@ -19,7 +19,10 @@ import { Store } from "../../src/core/store.js";
 import { GitHubSynchronizer } from "../../src/standalone/github-sync.js";
 import { StandaloneService } from "../../src/standalone/service.js";
 import { QUIET_WINDOW_MS, until } from "../fixtures/until.js";
-import { prObservation, seedPrBinding } from "../fixtures/closure-delivery.js";
+import {
+  prObservation,
+  seedChangeRequest,
+} from "../fixtures/closure-delivery.js";
 import type { CodeHostDeliveryProvider } from "../../src/standalone/code-host.js";
 import type {
   Runtime,
@@ -1510,13 +1513,13 @@ test("done mode leaves a stopped closed task open with its holds", async () => {
   }
 });
 
-test("a settled closed task with an open bound PR keeps its closure hold until the PR closes", async () => {
+test("a settled closed task with an open registered change request keeps its closure hold until it closes", async () => {
   const w = await closedIssueService("skip");
   try {
     w.reader.state = "closed";
     await w.service.refreshGitHub();
     await w.finishTurn();
-    seedPrBinding(w.db, {
+    seedChangeRequest(w.db, {
       taskId: w.taskId,
       projectId: w.projectId,
       state: "OPEN",

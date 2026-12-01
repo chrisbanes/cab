@@ -107,7 +107,7 @@ function world(now: () => number) {
   return { remote, provider, reads };
 }
 
-test("a project is read once for its lifetime across observations, but a merge reads it fresh", async () => {
+test("a project is read once for its lifetime across observations", async () => {
   let now = 0;
   const w = world(() => now);
   const project = /\/projects\/42$/;
@@ -119,27 +119,6 @@ test("a project is read once for its lifetime across observations, but a merge r
   now += cacheTtlMs.project;
   await w.provider.inspectPr(identity);
   assert.equal(w.reads(project), 2);
-  const merge = {
-    kind: "pr.merge",
-    target: {
-      repositoryId: "42",
-      number: 12,
-      nodeId: "9001",
-      baseRef: "main",
-      headRef: "cab/abcd1234-task",
-      expectedHeadSha: "2".repeat(40),
-    },
-    method: "squash",
-    reviewedResultIds: [],
-  } as never;
-  await w.provider.preflight(merge, policy);
-  assert.equal(
-    w.reads(project),
-    3,
-    "a merge's preflight reads the project fresh",
-  );
-  await w.provider.inspectPr(identity);
-  assert.equal(w.reads(project), 3, "and the read it made is kept");
   // A link that names another project is still refused, whatever was kept.
   const other = new GitLabHttpDeliveryProvider({
     host,
@@ -152,39 +131,6 @@ test("a project is read once for its lifetime across observations, but a merge r
     other.inspectPr(identity),
     /provider-repository-mismatch/,
   );
-});
-
-test("the account a token acts as is read once per token", async () => {
-  const w = world(() => 0);
-  const create = {
-    kind: "pr.create",
-    target: {
-      repositoryId: "42",
-      baseRef: "main",
-      headRef: "cab/abcd1234-task",
-      expectedHeadSha: "2".repeat(40),
-    },
-    title: "Change",
-    body: "Body",
-    draft: false,
-  } as never;
-  const record = (n: number) =>
-    ({
-      operationId: `0000000${n}-1111-4111-8111-111111111111`,
-      request: {
-        operationId: `0000000${n}-1111-4111-8111-111111111111`,
-        action: create,
-      },
-      binding: {},
-      beforeState: {
-        repositoryPath: "/projects/42",
-        projectPath: "group/sub/app",
-      },
-      observation: null,
-    }) as never;
-  await w.provider.inspectAction(record(1));
-  await w.provider.inspectAction(record(2));
-  assert.equal(w.reads(/\/api\/v4\/user$/), 1);
 });
 
 /** A service's GitLab seam over a fake glab login, as `gitLabDeliveryFactory` builds it. */

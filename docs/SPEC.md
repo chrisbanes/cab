@@ -541,12 +541,8 @@ removal is settled when cab starts, without a provider call:
   removed stack.
 - A stacked-blocker failure in the Inbox resolves as its condition cleared and stays
   readable as resolved.
-- A stacked `pr.create` whose PR receipt was recorded but whose stack link had not finished
-  confirms from that receipt, without a read; a recorded stack membership is history and
-  holds nothing.
-- A `pr.merge` is held as `merge-target-is-task-branch` while the bound change request targets
-  another task's assigned branch, so a change request stacked before the removal never merges
-  into its blocker's branch.
+- A stacked `pr.create` left unfinished is settled, never sent, by the later upgrade past
+  agents' delivery actions; a recorded stack membership is history and holds nothing.
 - The stacking setting, stacked dependencies and the Unstack journal stay as history. Only
   redaction and project deletion read them.
 
@@ -2064,8 +2060,7 @@ its ID. A Delivery grant row is chosen by name, as the Delivery tab below states
 the identity in stored links, commands, grants and requests. A GitLab link must also have an
 `origin` remote on its host whose full project path matches, case-insensitively, and
 a refusal names the link and reason without echoing a path or remote. Branch
-actions (`branch.push`, `branch.force-push`, `branch.adopt`) and merge request actions
-(`pr.create`, `pr.edit`, `pr.ready`, `pr.merge`, `pr.thread.reply`, `pr.thread.resolve`) on a
+actions (`branch.push`, `branch.force-push`, `branch.adopt`) on a
 GitLab link are delivered to that project with the host's credential (an `env:` variable is read on every use,
 a `glab:` login's token is kept for up to 5 minutes);
 every other code-host action that names a GitLab link is refused with
@@ -2627,9 +2622,8 @@ history.
   task keeps every gate. A draft turn never changes the
   lead assignment's state, creates assignments, results, completion requests or pull
   request bindings, edits task fields, or grants readiness.
-- **Tools.** The lead may ask questions, request approval, and use external actions of
-  kind `issue.comment` and `issue.labels` where the project's grants allow them. The
-  service refuses every other coordination tool with a deterministic message. The
+- **Tools.** The lead may ask questions and request approval. The service refuses every other
+  coordination tool with a deterministic message. The
   existing refusal of readiness labels and fields stays the only readiness protection; label names
   match case-insensitively, as on GitHub.
   An answer to a draft-turn question waits for the next draft turn or for Ready; it
@@ -3501,13 +3495,9 @@ A store migration (startup migration level 48), recorded once in `delivery_migra
 
 `cab delivery configure PROJECT_ID` prepares a `delivery.configure` change document, as the other configuration commands do, and `cab project apply --file` sends it with the shared request ID, dry run, journal and exit codes. `--credential-ref env:NAME|gh:github.com|none` and `--branch-prefix PREFIX | --branch-prefix-default` set the credential and the prefix; the grants, including those the read withholds, are kept. A command that changes nothing writes no document.
 
-The merge gate evaluates the code host's requirements on the fresh provider read that precedes every merge. The code host's required checks are GitHub's ruleset and classic branch protection status checks, or `pipeline` when the GitLab project's "Pipelines must succeed" setting (`only_allow_merge_if_pipeline_succeeds`) is on. When they are empty, the gate reports `no-required-checks` and holds the merge, so protection removed between reads is caught on the next read. It reports `merge-method-unavailable` when the code host allows no merge method. A base branch that advanced since the PR was last pushed is not itself a blocker; the code host's mergeability (`mergeability-unproved` for a conflict) and its up-to-date rules decide. When GitHub classic protection's strict status checks or a ruleset's `strict_required_status_checks_policy` require an up-to-date branch, the gate reports `strict-head-behind` for a PR that is behind its base, or `strict-head-current-unproved` when GitHub does not report it current. A base branch that is missing or can't be read is `base-ref-missing`. Each PR observation records the code host's required checks with their source, `code-host`; an observation recorded before the upgrade may also list cab's own checks, with source `cab`. `cab delivery get` and the task's delivery view list the bound PR's merge blockers from its last observation. `strict-head-behind` and `base-ref-missing` read in plain words that name the base branch ("Behind main: the branch rules require an up-to-date branch, and this PR is behind main. Update the branch on GitHub, or the lead can request pr.update-branch."); the CLI follows the sentence with the code, and the lead's delivery feedback carries the same sentence.
+Each read of a registered change request still records merge blockers from the code host's requirements (GitHub's ruleset and classic branch protection, or GitLab's own merge status and its `pipeline` check when "Pipelines must succeed" is on). cab takes no merge, so nothing acts on them.
 
-The bound PR carries an accepted base, the branch its actions are authorised against: the base it was registered on, until a retarget is accepted. A fresh read that finds another base accepts it only when the new base is the task's resolved base (the branch its workspace's remote base resolved to when the workspace was provisioned, which a later move of the code host's default does not change; else, as for an Explicit ref link, the repository link's ref without a leading `refs/heads/`, `refs/remotes/origin/` or `origin/`, where a commit id names none) and the change request it used to target is merged: on GitHub a pull request from that branch in the same repository is merged into the new base and none from it is open, and on GitLab the same of its merge requests. A failed lookup counts as not merged. Accepting moves the accepted base and the base recorded on the PR's unsettled `pr.*` actions, so their read-back confirms against the new base; the action request and its digest never change. Every other base change is held: `pr.edit`, `pr.ready`, `pr.merge` and thread actions on that PR are refused, with a `pr.merge` also refused as `merge-target-not-current-delivery`, and an action must name the accepted base as its `baseRef`. The hold clears when a later read shows the accepted base again or the retarget becomes acceptable, and has no operator override: it is lifted on the code host. A hold, and its lifting, are a new delivery revision that wakes the lead, and `cab delivery get` and the task's delivery view list a held change as the merge blocker `pr-base-change-held`. A PR bound before this was recorded takes its stored base as accepted.
-
-On GitHub every `pr.merge` is one `PUT /repos/{owner}/{repo}/pulls/{number}/merge-async` with the head `sha`, the merge method the action names and `bypass_rules: false`. A repository with a merge queue stays unsupported: the merge gate holds the merge as `merge-queue-required` before any request is sent. The response carries a status (`pending`, `enqueued`, `merged` or `failed`) and `details`: a pending request's `uuid` with its merge options, or only a `message`, or a `message` with the merge commit's `sha`. So only a pending request has an id; cab records the id when there is one and the last status with the action, and the write response never establishes success. Read-back reads the pull request first: merged at the requested head is confirmed. Otherwise a `pending` or `merged` status with an id is polled at `GET .../merge-async/{id}` and stays unproved as `provider-merge-pending`; a status without an id has nothing to poll and stays unproved as `provider-merge-outcome-unknown` until the pull request shows merged; `failed` is a confirmed failure, `provider-merge-failed`, recording the code host's message (at most 500 characters); an `enqueued` request (read back defensively, since the gate sends no merge for a repository with a queue) is final but not a merge, so it stays unproved as `provider-merge-enqueued` until the pull request shows merged, or is a confirmed failure, `provider-merge-dequeued`, once the pull request is closed unmerged. GitHub keeps a result for 24 hours, so a poll answered 404, or an action with no recorded id, is settled by the pull request alone and otherwise stays unproved as `provider-merge-outcome-unknown`, which holds completion as an action with an unknown outcome until the pull request shows merged. On GitHub, `pr.update-branch` asks the code host to bring a PR branch up to date with its base: one `PUT /repos/{owner}/{repo}/pulls/{number}/update-branch` with `expected_head_sha`. Preflight reads the PR fresh and holds the request as `provider-preflight-held` unless the merge gate reports `strict-head-behind` and no `mergeability-unproved`, so it runs only when an up-to-date rule holds a conflict-free PR. GitHub accepts the request and updates the branch later, so the response proves nothing: read-back confirms it only when the PR head moved to GitHub's merge commit: two parents, the old head first and then a commit on the PR's accepted base branch. While the PR targets another base it stays unproved as `provider-readback-unavailable` until the retarget is accepted or undone, and is then judged against the accepted base. While the head is unchanged it stays unproved as `provider-update-branch-pending`, which holds the task until a later read settles it. Any other head ends it as `provider-update-branch-superseded`, a failure that is not retried. A 422 for a stale head is a confirmed failure. A confirmed update becomes the task branch's last cab push, as a confirmed push does, so the binding follows the new head, and work reviewed or settled at the old head needs review again. While an update is unproved, a read that shows another head on the task branch records no outside change; once it settles, the next read decides, so a head that is not GitHub's update is recorded as an outside change. The lead fetches the task branch once the update is confirmed and before committing on it again, because a push that does not descend from the new head is refused. GitLab refuses the action, like any code-host action it does not support.
-
-A 409 that names a pending merge request is followed as that request. Any other 405 or 409 is GitHub refusing a merge whose head or base moved after the gate's read: a confirmed failure, `merge-target-moved`, that records GitHub's message, leaves no blocker and is retryable. Its re-attempt runs the merge gate on a fresh read first, so a moved head is refused without another write (`provider-preflight-held`, or `delivery-authority-stale-or-held` with `merge-target-not-current-delivery` once cab has observed the new head), and a PR whose head is unchanged and still passes the gate is merged at that head. The next observation decides what blocks the new head. No read-back, restart or replay sends a merge whose outcome is unproved again.
+cab takes no change request action (`pr.create`, `pr.edit`, `pr.ready`, `pr.merge`, `pr.update-branch`, `pr.thread.reply`, `pr.thread.resolve`), no `issue.labels` and no `issue.close`: a request of one of those kinds is refused when it is parsed, before anything is recorded, and no provider implements them. An action of those kinds an earlier build took stays readable as history in `cab delivery get` and the task's Changes tab; the upgrade past agents' delivery actions settled every one left unfinished, and none is read back or retried. A guarded PR binding is history only: nothing reads it live, refreshes it or completes a task from it.
 
 The service implements operator-owned, versioned project delivery policy. Absent
 action grants deny cab's own writes, and guided setup grants only `branch.push` on the
@@ -3534,20 +3524,6 @@ human acceptance is required beyond configured instructions and permissions.
 Assignment completion alone cannot merge, close an issue, complete its task or
 remove a workspace.
 
-Confirmed `pr.create` automatically binds the created PR when the task has no bound
-PR, using the same fresh identity and outside-head checks as manual registration.
-The binding retains the task lead for feedback regardless of the creator; only the
-lead's work waits on the bound PR, so a delegate creator can still complete. Binding
-failure preserves the confirmed creation and receipt; task delivery summaries show
-the exact created PR and a `register PR #N` next step. When the task is already
-bound to another PR, the summary instead says the created PR is not this task's
-delivery and names the bound PR, because registration refuses a second PR. The
-task lead or the same-task
-assignment whose confirmed creation produced that exact repository, number and node
-identity may call `cab_register_pr`. Subsequent creates reuse a freshly verified open
-bound or earlier task-created PR on the same head ref, returning its receipt without
-another provider write; policy and authorization checks still apply.
-
 Stable operation IDs retain exact material and bound caller revisions, including
 denied outcomes. Intent commits before an effect. Successful write responses alone
 do not establish success: provider readback must prove the exact target. Ambiguous
@@ -3555,108 +3531,52 @@ creates retain uncertainty across restart; a missing marker cannot authorize rep
 Only positively confirmed transient no-effect failures receive up to two retries,
 each made by reconciliation once any provider rate-limit resume time has passed.
 
-Review-thread replies (`pr.thread.reply`) and resolutions (`pr.thread.resolve`) are
-separately grantable per repository in `allow` or `approval` mode and follow the same
-delivery lifecycle. The lead names a thread from the bound PR's observed review
-threads, which the retained observation lists with each thread's latest comment;
-a thread not on the task's bound PR is denied. A reply may target a resolved thread.
-Resolving names the latest comment the lead observed and re-reads the thread first,
-refusing without a write when the thread is already resolved or has a newer comment.
-Readback requires exactly one submitted marker reply by the credential user, or a
-thread resolved by that user; a lost response stays uncertain and is not replayed.
-Unresolving threads, editing or deleting comments and submitting reviews are not
-supported, and the operator comment path is unchanged.
-
-On a GitLab link the same lifecycle applies to merge requests. The lead names a merge request
-by the project's numeric ID, its IID as the number and the instance-wide merge request ID as
-the node ID, which the `pr.create` receipt returns. A merge request is a draft when its title
-begins with `Draft:`: `pr.create` with `draft` sends that prefix, `pr.edit` keeps the merge
-request's draft status, and `pr.ready` uses GitLab's `mergeRequestSetDraft` GraphQL mutation.
-The head pipeline is the one check, named `pipeline`; discussions are the feedback and
-resolvable discussions are the review threads; system notes are not feedback. An unchanged
-merge request has an unchanged observation, so a poll wakes the lead only for a new fact.
-Readback finds exactly one merge request or note carrying the operation marker, by the
-credential user, with the exact text, draft status, head commit and branches in the linked
-project; a thread resolves only when the credential user resolved it. GitLab runs a line starting
-with `/command` in a description or note as the credential user, so a create, edit or reply whose
-text has one is held as `provider-preflight-held` before any write.
+On a GitLab link cab reads the merge requests an agent registers: the head pipeline is the one check, named `pipeline`; discussions are the feedback and resolvable discussions are the review threads; system notes are not feedback. An unchanged merge request has an unchanged observation, so a poll wakes the lead only for a new fact.
 
 A GitLab request that is answered 429 was not processed, so cab sends it again, a write included, after the
 wait the response names: `Retry-After` (seconds, or an HTTP date), otherwise `RateLimit-Reset` (a Unix time)
 against its clock, and otherwise 20 then 40 seconds, because the Projects, Groups and Users APIs send no
 rate-limit headers on a 429. It makes at most 3 retries and waits at most 60 seconds in all for one request,
 and a stopping service ends the waits of delivery requests. Past either bound the 429 is the outcome: a read is unavailable (an
-action's readback stays unproved, and a merge train's evidence is kept), and a write is a definitive
+action's readback stays unproved), and a write is a definitive
 `provider-http-429`. Only 429 is retried, and credential discovery's GitLab reads wait the same way.
 
 To keep within GitLab.com's per-user request limits, a service reuses a few reads. It keeps a project's identity and
-merge settings for 30 seconds (a merge's preflight reads them fresh), the account a token acts as for 10 minutes,
-and the token a `glab:` login resolved to for 5 minutes, because resolving it runs `glab`, which asks GitLab to
+merge settings for 30 seconds, and the token a `glab:` login resolved to for 5 minutes, because resolving it runs `glab`, which asks GitLab to
 check the token. A 401 drops the kept token, resolves the login again and sends the request once more, a
 failed Git push or fetch drops it for the next attempt, and configuring the credential again drops it too. A
 `glab auth login` as another account made outside cab can leave delivery acting as the previous account for up to
 those 5 minutes, or until its first 401; Settings and readiness always resolve the login afresh. An `env:` credential is read as it is every time. Merge
 requests, discussions, branches and pipelines are always read fresh, so no decision rests on a kept read.
 
-A GitLab merge is gated on GitLab's own verdict. The merge request reports no merge blocker only when it
-is open, not a draft, its `detailed_merge_status` is exactly `mergeable`, GitLab allows some merge
-method, some check is required, and every check the code host requires passed on
-the head commit (the head pipeline, named `pipeline`). GitLab clears a merge request's head pipeline
-when it retargets it after its target branch is removed, so a merge request with none reads its newest
-pipeline at the head from its pipeline list instead.
-Otherwise the observation lists `pr-not-open`, `pr-draft`, `no-required-checks`,
-`merge-method-unavailable`, `check-<name>-unproved` or
-`merge-status-<status>` (`merge-status-unproved` when GitLab reports none), so GitLab's approval,
-pipeline and discussion rules apply through its verdict. Approvals are not read (`reviewDecision`
-stays null), and a merged results pipeline is not a `pipeline` check because its commit is the merge
-ref. The merge methods follow the project's squash setting: `merge` unless it is `always`,
-`squash` unless it is `never`, and never `rebase`; the project's merge method decides the commit
-shape. The merge is held as `provider-preflight-held` when a blocker refuses it or the
-head moved. The store allows it only at the commit cab last pushed to
-the task branch, and the request carries that commit as `sha`, so GitLab refuses a head that moved.
-cab never sets auto-merge: every merge sends `auto_merge: false`, and never asks GitLab to remove the
-source branch. When the project uses merge trains,
-the request is added to the train instead and the action stays unproved as `provider-merge-train-pending`
-while a car holds it (`idle`, `fresh`, `stale` or `merging`). A later read settles it as merged, or as
-`provider-merge-train-dropped` when the car is gone, merged without the merge request being merged,
-or the head moved (a push takes the request off the train); dropped is concluded only for a merge the
-train was seen holding, and a failed read keeps that evidence. GitLab reports a request on a train as
-auto-merge set, so the car decides before that flag does. A merge request with
-auto-merge set by someone else stays unproved as `provider-auto-merge-set`. A merged merge request is
-acceptance at any head, as on GitHub. Merging is irreversible and cab has no unmerge or revert, and no
-action to cancel auto-merge or to take a request off a train: the operator does that in GitLab, and
-cab reconciles the result. While a train merge is pending, completion is held as an action with an
-unknown outcome; the operator's action line describes the pending and dropped train states.
-Bounded live evidence: [GitLab delivery live run](evidence/2026-10-31-gitlab-delivery-live.md) on gitlab.com (Free tier). It
-qualifies push, merge request, ready, handback, pipeline wake, reply and resolve, adoption and the merge. It does not prove a
-self-managed instance's version or settings, merge trains or approvals, and its refused merge rests on a draft, so the
-refusal while a pipeline has not passed is covered by scripted tests only.
+A GitLab merge request reports no merge blocker only when it is open, not a draft, its
+`detailed_merge_status` is exactly `mergeable`, GitLab allows some merge method, some check is
+required, and every check the code host requires passed on the head commit (the head pipeline,
+named `pipeline`). GitLab clears a merge request's head pipeline when it retargets it after its
+target branch is removed, so a merge request with none reads its newest pipeline at the head from
+its pipeline list instead. Otherwise the observation lists `pr-not-open`, `pr-draft`,
+`no-required-checks`, `merge-method-unavailable`, `check-<name>-unproved` or
+`merge-status-<status>` (`merge-status-unproved` when GitLab reports none). Approvals are not read
+(`reviewDecision` stays null), and a merged results pipeline is not a `pipeline` check because its
+commit is the merge ref.
 
 On a Jira issue the issue actions use the same lifecycle, granted per Jira project: the target is the
 Jira project ID as the repository, the key's number and the issue ID as the node ID. Only
-`issue.comment`, `issue.labels`, `issue.close` and the service-only `issue.status` of the
+`issue.comment` and the service-only `issue.status` of the
 [status mapping](#github-and-completion), which needs no grant, are delivered; every other issue action on a Jira
 task is refused as `issue-tracker-delivery-unavailable`. A comment is sent as Atlassian Document Format
 converted from Markdown (paragraphs, hard breaks and code blocks; everything else, including `@name`
 and links, stays literal text, and no mention or media is ever emitted) with a hidden `cab-operation`
 comment property, and is confirmed only when exactly one comment by the credential account carries
-the operation's property and the same text. Labels change in one request and are confirmed by exact
-(case-sensitive) readback; a label containing whitespace is refused. The readiness-label refusal
-applies as for GitHub. Closing is a transition into the one available Done-category status, or, when the project's Jira
-status mapping names a done status that a Done-category transition reaches, the one transition to
-that status; it is refused before any write when the issue is already done or no single such
-transition exists. It is
-confirmed only when the issue is Done and exactly one status entry in its changelog since preflight,
-made by the credential account, moves it to that status. A rejection of the single request (400, 401,
+the operation's property and the same text. A closure an earlier build's `issue.close` made counts
+as cab's own only when the issue is Done and exactly one status entry in its changelog since that
+action's preflight, made by the credential account, moved it to that status. A rejection of the single request (400, 401,
 403, 404 or 429) is a confirmed failure; any other failure after the request is sent is uncertain,
 kept across restart and never resent. A Done transition by anyone else, or by GitLab's Jira
 integration, is an external closure, which holds the task. Under either setting, startup and
 recurring reconciliation then complete it under the current membership, execution-settlement,
 delivery-settlement and independent-hold gates described above. A task imported from Jira has a task branch
-named `<prefix><KEY>-<task id>-<slug>`, assigned once like every task branch, and its change request
-title must start with the issue key. In a Jira project, change request titles and text with a closing
-keyword (close, fix, resolve or implement, in any form) followed by a Jira issue key on the same line
-are refused. Two limits remain: a Done transition made in the browser, or by GitLab's Jira integration
+named `<prefix><KEY>-<task id>-<slug>`, assigned once like every task branch. Two limits remain: a Done transition made in the browser, or by GitLab's Jira integration
 under the same Jira account as cab's credential, cannot be told apart from cab's own; and closing
 keywords or smart commits (such as `#close`) in commit messages are written by the agent, not checked
 by cab, so a transition they cause is an external closure.
@@ -3801,8 +3721,7 @@ Agents never push. Task commit publication is two grantable actions per reposito
 ([ADR-1016](adr/1016-cab-owned-commit-publication.md)). cab assigns each task
 one **task branch** per repository, `<project prefix><task id hex>-<title slug>`, on
 first use; the operator sets the prefix per project (default `cab/`), agents cannot
-choose a name, later renames never happen, and `pr.create` accepts only that branch as its
-head. The agent names an exact commit. Before any network call cab proves offline
+choose a name, and later renames never happen. The agent names an exact commit. Before any network call cab proves offline
 that it is the task worktree's `HEAD` or an ancestor of it and descends from the base the
 workspace was provisioned at. Each ancestry is proved from the commit objects themselves,
 every one read raw and rehashed, so a forged commit-graph, replace ref, graft or lying object
@@ -3814,12 +3733,10 @@ created or moved after the read rejects the push and is an outside change. `bran
 refuses a commit that does not descend from the last pushed commit; `branch.force-push` needs a
 recorded last push, which is its lease.
 
-Before each push, force-push and `pr.create`, cab fetches the change request target afresh and
+Before each push and force-push, cab fetches the change request target afresh and
 checks that the exact commit merges cleanly into it with `git merge-tree`, which writes no
 worktree, `HEAD` or index ([ADR-1016](adr/1016-ensemble-owned-commit-publication.md)). The
-target is the bound change request's accepted base, else the
-branch the workspace started from; `pr.create` checks its requested
-base. A demonstrated conflict refuses the write as `publication-target-conflict`, and the lead's
+target is the branch the workspace started from. A demonstrated conflict refuses the write as `publication-target-conflict`, and the lead's
 result names the target branch and commit, the head commit and the conflicting paths (at most
 50), and where the fetched target is kept (`refs/cab/target/<branch>` in the workspace
 repository). The lead integrates it locally, validates, and sends a new request, which needs its
@@ -3853,8 +3770,7 @@ could clear one (the upgrade to level 45 cleared every recorded outside head). W
 removal is not held by one either: a recorded outside head that contains the workspace's head
 proves the work kept, as when the agent pushed the branch, and otherwise removal still pushes
 the work and, refused because the branch changed outside cab, keeps the workspace and says to
-push the commits or reset the task. PR actions that name the task branch (`pr.create`, `pr.edit`,
-`pr.ready`, `pr.merge`, `pr.update-branch`) need `expectedHeadSha` to equal cab's last push. A branch found absent is held the same way and stays held, even while the PR still shows its head commit, until a ref read
+push the commits or reset the task. A branch found absent is held the same way and stays held, even while the PR still shows its head commit, until a ref read
 shows it back at that commit. The record clears when
 the branch is read back at that commit or cab pushes again; a PR inspection that still shows the last push while
 the PR head lags behind a later cab push also clears it until the PR catches up. A rewritten history means the next review

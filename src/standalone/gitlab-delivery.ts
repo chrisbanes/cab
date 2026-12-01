@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { z } from "zod";
 import { DomainPolicyError, type DomainStore } from "../core/domain.js";
 import {
@@ -16,7 +15,6 @@ import {
   type BranchRemotes,
   adoptBranchHead,
   branchPreflight,
-  checkPublicationTarget,
   isBranchAction,
   isBranchKind,
   inspectBranchHead,
@@ -37,7 +35,6 @@ import {
 import { pushTaskCommit } from "./git-push.js";
 import {
   type AdoptionContext,
-  type CreateContext,
   type PrIdentity,
   type PublicationContext,
   type PushFunction,
@@ -133,25 +130,9 @@ function projectRequirements(
     ],
   };
 }
-/** A merge train car's status; only the status is read. */
-const trainCarSchema = z.object({ status: z.string() });
-/** A car still holding the merge request in the train. */
-const trainPending = ["idle", "fresh", "stale", "merging"];
-const trainPendingReason = "provider-merge-train-pending";
 type Discussion = z.output<typeof discussionSchema>;
 type MergeRequest = z.output<typeof mergeRequestSchema>;
 
-/** GitLab has no draft field to write: a draft is a title that starts with `Draft:` (or its variants). */
-const draftPrefix = /^\s*(\[draft\]|\(draft\)|draft:)/i;
-/** GitLab removes carriage returns and trailing whitespace from a note or description before saving it. */
-const savedText = (text: string) =>
-  text
-    .replaceAll("\r", "")
-    .replace(/[ \t]+$/gm, "")
-    .trimEnd();
-const quickAction = /^\s*\/[A-Za-z]/m;
-const draftTitle = (title: string, draft: boolean) =>
-  draft ? `Draft: ${title}` : title;
 const pipelineStatus = (status: string) =>
   status === "success" || status === "skipped"
     ? "success"
@@ -172,29 +153,6 @@ function threadOf(d: Discussion) {
     latestCommentNodeId: String(last.id),
   };
 }
-
-type ChangeRequestAction = Extract<
-  ExternalAction,
-  {
-    kind:
-      | "pr.create"
-      | "pr.edit"
-      | "pr.ready"
-      | "pr.merge"
-      | "pr.thread.reply"
-      | "pr.thread.resolve";
-  }
->;
-const changeRequestKinds: readonly string[] = [
-  "pr.create",
-  "pr.edit",
-  "pr.ready",
-  "pr.merge",
-  "pr.thread.reply",
-  "pr.thread.resolve",
-];
-const isChangeRequestAction = (a: ExternalAction): a is ChangeRequestAction =>
-  changeRequestKinds.includes(a.kind);
 
 export interface GitLabDeliveryOptions {
   /** The lowercase DNS name of the GitLab instance. */
@@ -230,7 +188,7 @@ export class GitLabHttpDeliveryProvider implements CodeHostDeliveryProvider {
     this.origin = `https://${options.host}`;
   }
   supportsAction(kind: ExternalAction["kind"]): boolean {
-    return isBranchKind(kind) || changeRequestKinds.includes(kind);
+    return isBranchKind(kind);
   }
   private async token(): Promise<string> {
     const token = await this.options.token();
@@ -238,17 +196,6 @@ export class GitLabHttpDeliveryProvider implements CodeHostDeliveryProvider {
     if (!token || !/^[\x21-\x7e]+$/.test(token))
       throw new Error("provider-credential-unavailable");
     return token;
-  }
-  /** The account the credential acts as; read once per token, since it changes only with the token. */
-  private async account() {
-    const load = async () => userId.parse(await this.get("/user"));
-    if (!this.options.cache) return load();
-    const token = await this.token();
-    return this.options.cache.get(
-      `account|${this.options.host}|${createHash("sha256").update(token).digest("hex")}`,
-      cacheTtlMs.account,
-      load,
-    );
   }
   /** For Git: a credential that vanished after preflight is an empty token, which the transport reports as not attempted. */
   private transportToken(): Promise<string> {
@@ -314,21 +261,6 @@ export class GitLabHttpDeliveryProvider implements CodeHostDeliveryProvider {
   }
   private async get(path: string): Promise<unknown> {
     return readJson(await this.send("GET", `/api/v4${path}`));
-  }
-  /** A write whose response is never trusted: an independent read settles it. */
-  private async write(
-    method: "POST" | "PUT",
-    path: string,
-    body: unknown,
-    beforeSend?: () => void,
-  ): Promise<void> {
-    const response = await this.send(
-      method,
-      `/api/v4${path}`,
-      body,
-      beforeSend,
-    );
-    await response.body?.cancel().catch(() => {});
   }
   /** Every row of a list, following `x-next-page` up to a fixed bound; an incomplete list is a failure. */
   private async pages(path: string): Promise<unknown[]> {
@@ -474,451 +406,54 @@ export class GitLabHttpDeliveryProvider implements CodeHostDeliveryProvider {
       throw new Error("provider-pr-mismatch");
     return mr;
   }
-  /** The merge request an edit or ready names, still at the head and branches the action saw. */
-  private async targetMergeRequest(
-    target: Parameters<typeof this.boundMergeRequest>[0] & {
-      baseRef: string;
-      headRef: string;
-      expectedHeadSha: string;
-    },
-    baseRef = target.baseRef,
-  ) {
-    const mr = await this.boundMergeRequest(target);
-    if (
-      mr.sha !== target.expectedHeadSha ||
-      mr.source_branch !== target.headRef ||
-      mr.target_branch !== baseRef
-    )
-      throw new Error("provider-head-changed");
-    return mr;
-  }
-  /** A discussion that is a resolvable thread on the bound merge request. */
-  private async thread(
-    target: Parameters<typeof this.boundMergeRequest>[0] & {
-      threadNodeId: string;
-    },
-  ) {
-    await this.boundMergeRequest(target);
-    const discussion = discussionSchema.parse(
-      await this.get(
-        `/projects/${target.repositoryId}/merge_requests/${target.number}/discussions/${encodeURIComponent(target.threadNodeId)}`,
-      ),
-    );
-    const thread = threadOf(discussion);
-    if (!thread || thread.nodeId !== target.threadNodeId)
-      throw new Error("provider-thread-mismatch");
-    return { discussion, ...thread };
-  }
   async preflight(
     action: ExternalAction,
     _policy: DeliveryPolicy,
-    publication?: PublicationContext | CreateContext,
+    publication?: PublicationContext,
     adoption?: AdoptionContext,
   ): ReturnType<CodeHostDeliveryProvider["preflight"]> {
-    if (!isBranchAction(action) && !isChangeRequestAction(action))
-      throw new Error("provider-action-unsupported");
+    if (!isBranchAction(action)) throw new Error("provider-action-unsupported");
     const repositoryId = action.target.repositoryId;
-    const project = await this.projectInfo(
-      repositoryId,
-      action.kind === "pr.merge",
-    );
+    const project = await this.projectInfo(repositoryId);
     const projectPath = project.path_with_namespace;
-    const recorded = {
+    return {
       repositoryPath: `/projects/${repositoryId}`,
       projectPath,
+      ...(await branchPreflight(
+        action,
+        this.remoteFor(repositoryId, projectPath),
+        publication && "branch" in publication ? publication : undefined,
+        adoption,
+      )),
     };
-    if (isBranchAction(action))
-      return {
-        ...recorded,
-        ...(await branchPreflight(
-          action,
-          this.remoteFor(repositoryId, projectPath),
-          publication && "branch" in publication ? publication : undefined,
-          adoption,
-        )),
-      };
-    // Draft status is the title's prefix, so a title that carries one could change it unseen.
-    if (
-      (action.kind === "pr.create" && draftPrefix.test(action.title)) ||
-      (action.kind === "pr.edit" &&
-        action.fields.title !== undefined &&
-        draftPrefix.test(action.fields.title))
-    )
-      throw new Error("provider-title-draft-prefix");
-    // GitLab runs a line that starts with `/command` in a description or note as the credential
-    // user, which would bypass the grants (`/merge`, `/ready`, `/close`), so such text is held.
-    const text =
-      action.kind === "pr.create"
-        ? action.body
-        : action.kind === "pr.edit"
-          ? action.fields.body
-          : action.kind === "pr.thread.reply"
-            ? action.body
-            : undefined;
-    // GitLab deletes carriage returns before it extracts commands, so `/\rmerge` is `/merge`.
-    if (text !== undefined && quickAction.test(text.replaceAll("\r", "")))
-      throw new Error("provider-quick-action-held");
-    if (action.kind === "pr.create") {
-      const remote = this.remoteFor(repositoryId, projectPath);
-      const head = await remote.readRef(action.target.headRef);
-      if (!(await remote.readRef(action.target.baseRef)))
-        throw new Error("provider-ref-missing");
-      if (head !== action.target.expectedHeadSha)
-        throw new Error("provider-head-changed");
-      // The actual requested base, so choosing another base cannot bypass the check.
-      const targetCheck = await checkPublicationTarget(
-        remote,
-        {
-          commonDirectory: null,
-          managed: false,
-          ...publication?.target,
-          branch: action.target.baseRef,
-        },
-        head,
-      );
-      return {
-        ...recorded,
-        repositoryId,
-        headSha: head,
-        targetCheck: { ...targetCheck },
-      };
-    }
-    if (
-      action.kind === "pr.thread.reply" ||
-      action.kind === "pr.thread.resolve"
-    ) {
-      const thread = await this.thread(action.target);
-      if (
-        action.kind === "pr.thread.resolve" &&
-        (thread.isResolved ||
-          thread.latestCommentNodeId !== action.expectedLatestCommentNodeId)
-      )
-        throw new Error("provider-thread-resolve-held");
-      return {
-        ...recorded,
-        threadNodeId: thread.nodeId,
-        latestCommentNodeId: thread.latestCommentNodeId,
-        isResolved: thread.isResolved,
-      };
-    }
-    if (action.kind === "pr.merge") {
-      const observation = await this.observe(project, {
-        repositoryId,
-        prNumber: action.target.number,
-        expectedPrNodeId: action.target.nodeId,
-        expectedHeadSha: action.target.expectedHeadSha,
-      });
-      if (
-        observation.headSha !== action.target.expectedHeadSha ||
-        observation.baseRef !== action.target.baseRef ||
-        observation.headRef !== action.target.headRef
-      )
-        throw new Error("provider-head-changed");
-      if (observation.mergeBlockers.length)
-        throw new Error("provider-merge-gates-held");
-      return {
-        ...recorded,
-        headSha: observation.headSha,
-        mergeTrain: project.merge_trains_enabled === true,
-      };
-    }
-    const mr = await this.targetMergeRequest(action.target);
-    return { ...recorded, draft: mr.draft };
   }
   async performAction(
     record: DeliveryActionRecord,
   ): Promise<ProviderActionObservation> {
     const a = record.request.action;
-    if (
-      !isRuntimeDeliveryCaller(record.binding) ||
-      !(isBranchAction(a) || isChangeRequestAction(a))
-    )
+    if (!isRuntimeDeliveryCaller(record.binding) || !isBranchAction(a))
       throw new DomainPolicyError(
         "forbidden",
-        "GitLab delivery only permits a task's branch and merge request actions",
+        "GitLab delivery only permits a task's branch actions",
       );
-    if (isBranchAction(a))
-      return a.kind === "branch.adopt"
-        ? adoptBranchHead(record, a, this.remotes)
-        : publishBranch(record, a, this.remotes);
-    try {
-      const recorded = z
-        .object({
-          repositoryPath: z.string(),
-          projectPath: z.string().refine(isGitLabProjectPath),
-        })
-        .parse(record.beforeState);
-      const id = a.target.repositoryId;
-      if (recorded.repositoryPath !== `/projects/${id}`)
-        throw new Error("provider-repository-mismatch");
-      const requests = `/projects/${id}/merge_requests`;
-      const marker = `<!-- cab-operation:${record.operationId} -->`;
-      switch (a.kind) {
-        case "pr.create":
-          await this.write("POST", requests, {
-            source_branch: a.target.headRef,
-            target_branch: a.target.baseRef,
-            title: draftTitle(a.title, a.draft),
-            description: `${a.body}\n\n${marker}`,
-          });
-          break;
-        case "pr.edit":
-          await this.write("PUT", `${requests}/${a.target.number}`, {
-            ...(a.fields.title === undefined
-              ? {}
-              : {
-                  title: draftTitle(
-                    a.fields.title,
-                    record.beforeState?.draft === true,
-                  ),
-                }),
-            ...(a.fields.body === undefined
-              ? {}
-              : { description: a.fields.body }),
-          });
-          break;
-        case "pr.ready":
-          // REST has no draft field; the title prefix is cleared by GraphQL's own mutation.
-          {
-            const response = await this.send("POST", "/api/graphql", {
-              query:
-                "mutation($projectPath: ID!, $iid: String!) { mergeRequestSetDraft(input: { projectPath: $projectPath, iid: $iid, draft: false }) { errors } }",
-              variables: {
-                projectPath: recorded.projectPath,
-                iid: String(a.target.number),
-              },
-            });
-            await response.body?.cancel().catch(() => {});
-          }
-          break;
-        case "pr.merge": {
-          const train = record.beforeState?.mergeTrain === true;
-          // The sha makes GitLab refuse a head that moved; auto_merge false keeps cab from queueing a merge.
-          await this.write(
-            train ? "POST" : "PUT",
-            train
-              ? `/projects/${id}/merge_trains/merge_requests/${a.target.number}`
-              : `${requests}/${a.target.number}/merge`,
-            {
-              sha: a.target.expectedHeadSha,
-              squash: a.method === "squash",
-              auto_merge: false,
-            },
-          );
-          break;
-        }
-        case "pr.thread.reply":
-          await this.write(
-            "POST",
-            `${requests}/${a.target.number}/discussions/${encodeURIComponent(a.target.threadNodeId)}/notes`,
-            { body: `${a.body}\n\n${marker}` },
-          );
-          break;
-        case "pr.thread.resolve":
-          await this.write(
-            "PUT",
-            `${requests}/${a.target.number}/discussions/${encodeURIComponent(a.target.threadNodeId)}?resolved=true`,
-            {},
-          );
-          break;
-      }
-      // The write response never establishes success.
-      return await this.inspectAction(record);
-    } catch (error) {
-      // Only a single-request rejection is definitive.
-      if (
-        error instanceof GitLabFailure &&
-        [400, 401, 403, 404, 405, 409, 422, 429].includes(error.status)
-      )
-        return {
-          state: "confirmed-failure",
-          reason: `provider-http-${error.status}`,
-          receipt: null,
-        };
-      return {
-        state: "uncertain",
-        reason: "provider-effect-unproved",
-        receipt: null,
-      };
-    }
+    return a.kind === "branch.adopt"
+      ? adoptBranchHead(record, a, this.remotes)
+      : publishBranch(record, a, this.remotes);
   }
   async inspectAction(
     record: DeliveryActionRecord,
   ): Promise<ProviderActionObservation> {
     const a = record.request.action;
-    if (isBranchAction(a))
-      // An adoption left unsettled by a restart runs again from its recorded context.
-      return a.kind === "branch.adopt"
-        ? adoptBranchHead(record, a, this.remotes)
-        : inspectBranchHead(
-            record,
-            a,
-            record.observation?.pushed === true,
-            this.remotes,
-          );
-    if (!isChangeRequestAction(a))
-      throw new Error("provider-action-unsupported");
-    try {
-      const id = a.target.repositoryId;
-      if (a.kind === "pr.merge") return await this.inspectMerge(record, a);
-      const marker = `<!-- cab-operation:${record.operationId} -->`;
-      const user = await this.account();
-      let receipt: ProviderActionObservation["receipt"] = null;
-      if (a.kind === "pr.create") {
-        const query = new URLSearchParams({
-          state: "all",
-          source_branch: a.target.headRef,
-          target_branch: a.target.baseRef,
-          author_id: String(user.id),
-        });
-        const found = (
-          await this.pages(`/projects/${id}/merge_requests?${query}`)
-        )
-          .filter((v) =>
-            z
-              .object({ description: z.string() })
-              .safeParse(v)
-              .data?.description.includes(marker),
-          )
-          .map((v) => z.object(mergeRequestFields).parse(v));
-        const mr = found[0];
-        if (
-          found.length === 1 &&
-          mr &&
-          savedText(mr.description ?? "") ===
-            savedText(`${a.body}\n\n${marker}`) &&
-          mr.title === draftTitle(a.title, a.draft) &&
-          mr.draft === a.draft &&
-          mr.author.id === user.id &&
-          mr.sha === a.target.expectedHeadSha &&
-          mr.source_branch === a.target.headRef &&
-          mr.target_branch === a.target.baseRef &&
-          String(mr.source_project_id) === id &&
-          String(mr.target_project_id) === id
-        )
-          receipt = { nodeId: String(mr.id), number: mr.iid, headSha: mr.sha };
-      } else if (a.kind === "pr.edit" || a.kind === "pr.ready") {
-        const mr = await this.targetMergeRequest(
-          a.target,
-          record.acceptedBaseRef ?? a.target.baseRef,
+    if (!isBranchAction(a)) throw new Error("provider-action-unsupported");
+    // An adoption left unsettled by a restart runs again from its recorded context.
+    return a.kind === "branch.adopt"
+      ? adoptBranchHead(record, a, this.remotes)
+      : inspectBranchHead(
+          record,
+          a,
+          record.observation?.pushed === true,
+          this.remotes,
         );
-        const matches =
-          a.kind === "pr.ready"
-            ? !mr.draft
-            : (a.fields.title === undefined ||
-                mr.title ===
-                  draftTitle(
-                    a.fields.title,
-                    record.beforeState?.draft === true,
-                  )) &&
-              (a.fields.body === undefined ||
-                savedText(mr.description ?? "") === savedText(a.fields.body));
-        if (matches)
-          receipt = { nodeId: String(mr.id), number: mr.iid, headSha: mr.sha };
-      } else {
-        const { discussion, ...thread } = await this.thread(a.target);
-        if (a.kind === "pr.thread.reply") {
-          const matching = discussion.notes.filter((n) =>
-            n.body.includes(marker),
-          );
-          const note = matching[0];
-          if (
-            matching.length === 1 &&
-            note &&
-            savedText(note.body) === savedText(`${a.body}\n\n${marker}`) &&
-            note.author.id === user.id
-          )
-            receipt = { nodeId: String(note.id) };
-        } else {
-          // Resolving updates only the notes still unresolved, so the resolver is the latest resolution.
-          const resolver = discussion.notes
-            .filter((n) => n.resolvable && n.resolved && n.resolved_at)
-            .sort(
-              (a, b) =>
-                Date.parse(b.resolved_at ?? "") -
-                Date.parse(a.resolved_at ?? ""),
-            )[0]?.resolved_by;
-          if (thread.isResolved && resolver?.id === user.id)
-            receipt = { nodeId: thread.nodeId };
-        }
-      }
-      return {
-        state: receipt ? "confirmed-success" : "uncertain",
-        reason: receipt ? null : "provider-effect-unproved",
-        receipt,
-      };
-    } catch {
-      return {
-        state: "uncertain",
-        // A failed read must not forget that the train was seen holding the merge.
-        reason:
-          record.observation?.reason === trainPendingReason
-            ? trainPendingReason
-            : "provider-readback-unavailable",
-        receipt: null,
-      };
-    }
-  }
-  /** A merge's outcome: merged, held by the merge train, dropped from it, or unproved. */
-  private async inspectMerge(
-    record: DeliveryActionRecord,
-    a: Extract<ExternalAction, { kind: "pr.merge" }>,
-  ): Promise<ProviderActionObservation> {
-    const train = record.beforeState?.mergeTrain === true;
-    // The car is read before the merge request, so a car that merged in between shows as merged, never as dropped.
-    const car = train
-      ? await this.get(
-          `/projects/${a.target.repositoryId}/merge_trains/merge_requests/${a.target.number}`,
-        ).then(
-          (v) => trainCarSchema.parse(v).status,
-          (error) => {
-            if (error instanceof GitLabFailure && error.status === 404)
-              return null;
-            throw error;
-          },
-        )
-      : null;
-    // A head that moved is read, not refused: pushing to the branch is how GitLab drops a request from the train.
-    const mr = await this.boundMergeRequest(a.target);
-    if (
-      mr.source_branch !== a.target.headRef ||
-      mr.target_branch !== (record.acceptedBaseRef ?? a.target.baseRef)
-    )
-      throw new Error("provider-head-changed");
-    if (mr.state === "merged") {
-      if (mr.sha !== a.target.expectedHeadSha)
-        throw new Error("provider-head-changed");
-      return {
-        state: "confirmed-success",
-        reason: null,
-        receipt: {
-          nodeId: String(mr.id),
-          number: mr.iid,
-          headSha: mr.sha,
-          merged: true,
-        },
-      };
-    }
-    const uncertain = (reason: string) => ({
-      state: "uncertain" as const,
-      reason,
-      receipt: null,
-    });
-    // GitLab reports a request on a train as auto-merge set, so the car decides before that flag does.
-    if (car !== null && trainPending.includes(car))
-      return uncertain(trainPendingReason);
-    // Dropped is concluded only for a merge the train was seen holding, whatever auto-merge says since.
-    if (train && record.observation?.reason === trainPendingReason)
-      return {
-        state: "confirmed-failure",
-        reason: "provider-merge-train-dropped",
-        receipt: null,
-      };
-    return uncertain(
-      mr.merge_when_pipeline_succeeds
-        ? "provider-auto-merge-set"
-        : "provider-effect-unproved",
-    );
   }
   async inspectPr(identity: PrIdentity): Promise<PrDeliveryObservation> {
     return this.observe(
@@ -1015,18 +550,6 @@ export class GitLabHttpDeliveryProvider implements CodeHostDeliveryProvider {
       mergeBlockers.push(
         `merge-status-${mr.detailed_merge_status ?? "unproved"}`,
       );
-    const retarget =
-      identity.recordedBaseRef !== undefined &&
-      identity.recordedBaseRef !== mr.target_branch
-        ? {
-            fromRef: identity.recordedBaseRef,
-            priorMerged: await this.priorMerged(
-              id,
-              identity.recordedBaseRef,
-              mr.target_branch,
-            ),
-          }
-        : undefined;
     return prObservationSchema.parse({
       repositoryId: id,
       nodeId: String(mr.id),
@@ -1051,7 +574,6 @@ export class GitLabHttpDeliveryProvider implements CodeHostDeliveryProvider {
       requiredChecks: requiredCheckSources(hostChecks),
       closedIssueNodeIds: [],
       allowedMethods,
-      ...(retarget ? { retarget } : {}),
     });
   }
   /** The merge request's newest pipeline at its head; null when there is none or it cannot be read. */
@@ -1077,46 +599,6 @@ export class GitLabHttpDeliveryProvider implements CodeHostDeliveryProvider {
         : null;
     } catch {
       return null;
-    }
-  }
-  /**
-   * Whether the merge request that was the base (those from source branch `ref` within this project)
-   * is merged into `into`, the new base: at least one is, and none is open. A read that fails reads as not merged.
-   */
-  private async priorMerged(
-    id: string,
-    ref: string,
-    into: string,
-  ): Promise<boolean> {
-    try {
-      const lower = (
-        await this.pages(
-          `/projects/${id}/merge_requests?state=all&source_branch=${encodeURIComponent(ref)}`,
-        )
-      )
-        .map((v) =>
-          z
-            .object({
-              state: z.string(),
-              source_branch: z.string(),
-              target_branch: z.string(),
-              source_project_id: z.number().int(),
-              target_project_id: z.number().int(),
-            })
-            .parse(v),
-        )
-        .filter(
-          (m) =>
-            m.source_branch === ref &&
-            String(m.source_project_id) === id &&
-            String(m.target_project_id) === id,
-        );
-      return (
-        lower.some((m) => m.state === "merged" && m.target_branch === into) &&
-        !lower.some((m) => m.state === "opened" || m.state === "locked")
-      );
-    } catch {
-      return false;
     }
   }
 }

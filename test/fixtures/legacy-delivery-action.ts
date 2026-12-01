@@ -1,5 +1,9 @@
 import type { DatabaseSync } from "node:sqlite";
-import type { RuntimeDeliveryCaller } from "../../src/core/delivery.js";
+import {
+  materialDigest,
+  type PrDeliveryObservation,
+  type RuntimeDeliveryCaller,
+} from "../../src/core/delivery.js";
 
 /**
  * Records an agent action confirmed by a build from before agents delivered themselves, such as
@@ -30,4 +34,40 @@ export function recordLegacyAction(
       updatedAt: 1,
     }),
   );
+}
+
+/**
+ * Records the guarded PR binding an earlier build registered for the task's lead, unconverted, as
+ * `registerPr` wrote it then. The upgrade's conversion, or history reads, take it from here.
+ */
+export function recordLegacyBinding(
+  db: DatabaseSync,
+  binding: RuntimeDeliveryCaller,
+  observation: PrDeliveryObservation,
+  leadAssignmentId: string,
+) {
+  const digest = materialDigest(observation);
+  db.prepare(
+    "INSERT INTO delivery_pr_bindings VALUES (?,?) ON CONFLICT(taskId) DO UPDATE SET recordJson=excluded.recordJson",
+  ).run(
+    binding.taskId,
+    JSON.stringify({
+      taskId: binding.taskId,
+      projectId: binding.projectId,
+      leadAssignmentId,
+      registeredWorkId: binding.workId,
+      revision: 1,
+      mode: "reviewable-pr",
+      observation,
+      acceptedBaseRef: observation.baseRef,
+      baseChange: null,
+      observationDigest: digest,
+      observedAt: Date.now(),
+      readError: null,
+      settlement: null,
+    }),
+  );
+  db.prepare(
+    "INSERT OR IGNORE INTO delivery_observations VALUES (?,?,?,?)",
+  ).run(binding.taskId, digest, JSON.stringify(observation), Date.now());
 }

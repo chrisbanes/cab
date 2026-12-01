@@ -999,19 +999,6 @@ test("late callback or known survivor after recorded continuation persistently h
         const retained = audit(service, f.old.workId);
         const active = service.list().find((i) => i.state === "running");
         assert.ok(active?.threadId && active.turnId);
-        const coordination = internals(service).coordination;
-        const caller = coordination.deliveryCaller({
-          threadId: active.threadId,
-          turnId: active.turnId,
-          callId: "completion-action-gate",
-          tool: "cab_request_completion",
-          arguments: { reviewedResultIds: [] },
-        });
-        assert.deepEqual(
-          coordination.deliveryActionBlockers(caller, [], randomUUID()),
-          [],
-          "valid explicit recovery no longer blocks the current external completion action",
-        );
         if (risk === "callback")
           service.registerExecutionCallback(f.old.workId, callback.promise);
         else
@@ -1023,16 +1010,6 @@ test("late callback or known survivor after recorded continuation persistently h
         assert.equal(
           internals(service).coordination.hasRecoveryContinuation(f.old.workId),
           false,
-        );
-        assert.ok(
-          coordination
-            .deliveryActionBlockers(caller, [], randomUUID())
-            .includes("task-writer-ambiguity-hold"),
-        );
-        assert.ok(
-          coordination
-            .deliveryActionBlockers(caller, [], randomUUID())
-            .includes("unfinished-turn-request"),
         );
         callback.resolve();
         await callback.promise;

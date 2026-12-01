@@ -45,6 +45,7 @@ import {
 } from "./github-source-contracts.js";
 
 const identity = z.string().trim().min(1).max(512);
+/** Every kind an action record may carry, including those only earlier builds could take. */
 export const actionKinds = [
   "issue.comment",
   "issue.labels",
@@ -64,6 +65,25 @@ export const actionKinds = [
   "branch.force-push",
   "branch.adopt",
 ] as const;
+/**
+ * The kinds cab can still take: its own issue and Project writes, the status mapping and branch
+ * pushes. Change request actions, issue labels and issue close were agents' actions; agents now
+ * deliver themselves, so those kinds remain only on recorded actions.
+ */
+export const submittableKinds = [
+  "issue.comment",
+  "issue.edit",
+  "issue.create",
+  "project.item.add",
+  "project.field",
+  "issue.status",
+  "branch.push",
+  "branch.force-push",
+  "branch.adopt",
+] as const;
+/** Whether cab can still take an action of this kind; any other is a recorded action only. */
+export const isSubmittableAction = (action: { kind: string }) =>
+  (submittableKinds as readonly string[]).includes(action.kind);
 /** Whether an action writes to the project's issue tracker; every other kind writes to its code host. */
 export const isIssueTrackerAction = (kind: ExternalAction["kind"]) =>
   kind.startsWith("issue.") || kind.startsWith("project.");
@@ -88,22 +108,6 @@ export function validBranchPrefix(prefix: string): boolean {
     !prefix.startsWith("/") &&
     refSafe(prefix)
   );
-}
-const titleStartsWith = (title: string, key: string) =>
-  title.startsWith(key) && !/[A-Za-z0-9_-]/.test(title.charAt(key.length));
-const closingKeyword =
-  /\b(?:clos(?:e[sd]?|ing)|fix(?:e[sd]|ing)?|resolv(?:e[sd]?|ing)|implement(?:s|ed|ing)?)\b/i;
-// No trailing boundary: GitLab links `ABC-7x` as ABC-7.
-const jiraKeyShaped = /\b[A-Z][A-Z0-9_]*-\d+/;
-/**
- * Whether a line has a closing keyword (GitLab's default set) followed by something shaped like a
- * Jira key. It errs toward refusal: any key on the line counts, even one the keyword is not next to.
- */
-function closesJiraIssue(text: string): boolean {
-  return text.split(/\r?\n/).some((line) => {
-    const keyword = closingKeyword.exec(line);
-    return !!keyword && jiraKeyShaped.test(line.slice(keyword.index));
-  });
 }
 /** A complete, cab-assigned task branch name. */
 export function safeBranchName(name: string): boolean {
@@ -446,20 +450,32 @@ export const externalActionSchema = z.discriminatedUnion("kind", [
     })
     .strict(),
 ]);
-export const externalActionArgumentsSchema = z
-  .object({
-    operationId: z.string().uuid(),
-    action: externalActionSchema,
-    operatorReviewId: z.string().uuid().optional(),
-    approval: z
-      .object({
-        interactionId: z.string().uuid(),
-        expectedRevision: z.number().int().positive(),
-      })
-      .strict()
-      .optional(),
-  })
-  .strict();
+/** An action cab can still take: a recorded action of any other kind is history only. */
+export const submittableActionSchema = externalActionSchema.refine(
+  isSubmittableAction,
+  { path: ["kind"], message: "This action kind can no longer be taken" },
+);
+const actionArguments = <T extends z.ZodTypeAny>(action: T) =>
+  z
+    .object({
+      operationId: z.string().uuid(),
+      action,
+      operatorReviewId: z.string().uuid().optional(),
+      approval: z
+        .object({
+          interactionId: z.string().uuid(),
+          expectedRevision: z.number().int().positive(),
+        })
+        .strict()
+        .optional(),
+    })
+    .strict();
+/** A request as an action record holds it, whatever build took it. */
+const recordedActionArgumentsSchema = actionArguments(externalActionSchema);
+/** A request cab can take now. */
+export const externalActionArgumentsSchema = actionArguments(
+  submittableActionSchema,
+);
 export type ExternalAction = z.output<typeof externalActionSchema>;
 export type ExternalActionArguments = z.output<
   typeof externalActionArgumentsSchema
@@ -953,7 +969,7 @@ const stackLinkSchema = z
 const actionRecordSchema = z
   .object({
     operationId: z.string().uuid(),
-    request: externalActionArgumentsSchema,
+    request: recordedActionArgumentsSchema,
     binding: bindingSchema,
     policyVersion: z.number().int().positive(),
     state: z.enum([
@@ -1346,9 +1362,6 @@ export class DeliveryStore {
    * an unregistered PR does not either: nobody can register or observe it once work settled.
    */
   closureCompletionWait(taskId: string): ClosureCompletionWait | null {
-    const binding = this.delivery(taskId);
-    if (binding?.observation.state === "OPEN" || binding?.readError)
-      return { kind: "change-request", number: binding.observation.number };
     const open = this.changeRequests(taskId).find(
       (r) => !r.settled && (r.observation.state === "OPEN" || r.readError),
     );
@@ -1422,23 +1435,6 @@ export class DeliveryStore {
     ];
   }
   /** The task's PR delivery when `action` acts on that pull request (an edit, ready, merge or thread action). */
-  private boundPrOf(
-    taskId: string,
-    action: ExternalAction,
-  ): PrDeliveryBinding | null {
-    if (
-      !action.kind.startsWith("pr.") ||
-      action.kind === "pr.create" ||
-      !("nodeId" in action.target)
-    )
-      return null;
-    const bound = this.delivery(taskId);
-    return bound &&
-      bound.observation.nodeId === action.target.nodeId &&
-      bound.observation.repositoryId === action.target.repositoryId
-      ? bound
-      : null;
-  }
   authorize(
     request: ExternalActionArguments,
     binding: DeliveryCaller,
@@ -1545,7 +1541,6 @@ export class DeliveryStore {
         "forbidden",
         "External action denied by project policy",
       );
-    this.assertJiraChangeRequestText(action, binding);
     if (
       (grant?.mode === "approval" ||
         action.kind === "issue.edit" ||
@@ -1580,61 +1575,6 @@ export class DeliveryStore {
           "A deleted branch cannot be adopted",
         );
     }
-    if ("headRef" in action.target) {
-      const branch = this.taskBranch(
-        binding.taskId,
-        action.target.repositoryId,
-      );
-      if (
-        action.kind === "pr.create" &&
-        branch?.branch !== action.target.headRef
-      )
-        throw new DomainPolicyError(
-          "forbidden",
-          "PR head is not the task's assigned branch",
-        );
-      // A PR from the task branch may only be acted on at the commit cab last pushed there.
-      if (
-        branch?.branch === action.target.headRef &&
-        (branch.lastPushedSha === null ||
-          branch.outsideHeadSha !== null ||
-          action.target.expectedHeadSha !== branch.lastPushedSha)
-      )
-        throw new DomainPolicyError(
-          "forbidden",
-          "PR head is not the task branch's last cab push",
-        );
-    }
-    if (
-      action.kind === "pr.thread.reply" ||
-      action.kind === "pr.thread.resolve"
-    ) {
-      const observed = this.delivery(binding.taskId)?.observation;
-      if (
-        !observed ||
-        observed.repositoryId !== action.target.repositoryId ||
-        observed.nodeId !== action.target.nodeId ||
-        observed.number !== action.target.number ||
-        !observed.reviewThreads?.some(
-          (t) => t.nodeId === action.target.threadNodeId,
-        )
-      )
-        throw new DomainPolicyError(
-          "forbidden",
-          "Review thread is not on the task's bound PR",
-        );
-    }
-    const boundPr = this.boundPrOf(binding.taskId, action);
-    if (
-      boundPr &&
-      (boundPr.baseChange ||
-        ("baseRef" in action.target &&
-          action.target.baseRef !== boundPr.acceptedBaseRef))
-    )
-      throw new DomainPolicyError(
-        "forbidden",
-        "PR base is not the delivery's accepted base",
-      );
     const source = this.db
       .prepare("SELECT readiness FROM project_task_sources WHERE projectId=?")
       .get(binding.projectId) as { readiness: string } | undefined;
@@ -1653,12 +1593,8 @@ export class DeliveryStore {
       );
       if (
         !exempt &&
-        ((action.kind === "issue.labels" &&
-          [...action.add, ...action.remove].some((l) =>
-            readinessLabels.has(l.toLowerCase()),
-          )) ||
-          (action.kind === "issue.create" &&
-            action.labels.some((l) => readinessLabels.has(l.toLowerCase()))))
+        action.kind === "issue.create" &&
+        action.labels.some((l) => readinessLabels.has(l.toLowerCase()))
       )
         throw new DomainPolicyError(
           "forbidden",
@@ -2357,10 +2293,6 @@ export class DeliveryStore {
           request.action.target.repositoryId,
         );
       const now = Date.now();
-      const accepted = this.boundPrOf(
-        binding.taskId,
-        request.action,
-      )?.acceptedBaseRef;
       const record: DeliveryActionRecord = {
         operationId: request.operationId,
         request,
@@ -2376,7 +2308,6 @@ export class DeliveryStore {
               receipt: null,
             }
           : null,
-        ...(accepted === undefined ? {} : { acceptedBaseRef: accepted }),
         createdAt: now,
         updatedAt: now,
       };
@@ -2432,21 +2363,11 @@ export class DeliveryStore {
     input: ProviderActionObservation,
     within?: (record: DeliveryActionRecord) => void,
   ): DeliveryActionRecord {
-    let observation = actionObservationSchema.parse(input);
+    const observation = actionObservationSchema.parse(input);
     return this.transaction(() => {
       const record = this.action(operationId);
       if (record.state === "confirmed-success") return record;
       assertOwnedTaskWritable(this.db, record.binding.taskId);
-      // A read that failed or timed out must not forget the code host's merge request.
-      if (
-        observation.state === "uncertain" &&
-        !observation.mergeRequest &&
-        record.observation?.mergeRequest
-      )
-        observation = {
-          ...observation,
-          mergeRequest: record.observation.mergeRequest,
-        };
       const previous = record.state;
       record.state = observation.state;
       record.observation = observation;
@@ -2527,43 +2448,7 @@ export class DeliveryStore {
               record.updatedAt,
             );
         }
-        if (
-          outside ||
-          observation.outsideDeleted ||
-          observation.reason === "branch-outside-change"
-        )
-          this.clearSettlementOnBranch(taskId, repositoryId);
       }
-      // The host's update is the task branch's new head, as a confirmed push is.
-      if (
-        action.kind === "pr.update-branch" &&
-        observation.state === "confirmed-success" &&
-        observation.receipt?.headSha
-      )
-        this.db
-          .prepare(
-            "UPDATE delivery_task_branches SET lastPushedSha=?1,outsideHeadSha=CASE WHEN outsideHeadSha=?1 THEN NULL ELSE outsideHeadSha END WHERE taskId=?2 AND repositoryId=?3 AND branch=?4",
-          )
-          .run(
-            observation.receipt.headSha,
-            record.binding.taskId,
-            action.target.repositoryId,
-            action.target.headRef,
-          );
-      if (
-        action.kind === "pr.update-branch" &&
-        observation.state === "confirmed-success" &&
-        observation.receipt?.headSha &&
-        "workId" in record.binding
-      )
-        initializedWorkspaceLifecycle(this.db)?.recordPush(
-          record.binding.taskId,
-          record.binding.workId,
-          action.target.repositoryId,
-          operationId,
-          observation.receipt.headSha,
-          record.updatedAt,
-        );
       if (
         isServiceDeliveryCaller(record.binding) &&
         observation.state === "confirmed-success" &&
@@ -2585,21 +2470,6 @@ export class DeliveryStore {
       within?.(record);
       return record;
     });
-  }
-  /** An outside change on the PR's task branch invalidates any handback settlement at once. */
-  private clearSettlementOnBranch(taskId: string, repositoryId: string): void {
-    const binding = this.delivery(taskId),
-      branch = this.taskBranch(taskId, repositoryId);
-    if (
-      binding?.settlement &&
-      branch &&
-      binding.observation.repositoryId === repositoryId &&
-      binding.observation.headRef === branch.branch
-    ) {
-      binding.settlement = null;
-      binding.revision++;
-      this.saveDelivery(binding);
-    }
   }
   /**
    * Whether any earlier attempt of the operation may have pushed its commit: one that was never
@@ -2671,39 +2541,6 @@ export class DeliveryStore {
       .all(taskId)
       .map((row) => taskBranchSchema.parse(row));
   }
-  /**
-   * A change request for a task imported from Jira starts its title with the issue key, so the code
-   * host links it; and in a Jira project its text never carries a closing keyword for a Jira issue,
-   * which would make the host close the issue and cab could not prove the closure as its own.
-   */
-  private assertJiraChangeRequestText(
-    action: ExternalAction,
-    binding: DeliveryCaller,
-  ): void {
-    if (action.kind !== "pr.create" && action.kind !== "pr.edit") return;
-    const title =
-      action.kind === "pr.create" ? action.title : action.fields.title;
-    const body = action.kind === "pr.create" ? action.body : action.fields.body;
-    const key = this.jiraKey(binding.taskId);
-    const tracker = (
-      this.db
-        .prepare("SELECT provider FROM project_task_sources WHERE projectId=?")
-        .get(binding.projectId) as { provider: string } | undefined
-    )?.provider;
-    if (key && title !== undefined && !titleStartsWith(title, key))
-      throw new DomainPolicyError(
-        "forbidden",
-        `The change request title must start with the Jira issue key ${key}`,
-      );
-    if (
-      tracker === "jira" &&
-      [title, body].some((text) => text !== undefined && closesJiraIssue(text))
-    )
-      throw new DomainPolicyError(
-        "forbidden",
-        "Change request text must not close a Jira issue with a keyword such as Closes or Fixes; cab closes Jira issues itself",
-      );
-  }
   /** The issue tracker of the task's imported item; GitHub for a local task. */
   private trackerOf(taskId: string): SourceTracker {
     return (
@@ -2772,47 +2609,6 @@ export class DeliveryStore {
     }
     throw new Error("Task branch could not be assigned");
   }
-  /**
-   * Commits cab pushed, or may have pushed (an attempt that may have landed), for the repository,
-   * and the outside head a confirmed recovery replaced or adopted: a PR that still shows it is lagging
-   * behind the recovery, not an outside change.
-   */
-  private pushedShas(taskId: string, repositoryId: string): Set<string> {
-    const binding = this.delivery(taskId);
-    const adopted =
-      binding?.observation.repositoryId === repositoryId
-        ? (binding.rebaseProofs ?? []).map((proof) => proof.newHead)
-        : [];
-    return new Set([
-      ...adopted,
-      ...this.actions(taskId).flatMap((a) => {
-        const action = a.request.action;
-        if (
-          action.kind === "pr.update-branch" &&
-          action.target.repositoryId === repositoryId
-        )
-          return a.state === "confirmed-success" &&
-            a.observation?.receipt?.headSha
-            ? [a.observation.receipt.headSha]
-            : [];
-        if (
-          !action.kind.startsWith("branch.") ||
-          action.target.repositoryId !== repositoryId
-        )
-          return [];
-        const settled = a.state === "confirmed-success";
-        return [
-          ...((settled || this.mayHaveLanded(a.operationId)) &&
-          "commitSha" in action
-            ? [action.commitSha]
-            : []),
-          ...(settled && isRecoveryAction(action)
-            ? [action.outsideHeadSha]
-            : []),
-        ];
-      }),
-    ]);
-  }
   /** The task's guarded PR binding; a converted one only with `history`, for the delivery view. */
   delivery(taskId: string, history = false): PrDeliveryBinding | null {
     const row = this.db
@@ -2826,27 +2622,6 @@ export class DeliveryStore {
       throw new Error("Invalid persisted PR delivery");
     }
     return binding.converted && !history ? null : binding;
-  }
-  deliveries(): PrDeliveryBinding[] {
-    return (
-      this.db
-        .prepare("SELECT taskId FROM delivery_pr_bindings ORDER BY rowid")
-        .all() as { taskId: string }[]
-    )
-      .map((row) => {
-        const binding = this.delivery(row.taskId, true);
-        if (!binding) throw new Error("PR delivery disappeared");
-        return binding;
-      })
-      .filter((binding) => !binding.converted);
-  }
-  private saveDelivery(binding: PrDeliveryBinding): void {
-    assertOwnedTaskWritable(this.db, binding.taskId);
-    this.db
-      .prepare(
-        "INSERT INTO delivery_pr_bindings VALUES (?,?) ON CONFLICT(taskId) DO UPDATE SET recordJson=excluded.recordJson",
-      )
-      .run(binding.taskId, canonicalMaterial(prBindingSchema.parse(binding)));
   }
   /** The task's (or every open task's) agent-owned change requests, in registration order. */
   changeRequests(taskId?: string): AgentChangeRequest[] {
@@ -2982,237 +2757,14 @@ export class DeliveryStore {
       return true;
     });
   }
-  registerPrWithinTransaction(
-    caller: RuntimeDeliveryCaller,
-    observation: PrDeliveryObservation,
-    leadAssignmentId: string,
-    linkRef?: string | null,
-  ): PrDeliveryBinding {
-    assertOwnedTaskWritable(this.db, caller.taskId);
-    const current = this.delivery(caller.taskId);
-    // A delegate's work must not wait on the lead's delivery, or the delegate never completes.
-    if (caller.assignmentId === leadAssignmentId)
-      this.db
-        .prepare("INSERT OR IGNORE INTO delivery_waiting_work VALUES (?,?,?)")
-        .run(caller.workId, caller.taskId, leadAssignmentId);
-    if (current) {
-      if (
-        current.observation.nodeId !== observation.nodeId ||
-        current.observation.repositoryId !== observation.repositoryId
-      )
-        throw new Error("Task already has another PR delivery");
-      return this.observePrWithinTransaction(
-        caller.taskId,
-        observation,
-        linkRef,
-      ).binding;
-    }
-    const binding: PrDeliveryBinding = {
-      taskId: caller.taskId,
-      projectId: caller.projectId,
-      leadAssignmentId,
-      registeredWorkId: caller.workId,
-      revision: 1,
-      // A binding's recorded mode; projects no longer choose one.
-      mode: "reviewable-pr",
-      observation,
-      acceptedBaseRef: observation.baseRef,
-      baseChange: null,
-      observationDigest: materialDigest(observation),
-      observedAt: Date.now(),
-      readError: null,
-      settlement: null,
-    };
-    this.saveDelivery(binding);
-    this.db
-      .prepare("INSERT OR IGNORE INTO delivery_observations VALUES (?,?,?,?)")
-      .run(
-        caller.taskId,
-        binding.observationDigest,
-        canonicalMaterial(observation),
-        Date.now(),
-      );
-    initializedWorkspaceLifecycle(this.db)?.recordMerge(
-      binding.taskId,
-      observation.repositoryId,
-      observation.nodeId,
-      observation.state === "MERGED",
-      observation.headSha,
-      binding.observationDigest,
-      binding.observedAt,
-    );
-    return binding;
-  }
-  /**
-   * `linkRef` is the task's resolved base (`repositoryBase`), else the repository link's ref. A base other
-   * than the accepted one is accepted only when it is an acceptable base and the change request it used to
-   * target is merged; otherwise it is held.
-   */
-  observePrWithinTransaction(
-    taskId: string,
-    input: PrDeliveryObservation,
-    linkRef?: string | null,
-  ): {
-    binding: PrDeliveryBinding;
-    changed: boolean;
-    firstSeen: boolean;
-    /** Newly recorded: the PR's head is on the task branch but is no commit cab pushed. */
-    outsideHead: boolean;
-  } {
-    assertOwnedTaskWritable(this.db, taskId);
-    // The retarget fact decides below and is not kept: it is read afresh while the base differs.
-    const { retarget, ...observation } = prObservationSchema.parse(input),
-      binding = this.delivery(taskId);
-    if (!binding) throw new Error("Unknown PR delivery");
-    if (
-      observation.nodeId !== binding.observation.nodeId ||
-      observation.repositoryId !== binding.observation.repositoryId ||
-      observation.number !== binding.observation.number
-    )
-      throw new Error("PR observation identity changed");
-    const digest = materialDigest(observation),
-      before = canonicalMaterial({
-        accepted: binding.acceptedBaseRef,
-        held: binding.baseChange,
-      });
-    const firstSeen = !this.db
-      .prepare(
-        "SELECT 1 FROM delivery_observations WHERE taskId=? AND digest=?",
-      )
-      .get(taskId, digest);
-    if (
-      observation.headSha !== binding.observation.headSha ||
-      observation.state !== binding.observation.state ||
-      observation.draft !== binding.observation.draft
-    )
-      binding.settlement = null;
-    if (observation.baseRef === binding.acceptedBaseRef)
-      binding.baseChange = null;
-    else if (!acceptableBaseRefs(linkRef).includes(observation.baseRef))
-      binding.baseChange = {
-        observedRef: observation.baseRef,
-        reason: "base-not-repository-base",
-      };
-    else if (
-      retarget?.priorMerged &&
-      retarget.fromRef === binding.acceptedBaseRef
-    ) {
-      binding.acceptedRetarget = {
-        fromRef: binding.acceptedBaseRef,
-        toRef: observation.baseRef,
-      };
-      binding.acceptedBaseRef = observation.baseRef;
-      binding.baseChange = null;
-      for (const record of this.actions(taskId)) {
-        const a = record.request.action;
-        if (
-          a.kind.startsWith("pr.") &&
-          "baseRef" in a.target &&
-          "nodeId" in a.target &&
-          a.target.nodeId === observation.nodeId &&
-          ["attempting", "uncertain"].includes(record.state)
-        )
-          this.save({ ...record, acceptedBaseRef: observation.baseRef });
-      }
-    } else
-      binding.baseChange = {
-        observedRef: observation.baseRef,
-        reason: "prior-change-request-not-merged",
-      };
-    // Lifting or moving a hold changes what the lead may do even when the observation does not change.
-    const changed =
-      digest !== binding.observationDigest ||
-      before !==
-        canonicalMaterial({
-          accepted: binding.acceptedBaseRef,
-          held: binding.baseChange,
-        });
-    if (changed || binding.readError) binding.revision++;
-    binding.observation = observation;
-    binding.observationDigest = digest;
-    binding.observedAt = Date.now();
-    binding.readError = null;
-    this.saveDelivery(binding);
-    this.db
-      .prepare("INSERT OR IGNORE INTO delivery_observations VALUES (?,?,?,?)")
-      .run(taskId, digest, canonicalMaterial(observation), Date.now());
-    initializedWorkspaceLifecycle(this.db)?.recordMerge(
-      taskId,
-      observation.repositoryId,
-      observation.nodeId,
-      observation.state === "MERGED",
-      observation.headSha,
-      digest,
-      binding.observedAt,
-    );
-    const outsideHead = this.outsideHeadWithinTransaction(taskId, observation);
-    return { binding, changed, firstSeen, outsideHead };
-  }
-  /**
-   * Records a PR head on the task branch that cab did not push; true when newly recorded. A head
-   * back at the last push clears an earlier record. A lagging head showing an earlier push is not outside.
-   */
-  outsideHeadWithinTransaction(
-    taskId: string,
-    observation: PrDeliveryObservation,
-  ): boolean {
-    assertOwnedTaskWritable(this.db, taskId);
-    const branch = this.taskBranch(taskId, observation.repositoryId);
-    if (!branch || branch.branch !== observation.headRef) return false;
-    // A PR keeps its head commit after the branch is deleted: only a ref read proves the branch is back.
-    if (branch.outsideHeadSha === absentBranchHead) return false;
-    if (observation.headSha === branch.lastPushedSha) {
-      if (branch.outsideHeadSha !== null)
-        this.db
-          .prepare(
-            "UPDATE delivery_task_branches SET outsideHeadSha=NULL WHERE taskId=? AND repositoryId=?",
-          )
-          .run(taskId, observation.repositoryId);
-      return false;
-    }
-    if (
-      branch.outsideHeadSha === observation.headSha ||
-      this.pushedShas(taskId, observation.repositoryId).has(observation.headSha)
-    )
-      return false;
-    // The host may show its update before the action confirms it; that action's outcome decides.
-    if (
-      this.actions(taskId).some(
-        (a) =>
-          a.request.action.kind === "pr.update-branch" &&
-          a.request.action.target.repositoryId === observation.repositoryId &&
-          (a.state === "attempting" || a.state === "uncertain"),
-      )
-    )
-      return false;
-    this.db
-      .prepare(
-        "UPDATE delivery_task_branches SET outsideHeadSha=? WHERE taskId=? AND repositoryId=?",
-      )
-      .run(observation.headSha, taskId, observation.repositoryId);
-    return true;
-  }
   /** The remote branch was read back at the commit cab last pushed: any outside record is obsolete. */
   clearOutsideHead(taskId: string, repositoryId: string): void {
-    assertOwnedTaskWritable(this.db, taskId);
     assertOwnedTaskWritable(this.db, taskId);
     this.db
       .prepare(
         "UPDATE delivery_task_branches SET outsideHeadSha=NULL WHERE taskId=? AND repositoryId=?",
       )
       .run(taskId, repositoryId);
-  }
-  recordPrReadFailure(taskId: string): void {
-    if (!taskAcceptsWrites(this.db, taskId)) return;
-    this.transaction(() => this.recordPrReadFailureWithinTransaction(taskId));
-  }
-  recordPrReadFailureWithinTransaction(taskId: string): void {
-    if (!taskAcceptsWrites(this.db, taskId)) return;
-    const binding = this.delivery(taskId);
-    if (!binding) return;
-    if (binding.readError !== "provider-read-unavailable") binding.revision++;
-    binding.readError = "provider-read-unavailable";
-    this.saveDelivery(binding);
   }
   completionBlockers(taskId: string, exceptOperationId?: string): string[] {
     const reasons = this.actionBlockers(taskId, exceptOperationId);
@@ -3243,8 +2795,10 @@ export class DeliveryStore {
         }
       : binding;
   }
+  /** A PR an earlier build's confirmed `pr.create` opened that neither the binding nor a registered request covers. */
   unregisteredPr(taskId: string): string | null {
-    const bound = this.delivery(taskId)?.observation;
+    const bound = this.delivery(taskId, true)?.observation;
+    const registered = this.changeRequests(taskId).map((r) => r.observation);
     const created = this.actions(taskId)
       .reverse()
       .find(
@@ -3252,10 +2806,12 @@ export class DeliveryStore {
           a.state === "confirmed-success" &&
           a.request.action.kind === "pr.create" &&
           a.observation?.receipt?.number &&
-          !(
-            a.request.action.target.repositoryId === bound?.repositoryId &&
-            a.observation.receipt.number === bound.number &&
-            a.observation.receipt.nodeId === bound.nodeId
+          ![bound, ...registered].some(
+            (o) =>
+              o &&
+              a.request.action.target.repositoryId === o.repositoryId &&
+              a.observation?.receipt?.number === o.number &&
+              a.observation.receipt.nodeId === o.nodeId,
           ),
       );
     if (!created) return null;
@@ -3493,30 +3049,16 @@ export class DeliveryStore {
     nodeId: string,
   ): DeliveryActionRecord | undefined {
     const superseded = this.supersededClosures(taskId, nodeId);
-    const binding = this.delivery(taskId);
-    // Any recorded observation counts: a reopened issue leaves the merged PR's closed list.
-    const mergedClosure = (prNodeId: string) =>
-      binding?.observation.nodeId === prNodeId &&
-      !!this.db
-        .prepare(
-          `SELECT 1 FROM delivery_observations WHERE taskId = ?
-            AND json_extract(observationJson, '$.nodeId') = ?
-            AND json_extract(observationJson, '$.merged') = 1
-            AND EXISTS (SELECT 1 FROM json_each(observationJson, '$.closedIssueNodeIds') WHERE value = ?)`,
-        )
-        .get(taskId, prNodeId, nodeId);
+    // Only cab's own confirmed `issue.close` counts; an earlier build's `pr.merge` closure no longer does.
     return this.actions(taskId)
       .filter(
         (a) =>
           a.state === "confirmed-success" &&
           !superseded.has(a.operationId) &&
-          ((a.request.action.kind === "issue.close" &&
-            a.request.action.target.nodeId === nodeId &&
-            a.observation?.receipt?.issueClosed === true &&
-            a.beforeState?.state === "open") ||
-            (a.request.action.kind === "pr.merge" &&
-              a.observation?.receipt?.merged === true &&
-              mergedClosure(a.request.action.target.nodeId))),
+          a.request.action.kind === "issue.close" &&
+          a.request.action.target.nodeId === nodeId &&
+          a.observation?.receipt?.issueClosed === true &&
+          a.beforeState?.state === "open",
       )
       .at(-1);
   }

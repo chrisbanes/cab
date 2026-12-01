@@ -4,6 +4,7 @@ import {
 } from "../operator/github-reasons.js";
 import {
   isOperatorAction,
+  isSubmittableAction,
   isOperatorDeliveryCaller,
   isOperatorPublicationCaller,
 } from "../core/delivery.js";
@@ -36,7 +37,6 @@ import {
   type PublicationTarget,
   adoptBranchHead,
   branchPreflight,
-  checkPublicationTarget,
   inspectBranchHead,
   publishBranch,
 } from "./branch-delivery.js";
@@ -59,8 +59,6 @@ export interface PrIdentity {
   prNumber: number;
   expectedPrNodeId: string;
   expectedHeadSha: string;
-  /** The delivery's accepted base: a read that finds another base also reports whether the old base's change request merged. */
-  recordedBaseRef?: string;
 }
 /** Fresh provider facts about an issue cab's delivery closed; classification is the caller's. */
 export type ClosedIssueInspection =
@@ -93,10 +91,6 @@ export interface PublicationContext extends PushVerification {
   retry: boolean;
   /** Where the proposed commit's merge with its change request target is checked. */
   target: PublicationTarget;
-}
-/** A change request create's facts: where its head's merge with the requested base is checked. */
-export interface CreateContext {
-  target: Omit<PublicationTarget, "branch">;
 }
 /** Offline facts for adopting an outside head: the task's branch, last push, worktree and provisioned base. */
 export interface AdoptionContext {
@@ -143,10 +137,6 @@ export const deliveryDocuments = {
   CabDeliveryProject: `mutation CabDeliveryProject($project:ID!,$item:ID!,$field:ID!,$option:String!){updateProjectV2ItemFieldValue(input:{projectId:$project,itemId:$item,fieldId:$field,value:{singleSelectOptionId:$option}}){projectV2Item{id}}}`,
   CabDeliveryItemAdd: `mutation CabDeliveryItemAdd($project:ID!,$content:ID!){addProjectV2ItemById(input:{projectId:$project,contentId:$content}){item{id}}}`,
   CabDeliveryIssueItems: `query CabDeliveryIssueItems($id:ID!,$after:String){node(id:$id){... on Issue{id repository{id} projectItems(first:100,after:$after){nodes{id project{id}} pageInfo{hasNextPage endCursor}}}}}`,
-  CabDeliveryThread: `query CabDeliveryThread($id:ID!,$after:String){node(id:$id){... on PullRequestReviewThread{id isResolved resolvedBy{id} pullRequest{id number repository{id}} latestComment:comments(last:1){nodes{id}} comments(first:100,after:$after){nodes{id body state author{__typename ... on User{id}}} pageInfo{hasNextPage endCursor}}}}}`,
-  CabDeliveryThreadReply: `mutation CabDeliveryThreadReply($thread:ID!,$body:String!){addPullRequestReviewThreadReply(input:{pullRequestReviewThreadId:$thread,body:$body}){comment{id}}}`,
-  CabDeliveryThreadResolve: `mutation CabDeliveryThreadResolve($thread:ID!){resolveReviewThread(input:{threadId:$thread}){thread{id isResolved}}}`,
-  CabDeliveryReady: `mutation CabDeliveryReady($id:ID!){markPullRequestReadyForReview(input:{pullRequestId:$id}){pullRequest{id isDraft}}}`,
 } as const;
 const name = z.string().min(1);
 const sha = z.string().regex(/^[0-9a-f]{40}$/);
@@ -160,25 +150,6 @@ const hasLabel = (labels: { name: string }[], name: string): boolean =>
     labels.map((v) => v.name),
     name,
   );
-
-const asyncMergeId = z.string().trim().min(1).max(512);
-/**
- * `merge-async`'s answer to a merge request and to a poll of it. `details` is one of three shapes: the
- * pending request's (`uuid` and its merge options), a bare `message`, or a `message` with the merge
- * commit `sha`; so only a pending request carries a `uuid`.
- */
-const asyncMergeSchema = z.object({
-  status: z.enum(["pending", "enqueued", "merged", "failed"]),
-  details: z.object({
-    uuid: asyncMergeId.optional(),
-    message: z.string().optional(),
-    sha: z.string().optional(),
-  }),
-});
-/** The body of a 409: the request that is already pending, which the API says it names. */
-const asyncMergeConflictSchema = z.object({
-  details: z.object({ uuid: asyncMergeId }),
-});
 
 class ProviderFailure extends Error {
   constructor(
@@ -566,86 +537,6 @@ export class GitHubHttpDeliveryProvider
       if (error instanceof ProviderFailure && error.status === 404) return null;
       throw error;
     }
-  }
-  /** Reads a review thread; `all` pages every comment, otherwise only the first page. */
-  private async thread(id: string, all: boolean) {
-    const comments: Array<{
-      id: string;
-      body: string;
-      state: string;
-      authorId: string | null;
-    }> = [];
-    const seen = new Set<string>();
-    let cursor: string | null = null;
-    let head:
-      | {
-          id: string;
-          isResolved: boolean;
-          resolvedBy: string | null;
-          latest: string | null;
-          prId: string;
-          prNumber: number;
-          repositoryId: string;
-        }
-      | undefined;
-    for (let count = 0; count < 20; count++) {
-      const { node } = z
-        .object({
-          node: z.object({
-            id: name,
-            isResolved: z.boolean(),
-            resolvedBy: z.object({ id: name }).nullable(),
-            pullRequest: z.object({
-              id: name,
-              number: z.number().int().positive(),
-              repository: z.object({ id: name }),
-            }),
-            latestComment: z.object({ nodes: z.array(z.object({ id: name })) }),
-            comments: z.object({
-              nodes: z.array(
-                z.object({
-                  id: name,
-                  body: z.string(),
-                  state: name,
-                  author: z
-                    .object({ __typename: name, id: name.optional() })
-                    .nullable(),
-                }),
-              ),
-              pageInfo: page,
-            }),
-          }),
-        })
-        .parse(
-          await this.graph(deliveryDocuments.CabDeliveryThread, {
-            id,
-            after: cursor,
-          }),
-        );
-      if (node.id !== id) throw new Error("provider-thread-mismatch");
-      head = {
-        id: node.id,
-        isResolved: node.isResolved,
-        resolvedBy: node.resolvedBy?.id ?? null,
-        latest: node.latestComment.nodes[0]?.id ?? null,
-        prId: node.pullRequest.id,
-        prNumber: node.pullRequest.number,
-        repositoryId: node.pullRequest.repository.id,
-      };
-      for (const c of node.comments.nodes)
-        comments.push({
-          id: c.id,
-          body: c.body,
-          state: c.state,
-          authorId: c.author?.id ?? null,
-        });
-      if (!all || !node.comments.pageInfo.hasNextPage)
-        return { ...head, comments };
-      cursor = node.comments.pageInfo.endCursor;
-      if (!cursor || seen.has(cursor)) break;
-      seen.add(cursor);
-    }
-    throw new Error("provider-thread-pagination-incomplete");
   }
   async inspectClosedIssue(target: {
     repositoryId: string;
@@ -1341,19 +1232,6 @@ export class GitHubHttpDeliveryProvider
       (a, b) =>
         a.kind.localeCompare(b.kind) || a.nodeId.localeCompare(b.nodeId),
     );
-    const retarget =
-      identity.recordedBaseRef !== undefined &&
-      identity.recordedBaseRef !== raw.base.ref
-        ? {
-            fromRef: identity.recordedBaseRef,
-            priorMerged: await this.priorMerged(
-              repo,
-              identity.repositoryId,
-              identity.recordedBaseRef,
-              raw.base.ref,
-            ),
-          }
-        : undefined;
     return prObservationSchema.parse({
       repositoryId: identity.repositoryId,
       nodeId: raw.node_id,
@@ -1381,59 +1259,7 @@ export class GitHubHttpDeliveryProvider
             )
             .map((i) => i.id),
       allowedMethods,
-      ...(retarget ? { retarget } : {}),
     });
-  }
-  /**
-   * Whether the change request that was the base (the pull requests of branch `ref` in this repository)
-   * is merged into `into`, the new base: at least one is, and none is open. A read that fails reads as not merged.
-   */
-  private async priorMerged(
-    repo: { path: string; owner: string },
-    repositoryId: string,
-    ref: string,
-    into: string,
-  ): Promise<boolean> {
-    try {
-      const lower = (
-        await this.pages(
-          `${repo.path}/pulls?state=all&head=${encodeURIComponent(`${repo.owner}:${ref}`)}&per_page=100`,
-        )
-      )
-        .map((v) =>
-          z
-            .object({
-              state: name,
-              merged_at: name.nullable(),
-              head: z.object({
-                ref: name,
-                repo: z.object({ node_id: name }).nullable(),
-              }),
-              base: z.object({ ref: name }),
-            })
-            .parse(v),
-        )
-        .filter(
-          (p) => p.head.ref === ref && p.head.repo?.node_id === repositoryId,
-        );
-      return (
-        lower.some((p) => p.merged_at !== null && p.base.ref === into) &&
-        !lower.some((p) => p.state === "open")
-      );
-    } catch {
-      return false;
-    }
-  }
-  private assertThreadOn(
-    thread: { prId: string; prNumber: number; repositoryId: string },
-    target: { repositoryId: string; nodeId: string; number: number },
-  ) {
-    if (
-      thread.prId !== target.nodeId ||
-      thread.prNumber !== target.number ||
-      thread.repositoryId !== target.repositoryId
-    )
-      throw new Error("provider-thread-mismatch");
   }
   async fetchBranch(repositoryId: string, request: BranchFetch) {
     return (await this.branchRemotes.verified(repositoryId)).fetchBranch(
@@ -1443,7 +1269,7 @@ export class GitHubHttpDeliveryProvider
   async preflight(
     action: ExternalAction,
     _policy: DeliveryPolicy,
-    publication?: PublicationContext | CreateContext,
+    publication?: PublicationContext,
     adoption?: AdoptionContext,
   ) {
     const repo = await this.repository(action.target.repositoryId);
@@ -1462,77 +1288,7 @@ export class GitHubHttpDeliveryProvider
           adoption,
         )),
       };
-    if (action.kind === "pr.create") {
-      const head = await this.ref(repo.path, action.target.headRef);
-      await this.ref(repo.path, action.target.baseRef);
-      if (head !== action.target.expectedHeadSha)
-        throw new Error("provider-head-changed");
-      // The actual requested base, so choosing another base cannot bypass the check.
-      const targetCheck = await checkPublicationTarget(
-        this.remoteAt(repo.path),
-        {
-          commonDirectory: null,
-          managed: false,
-          ...publication?.target,
-          branch: action.target.baseRef,
-        },
-        head,
-      );
-      return {
-        repositoryPath: repo.path,
-        repositoryId: action.target.repositoryId,
-        headSha: head,
-        targetCheck: { ...targetCheck },
-      };
-    }
-    if (
-      action.kind === "pr.thread.reply" ||
-      action.kind === "pr.thread.resolve"
-    ) {
-      const thread = await this.thread(action.target.threadNodeId, false);
-      this.assertThreadOn(thread, action.target);
-      if (
-        action.kind === "pr.thread.resolve" &&
-        (thread.isResolved ||
-          thread.latest !== action.expectedLatestCommentNodeId)
-      )
-        throw new Error("provider-thread-resolve-held");
-      return {
-        repositoryPath: repo.path,
-        threadNodeId: thread.id,
-        latestCommentNodeId: thread.latest,
-        isResolved: thread.isResolved,
-      };
-    }
-    if (action.kind.startsWith("pr.") && "expectedHeadSha" in action.target) {
-      const observation = await this.inspectPr({
-        repositoryId: action.target.repositoryId,
-        prNumber: action.target.number,
-        expectedPrNodeId: action.target.nodeId,
-        expectedHeadSha: action.target.expectedHeadSha,
-      });
-      if (
-        observation.headSha !== action.target.expectedHeadSha ||
-        observation.baseRef !== action.target.baseRef ||
-        observation.headRef !== action.target.headRef
-      )
-        throw new Error("provider-head-changed");
-      if (action.kind === "pr.merge" && observation.mergeBlockers.length)
-        throw new Error("provider-merge-gates-held");
-      // Only a PR an up-to-date rule holds, and that the host reports conflict-free, is updated.
-      if (
-        action.kind === "pr.update-branch" &&
-        (!observation.mergeBlockers.includes("strict-head-behind") ||
-          observation.mergeBlockers.includes("mergeability-unproved"))
-      )
-        throw new Error("provider-update-branch-held");
-      return {
-        repositoryPath: repo.path,
-        nodeId: observation.nodeId,
-        headSha: observation.headSha,
-      };
-    }
-    if (!("number" in action.target))
+    if (!isSubmittableAction(action) || !("number" in action.target))
       throw new Error("provider-target-invalid");
     const issue = await this.issue(repo.path, action.target);
     if (action.kind === "project.item.add")
@@ -1593,6 +1349,8 @@ export class GitHubHttpDeliveryProvider
       return publishBranch(record, a, this.branchRemotes);
     if (a.kind === "branch.adopt")
       return adoptBranchHead(record, a, this.branchRemotes);
+    // A kind only an earlier build took is never sent.
+    if (!isSubmittableAction(a)) throw new Error("provider-action-unsupported");
     try {
       const repo = {
         path: z
@@ -1601,7 +1359,6 @@ export class GitHubHttpDeliveryProvider
           .parse(record.beforeState?.repositoryPath),
       };
       const marker = `<!-- cab-operation:${record.operationId} -->`;
-      let readback = record;
       switch (a.kind) {
         case "issue.create":
           await this.request(`${repo.path}/issues`, "POST", {
@@ -1623,37 +1380,11 @@ export class GitHubHttpDeliveryProvider
             { body: `${a.body}\n\n${marker}` },
           );
           break;
-        case "issue.labels":
-          for (const label of a.remove)
-            try {
-              await this.request(
-                `${repo.path}/issues/${a.target.number}/labels/${encodeURIComponent(label)}`,
-                "DELETE",
-              );
-            } catch (error) {
-              // A label the issue does not carry is already removed.
-              if (!(error instanceof ProviderFailure && error.status === 404))
-                throw error;
-            }
-          if (a.add.length)
-            await this.request(
-              `${repo.path}/issues/${a.target.number}/labels`,
-              "POST",
-              { labels: a.add },
-            );
-          break;
         case "issue.edit":
           await this.request(
             `${repo.path}/issues/${a.target.number}`,
             "PATCH",
             a.fields,
-          );
-          break;
-        case "issue.close":
-          await this.request(
-            `${repo.path}/issues/${a.target.number}`,
-            "PATCH",
-            { state: "closed" },
           );
           break;
         case "project.field":
@@ -1664,90 +1395,13 @@ export class GitHubHttpDeliveryProvider
             option: a.optionNodeId,
           });
           break;
-        case "pr.create":
-          await this.request(`${repo.path}/pulls`, "POST", {
-            title: a.title,
-            body: `${a.body}\n\n${marker}`,
-            head: a.target.headRef,
-            base: a.target.baseRef,
-            draft: a.draft,
-          });
-          break;
-        case "pr.edit":
-          await this.request(
-            `${repo.path}/pulls/${a.target.number}`,
-            "PATCH",
-            a.fields,
-          );
-          break;
-        case "pr.ready":
-          await this.graph(deliveryDocuments.CabDeliveryReady, {
-            id: a.target.nodeId,
-          });
-          break;
-        case "pr.update-branch":
-          await this.request(
-            `${repo.path}/pulls/${a.target.number}/update-branch`,
-            "PUT",
-            { expected_head_sha: a.target.expectedHeadSha },
-          );
-          break;
-        case "pr.thread.reply":
-          await this.graph(deliveryDocuments.CabDeliveryThreadReply, {
-            thread: a.target.threadNodeId,
-            body: `${a.body}\n\n${marker}`,
-          });
-          break;
-        case "pr.thread.resolve":
-          await this.graph(deliveryDocuments.CabDeliveryThreadResolve, {
-            thread: a.target.threadNodeId,
-          });
-          break;
-        case "pr.merge": {
-          // The one merge write: nothing after it sends the request again, only reads it.
-          const sent = await this.mergeAsync(repo.path, a);
-          readback = {
-            ...record,
-            observation: {
-              state: "uncertain",
-              reason: "provider-merge-pending",
-              receipt: null,
-              mergeRequest: {
-                ...(sent.uuid ? { uuid: sent.uuid } : {}),
-                status: sent.status,
-              },
-              ...(sent.status === "failed" && sent.message
-                ? { hostReason: sent.message }
-                : {}),
-            },
-          };
-          break;
-        }
       }
       // The write response never establishes success.
-      return await this.inspectAction(readback);
+      return await this.inspectAction(record);
     } catch (error) {
-      // GitHub refuses a merge whose head or base moved; the re-attempt re-reads the gate first.
-      if (
-        a.kind === "pr.merge" &&
-        error instanceof ProviderFailure &&
-        (error.status === 405 || error.status === 409)
-      ) {
-        const hostReason = z
-          .object({ message: z.string().min(1) })
-          .safeParse(error.body).data?.message;
-        return {
-          state: "confirmed-failure",
-          reason: "merge-target-moved",
-          receipt: null,
-          retryable: true,
-          ...(hostReason ? { hostReason: hostReason.slice(0, 500) } : {}),
-        };
-      }
-      // Only a single-request rejection is definitive. Label removal is multi-effect.
+      // Only a single-request rejection is definitive.
       if (
         error instanceof ProviderFailure &&
-        a.kind !== "issue.labels" &&
         [400, 401, 403, 404, 405, 409, 422, 429].includes(error.status)
       )
         return {
@@ -1830,120 +1484,6 @@ export class GitHubHttpDeliveryProvider
     verified: async (repositoryId) =>
       this.remoteAt((await this.repository(repositoryId)).path),
   };
-  /** Sends the merge once, without a rule bypass; a 409 that names the pending request resolves to it. */
-  private async mergeAsync(
-    path: string,
-    a: Extract<ExternalAction, { kind: "pr.merge" }>,
-  ) {
-    const url = `${path}/pulls/${a.target.number}/merge-async`;
-    const version =
-      this.requestBoundary?.fixtureMergeApiVersion ?? "2022-11-28";
-    try {
-      const sent = asyncMergeSchema.parse(
-        (
-          await this.request(
-            url,
-            "PUT",
-            {
-              sha: a.target.expectedHeadSha,
-              merge_method: a.method,
-              bypass_rules: false,
-              ...(version === "2026-03-10"
-                ? { merge_action: "direct_merge" }
-                : {}),
-            },
-            version,
-          )
-        ).json,
-      );
-      return {
-        status: sent.status,
-        uuid: sent.details.uuid,
-        message: sent.details.message?.slice(0, 500),
-      };
-    } catch (error) {
-      const existing =
-        error instanceof ProviderFailure && error.status === 409
-          ? asyncMergeConflictSchema.safeParse(error.body)
-          : undefined;
-      if (!existing?.success) throw error;
-      return {
-        status: "pending" as const,
-        uuid: existing.data.details.uuid,
-        message: undefined,
-      };
-    }
-  }
-  /**
-   * A merge the pull request does not show yet. The recorded request is polled, never sent again;
-   * an `enqueued` request or an expired one is settled by the pull request itself.
-   */
-  private async mergeOutcome(
-    path: string,
-    a: Extract<ExternalAction, { kind: "pr.merge" }>,
-    record: DeliveryActionRecord,
-    prState: string,
-    moved = false,
-  ): Promise<ProviderActionObservation> {
-    const known = record.observation?.mergeRequest;
-    const uncertain = (
-      reason: string,
-      mergeRequest = known,
-    ): ProviderActionObservation => ({
-      state: "uncertain",
-      reason,
-      receipt: null,
-      ...(mergeRequest ? { mergeRequest } : {}),
-    });
-    const failed = (
-      mergeRequest: NonNullable<typeof known>,
-      hostReason: string | undefined,
-    ): ProviderActionObservation => ({
-      state: "confirmed-failure",
-      reason: "provider-merge-failed",
-      receipt: null,
-      mergeRequest,
-      ...(hostReason ? { hostReason } : {}),
-    });
-    if (!known) return uncertain("provider-merge-outcome-unknown");
-    if (known.status === "failed")
-      return failed(known, record.observation?.hostReason);
-    if (known.status === "enqueued")
-      return prState === "closed" && !moved
-        ? {
-            state: "confirmed-failure",
-            reason: "provider-merge-dequeued",
-            receipt: null,
-            mergeRequest: known,
-          }
-        : uncertain("provider-merge-enqueued");
-    // Only a pending request has an id to poll; without one the pull request alone settles it.
-    if (!known.uuid) return uncertain("provider-merge-outcome-unknown");
-    let polled: z.output<typeof asyncMergeSchema>;
-    try {
-      polled = asyncMergeSchema.parse(
-        (
-          await this.request(
-            `${path}/pulls/${a.target.number}/merge-async/${encodeURIComponent(known.uuid)}`,
-          )
-        ).json,
-      );
-    } catch (error) {
-      // The result expired: only the pull request can say more, and it did not show a merge.
-      if (error instanceof ProviderFailure && error.status === 404)
-        return uncertain("provider-merge-outcome-unknown");
-      throw error;
-    }
-    const mergeRequest = { uuid: known.uuid, status: polled.status };
-    if (polled.status === "failed")
-      return failed(mergeRequest, polled.details.message?.slice(0, 500));
-    return uncertain(
-      polled.status === "enqueued"
-        ? "provider-merge-enqueued"
-        : "provider-merge-pending",
-      mergeRequest,
-    );
-  }
   async inspectAction(
     record: DeliveryActionRecord,
   ): Promise<ProviderActionObservation> {
@@ -2032,194 +1572,13 @@ export class GitHubHttpDeliveryProvider
           matching[0].user.node_id === user.node_id
         )
           receipt = { nodeId: matching[0].node_id };
-      } else if (a.kind === "pr.thread.reply") {
-        const thread = await this.thread(a.target.threadNodeId, true);
-        this.assertThreadOn(thread, a.target);
-        const matching = thread.comments.filter((c) => c.body.includes(marker));
-        // A reply on the credential user's pending review is not yet visible.
-        if (
-          matching.length === 1 &&
-          matching[0]?.body === `${a.body}\n\n${marker}` &&
-          matching[0].state === "SUBMITTED" &&
-          matching[0].authorId === user.node_id
-        )
-          receipt = { nodeId: matching[0].id };
-      } else if (a.kind === "pr.thread.resolve") {
-        const thread = await this.thread(a.target.threadNodeId, false);
-        this.assertThreadOn(thread, a.target);
-        if (thread.isResolved && thread.resolvedBy === user.node_id)
-          receipt = { nodeId: thread.id };
-      } else if (a.kind === "pr.create") {
-        // GitHub filters by head owner:branch; the marker filter below keeps
-        // unrelated PRs (e.g. a deleted fork's null head.repo) out of strict parsing.
-        const head = encodeURIComponent(`${repo.owner}:${a.target.headRef}`);
-        const pulls = (
-          await this.pages(
-            `${repo.path}/pulls?state=all&head=${head}&base=${encodeURIComponent(a.target.baseRef)}&per_page=100`,
-          )
-        )
-          .filter((v) =>
-            z
-              .object({ body: z.string() })
-              .safeParse(v)
-              .data?.body.includes(marker),
-          )
-          .map((v) =>
-            z
-              .object({
-                node_id: name,
-                number: z.number().int().positive(),
-                title: z.string(),
-                body: z.string().nullable(),
-                draft: z.boolean(),
-                user: z.object({ node_id: name }),
-                head: z.object({
-                  sha,
-                  ref: name,
-                  // A deleted fork's head repository is null; it never matches.
-                  repo: z.object({ node_id: name }).nullable(),
-                }),
-                base: z.object({
-                  ref: name,
-                  repo: z.object({ node_id: name }),
-                }),
-              })
-              .parse(v),
-          );
-        const p = pulls[0];
-        if (
-          pulls.length === 1 &&
-          p &&
-          p.body === `${a.body}\n\n${marker}` &&
-          p.title === a.title &&
-          p.draft === a.draft &&
-          p.user.node_id === user.node_id &&
-          p.head.sha === a.target.expectedHeadSha &&
-          p.head.ref === a.target.headRef &&
-          p.base.ref === a.target.baseRef &&
-          p.head.repo?.node_id === a.target.repositoryId &&
-          p.base.repo.node_id === a.target.repositoryId
-        )
-          receipt = {
-            nodeId: p.node_id,
-            number: p.number,
-            headSha: p.head.sha,
-          };
-      } else if (a.kind.startsWith("pr.") && "expectedHeadSha" in a.target) {
-        const p = z
-          .object({
-            node_id: name,
-            number: z.number().int().positive(),
-            title: z.string(),
-            body: z.string().nullable(),
-            draft: z.boolean(),
-            merged: z.boolean(),
-            head: z.object({
-              sha,
-              ref: name,
-              repo: z.object({ node_id: name }),
-            }),
-            base: z.object({ ref: name, repo: z.object({ node_id: name }) }),
-            state: name,
-          })
-          .parse(
-            (await this.request(`${repo.path}/pulls/${a.target.number}`)).json,
-          );
-        if (
-          p.node_id !== a.target.nodeId ||
-          p.number !== a.target.number ||
-          p.head.repo.node_id !== a.target.repositoryId ||
-          p.base.repo.node_id !== a.target.repositoryId
-        )
-          throw new Error("provider-pr-mismatch");
-        // GitHub updates the branch later, by merging its base: only that merge commit proves the update.
-        if (a.kind === "pr.update-branch") {
-          if (p.head.sha === a.target.expectedHeadSha)
-            return {
-              state: "uncertain",
-              reason: "provider-update-branch-pending",
-              receipt: null,
-            };
-          // Only a merge from the base the action was authorised against proves it. While the PR targets
-          // another base the outcome waits, as the other readbacks do, until the retarget is accepted or undone.
-          const base = record.acceptedBaseRef ?? a.target.baseRef;
-          if (p.base.ref !== base) throw new Error("provider-pr-mismatch");
-          const [own, merged, ...rest] = z
-            .object({ parents: z.array(z.object({ sha })) })
-            .parse(
-              (await this.request(`${repo.path}/commits/${p.head.sha}`)).json,
-            ).parents;
-          const fromBase =
-            own?.sha === a.target.expectedHeadSha &&
-            merged !== undefined &&
-            !rest.length &&
-            ["ahead", "identical"].includes(
-              z
-                .object({ status: name })
-                .parse(
-                  (
-                    await this.request(
-                      `${repo.path}/compare/${merged.sha}...${encodeURIComponent(base)}`,
-                    )
-                  ).json,
-                ).status,
-            );
-          // Any other head settles the action, so the next observation records it as an outside change.
-          return p.head.ref === a.target.headRef && fromBase
-            ? {
-                state: "confirmed-success",
-                reason: null,
-                receipt: {
-                  nodeId: p.node_id,
-                  number: p.number,
-                  headSha: p.head.sha,
-                },
-              }
-            : {
-                state: "confirmed-failure",
-                reason: "provider-update-branch-superseded",
-                receipt: null,
-              };
-        }
-        const moved =
-          p.head.sha !== a.target.expectedHeadSha ||
-          p.head.ref !== a.target.headRef ||
-          p.base.ref !== (record.acceptedBaseRef ?? a.target.baseRef);
-        // A pull request that moved off the merge target never confirms it, but its recorded merge request can still fail.
-        if (moved && a.kind === "pr.merge")
-          return await this.mergeOutcome(repo.path, a, record, p.state, true);
-        if (moved) throw new Error("provider-pr-mismatch");
-        const matches =
-          a.kind === "pr.ready"
-            ? !p.draft
-            : a.kind === "pr.merge"
-              ? p.merged
-              : a.kind === "pr.edit"
-                ? (a.fields.title === undefined ||
-                    p.title === a.fields.title) &&
-                  (a.fields.body === undefined || p.body === a.fields.body)
-                : false;
-        if (matches)
-          receipt = {
-            nodeId: p.node_id,
-            number: p.number,
-            headSha: p.head.sha,
-            merged: p.merged,
-          };
-        else if (a.kind === "pr.merge")
-          return await this.mergeOutcome(repo.path, a, record, p.state);
       } else if ("number" in a.target) {
         const issue = await this.issue(repo.path, a.target);
         let matches = false;
-        if (a.kind === "issue.close") matches = issue.state === "closed";
         if (a.kind === "issue.edit")
           matches =
             (a.fields.title === undefined || issue.title === a.fields.title) &&
             (a.fields.body === undefined || issue.body === a.fields.body);
-        if (a.kind === "issue.labels")
-          matches =
-            a.add.every((l) => hasLabel(issue.labels, l)) &&
-            a.remove.every((l) => !hasLabel(issue.labels, l));
         if (a.kind === "project.field")
           matches = (await this.projectField(a)) === a.optionNodeId;
         if (matches)
@@ -2239,13 +1598,7 @@ export class GitHubHttpDeliveryProvider
         state: "uncertain",
         reason: "provider-readback-unavailable",
         receipt: null,
-        // A readback failure never forgets the code host's merge request, nor that Git reported the push done.
-        ...(record.observation?.mergeRequest
-          ? { mergeRequest: record.observation.mergeRequest }
-          : {}),
-        ...(record.observation?.hostReason
-          ? { hostReason: record.observation.hostReason }
-          : {}),
+        // A readback failure never forgets that Git reported the push done.
         ...(record.observation?.pushed ? { pushed: true } : {}),
         ...(record.observation?.rejected ? { rejected: true } : {}),
         ...(record.observation?.ambiguous ? { ambiguous: true } : {}),

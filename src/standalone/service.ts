@@ -249,10 +249,7 @@ import {
   assertDeliveryArguments,
   unresolvedThreadSummary,
 } from "./delivery.js";
-import {
-  DeliveryActionHeldError,
-  DeliveryHoldError,
-} from "../core/domain-errors.js";
+import { DeliveryHoldError } from "../core/domain-errors.js";
 import { StatusMappingStore } from "../core/status-mapping.js";
 import { StatusMappingWriter, statusMappingEvent } from "./status-mapping.js";
 import { type PushWorkspace, verifyTaskPush } from "./push-verification.js";
@@ -443,7 +440,6 @@ import {
   type WorkspaceCleanupResult,
   type WorkspaceTrimResult,
   WorkspaceManager,
-  taskRepositoryBase,
   type WorkspaceManagerOptions,
 } from "./workspaces.js";
 
@@ -1474,7 +1470,7 @@ export class StandaloneService {
             ? { fetchBranch: this.options.delivery.fetchBranch }
             : {}),
           issueTrackerFactories: {
-            jira: (projectId, _policy, instance) =>
+            jira: (_projectId, _policy, instance) =>
               new JiraIssueTrackerWriter(
                 () =>
                   resolveJiraAccess(
@@ -1483,7 +1479,6 @@ export class StandaloneService {
                       .find((c) => c.instance === instance),
                   ),
                 this.options.issueTrackers?.jiraFetcher,
-                statusMappings.jiraDoneStatus(projectId),
               ),
             ...this.options.delivery?.issueTrackerFactories,
           },
@@ -1552,71 +1547,12 @@ export class StandaloneService {
             if (isServiceDeliveryCaller(caller)) return;
             // Its removal lease, generation and task are checked by `authorizeDelivery`.
             if (isWorkspaceRemovalCaller(caller)) return;
-            if (
-              request &&
-              (request.action.kind === "pr.merge" ||
-                request.action.kind === "issue.close")
-            ) {
-              const reasons = coordination.deliveryActionBlockers(
-                caller,
-                request.action.reviewedResultIds,
-                request.operationId,
-              );
-              if ((this.callbacks.get(caller.workId)?.size ?? 0) > 1)
-                reasons.push("unfinished-callback");
-              if (request.action.kind === "pr.merge") {
-                const binding = deliveryStore.delivery(caller.taskId),
-                  target = request.action.target;
-                if (
-                  !binding ||
-                  binding.observation.nodeId !== target.nodeId ||
-                  binding.observation.repositoryId !== target.repositoryId ||
-                  binding.observation.number !== target.number ||
-                  binding.observation.headSha !== target.expectedHeadSha ||
-                  binding.baseChange ||
-                  binding.acceptedBaseRef !== target.baseRef
-                )
-                  reasons.push("merge-target-not-current-delivery");
-                // A PR stacked before stacking was removed targets another task's branch: merging
-                // it would land in that branch, not the repository's.
-                else if (
-                  db
-                    .prepare(
-                      "SELECT 1 FROM delivery_task_branches WHERE repositoryId=? AND branch=? AND taskId<>?",
-                    )
-                    .get(
-                      binding.observation.repositoryId,
-                      binding.acceptedBaseRef,
-                      caller.taskId,
-                    )
-                )
-                  reasons.push("merge-target-is-task-branch");
-              } else {
-                const imported = domain.importedTask(caller.taskId);
-                if (
-                  !imported ||
-                  imported.nodeId !== request.action.target.nodeId ||
-                  imported.repositoryId !== request.action.target.repositoryId
-                )
-                  reasons.push("closure-target-not-task-issue");
-              }
-              if (reasons.length)
-                // Mostly the request's own reviewed results or target, which the agent can correct.
-                throw new DeliveryActionHeldError(
-                  [...new Set(reasons)].slice(0, 32),
-                );
-            }
           },
           taskVersion: (taskId) => Number(domain.task(taskId).version),
           leadAssignmentId: (taskId) =>
             String(
               domain.leadBindings().find((b) => b.taskId === taskId)
                 ?.assignmentId ?? "",
-            ),
-          observedPr: (taskId, observation) =>
-            coordination.supersedePrApprovalsWithinTransaction(
-              taskId,
-              observation,
             ),
           feedback: (taskId, reason, identity) => {
             if (
@@ -1631,9 +1567,6 @@ export class StandaloneService {
             return false;
           },
           taskWorkspace,
-          remoteBaseBranch: (taskId, repositoryId) =>
-            taskRepositoryBase(workspaceBindings, taskId, repositoryId, null) ??
-            null,
           projectWrite: (taskId, run) =>
             this.withProjectWrite(
               taskProjectId(db, taskId),

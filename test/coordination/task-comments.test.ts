@@ -53,10 +53,9 @@ test("operator issue.comment uses server-owned imported identity, rejects spoofi
         {
           operationId: randomUUID(),
           action: {
-            kind: "issue.labels",
+            kind: "project.item.add",
             target: { nodeId: "I1", repositoryId: "R1", number: 1 },
-            add: ["other"],
-            remove: [],
+            projectNodeId: "P1",
           },
         },
         caller,
@@ -71,10 +70,9 @@ test("operator issue.comment uses server-owned imported identity, rejects spoofi
       {
         operationId: randomUUID(),
         action: {
-          kind: "issue.labels",
+          kind: "project.item.add",
           target: { nodeId: "I1", repositoryId: "R1", number: 1 },
-          add: ["other"],
-          remove: [],
+          projectNodeId: "P1",
         },
       },
       caller,

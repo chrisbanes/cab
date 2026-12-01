@@ -1,10 +1,6 @@
 import assert from "node:assert/strict";
-import {
-  syntheticWorkspace,
-  unchangedTargetFetch,
-} from "../fixtures/branch-fetch.js";
+import { unchangedTargetFetch } from "../fixtures/branch-fetch.js";
 import { test } from "node:test";
-import type { DeliveryPolicy } from "../../src/core/delivery.js";
 import { GitLabDiscoveryReader } from "../../src/standalone/gitlab-discovery.js";
 import { GitLabHttpDeliveryProvider } from "../../src/standalone/gitlab-delivery.js";
 import {
@@ -173,7 +169,6 @@ const identity = {
   expectedPrNodeId: "9001",
   expectedHeadSha: "2".repeat(40),
 };
-const policy = { requiredChecks: [] } as unknown as DeliveryPolicy;
 function provider(rateLimit: RateLimitPolicy) {
   const remote = scriptedGitLabRemote({ repositoryId: "42" });
   remote.state.project = { id: 42, path_with_namespace: "group/sub/app" };
@@ -210,54 +205,6 @@ test("delivery reads wait out a 429 and then succeed, and give up past the bound
       ? limited({ "retry-after": "1" })
       : undefined;
   await assert.rejects(stuck.provider.inspectPr(identity), /provider-http-429/);
-});
-
-test("a write answered 429 is sent again once, and the merge request exists once", async () => {
-  const w = provider({ sleep: async () => {} });
-  w.remote.state.mergeRequests.length = 0;
-  let limitedOnce = 1;
-  w.remote.state.intercept = (method, path) =>
-    method === "POST" && path.endsWith("/merge_requests") && limitedOnce-- > 0
-      ? limited({ "retry-after": "1" })
-      : undefined;
-  const action = {
-    kind: "pr.create",
-    target: {
-      repositoryId: "42",
-      baseRef: "main",
-      headRef: "cab/abcd1234-task",
-      expectedHeadSha: "2".repeat(40),
-    },
-    title: "Change",
-    body: "Body",
-    draft: false,
-  } as never;
-  const before = await w.provider.preflight(action, policy, {
-    target: syntheticWorkspace,
-  });
-  const done = await w.provider.performAction({
-    operationId: "11111111-1111-4111-8111-111111111111",
-    request: { operationId: "11111111-1111-4111-8111-111111111111", action },
-    binding: {
-      projectId: "p",
-      taskId: "t",
-      assignmentId: "a",
-      taskVersion: 1,
-      assignmentVersion: 1,
-      workId: "w",
-      workRevision: 1,
-      conversationRevision: 1,
-    },
-    policyVersion: 1,
-    state: "attempting",
-    attempts: 1,
-    beforeState: before,
-    observation: null,
-    createdAt: 1,
-    updatedAt: 1,
-  } as never);
-  assert.equal(done.state, "confirmed-success");
-  assert.equal(w.remote.state.mergeRequests.length, 1);
 });
 
 test("discovery reads wait out a 429 too, and report the rate limit once the bounds are spent", async () => {

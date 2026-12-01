@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { createOperatorFixture } from "./operator-web.js";
 import { seedReviewTask } from "./task-review.js";
+import { recordLegacyBinding } from "./legacy-delivery-action.js";
 export async function seedDeliveryCoverage(
   f: Awaited<ReturnType<typeof createOperatorFixture>>,
 ) {
@@ -55,7 +56,9 @@ export async function seedDeliveryCoverage(
     allowedMethods: ["squash" as const],
   };
   const store = f.service.delivery();
-  store.registerPrWithinTransaction(caller, observation, task.assignmentId);
+  f.seedPersistedState((db) =>
+    recordLegacyBinding(db, caller, observation, task.assignmentId),
+  );
   // All actions use the real store's denied path; no grant, provider or task effect.
   for (let i = 0; i < 131; i++) {
     const action = store.prepareAction(

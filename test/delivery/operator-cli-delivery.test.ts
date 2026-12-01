@@ -11,6 +11,7 @@ import {
   startCliService,
 } from "../fixtures/operator-cli.js";
 import { labelAndFieldReady } from "../fixtures/task-publication.js";
+import { recordLegacyBinding } from "../fixtures/legacy-delivery-action.js";
 
 // biome-ignore lint/suspicious/noExplicitAny: parsed CLI envelopes are asserted structurally
 type Json = Record<string, any>;
@@ -85,8 +86,9 @@ test("delivery get lists registered change requests with their state, and marks 
   const store = w.f.service.delivery();
   const observation = store.changeRequests(w.f.taskId)[0]!.observation;
   const assignment = w.f.service.domain().assignments(w.f.taskId)[0]!;
-  store.transaction(() =>
-    store.registerPrWithinTransaction(
+  w.f.seedPersistedState((db) =>
+    recordLegacyBinding(
+      db,
       {
         projectId: w.f.projectId,
         taskId: w.f.taskId,

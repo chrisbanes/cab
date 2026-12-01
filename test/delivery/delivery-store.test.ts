@@ -109,7 +109,8 @@ test("immutable intents precede effects and reject denied, readiness, and change
       ).state,
       "denied",
     );
-    assert.equal(
+    // A kind only an earlier build took is refused before anything is recorded.
+    assert.throws(() =>
       delivery.prepareAction(
         {
           operationId: randomUUID(),
@@ -122,8 +123,7 @@ test("immutable intents precede effects and reject denied, readiness, and change
         },
         binding,
         false,
-      ).state,
-      "denied",
+      ),
     );
     const field = {
       kind: "project.field" as const,

@@ -10,6 +10,7 @@ import {
   createReleaseDeliveryFixture,
   until,
 } from "../fixtures/delivery-integration.js";
+import { recordLegacyBinding } from "../fixtures/legacy-delivery-action.js";
 
 /** An agent action left in `state` by the build before agents delivered themselves. */
 function agentAction(
@@ -71,16 +72,10 @@ test("upgrading turns a guarded PR binding into an agent-owned change request ca
       workRevision: 1,
       conversationRevision: 1,
     };
-    f.seedPersistedState((db) =>
-      db.prepare("DELETE FROM delivery_change_requests").run(),
-    );
-    store.transaction(() =>
-      store.registerPrWithinTransaction(
-        caller,
-        observation,
-        caller.assignmentId,
-      ),
-    );
+    f.seedPersistedState((db) => {
+      db.prepare("DELETE FROM delivery_change_requests").run();
+      recordLegacyBinding(db, caller, observation, caller.assignmentId);
+    });
     // Task branches with a recorded outside head, which nothing could clear after the upgrade: this
     // task's, and another task's that never had a binding.
     const otherTaskId = randomUUID();
@@ -176,8 +171,9 @@ test("a task reopened after its guarded PR merged stays open after the upgrade, 
       ).run();
     });
     // The PR merged and the operator reopened the task: its binding still shows the merge.
-    store.transaction(() =>
-      store.registerPrWithinTransaction(
+    f.seedPersistedState((db) =>
+      recordLegacyBinding(
+        db,
         {
           projectId: f.projectId,
           taskId: f.taskId,

@@ -22,8 +22,6 @@ const maxPages = 100;
 const markerKey = "cab-operation";
 const supported: readonly ExternalAction["kind"][] = [
   "issue.comment",
-  "issue.labels",
-  "issue.close",
   "issue.status",
 ];
 
@@ -143,16 +141,14 @@ const unproved = (
 ): ProviderActionObservation => ({ state: "uncertain", reason, receipt: null });
 
 /**
- * Jira Cloud comments, labels and closure for the delivery lifecycle. A write response proves
- * nothing: the effect is read back from Jira, and a closure counts only as a status history
- * entry by the credential user. The credential is resolved on every call.
+ * Jira Cloud comments and mapped status writes for the delivery lifecycle. A write response proves
+ * nothing: the effect is read back from Jira, and cab's own earlier closure counts only as a status
+ * history entry by the credential user. The credential is resolved on every call.
  */
 export class JiraIssueTrackerWriter implements IssueTrackerWriter {
   constructor(
     private readonly access: () => ReturnType<typeof resolveJiraAccess>,
     private readonly fetcher: typeof fetch = fetch,
-    /** The status the project's mapping moves a finished task to: `issue.close` prefers the transition to it. */
-    private readonly mappedDoneStatus: string | null = null,
   ) {}
 
   supportsAction(kind: ExternalAction["kind"]): boolean {
@@ -233,31 +229,7 @@ export class JiraIssueTrackerWriter implements IssueTrackerWriter {
       state: isDone(issue) ? "closed" : "open",
     };
     if (action.kind === "issue.comment") markdownToAdf(action.body);
-    if (
-      action.kind === "issue.labels" &&
-      [...action.add, ...action.remove].some((l) => /\s/.test(l))
-    )
-      throw new Error("provider-label-invalid");
-    if (action.kind !== "issue.close") return before;
-    if (before.state !== "open") throw new Error("provider-issue-not-open");
-    const done = (await this.transitions(access, issue.id)).filter(
-      (t) => t.to.statusCategory.key === "done",
-    );
-    // The mapping's done status, when a Done-category transition reaches it, is the one to take.
-    const mapped = done.filter((t) => t.to.id === this.mappedDoneStatus);
-    const [transition] = mapped.length ? mapped : done;
-    if ((mapped.length || done.length) !== 1 || !transition)
-      throw new Error("provider-transition-ambiguous");
-    const newest = Math.max(
-      0,
-      ...(await this.changelog(access, issue.id)).map((h) => Number(h.id)),
-    );
-    return {
-      ...before,
-      transitionId: transition.id,
-      targetStatusId: transition.to.id,
-      changelogHighWater: String(newest),
-    };
+    return before;
   }
 
   private async transitions(access: JiraAccess, issueId: string) {
@@ -320,22 +292,6 @@ export class JiraIssueTrackerWriter implements IssueTrackerWriter {
               },
             },
           };
-        case "issue.labels":
-          return {
-            path: `/issue/${before.issueId}`,
-            init: {
-              method: "PUT" as const,
-              body: {
-                update: {
-                  labels: [
-                    ...a.add.map((add) => ({ add })),
-                    ...a.remove.map((remove) => ({ remove })),
-                  ],
-                },
-              },
-            },
-          };
-        case "issue.close":
         case "issue.status":
           return {
             path: `/issue/${before.issueId}/transitions`,
@@ -390,13 +346,9 @@ export class JiraIssueTrackerWriter implements IssueTrackerWriter {
       const receipt =
         a.kind === "issue.comment"
           ? await this.commentReceipt(access, record, a.body, before)
-          : a.kind === "issue.labels"
-            ? await this.labelsReceipt(access, a, before)
-            : a.kind === "issue.close"
-              ? await this.closeReceipt(access, a, before)
-              : a.kind === "issue.status"
-                ? await this.statusReceipt(access, a, before)
-                : null;
+          : a.kind === "issue.status"
+            ? await this.statusReceipt(access, a, before)
+            : null;
       return actionObservationSchema.parse({
         state: receipt ? "confirmed-success" : "uncertain",
         reason: receipt ? null : "provider-effect-unproved",
@@ -460,19 +412,6 @@ export class JiraIssueTrackerWriter implements IssueTrackerWriter {
       : null;
   }
 
-  private async labelsReceipt(
-    access: JiraAccess,
-    a: Extract<ExternalAction, { kind: "issue.labels" }>,
-    before: Before,
-  ) {
-    const issue = await this.issue(access, a.target, before.issueId);
-    // Jira labels are case-sensitive.
-    return a.add.every((l) => issue.fields.labels.includes(l)) &&
-      a.remove.every((l) => !issue.fields.labels.includes(l))
-      ? { nodeId: issue.id, number: a.target.number }
-      : null;
-  }
-
   /** The issue shows the status the preflight recorded as the target: the one an independent read proves. */
   private async statusReceipt(
     access: JiraAccess,
@@ -484,37 +423,6 @@ export class JiraIssueTrackerWriter implements IssueTrackerWriter {
     const issue = await this.issue(access, a.target, before.issueId);
     return issue.fields.status.id === a.statusId
       ? { nodeId: issue.id, number: a.target.number }
-      : null;
-  }
-
-  /**
-   * The issue is Done and exactly one status history since preflight moved it to the recorded
-   * target, made by the credential user.
-   */
-  private async closeReceipt(
-    access: JiraAccess,
-    a: Extract<ExternalAction, { kind: "issue.close" }>,
-    before: Before,
-  ) {
-    if (
-      !before.accountId ||
-      !before.targetStatusId ||
-      before.changelogHighWater === undefined
-    )
-      throw new Error("provider-before-state-invalid");
-    const issue = await this.issue(access, a.target, before.issueId);
-    const since = (await this.changelog(access, issue.id)).filter(
-      (h) =>
-        Number(h.id) > Number(before.changelogHighWater) &&
-        h.items.some((i) => i.field === "status"),
-    );
-    const [history] = since;
-    return isDone(issue) &&
-      since.length === 1 &&
-      history &&
-      history.author?.accountId === before.accountId &&
-      movedTo(history, before.targetStatusId)
-      ? { nodeId: issue.id, number: a.target.number, issueClosed: true }
       : null;
   }
 

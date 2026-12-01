@@ -130,10 +130,12 @@ test("provider rejects a non-comment operator action as typed policy before netw
     policyVersion: 2,
   };
   record.request.action = {
-    kind: "issue.labels",
+    kind: "project.field",
     target: { repositoryId: "R1", nodeId: "I7", number: 7 },
-    add: ["progress"],
-    remove: [],
+    projectNodeId: "P1",
+    itemNodeId: "ITEM1",
+    fieldNodeId: "F1",
+    optionNodeId: "O1",
   };
   await assert.rejects(
     provider.performAction(record),
@@ -394,71 +396,6 @@ function prProviderFixture(change: Record<string, unknown> = {}) {
     },
   };
 }
-test("HTTP provider holds actual classic queue/strict/deployment and unsupported effective update rules", async () => {
-  for (const [change, reason] of [
-    [{ isMergeQueueEnabled: true }, "merge-queue-required"],
-    [
-      {
-        mergeStateStatus: "BEHIND",
-        baseRef: {
-          target: { oid: "2".repeat(40) },
-          branchProtectionRule: {
-            requiresDeployments: false,
-            requiredDeploymentEnvironments: [],
-            requiresStrictStatusChecks: true,
-          },
-        },
-      },
-      "strict-head-behind",
-    ],
-    [
-      {
-        baseRef: {
-          target: { oid: "2".repeat(40) },
-          branchProtectionRule: {
-            requiresDeployments: true,
-            requiredDeploymentEnvironments: ["production"],
-            requiresStrictStatusChecks: false,
-          },
-        },
-      },
-      "deployment-production-unproved",
-    ],
-  ] as const) {
-    const f = prProviderFixture(change);
-    const observation = await f.provider.inspectPr(f.identity);
-    assert.ok(observation.mergeBlockers.includes(reason));
-    await assert.rejects(
-      () =>
-        f.provider.preflight(
-          {
-            kind: "pr.merge",
-            target: {
-              repositoryId: "R1",
-              number: 7,
-              nodeId: "P7",
-              baseRef: "main",
-              headRef: "cb/change",
-              expectedHeadSha: f.identity.expectedHeadSha,
-            },
-            method: "squash",
-            reviewedResultIds: [],
-          },
-          f.policy,
-        ),
-      /gates-held/,
-    );
-    assert.equal(f.getWrites(), 0);
-  }
-  const f = prProviderFixture();
-  f.setRules([{ type: "update" }]);
-  assert.ok(
-    (await f.provider.inspectPr(f.identity)).mergeBlockers.includes(
-      "unsupported-rule-update",
-    ),
-  );
-  assert.equal(f.getWrites(), 0);
-});
 test("HTTP exact-head observation rejects app spoofing, missing data and malformed classic queue", async () => {
   const f = prProviderFixture();
   assert.deepEqual((await f.provider.inspectPr(f.identity)).mergeBlockers, []);
@@ -518,29 +455,12 @@ test("effective pull-request merge methods and conversation requirements constra
   assert.ok(p.mergeBlockers.includes("unresolved-review-thread"));
 });
 
-const mergeAction = (method: "merge" | "squash"): ExternalAction => ({
-  kind: "pr.merge",
-  target: {
-    repositoryId: "R1",
-    number: 7,
-    nodeId: "P7",
-    baseRef: "main",
-    headRef: "cb/change",
-    expectedHeadSha: "1".repeat(40),
-  },
-  method,
-  reviewedResultIds: [],
-});
 test("a merge with no required checks is held, and a code-host check removed between reads brings the hold back", async () => {
   const f = prProviderFixture();
   f.setRules([]);
   const none = await f.provider.inspectPr(f.identity);
   assert.deepEqual(none.mergeBlockers, ["no-required-checks"]);
   assert.deepEqual(none.requiredChecks, []);
-  await assert.rejects(
-    f.provider.preflight(mergeAction("squash"), f.policy),
-    /gates-held/,
-  );
   const ruleset = {
     type: "required_status_checks",
     parameters: {
@@ -588,10 +508,6 @@ test("a classic protection rule GitHub reports but cab cannot read holds the mer
       "classic-protection-unproved",
     ),
   );
-  await assert.rejects(
-    f.provider.preflight(mergeAction("squash"), f.policy),
-    /gates-held/,
-  );
   assert.equal(f.getWrites(), 0);
 });
 test("a base that advanced blocks only under an up-to-date rule, and a missing base ref blocks", async () => {
@@ -604,7 +520,6 @@ test("a base that advanced blocks only under an up-to-date rule, and a missing b
     (await clean.provider.inspectPr(clean.identity)).mergeBlockers,
     [],
   );
-  await clean.provider.preflight(mergeAction("squash"), clean.policy);
   const classic = prProviderFixture({
     ...advanced,
     baseRef: {
@@ -635,10 +550,6 @@ test("a base that advanced blocks only under an up-to-date rule, and a missing b
         "strict-head-behind",
       ),
     );
-    await assert.rejects(
-      f.provider.preflight(mergeAction("squash"), f.policy),
-      /gates-held/,
-    );
   }
   const conflicting = prProviderFixture({
     ...advanced,
@@ -655,151 +566,8 @@ test("a base that advanced blocks only under an up-to-date rule, and a missing b
       "base-ref-missing",
     ),
   );
-  await assert.rejects(
-    missing.provider.preflight(mergeAction("squash"), missing.policy),
-    /gates-held/,
-  );
   for (const f of [clean, classic, ruleset, conflicting, missing])
     assert.equal(f.getWrites(), 0);
-});
-test("a merge GitHub refuses because its head or base moved is a retryable confirmed failure", async () => {
-  const f = prProviderFixture();
-  const refused = (status: number) =>
-    f.setWrite(() =>
-      Response.json({ message: "Head branch was modified" }, { status }),
-    );
-  for (const status of [405, 409]) {
-    refused(status);
-    const record = commentRecord();
-    record.request = {
-      operationId: record.operationId,
-      action: mergeAction("squash"),
-    };
-    assert.deepEqual(await f.provider.performAction(record), {
-      state: "confirmed-failure",
-      reason: "merge-target-moved",
-      receipt: null,
-      retryable: true,
-      hostReason: "Head branch was modified",
-    });
-  }
-  // Only the merge reads a refusal as a moved target.
-  refused(409);
-  assert.deepEqual(await f.provider.performAction(commentRecord()), {
-    state: "confirmed-failure",
-    reason: "provider-http-409",
-    receipt: null,
-  });
-});
-const updateAction: ExternalAction = {
-  kind: "pr.update-branch",
-  target: {
-    repositoryId: "R1",
-    number: 7,
-    nodeId: "P7",
-    baseRef: "main",
-    headRef: "cb/change",
-    expectedHeadSha: "1".repeat(40),
-  },
-};
-test("pr.update-branch is sent only for a conflict-free PR an up-to-date rule holds as behind", async () => {
-  const strictRule = {
-    type: "required_status_checks",
-    parameters: {
-      strict_required_status_checks_policy: true,
-      required_status_checks: [],
-    },
-  };
-  for (const [change, strict] of [
-    [{}, true],
-    [{ mergeStateStatus: "BEHIND" }, false],
-    [{ mergeStateStatus: "BEHIND", mergeable: "CONFLICTING" }, true],
-  ] as const) {
-    const f = prProviderFixture(change);
-    if (strict) f.setRules([strictRule]);
-    await assert.rejects(
-      f.provider.preflight(updateAction, f.policy),
-      /update-branch-held/,
-      JSON.stringify(change),
-    );
-    assert.equal(f.getWrites(), 0);
-  }
-  const f = prProviderFixture({ mergeStateStatus: "BEHIND" });
-  f.setRules([strictRule]);
-  await f.provider.preflight(updateAction, f.policy);
-  f.setWrite(() =>
-    Response.json(
-      { message: "Updating pull request branch." },
-      { status: 202 },
-    ),
-  );
-  const record = commentRecord();
-  record.request = { operationId: record.operationId, action: updateAction };
-  // GitHub updates the branch later, so the write alone proves nothing.
-  assert.deepEqual(await f.provider.performAction(record), {
-    state: "uncertain",
-    reason: "provider-update-branch-pending",
-    receipt: null,
-  });
-  assert.deepEqual(f.sent, [
-    `PUT /repos/org/repo/pulls/7/update-branch ${JSON.stringify({ expected_head_sha: "1".repeat(40) })}`,
-  ]);
-  const updated = "4".repeat(40);
-  f.raw.head.sha = updated;
-  // A plain commit on the old head, a merge of something off the base, or parents out of order is not the update.
-  const superseded = {
-    state: "confirmed-failure",
-    reason: "provider-update-branch-superseded",
-    receipt: null,
-  };
-  for (const [parents, status] of [
-    [["1".repeat(40)], "ahead"],
-    [["2".repeat(40), "1".repeat(40)], "ahead"],
-    [["1".repeat(40), "2".repeat(40)], "diverged"],
-  ] as const) {
-    f.setParents([...parents]);
-    f.setCompareStatus(status);
-    assert.deepEqual(
-      await f.provider.inspectAction(record),
-      superseded,
-      JSON.stringify(parents),
-    );
-  }
-  f.setCompareStatus("ahead");
-  f.setParents(["1".repeat(40), "2".repeat(40)]);
-  // Retargeted while pending: unproved until cab accepts the new base, then judged against it.
-  f.raw.base.ref = "release";
-  assert.deepEqual(await f.provider.inspectAction(record), {
-    state: "uncertain",
-    reason: "provider-readback-unavailable",
-    receipt: null,
-  });
-  assert.deepEqual(
-    await f.provider.inspectAction({ ...record, acceptedBaseRef: "release" }),
-    {
-      state: "confirmed-success",
-      reason: null,
-      receipt: { nodeId: "P7", number: 7, headSha: updated },
-    },
-  );
-  assert.match(f.compared.at(-1) ?? "", /\.\.\.release$/);
-  f.raw.base.ref = "main";
-  assert.deepEqual(await f.provider.inspectAction(record), {
-    state: "confirmed-success",
-    reason: null,
-    receipt: { nodeId: "P7", number: 7, headSha: updated },
-  });
-  f.setWrite(() =>
-    Response.json(
-      { message: "expected head sha didn't match" },
-      { status: 422 },
-    ),
-  );
-  assert.deepEqual(await f.provider.performAction(record), {
-    state: "confirmed-failure",
-    reason: "provider-http-422",
-    receipt: null,
-  });
 });
 test("fresh closed-issue readback reports the latest ClosedEvent and its closer as facts", async () => {
   let state = "closed";
@@ -885,7 +653,7 @@ test("fresh closed-issue readback reports the latest ClosedEvent and its closer 
 });
 
 import type { ExternalAction } from "../../src/core/delivery.js";
-test("all eleven concrete action transports preserve exact target, incremental labels and readback", async () => {
+test("each issue and Project transport sends to the exact target and settles on a readback", async () => {
   const writes: Array<{ path: string; method: string; body: unknown }> = [];
   let reads = 0;
   class DispatchProvider extends GitHubHttpDeliveryProvider {
@@ -906,28 +674,12 @@ test("all eleven concrete action transports preserve exact target, incremental l
         method: init?.method ?? "GET",
         body: init?.body ? JSON.parse(String(init.body)) : null,
       });
-      const path = new URL(String(input)).pathname;
-      return init?.method === "DELETE"
-        ? new Response(null, { status: 204 })
-        : Response.json(
-            path.endsWith("/merge-async")
-              ? { status: "pending", details: { uuid: "u-1" } }
-              : { data: {} },
-          );
+      return Response.json({ data: {} });
     },
   );
-  const issue = { repositoryId: "R1", nodeId: "I7", number: 7 },
-    pr = {
-      repositoryId: "R1",
-      nodeId: "P7",
-      number: 7,
-      baseRef: "main",
-      headRef: "cb/change",
-      expectedHeadSha: "1".repeat(40),
-    };
+  const issue = { repositoryId: "R1", nodeId: "I7", number: 7 };
   const actions: ExternalAction[] = [
     { kind: "issue.comment", target: issue, body: "Comment" },
-    { kind: "issue.labels", target: issue, add: ["progress"], remove: ["old"] },
     { kind: "issue.edit", target: issue, fields: { title: "Title" } },
     {
       kind: "project.field",
@@ -936,32 +688,6 @@ test("all eleven concrete action transports preserve exact target, incremental l
       itemNodeId: "ITEM1",
       fieldNodeId: "F1",
       optionNodeId: "O1",
-    },
-    {
-      kind: "pr.create",
-      target: {
-        repositoryId: "R1",
-        baseRef: "main",
-        headRef: "cb/change",
-        expectedHeadSha: "1".repeat(40),
-      },
-      title: "PR",
-      body: "Body",
-      draft: true,
-    },
-    { kind: "pr.edit", target: pr, fields: { body: "Reviewed" } },
-    { kind: "pr.ready", target: pr },
-    { kind: "pr.merge", target: pr, method: "squash", reviewedResultIds: [] },
-    { kind: "issue.close", target: issue, reviewedResultIds: [] },
-    {
-      kind: "pr.thread.reply",
-      target: { ...pr, threadNodeId: "T1" },
-      body: "Fixed",
-    },
-    {
-      kind: "pr.thread.resolve",
-      target: { ...pr, threadNodeId: "T1" },
-      expectedLatestCommentNodeId: "C2",
     },
   ];
   for (const action of actions) {
@@ -972,32 +698,33 @@ test("all eleven concrete action transports preserve exact target, incremental l
       "confirmed-success",
     );
   }
-  assert.equal(reads, 11);
+  // A kind only an earlier build took is never sent.
+  const merge = commentRecord();
+  merge.request.action = {
+    kind: "pr.merge",
+    target: {
+      ...issue,
+      baseRef: "main",
+      headRef: "cb/change",
+      expectedHeadSha: "1".repeat(40),
+    },
+    method: "squash",
+    reviewedResultIds: [],
+  };
+  await assert.rejects(
+    provider.performAction(merge),
+    /provider-action-unsupported/,
+  );
+  assert.equal(reads, 3);
   assert.deepEqual(
     writes.map((w) => [w.method, w.path]),
     [
       ["POST", "/repos/org/repo/issues/7/comments"],
-      ["DELETE", "/repos/org/repo/issues/7/labels/old"],
-      ["POST", "/repos/org/repo/issues/7/labels"],
       ["PATCH", "/repos/org/repo/issues/7"],
-      ["POST", "/graphql"],
-      ["POST", "/repos/org/repo/pulls"],
-      ["PATCH", "/repos/org/repo/pulls/7"],
-      ["POST", "/graphql"],
-      ["PUT", "/repos/org/repo/pulls/7/merge-async"],
-      ["PATCH", "/repos/org/repo/issues/7"],
-      ["POST", "/graphql"],
       ["POST", "/graphql"],
     ],
   );
-  assert.deepEqual(writes[8]?.body, {
-    sha: pr.expectedHeadSha,
-    merge_method: "squash",
-    bypass_rules: false,
-  });
-  assert.deepEqual(writes[2]?.body, { labels: ["progress"] });
   assert.match(JSON.stringify(writes[0]?.body), /cab-operation:/);
-  assert.match(JSON.stringify(writes[5]?.body), /cab-operation:/);
 });
 
 test("legacy signature/update restrictions hold and linear history restricts merge method", async () => {
@@ -1177,62 +904,6 @@ const prRepository = (url: URL) =>
         })
       : null;
 
-test("pr.create readback queries only the exact head and base and tolerates a deleted fork's PR", async () => {
-  const record = commentRecord();
-  const head = "1".repeat(40);
-  record.request.action = {
-    kind: "pr.create",
-    target: {
-      repositoryId: "R1",
-      baseRef: "main",
-      headRef: "cb/x",
-      expectedHeadSha: head,
-    },
-    title: "PR",
-    body: "Body",
-    draft: true,
-  };
-  const marker = `<!-- cab-operation:${record.operationId} -->`;
-  const listings: URL[] = [];
-  const unmarked = new GitHubHttpDeliveryProvider(
-    "fixture-marker",
-    async (input) => {
-      const url = new URL(String(input));
-      const repository = prRepository(url);
-      if (repository) return repository;
-      if (url.pathname === "/user") return Response.json({ node_id: "U1" });
-      listings.push(url);
-      const repo = { node_id: "R1" };
-      return Response.json([
-        // A PR from a deleted fork: GitHub reports head.repo as null.
-        { node_id: "P0", number: 1, body: null, head: { repo: null } },
-        {
-          node_id: "P9",
-          number: 9,
-          title: "PR",
-          body: `Body\n\n${marker}`,
-          draft: true,
-          user: { node_id: "U1" },
-          head: { sha: head, ref: "cb/x", repo },
-          base: { ref: "main", repo },
-        },
-      ]);
-    },
-  );
-  const observation = await unmarked.inspectAction(record);
-  assert.equal(observation.state, "confirmed-success");
-  assert.deepEqual(observation.receipt, {
-    nodeId: "P9",
-    number: 9,
-    headSha: head,
-  });
-  assert.equal(listings.length, 1);
-  assert.equal(listings[0]?.pathname, "/repos/org/repo/pulls");
-  assert.equal(listings[0]?.searchParams.get("head"), "org:cb/x");
-  assert.equal(listings[0]?.searchParams.get("base"), "main");
-  assert.equal(listings[0]?.searchParams.get("state"), "all");
-});
-
 test("a rate-limited write is a retryable confirmed failure that names when to resume", async () => {
   for (const limited of [
     () =>
@@ -1313,301 +984,6 @@ test("pull-request observation lists every paginated review thread with first an
   ]);
   // An unresolved thread on a later page still holds the conversation gate.
   assert.ok(p.mergeBlockers.includes("unresolved-review-thread"));
-});
-
-/** A scripted GitHub holding one review thread; counts mutations and can lose their responses. */
-function threadFixture() {
-  const state = {
-    resolved: false,
-    resolvedBy: null as string | null,
-    comments: [
-      {
-        id: "C1",
-        body: "Please fix",
-        state: "SUBMITTED",
-        author: "U_REVIEWER",
-      },
-    ],
-    pr: { id: "P7", number: 7, repository: { id: "R1" } },
-    replies: 0,
-    resolves: 0,
-    lost: false,
-    graphqlErrors: false,
-    rateLimitedUntil: 0,
-    exhaustedWithUnrelatedError: false,
-    replyState: "SUBMITTED",
-    status: 200,
-  };
-  const fetcher: typeof fetch = async (input, init) => {
-    const url = new URL(String(input));
-    if (url.pathname === "/user") return Response.json({ node_id: "U1" });
-    if (url.pathname === "/repos/org/repo")
-      return Response.json({
-        node_id: "R1",
-        full_name: "org/repo",
-        allow_merge_commit: true,
-        allow_squash_merge: true,
-        allow_rebase_merge: false,
-      });
-    assert.equal(url.pathname, "/graphql");
-    const { query, variables } = JSON.parse(String(init?.body));
-    const operation = /^(?:query|mutation) (\w+)/.exec(query)?.[1];
-    if (operation === "CabDeliveryRepository")
-      return Response.json({
-        data: { node: { id: "R1", nameWithOwner: "org/repo" } },
-      });
-    if (operation === "CabDeliveryThread")
-      return Response.json({
-        data: {
-          node: {
-            id: "T1",
-            isResolved: state.resolved,
-            resolvedBy: state.resolvedBy ? { id: state.resolvedBy } : null,
-            pullRequest: state.pr,
-            latestComment: { nodes: [{ id: state.comments.at(-1)?.id }] },
-            comments: {
-              nodes: state.comments.map((c) => ({
-                id: c.id,
-                body: c.body,
-                state: c.state,
-                author: { __typename: "User", id: c.author },
-              })),
-              pageInfo: { hasNextPage: false, endCursor: null },
-            },
-          },
-        },
-      });
-    if (state.status !== 200) return new Response("", { status: state.status });
-    if (operation === "CabDeliveryThreadReply") {
-      state.replies++;
-      assert.equal(variables.thread, "T1");
-      if (state.graphqlErrors)
-        return Response.json({ data: null, errors: [{ message: "nope" }] });
-      if (state.exhaustedWithUnrelatedError)
-        return Response.json(
-          { data: null, errors: [{ message: "nope" }] },
-          { headers: { "x-ratelimit-remaining": "0" } },
-        );
-      if (state.rateLimitedUntil)
-        return Response.json(
-          { data: null, errors: [{ type: "RATE_LIMITED", message: "slow" }] },
-          {
-            headers: {
-              "x-ratelimit-reset": String(state.rateLimitedUntil / 1000),
-            },
-          },
-        );
-      state.comments.push({
-        id: `C${state.comments.length + 1}`,
-        body: variables.body,
-        state: state.replyState,
-        author: "U1",
-      });
-    } else if (operation === "CabDeliveryThreadResolve") {
-      state.resolves++;
-      assert.deepEqual(variables, { thread: "T1" });
-      state.resolved = true;
-      state.resolvedBy = "U1";
-    } else throw new Error(`unexpected GraphQL ${operation}`);
-    if (state.lost) throw new Error("scripted lost response");
-    return Response.json({ data: {} });
-  };
-  const provider = new GitHubHttpDeliveryProvider("fixture-marker", fetcher);
-  const target = {
-    repositoryId: "R1",
-    nodeId: "P7",
-    number: 7,
-    threadNodeId: "T1",
-  };
-  const record = (action: ExternalAction) => {
-    const r = commentRecord();
-    r.request.action = action;
-    return r;
-  };
-  return {
-    state,
-    provider,
-    policy: {
-      version: 2,
-      mode: "reviewable-pr" as const,
-      credentialRef: null,
-      grants: [],
-      requiredChecks: [],
-    },
-    reply: record({ kind: "pr.thread.reply", target, body: "Fixed in abc" }),
-    resolve: (expected: string) =>
-      record({
-        kind: "pr.thread.resolve",
-        target,
-        expectedLatestCommentNodeId: expected,
-      }),
-  };
-}
-
-test("thread reply is confirmed only by one exact submitted marker comment by the credential user", async () => {
-  const f = threadFixture();
-  const before = await f.provider.preflight(f.reply.request.action, f.policy);
-  f.reply.beforeState = before;
-  const result = await f.provider.performAction(f.reply);
-  assert.equal(result.state, "confirmed-success");
-  assert.equal(result.receipt?.nodeId, "C2");
-  assert.equal(f.state.replies, 1);
-  assert.match(
-    f.state.comments[1]?.body ?? "",
-    /^Fixed in abc\n\n<!-- cab-operation:/,
-  );
-  const exact = f.state.comments[1];
-  assert.ok(exact);
-  const unproved = async (change: () => void, restore: () => void) => {
-    change();
-    const o = await f.provider.inspectAction(f.reply);
-    restore();
-    assert.equal(o.state, "uncertain");
-  };
-  await unproved(
-    () => (exact.state = "PENDING"),
-    () => (exact.state = "SUBMITTED"),
-  );
-  await unproved(
-    () => (exact.author = "U2"),
-    () => (exact.author = "U1"),
-  );
-  await unproved(
-    () => f.state.comments.push({ ...exact, id: "C9" }),
-    () => f.state.comments.pop(),
-  );
-  await unproved(
-    () => (f.state.pr = { ...f.state.pr, id: "P8" }),
-    () => (f.state.pr = { ...f.state.pr, id: "P7" }),
-  );
-  assert.equal(
-    (await f.provider.inspectAction(f.reply)).state,
-    "confirmed-success",
-  );
-});
-
-test("thread reply to an already resolved thread is allowed", async () => {
-  const f = threadFixture();
-  f.state.resolved = true;
-  const before = await f.provider.preflight(f.reply.request.action, f.policy);
-  assert.equal(before.isResolved, true);
-});
-
-test("thread resolve is refused in preflight when resolved, stale or on another PR, without any mutation", async () => {
-  const f = threadFixture();
-  const stale = f.resolve("C0").request.action;
-  await assert.rejects(f.provider.preflight(stale, f.policy), /resolve-held/);
-  f.state.resolved = true;
-  await assert.rejects(
-    f.provider.preflight(f.resolve("C1").request.action, f.policy),
-    /resolve-held/,
-  );
-  f.state.resolved = false;
-  f.state.pr = { ...f.state.pr, id: "P8" };
-  await assert.rejects(
-    f.provider.preflight(f.resolve("C1").request.action, f.policy),
-    /thread-mismatch/,
-  );
-  f.state.pr = { ...f.state.pr, id: "P7" };
-  f.state.comments.push({
-    id: "C2",
-    body: "More",
-    state: "SUBMITTED",
-    author: "U_REVIEWER",
-  });
-  await assert.rejects(
-    f.provider.preflight(f.resolve("C1").request.action, f.policy),
-    /resolve-held/,
-  );
-  assert.equal(f.state.resolves + f.state.replies, 0);
-});
-
-test("thread resolve is confirmed only when the credential user resolved the thread", async () => {
-  const f = threadFixture();
-  const record = f.resolve("C1");
-  record.beforeState = await f.provider.preflight(
-    record.request.action,
-    f.policy,
-  );
-  const result = await f.provider.performAction(record);
-  assert.deepEqual(
-    [result.state, result.receipt?.nodeId],
-    ["confirmed-success", "T1"],
-  );
-  assert.equal(f.state.resolves, 1);
-  f.state.resolvedBy = "U_OTHER";
-  assert.equal((await f.provider.inspectAction(record)).state, "uncertain");
-  f.state.resolved = false;
-  assert.equal((await f.provider.inspectAction(record)).state, "uncertain");
-});
-
-test("thread write failures are uncertain unless the provider definitively rejected the request", async () => {
-  const resumeAt = Math.floor(Date.now() / 1000 + 300) * 1000;
-  for (const [name, change, expected] of [
-    [
-      "lost response with effect",
-      (s: ReturnType<typeof threadFixture>["state"]) => {
-        s.lost = true;
-      },
-      "uncertain",
-    ],
-    [
-      "GraphQL errors without effect",
-      (s: ReturnType<typeof threadFixture>["state"]) => {
-        s.graphqlErrors = true;
-      },
-      "uncertain",
-    ],
-    [
-      "GraphQL errors that may have run on the last point of the budget",
-      (s: ReturnType<typeof threadFixture>["state"]) => {
-        s.exhaustedWithUnrelatedError = true;
-      },
-      "uncertain",
-    ],
-    [
-      "GraphQL rate limit",
-      (s: ReturnType<typeof threadFixture>["state"]) => {
-        s.rateLimitedUntil = resumeAt;
-      },
-      "confirmed-failure",
-    ],
-    [
-      "pending review comment",
-      (s: ReturnType<typeof threadFixture>["state"]) => {
-        s.replyState = "PENDING";
-      },
-      "uncertain",
-    ],
-    [
-      "HTTP 403",
-      (s: ReturnType<typeof threadFixture>["state"]) => {
-        s.status = 403;
-      },
-      "confirmed-failure",
-    ],
-  ] as const) {
-    const f = threadFixture();
-    change(f.state);
-    f.reply.beforeState = await f.provider.preflight(
-      f.reply.request.action,
-      f.policy,
-    );
-    const result = await f.provider.performAction(f.reply);
-    assert.equal(result.state, expected, name);
-    if (name === "GraphQL rate limit") {
-      assert.equal(result.reason, "provider-http-429");
-      assert.equal(result.retryable, true);
-      assert.equal(result.resumeAt, resumeAt);
-    }
-    if (name === "HTTP 403") assert.equal(result.reason, "provider-http-403");
-    // Only readback, never the lost response, proves the effect.
-    if (name === "lost response with effect")
-      assert.equal(
-        (await f.provider.inspectAction(f.reply)).state,
-        "confirmed-success",
-      );
-  }
 });
 
 function issueEditProvider(issue: { title: string; body: string | null }) {
@@ -2003,97 +1379,6 @@ test("a lost issue create is confirmed only by exactly one marker issue by the c
   assert.equal(
     (await provider.inspectAction(record)).state,
     "confirmed-success",
-  );
-});
-
-/** A fake issue 7 carrying `labels`, answering each per-label DELETE with `deleteStatus` and recording writes. */
-function labelsFixture(
-  labels: string[],
-  deleteStatus: number,
-  issueStatus = 200,
-) {
-  const writes: string[] = [];
-  const provider = new GitHubHttpDeliveryProvider(
-    "fixture-marker",
-    async (input, init) => {
-      const url = new URL(String(input));
-      const method = init?.method ?? "GET";
-      const repository = prRepository(url);
-      if (repository) return repository;
-      if (url.pathname === "/user")
-        return Response.json({ node_id: "U1", login: "bot" });
-      if (method !== "GET") writes.push(`${method} ${url.pathname}`);
-      if (method === "DELETE")
-        return new Response(null, { status: deleteStatus });
-      if (method === "POST") return Response.json([]);
-      if (issueStatus !== 200)
-        return new Response(null, { status: issueStatus });
-      return Response.json({
-        node_id: "I7",
-        number: 7,
-        state: "open",
-        title: "t",
-        body: "b",
-        labels: labels.map((name) => ({ name })),
-      });
-    },
-  );
-  const record = (add: string[], remove: string[]) => {
-    const r = commentRecord();
-    r.request.action = {
-      kind: "issue.labels",
-      target: { repositoryId: "R1", nodeId: "I7", number: 7 },
-      add,
-      remove,
-    };
-    return r;
-  };
-  return { provider, writes, record };
-}
-
-test("removing a label the issue does not carry still sends the add", async () => {
-  const absent = labelsFixture(["in-progress"], 404);
-  assert.equal(
-    (
-      await absent.provider.performAction(
-        absent.record(["in-progress"], ["needs-triage"]),
-      )
-    ).state,
-    "confirmed-success",
-  );
-  assert.deepEqual(absent.writes, [
-    "DELETE /repos/org/repo/issues/7/labels/needs-triage",
-    "POST /repos/org/repo/issues/7/labels",
-  ]);
-  // Any other failed removal stays unproved and sends no add.
-  const failed = labelsFixture(["in-progress"], 500);
-  assert.equal(
-    (
-      await failed.provider.performAction(
-        failed.record(["in-progress"], ["needs-triage"]),
-      )
-    ).state,
-    "uncertain",
-  );
-  assert.deepEqual(failed.writes, [
-    "DELETE /repos/org/repo/issues/7/labels/needs-triage",
-  ]);
-  // A 404 because the issue is gone proves nothing: the readback cannot confirm it.
-  const gone = labelsFixture([], 404, 404);
-  const record = gone.record([], ["needs-triage"]);
-  assert.equal((await gone.provider.inspectAction(record)).state, "uncertain");
-});
-
-test("a label change is read back by case-insensitive label name", async () => {
-  const f = labelsFixture(["ready"], 204);
-  assert.equal(
-    (await f.provider.inspectAction(f.record(["Ready"], ["OLD"]))).state,
-    "confirmed-success",
-  );
-  const still = labelsFixture(["Old"], 204);
-  assert.equal(
-    (await still.provider.inspectAction(still.record([], ["old"]))).state,
-    "uncertain",
   );
 });
 
