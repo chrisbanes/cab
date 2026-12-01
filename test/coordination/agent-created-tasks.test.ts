@@ -2,19 +2,20 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 import { rootTaskCap } from "../../src/core/domain.js";
+import { builtInProject } from "../../src/core/project-names.js";
 import { OperatorApi } from "../../src/standalone/operator-api.js";
 import { createOperatorFixture } from "../fixtures/operator-web.js";
 import { until } from "../fixtures/until.js";
 
 type Fixture = Awaited<ReturnType<typeof createOperatorFixture>>;
 
-async function project(f: Fixture, globalLimit: number) {
+async function project(f: Fixture, globalLimit: number, builtIn = false) {
   const domain = f.service.domain();
   const run = (body: Record<string, unknown>) =>
     domain.execute({ key: randomUUID(), actor: "operator", ...body } as never);
   const lead = randomUUID(),
     worker = randomUUID(),
-    projectId = randomUUID(),
+    projectId = builtIn ? builtInProject.id : randomUUID(),
     rootTaskId = randomUUID();
   for (const [profileId, name] of [
     [lead, "Lead"],
@@ -27,24 +28,34 @@ async function project(f: Fixture, globalLimit: number) {
       instructions: "Work",
       capabilities: "work",
     });
-  run({
-    type: "project.create",
-    projectId,
-    name: `Agent-created ${projectId}`,
-    leadProfileId: lead,
-  });
+  // The built-in project already exists, running and without a default agent.
+  if (builtIn)
+    run({
+      type: "project.configure",
+      projectId,
+      expectedVersion: Number(domain.project(projectId).version),
+      leadProfileId: lead,
+    });
+  else
+    run({
+      type: "project.create",
+      projectId,
+      name: `Agent-created ${projectId}`,
+      leadProfileId: lead,
+    });
   run({
     type: "permitted-agents.configure",
     projectId,
     expectedVersion: 1,
     candidateProfileIds: [worker],
   });
-  run({
-    type: "project.configure",
-    projectId,
-    expectedVersion: 1,
-    paused: false,
-  });
+  if (!builtIn)
+    run({
+      type: "project.configure",
+      projectId,
+      expectedVersion: 1,
+      paused: false,
+    });
   await f.service.configureCapacity({
     key: randomUUID(),
     minimumLeadSlots: 0,
@@ -198,6 +209,32 @@ test("an agent splits its task into a Ready task for a permitted agent and resum
     assert.match(resumed, /PART_RESULT_SENTINEL/);
     assert.ok(resumed.includes(partId));
     f.runtime.complete(3);
+  } finally {
+    await f.close();
+  }
+});
+
+test("an agent in the built-in project creates a task there like in any project", async () => {
+  const f = await createOperatorFixture();
+  try {
+    const { domain, worker, rootTaskId } = await project(f, 2, true);
+    await until(() => f.runtime.hasPending(1));
+    const root = await runningTurn(f, rootTaskId);
+    const created = await f.runtime.callTool({
+      ...root,
+      callId: "create",
+      tool: "cab_create_task",
+      arguments: { title: "Part", outcome: "PART_BRIEF", agent: "worker" },
+    });
+    assert.equal(created.success, true, created.text);
+    const partId = createdId(created.text);
+    assert.equal(String(domain.task(partId).projectId), builtInProject.id);
+    assert.equal(domain.taskAgentId(partId), worker);
+    assert.equal(domain.rootTaskOf(partId), rootTaskId);
+    f.runtime.complete(1);
+    await until(() => f.runtime.hasPending(2), "the part's turn");
+    assert.match(f.runtime.prompts[1]!, /PART_BRIEF/);
+    f.runtime.complete(2);
   } finally {
     await f.close();
   }
