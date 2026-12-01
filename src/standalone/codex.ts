@@ -2839,7 +2839,20 @@ export class CodexRuntime implements Runtime {
         },
       ),
     );
-    await this.requireGrantedMcpServers(response.thread.id, inventory, granted);
+    try {
+      await this.requireGrantedMcpServers(
+        response.thread.id,
+        inventory,
+        granted,
+      );
+    } catch (error) {
+      // A refusal already unloaded it; a failed listing leaves it holding its MCP connections.
+      if (!(error instanceof McpGrantRefusedError))
+        await this.request("thread/unsubscribe", {
+          threadId: response.thread.id,
+        }).catch(() => {});
+      throw error;
+    }
     return response.thread.id;
   }
 

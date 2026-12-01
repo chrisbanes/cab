@@ -86,6 +86,9 @@ for await (const line of createInterface({ input: process.stdin })) {
   else if (m.method === "mcpServerStatus/list" && flag("list-repeat"))
     write({ id: m.id, result: { data: [], nextCursor: "same" } });
   else if (m.method === "mcpServerStatus/list" && flag("list-hang")) {}
+  else if (m.method === "mcpServerStatus/list" && m.params.threadId && flag("thread-list-error"))
+    write({ id: m.id, error: { code: -32603, message: "listing failed" } });
+  else if (m.method === "mcpServerStatus/list" && m.params.threadId && flag("thread-list-hang")) {}
   else if (m.method === "account/read") write({ id: m.id, result: { account: { type: "chatgpt" } } });
   else if (m.method === "config/read") write({ id: m.id, result: { config: { approval_policy: "never", sandbox_mode: "workspace-write" } } });
   else if (m.method === "mcpServerStatus/list")
@@ -196,6 +199,32 @@ test("a Codex thread that still offers an ungranted server runs no turn and is u
     assert.equal(methods.includes("turn/start"), false);
     assert.equal(methods.at(-1), "thread/unsubscribe");
   });
+});
+
+test("a new Codex thread whose own server listing fails or times out is unloaded and keeps the error", async () => {
+  for (const [flag, message] of [
+    ["thread-list-error", /listing failed/],
+    ["thread-list-hang", /mcpServerStatus\/list timed out/],
+  ] as const)
+    await withRuntime("apply", async (runtime, root, requests) => {
+      writeFileSync(join(root, flag), "");
+      await assert.rejects(
+        runtime.startThread(root, [], settings(["arr"])),
+        (error) =>
+          !(error instanceof McpGrantRefusedError) &&
+          message.test((error as Error).message),
+        flag,
+      );
+      const all = requests();
+      const last = all.at(-1);
+      assert.equal(last?.method, "thread/unsubscribe", flag);
+      assert.deepEqual(last?.params, { threadId: "thread-1" }, flag);
+      assert.equal(
+        all.some((r) => r.method === "turn/start"),
+        false,
+        flag,
+      );
+    });
 });
 
 test("a granted server whose every tool sends or deletes is switched off, and the apps server is never granted", async () => {
