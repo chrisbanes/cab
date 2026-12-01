@@ -1066,6 +1066,89 @@ const macos27Rows = [
 const macos27Log = [...macos27Preamble, ...macos27Rows];
 const macos27BaselineMs = Date.parse("2026-09-29T08:59:00Z");
 
+// `pmset -g log` from a macOS 27.0.1 host, sanitised: process names, PIDs, assertion
+// names and the log UUID are replaced, and only shapes the parser reads are kept. It
+// keeps the real column layout (a 20-column domain, tab-delimited message and duration
+// columns) and the real order: replayed rows, then the preamble, then later rows.
+// That host never slept, so it had no Sleep, Wake or DarkWake rows.
+const pmsetColumns = (time: string, domain: string, ...columns: string[]) =>
+  `${time} ${domain.padEnd(20)}\t${columns.join("\t")}`;
+const macos2701Row = (time: string, domain: string, message: string) =>
+  pmsetColumns(time, domain, `${message.padEnd(75)}`, " ".repeat(10));
+const macos2701Assertion = (time: string, message: string) =>
+  pmsetColumns(time, "Assertions", `${message}${" ".repeat(10)}`);
+const macos2701Capture = {
+  replayed: [
+    "PM ASL data store: /var/log/powermanagement",
+    macos2701Assertion(
+      "2026-11-24 12:08:28 +0000",
+      'PID 1(process) Created MaintenanceWake "redacted" 00:00:00  id:0x0 [System: PrevIdle SRPrevSleep kCPU]',
+    ),
+    macos2701Assertion(
+      "2026-11-24 12:08:28 +0000",
+      'PID 1(process) Released MaintenanceWake "redacted" 00:00:00  id:0x0 [System: PrevIdle PrevSleep kCPU]',
+    ),
+    macos2701Assertion(
+      "2026-11-24 12:19:43 +0000",
+      'PID 2(process) Created PreventUserIdleSystemSleep "redacted" 00:00:00  id:0x0 [System: PrevIdle PrevSleep kCPU]',
+    ),
+    "",
+  ],
+  preamble: [
+    `Time stamp${" ".repeat(16)}Domain${" ".repeat(14)}\tMessage${" ".repeat(68)}\tDuration  \tDelay${" ".repeat(5)}`,
+    `${"=".repeat(10)}${" ".repeat(16)}${"=".repeat(6)}${" ".repeat(14)}\t${"=".repeat(7)}${" ".repeat(68)}\t${"=".repeat(8)}  \t${"=".repeat(5)}${" ".repeat(5)}`,
+    "UUID: 00000000-0000-0000-0000-000000000000",
+  ],
+  later: [
+    macos2701Row(
+      "2026-11-24 12:19:43 +0000",
+      "Notification",
+      "Display is turned on",
+    ),
+    macos2701Assertion(
+      "2026-11-24 12:19:52 +0000",
+      "Summary- [System: PrevIdle PrevSleep DeclUser BGTask kCPU kDisp] Using AC(Charge: 80)",
+    ),
+    macos2701Row(
+      "2026-11-24 12:23:43 +0000",
+      "Notification",
+      "Display is turned off",
+    ),
+  ],
+  footer: [
+    "",
+    "2026-12-01 12:07:43 +0000 : Showing all currently held IOKit power assertions",
+    "Assertion status system-wide:",
+    "   BackgroundTask                 0",
+    "   UserIsActive                   0",
+  ],
+};
+const macos2701Log = (later = macos2701Capture.later) => [
+  ...macos2701Capture.replayed,
+  ...macos2701Capture.preamble,
+  ...later,
+  ...macos2701Capture.footer,
+];
+const macos2701BaselineMs = Date.parse("2026-11-24T12:10:00Z");
+// Transition rows in the captured column layout, placed after the captured rows.
+const macos2701Transitions = [
+  macos2701Row(
+    "2026-11-24 12:24:00 +0000",
+    "Sleep",
+    "Entering Sleep state due to 'Idle Sleep' Using AC (Charge:80%)",
+  ),
+  macos2701Row(
+    "2026-11-24 12:24:30 +0000",
+    "DarkWake",
+    "DarkWake from Normal Sleep [CDNP] : due to RTC/Maintenance",
+  ),
+  macos2701Row(
+    "2026-11-24 12:25:00 +0000",
+    "Wake",
+    "Wake from Normal Sleep [CDNVA] : due to UserActivity",
+  ),
+];
+
 test("a macOS 27 column header gives a complete baseline and follow-up with cursors that ignore the skipped lines", async () => {
   const readLog: PowerLogReader = async function* () {
     yield* macos27Log;
@@ -1267,7 +1350,7 @@ test("only the exact Sleep, Wake and DarkWake domains are transitions; known non
     );
 });
 
-test("the macOS 27 preamble is accepted once, in order, and only before the first timestamped row", () => {
+test("the macOS 27 preamble is accepted once, complete and in order; a partial, repeated or garbled preamble fails closed wherever it appears", () => {
   const [asl, blank, header, separator, uuid] = macos27Preamble as [
     string,
     string,
@@ -1330,6 +1413,31 @@ test("the macOS 27 preamble is accepted once, in order, and only before the firs
       "2026-09-29 10:06:00 +0100 UnknownWakeSummary",
       ...rest,
     ],
+    "second preamble after a row": [
+      ...macos27Preamble,
+      first,
+      header,
+      separator,
+      uuid,
+      ...rest,
+    ],
+    "header and separator after a row": [
+      asl,
+      first,
+      header,
+      separator,
+      ...rest,
+    ],
+    "partial preamble at the end": [asl, first, blank, header, separator],
+    "garbled header after a row": [
+      asl,
+      first,
+      blank,
+      "Time stamp                Domain              \tMessage",
+      separator,
+      uuid,
+      ...rest,
+    ],
   };
   for (const [label, lines] of Object.entries(cases)) {
     for (const cursor of [
@@ -1345,6 +1453,54 @@ test("the macOS 27 preamble is accepted once, in order, and only before the firs
   }
 });
 
+test("macOS 27.0.1 output, with the preamble after the replayed rows, gives a complete baseline and the same cursor and event semantics", () => {
+  const baseline = powerCursor(`pmset-time:${macos2701BaselineMs}`);
+  const captured = parsePmsetPowerLog(macos2701Log().join("\n"), baseline);
+  assert.deepEqual(captured, {
+    complete: true,
+    fromCursor: baseline,
+    cursor: baseline,
+    events: [],
+  });
+  assert.equal(
+    parsePmsetPowerLog(macos2701Log().join("\n"), null).complete,
+    true,
+  );
+
+  const later = [...macos2701Capture.later, ...macos2701Transitions];
+  const text = macos2701Log(later).join("\n");
+  const batch = parsePmsetPowerLog(text, baseline);
+  assert.equal(batch.complete, true);
+  assert.deepEqual(
+    batch.events.map((event) => event.transition),
+    ["sleep", "wake", "wake"],
+  );
+  assert.deepEqual(batch.events[0]?.previousCursor, baseline);
+  assert.deepEqual(batch.events[2]?.previousCursor, batch.events[1]?.cursor);
+  // The same rows under the preamble-first form name the same events.
+  const preambleFirst = [
+    ...macos2701Capture.preamble,
+    ...macos2701Capture.replayed,
+    ...later,
+    ...macos2701Capture.footer,
+  ].join("\n");
+  assert.deepEqual(parsePmsetPowerLog(preambleFirst, baseline), batch);
+  assert.deepEqual(
+    parsePmsetPowerLog(text, batch.events[0]?.cursor ?? null).events.map(
+      (event) => event.transition,
+    ),
+    ["wake", "wake"],
+  );
+  // A baseline before the oldest replayed row is not covered by the log.
+  assert.equal(
+    parsePmsetPowerLog(
+      text,
+      powerCursor(`pmset-time:${Date.parse("2026-11-24T12:00:00Z")}`),
+    ).complete,
+    false,
+  );
+});
+
 test("a well-formed UUID line is accepted in the macOS 27 preamble", () => {
   const lines = [
     ...macos27Preamble.slice(0, 4),
@@ -1354,7 +1510,7 @@ test("a well-formed UUID line is accepted in the macOS 27 preamble", () => {
   assert.equal(parsePmsetPowerLog(lines.join("\n"), null).complete, true);
 });
 
-test("power supervision establishes its baseline from macOS 27 output but holds when the header is misplaced", async () => {
+test("power supervision establishes its baseline from both macOS 27 forms but holds on a partial header", async () => {
   const [asl, blank, header, separator, uuid] = macos27Preamble as [
     string,
     string,
@@ -1363,10 +1519,10 @@ test("power supervision establishes its baseline from macOS 27 output but holds 
     string,
   ];
   const [first, ...rest] = macos27Rows as [string, ...string[]];
-  const misplaced = [asl, blank, first, header, separator, uuid, ...rest];
   for (const [lines, held] of [
     [macos27Log, false],
-    [misplaced, true],
+    [[asl, blank, first, header, separator, uuid, ...rest], false],
+    [[asl, blank, first, header, separator, ...rest], true],
   ] as const) {
     const root = mkdtempSync(join(tmpdir(), "cab-power-macos27-"));
     const store = powerStore(join(root, "power.sqlite"));
