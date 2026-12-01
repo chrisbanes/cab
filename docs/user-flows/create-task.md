@@ -8,7 +8,7 @@ The operator describes the outcome, sees whether it would start now, and creates
 it in one submission.
 
 
-Reference links are passive context and grant no repository access. An explicit assignee replaces the default agent for the first turn; other holds still apply and the project lead remains accountable.
+Reference links are passive context and grant no repository access. The Agent field names the task's one agent, the default agent or a permitted one; other holds still apply. Left on Default agent, the task gets the project's default agent.
 
 ## Entry points
 
@@ -26,7 +26,7 @@ Reference links are passive context and grant no repository access. An explicit 
    explicit project choices are preserved; discarding recovered input returns to the
    sole-project default when one exists.
 2. Project, title and desired outcome are the form; optional context, references,
-   assignee and dependencies disclose beneath them.
+   agent and dependencies disclose beneath them.
 3. "If you create it now" states Starts now or Will wait with the reasons, and the
    caveat that created is not running only with Will wait; the bar beside Create
    and start and Save draft only explains that Save draft keeps it without starting.

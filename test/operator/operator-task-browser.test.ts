@@ -61,7 +61,11 @@ test("hidden-draft controls preserve provider identities and source facts in Lis
     task.ready = false;
     task.admission.reasons = ["task-unready"];
     task.execution.state = "idle";
-    task.lead = { profileId: ids.profileId, name: "Accountable lead" };
+    task.lead = {
+      profileId: ids.profileId,
+      name: "Accountable lead",
+      avatar: null,
+    };
     task.source.state = null;
     if (jira) {
       task.source.identity.tracker = "jira";
@@ -94,7 +98,11 @@ test("hidden-draft controls preserve provider identities and source facts in Lis
           identity,
         ),
       );
-      assert.equal(await card.locator(".task-lead").count(), 0);
+      // Every item names its agent, the default one included.
+      assert.equal(
+        await card.locator(".task-lead .agent-chip-name").count(),
+        1,
+      );
       assert.equal(
         await card
           .locator(".task-reason")
@@ -581,7 +589,7 @@ test("Save draft and Create and start record real task outcomes without claiming
   await page
     .getByLabel("Reference links")
     .fill("https://example.com/one\nhttps://example.com/two");
-  await page.getByLabel("Assignee").selectOption(workerId);
+  await page.getByLabel("Agent", { exact: true }).selectOption(workerId);
   await page.getByLabel("Open blocker", { exact: true }).check();
   await page.getByRole("button", { name: "Save draft", exact: true }).click();
   await page.getByText("Draft saved.", { exact: true }).waitFor();
@@ -606,7 +614,7 @@ test("Save draft and Create and start record real task outcomes without claiming
   await page.getByLabel("Task title").fill("Ready dependent");
   await page.getByLabel("Desired outcome").fill("Ship after blocker");
   await expandComposer(page);
-  await page.getByLabel("Assignee").selectOption(workerId);
+  await page.getByLabel("Agent", { exact: true }).selectOption(workerId);
   await page.getByLabel("Open blocker", { exact: true }).check();
   await page
     .getByRole("button", { name: "Create and start", exact: true })
@@ -746,7 +754,7 @@ test("composer disclosures keep supplied values and open the section of each val
   await page
     .getByLabel("Reference links")
     .fill("https://example.com/one\nhttps://example.com/two");
-  await page.getByLabel("Assignee").selectOption(leadId);
+  await page.getByLabel("Agent", { exact: true }).selectOption(leadId);
   await page.getByLabel("Disclosure blocker", { exact: true }).check();
   const collapse = async () => {
     const open = page.locator(".composer-disclosure[open] > summary");
@@ -759,7 +767,10 @@ test("composer disclosures keep supplied values and open the section of each val
     await page.getByLabel("Optional context").inputValue(),
     "Review supplied evidence",
   );
-  assert.equal(await page.getByLabel("Assignee").inputValue(), leadId);
+  assert.equal(
+    await page.getByLabel("Agent", { exact: true }).inputValue(),
+    leadId,
+  );
   assert.equal(
     await page.getByLabel("Disclosure blocker", { exact: true }).isChecked(),
     true,
@@ -805,7 +816,7 @@ test("composer disclosures keep supplied values and open the section of each val
     .waitFor();
   // Fresh options reveal the problem before submission; both actions stay enabled.
   await page
-    .getByText("Choose a currently permitted assignee.", { exact: true })
+    .getByText("Choose a currently permitted agent.", { exact: true })
     .waitFor();
   assert.equal((await summaries())[0]?.open, true);
   for (const name of ["Create and start", "Save draft"])
@@ -822,7 +833,7 @@ test("composer disclosures keep supplied values and open the section of each val
   );
   assert.equal((await summaries())[0]?.open, true);
   await page
-    .getByText("Choose a currently permitted assignee.", { exact: true })
+    .getByText("Choose a currently permitted agent.", { exact: true })
     .waitFor();
   assert.equal(commandWrites, 0);
   assert.equal(
@@ -972,7 +983,7 @@ test("committed lost-response creation survives reload expiry and exact reconcil
     .getByLabel("Desired outcome", { exact: true })
     .fill("Finish exactly once");
   await expandComposer(page);
-  await page.getByLabel("Assignee", { exact: true }).selectOption(profileId);
+  await page.getByLabel("Agent", { exact: true }).selectOption(profileId);
   await page.getByLabel("Recovery blocker", { exact: true }).check();
   const sent: string[] = [];
   let lost = true;
@@ -1133,13 +1144,6 @@ test("populated task List and Board keep the approved hierarchy at responsive wi
   });
   const facts = (id: string) =>
     taskFacts.find((task: { id: string }) => task.id === id);
-  const leadIsProjectDefault = (id: string) => {
-    const task = facts(id);
-    return Boolean(
-      task?.lead?.profileId &&
-        task.project.leadProfileId === task.lead.profileId,
-    );
-  };
   let commandPosts = 0;
   page.on("request", (request) => {
     if (
@@ -1196,13 +1200,10 @@ test("populated task List and Board keep the approved hierarchy at responsive wi
       .innerText();
     assert.match(importedMetadata, /Service integration/);
     assert.match(importedMetadata, /fixture\/source#42/);
-    if (leadIsProjectDefault(ids.importedId))
-      assert.equal(await importedRow.locator(".task-lead").count(), 0);
-    else
-      assert.equal(
-        await importedRow.locator(".task-lead").innerText(),
-        facts(ids.importedId).lead.name,
-      );
+    assert.equal(
+      await importedRow.locator(".task-lead .agent-chip-name").innerText(),
+      facts(ids.importedId).lead.name,
+    );
     assert.equal(await importedRow.locator(".task-source-state").count(), 0);
     const questionRow = page.locator(
       `.task-list [data-task-id="${ids.question.id}"]`,
@@ -1214,13 +1215,10 @@ test("populated task List and Board keep the approved hierarchy at responsive wi
     await questionRow
       .getByText("Question needs an answer", { exact: true })
       .waitFor({ state: "visible" });
-    if (leadIsProjectDefault(ids.question.id))
-      assert.equal(await questionRow.locator(".task-lead").count(), 0);
-    else
-      assert.equal(
-        await questionRow.locator(".task-lead").innerText(),
-        facts(ids.question.id).lead.name,
-      );
+    assert.equal(
+      await questionRow.locator(".task-lead .agent-chip-name").innerText(),
+      facts(ids.question.id).lead.name,
+    );
     const rowOverflow = await page
       .locator(".task-list .task-row")
       .evaluateAll((rows) =>
@@ -1886,9 +1884,7 @@ for (const viewport of [
     await page
       .getByLabel("Reference links", { exact: true })
       .fill("https://example.com/passive-context");
-    await page
-      .getByLabel("Assignee", { exact: true })
-      .selectOption(ids.profileId);
+    await page.getByLabel("Agent", { exact: true }).selectOption(ids.profileId);
     await page.getByLabel("Open dependency", { exact: true }).check();
     await visibleControl(page, "Create and start");
     await visibleControl(page, "Save draft");
@@ -2032,7 +2028,7 @@ test("composer switches scoped options despite delayed prior response and preser
     .waitFor({ state: "attached" });
   release();
   await expandComposer(page);
-  await page.getByLabel("Assignee", { exact: true }).selectOption(leadB);
+  await page.getByLabel("Agent", { exact: true }).selectOption(leadB);
   assert.equal(
     await page.getByLabel("First dependency", { exact: true }).count(),
     0,
@@ -2043,7 +2039,7 @@ test("composer switches scoped options despite delayed prior response and preser
     .getByLabel("First dependency", { exact: true })
     .waitFor({ state: "attached" });
   assert.equal(
-    await page.getByLabel("Assignee", { exact: true }).inputValue(),
+    await page.getByLabel("Agent", { exact: true }).inputValue(),
     "",
   );
   assert.equal(
@@ -2052,12 +2048,12 @@ test("composer switches scoped options despite delayed prior response and preser
   );
   await page
     .getByText(
-      "Project changed. Assignee and dependency selections were cleared.",
+      "Project changed. Agent and dependency selections were cleared.",
       { exact: true },
     )
     .waitFor();
   await expandComposer(page);
-  await page.getByLabel("Assignee", { exact: true }).selectOption(leadA);
+  await page.getByLabel("Agent", { exact: true }).selectOption(leadA);
   d.execute({
     type: "profile.configure",
     key: randomUUID(),
@@ -2151,7 +2147,7 @@ test("replacement composer owns recovery before a detached committed receipt or 
       .getByLabel("Desired outcome", { exact: true })
       .fill("Finish exactly once");
     await expandComposer(page);
-    await page.getByLabel("Assignee", { exact: true }).selectOption(profileId);
+    await page.getByLabel("Agent", { exact: true }).selectOption(profileId);
     let release!: () => void, committed!: () => void;
     const held = new Promise<void>((done) => {
       committed = done;

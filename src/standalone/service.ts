@@ -7025,7 +7025,6 @@ export class StandaloneService {
   private draftTurnFacts(taskId: string): DraftTurnFacts {
     const domain = this.domain();
     const task = domain.task(taskId);
-    const project = domain.project(String(task.projectId));
     const binding = domain
       .leadBindings()
       .find((item) => item.taskId === taskId);
@@ -7034,8 +7033,7 @@ export class StandaloneService {
           .assignments(taskId)
           .find((item) => item.id === binding.assignmentId)
       : undefined;
-    const configured =
-      typeof project.leadProfileId === "string" ? project.leadProfileId : null;
+    const configured = domain.taskAgentId(taskId);
     return {
       taskState: z.enum(["open", "done", "cancelled"]).parse(task.state),
       ready: Number(task.ready) === 1,
@@ -7049,12 +7047,7 @@ export class StandaloneService {
               this.started().schedulerStore.hasOrdinaryAssignmentWork(
                 String(binding.assignmentId),
               ),
-            revoked: [configured, binding && String(binding.profileId)].some(
-              (profileId) =>
-                profileId !== null &&
-                profileId !== undefined &&
-                Boolean(domain.profile(profileId).revoked),
-            ),
+            revoked: Boolean(domain.profile(configured).revoked),
           }
         : null,
       // A queued batch of the lead's means an earlier draft turn still owns the message queue,
@@ -7255,9 +7248,7 @@ export class StandaloneService {
     return {
       taskState: z.enum(["open", "done", "cancelled"]).parse(task.state),
       ready: Number(task.ready) === 1,
-      leadConfigured:
-        typeof domain.project(String(task.projectId)).leadProfileId ===
-        "string",
+      leadConfigured: domain.taskAgentId(taskId) !== null,
       // A lead that never ran an ordinary turn has no conversation to replace.
       leadStarted:
         lead !== undefined &&
@@ -10182,12 +10173,11 @@ export class StandaloneService {
     const roleContext = leadBinding
       ? "Assignment role: project lead. You are accountable for coordinating this task, reviewing its results, and deciding whether to request completion."
       : "Assignment role: project assignee. The project lead remains accountable for coordinating this task and reviewing its results before completion. Report your result and durable next action through cab.";
-    const project = domain.project(projectId);
     const coordinationContext = JSON.stringify({
       taskId: binding.taskId,
       projectId,
       assignmentId: binding.assignmentId,
-      leadProfileId: project.leadProfileId,
+      leadProfileId: domain.taskAgentId(binding.taskId),
       deliveryPolicy,
     });
     const capture = (() => {

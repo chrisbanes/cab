@@ -2076,3 +2076,73 @@ textarea[data-auto-grow="true"] {
   gap: 8px;
   justify-items: start;
 }
+
+/* An agent's avatar: an emoji, or initials on one of the avatar hues. */
+.agent-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-4);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.agent-chip-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-avatar {
+  --avatar-h: 0;
+  --avatar-c: 0.1;
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  background: oklch(0.92 calc(var(--avatar-c) * 0.5) var(--avatar-h));
+  color: oklch(0.4 var(--avatar-c) var(--avatar-h));
+}
+
+.dark .agent-avatar {
+  background: oklch(0.36 calc(var(--avatar-c) * 0.7) var(--avatar-h));
+  color: oklch(0.93 calc(var(--avatar-c) * 0.4) var(--avatar-h));
+}
+
+.agent-avatar[data-kind="emoji"] {
+  background: var(--raised);
+  font-size: 12px;
+}
+
+.agent-avatar[data-color="gray"] {
+  --avatar-c: 0;
+}
+.agent-avatar[data-color="red"] {
+  --avatar-h: 25;
+}
+.agent-avatar[data-color="orange"] {
+  --avatar-h: 55;
+}
+.agent-avatar[data-color="amber"] {
+  --avatar-h: 80;
+}
+.agent-avatar[data-color="green"] {
+  --avatar-h: 150;
+}
+.agent-avatar[data-color="teal"] {
+  --avatar-h: 190;
+}
+.agent-avatar[data-color="blue"] {
+  --avatar-h: 255;
+}
+.agent-avatar[data-color="violet"] {
+  --avatar-h: 295;
+}
+.agent-avatar[data-color="pink"] {
+  --avatar-h: 350;
+}

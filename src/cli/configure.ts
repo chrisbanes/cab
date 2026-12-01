@@ -481,7 +481,13 @@ function effectNote(document: ChangeDocument): string[] {
     ];
   return [
     "Configuration saved; nothing was dispatched, started, stopped or cancelled.",
-    ...(c.type === "profile.configure" ||
+    ...((c.type === "profile.configure" &&
+      Object.keys(c).some(
+        (k) =>
+          !["type", "key", "profileId", "expectedVersion", "avatar"].includes(
+            k,
+          ),
+      )) ||
     (c.type === "project.configure" && c.instructions !== undefined)
       ? [
           "Existing assignments keep their bound revisions and may now be stale; adopt with 'cab assignment apply-current'. An active turn is never rewritten.",

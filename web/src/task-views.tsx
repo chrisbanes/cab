@@ -64,7 +64,6 @@ import {
   nextActor,
   readinessHiddenCounts,
   taskReasonItems,
-  taskLeadLabel,
   sharedTaskReasons,
   sharedTaskReasonText,
   type TaskAggregate,
@@ -72,6 +71,7 @@ import {
   type TaskFilters,
 } from "./tasks.js";
 import "./work.css";
+import { AgentChip } from "./agent-chip.js";
 import { taskIdentity, trackerName, sourceStateText } from "./task-overview.js";
 
 export const stateIcons: Record<TaskColumn, LucideIcon> = {
@@ -167,9 +167,9 @@ export function TaskRow({
           </p>
         )}
       </div>
-      {taskLeadLabel(task) && (
-        <p className="metadata muted task-lead">{taskLeadLabel(task)}</p>
-      )}
+      <p className="metadata muted task-lead">
+        <AgentChip agent={task.lead} />
+      </p>
       <ChevronRight aria-hidden="true" className="task-chevron" />
     </article>
   );
@@ -187,7 +187,6 @@ export function TaskCard({
   showState?: boolean;
 }) {
   const url = task.source?.url,
-    lead = taskLeadLabel(task),
     column = taskColumn(task);
   return (
     <article data-task-id={task.id}>
@@ -242,7 +241,7 @@ export function TaskCard({
           </p>
         )}
         <div className="metadata task-card-footer">
-          {lead && <span className="task-lead">{lead} · accountable lead</span>}
+          <AgentChip className="task-lead" agent={task.lead} />
           {request && (
             <a className="task-request" href={requestHref(request)}>
               {requestActionLabel(request)} →

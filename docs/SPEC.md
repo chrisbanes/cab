@@ -200,10 +200,9 @@ configures agents and permissions, and creates a task with an expected outcome.
 New projects start paused; new tasks start unready. Create and start may mark a
 task Ready, but cannot bypass project pause. Enablement admits eligible work.
 
-An eligible task starts with its project's default agent as its lead, or with the
-permitted agent its creator named, whose initial result then wakes the lead. The
-lead may investigate, yield writer access, receive results and continue, and decides
-when to request completion.
+An eligible task starts with the permitted agent its creator named, or otherwise its
+project's default agent, as its lead. The lead may investigate, yield writer access,
+receive results and continue, and decides when to request completion.
 Questions appear in the attention inbox and task detail; answers resume the correct assignment. Outcomes,
 evidence, conversations and artifacts remain available after restart. The operator
 need not enter conversation IDs, poll workers or manually nudge each activity.
@@ -215,18 +214,33 @@ automated service/UI integration and bounded real-runtime validation before hand
 
 ## Default agent and accountability
 
-A project's lead setting is its **default agent**. Every task in the project is
-bound to it as the task's lead when its work starts, and the lead is accountable
-for the task's outcome. Questions, approvals, result review requests, follow-ups and
-task comments work with that agent.
+A project's lead setting is its **default agent**. A task has one agent, its lead,
+which is accountable for the task's outcome. Questions, approvals, result review
+requests, follow-ups and task comments work with that agent.
 
 Each project has one **Permitted agents** list, editable on its own tab in project
 Settings and during project setup. It names the agents a task in the project may be
-given besides the default agent. A task created with an explicit permitted agent
-starts with that agent; its initial result goes to the lead. Choosing a task's agent
-does not authorize execution or grant readiness: every admission control is checked
-again before work starts. The operator CLI prepares changes with
-`project prepare-permitted-agents --permitted-agents ID,ID|none`.
+given besides the default agent. Whoever creates a task (the composer's **Agent**
+field, `task create --agent PROFILE_ID`, or `initialAssignment.profileId` on the
+`task.create` command) can name the default agent or one of the permitted agents;
+the service refuses any other agent, or a revoked one, and records nothing. The named
+agent is bound as the task's lead when the task is created. Imported issues and tasks
+created without naming an agent are bound to the default agent when their work first
+starts. Admission checks the task's agent, so a task with a named agent starts even when
+the project has no default agent or its default is revoked. A later change to the default agent or the Permitted agents list doesn't
+rebind a task. Choosing a task's agent does not authorize execution or grant
+readiness: every admission control is checked again before work starts. The operator
+CLI prepares changes with `project prepare-permitted-agents --permitted-agents
+ID,ID|none`.
+
+Every item shows its agent's name and avatar: task list rows and cards, Inbox rows,
+the task page, and by name `cab task get` and `cab task list`. An avatar is one emoji,
+or one or two letters or digits on one of a fixed set of colours (gray, red, orange,
+amber, green, teal, blue, violet, pink); cab stores no picture. An agent without one
+shows its name's first letter on gray. The operator sets the avatar in the agent's
+settings or with `profile prepare PROFILE_ID --avatar EMOJI|INITIALS:COLOUR|none`;
+the service validates it. An avatar-only change saves no agent revision, so no
+assignment goes stale and running work continues; the last write wins.
 
 There is no delegation and no routing: an agent cannot assign work to another agent,
 and cab chooses no agent for a task. An agent that wants a review or a split asks
@@ -1645,7 +1659,7 @@ reflects cab's work onto a Project's Status without changing these columns.
 
 Provide a simple initial task composer that supports a substantial brief. Keep
 project selection, title and desired outcome prominent. Progressively disclose
-optional context, reference links, permitted explicit assignee selection and task
+optional context, reference links, the task's agent (default or permitted) and task
 dependencies; show a summary of supplied optional settings when collapsed. Keep
 entered values and field errors accessible through disclosure. Use Create and start
 as the primary action and Save draft as the secondary action. Before submission,
@@ -1914,8 +1928,8 @@ and command types, reason codes, stored IDs and revision records retain their ex
 names and meanings. Existing web routes remain valid, and an older Settings fragment
 such as `/settings#profiles` opens its section page (`/settings/agents`).
 
-An agent has a name, an optional short summary, private instructions and
-capabilities. Settings and Permitted agents lists show the name with its summary
+An agent has a name, an optional short summary, an optional avatar, private
+instructions and capabilities. Settings and Permitted agents lists show the name with its summary
 (for example "Eli · Repairs"). Like capabilities, the summary describes
 suitability; it grants no permission or repository access. An agent also selects
 its execution runtime, by default the first enabled runtime (Codex, then Claude;

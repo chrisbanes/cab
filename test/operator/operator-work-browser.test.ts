@@ -1143,8 +1143,10 @@ test("task rows show state, next actor and lead from recorded facts without raw 
     "the unbound imported task has no lead",
   );
   assert.equal(
-    await row(ids.importedId).locator(".task-lead").innerText(),
-    "No lead configured",
+    await row(ids.importedId)
+      .locator(".task-lead .agent-chip-name")
+      .innerText(),
+    "No agent configured",
   );
   const imported = await row(ids.importedId)
     .locator(".task-project-metadata")
@@ -1166,7 +1168,7 @@ test("task rows show state, next actor and lead from recorded facts without raw 
     .waitFor();
   const questionFacts = await leadFacts(ids.question.id);
   assert.ok(questionFacts);
-  const questionLead = question.locator(".task-lead");
+  const questionLead = question.locator(".task-lead .agent-chip-name");
   assert.equal(questionFacts.lead?.profileId, ids.profileId);
   assert.equal(questionFacts.project.leadProfileId, null);
   assert.equal(await questionLead.innerText(), "Accountable lead");
@@ -2236,6 +2238,9 @@ test("board cards follow the frame's anatomy", async (_t, journey) => {
     "Running",
     "Service integration · Local task",
     "Question needs an answer",
+    // The agent's avatar (its initial) and name.
+    "A",
+    "Accountable lead",
     "Answer question →",
   ]);
   // The card's response link says what the operator does, so it repeats no "Next: you".
@@ -2251,22 +2256,20 @@ test("board cards follow the frame's anatomy", async (_t, journey) => {
     0,
   );
   const footerLead = page.locator(
-    `${card(ids.question.id)} .task-card-footer .task-lead`,
+    `${card(ids.question.id)} .task-card-footer .task-lead .agent-chip-name`,
   );
   const footerResponse = page.locator(
     `${card(ids.question.id)} .task-card-footer .task-request`,
   );
-  assert.equal(await footerLead.count(), 0);
+  // Every card names its agent, the default one included.
+  assert.equal(await footerLead.innerText(), "Accountable lead");
   assert.ok(await footerResponse.boundingBox());
 
   // Captured leads remain visible after the project default is removed.
   await setCatalogLead(f, null);
   await page.reload();
   await footerLead.waitFor();
-  assert.equal(
-    await footerLead.innerText(),
-    "Accountable lead · accountable lead",
-  );
+  assert.equal(await footerLead.innerText(), "Accountable lead");
   const [lead, response] = await Promise.all([
     footerLead.boundingBox(),
     footerResponse.boundingBox(),
@@ -2278,7 +2281,7 @@ test("board cards follow the frame's anatomy", async (_t, journey) => {
   await setCatalogLead(f, ids.profileId);
   await page.reload();
   await footerResponse.waitFor();
-  assert.equal(await footerLead.count(), 0);
+  assert.equal(await footerLead.innerText(), "Accountable lead");
   assert.match(
     (await page
       .locator(`${card(ids.question.id)} .task-request`)

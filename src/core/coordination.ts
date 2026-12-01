@@ -5785,7 +5785,9 @@ export class CoordinationStore {
           assignment.state AS assignmentState,
           project.instructionsRevision AS currentInstructionsRevision,
           project.leadProfileId, profile.version AS currentProfileRevision,
-          profile.revoked, routing.candidateProfileIds
+          profile.revoked, routing.candidateProfileIds,
+          EXISTS(SELECT 1 FROM task_lead_bindings lead
+            WHERE lead.taskId = batch.taskId AND lead.assignmentId = assignment.id) AS isLead
         FROM coordination_delivery_batches batch
         JOIN turn_requests request ON request.workId = batch.deliveryWorkId
         JOIN domain_tasks task ON task.id = batch.taskId
@@ -5826,6 +5828,7 @@ export class CoordinationStore {
             currentProfileRevision: number;
             revoked: number;
             candidateProfileIds: string;
+            isLead: number;
           }
         | undefined;
       if (
@@ -5866,7 +5869,9 @@ export class CoordinationStore {
       const permittedCandidates = z.array(uuid).safeParse(candidateProfileIds);
       if (
         !permittedCandidates.success ||
-        (batch.profileId !== batch.leadProfileId &&
+        // The task's own agent stays permitted when the default or Permitted agents change.
+        (!batch.isLead &&
+          batch.profileId !== batch.leadProfileId &&
           !permittedCandidates.data.includes(String(batch.profileId))) ||
         this.one(
           `SELECT 1 AS held FROM task_writer_holds WHERE taskId = ?

@@ -1,4 +1,5 @@
 import { Textarea } from "./ui/textarea.js";
+import { AgentChip } from "./agent-chip.js";
 import type { OperatorCommand } from "../../src/operator/contracts.js";
 import { NativeSelect } from "./ui/native-select.js";
 import { Card } from "./ui/card.js";
@@ -479,6 +480,9 @@ export function Inbox({
           <span className="inbox-row-reason">{heading.reason}</span>
         )}
         <span className="inbox-row-action">{requestActionLabel(item)} →</span>
+        {isTaskInboxItem(item) && (
+          <AgentChip className="inbox-row-agent" agent={item.agent} />
+        )}
         {((isTaskInboxItem(item) && item.requesterName) ||
           item.createdAt !== null) && (
           <span className="inbox-row-meta">

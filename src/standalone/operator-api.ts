@@ -323,6 +323,7 @@ import {
   previewRecordedArtifact,
 } from "./task-review.js";
 import type { TaskChangeIds } from "./task-change-feed.js";
+import { type AgentAvatar, storedAvatar } from "../core/agent-avatar.js";
 import {
   compareRepository,
   type WorkspaceComparisonSideContent,
@@ -2094,6 +2095,7 @@ export class OperatorApi {
         summary: this.safe(p.summary, excluded),
         version: Number(p.version),
         revoked: Boolean(p.revoked),
+        avatar: this.avatarOrNull(p.avatar),
       }));
   }
   async readWorkspace(includeArchived = false) {
@@ -2939,32 +2941,43 @@ export class OperatorApi {
       ),
     };
   }
+  /** A stored avatar, or null when it no longer validates. */
+  private avatarOrNull(value: unknown): AgentAvatar | null {
+    try {
+      return storedAvatar(value);
+    } catch {
+      return null;
+    }
+  }
+  /** The task's agent: the one bound to it, otherwise the project's default agent. */
   private taskLead(task: Row, excluded: readonly string[] | undefined) {
     const d = this.domain(),
       projectId = String(task.projectId);
     const binding = d
       .leadBindings()
       .find((b) => b.taskId === task.id && b.projectId === projectId);
-    if (binding) {
-      let name: string | null = null;
-      try {
-        name = this.safe(
-          d.profileRevision(
-            String(binding.profileId),
-            Number(binding.profileRevision),
-          ).name,
-          excluded,
-        );
-      } catch {}
-      return { profileId: String(binding.profileId), name };
-    }
     const project = d.project(projectId);
-    if (!project.leadProfileId) return null;
-    let name: string | null = null;
+    const profileId = binding
+      ? String(binding.profileId)
+      : project.leadProfileId
+        ? String(project.leadProfileId)
+        : null;
+    if (!profileId) return null;
+    let name: string | null = null,
+      avatar: AgentAvatar | null = null;
     try {
-      name = this.safe(d.profile(String(project.leadProfileId)).name, excluded);
+      name = this.safe(
+        binding
+          ? d.profileRevision(profileId, Number(binding.profileRevision)).name
+          : d.profile(profileId).name,
+        excluded,
+      );
     } catch {}
-    return { profileId: String(project.leadProfileId), name };
+    try {
+      // The current avatar: it is presentation, so a bound revision doesn't pin it.
+      avatar = this.avatarOrNull(d.profile(profileId).avatar);
+    } catch {}
+    return { profileId, name, avatar };
   }
   /** A valid `owner/name` that passes the exclusions, as source summaries disclose it; otherwise null. */
   private repositoryName(
@@ -3984,6 +3997,7 @@ export class OperatorApi {
           projectId: String(task.projectId),
           projectName: summary.project.name,
           taskTitle: summary.title,
+          agent: summary.lead,
           evidence: `/tasks/${taskId}#conversation`,
         };
         const episodes = this.service.inboxLifecycle().rows(taskId);
@@ -4404,7 +4418,6 @@ export class OperatorApi {
       lead = d
         .leadBindings()
         .find((b) => b.taskId === taskId && b.projectId === projectId);
-    const profile = p.leadProfileId ? d.profile(String(p.leadProfileId)) : null;
     const identity = this.identity(taskId),
       issue = identity
         ? this.sourceStore(identity).issue(identity.nodeId)
@@ -4467,12 +4480,7 @@ export class OperatorApi {
           .leadText()
           .changedSinceHandback(taskId),
       },
-      lead: profile
-        ? {
-            profileId: String(profile.id),
-            name: this.safe(profile.name, excluded),
-          }
-        : null,
+      lead: this.taskLead(t, excluded),
       leadAssignmentId,
       ...(leadAssignmentId
         ? {

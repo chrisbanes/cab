@@ -427,7 +427,8 @@ export const OPTIONS = {
   "outcome-file": { type: "string" },
   ready: { type: "string" },
   blocker: { type: "string", multiple: true },
-  assignee: { type: "string" },
+  agent: { type: "string" },
+  avatar: { type: "string" },
   to: { type: "string" },
   "message-file": { type: "string" },
   "answers-file": { type: "string" },
@@ -930,7 +931,7 @@ async function run(
         `Version: ${task.version}`,
         ...(lead
           ? [
-              `Lead:    ${unavailable(lead.name)}${leadAssignmentId ? ` (assignment ${leadAssignmentId})` : ""}`,
+              `Agent:   ${unavailable(lead.name)}${leadAssignmentId ? ` (assignment ${leadAssignmentId})` : ""}`,
             ]
           : []),
         `Execution: ${read.data.execution.state}${held.length ? `; held: ${held.join(", ")}` : ""}`,

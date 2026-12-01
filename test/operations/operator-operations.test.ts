@@ -137,6 +137,40 @@ test("operation readback returns the POST receipt for every configuration type",
       `${type} ${key}`,
     );
 
+  // An avatar-only change saves no revision, so a new agent's change keeps version 1; it
+  // still reads back only as a change, never as the creation.
+  const avatarProfile = randomUUID(),
+    avatarKey = randomUUID();
+  await post({
+    type: "profile.create",
+    key: randomUUID(),
+    profileId: avatarProfile,
+    name: "Avatar",
+    instructions: "Avatar",
+    capabilities: "avatar",
+  });
+  const avatarReceipt = await post({
+    type: "profile.configure",
+    key: avatarKey,
+    profileId: avatarProfile,
+    expectedVersion: 1,
+    avatar: { emoji: "🦊" },
+  });
+  assert.equal(avatarReceipt.result.version, 1);
+  assert.deepEqual(
+    await readBack(`profile:${avatarProfile}`, "profile.configure", avatarKey),
+    { state: "recorded", receipt: avatarReceipt },
+  );
+  assert.equal(
+    (
+      await operation(
+        read,
+        `scope=profile:${avatarProfile}&type=profile.create&key=${avatarKey}`,
+      )
+    ).status,
+    409,
+  );
+
   // One UUID used as a key in two scopes reads back each scope's own receipt.
   const shared = randomUUID();
   const sharedProject = await post({

@@ -45,6 +45,7 @@ import {
   repositorySettingsSchema,
   withdrawChangeRequestsOnReopen,
 } from "./delivery.js";
+import { agentAvatarSchema } from "./agent-avatar.js";
 import {
   DomainConflictError,
   DomainNotFoundError,
@@ -322,6 +323,8 @@ const commandSchema = z.discriminatedUnion("type", [
       revoked: z.boolean().optional(),
       runtime: profileRuntimeSchema.optional(),
       skills: profileSkillsSchema.optional(),
+      // Null clears it. Alone, it changes no revision; see `avatarOnly`.
+      avatar: agentAvatarSchema.nullable().optional(),
     })
     .strict(),
   z
@@ -589,6 +592,24 @@ export function migrateCapacityLimits(db: Database): void {
 }
 type ParsedCommand = z.output<typeof commandSchema>;
 type Row = Record<string, string | number | null>;
+
+/** A `profile.configure` that changes only the avatar. */
+function avatarOnly(
+  command: Extract<DomainCommand, { type: "profile.configure" }>,
+): boolean {
+  const {
+    key: _key,
+    actor: _actor,
+    type: _type,
+    profileId: _profileId,
+    expectedVersion: _expectedVersion,
+    avatar,
+    ...rest
+  } = command;
+  return (
+    avatar !== undefined && Object.values(rest).every((v) => v === undefined)
+  );
+}
 
 function present(row: Row, key: string): string | number | null {
   const value = row[key];
@@ -1058,6 +1079,9 @@ export class DomainStore {
         this.db.exec(
           "ALTER TABLE profiles ADD COLUMN summary TEXT NOT NULL DEFAULT ''",
         );
+      // Added by ALTER on every database, so dropping it restores the exact level 41 schema.
+      if (!profileColumns.some((column) => column.name === "avatar"))
+        this.db.exec("ALTER TABLE profiles ADD COLUMN avatar TEXT");
       // Profiles written before runtime selection all ran on Codex.
       for (const table of ["profiles", "profile_revisions"])
         if (
@@ -1635,17 +1659,18 @@ export class DomainStore {
           (command.title !== undefined || command.outcome !== undefined))
       )
         review.captureSource(command.taskId);
+      // After the source capture, which the assignment's review context cites.
+      if (command.type === "task.create" && command.initialAssignment)
+        this.ensureLeadAssignmentWithinTransaction(
+          command.taskId,
+          command.actor,
+        );
       if (command.type === "assignment.create")
         review.captureAssignment(
           command.assignmentId,
           command.requesterAssignmentId
             ? `assignment:${command.requesterAssignmentId}`
             : command.actor,
-        );
-      if (command.type === "task.create" && command.initialAssignment)
-        review.captureAssignment(
-          command.initialAssignment.assignmentId,
-          command.actor,
         );
       this.db
         .prepare(
@@ -1998,7 +2023,7 @@ export class DomainStore {
   profiles(): Row[] {
     return this.db
       .prepare(
-        "SELECT id, version, name, summary, capabilities, revoked FROM profiles ORDER BY name",
+        "SELECT id, version, name, summary, capabilities, revoked, avatar FROM profiles ORDER BY name",
       )
       .all() as Row[];
   }
@@ -2112,7 +2137,7 @@ export class DomainStore {
 
   profile(profileId: string): Row {
     return this.required(
-      "SELECT id, version, name, summary, instructions, capabilities, revoked FROM profiles WHERE id = ?",
+      "SELECT id, version, name, summary, instructions, capabilities, revoked, avatar FROM profiles WHERE id = ?",
       id.parse(profileId),
     );
   }
@@ -2221,7 +2246,9 @@ export class DomainStore {
       Number(project.instructionsRevision)
     )
       reasons.push("assignment-instructions-revision-stale");
+    // The task keeps its own agent when the default or Permitted agents change.
     if (
+      !isLead &&
       project.leadProfileId !== assignment.profileId &&
       !permitted.includes(String(assignment.profileId))
     )
@@ -2452,6 +2479,19 @@ export class DomainStore {
       ? new DeliveryStore(this.db).closureCompletionWait(taskId)
       : null;
   }
+  /** The task's agent: the one bound to it, otherwise its project's default agent. */
+  taskAgentId(taskId: string): string | null {
+    const bound = this.one(
+      "SELECT profileId FROM task_lead_bindings WHERE taskId = ?",
+      id.parse(taskId),
+    );
+    if (bound) return String(bound.profileId);
+    const lead = this.project(
+      String(this.task(taskId).projectId),
+    ).leadProfileId;
+    return typeof lead === "string" ? lead : null;
+  }
+
   admission(
     taskId: string,
     deliveryContinuation = false,
@@ -2465,11 +2505,9 @@ export class DomainStore {
     ];
     if (project.paused) reasons.push("project-paused");
     if (project.archived) reasons.push("project-archived");
-    const lead = project.leadProfileId
-      ? this.one(
-          "SELECT revoked FROM profiles WHERE id = ?",
-          String(project.leadProfileId),
-        )
+    const agentId = this.taskAgentId(taskId);
+    const lead = agentId
+      ? this.one("SELECT revoked FROM profiles WHERE id = ?", agentId)
       : undefined;
     if (!lead) reasons.push("project-lead-unconfigured");
     else if (lead.revoked) reasons.push("project-lead-revoked");
@@ -2906,18 +2944,42 @@ export class DomainStore {
             expectedVersion: Number(this.task(command.taskId).version),
           });
         }
+        // A named agent becomes the task's one agent; without one, the default agent binds
+        // when the task first starts.
         if (command.initialAssignment) {
-          this.apply({
-            type: "assignment.create",
-            key: command.key,
-            actor: command.actor,
-            projectId: command.projectId,
-            taskId: command.taskId,
-            ...command.initialAssignment,
-            brief: `Task: ${command.title}\nOutcome: ${command.outcome}`,
-            resultDestination: "lead",
-            requesterAssignmentId: null,
-          });
+          const { assignmentId, profileId } = command.initialAssignment;
+          if (
+            this.one(
+              "SELECT 1 FROM domain_assignments WHERE id = ? UNION SELECT 1 FROM task_lead_bindings WHERE assignmentId = ?",
+              assignmentId,
+              assignmentId,
+            )
+          )
+            throw new DomainConflictError("Assignment identity already exists");
+          const profile = this.activeProfile(profileId);
+          const project = this.project(command.projectId);
+          if (
+            project.leadProfileId !== profileId &&
+            !this.permittedAgents(
+              command.projectId,
+            ).candidateProfileIds.includes(profileId)
+          )
+            throw new DomainPolicyError(
+              "forbidden",
+              "Agent is not permitted for this project. Add it in Permitted agents in project Settings.",
+            );
+          this.db
+            .prepare(
+              "INSERT INTO task_lead_bindings (taskId, projectId, profileId, profileRevision, instructionsRevision, assignmentId) VALUES (?, ?, ?, ?, ?, ?)",
+            )
+            .run(
+              command.taskId,
+              command.projectId,
+              profileId,
+              present(profile, "version"),
+              present(project, "instructionsRevision"),
+              assignmentId,
+            );
         }
         return this.task(command.taskId);
       }
@@ -3040,9 +3102,20 @@ export class DomainStore {
         this.operator(command);
         const current = this.profile(command.profileId);
         this.version(current, command.expectedVersion);
+        if (avatarOnly(command)) {
+          // Presentation only: no revision, so no bound assignment goes stale. Last write wins.
+          this.db
+            .prepare("UPDATE profiles SET avatar = ? WHERE id = ?")
+            .run(
+              command.avatar ? canonical(command.avatar) : null,
+              command.profileId,
+            );
+          // Marks the receipt: its version can't tell it from a creation's.
+          return { ...this.profile(command.profileId), avatarOnly: 1 };
+        }
         this.db
           .prepare(
-            "UPDATE profiles SET version = version + 1, name = ?, summary = ?, instructions = ?, capabilities = ?, revoked = ?, runtime = ?, skills = ? WHERE id = ?",
+            "UPDATE profiles SET version = version + 1, name = ?, summary = ?, instructions = ?, capabilities = ?, revoked = ?, runtime = ?, skills = ?, avatar = ? WHERE id = ?",
           )
           .run(
             command.name ?? present(current, "name"),
@@ -3056,6 +3129,9 @@ export class DomainStore {
               command.runtime ?? this.profileRuntime(command.profileId),
             ),
             canonical(command.skills ?? this.profileSkills(command.profileId)),
+            command.avatar === undefined
+              ? present(current, "avatar")
+              : command.avatar && canonical(command.avatar),
             command.profileId,
           );
         this.snapshotProfile(command.profileId);
@@ -3780,7 +3856,10 @@ export class DomainStore {
       .run(id.parse(assignmentId));
   }
 
-  ensureLeadAssignmentWithinTransaction(taskId: string): Row | undefined {
+  ensureLeadAssignmentWithinTransaction(
+    taskId: string,
+    supplier = "service:project-lead",
+  ): Row | undefined {
     assertTaskProjectWritable(this.db, taskId);
     const assignmentId = this.ensureLeadBindingWithinTransaction(taskId);
     if (!assignmentId) return undefined;
@@ -3810,10 +3889,7 @@ export class DomainStore {
         `Task: ${task.title}\nOutcome: ${task.outcome}`,
         assignmentId,
       );
-    new TaskReviewStore(this.db).captureAssignment(
-      assignmentId,
-      "service:project-lead",
-    );
+    new TaskReviewStore(this.db).captureAssignment(assignmentId, supplier);
     return this.assignment(assignmentId);
   }
 

@@ -111,6 +111,7 @@ const item = (
   projectId,
   projectName: "P",
   taskTitle: "T",
+  agent: null,
   requestingAssignmentId: null,
   requesterName: "R",
   interactionId: null,

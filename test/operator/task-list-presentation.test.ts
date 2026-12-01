@@ -6,11 +6,11 @@ import {
   sharedTaskReasons,
   sharedTaskReasonText,
   readinessHiddenCounts,
-  taskLeadLabel,
   taskReasonItems,
   taskColumn,
   taskVisibilityText,
 } from "../../web/src/tasks.js";
+import { agentLabel, avatarFace } from "../../web/src/agent-identity.js";
 import { summary } from "../fixtures/task-summary.js";
 
 test("task visibility and shared readiness copy stay concise", () => {
@@ -86,17 +86,34 @@ test("task visibility and shared readiness copy stay concise", () => {
     taskReasonItems(mixed[2]!).map((reason) => reason.text),
     ["Not Ready: needs label `reviewed`"],
   );
-  const sameLead = summary({ lead: "Mira" });
-  sameLead.project.leadProfileId = sameLead.lead!.profileId;
-  assert.equal(taskLeadLabel(sameLead), null);
-  assert.equal(taskLeadLabel(summary()), "No lead configured");
-  const missingLeadWithDefault = summary();
-  missingLeadWithDefault.project.leadProfileId =
-    "00000000-0000-4000-8000-000000000001";
-  assert.equal(taskLeadLabel(missingLeadWithDefault), "No lead configured");
-  const differingLead = summary({ lead: "Mira" });
-  differingLead.project.leadProfileId = "00000000-0000-4000-8000-000000000001";
-  assert.equal(taskLeadLabel(differingLead), "Mira");
+});
+
+test("every item names its agent, with its avatar or the name's initial", () => {
+  const profileId = "00000000-0000-4000-8000-000000000001";
+  // The default agent is named too, not only one that differs from it.
+  assert.equal(agentLabel(summary({ lead: "Mira" }).lead), "Mira");
+  assert.equal(agentLabel(null), "No agent configured");
+  assert.equal(
+    agentLabel({ profileId, name: null, avatar: null }),
+    "Name unavailable",
+  );
+  assert.deepEqual(
+    avatarFace({ profileId, name: "Mira", avatar: { emoji: "🦊" } }),
+    { emoji: "🦊" },
+  );
+  assert.deepEqual(
+    avatarFace({
+      profileId,
+      name: "Mira",
+      avatar: { initials: "MB", color: "teal" },
+    }),
+    { initials: "MB", color: "teal" },
+  );
+  assert.deepEqual(avatarFace({ profileId, name: "mira", avatar: null }), {
+    initials: "M",
+    color: "gray",
+  });
+  assert.deepEqual(avatarFace(null), { initials: "?", color: "gray" });
 });
 
 test("mixed generic dependency holds remain attributed to their Waiting rows", () => {

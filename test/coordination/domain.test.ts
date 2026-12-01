@@ -15,6 +15,7 @@ import {
 } from "../../src/core/domain.js";
 import { materialDigest } from "../../src/core/delivery.js";
 import { Store } from "../../src/core/store.js";
+import { storedAvatar } from "../../src/core/agent-avatar.js";
 
 const p = "10000000-0000-4000-8000-000000000001";
 const q = "10000000-0000-4000-8000-000000000002";
@@ -1201,6 +1202,251 @@ test("rich task creation rolls back invalid setup and preserves legacy omitted-f
   }
 });
 const randomProfile = "20000000-0000-4000-8000-000000000099";
+
+test("a task created naming a permitted agent holds that agent; others get the default agent", () => {
+  const f = fixture();
+  const worker = "20000000-0000-4000-8000-000000000002",
+    outsider = "20000000-0000-4000-8000-000000000003";
+  try {
+    for (const [profileId, name] of [
+      [profile, "Lead"],
+      [worker, "Worker"],
+      [outsider, "Outsider"],
+    ] as const)
+      run(f.domain, {
+        type: "profile.create",
+        actor: "operator",
+        profileId,
+        name,
+        instructions: "private",
+        capabilities: "work",
+      });
+    run(f.domain, {
+      type: "project.create",
+      actor: "operator",
+      projectId: p,
+      name: "Project",
+      leadProfileId: profile,
+    });
+    run(f.domain, {
+      type: "permitted-agents.configure",
+      actor: "operator",
+      projectId: p,
+      expectedVersion: 1,
+      candidateProfileIds: [worker],
+    });
+    const create = (taskId: string, profileId?: string) =>
+      run(f.domain, {
+        type: "task.create",
+        actor: "operator",
+        projectId: p,
+        taskId,
+        title: "Task",
+        outcome: "Ship",
+        ready: false,
+        ...(profileId
+          ? { initialAssignment: { assignmentId: allocated, profileId } }
+          : {}),
+      });
+    assert.throws(
+      () => create(a, outsider),
+      (e) => e instanceof DomainPolicyError && /not permitted/.test(e.message),
+    );
+    assert.equal(f.domain.tasks(p).length, 0);
+    create(a, worker);
+    // The named agent is the task's one agent: its lead binding and only assignment.
+    assert.deepEqual(
+      f.domain
+        .assignments(a)
+        .map((x) => [x.id, x.profileId, x.resultDestination]),
+      [[allocated, worker, "lead"]],
+    );
+    assert.equal(
+      f.domain.leadBindings().find((x) => x.taskId === a)?.assignmentId,
+      allocated,
+    );
+    create(b);
+    assert.equal(f.domain.ensureLeadBinding(b)?.profileId, profile);
+    // An unbound task waits for the default agent.
+    create(c);
+    const leadReasons = (taskId: string) =>
+      f.domain
+        .admission(taskId)
+        .reasons.filter((r) => r.startsWith("project-lead-"));
+    // Admission checks the task's agent: a named one starts without, or despite, the default.
+    run(f.domain, {
+      type: "project.configure",
+      actor: "operator",
+      projectId: p,
+      expectedVersion: f.domain.project(p).version as number,
+      leadProfileId: null,
+    });
+    assert.deepEqual(leadReasons(a), []);
+    assert.deepEqual(leadReasons(c), ["project-lead-unconfigured"]);
+    run(f.domain, {
+      type: "project.configure",
+      actor: "operator",
+      projectId: p,
+      expectedVersion: f.domain.project(p).version as number,
+      leadProfileId: profile,
+    });
+    run(f.domain, {
+      type: "profile.configure",
+      actor: "operator",
+      profileId: profile,
+      expectedVersion: 1,
+      revoked: true,
+    });
+    assert.deepEqual(leadReasons(a), []);
+    assert.deepEqual(leadReasons(c), ["project-lead-revoked"]);
+  } finally {
+    f.close();
+  }
+});
+
+test("a task keeps its own agent after the default agent is cleared", () => {
+  const f = fixture();
+  try {
+    run(f.domain, {
+      type: "profile.create",
+      actor: "operator",
+      profileId: profile,
+      name: "Lead",
+      instructions: "private",
+      capabilities: "work",
+    });
+    run(f.domain, {
+      type: "project.create",
+      actor: "operator",
+      projectId: p,
+      name: "Project",
+      leadProfileId: profile,
+    });
+    run(f.domain, {
+      type: "project.configure",
+      actor: "operator",
+      projectId: p,
+      expectedVersion: 1,
+      paused: false,
+    });
+    // The default agent, not on Permitted agents, named by the task.
+    run(f.domain, {
+      type: "task.create",
+      actor: "operator",
+      projectId: p,
+      taskId: a,
+      title: "Task",
+      outcome: "Ship",
+      ready: true,
+      initialAssignment: { assignmentId: assignment, profileId: profile },
+    });
+    assert.deepEqual(f.domain.assignmentAdmission(assignment).reasons, []);
+    run(f.domain, {
+      type: "project.configure",
+      actor: "operator",
+      projectId: p,
+      expectedVersion: 2,
+      leadProfileId: null,
+    });
+    assert.deepEqual(f.domain.assignmentAdmission(assignment), {
+      eligible: true,
+      reasons: [],
+    });
+  } finally {
+    f.close();
+  }
+});
+
+test("an agent's avatar is an emoji or initials on a colour, and changing it alone stales nothing", () => {
+  const f = fixture();
+  try {
+    run(f.domain, {
+      type: "profile.create",
+      actor: "operator",
+      profileId: profile,
+      name: "Lead",
+      instructions: "private",
+      capabilities: "work",
+    });
+    run(f.domain, {
+      type: "project.create",
+      actor: "operator",
+      projectId: p,
+      name: "Project",
+      leadProfileId: profile,
+    });
+    run(f.domain, {
+      type: "task.create",
+      actor: "operator",
+      projectId: p,
+      taskId: a,
+      title: "Task",
+      outcome: "Ship",
+      ready: true,
+      initialAssignment: { assignmentId: assignment, profileId: profile },
+    });
+    assert.equal(f.domain.profile(profile).avatar, null);
+    const set = (avatar: unknown) =>
+      run(f.domain, {
+        type: "profile.configure",
+        actor: "operator",
+        profileId: profile,
+        expectedVersion: 1,
+        avatar,
+      } as WithoutKey<DomainCommand>);
+    for (const emoji of ["🦊", "1️⃣", "🇬🇧", "👩‍💻"]) {
+      set({ emoji });
+      assert.deepEqual(storedAvatar(f.domain.profile(profile).avatar), {
+        emoji,
+      });
+    }
+    set({ initials: "MB", color: "teal" });
+    assert.deepEqual(storedAvatar(f.domain.profile(profile).avatar), {
+      initials: "MB",
+      color: "teal",
+    });
+    // An avatar alone saves no revision, so the bound assignment stays current.
+    assert.equal(f.domain.profile(profile).version, 1);
+    assert.equal(
+      f.domain
+        .assignmentAdmission(assignment)
+        .reasons.includes("assignment-profile-revision-stale"),
+      false,
+    );
+    for (const invalid of [
+      { emoji: "ab" },
+      { emoji: "🦊🦊" },
+      { emoji: "©" },
+      { emoji: "👩\u200d" },
+      { emoji: "e\u0301\u0301" },
+      { initials: "ABC", color: "teal" },
+      { initials: "A", color: "plaid" },
+      { initials: "A" },
+      { url: "https://example.com/a.png" },
+    ])
+      assert.throws(() => set(invalid), JSON.stringify(invalid));
+    // Other edits save a revision and keep the avatar; null clears it.
+    run(f.domain, {
+      type: "profile.configure",
+      actor: "operator",
+      profileId: profile,
+      expectedVersion: 1,
+      summary: "Leads",
+    });
+    assert.equal(f.domain.profile(profile).version, 2);
+    assert.notEqual(f.domain.profile(profile).avatar, null);
+    run(f.domain, {
+      type: "profile.configure",
+      actor: "operator",
+      profileId: profile,
+      expectedVersion: 2,
+      avatar: null,
+    });
+    assert.equal(f.domain.profile(profile).avatar, null);
+  } finally {
+    f.close();
+  }
+});
 
 test("committed rich creation replays its original receipt after wakeup failure and policy revocation", () => {
   const f = fixture();

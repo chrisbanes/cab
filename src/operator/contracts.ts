@@ -23,6 +23,7 @@ import {
   projectTombstoneSchema,
 } from "./project-lifecycle-contracts.js";
 import { z } from "zod";
+import { agentAvatarSchema } from "../core/agent-avatar.js";
 import {
   issueBodyLimit,
   issueCurrentBodyLimit,
@@ -236,6 +237,15 @@ export const profileSummarySchema = z
     summary: safeText,
     version: revision,
     revoked: z.boolean(),
+    avatar: agentAvatarSchema.nullable(),
+  })
+  .strict();
+/** The agent a task holds: its name and avatar. */
+export const taskAgentSchema = z
+  .object({
+    profileId: uuid,
+    name: safeText,
+    avatar: agentAvatarSchema.nullable(),
   })
   .strict();
 const envelope = <T extends z.ZodType>(schema: T) =>
@@ -1128,7 +1138,7 @@ export const taskListSummarySchema = z
     state: taskState,
     ready: z.boolean(),
     project: projectSummarySchema,
-    lead: z.object({ profileId: uuid, name: safeText }).strict().nullable(),
+    lead: taskAgentSchema.nullable(),
     execution: executionSchema,
     admission: admissionSchema,
     capacity: z
@@ -2169,7 +2179,7 @@ export const taskSchema = envelope(
           issueChangedSinceHandback: z.boolean(),
         })
         .strict(),
-      lead: z.object({ profileId: uuid, name: safeText }).strict().nullable(),
+      lead: taskAgentSchema.nullable(),
       leadAssignmentId: uuid.nullable().optional(),
       leadFeedback: z
         .object({
@@ -3427,6 +3437,7 @@ export const operatorCommandSchema = z.discriminatedUnion("type", [
       revoked: z.boolean().optional(),
       runtime: profileRuntimeSchema.optional(),
       skills: profileSkillsSchema.optional(),
+      avatar: agentAvatarSchema.nullable().optional(),
     })
     .strict(),
   z
@@ -4682,6 +4693,8 @@ export const taskInboxItemSchema = z
     projectId: uuid,
     projectName: safeText,
     taskTitle: safeText,
+    /** The agent the task holds. */
+    agent: taskAgentSchema.nullable(),
     requestingAssignmentId: uuid.nullable(),
     requesterName: safeText,
     interactionId: uuid.nullable(),

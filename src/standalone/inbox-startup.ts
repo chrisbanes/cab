@@ -55,7 +55,8 @@ export class InboxStartupReconciliation {
         .get(request.assignmentId) as Record<string, unknown> | undefined,
       profile: this.db
         .prepare(
-          "SELECT p.* FROM profiles p JOIN domain_assignments a ON a.profileId=p.id WHERE a.id=?",
+          // Explicit columns: the presentation-only avatar must not change this digest.
+          "SELECT p.id, p.version, p.name, p.instructions, p.capabilities, p.revoked, p.summary, p.runtime, p.skills FROM profiles p JOIN domain_assignments a ON a.profileId=p.id WHERE a.id=?",
         )
         .get(request.assignmentId),
     };

@@ -36,7 +36,7 @@ import {
   uuidArg,
 } from "./browse.js";
 import { CliError } from "./connections.js";
-import { describeSkills } from "./configure-profile.js";
+import { avatarText, describeSkills } from "./configure-profile.js";
 import { nextLine, nextText } from "./remedy.js";
 import { closureSuffix } from "./task-write.js";
 import { isoTime, keyValues, oneLine, table, unavailable } from "./render.js";
@@ -329,6 +329,7 @@ const profileGet: BrowseCommand = {
         ["Profile", d.profile.id],
         ["Name", unavailable(d.profile.name)],
         ["Summary", unavailable(d.profile.summary)],
+        ["Avatar", avatarText(d.profile.avatar)],
         ["Version", String(d.profile.version)],
         ["Revoked", d.profile.revoked ? "yes" : "no"],
         ["Runtime", harnessLine(d.runtime)],
@@ -393,7 +394,7 @@ const taskListCommand: BrowseCommand = {
               ...(project ? [] : ["Project"]),
               "State",
               "Next",
-              "Lead",
+              "Agent",
               "Task id",
             ],
             page.tasks.map((t) => {

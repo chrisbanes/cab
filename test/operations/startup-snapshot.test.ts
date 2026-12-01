@@ -857,8 +857,14 @@ function restoreDraftingSchema25(db: DatabaseSync) {
     DROP TABLE drafting_runs_new;`);
 }
 
-/** Level 41 added only the agent-owned change request table. */
+/** Undo level 42, which added only the agent avatar column. */
+function undoAgentAvatar(db: DatabaseSync) {
+  db.exec("ALTER TABLE profiles DROP COLUMN avatar");
+}
+
+/** Undo level 42; level 41 added only the agent-owned change request table. */
 function undoAgentChangeRequests(db: DatabaseSync) {
+  undoAgentAvatar(db);
   db.exec("DROP TABLE delivery_change_requests");
 }
 
@@ -1078,6 +1084,8 @@ function restoreRequestSchema21(db: DatabaseSync) {
 
 /** The schema digest each migration level created. Append an entry with every level bump. */
 const SCHEMA_PINS: Record<number, string> = {
+  // The agent avatar column on profiles.
+  42: "8d78690b43d2b1fa38fd7c70aa3787dd3e003d3f0e06b91c9af3a5c6f8726587",
   // The change requests agents opened themselves and registered.
   41: "2f431682227fb74bac7c332cf8360b430b243f4b2f731a49765a6b3aae16596c",
   // Routing and delegation removed: no routing wake indexes; cab records a withdrawal.
@@ -1989,6 +1997,8 @@ test("withdrawn-state migration rebuilds level 28 assignments and keeps every ro
       children = [randomUUID(), randomUUID(), randomUUID()];
     try {
       undoLevel34(before);
+      // Today's store seeds the rows; it reads the avatar column, dropped again below.
+      before.exec("ALTER TABLE profiles ADD COLUMN avatar TEXT");
       const domain = new DomainStore(before);
       domain.execute({
         type: "profile.create",
@@ -2037,6 +2047,7 @@ test("withdrawn-state migration rebuilds level 28 assignments and keeps every ro
       before.exec(`UPDATE domain_assignments SET state = 'running' WHERE id = '${children[0]}';
         UPDATE domain_assignments SET state = 'completed' WHERE id = '${children[1]}';
         UPDATE domain_assignments SET state = 'held' WHERE id = '${children[2]}';`);
+      undoAgentAvatar(before);
     } finally {
       before.close();
     }
@@ -2323,6 +2334,25 @@ test("completed-recipient migration refuses an unknown CHECK atomically", async 
     } finally {
       db.close();
     }
+  } finally {
+    dirs.cleanup();
+  }
+});
+
+test("agent avatar migration snapshots level 41 and leaves every agent without an avatar", async () => {
+  const dirs = layout();
+  try {
+    await run(dirs.data, 41);
+    const before = new DatabaseSync(join(dirs.data, "standalone.sqlite"));
+    undoAgentAvatar(before);
+    before.close();
+    assert.equal(schemaDigest(dirs.data), SCHEMA_PINS[41]);
+    await run(dirs.data);
+    const snapshot = readStartupState(dirs.data)?.snapshot;
+    assert.equal(snapshot?.from, 41);
+    assert.ok(snapshot?.path);
+    assert.equal(schemaDigest(snapshot.path), SCHEMA_PINS[41]);
+    assert.equal(schemaDigest(dirs.data), SCHEMA_PINS[MIGRATION_LEVEL]);
   } finally {
     dirs.cleanup();
   }

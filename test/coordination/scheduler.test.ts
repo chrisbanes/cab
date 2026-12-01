@@ -74,21 +74,15 @@ function deferred() {
   return { promise, resolve };
 }
 
+/** Polls until the predicate holds or the deadline passes; a deadline holds under suite load. */
 async function waitUntil(
   predicate: () => boolean,
-  timeoutMs?: number,
+  timeoutMs = 10_000,
 ): Promise<boolean> {
-  if (timeoutMs !== undefined) {
-    const deadline = Date.now() + timeoutMs;
-    while (Date.now() < deadline) {
-      if (predicate()) return true;
-      await new Promise<void>((resolve) => setTimeout(resolve, 5));
-    }
-    return predicate();
-  }
-  for (let attempt = 0; attempt < 100; attempt++) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
     if (predicate()) return true;
-    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    await new Promise<void>((resolve) => setTimeout(resolve, 5));
   }
   return predicate();
 }

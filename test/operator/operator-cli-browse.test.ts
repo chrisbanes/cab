@@ -824,7 +824,7 @@ test("project get shows the sandbox level and marks network access and local lis
   assert.ok(!out.includes(codexUnsandboxedLine));
 });
 
-test("task get names the lead assignment, execution and who acts next", async (t) => {
+test("task get names the agent's assignment, execution and who acts next", async (t) => {
   const { s, seed, h, ok, api } = await setup(t);
   const line = (out: string, label: string) =>
     out.split("\n").find((l) => l.startsWith(`${label}:`));
@@ -834,8 +834,8 @@ test("task get names the lead assignment, execution and who acts next", async (t
   const leadAssignmentId = json.data.leadAssignmentId as string;
   assert.match(leadAssignmentId, /^[0-9a-f-]{36}$/);
   const human = (await h.run(["task", "get", id])).out;
-  assert.deepEqual(cells(line(human, "Lead") ?? ""), [
-    `Lead:`,
+  assert.deepEqual(cells(line(human, "Agent") ?? ""), [
+    `Agent:`,
     `Task lead (assignment ${leadAssignmentId})`,
   ]);
   assert.match(line(human, "Execution") ?? "", /^Execution: +\S+/);
@@ -846,7 +846,7 @@ test("task get names the lead assignment, execution and who acts next", async (t
     /^State: +(Ready|Running|Waiting|Paused|Stopping|Uncertain|Draft|Done|Cancelled)\b/,
   );
 
-  // A lead name the service withholds reads as unavailable, never `null`.
+  // An agent name the service withholds reads as unavailable, never `null`.
   const withheld = await h.run(["task", "get", id], {
     fetch: async (input, init) => {
       const response = await fetch(input, init);
@@ -860,9 +860,9 @@ test("task get names the lead assignment, execution and who acts next", async (t
     },
   });
   assert.match(
-    line(withheld.out, "Lead") ?? "",
+    line(withheld.out, "Agent") ?? "",
     new RegExp(
-      `^Lead: +\\(unavailable\\) \\(assignment ${leadAssignmentId}\\)$`,
+      `^Agent: +\\(unavailable\\) \\(assignment ${leadAssignmentId}\\)$`,
     ),
   );
   // The issue changed after the handback: one informational line, absent otherwise.
@@ -903,9 +903,9 @@ test("task get names the lead assignment, execution and who acts next", async (t
     ),
   );
   assert.doesNotMatch(human, /Issue brief/);
-  // A project with no lead has no Lead line; its Waiting line says so.
+  // A project with no default agent has no Agent line; its Waiting line says so.
   const bare = (await h.run(["task", "get", s.taskId])).out;
-  assert.equal(line(bare, "Lead"), undefined);
+  assert.equal(line(bare, "Agent"), undefined);
   assert.match(bare, /^Waiting: .*lead/im);
   // State is the UI's column word, never the raw task state.
   for (const [taskId, column] of [
@@ -954,7 +954,7 @@ test("task list leads with the title and ends with the task id", async (t) => {
     "Project",
     "State",
     "Next",
-    "Lead",
+    "Agent",
     "Task id",
   ]);
   assert.equal(rows.length, json.data.tasks.length);
@@ -971,7 +971,7 @@ test("task list leads with the title and ends with the task id", async (t) => {
   });
   assert.doesNotMatch(human.out, /Attention|Execution|Runtime:/);
   assert.ok(rows.some((r) => r[4] === "Alpha lead"));
-  // A project without a lead reads `none`.
+  // A project without a default agent reads `none`.
   const bare = await h.run(["task", "list", "--project", s.projectId]);
   assert.equal(
     tableCells(bare.out).find((r) => r.at(-1) === s.taskId)?.[3],
@@ -985,7 +985,7 @@ test("task list leads with the title and ends with the task id", async (t) => {
     "Title",
     "State",
     "Next",
-    "Lead",
+    "Agent",
     "Task id",
   ]);
   assert.ok(beta.out.includes(seed.betaSharedTaskId));

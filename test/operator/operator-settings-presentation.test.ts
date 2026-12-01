@@ -3,6 +3,10 @@ import {
   starterOptionCopy,
 } from "../../web/src/setup-model.js";
 import type { Workspace } from "../../src/operator/contracts.js";
+import {
+  avatarFromValues,
+  avatarValues,
+} from "../../web/src/agent-identity.js";
 import { githubReadinessSchema } from "../../src/core/github-source-contracts.js";
 import { sourceCredentialExplanation } from "../../src/standalone/github-source-credential.js";
 import {
@@ -123,6 +127,7 @@ const profile = (pid: string, name: string, revoked = false) => ({
   summary: "Lead",
   version: 1,
   revoked,
+  avatar: null,
 });
 const config = (): ProjectConfigurationData =>
   ({
@@ -291,6 +296,7 @@ test("project and profile change lists name each change without private values",
       summary: "Review",
       version: 2,
       revoked: false,
+      avatar: null,
     },
     instructionPresent: true,
     instructionRevision: 1,
@@ -328,6 +334,27 @@ test("project and profile change lists name each change without private values",
     profileChanges(p, { ...same, instructions: "OLD" }, "OLD"),
     [],
   );
+  // An avatar is an emoji, or initials on a colour; anything else is refused before saving.
+  assert.deepEqual(profileChanges(p, { ...same, avatarText: "" }), []);
+  assert.deepEqual(
+    profileChanges(p, { ...same, avatarText: "mb", avatarColor: "teal" }),
+    ["Avatar: none → MB on teal"],
+  );
+  assert.deepEqual(profileChanges(p, { ...same, avatarText: "🦊" }), [
+    "Avatar: none → 🦊",
+  ]);
+  assert.deepEqual(profileChanges(p, { ...same, avatarText: "abc" }), [
+    "Avatar: none → invalid",
+  ]);
+  assert.equal(avatarFromValues({ avatarText: "🦊🦊" }), undefined);
+  assert.equal(
+    avatarFromValues({ avatarText: "A", avatarColor: "plaid" }),
+    undefined,
+  );
+  assert.deepEqual(avatarValues({ initials: "MB", color: "teal" }), {
+    avatarText: "MB",
+    avatarColor: "teal",
+  });
   assert.deepEqual(privateField("instructions", undefined, "OLD"), {});
   assert.deepEqual(privateField("instructions", "NEW", "OLD"), {
     instructions: "NEW",

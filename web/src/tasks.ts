@@ -305,13 +305,6 @@ export function taskReasonItems(task: TaskListSummary): TaskReason[] {
 }
 export const taskReasons = (task: TaskListSummary) =>
   taskReasonItems(task).map((r) => r.text);
-export const taskLeadLabel = (task: TaskListSummary) =>
-  task.lead !== null &&
-  task.project.leadProfileId !== null &&
-  task.lead.profileId === task.project.leadProfileId
-    ? null
-    : (task.lead?.name ??
-      (task.lead ? "Name unavailable" : "No lead configured"));
 /** Identical readiness rules are shown once for the current result set. */
 export function sharedTaskReasons(tasks: readonly TaskListSummary[]) {
   const counts = new Map<string, number>();
