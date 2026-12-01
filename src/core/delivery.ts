@@ -22,7 +22,7 @@ import {
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { sourceCredentialReference } from "./credential-reference.js";
-import { DeliveryReadinessStore, type OwnClose } from "./delivery-readiness.js";
+import { DeliveryReadinessStore } from "./delivery-readiness.js";
 import { githubIssueTracker } from "./github-source-contracts.js";
 import {
   itemIs,
@@ -827,8 +827,11 @@ export const prObservationSchema = z
           .strict(),
       )
       .optional(),
-    mergeBlockers: z.array(identity),
-    /** The checks the merge gate required, by source. Absent on observations persisted before it was recorded. */
+    /**
+     * What earlier builds' merge gate recorded: the blockers, the checks it required, the issues the
+     * merge closed and the merge methods allowed. cab takes no merge, so a read no longer records them.
+     */
+    mergeBlockers: z.array(identity).optional(),
     requiredChecks: z
       .array(
         requiredCheckSchema
@@ -836,8 +839,8 @@ export const prObservationSchema = z
           .strict(),
       )
       .optional(),
-    closedIssueNodeIds: z.array(identity).default([]),
-    allowedMethods: z.array(z.enum(["merge", "squash", "rebase"])),
+    closedIssueNodeIds: z.array(identity).optional(),
+    allowedMethods: z.array(z.enum(["merge", "squash", "rebase"])).optional(),
     /** Present only when the base is not the delivery's accepted base: whether the change request that was the base is merged. */
     retarget: z
       .object({ fromRef: identity, priorMerged: z.boolean() })
@@ -1077,6 +1080,62 @@ export class DeliveryStore {
     this.allowReversibleGrants();
     this.settleRemovedPolicy();
     this.convertGuardedBindings();
+    // After the conversion, which copies guarded bindings' observations into change requests.
+    this.settleChangeRequestObservations();
+  }
+  /**
+   * Once per store: a registered change request's last observation drops what the merge gate
+   * recorded (merge blockers, required checks, allowed methods, closed issues, retarget), which a
+   * read no longer records, and its digest is taken again. Data only: the revision stays, so the
+   * first read after the upgrade is not a new fact and wakes no agent. A row that does not parse
+   * is left as it is.
+   */
+  private settleChangeRequestObservations(): void {
+    const migrationId = "merge-gate-fields-removed-v1";
+    this.transaction(() => {
+      if (
+        this.db
+          .prepare("SELECT 1 FROM delivery_migrations WHERE migrationId=?")
+          .get(migrationId)
+      )
+        return;
+      const rows = this.db
+        .prepare(
+          "SELECT rowid AS id, recordJson FROM delivery_change_requests",
+        )
+        .all() as { id: number; recordJson: string }[];
+      for (const { id, recordJson } of rows) {
+        let record: AgentChangeRequest;
+        try {
+          record = changeRequestSchema.parse(JSON.parse(recordJson));
+        } catch {
+          continue;
+        }
+        const {
+          mergeBlockers: _blockers,
+          requiredChecks: _checks,
+          allowedMethods: _methods,
+          closedIssueNodeIds: _closed,
+          retarget: _retarget,
+          ...observation
+        } = record.observation;
+        this.db
+          .prepare("UPDATE delivery_change_requests SET recordJson=? WHERE rowid=?")
+          .run(
+            canonicalMaterial(
+              changeRequestSchema.parse({
+                ...record,
+                observation,
+                observationDigest: materialDigest(observation),
+              }),
+            ),
+            id,
+          );
+      }
+      this.db
+        .prepare("INSERT INTO delivery_migrations VALUES (?)")
+        .run(migrationId);
+    });
   }
   /**
    * Once per store: every guarded PR binding becomes an agent-owned change request with the same
@@ -2787,7 +2846,7 @@ export class DeliveryStore {
             ...binding.observation,
             mergeBlockers: [
               ...new Set([
-                ...binding.observation.mergeBlockers,
+                ...(binding.observation.mergeBlockers ?? []),
                 "pr-base-change-held",
               ]),
             ],
@@ -2918,55 +2977,6 @@ export class DeliveryStore {
   recordReadinessCoverage(taskId: string, unreadSelectFields: string[]): void {
     if (!taskAcceptsWrites(this.db, taskId)) return;
     this.readiness().recordCoverage(taskId, unreadSelectFields);
-  }
-  /** Called after a committed source write: latches settlements whose inputs it changed. */
-  observeReadinessInputs(taskId: string): void {
-    if (!taskAcceptsWrites(this.db, taskId)) return;
-    this.readiness().observe(taskId, () => this.ownClose(taskId, false));
-  }
-  /** Frozen values for a proven close's Project transition on the current settlement. */
-  closureProjectFields(taskId: string, operationId?: string) {
-    if (!this.ownClose(taskId, true)) return null;
-    const item = this.db
-      .prepare("SELECT externalId FROM external_items WHERE taskId = ?")
-      .get(taskId) as { externalId: string } | undefined;
-    if (!item) return null;
-    const operation = this.ownClosureOperation(taskId, item.externalId);
-    if (!operation || (operationId && operation.operationId !== operationId))
-      return null;
-    const key = this.delivery(taskId)?.settlement?.key;
-    return key ? this.readiness().closureProjectFields(taskId, key) : null;
-  }
-  /**
-   * Cab's own `issue.close` on the item, whose effects are not input changes. Pending: any
-   * unsuperseded close in flight, uncertain or confirmed. Proven: the confirmed closure the
-   * issue is observed closed under. `statusId` is a Jira close's recorded Done target.
-   */
-  private ownClose(taskId: string, proven: boolean): OwnClose | undefined {
-    const item = this.db
-      .prepare(
-        "SELECT externalId, observedState FROM external_items WHERE taskId=?",
-      )
-      .get(taskId) as { externalId: string; observedState: string } | undefined;
-    if (!item || (proven && item.observedState !== "closed")) return undefined;
-    const superseded = this.supersededClosures(taskId, item.externalId);
-    const operation = proven
-      ? this.ownClosureOperation(taskId, item.externalId)
-      : this.actions(taskId)
-          .filter(
-            (a) =>
-              a.request.action.kind === "issue.close" &&
-              a.request.action.target.nodeId === item.externalId &&
-              ["attempting", "uncertain", "confirmed-success"].includes(
-                a.state,
-              ) &&
-              a.beforeState?.state === "open" &&
-              !superseded.has(a.operationId),
-          )
-          .at(-1);
-    if (operation?.request.action.kind !== "issue.close") return undefined;
-    const target = operation.beforeState?.targetStatusId;
-    return typeof target === "string" ? { statusId: target } : {};
   }
   ownsConfirmedClosure(taskId: string, nodeId: string): boolean {
     return !!this.ownClosureOperation(taskId, nodeId);

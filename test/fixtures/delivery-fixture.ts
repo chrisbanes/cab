@@ -190,8 +190,6 @@ export async function deliveryFixture(
           throw new ProjectFieldChangedRefusal();
         return { nodeId: "target", optionId: status };
       }
-      if (action.kind === "pr.merge" && pr.mergeBlockers.length)
-        throw new Error("held");
       return action.kind === "issue.close"
         ? {
             nodeId: "target",

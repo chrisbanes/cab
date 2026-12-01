@@ -6953,7 +6953,7 @@ export class OperatorApi {
             observedAt: b.observedAt,
             readError: this.safe(b.readError, excluded),
             omittedCheckCount: Math.max(0, b.observation.checks.length - 128),
-            mergeBlockers: b.observation.mergeBlockers
+            mergeBlockers: (b.observation.mergeBlockers ?? [])
               .slice(0, 64)
               .map((code) => this.safe(code, excluded)),
             baseRef: this.safe(b.observation.baseRef, excluded),

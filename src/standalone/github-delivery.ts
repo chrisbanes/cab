@@ -48,7 +48,6 @@ import {
   type ExternalAction,
   type PrDeliveryObservation,
   type ProviderActionObservation,
-  type RequiredCheck,
 } from "../core/delivery.js";
 export type {
   PrDeliveryObservation,
@@ -130,7 +129,7 @@ export interface PublishedIssueInspection {
   hasMarker: boolean;
 }
 export const deliveryDocuments = {
-  CabDeliveryPr: `query CabDeliveryPr($id:ID!,$after:String){node(id:$id){... on PullRequest{id number repository{id nameWithOwner} baseRefName headRefName headRefOid baseRefOid state isDraft merged mergeable mergeStateStatus reviewDecision isMergeQueueEnabled closingIssuesReferences(first:100){nodes{id state repository{id}} pageInfo{hasNextPage endCursor}} baseRef{target{oid} branchProtectionRule{requiresDeployments requiredDeploymentEnvironments requiresStrictStatusChecks}} reviewThreads(first:100,after:$after){nodes{id isResolved firstComment:comments(first:1){nodes{id}} latestComment:comments(last:1){nodes{id}}} pageInfo{hasNextPage endCursor}}}}}`,
+  CabDeliveryPr: `query CabDeliveryPr($id:ID!,$after:String){node(id:$id){... on PullRequest{id number repository{id nameWithOwner} baseRefName headRefName headRefOid baseRefOid state isDraft merged reviewDecision reviewThreads(first:100,after:$after){nodes{id isResolved firstComment:comments(first:1){nodes{id}} latestComment:comments(last:1){nodes{id}}} pageInfo{hasNextPage endCursor}}}}}`,
   CabDeliveryRepository: `query CabDeliveryRepository($id:ID!){node(id:$id){... on Repository{id nameWithOwner}}}`,
   CabDeliveryClosure: `query CabDeliveryClosure($id:ID!){node(id:$id){... on Issue{id repository{id} timelineItems(last:1,itemTypes:[CLOSED_EVENT]){nodes{... on ClosedEvent{id closer{__typename ... on PullRequest{id}}}}}}}}`,
   CabDeliveryField: `query CabDeliveryField($item:ID!,$field:ID!,$after:String){node(id:$item){... on ProjectV2Item{id project{id} content{... on Issue{id repository{id}}} fieldValues(first:100,after:$after){nodes{__typename ... on ProjectV2ItemFieldSingleSelectValue{optionId field{... on ProjectV2SingleSelectField{id}}}} pageInfo{hasNextPage endCursor}}}} field:node(id:$field){... on ProjectV2SingleSelectField{id options{id} project{id}}}}`,
@@ -163,72 +162,6 @@ class ProviderFailure extends Error {
   }
 }
 
-export function mergeGateReasons(g: {
-  draft: boolean;
-  merged: boolean;
-  state: string;
-  mergeable: string;
-  mergeStateStatus: string;
-  queue: boolean;
-  reviewDecision: string | null;
-  unresolvedThreads: boolean;
-  headSha: string;
-  baseSha: string;
-  strict: boolean;
-  deployments: Array<{ environment: string; sha: string; success: boolean }>;
-  requiredEnvironments: string[];
-  checks: PrDeliveryObservation["checks"];
-  /** What the code host requires; empty means nothing guards the merge. */
-  hostChecks: RequiredCheck[];
-  unsupportedRules: string[];
-  allowedMethods: string[];
-}): string[] {
-  const reasons = [...g.unsupportedRules];
-  if (g.state !== "OPEN" || g.merged) reasons.push("pr-not-open");
-  if (g.draft) reasons.push("pr-draft");
-  if (g.mergeable !== "MERGEABLE") reasons.push("mergeability-unproved");
-  if (g.queue) reasons.push("merge-queue-required");
-  if (g.strict && g.mergeStateStatus !== "CLEAN")
-    reasons.push(
-      g.mergeStateStatus === "BEHIND"
-        ? "strict-head-behind"
-        : "strict-head-current-unproved",
-    );
-  if (
-    g.reviewDecision === "CHANGES_REQUESTED" ||
-    g.reviewDecision === "REVIEW_REQUIRED"
-  )
-    reasons.push("review-not-satisfied");
-  if (g.unresolvedThreads) reasons.push("unresolved-review-thread");
-  if (!g.hostChecks.length) reasons.push("no-required-checks");
-  for (const check of g.hostChecks)
-    if (
-      !g.checks.some(
-        (c) =>
-          c.name === check.name &&
-          (check.appId === undefined || c.appId === check.appId) &&
-          c.sha === g.headSha &&
-          c.status === "success",
-      )
-    )
-      reasons.push(`check-${check.name}-unproved`);
-  for (const environment of g.requiredEnvironments)
-    if (
-      !g.deployments.some(
-        (d) =>
-          d.environment === environment && d.sha === g.headSha && d.success,
-      )
-    )
-      reasons.push(`deployment-${environment}-unproved`);
-  if (!g.allowedMethods.length) reasons.push("merge-method-unavailable");
-  return [...new Set(reasons)];
-}
-/** The observation's record of the checks the gate required: the code host's own. */
-export function requiredCheckSources(
-  hostChecks: RequiredCheck[],
-): NonNullable<PrDeliveryObservation["requiredChecks"]> {
-  return hostChecks.map((c) => ({ ...c, source: "code-host" as const }));
-}
 
 export interface GitHubDeliveryRequest {
   readonly url: string;
@@ -748,180 +681,6 @@ export class GitHubHttpDeliveryProvider
     throw new Error("provider-field-pagination-incomplete");
   }
 
-  /**
-   * What `ref`'s rulesets and classic protection require. `approved` says whether the PR's review
-   * is approved, and `classicAbsent` whether GraphQL showed no classic protection rule, so a 404 means none.
-   */
-  private async branchRequirements(
-    repo: { path: string; methods: PrDeliveryObservation["allowedMethods"] },
-    ref: string,
-    approved: boolean,
-    classicAbsent: boolean,
-  ) {
-    const hostChecks: RequiredCheck[] = [];
-    let requireThreads = false;
-    let allowedMethods = [...repo.methods];
-    const unsupportedRules: string[] = [];
-    let strict = false;
-    const environments: string[] = [];
-    const rules = z
-      .array(z.object({ type: name, parameters: z.unknown().optional() }))
-      .parse(
-        (
-          await this.request(
-            `${repo.path}/rules/branches/${encodeURIComponent(ref)}`,
-          )
-        ).json,
-      );
-    for (const rule of rules) {
-      if (rule.type === "required_status_checks") {
-        const p = z
-          .object({
-            strict_required_status_checks_policy: z.boolean(),
-            required_status_checks: z.array(
-              z.object({
-                context: name,
-                integration_id: z.number().int().nullable().optional(),
-              }),
-            ),
-          })
-          .parse(rule.parameters);
-        strict ||= p.strict_required_status_checks_policy;
-        hostChecks.push(
-          ...p.required_status_checks.map((c) => ({
-            name: c.context,
-            ...(c.integration_id && c.integration_id > 0
-              ? { appId: c.integration_id }
-              : {}),
-          })),
-        );
-      } else if (rule.type === "pull_request") {
-        const p = z
-          .object({
-            required_approving_review_count: z.number().int(),
-            required_review_thread_resolution: z.boolean(),
-            allowed_merge_methods: z
-              .array(z.enum(["merge", "squash", "rebase"]))
-              .min(1)
-              .optional(),
-            require_code_owner_review: z.boolean().optional(),
-            require_last_push_approval: z.boolean().optional(),
-            required_reviewers: z.array(z.unknown()).optional(),
-          })
-          .parse(rule.parameters);
-        requireThreads ||= p.required_review_thread_resolution;
-        if (p.allowed_merge_methods)
-          allowedMethods = allowedMethods.filter((m) =>
-            p.allowed_merge_methods?.includes(m),
-          );
-        if (p.required_reviewers?.length)
-          unsupportedRules.push("required-reviewer-proof-unsupported");
-        if (
-          (p.required_approving_review_count > 0 ||
-            p.require_code_owner_review ||
-            p.require_last_push_approval) &&
-          !approved
-        )
-          unsupportedRules.push("required-review-unproved");
-      } else if (rule.type === "required_deployments")
-        environments.push(
-          ...z
-            .object({ required_deployment_environments: z.array(name) })
-            .parse(rule.parameters).required_deployment_environments,
-        );
-      else if (rule.type === "merge_queue")
-        unsupportedRules.push("merge-queue-required");
-      else if (
-        !["deletion", "non_fast_forward", "creation"].includes(rule.type)
-      )
-        unsupportedRules.push(`unsupported-rule-${rule.type}`);
-    }
-    try {
-      const protection = z
-        .object({
-          required_status_checks: z
-            .object({
-              strict: z.boolean(),
-              checks: z.array(
-                z.object({
-                  context: name,
-                  app_id: z.number().int().nullable(),
-                }),
-              ),
-            })
-            .nullable()
-            .optional(),
-          required_pull_request_reviews: z
-            .object({
-              required_approving_review_count: z.number().int(),
-              require_code_owner_reviews: z.boolean().optional(),
-              require_last_push_approval: z.boolean().optional(),
-            })
-            .nullable()
-            .optional(),
-          restrictions: z.object({}).passthrough().nullable().optional(),
-          required_signatures: z.object({ enabled: z.boolean() }).optional(),
-          required_linear_history: z
-            .object({ enabled: z.boolean() })
-            .optional(),
-          lock_branch: z.object({ enabled: z.boolean() }).optional(),
-          required_conversation_resolution: z
-            .object({ enabled: z.boolean() })
-            .optional(),
-        })
-        .parse(
-          (
-            await this.request(
-              `${repo.path}/branches/${encodeURIComponent(ref)}/protection`,
-            )
-          ).json,
-        );
-      if (protection.restrictions)
-        unsupportedRules.push("classic-update-restriction-unproved");
-      if (protection.required_signatures?.enabled)
-        unsupportedRules.push("classic-signature-proof-unsupported");
-      if (protection.lock_branch?.enabled)
-        unsupportedRules.push("classic-locked-branch");
-      if (protection.required_linear_history?.enabled)
-        allowedMethods = allowedMethods.filter((method) => method !== "merge");
-      strict ||= protection.required_status_checks?.strict ?? false;
-      requireThreads ||=
-        protection.required_conversation_resolution?.enabled ?? false;
-      hostChecks.push(
-        ...(protection.required_status_checks?.checks ?? []).map((c) => ({
-          name: c.context,
-          ...(c.app_id && c.app_id > 0 ? { appId: c.app_id } : {}),
-        })),
-      );
-      if (
-        ((protection.required_pull_request_reviews
-          ?.required_approving_review_count ?? 0) > 0 ||
-          protection.required_pull_request_reviews
-            ?.require_code_owner_reviews ||
-          protection.required_pull_request_reviews
-            ?.require_last_push_approval) &&
-        !approved
-      )
-        unsupportedRules.push("required-review-unproved");
-    } catch (error) {
-      if (
-        !(
-          error instanceof ProviderFailure &&
-          error.status === 404 &&
-          classicAbsent
-        )
-      )
-        unsupportedRules.push("classic-protection-unproved");
-    }
-    return {
-      hostChecks,
-      requireThreads,
-      allowedMethods,
-      unsupportedRules,
-      strict,
-      environments,
-    };
-  }
   async readFixtureIdentity(repositoryId: string): Promise<void> {
     if (!this.requestBoundary) throw Error("fixture-boundary-required");
     await this.request("/user");
@@ -965,33 +724,8 @@ export class GitHubHttpDeliveryProvider
         state: z.enum(["OPEN", "CLOSED", "MERGED"]),
         isDraft: z.boolean(),
         merged: z.boolean(),
-        mergeable: z.enum(["MERGEABLE", "CONFLICTING", "UNKNOWN"]),
-        mergeStateStatus: name,
         reviewDecision: z
           .enum(["APPROVED", "CHANGES_REQUESTED", "REVIEW_REQUIRED"])
-          .nullable(),
-        isMergeQueueEnabled: z.boolean(),
-        closingIssuesReferences: z.object({
-          nodes: z.array(
-            z.object({
-              id: name,
-              state: z.enum(["OPEN", "CLOSED"]),
-              repository: z.object({ id: name }),
-            }),
-          ),
-          pageInfo: page,
-        }),
-        baseRef: z
-          .object({
-            target: z.object({ oid: sha }),
-            branchProtectionRule: z
-              .object({
-                requiresDeployments: z.boolean(),
-                requiredDeploymentEnvironments: z.array(name),
-                requiresStrictStatusChecks: z.boolean(),
-              })
-              .nullable(),
-          })
           .nullable(),
         reviewThreads: z.object({
           nodes: z.array(
@@ -1123,77 +857,6 @@ export class GitHubHttpDeliveryProvider
         });
     }
     reviewThreads.sort((a, b) => a.nodeId.localeCompare(b.nodeId));
-    const unresolved = reviewThreads.some((t) => !t.isResolved);
-    const branch = await this.branchRequirements(
-      repo,
-      raw.base.ref,
-      graph.reviewDecision === "APPROVED",
-      graph.baseRef?.branchProtectionRule === null,
-    );
-    const { hostChecks, requireThreads, allowedMethods } = branch;
-    const unsupportedRules = [
-      // A base that advanced is not itself a blocker; strict rules gate currency.
-      ...(!graph.baseRef ? ["base-ref-missing"] : []),
-      ...branch.unsupportedRules,
-    ];
-    const strict =
-      (graph.baseRef?.branchProtectionRule?.requiresStrictStatusChecks ??
-        false) ||
-      branch.strict;
-    const environments = [
-      ...(graph.baseRef?.branchProtectionRule?.requiredDeploymentEnvironments ??
-        []),
-      ...branch.environments,
-    ];
-    if (
-      graph.baseRef?.branchProtectionRule?.requiresDeployments &&
-      !environments.length
-    )
-      unsupportedRules.push("deployment-requirements-unproved");
-    const deployments: Array<{
-      environment: string;
-      sha: string;
-      success: boolean;
-    }> = [];
-    if (environments.length)
-      for (const value of await this.pages(
-        `${repo.path}/deployments?sha=${raw.head.sha}&per_page=100`,
-      )) {
-        const d = z
-          .object({ id: z.number().int(), environment: name, sha })
-          .parse(value);
-        const statuses = (
-          await this.pages(
-            `${repo.path}/deployments/${d.id}/statuses?per_page=100`,
-          )
-        ).map((v) => z.object({ state: name }).parse(v));
-        deployments.push({
-          environment: d.environment,
-          sha: d.sha,
-          success: statuses[0]?.state === "success",
-        });
-      }
-    if (graph.closingIssuesReferences.pageInfo.hasNextPage)
-      unsupportedRules.push("closing-issue-pagination-unproved");
-    const mergeBlockers = mergeGateReasons({
-      draft: graph.isDraft,
-      merged: graph.merged,
-      state: graph.state,
-      mergeable: graph.mergeable,
-      mergeStateStatus: graph.mergeStateStatus,
-      queue: graph.isMergeQueueEnabled,
-      reviewDecision: graph.reviewDecision,
-      unresolvedThreads: requireThreads && unresolved,
-      headSha: raw.head.sha,
-      baseSha: raw.base.sha,
-      strict,
-      requiredEnvironments: [...new Set(environments)],
-      deployments,
-      checks,
-      hostChecks,
-      unsupportedRules,
-      allowedMethods,
-    });
     const feedback: NonNullable<PrDeliveryObservation["feedback"]> = [];
     for (const [kind, path] of [
       ["comment", `${repo.path}/issues/${raw.number}/comments?per_page=100`],
@@ -1247,18 +910,6 @@ export class GitHubHttpDeliveryProvider
       checks,
       feedback,
       reviewThreads,
-      mergeBlockers,
-      requiredChecks: requiredCheckSources(hostChecks),
-      closedIssueNodeIds: graph.closingIssuesReferences.pageInfo.hasNextPage
-        ? []
-        : graph.closingIssuesReferences.nodes
-            .filter(
-              (i) =>
-                i.state === "CLOSED" &&
-                i.repository.id === identity.repositoryId,
-            )
-            .map((i) => i.id),
-      allowedMethods,
     });
   }
   async fetchBranch(repositoryId: string, request: BranchFetch) {
