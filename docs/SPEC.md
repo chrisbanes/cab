@@ -4017,7 +4017,7 @@ keeps registering on the guarded path.
   the operator cancelling it, a request still open on it is withdrawn: cab stops reading it.
   cab never closes, merges or comments on a registered request.
 - **Project deletion.** A registered request still open on an open task holds archive and
-  deletion as an open change request, and deletion lists each registered request's branch and
+  deletion as an open change request, unless withdrawn, and deletion lists each registered request's branch and
   change request among the external remnants it leaves on the code host.
 - cab doesn't record or approve the agent's own writes to the code host, and a change request
   the agent never registers isn't tracked. Registered requests don't drive the status mapping's

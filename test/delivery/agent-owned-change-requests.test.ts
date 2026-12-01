@@ -368,3 +368,73 @@ test("on GitHub a task its issue's closure completed stays open after the issue 
     await f.close();
   }
 });
+
+test("on GitLab a reopen withdraws both open merge requests; the one the agent registers again completes the task when it merges, without a wake", async (t) => {
+  const w = await gitlabWorld(t);
+  const f = w.f;
+  try {
+    f.grant();
+    const sha = "3".repeat(40);
+    const [a, b] = [30, 31].map((iid) =>
+      gitLabMergeRequest({
+        id: 9270 + iid,
+        iid,
+        source_branch: `agent/change-${iid}`,
+        sha,
+      }),
+    );
+    w.remote.state.mergeRequests.push(a!, b!);
+    const register = (iid: number, turn?: number) =>
+      f.call(
+        "cab_register_pr",
+        {
+          repositoryId,
+          prNumber: iid,
+          expectedPrNodeId: String(9270 + iid),
+          expectedHeadSha: sha,
+        },
+        turn,
+      );
+    for (const iid of [30, 31])
+      assert.equal((await register(iid)).success, true);
+    await f.terminal(1);
+    const configure = (state: "open" | "done") =>
+      f.service.domain().execute({
+        type: "task.configure",
+        actor: "operator",
+        key: randomUUID(),
+        projectId: f.projectId,
+        taskId: f.taskId,
+        expectedVersion: Number(f.service.domain().task(f.taskId).version),
+        state,
+      });
+    configure("done");
+    configure("open");
+    assert.deepEqual(
+      f.service
+        .delivery()
+        .changeRequests(f.taskId)
+        .map((r) => r.settled),
+      [true, true],
+    );
+    const lead = f.service.domain().assignments(f.taskId)[0]!;
+    await f.service.coordinationView().postOperatorMessage({
+      key: randomUUID(),
+      taskId: f.taskId,
+      recipientAssignmentId: String(lead.id),
+      expectedAssignmentVersion: Number(lead.version),
+      message: "Track merge request 30 again",
+    });
+    await f.waitTurn(2);
+    const again = await register(30, 2);
+    assert.equal(again.success, true, again.text);
+    await f.terminal(2);
+    // B is withdrawn, so A's merge is the last: it wakes nobody and completes the task.
+    a!.state = "merged";
+    await f.service.refreshGitHub();
+    assert.equal(f.runtime.turns, 2);
+    assert.equal(f.service.domain().task(f.taskId).state, "done");
+  } finally {
+    await f.close();
+  }
+});

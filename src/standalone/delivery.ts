@@ -1552,10 +1552,12 @@ export class DeliveryCoordinator {
             );
           const open = this.store
             .changeRequests(taskId)
-            .filter((r) => r.observation.state === "OPEN").length;
-          // The last merge completes the task instead, and the agent's own completion needs no wake.
+            .filter((r) => r.observation.state === "OPEN" && !r.settled).length;
+          // The last merge completes the task instead, and the agent's own completion needs no wake;
+          // a request a concurrent reopen withdrew wakes nobody.
           if (
             changed &&
+            !record.settled &&
             !(observation.merged && open === 0) &&
             (!completing || observation.state === "OPEN")
           )
