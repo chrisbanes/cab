@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 import { rootTaskCap } from "../../src/core/domain.js";
+import { OperatorApi } from "../../src/standalone/operator-api.js";
 import { createOperatorFixture } from "../fixtures/operator-web.js";
 import { until } from "../fixtures/until.js";
 
@@ -226,6 +227,26 @@ test("creation beneath a root task stops at the cap and asks the operator on the
             JSON.parse(row.dataJson).code === "creation-cap-reached",
         ),
     );
+    // The root's Needs you row leads with the request; dismissing it takes the root out.
+    const api = new OperatorApi(f.service, [f.directory]);
+    const tabOf = async () =>
+      (await api.readTaskListPage()).data.tasks.find((t) => t.id === rootTaskId)
+        ?.inboxTab;
+    assert.equal(await tabOf(), "needs-you");
+    const request = (await api.readInbox()).data.items.find(
+      (i) => "taskId" in i && i.taskId === rootTaskId,
+    );
+    assert.ok(request && request.kind === "intervention");
+    assert.equal(request.attentionCode, "creation-cap-reached");
+    assert.match(request.reason ?? "", /most items allowed/);
+    assert.equal(request.dismissible, true);
+    await api.execute({
+      type: "inbox.dismiss",
+      key: randomUUID(),
+      itemId: request.id,
+      expectedRevision: request.lifecycle!.revision,
+    });
+    assert.equal(await tabOf(), "in-progress");
     f.runtime.complete(1);
   } finally {
     await f.close();

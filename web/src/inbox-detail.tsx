@@ -227,7 +227,11 @@ export function InterventionDetail({
   return (
     <div className="inbox-approval">
       <div className="inbox-approval-body">
-        <p>Review the exact execution state before acting.</p>
+        <p>
+          {item.attentionCode === "creation-cap-reached"
+            ? "Its agents created the most items allowed beneath this item, so cab refuses them more. Review what they created; dismiss this when you're done."
+            : "Review the exact execution state before acting."}
+        </p>
         {!leftQueue && item.attentionCode === "execution-uncertain" && (
           <p className="metadata">
             <strong>Ownership stays held</strong>
