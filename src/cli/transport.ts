@@ -223,6 +223,9 @@ export class ServiceClient {
           ...(error.success && error.data.error.credentialReason
             ? { credentialReason: error.data.error.credentialReason }
             : {}),
+          ...(error.success && error.data.error.unpushed
+            ? { unpushed: error.data.error.unpushed }
+            : {}),
         },
       );
     }

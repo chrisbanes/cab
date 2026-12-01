@@ -10,13 +10,36 @@ test("upgrading settles a push an earlier build's workspace removal never finish
     await f.terminal(1);
     const policyVersion = 1;
     const seed = (
-      state: "prepared" | "uncertain" | "confirmed-success",
+      state:
+        | "prepared"
+        | "attempting"
+        | "uncertain"
+        | "retryable"
+        | "confirmed-success",
     ): string => {
       const operationId = randomUUID();
       const receipt =
         state === "confirmed-success"
           ? { nodeId: "R1", ref: "cab/task", headSha: "c".repeat(40) }
           : null;
+      const observation =
+        state === "confirmed-success"
+          ? { state: "confirmed-success", reason: null, receipt }
+          : state === "retryable"
+            ? {
+                state: "confirmed-failure",
+                reason: "provider-http-429",
+                receipt: null,
+                retryable: true,
+                resumeAt: Date.now() + 3_600_000,
+              }
+            : state === "uncertain"
+              ? {
+                  state: "uncertain",
+                  reason: "provider-effect-unproved",
+                  receipt: null,
+                }
+              : null;
       f.seedPersistedState((db) =>
         db.prepare("INSERT INTO delivery_actions VALUES (?,?,?,?)").run(
           operationId,
@@ -44,12 +67,10 @@ test("upgrading settles a push an earlier build's workspace removal never finish
               policyVersion,
             },
             policyVersion,
-            state,
+            state: state === "retryable" ? "confirmed-failure" : state,
             attempts: state === "prepared" ? 0 : 1,
             beforeState: null,
-            observation: receipt
-              ? { state: "confirmed-success", reason: null, receipt }
-              : null,
+            observation,
             createdAt: 1,
             updatedAt: 1,
           }),
@@ -57,8 +78,9 @@ test("upgrading settles a push an earlier build's workspace removal never finish
       );
       return operationId;
     };
-    const prepared = seed("prepared");
-    const uncertain = seed("uncertain");
+    const unfinished = (
+      ["prepared", "attempting", "uncertain", "retryable"] as const
+    ).map(seed);
     const pushed = seed("confirmed-success");
     f.seedPersistedState((db) =>
       db
@@ -67,6 +89,8 @@ test("upgrading settles a push an earlier build's workspace removal never finish
         )
         .run(),
     );
+    // Before the upgrade, the unfinished pushes hold the task's workspace removal.
+    assert.notDeepEqual(f.service.delivery().actionBlockers(f.taskId), []);
     await f.reopen();
 
     const actions = new Map(
@@ -75,7 +99,7 @@ test("upgrading settles a push an earlier build's workspace removal never finish
         .actions(f.taskId)
         .map((a) => [a.operationId, a]),
     );
-    for (const operationId of [prepared, uncertain]) {
+    for (const operationId of unfinished) {
       assert.equal(actions.get(operationId)?.state, "confirmed-failure");
       assert.equal(
         actions.get(operationId)?.observation?.reason,

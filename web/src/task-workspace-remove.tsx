@@ -1,5 +1,5 @@
 import { randomUUID } from "./browser-crypto.js";
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import {
   type OperatorCommand,
   operatorCommandSchema,
@@ -18,10 +18,7 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "./ui/dialog.js";
-import {
-  workspaceRemovalCopy as copy,
-  unpushedRefusal,
-} from "./workspace-removal-presentation.js";
+import { workspaceRemovalCopy as copy } from "./workspace-removal-presentation.js";
 
 /**
  * Remove workspace…: one confirmation of what goes and what stays. The dialog keeps the workspace
@@ -48,7 +45,12 @@ export function RemoveWorkspace({
 }) {
   const [open, setOpen] = useState(false),
     [confirmed, setConfirmed] = useState<string | null>(null),
-    [reason, setReason] = useState<string | null>(null);
+    [reason, setReason] = useState<string | null>(null),
+    // The unpushed HEADs the latest refusal listed: the only ones a discard may name.
+    [unpushed, setUnpushed] = useState<
+      readonly { repositoryId: string; head: string }[] | null
+    >(null);
+  const discardNoteId = useId();
   const safe = useRef<HTMLButtonElement>(null);
   const { entry, send, sending, outcome, uncertain, clear } = useCommandSend(
     client,
@@ -68,9 +70,12 @@ export function RemoveWorkspace({
   // The service's refusal reason, kept for this confirmation; a check of a lost reply reports it too.
   const submit = async (command?: OperatorCommand) => {
     setReason(null);
+    setUnpushed(null);
     const settled = await send(command);
     if (settled?.result.state === "conflict" && settled.result.message)
       setReason(settled.result.message);
+    if (settled?.result.state === "conflict" && settled.result.unpushed)
+      setUnpushed(settled.result.unpushed);
   };
   const close = () => {
     onOpenChange(false);
@@ -78,6 +83,7 @@ export function RemoveWorkspace({
     if (!uncertain) {
       clear();
       setReason(null);
+      setUnpushed(null);
     }
   };
   if (!offered && !open && !uncertain) return null;
@@ -142,16 +148,17 @@ export function RemoveWorkspace({
           // A refused confirmation is finished: reviewing closes it, so a new one names the current workspace.
           review={{ label: "Review current state", onClick: close }}
         />
-        {unpushedRefusal(reason) && !uncertain && confirmed && (
-          <p className="body" role="note">
+        {unpushed && !uncertain && confirmed && (
+          <p className="body" role="note" id={discardNoteId}>
             {copy.discardNote}
           </p>
         )}
         <div className="stop-dialog-actions">
-          {unpushedRefusal(reason) && !uncertain && confirmed && (
+          {unpushed && !uncertain && confirmed && (
             <Button
               variant="destructive"
               disabled={Boolean(sending)}
+              aria-describedby={discardNoteId}
               onClick={() =>
                 void submit(
                   operatorCommandSchema.parse({
@@ -159,7 +166,7 @@ export function RemoveWorkspace({
                     key: randomUUID(),
                     taskId,
                     workspaceId: confirmed,
-                    discardUnpushed: true,
+                    discardUnpushed: unpushed,
                   }),
                 )
               }

@@ -477,13 +477,13 @@ test("each unsafe state refuses removal by name and deletes nothing", async (t) 
   // Committed work no registered change request holds stays, and cab pushes nothing.
   const unpushed = await refused(
     ({ worktree }) => void commitFile(worktree(), "work.txt"),
-    /R1 has committed work that no change request its agent registered holds; push it and register the change request, or discard it/,
+    /^Committed work no change request its agent registered holds: R1 at [0-9a-f]{12}\. Push it and register the change request, or discard it$/,
   );
   // Nor does a closed change request's head: its branch may be gone.
   await refused(({ taskId, worktree }) => {
     commitFile(worktree(), "closed.txt");
     w.register(taskId, worktree(), "R1", "CLOSED");
-  }, /R1 has committed work that no change request/);
+  }, /Committed work no change request its agent registered holds: R1 at/);
   assert.equal(w.pushes.length, 0);
   // Refused before any removal began: nothing is recorded against the workspace.
   assert.deepEqual(w.operations(unpushed.binding), []);
@@ -545,7 +545,7 @@ test("work the agent kept pushing past its registered head is still held by it",
   const kept = await w.remove(taskId);
   assert.match(
     kept.outcome === "retained" ? kept.reason : "",
-    /R1 has committed work that no change request/,
+    /Committed work no change request its agent registered holds: R1 at/,
   );
   assert.equal(existsSync(worktree()), true);
   // Reset back to the registered head (a rewound HEAD the head contains) proves it kept.
@@ -684,29 +684,47 @@ test("the operator command's receipt and task read name the branch the agent pus
   );
 });
 
-test("the operator discards unpushed work only by asking for it, and its receipt says so", async (t) => {
-  const w = await world(t);
+test("the operator discards only the unpushed work a refusal listed, and its receipt says so", async (t) => {
+  const w = await world(t, 2);
   const { taskId, binding, worktree } = await w.task();
-  const base = binding.repositories[0]!.commit!;
-  const work = commitFile(worktree(), "work.txt");
+  const bases = binding.repositories.map((r) => r.commit!);
+  commitFile(worktree(0), "one.txt");
+  let second = commitFile(worktree(1), "two.txt");
   w.finish(taskId);
   const api = new OperatorApi(w.f.service, [w.f.directory]);
-  // Without asking, the workspace and its work are kept.
-  await assert.rejects(
+  const remove = (discardUnpushed?: { repositoryId: string; head: string }[]) =>
     api.execute({
       type: "task.workspace.remove",
       key: randomUUID(),
       taskId,
       workspaceId: binding.workspaceId,
-    }),
-    (error: { status?: number; publicMessage?: string }) =>
-      error.status === 409 &&
-      /R1 has committed work that no change request its agent registered holds/.test(
-        error.publicMessage ?? "",
-      ),
+      ...(discardUnpushed ? { discardUnpushed } : {}),
+    });
+  const refusal = async (
+    run: Promise<unknown>,
+  ): Promise<{
+    publicMessage?: string;
+    unpushed?: { repositoryId: string; head: string }[];
+  }> => {
+    const error = await run.then(
+      () => assert.fail("removal was not refused"),
+      (e: { status?: number }) => e,
+    );
+    assert.equal(error.status, 409);
+    return error as never;
+  };
+  const head = (index: number) => git(worktree(index), "rev-parse", "HEAD");
+  // Without asking, the workspace is kept, and every unpushed repository is listed at once.
+  const listed = await refusal(remove());
+  assert.deepEqual(listed.unpushed, [
+    { repositoryId: "R1", head: head(0) },
+    { repositoryId: "R2", head: head(1) },
+  ]);
+  assert.match(
+    listed.publicMessage ?? "",
+    /holds: R1 at [0-9a-f]{12}, R2 at [0-9a-f]{12}\. Push it and register the change request, or discard it/,
   );
-  assert.equal(existsSync(worktree()), true);
-  // Nor does a removal that does not ask to.
+  // A removal that does not name the work never discards it.
   assert.equal(
     (
       await w.f.service.removeTaskWorkspace(taskId, "manual", {
@@ -716,37 +734,92 @@ test("the operator discards unpushed work only by asking for it, and its receipt
     ).outcome,
     "retained",
   );
-  const receipt = await api.execute({
-    type: "task.workspace.remove",
-    key: randomUUID(),
-    taskId,
-    workspaceId: binding.workspaceId,
-    discardUnpushed: true,
-  });
+  // HEAD moved after the refusal was shown: the discard is refused with the new list, and nothing goes.
+  second = commitFile(worktree(1), "three.txt");
+  const moved = await refusal(remove(listed.unpushed));
+  assert.match(
+    moved.publicMessage ?? "",
+    /^Workspace not removed: The unpushed work changed since it was shown; nothing was discarded\./,
+  );
+  // Every unpushed repository is listed again, the unchanged one too.
+  assert.deepEqual(moved.unpushed, [
+    { repositoryId: "R1", head: head(0) },
+    { repositoryId: "R2", head: second },
+  ]);
+  assert.equal(existsSync(worktree(0)), true);
+  // Naming only some of the unpushed repositories discards nothing either.
+  await refusal(remove(moved.unpushed!.slice(0, 1)));
+  assert.equal(existsSync(worktree(0)), true);
+  const receipt = await remove(moved.unpushed);
   assert.deepEqual(
     receipt.kind === "workspace-remove" && receipt.repositories,
-    [{ repositoryId: "R1", kind: "discarded", commit: base }],
+    [
+      { repositoryId: "R1", kind: "discarded", commit: bases[0] },
+      { repositoryId: "R2", kind: "discarded", commit: bases[1] },
+    ],
   );
   assert.deepEqual(w.pushes, []);
   gone(binding);
   const read = await api.readTask(taskId);
-  assert.deepEqual(read.data.workspace?.removal?.repositories, [
-    {
-      repositoryId: "R1",
-      kind: "discarded",
-      branch: "main",
-      commit: base,
-      discardedHead: work,
-    },
-  ]);
+  assert.deepEqual(read.data.workspace?.removal?.repositories?.[1], {
+    repositoryId: "R2",
+    kind: "discarded",
+    branch: "main",
+    commit: bases[1],
+    discardedHead: second,
+  });
   // Provisioned again, it starts from the base: the discarded work is not restored.
   w.link(binding);
   const again = await w.f.service.provisionTask(taskId, inputs(w));
   assert.equal(again.state, "ready", again.reason ?? "");
   assert.equal(
-    git(again.repositories[0]!.workspacePath, "rev-parse", "HEAD"),
-    base,
+    git(again.repositories[1]!.workspacePath, "rev-parse", "HEAD"),
+    bases[1],
   );
+});
+
+test("a repository with no recorded base commit is never offered a discard", async (t) => {
+  const w = await world(t);
+  const { taskId, binding, worktree } = await w.task();
+  const work = commitFile(worktree(), "work.txt");
+  w.finish(taskId);
+  // As an earlier build recorded the binding: no base commit for the repository.
+  w.f.seedPersistedState((db) => {
+    const row = db
+      .prepare(
+        "SELECT repositories FROM task_workspace_bindings WHERE taskId=?",
+      )
+      .get(taskId) as { repositories: string };
+    const stored = JSON.parse(row.repositories);
+    stored[0].commit = null;
+    db.prepare(
+      "UPDATE task_workspace_bindings SET repositories=? WHERE taskId=?",
+    ).run(JSON.stringify(stored), taskId);
+  });
+  const api = new OperatorApi(w.f.service, [w.f.directory]);
+  for (const discardUnpushed of [
+    undefined,
+    [{ repositoryId: "R1", head: work }],
+  ]) {
+    const error = await api
+      .execute({
+        type: "task.workspace.remove",
+        key: randomUUID(),
+        taskId,
+        workspaceId: binding.workspaceId,
+        ...(discardUnpushed ? { discardUnpushed } : {}),
+      })
+      .then(
+        () => assert.fail("removal was not refused"),
+        (e: { publicMessage?: string; unpushed?: unknown }) => e,
+      );
+    assert.match(
+      error.publicMessage ?? "",
+      /R1 recorded no base commit, so it cannot be discarded: push it and register the change request/,
+    );
+    assert.equal(error.unpushed, undefined);
+    assert.equal(existsSync(worktree()), true);
+  }
 });
 
 test("a multi-repository workspace is kept whole until every repository's work is held", async (t) => {
@@ -759,7 +832,7 @@ test("a multi-repository workspace is kept whole until every repository's work i
   const partial = await w.remove(taskId);
   assert.match(
     partial.outcome === "retained" ? partial.reason : "",
-    /R2 has committed work that no change request/,
+    /Committed work no change request its agent registered holds: R2 at/,
   );
   assert.equal(existsSync(worktree(0)), true);
   assert.equal(existsSync(worktree(1)), true);
@@ -772,7 +845,8 @@ test("a multi-repository workspace is kept whole until every repository's work i
 
 test("removal proves ancestry from commit objects, not from refs or a forged graph", async (t) => {
   const w = await world(t);
-  const unpushed = /R1 has committed work that no change request/;
+  const unpushed =
+    /Committed work no change request its agent registered holds: R1 at/;
 
   // HEAD moved back to an ancestor of the registered head: everything is already pushed.
   const behind = await w.task();

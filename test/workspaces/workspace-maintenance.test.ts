@@ -738,7 +738,7 @@ test("service refusal text maps to fixed reason codes, never to its detail", () 
       "push-refused",
     ],
     [
-      "R1 has committed work that no change request its agent registered holds; push it",
+      "Committed work no change request its agent registered holds: R1 at 0123456789ab. Push it",
       "unpushed",
     ],
     [

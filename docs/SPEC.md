@@ -1308,11 +1308,17 @@ settled or the workspace is held. Neither runs it again until it is reconciled. 
 confirmation lists what goes (each worktree with its ignored files, scratch, other
 workspace-root files and the Claude temporary base) and what stays (the branches the
 agent pushed, its change requests, results and conversations), and says removal
-cannot be undone. When the service refuses for unpushed work, the confirmation says so
-and offers "Discard unpushed work and remove", which sends the command again with
-`discardUnpushed: true` and warns that the discarded commits cannot be recovered;
-Cancel keeps the workspace and its work. The CLI sends the same with
-`--discard-unpushed`. The task read, task page and `task show` (an alias of `task get`)
+cannot be undone. A refusal for unpushed work lists every unpushed repository with
+its HEAD, and the error carries them as `unpushed`. When each of them has a provisioned
+base to return to, the confirmation offers "Discard unpushed work and remove", which
+sends the command again with `discardUnpushed` naming exactly those repositories and
+HEADs and warns that the listed commits cannot be recovered; Cancel keeps the workspace
+and its work. The CLI refusal prints the exact command, with
+`--discard-unpushed REPOSITORY=HEAD` once per listed repository. The service discards
+only when the named HEADs are exactly the repositories unpushed now, at the same HEADs;
+a HEAD that moved, or another repository that became unpushed, refuses with the new
+list and nothing is deleted. A repository whose binding recorded no base commit (from an
+earlier build) cannot be discarded: its refusal says so and offers no discard. The task read, task page and `task show` (an alias of `task get`)
 show the latest removal as "Workspace removed TIME (manual / delivered retention /
 merged retention / disk limit)" with each repository's pushed branch and commit,
 untouched base, or the base it reprovisions at and the discarded HEAD, and the latest trim as "Trimmed TIME (manual / idle limit / disk
@@ -1328,11 +1334,15 @@ nested repository or submodule refuses. cab never pushes: HEAD must equal or be 
 ancestor of the head of a change request the task's agent pushed and registered in that
 repository (open or merged, as last read; a closed one's branch may be gone), or have
 no commits beyond its provisioned base, proved from rehashed commit objects rather than
-refs or a commit graph. Committed work no such head holds keeps the whole workspace
+refs or a commit graph. Until branch delivery is removed, a task branch's outside head
+or last push that an earlier build recorded, and that holds HEAD, also proves the work
+kept. The proof uses the last stored read of each change request, not a fresh one. A
+workspace that pulled its base after its change request merged has HEAD beyond the
+merged head, so it stays `unpushed`; discarding is the way out. Committed work no such head holds keeps the whole workspace
 with the reason that it is unpushed (code `unpushed` on the Workspace maintenance Inbox
 item), until the agent pushes and registers it, or the operator removes the workspace
 with `discardUnpushed`; an automatic removal never discards. A discard records the
-repository's provisioned base and the discarded HEAD. Each worktree removal (never
+repository's provisioned base branch and commit and the discarded HEAD. Each worktree removal (never
 forced), the root deletion and the Claude temporary base release are journaled before
 they run and settled only after readback shows them gone; the completed record, with
 each repository's pushed head, base or discard, and the archived binding are written

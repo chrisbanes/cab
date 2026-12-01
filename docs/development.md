@@ -858,12 +858,17 @@ name, version and preview digest. The service rechecks every confirmation atomic
      judgement (interrupted cleanup, a path or repository mismatch, uncertain Git),
      exit with the conflict code and the reason, recording nothing. The service
      also rechecks such holds at startup and before admitting a turn.
-   - `task workspace-remove TASK_ID [--discard-unpushed]` removes a done or
-     cancelled task's workspace (effect `completed`) once the service proves it
-     safe: every commit is held by a change request head the agent pushed and
-     registered, or is the provisioned base. cab pushes nothing. Committed work no
-     such head holds refuses, unless `--discard-unpushed` names the operator's
-     choice to delete it. It cannot be undone; pushed branches, change requests,
+   - `task workspace-remove TASK_ID [--discard-unpushed REPOSITORY=HEAD ...]`
+     removes a done or cancelled task's workspace (effect `completed`) once the
+     service proves it safe: every commit is held by a change request head the agent
+     pushed and registered, or is the provisioned base. Until branch delivery is
+     removed, a task branch's outside head or last push that an earlier build
+     recorded also counts. cab pushes nothing. Committed work no such head holds
+     refuses, listing each repository's HEAD and printing the exact discard
+     command; `--discard-unpushed REPOSITORY=HEAD`, once per listed repository,
+     deletes exactly that work, and the service refuses it if any listed HEAD moved
+     or another repository became unpushed. A repository with no recorded base
+     commit cannot be discarded. It cannot be undone; pushed branches, change requests,
      results and conversations remain. It is the receipted `task.workspace.remove` command,
      naming only the current workspace; any failing check exits with the conflict
      code and the reason, recording nothing. `task show TASK_ID` is `task get`;

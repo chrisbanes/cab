@@ -208,6 +208,9 @@ function apiFailure(
         ...(error instanceof OperatorApiError && error.credentialReason
           ? { credentialReason: error.credentialReason }
           : {}),
+        ...(error instanceof OperatorApiError && error.unpushed?.length
+          ? { unpushed: error.unpushed }
+          : {}),
         message:
           error instanceof OperatorApiError && error.credentialReason
             ? sourceCredentialExplanation(error.credentialReason)

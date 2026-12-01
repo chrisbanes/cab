@@ -83,7 +83,7 @@ test("task workspace-remove validates its arguments and accepts no override", as
   const help = await o.h.run(["--help", "--all"]);
   assert.match(
     help.out,
-    /task workspace-remove TASK_ID \[--discard-unpushed\] \[--request-id UUID\]/,
+    /task workspace-remove TASK_ID \[--discard-unpushed REPOSITORY=HEAD \.\.\.\] \[--request-id UUID\]/,
   );
   assert.match(help.out, /task show TASK_ID \[--connection NAME\]/);
   assert.match(
@@ -196,7 +196,7 @@ test("task workspace-remove reports a refusal with its reason and records nothin
   );
 });
 
-test("task workspace-remove discards unpushed work only with --discard-unpushed", async (t) => {
+test("task workspace-remove discards only the unpushed HEADs its refusal listed", async (t) => {
   const o = await startCliOperator(t);
   const { binding, base } = await workspace(o);
   const worktree = binding.repositories[0]!.workspacePath;
@@ -214,9 +214,26 @@ test("task workspace-remove discards unpushed work only with --discard-unpushed"
   assert.equal(kept.code, 4, kept.err + kept.out);
   assert.match(
     kept.err,
-    /Workspace not removed: R1 has committed work that no change request its agent registered holds/,
+    /Workspace not removed: Committed work no change request its agent registered holds: R1 at [0-9a-f]{12}/,
+  );
+  // The refusal prints the exact discard of what it listed.
+  assert.match(
+    kept.err,
+    new RegExp(
+      `cab task workspace-remove ${o.s.taskId} --discard-unpushed R1=${head}`,
+    ),
   );
   assert.equal(existsSync(worktree), true);
+  for (const value of ["R1", `R1=${head.slice(0, 12)}`, `=${head}`]) {
+    const usage = await o.cli("rw", [
+      "task",
+      "workspace-remove",
+      o.s.taskId,
+      "--discard-unpushed",
+      value,
+    ]);
+    assert.equal(usage.code, 2, value);
+  }
   const sent = counting();
   const r = await o.h.run(
     [
@@ -224,13 +241,16 @@ test("task workspace-remove discards unpushed work only with --discard-unpushed"
       "workspace-remove",
       o.s.taskId,
       "--discard-unpushed",
+      `R1=${head}`,
       "--connection",
       "rw",
     ],
     { fetch: sent.fetch },
   );
   assert.equal(r.code, 0, r.err + r.out);
-  assert.equal(JSON.parse(sent.posts[0]!).discardUnpushed, true);
+  assert.deepEqual(JSON.parse(sent.posts[0]!).discardUnpushed, [
+    { repositoryId: "R1", head },
+  ]);
   assert.match(
     r.out,
     new RegExp(

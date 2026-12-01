@@ -436,6 +436,7 @@ import {
   type TaskWorkspaceBinding,
   type TaskWorkspaceRepository,
   type TaskWorkspaceRepositoryInput,
+  type UnpushedHead,
   type WorkspaceCleanupResult,
   type WorkspaceTrimResult,
   WorkspaceManager,
@@ -618,7 +619,11 @@ const draftingWorkspaceFailedReason = "The working copy could not be prepared";
 
 /** A workspace removal that recorded no receipt; its message names why, without paths redacted yet. */
 export class WorkspaceRemovalRefusedError extends Error {
-  constructor(message: string) {
+  constructor(
+    message: string,
+    /** Every unpushed repository and HEAD, when the operator may discard them all. */
+    readonly unpushed?: UnpushedHead[],
+  ) {
     super(message);
     this.name = "WorkspaceRemovalRefusedError";
   }
@@ -6164,8 +6169,8 @@ export class StandaloneService {
       workspaceId: string;
       operationId: string;
       expected?: MaintenanceExpectation;
-      /** Manual only: the operator chose to discard committed work no pushed head holds. */
-      discardUnpushed?: boolean;
+      /** Manual only: the unpushed HEADs the operator saw and chose to discard. */
+      discardUnpushed?: readonly UnpushedHead[];
     },
   ): Promise<WorkspaceCleanupResult> {
     const cause = z
@@ -6309,7 +6314,7 @@ export class StandaloneService {
               ]),
             ),
             discardUnpushed:
-              cause === "manual" && request?.discardUnpushed === true,
+              cause === "manual" ? request?.discardUnpushed : undefined,
             pendingResultWork: coordination
               .pendingDirtyResultWork(taskId)
               .map((work) => ({
@@ -6388,7 +6393,7 @@ export class StandaloneService {
     key: string;
     taskId: string;
     workspaceId: string;
-    discardUnpushed?: true | undefined;
+    discardUnpushed?: readonly UnpushedHead[] | undefined;
   }): Promise<WorkspaceRemoveReceipt> {
     this.domain().task(command.taskId);
     const id = `${command.taskId}:${command.key}`;
@@ -6411,7 +6416,7 @@ export class StandaloneService {
     key: string;
     taskId: string;
     workspaceId: string;
-    discardUnpushed?: true | undefined;
+    discardUnpushed?: readonly UnpushedHead[] | undefined;
   }): Promise<WorkspaceRemoveReceipt> {
     const { state, workspaceBindings } = this.started();
     const lifecycle = new WorkspaceLifecycleStore(this.cache!);
@@ -6445,7 +6450,9 @@ export class StandaloneService {
       result = await this.removeTaskWorkspace(command.taskId, "manual", {
         workspaceId: command.workspaceId,
         operationId,
-        ...(command.discardUnpushed ? { discardUnpushed: true } : {}),
+        ...(command.discardUnpushed
+          ? { discardUnpushed: command.discardUnpushed }
+          : {}),
       });
     } catch (error) {
       const ours = operation(operationId);
@@ -6465,6 +6472,7 @@ export class StandaloneService {
       result.outcome === "cleaned"
         ? "This workspace was already removed."
         : `Workspace not removed: ${result.reason}.`,
+      result.outcome === "retained" ? result.unpushed : undefined,
     );
   }
 

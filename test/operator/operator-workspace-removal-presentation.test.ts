@@ -8,7 +8,6 @@ import {
   workspaceRecordRows,
   workspaceRemovalCopy,
   workspaceRemovalOffered,
-  unpushedRefusal,
 } from "../../web/src/workspace-removal-presentation.js";
 
 const A = "11111111-1111-4111-8111-111111111111";
@@ -138,19 +137,4 @@ test("records name the time and trigger, and tell a pushed branch from an untouc
     [{ text: "Trimmed T1 (disk limit)", evidence: [] }],
   );
   assert.deepEqual(workspaceRecordRows(task("open", records()), clock), []);
-});
-
-test("only an unpushed-work refusal offers the discard", () => {
-  assert.equal(
-    unpushedRefusal(
-      "R1 has committed work that no change request its agent registered holds; push it and register the change request, or discard it",
-    ),
-    true,
-  );
-  for (const reason of [
-    null,
-    "Uncommitted work remains in R1: modified tracked files",
-    "Task execution is not settled or its workspace is held",
-  ])
-    assert.equal(unpushedRefusal(reason), false, String(reason));
 });

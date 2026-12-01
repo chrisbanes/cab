@@ -33,15 +33,11 @@ export const workspaceRemovalCopy = {
   recorded:
     "Workspace removed. The pushed branches, results and conversations remain.",
   conflict: "Not removed: the item or its workspace changed since it was read.",
-  /** Offered only after cab refused because committed work no registered change request holds. */
+  /** Offered only after cab refused for unpushed work it listed, each repository with a base to return to. */
   discard: "Discard unpushed work and remove",
   discardNote:
-    "The commits no change request holds are deleted with the workspace and cannot be recovered. Cancel keeps the workspace and its work.",
+    "Discarding deletes the commits listed above with the workspace; they cannot be recovered. Cancel keeps the workspace and its work.",
 } as const;
-
-/** Whether a removal refusal is for committed work no registered change request holds. */
-export const unpushedRefusal = (reason: string | null) =>
-  !!reason && /has committed work that no change request/.test(reason);
 
 /**
  * Whether Remove workspace… is offered: a done or cancelled task whose current workspace is

@@ -249,25 +249,49 @@ test("Remove workspace confirms what goes and stays, survives a lost reply and n
   assert.equal(existsSync(next.path), true);
   assert.equal((await f.service.taskWorkspace(stale.taskId))?.state, "ready");
 
-  // Unpushed work: the refusal says so and offers the discard, which only an explicit choice sends.
+  // Unpushed work: the refusal lists it and offers the discard, which only an explicit choice sends.
+  const unpushedHead = git(worktree, "rev-parse", "HEAD").toString().trim();
   await page.goto(`${web.origin}/tasks/${unpushed.taskId}`);
-  await trigger(page).click();
-  await dialog(page).getByRole("button", { name: "Remove workspace" }).click();
-  await dialog(page)
-    .getByText(
-      /^Workspace not removed: R1 has committed work that no change request/,
-    )
-    .waitFor();
-  await dialog(page)
-    .getByText(
-      "The commits no change request holds are deleted with the workspace and cannot be recovered. Cancel keeps the workspace and its work.",
-    )
-    .waitFor();
+  const refuseUnpushed = async () => {
+    await trigger(page).click();
+    await dialog(page)
+      .getByRole("button", { name: "Remove workspace" })
+      .click();
+    await dialog(page)
+      .getByText(
+        `Workspace not removed: Committed work no change request its agent registered holds: R1 at ${unpushedHead.slice(0, 12)}. Push it and register the change request, or discard it.`,
+      )
+      .waitFor();
+  };
+  await refuseUnpushed();
+  const discardNote =
+    "Discarding deletes the commits listed above with the workspace; they cannot be recovered. Cancel keeps the workspace and its work.";
+  await dialog(page).getByText(discardNote).waitFor();
+  const discard = dialog(page).getByRole("button", {
+    name: "Discard unpushed work and remove",
+  });
+  // The warning describes the discard button.
+  assert.equal(
+    await discard.evaluate(
+      (b) =>
+        document.getElementById(b.getAttribute("aria-describedby") ?? "")
+          ?.textContent,
+    ),
+    discardNote,
+  );
   assert.equal(commands.at(-1)?.discardUnpushed, undefined);
+  // Cancel keeps the workspace and its work, and sends nothing more.
+  const sentBeforeCancel = commands.length;
+  await dialog(page).getByRole("button", { name: "Cancel" }).click();
+  await dialog(page).waitFor({ state: "detached" });
+  assert.equal(commands.length, sentBeforeCancel);
   assert.equal(existsSync(worktree), true);
-  await dialog(page)
-    .getByRole("button", { name: "Discard unpushed work and remove" })
-    .click();
+  assert.equal(
+    (await f.service.taskWorkspace(unpushed.taskId))?.state,
+    "ready",
+  );
+  await refuseUnpushed();
+  await discard.click();
   await dialog(page)
     .getByText(
       "Workspace removed. The pushed branches, results and conversations remain.",
@@ -278,7 +302,7 @@ test("Remove workspace confirms what goes and stays, survives a lost reply and n
     key: commands.at(-1)?.key,
     taskId: unpushed.taskId,
     workspaceId: unpushedWorkspace.workspaceId,
-    discardUnpushed: true,
+    discardUnpushed: [{ repositoryId: "R1", head: unpushedHead }],
   });
   assert.equal(existsSync(worktree), false);
   await dialog(page).getByRole("button", { name: "Close" }).click();

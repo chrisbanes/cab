@@ -491,6 +491,8 @@ export class OperatorApiError extends Error {
     readonly credentialReason?: SourceCredentialReason,
     /** Fixed copy that replaces the code's generic public message. */
     readonly publicMessage?: string,
+    /** A workspace removal refused for unpushed work the operator may discard. */
+    readonly unpushed?: readonly { repositoryId: string; head: string }[],
   ) {
     super(code);
   }
@@ -10828,6 +10830,9 @@ export class OperatorApi {
               : message.length <= 256
                 ? message
                 : `${message.slice(0, 255)}…`,
+            error instanceof WorkspaceRemovalRefusedError
+              ? error.unpushed
+              : undefined,
           );
         }
       }

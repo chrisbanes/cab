@@ -3139,6 +3139,22 @@ export const draftProposalSchema = z
   .strict();
 export type DraftProposal = z.infer<typeof draftProposalSchema>;
 
+/** The repositories whose committed work no registered change request holds, each at the HEAD shown. */
+export const unpushedHeadsSchema = z
+  .array(
+    z
+      .object({
+        repositoryId: z.string().min(1).max(512),
+        head: z.string().regex(/^[0-9a-f]{40}$/),
+      })
+      .strict(),
+  )
+  .min(1)
+  .max(256)
+  .refine(
+    (heads) => new Set(heads.map((h) => h.repositoryId)).size === heads.length,
+    "Each repository appears once",
+  );
 export const operatorCommandSchema = z.discriminatedUnion("type", [
   z
     .object({
@@ -3961,8 +3977,12 @@ export const operatorCommandSchema = z.discriminatedUnion("type", [
       taskId: uuid,
       /** The workspace the operator confirmed; a later one is never removed by this command. */
       workspaceId: uuid,
-      /** Discard committed work no change request the agent registered holds; it cannot be undone. */
-      discardUnpushed: z.literal(true).optional(),
+      /**
+       * Discard committed work no change request the agent registered holds, naming each unpushed
+       * repository and HEAD a refusal listed; it cannot be undone. The service refuses unless these
+       * are exactly the repositories unpushed now, at the same HEADs.
+       */
+      discardUnpushed: unpushedHeadsSchema.optional(),
     })
     .strict(),
   // Recovery: the inner service command plus its assignment scope.
@@ -5327,6 +5347,8 @@ export const apiErrorSchema = z
         message: z.string().max(256),
         fieldPaths: z.array(z.string().max(128)).optional(),
         credentialReason: sourceCredentialReasonSchema.optional(),
+        /** A workspace removal refused for unpushed work the operator may discard: each repository's HEAD. */
+        unpushed: unpushedHeadsSchema.optional(),
       })
       .strict(),
   })

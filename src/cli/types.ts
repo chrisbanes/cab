@@ -107,7 +107,7 @@ export type Values = {
   until?: string | undefined;
   "branch-prefix"?: string | undefined;
   "branch-prefix-default"?: boolean | undefined;
-  "discard-unpushed"?: boolean | undefined;
+  "discard-unpushed"?: string[] | undefined;
   "global-limit"?: string | undefined;
   "project-limit"?: string[] | undefined;
   "min-lead-slots"?: string | undefined;

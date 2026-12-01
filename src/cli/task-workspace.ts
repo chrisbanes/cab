@@ -101,7 +101,7 @@ export const taskWorkspaceCommands = new Map<string, WriteCommand>([
     "task workspace-remove",
     {
       usage:
-        "task workspace-remove TASK_ID [--discard-unpushed] [--request-id UUID]",
+        "task workspace-remove TASK_ID [--discard-unpushed REPOSITORY=HEAD ...] [--request-id UUID]",
       positionals: 1,
       flags: ["request-id", "discard-unpushed"],
       async run(ctx) {
@@ -117,12 +117,24 @@ export const taskWorkspaceCommands = new Map<string, WriteCommand>([
             "conflict",
             "This task has no workspace to remove; nothing was sent.",
           );
-        // Only when asked: committed work no registered change request holds is lost for good.
+        // Only the HEADs a refusal listed: committed work no registered change request holds is
+        // lost for good, and the service refuses if any other is unpushed now.
+        const discard = (ctx.values["discard-unpushed"] ?? []).map((value) => {
+          const at = value.lastIndexOf("=");
+          const repositoryId = value.slice(0, at),
+            head = value.slice(at + 1);
+          if (at < 1 || !/^[0-9a-f]{40}$/.test(head))
+            throw new CliError(
+              "usage",
+              "--discard-unpushed takes REPOSITORY=HEAD, with the full HEAD a refusal listed.",
+            );
+          return { repositoryId, head };
+        });
         const command = {
           type,
           taskId,
           workspaceId,
-          ...(ctx.values["discard-unpushed"] ? { discardUnpushed: true } : {}),
+          ...(discard.length ? { discardUnpushed: discard } : {}),
         };
         const scope = `task:${taskId}`;
         // Keyed by task and workspace: an unresolved attempt for this workspace is reused, and a
@@ -175,6 +187,13 @@ export const taskWorkspaceCommands = new Map<string, WriteCommand>([
               command: exactCommand(command, key),
               freezeBody: true,
               match: isReceipt,
+            }).catch((error: unknown) => {
+              // A refusal for unpushed work names the exact discard of what it listed.
+              if (error instanceof CliError && error.extra.unpushed?.length)
+                error.extra.fix ??= `To discard the listed work for good, run: cab task workspace-remove ${taskId} ${error.extra.unpushed
+                  .map((u) => `--discard-unpushed ${u.repositoryId}=${u.head}`)
+                  .join(" ")}`;
+              throw error;
             });
         const { request } = sent;
         // sendCommand accepted it only through `isReceipt`.
