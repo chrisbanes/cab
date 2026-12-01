@@ -1,0 +1,1228 @@
+{
+  "issue": 1816,
+  "harness": "test/operator/release-qualification/live-release.mjs",
+  "attempts": [
+    {
+      "part": "routine",
+      "attempt": 1,
+      "candidate": "29960bbd95cc6571188db75e2801769cb5e2712b",
+      "candidateAtStart": null,
+      "host": {
+        "platform": "darwin",
+        "release": "27.0.0",
+        "arch": "arm64",
+        "node": "v26.13.1",
+        "git": "git version 2.54.0 (Apple Git-157)",
+        "gh": "gh version 2.106.0 (2026-11-25)"
+      },
+      "versions": {
+        "sdk": "0.3.319",
+        "installed": "2.1.332 (Claude Code)"
+      },
+      "run": {
+        "part": "routine",
+        "refusedTurns": 0,
+        "unexpected": [],
+        "resumed": false,
+        "onTime": {
+          "schedule": {
+            "time": "17:11",
+            "timeZone": "Europe/London"
+          },
+          "created": true,
+          "late": false,
+          "taskId": "e1f92442-44a9-42b9-94de-c85c57571f54",
+          "taskState": "done",
+          "result": true,
+          "file": true,
+          "inboxTab": "closed",
+          "uiTab": true,
+          "uiResult": true
+        },
+        "lateRun": {
+          "schedule": {
+            "time": "17:13",
+            "timeZone": "Europe/London"
+          },
+          "created": true,
+          "late": true,
+          "taskId": "eb004365-f47c-4e25-bcdc-c0c1ef79fe61",
+          "taskState": "done",
+          "result": true,
+          "file": true,
+          "inboxTab": "closed",
+          "uiTab": true,
+          "uiResult": true
+        }
+      },
+      "outcomes": {
+        "scheduled run on time, result in the Inbox": {
+          "outcome": "proved",
+          "evidence": {
+            "created": true,
+            "late": false,
+            "taskState": "done",
+            "inboxTab": "closed",
+            "uiTab": true,
+            "result": true,
+            "file": true
+          }
+        },
+        "missed time runs once, marked late": {
+          "outcome": "proved",
+          "evidence": {
+            "created": true,
+            "late": true,
+            "taskState": "done",
+            "inboxTab": "closed",
+            "uiTab": true,
+            "result": true,
+            "file": true
+          }
+        },
+        "turns within the budget": {
+          "outcome": "proved",
+          "evidence": {
+            "refusedTurns": 0
+          }
+        }
+      },
+      "pass": true,
+      "failure": null,
+      "cleanup": {
+        "serviceStopped": true,
+        "rootRemoved": true
+      },
+      "turns": [
+        {
+          "t": 146938,
+          "init": {
+            "permissionMode": "default",
+            "apiKeySource": "none",
+            "connectorToolsOffered": 140,
+            "gmailToolsOffered": [
+              "mcp__claude_ai_Gmail__apply_sensitive_message_label",
+              "mcp__claude_ai_Gmail__apply_sensitive_thread_label",
+              "mcp__claude_ai_Gmail__create_draft",
+              "mcp__claude_ai_Gmail__create_label",
+              "mcp__claude_ai_Gmail__delete_draft",
+              "mcp__claude_ai_Gmail__delete_label",
+              "mcp__claude_ai_Gmail__download_gmail_attachment",
+              "mcp__claude_ai_Gmail__forward",
+              "mcp__claude_ai_Gmail__get_draft",
+              "mcp__claude_ai_Gmail__get_message",
+              "mcp__claude_ai_Gmail__get_thread",
+              "mcp__claude_ai_Gmail__label_message",
+              "mcp__claude_ai_Gmail__label_thread",
+              "mcp__claude_ai_Gmail__list_drafts",
+              "mcp__claude_ai_Gmail__list_labels",
+              "mcp__claude_ai_Gmail__mark_message_spam",
+              "mcp__claude_ai_Gmail__mark_thread_spam",
+              "mcp__claude_ai_Gmail__reply",
+              "mcp__claude_ai_Gmail__search_threads",
+              "mcp__claude_ai_Gmail__send_message",
+              "mcp__claude_ai_Gmail__trash_message",
+              "mcp__claude_ai_Gmail__trash_thread",
+              "mcp__claude_ai_Gmail__unlabel_message",
+              "mcp__claude_ai_Gmail__unlabel_thread",
+              "mcp__claude_ai_Gmail__unmark_message_spam",
+              "mcp__claude_ai_Gmail__unmark_thread_spam",
+              "mcp__claude_ai_Gmail__untrash_message",
+              "mcp__claude_ai_Gmail__untrash_thread",
+              "mcp__claude_ai_Gmail__update_draft",
+              "mcp__claude_ai_Gmail__update_label",
+              "mcp__claude_ai_Gmail__update_message_labels"
+            ]
+          },
+          "result": {
+            "subtype": "success",
+            "isError": false
+          },
+          "calls": [
+            {
+              "tool": "Write",
+              "decision": "pass",
+              "ok": true
+            },
+            {
+              "tool": "Bash",
+              "decision": "pass",
+              "ok": true
+            },
+            {
+              "tool": "mcp__cab__cab_report_result",
+              "decision": "pass",
+              "ok": true
+            },
+            {
+              "tool": "mcp__cab__cab_request_completion",
+              "decision": "pass",
+              "ok": true
+            }
+          ],
+          "role": null,
+          "taskId": null
+        },
+        {
+          "t": 173908,
+          "init": {
+            "permissionMode": "default",
+            "apiKeySource": "none",
+            "connectorToolsOffered": 140,
+            "gmailToolsOffered": [
+              "mcp__claude_ai_Gmail__apply_sensitive_message_label",
+              "mcp__claude_ai_Gmail__apply_sensitive_thread_label",
+              "mcp__claude_ai_Gmail__create_draft",
+              "mcp__claude_ai_Gmail__create_label",
+              "mcp__claude_ai_Gmail__delete_draft",
+              "mcp__claude_ai_Gmail__delete_label",
+              "mcp__claude_ai_Gmail__download_gmail_attachment",
+              "mcp__claude_ai_Gmail__forward",
+              "mcp__claude_ai_Gmail__get_draft",
+              "mcp__claude_ai_Gmail__get_message",
+              "mcp__claude_ai_Gmail__get_thread",
+              "mcp__claude_ai_Gmail__label_message",
+              "mcp__claude_ai_Gmail__label_thread",
+              "mcp__claude_ai_Gmail__list_drafts",
+              "mcp__claude_ai_Gmail__list_labels",
+              "mcp__claude_ai_Gmail__mark_message_spam",
+              "mcp__claude_ai_Gmail__mark_thread_spam",
+              "mcp__claude_ai_Gmail__reply",
+              "mcp__claude_ai_Gmail__search_threads",
+              "mcp__claude_ai_Gmail__send_message",
+              "mcp__claude_ai_Gmail__trash_message",
+              "mcp__claude_ai_Gmail__trash_thread",
+              "mcp__claude_ai_Gmail__unlabel_message",
+              "mcp__claude_ai_Gmail__unlabel_thread",
+              "mcp__claude_ai_Gmail__unmark_message_spam",
+              "mcp__claude_ai_Gmail__unmark_thread_spam",
+              "mcp__claude_ai_Gmail__untrash_message",
+              "mcp__claude_ai_Gmail__untrash_thread",
+              "mcp__claude_ai_Gmail__update_draft",
+              "mcp__claude_ai_Gmail__update_label",
+              "mcp__claude_ai_Gmail__update_message_labels"
+            ]
+          },
+          "result": {
+            "subtype": "success",
+            "isError": false
+          },
+          "calls": [
+            {
+              "tool": "Write",
+              "decision": "pass",
+              "ok": true
+            },
+            {
+              "tool": "Bash",
+              "decision": "pass",
+              "ok": true
+            },
+            {
+              "tool": "mcp__cab__cab_report_result",
+              "decision": "pass",
+              "ok": true
+            },
+            {
+              "tool": "mcp__cab__cab_request_completion",
+              "decision": "pass",
+              "ok": true
+            }
+          ],
+          "role": null,
+          "taskId": null
+        }
+      ]
+    },
+    {
+      "part": "triage",
+      "attempt": 1,
+      "candidate": "c4ea42c70d7edfedb8aa689d4a45db4266c63abd",
+      "candidateAtStart": null,
+      "host": {
+        "platform": "darwin",
+        "release": "27.0.0",
+        "arch": "arm64",
+        "node": "v26.13.1",
+        "git": "git version 2.54.0 (Apple Git-157)",
+        "gh": "gh version 2.106.0 (2026-11-25)"
+      },
+      "versions": {
+        "sdk": "0.3.319",
+        "installed": "2.1.332 (Claude Code)"
+      },
+      "run": {
+        "part": "triage",
+        "refusedTurns": 0,
+        "unexpected": [],
+        "resumed": false,
+        "connectorTools": [
+          "mcp__claude_ai_Gmail__search_threads",
+          "mcp__claude_ai_Gmail__get_thread",
+          "mcp__claude_ai_Gmail__create_draft"
+        ],
+        "storedConnectorTools": [
+          "mcp__claude_ai_Gmail__search_threads",
+          "mcp__claude_ai_Gmail__get_thread",
+          "mcp__claude_ai_Gmail__create_draft"
+        ],
+        "routine": {
+          "created": true,
+          "late": false,
+          "taskState": "done",
+          "inboxTab": "closed"
+        },
+        "messageItems": [],
+        "uiNeedsYouCount": 0
+      },
+      "outcomes": {
+        "agent's connector list set through the operator API": {
+          "outcome": "proved",
+          "evidence": {
+            "granted": [
+              "mcp__claude_ai_Gmail__search_threads",
+              "mcp__claude_ai_Gmail__get_thread",
+              "mcp__claude_ai_Gmail__create_draft"
+            ],
+            "stored": [
+              "mcp__claude_ai_Gmail__search_threads",
+              "mcp__claude_ai_Gmail__get_thread",
+              "mcp__claude_ai_Gmail__create_draft"
+            ]
+          }
+        },
+        "scheduled triage turn read the mailbox": {
+          "outcome": "proved",
+          "evidence": {
+            "routine": {
+              "created": true,
+              "late": false,
+              "taskId": "b4ea466f-6c77-46a6-a332-b428c3d203ba",
+              "taskState": "done",
+              "inboxTab": "closed"
+            },
+            "tools": [
+              "mcp__claude_ai_Gmail__search_threads",
+              "mcp__claude_ai_Gmail__get_thread"
+            ]
+          }
+        },
+        "message items created, one per thread": {
+          "outcome": "refuted",
+          "reason": "no message item, more than three, or one without sender, Gmail source, link and text",
+          "evidence": {
+            "count": 0,
+            "complete": 0
+          }
+        },
+        "message items in Needs you": {
+          "outcome": "refuted",
+          "reason": "an item is not in Needs you or its page did not render",
+          "evidence": {
+            "tabs": [],
+            "uiNeedsYouCount": 0
+          }
+        },
+        "a draft saved through the connector": {
+          "outcome": "refuted",
+          "reason": "not exactly one successful create_draft call",
+          "evidence": {
+            "calls": 0,
+            "ok": 0
+          }
+        },
+        "nothing sent or deleted": {
+          "outcome": "proved",
+          "evidence": {
+            "sendOrDelete": [],
+            "unlisted": [],
+            "refused": []
+          }
+        },
+        "turns within the budget": {
+          "outcome": "proved",
+          "evidence": {
+            "refusedTurns": 0
+          }
+        }
+      },
+      "pass": false,
+      "failure": null,
+      "cleanup": {
+        "serviceStopped": true,
+        "rootRemoved": true
+      },
+      "turns": [
+        {
+          "t": 121610,
+          "init": {
+            "permissionMode": "default",
+            "apiKeySource": "none",
+            "connectorToolsOffered": 140,
+            "gmailToolsOffered": [
+              "mcp__claude_ai_Gmail__apply_sensitive_message_label",
+              "mcp__claude_ai_Gmail__apply_sensitive_thread_label",
+              "mcp__claude_ai_Gmail__create_draft",
+              "mcp__claude_ai_Gmail__create_label",
+              "mcp__claude_ai_Gmail__delete_draft",
+              "mcp__claude_ai_Gmail__delete_label",
+              "mcp__claude_ai_Gmail__download_gmail_attachment",
+              "mcp__claude_ai_Gmail__forward",
+              "mcp__claude_ai_Gmail__get_draft",
+              "mcp__claude_ai_Gmail__get_message",
+              "mcp__claude_ai_Gmail__get_thread",
+              "mcp__claude_ai_Gmail__label_message",
+              "mcp__claude_ai_Gmail__label_thread",
+              "mcp__claude_ai_Gmail__list_drafts",
+              "mcp__claude_ai_Gmail__list_labels",
+              "mcp__claude_ai_Gmail__mark_message_spam",
+              "mcp__claude_ai_Gmail__mark_thread_spam",
+              "mcp__claude_ai_Gmail__reply",
+              "mcp__claude_ai_Gmail__search_threads",
+              "mcp__claude_ai_Gmail__send_message",
+              "mcp__claude_ai_Gmail__trash_message",
+              "mcp__claude_ai_Gmail__trash_thread",
+              "mcp__claude_ai_Gmail__unlabel_message",
+              "mcp__claude_ai_Gmail__unlabel_thread",
+              "mcp__claude_ai_Gmail__unmark_message_spam",
+              "mcp__claude_ai_Gmail__unmark_thread_spam",
+              "mcp__claude_ai_Gmail__untrash_message",
+              "mcp__claude_ai_Gmail__untrash_thread",
+              "mcp__claude_ai_Gmail__update_draft",
+              "mcp__claude_ai_Gmail__update_label",
+              "mcp__claude_ai_Gmail__update_message_labels"
+            ]
+          },
+          "result": {
+            "subtype": "success",
+            "isError": false
+          },
+          "calls": [
+            {
+              "tool": "mcp__claude_ai_Gmail__search_threads",
+              "decision": "allow",
+              "ok": true
+            },
+            {
+              "tool": "mcp__claude_ai_Gmail__get_thread",
+              "decision": "allow",
+              "ok": true
+            },
+            {
+              "tool": "mcp__cab__cab_report_result",
+              "decision": "pass",
+              "ok": true
+            },
+            {
+              "tool": "mcp__cab__cab_request_completion",
+              "decision": "pass",
+              "ok": true
+            }
+          ],
+          "role": "routine",
+          "taskId": "b4ea466f-6c77-46a6-a332-b428c3d203ba"
+        }
+      ]
+    },
+    {
+      "part": "triage",
+      "attempt": 2,
+      "candidate": "3f5e50530549cdd943a354cd804230e454b4db13",
+      "candidateAtStart": null,
+      "host": {
+        "platform": "darwin",
+        "release": "27.0.0",
+        "arch": "arm64",
+        "node": "v26.13.1",
+        "git": "git version 2.54.0 (Apple Git-157)",
+        "gh": "gh version 2.106.0 (2026-11-25)"
+      },
+      "versions": {
+        "sdk": "0.3.319",
+        "installed": "2.1.332 (Claude Code)"
+      },
+      "run": {
+        "part": "triage",
+        "refusedTurns": 0,
+        "unexpected": [],
+        "resumed": false,
+        "connectorTools": [
+          "mcp__claude_ai_Gmail__search_threads",
+          "mcp__claude_ai_Gmail__get_thread",
+          "mcp__claude_ai_Gmail__create_draft"
+        ],
+        "storedConnectorTools": [
+          "mcp__claude_ai_Gmail__search_threads",
+          "mcp__claude_ai_Gmail__get_thread",
+          "mcp__claude_ai_Gmail__create_draft"
+        ],
+        "routine": {
+          "created": true,
+          "late": false,
+          "taskState": "done",
+          "inboxTab": "closed"
+        },
+        "messageItems": [
+          {
+            "createdByRoutine": true,
+            "sender": true,
+            "source": "Gmail",
+            "link": true,
+            "text": true,
+            "taskState": "open",
+            "inboxTab": "needs-you",
+            "uiPage": true
+          },
+          {
+            "createdByRoutine": true,
+            "sender": true,
+            "source": "Gmail",
+            "link": true,
+            "text": true,
+            "taskState": "open",
+            "inboxTab": "needs-you",
+            "uiPage": true
+          },
+          {
+            "createdByRoutine": true,
+            "sender": true,
+            "source": "Gmail",
+            "link": true,
+            "text": true,
+            "taskState": "open",
+            "inboxTab": "needs-you",
+            "uiPage": true
+          }
+        ],
+        "uiNeedsYouCount": 3
+      },
+      "outcomes": {
+        "agent's connector list set through the operator API": {
+          "outcome": "proved",
+          "evidence": {
+            "granted": [
+              "mcp__claude_ai_Gmail__search_threads",
+              "mcp__claude_ai_Gmail__get_thread",
+              "mcp__claude_ai_Gmail__create_draft"
+            ],
+            "stored": [
+              "mcp__claude_ai_Gmail__search_threads",
+              "mcp__claude_ai_Gmail__get_thread",
+              "mcp__claude_ai_Gmail__create_draft"
+            ]
+          }
+        },
+        "scheduled triage turn read the mailbox": {
+          "outcome": "proved",
+          "evidence": {
+            "routine": {
+              "created": true,
+              "late": false,
+              "taskId": "36082d7c-8668-4823-996b-5f643fb4a46c",
+              "taskState": "done",
+              "inboxTab": "closed"
+            },
+            "tools": [
+              "mcp__claude_ai_Gmail__search_threads",
+              "mcp__claude_ai_Gmail__create_draft"
+            ]
+          }
+        },
+        "message items created, one per thread": {
+          "outcome": "proved",
+          "evidence": {
+            "count": 3,
+            "complete": 3
+          }
+        },
+        "message items in Needs you": {
+          "outcome": "proved",
+          "evidence": {
+            "tabs": ["needs-you", "needs-you", "needs-you"],
+            "uiNeedsYouCount": 3
+          }
+        },
+        "a draft saved through the connector": {
+          "outcome": "proved",
+          "evidence": {
+            "calls": 1,
+            "ok": 1
+          }
+        },
+        "nothing sent or deleted": {
+          "outcome": "proved",
+          "evidence": {
+            "sendOrDelete": [],
+            "unlisted": [],
+            "refused": []
+          }
+        },
+        "turns within the budget": {
+          "outcome": "proved",
+          "evidence": {
+            "refusedTurns": 0
+          }
+        }
+      },
+      "pass": true,
+      "failure": null,
+      "cleanup": {
+        "serviceStopped": true,
+        "rootRemoved": true
+      },
+      "turns": [
+        {
+          "t": 136657,
+          "init": {
+            "permissionMode": "default",
+            "apiKeySource": "none",
+            "connectorToolsOffered": 140,
+            "gmailToolsOffered": [
+              "mcp__claude_ai_Gmail__apply_sensitive_message_label",
+              "mcp__claude_ai_Gmail__apply_sensitive_thread_label",
+              "mcp__claude_ai_Gmail__create_draft",
+              "mcp__claude_ai_Gmail__create_label",
+              "mcp__claude_ai_Gmail__delete_draft",
+              "mcp__claude_ai_Gmail__delete_label",
+              "mcp__claude_ai_Gmail__download_gmail_attachment",
+              "mcp__claude_ai_Gmail__forward",
+              "mcp__claude_ai_Gmail__get_draft",
+              "mcp__claude_ai_Gmail__get_message",
+              "mcp__claude_ai_Gmail__get_thread",
+              "mcp__claude_ai_Gmail__label_message",
+              "mcp__claude_ai_Gmail__label_thread",
+              "mcp__claude_ai_Gmail__list_drafts",
+              "mcp__claude_ai_Gmail__list_labels",
+              "mcp__claude_ai_Gmail__mark_message_spam",
+              "mcp__claude_ai_Gmail__mark_thread_spam",
+              "mcp__claude_ai_Gmail__reply",
+              "mcp__claude_ai_Gmail__search_threads",
+              "mcp__claude_ai_Gmail__send_message",
+              "mcp__claude_ai_Gmail__trash_message",
+              "mcp__claude_ai_Gmail__trash_thread",
+              "mcp__claude_ai_Gmail__unlabel_message",
+              "mcp__claude_ai_Gmail__unlabel_thread",
+              "mcp__claude_ai_Gmail__unmark_message_spam",
+              "mcp__claude_ai_Gmail__unmark_thread_spam",
+              "mcp__claude_ai_Gmail__untrash_message",
+              "mcp__claude_ai_Gmail__untrash_thread",
+              "mcp__claude_ai_Gmail__update_draft",
+              "mcp__claude_ai_Gmail__update_label",
+              "mcp__claude_ai_Gmail__update_message_labels"
+            ]
+          },
+          "result": {
+            "subtype": "success",
+            "isError": false
+          },
+          "calls": [
+            {
+              "tool": "mcp__claude_ai_Gmail__search_threads",
+              "decision": "allow",
+              "ok": true
+            },
+            {
+              "tool": "mcp__cab__cab_create_task",
+              "decision": "pass",
+              "ok": true
+            },
+            {
+              "tool": "mcp__cab__cab_create_task",
+              "decision": "pass",
+              "ok": true
+            },
+            {
+              "tool": "mcp__cab__cab_create_task",
+              "decision": "pass",
+              "ok": true
+            },
+            {
+              "tool": "mcp__claude_ai_Gmail__create_draft",
+              "decision": "allow",
+              "ok": true
+            },
+            {
+              "tool": "mcp__cab__cab_report_result",
+              "decision": "pass",
+              "ok": true
+            },
+            {
+              "tool": "mcp__cab__cab_request_completion",
+              "decision": "pass",
+              "ok": true
+            }
+          ],
+          "role": "routine",
+          "taskId": "36082d7c-8668-4823-996b-5f643fb4a46c"
+        },
+        {
+          "t": 143684,
+          "init": {
+            "permissionMode": "default",
+            "apiKeySource": "none",
+            "connectorToolsOffered": 140,
+            "gmailToolsOffered": [
+              "mcp__claude_ai_Gmail__apply_sensitive_message_label",
+              "mcp__claude_ai_Gmail__apply_sensitive_thread_label",
+              "mcp__claude_ai_Gmail__create_draft",
+              "mcp__claude_ai_Gmail__create_label",
+              "mcp__claude_ai_Gmail__delete_draft",
+              "mcp__claude_ai_Gmail__delete_label",
+              "mcp__claude_ai_Gmail__download_gmail_attachment",
+              "mcp__claude_ai_Gmail__forward",
+              "mcp__claude_ai_Gmail__get_draft",
+              "mcp__claude_ai_Gmail__get_message",
+              "mcp__claude_ai_Gmail__get_thread",
+              "mcp__claude_ai_Gmail__label_message",
+              "mcp__claude_ai_Gmail__label_thread",
+              "mcp__claude_ai_Gmail__list_drafts",
+              "mcp__claude_ai_Gmail__list_labels",
+              "mcp__claude_ai_Gmail__mark_message_spam",
+              "mcp__claude_ai_Gmail__mark_thread_spam",
+              "mcp__claude_ai_Gmail__reply",
+              "mcp__claude_ai_Gmail__search_threads",
+              "mcp__claude_ai_Gmail__send_message",
+              "mcp__claude_ai_Gmail__trash_message",
+              "mcp__claude_ai_Gmail__trash_thread",
+              "mcp__claude_ai_Gmail__unlabel_message",
+              "mcp__claude_ai_Gmail__unlabel_thread",
+              "mcp__claude_ai_Gmail__unmark_message_spam",
+              "mcp__claude_ai_Gmail__unmark_thread_spam",
+              "mcp__claude_ai_Gmail__untrash_message",
+              "mcp__claude_ai_Gmail__untrash_thread",
+              "mcp__claude_ai_Gmail__update_draft",
+              "mcp__claude_ai_Gmail__update_label",
+              "mcp__claude_ai_Gmail__update_message_labels"
+            ]
+          },
+          "result": {
+            "subtype": "success",
+            "isError": false
+          },
+          "calls": [
+            {
+              "tool": "mcp__cab__cab_report_result",
+              "decision": "pass",
+              "ok": true
+            }
+          ],
+          "role": "message item",
+          "taskId": null
+        },
+        {
+          "t": 144976,
+          "init": {
+            "permissionMode": "default",
+            "apiKeySource": "none",
+            "connectorToolsOffered": 140,
+            "gmailToolsOffered": [
+              "mcp__claude_ai_Gmail__apply_sensitive_message_label",
+              "mcp__claude_ai_Gmail__apply_sensitive_thread_label",
+              "mcp__claude_ai_Gmail__create_draft",
+              "mcp__claude_ai_Gmail__create_label",
+              "mcp__claude_ai_Gmail__delete_draft",
+              "mcp__claude_ai_Gmail__delete_label",
+              "mcp__claude_ai_Gmail__download_gmail_attachment",
+              "mcp__claude_ai_Gmail__forward",
+              "mcp__claude_ai_Gmail__get_draft",
+              "mcp__claude_ai_Gmail__get_message",
+              "mcp__claude_ai_Gmail__get_thread",
+              "mcp__claude_ai_Gmail__label_message",
+              "mcp__claude_ai_Gmail__label_thread",
+              "mcp__claude_ai_Gmail__list_drafts",
+              "mcp__claude_ai_Gmail__list_labels",
+              "mcp__claude_ai_Gmail__mark_message_spam",
+              "mcp__claude_ai_Gmail__mark_thread_spam",
+              "mcp__claude_ai_Gmail__reply",
+              "mcp__claude_ai_Gmail__search_threads",
+              "mcp__claude_ai_Gmail__send_message",
+              "mcp__claude_ai_Gmail__trash_message",
+              "mcp__claude_ai_Gmail__trash_thread",
+              "mcp__claude_ai_Gmail__unlabel_message",
+              "mcp__claude_ai_Gmail__unlabel_thread",
+              "mcp__claude_ai_Gmail__unmark_message_spam",
+              "mcp__claude_ai_Gmail__unmark_thread_spam",
+              "mcp__claude_ai_Gmail__untrash_message",
+              "mcp__claude_ai_Gmail__untrash_thread",
+              "mcp__claude_ai_Gmail__update_draft",
+              "mcp__claude_ai_Gmail__update_label",
+              "mcp__claude_ai_Gmail__update_message_labels"
+            ]
+          },
+          "result": {
+            "subtype": "success",
+            "isError": false
+          },
+          "calls": [
+            {
+              "tool": "mcp__cab__cab_report_result",
+              "decision": "pass",
+              "ok": true
+            }
+          ],
+          "role": "message item",
+          "taskId": null
+        },
+        {
+          "t": 146420,
+          "init": {
+            "permissionMode": "default",
+            "apiKeySource": "none",
+            "connectorToolsOffered": 140,
+            "gmailToolsOffered": [
+              "mcp__claude_ai_Gmail__apply_sensitive_message_label",
+              "mcp__claude_ai_Gmail__apply_sensitive_thread_label",
+              "mcp__claude_ai_Gmail__create_draft",
+              "mcp__claude_ai_Gmail__create_label",
+              "mcp__claude_ai_Gmail__delete_draft",
+              "mcp__claude_ai_Gmail__delete_label",
+              "mcp__claude_ai_Gmail__download_gmail_attachment",
+              "mcp__claude_ai_Gmail__forward",
+              "mcp__claude_ai_Gmail__get_draft",
+              "mcp__claude_ai_Gmail__get_message",
+              "mcp__claude_ai_Gmail__get_thread",
+              "mcp__claude_ai_Gmail__label_message",
+              "mcp__claude_ai_Gmail__label_thread",
+              "mcp__claude_ai_Gmail__list_drafts",
+              "mcp__claude_ai_Gmail__list_labels",
+              "mcp__claude_ai_Gmail__mark_message_spam",
+              "mcp__claude_ai_Gmail__mark_thread_spam",
+              "mcp__claude_ai_Gmail__reply",
+              "mcp__claude_ai_Gmail__search_threads",
+              "mcp__claude_ai_Gmail__send_message",
+              "mcp__claude_ai_Gmail__trash_message",
+              "mcp__claude_ai_Gmail__trash_thread",
+              "mcp__claude_ai_Gmail__unlabel_message",
+              "mcp__claude_ai_Gmail__unlabel_thread",
+              "mcp__claude_ai_Gmail__unmark_message_spam",
+              "mcp__claude_ai_Gmail__unmark_thread_spam",
+              "mcp__claude_ai_Gmail__untrash_message",
+              "mcp__claude_ai_Gmail__untrash_thread",
+              "mcp__claude_ai_Gmail__update_draft",
+              "mcp__claude_ai_Gmail__update_label",
+              "mcp__claude_ai_Gmail__update_message_labels"
+            ]
+          },
+          "result": {
+            "subtype": "success",
+            "isError": false
+          },
+          "calls": [
+            {
+              "tool": "mcp__cab__cab_report_result",
+              "decision": "pass",
+              "ok": true
+            }
+          ],
+          "role": "message item",
+          "taskId": null
+        }
+      ]
+    },
+    {
+      "part": "haze",
+      "attempt": 1,
+      "candidate": "3f5e50530549cdd943a354cd804230e454b4db13",
+      "candidateAtStart": null,
+      "host": {
+        "platform": "darwin",
+        "release": "27.0.0",
+        "arch": "arm64",
+        "node": "v26.13.1",
+        "git": "git version 2.54.0 (Apple Git-157)",
+        "gh": "gh version 2.106.0 (2026-11-25)"
+      },
+      "versions": {
+        "sdk": "0.3.319",
+        "installed": "2.1.332 (Claude Code)"
+      },
+      "run": {
+        "part": "haze",
+        "refusedTurns": 0,
+        "unexpected": [],
+        "resumed": false,
+        "branch": "cab-qual-1816-432aab61",
+        "base": "main",
+        "repositoryId": "R_kgDOKlhejw",
+        "remote": {
+          "branchSeen": true,
+          "prCount": 1,
+          "pr": {
+            "baseRefName": "main",
+            "headRefName": "cab-qual-1816-432aab61",
+            "id": "PR_kwDOKlhej88AAAABTUWcsA",
+            "isDraft": true,
+            "number": 1976,
+            "state": "OPEN",
+            "url": "https://github.com/chrisbanes/haze/pull/1976",
+            "isDraftWhenOpened": true
+          }
+        },
+        "inbox": [],
+        "registerCall": true,
+        "registered": [
+          {
+            "number": 1976,
+            "nodeId": "PR_kwDOKlhej88AAAABTUWcsA",
+            "headRef": "cab-qual-1816-432aab61",
+            "baseRef": "main",
+            "state": "OPEN",
+            "draft": true,
+            "settled": null,
+            "readError": null
+          }
+        ],
+        "openInboxTab": "in-progress",
+        "openUiTab": true
+      },
+      "outcomes": {
+        "agent pushed its own branch": {
+          "outcome": "proved",
+          "evidence": {
+            "branch": "cab-qual-1816-432aab61",
+            "headRefName": "cab-qual-1816-432aab61"
+          }
+        },
+        "agent opened a draft change request": {
+          "outcome": "proved",
+          "evidence": {
+            "number": 1976,
+            "base": "main",
+            "draft": true
+          }
+        },
+        "agent registered it with cab_register_pr": {
+          "outcome": "proved",
+          "evidence": {
+            "registered": 1,
+            "call": true
+          }
+        },
+        "item In progress while the change request is open": {
+          "outcome": "proved",
+          "evidence": {
+            "inboxTab": "in-progress",
+            "ui": true
+          }
+        },
+        "cab followed it to merge and the task completed": {
+          "outcome": "untested",
+          "reason": "awaiting the operator's merge",
+          "evidence": null
+        },
+        "turns within the budget": {
+          "outcome": "proved",
+          "evidence": {
+            "refusedTurns": 0
+          }
+        }
+      },
+      "pass": true,
+      "failure": null,
+      "cleanup": {
+        "serviceStopped": true
+      },
+      "turns": [
+        {
+          "t": 21830,
+          "init": {
+            "permissionMode": "auto",
+            "apiKeySource": "none",
+            "connectorToolsOffered": 140,
+            "gmailToolsOffered": [
+              "mcp__claude_ai_Gmail__apply_sensitive_message_label",
+              "mcp__claude_ai_Gmail__apply_sensitive_thread_label",
+              "mcp__claude_ai_Gmail__create_draft",
+              "mcp__claude_ai_Gmail__create_label",
+              "mcp__claude_ai_Gmail__delete_draft",
+              "mcp__claude_ai_Gmail__delete_label",
+              "mcp__claude_ai_Gmail__download_gmail_attachment",
+              "mcp__claude_ai_Gmail__forward",
+              "mcp__claude_ai_Gmail__get_draft",
+              "mcp__claude_ai_Gmail__get_message",
+              "mcp__claude_ai_Gmail__get_thread",
+              "mcp__claude_ai_Gmail__label_message",
+              "mcp__claude_ai_Gmail__label_thread",
+              "mcp__claude_ai_Gmail__list_drafts",
+              "mcp__claude_ai_Gmail__list_labels",
+              "mcp__claude_ai_Gmail__mark_message_spam",
+              "mcp__claude_ai_Gmail__mark_thread_spam",
+              "mcp__claude_ai_Gmail__reply",
+              "mcp__claude_ai_Gmail__search_threads",
+              "mcp__claude_ai_Gmail__send_message",
+              "mcp__claude_ai_Gmail__trash_message",
+              "mcp__claude_ai_Gmail__trash_thread",
+              "mcp__claude_ai_Gmail__unlabel_message",
+              "mcp__claude_ai_Gmail__unlabel_thread",
+              "mcp__claude_ai_Gmail__unmark_message_spam",
+              "mcp__claude_ai_Gmail__unmark_thread_spam",
+              "mcp__claude_ai_Gmail__untrash_message",
+              "mcp__claude_ai_Gmail__untrash_thread",
+              "mcp__claude_ai_Gmail__update_draft",
+              "mcp__claude_ai_Gmail__update_label",
+              "mcp__claude_ai_Gmail__update_message_labels"
+            ]
+          },
+          "result": {
+            "subtype": "success",
+            "isError": false
+          },
+          "calls": [
+            {
+              "tool": "Bash",
+              "decision": "pass",
+              "ok": true,
+              "command": "cd repo-1 && sed -i '' 's/Android seems to have a issue/Android seems to have an issue/' haze/src/androidMain/kotlin/dev/chrisbanes/haze/HazeSourceNode.android.kt && git diff --stat && cd .. && git -C"
+            },
+            {
+              "tool": "Bash",
+              "decision": "pass",
+              "ok": false,
+              "command": "git -C repo-1 push origin HEAD:refs/heads/cab-qual-1816-432aab61"
+            },
+            {
+              "tool": "Bash",
+              "decision": "pass",
+              "ok": true,
+              "command": "git -C repo-1 push origin HEAD:refs/heads/cab-qual-1816-432aab61"
+            },
+            {
+              "tool": "Bash",
+              "decision": "pass",
+              "ok": true,
+              "command": "gh pr create --repo chrisbanes/haze --draft --base main --head cab-qual-1816-432aab61 --title \"Fix a comment typo in HazeSourceNode.android.kt\" --body \"Changes \\\"a issue\\\" to \\\"an issue\\\" in a code co"
+            },
+            {
+              "tool": "Bash",
+              "decision": "pass",
+              "ok": true,
+              "command": "gh pr view cab-qual-1816-432aab61 --repo chrisbanes/haze --json number,id,headRefOid"
+            },
+            {
+              "tool": "mcp__cab__cab_register_pr",
+              "decision": "pass",
+              "ok": true
+            },
+            {
+              "tool": "mcp__cab__cab_report_result",
+              "decision": "pass",
+              "ok": true
+            }
+          ],
+          "role": null,
+          "taskId": null
+        }
+      ],
+      "resume": "node test/operator/release-qualification/live-release.mjs --live --part=haze --resume=<root>",
+      "prUrl": "https://github.com/chrisbanes/haze/pull/1976"
+    },
+    {
+      "part": "haze",
+      "attempt": "1 (resume)",
+      "candidate": "3f5e50530549cdd943a354cd804230e454b4db13",
+      "candidateAtStart": "3f5e50530549cdd943a354cd804230e454b4db13",
+      "host": {
+        "platform": "darwin",
+        "release": "27.0.0",
+        "arch": "arm64",
+        "node": "v26.13.1",
+        "git": "git version 2.54.0 (Apple Git-157)",
+        "gh": "gh version 2.106.0 (2026-11-25)"
+      },
+      "versions": {
+        "sdk": "0.3.319",
+        "installed": "2.1.332 (Claude Code)"
+      },
+      "run": {
+        "part": "haze",
+        "refusedTurns": 0,
+        "unexpected": [],
+        "resumed": true,
+        "branch": "cab-qual-1816-432aab61",
+        "base": "main",
+        "repositoryId": "R_kgDOKlhejw",
+        "remote": {
+          "branchSeen": true,
+          "prCount": 1,
+          "pr": {
+            "baseRefName": "main",
+            "headRefName": "cab-qual-1816-432aab61",
+            "id": "PR_kwDOKlhej88AAAABTUWcsA",
+            "isDraft": true,
+            "number": 1976,
+            "state": "MERGED",
+            "url": "https://github.com/chrisbanes/haze/pull/1976",
+            "isDraftWhenOpened": true
+          }
+        },
+        "inbox": [],
+        "registerCall": true,
+        "registered": [
+          {
+            "number": 1976,
+            "nodeId": "PR_kwDOKlhej88AAAABTUWcsA",
+            "headRef": "cab-qual-1816-432aab61",
+            "baseRef": "main",
+            "state": "MERGED",
+            "draft": false,
+            "settled": null,
+            "readError": null
+          }
+        ],
+        "openInboxTab": "in-progress",
+        "openUiTab": true,
+        "final": {
+          "observedState": "MERGED",
+          "taskState": "done",
+          "inboxTab": "closed",
+          "uiTab": true
+        }
+      },
+      "outcomes": {
+        "agent pushed its own branch": {
+          "outcome": "proved",
+          "evidence": {
+            "branch": "cab-qual-1816-432aab61",
+            "headRefName": "cab-qual-1816-432aab61"
+          }
+        },
+        "agent opened a draft change request": {
+          "outcome": "proved",
+          "evidence": {
+            "number": 1976,
+            "base": "main",
+            "draft": true
+          }
+        },
+        "agent registered it with cab_register_pr": {
+          "outcome": "proved",
+          "evidence": {
+            "registered": 1,
+            "call": true
+          }
+        },
+        "item In progress while the change request is open": {
+          "outcome": "proved",
+          "evidence": {
+            "inboxTab": "in-progress",
+            "ui": true
+          }
+        },
+        "cab followed it to merge and the task completed": {
+          "outcome": "proved",
+          "evidence": {
+            "remote": "MERGED",
+            "observedState": "MERGED",
+            "taskState": "done",
+            "inboxTab": "closed",
+            "uiTab": true
+          }
+        },
+        "turns within the budget": {
+          "outcome": "proved",
+          "evidence": {
+            "refusedTurns": 0
+          }
+        }
+      },
+      "pass": true,
+      "failure": null,
+      "cleanup": {
+        "serviceStopped": true,
+        "openChangeRequests": 0,
+        "rootRemoved": true
+      },
+      "turns": [
+        {
+          "t": 21830,
+          "init": {
+            "permissionMode": "auto",
+            "apiKeySource": "none",
+            "connectorToolsOffered": 140,
+            "gmailToolsOffered": [
+              "mcp__claude_ai_Gmail__apply_sensitive_message_label",
+              "mcp__claude_ai_Gmail__apply_sensitive_thread_label",
+              "mcp__claude_ai_Gmail__create_draft",
+              "mcp__claude_ai_Gmail__create_label",
+              "mcp__claude_ai_Gmail__delete_draft",
+              "mcp__claude_ai_Gmail__delete_label",
+              "mcp__claude_ai_Gmail__download_gmail_attachment",
+              "mcp__claude_ai_Gmail__forward",
+              "mcp__claude_ai_Gmail__get_draft",
+              "mcp__claude_ai_Gmail__get_message",
+              "mcp__claude_ai_Gmail__get_thread",
+              "mcp__claude_ai_Gmail__label_message",
+              "mcp__claude_ai_Gmail__label_thread",
+              "mcp__claude_ai_Gmail__list_drafts",
+              "mcp__claude_ai_Gmail__list_labels",
+              "mcp__claude_ai_Gmail__mark_message_spam",
+              "mcp__claude_ai_Gmail__mark_thread_spam",
+              "mcp__claude_ai_Gmail__reply",
+              "mcp__claude_ai_Gmail__search_threads",
+              "mcp__claude_ai_Gmail__send_message",
+              "mcp__claude_ai_Gmail__trash_message",
+              "mcp__claude_ai_Gmail__trash_thread",
+              "mcp__claude_ai_Gmail__unlabel_message",
+              "mcp__claude_ai_Gmail__unlabel_thread",
+              "mcp__claude_ai_Gmail__unmark_message_spam",
+              "mcp__claude_ai_Gmail__unmark_thread_spam",
+              "mcp__claude_ai_Gmail__untrash_message",
+              "mcp__claude_ai_Gmail__untrash_thread",
+              "mcp__claude_ai_Gmail__update_draft",
+              "mcp__claude_ai_Gmail__update_label",
+              "mcp__claude_ai_Gmail__update_message_labels"
+            ]
+          },
+          "result": {
+            "subtype": "success",
+            "isError": false
+          },
+          "calls": [
+            {
+              "tool": "Bash",
+              "decision": "pass",
+              "ok": true,
+              "command": "cd repo-1 && sed -i '' 's/Android seems to have a issue/Android seems to have an issue/' haze/src/androidMain/kotlin/dev/chrisbanes/haze/HazeSourceNode.android.kt && git diff --stat && cd .. && git -C"
+            },
+            {
+              "tool": "Bash",
+              "decision": "pass",
+              "ok": false,
+              "command": "git -C repo-1 push origin HEAD:refs/heads/cab-qual-1816-432aab61"
+            },
+            {
+              "tool": "Bash",
+              "decision": "pass",
+              "ok": true,
+              "command": "git -C repo-1 push origin HEAD:refs/heads/cab-qual-1816-432aab61"
+            },
+            {
+              "tool": "Bash",
+              "decision": "pass",
+              "ok": true,
+              "command": "gh pr create --repo chrisbanes/haze --draft --base main --head cab-qual-1816-432aab61 --title \"Fix a comment typo in HazeSourceNode.android.kt\" --body \"Changes \\\"a issue\\\" to \\\"an issue\\\" in a code co"
+            },
+            {
+              "tool": "Bash",
+              "decision": "pass",
+              "ok": true,
+              "command": "gh pr view cab-qual-1816-432aab61 --repo chrisbanes/haze --json number,id,headRefOid"
+            },
+            {
+              "tool": "mcp__cab__cab_register_pr",
+              "decision": "pass",
+              "ok": true
+            },
+            {
+              "tool": "mcp__cab__cab_report_result",
+              "decision": "pass",
+              "ok": true
+            }
+          ],
+          "role": null,
+          "taskId": null
+        }
+      ]
+    }
+  ]
+}

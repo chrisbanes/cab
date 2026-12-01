@@ -409,6 +409,21 @@ denial.
 | C5-3 | Stop a running Claude turn; separately, kill the service mid-turn and restart | Stop is observed or the hold stays visible with the writer hold. After the crash and restart, no turn starts on its own: until held-turn release ([ADR-1032](adr/1032-cab-proves-operator-confirms.md)) the task reads `uncertain` with `turn-release-pending` and the crashed turn keeps its writer and capacity holds, which are released only when the runtime reports the turn ended, cab verifies the exit of the turn's own Claude CLI process (process ID, start time and boot ID) or 30 minutes pass with no runtime event or callback for it; a restart alone releases nothing. The crashed turn's request stays held until an explicit Start again, which resumes the latest completed turn's session and delivers the crashed batch exactly once; nothing retries automatically | Service + Claude runtime |
 | C5-4 | Sandboxed Bash in a Claude turn reads its environment | The subprocess token scrub is qualified, or any residual exposure is recorded as a disclosed limit | Claude runtime |
 
+### Release qualification scenarios
+
+[ADR-1039](adr/1039-one-agent-per-task-behind-one-inbox.md)'s first release covers routines and
+coding work together. Each scenario runs real Claude turns under the service user's own login
+behind the production operator HTTP boundary and web bundle, with headless Chromium reading the
+Inbox, on disposable data. `npm run release:live -- --part=routine|triage|haze` runs one part;
+the Haze part stops after the change request is registered and resumes with `--resume=ROOT`
+after the operator merges.
+
+| ID | Given / when | Required observable result | Layer |
+| --- | --- | --- | --- |
+| RQ1 | A schedule on the built-in project is due; separately, a schedule's due time passes while no pass runs | The due time creates one root task with the schedule's agent; its turn reports a result and completes, and the item is on the Closed tab with its result. The missed time runs once, marked late | Service + Claude runtime + UI |
+| RQ2 | A triage agent whose connector list, set through the operator API, names only mail read and draft tools runs on a schedule | It creates one message item per thread that needs the operator, each with sender, source, link and quoted text, in *Needs you*, and saves a draft through the connector. No tool that sends, deletes, labels or is unlisted runs. The record keeps counts, tool names and outcomes only | Service + Claude runtime + connector + UI |
+| RQ3 | A project linked to the Haze repository at `escalate-auto-review`; its default agent is given a small change | The agent pushes its own branch, opens a draft change request and registers it with `cab_register_pr`; the item is *In progress* while it is open. After the operator merges, cab reads the merge, completes the task with no further turn and the item is on the Closed tab | Service + Claude runtime + GitHub + UI |
+
 ## Required evidence by area
 
 Each entry names the scenarios it covers, its state and the record that holds the
@@ -490,7 +505,18 @@ evidence. Per-scenario dispositions for A01–A30 and R01–R10 are in the
   R07–R10, R06 fresh-database separation) — **Bounded.** Repository and
   repository-free journeys passed their bounded assertions. A08, A18, A25 and R10 are
   partial and R03 is unproved. The report does not qualify the operational release.
-  Evidence: [local qualification](evidence/s05-local-qualification.md).
+  Its delegation journey was retired with delegation; the release qualification below runs
+  single-agent journeys instead. Evidence:
+  [local qualification](evidence/s05-local-qualification.md).
+- **Release qualification** (RQ1–RQ3, ADR-1039) — **Passed** within its record's scope: a
+  scheduled routine and a late run reached the Inbox with their results, a triage routine created
+  three message items in *Needs you* and saved one draft with nothing sent or deleted (on its
+  second attempt; the first found nothing to triage), and a Haze task's agent pushed, opened and
+  registered [haze#1976](https://github.com/chrisbanes/haze/pull/1976), which cab followed to
+  its merge before completing the task. The runs were in-process with power supervision off and
+  on Claude only; the installed service, sleep and wake
+  ([#1829](https://github.com/chrisbanes/cab/issues/1829)) and Codex routines are outside them.
+  Evidence: [release qualification](evidence/2026-12-01-release-qualification-live.md).
 - **GitHub discovery** (A19–A23, A29 and the GitHub portion of A30) — **Bounded.**
   Discovery of selected repository issues, searches and Projects is read-only and
   grants no repository access. Complete and incomplete selection and native dependency
