@@ -369,6 +369,14 @@ server and operator commands; there is no separate CLI product. npm publishing
 and npm-based service install/upgrade remain unimplemented and unqualified
 ([ADR-1011](adr/1011-packaging-and-distribution.md)).
 
+The npm packaging tests install the packed tarball with default npm caching, not
+`--prefer-offline`, so a local cache that predates a dependency bump revalidates its
+registry metadata instead of failing with `ETARGET`; the tests therefore need registry
+access, as CI has. The release script's `verify-npm` step keeps `--prefer-offline` so
+release verification does not depend on registry availability; if it fails with
+`ETARGET` on a stale cache, run `npm cache verify` and retry with network access, or
+point `npm_config_cache` at an empty directory.
+
 `cab` (bare, which exits 2 with the `Fix:` line on stderr) and `cab --help`
 print a short start-here block: `auth login`, `doctor`, `project list`, `task list`,
 `task get`, `task create` and `inbox list`, the area names and these forms.

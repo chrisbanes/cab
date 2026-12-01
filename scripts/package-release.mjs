@@ -668,6 +668,8 @@ async function verifyNpm(tarballPath) {
         "--global",
         "--prefix",
         prefix,
+        // Offline-first keeps release verification independent of registry availability;
+        // a stale cache can fail with ETARGET, so refresh it with `npm cache` or retry online.
         "--prefer-offline",
         "--no-audit",
         "--no-fund",
