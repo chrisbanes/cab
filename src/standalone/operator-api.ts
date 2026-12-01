@@ -1201,6 +1201,7 @@ export class OperatorApi {
     if (sourcePath) return sourcePath;
     if (
       (item.mime?.startsWith("text/") ||
+        item.mime === "application/json" ||
         item.mime === "application/json; charset=utf-8" ||
         item.mime === "application/sql; charset=utf-8") &&
       !isDisclosable(bytes.toString("utf8"), policy.excluded)
@@ -4675,6 +4676,8 @@ export class OperatorApi {
             dirty,
           }),
         ),
+        workspaceRemoved:
+          this.service.resultWorkspace(taskId, r.workId)?.state === "archived",
       })),
       unresolvedResults: view.unresolvedResults.map((u) => {
         const a = assignments.find((a) => a.id === u.assignmentId);
@@ -6869,9 +6872,13 @@ export class OperatorApi {
               }
             : {}),
           artifacts: result.metadata.artifacts.map((artifact) => {
-            const { file: _file, url, ...rest } = artifact;
+            const { file, url, ...rest } = artifact;
             return {
               ...rest,
+              // The page shows the file's name, size and type; the bytes stay behind the artifact read.
+              ...(file && this.disclosable(file.relativePath, excluded)
+                ? { file }
+                : {}),
               label:
                 this.safe(artifact.label, excluded) ?? "Content unavailable",
               availability:

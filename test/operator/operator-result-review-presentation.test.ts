@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 import type { TaskRead } from "../../src/operator/contracts.js";
+import { artifactFileMimes } from "../../src/core/task-review-contracts.js";
 import {
+  artifactFileView,
+  artifactUnavailableText,
   missingEvidence,
   pendingReviews,
   resultHeadComparison,
@@ -139,4 +142,30 @@ test("only pending, undismissed reviews wait on the operator", () => {
     [pending],
   );
   assert.deepEqual(pendingReviews({}), []);
+});
+
+test("a result's files open by type, and a removed workspace reads as no longer available", () => {
+  assert.deepEqual(
+    Object.fromEntries(artifactFileMimes.map((m) => [m, artifactFileView(m)])),
+    {
+      "image/png": "image",
+      "image/jpeg": "image",
+      "image/gif": "image",
+      "image/webp": "image",
+      "text/plain": "text",
+      "text/markdown": "markdown",
+      "text/csv": "text",
+      "application/json": "text",
+      "application/pdf": "download",
+      "application/octet-stream": "download",
+    },
+  );
+  assert.equal(
+    artifactUnavailableText(true),
+    "No longer available. This item's workspace was removed, and cab keeps no copy of files it didn't commit.",
+  );
+  assert.equal(
+    artifactUnavailableText(false),
+    "Preview unavailable or mismatched. Recorded identity retained.",
+  );
 });

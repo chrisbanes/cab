@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { startCliService } from "../fixtures/operator-cli.js";
@@ -83,6 +84,57 @@ test("artifact bytes name their evidence source and digest on both access paths"
     assert.equal(r.status, 404);
 });
 
+test("a result's text file downloads without rendering, and a symlink leaving the workspace is refused", async (t) => {
+  const s = await startCliService(t);
+  const { token } = await s.issue("read");
+  const seeded = await seedReviewTask(s.f, "Files", "Produced files");
+  const workspace = await s.f.service.taskWorkspace(seeded.taskId);
+  if (workspace?.state !== "ready") throw Error("workspace");
+  const outside = await mkdtemp(join(tmpdir(), "cab-artifact-outside-"));
+  t.after(() => rm(outside, { recursive: true, force: true }));
+  const notes = Buffer.from("# Notes\n<script>alert(1)</script>\n");
+  await writeFile(join(workspace.path, "notes.md"), notes);
+  await writeFile(join(outside, "escape.md"), notes);
+  await symlink(join(outside, "escape.md"), join(workspace.path, "escape.md"));
+  const file = (relativePath: string) => ({
+    artifactId: randomUUID(),
+    label: relativePath,
+    role: "evidence" as const,
+    revision: 1,
+    availability: "available" as const,
+    file: {
+      relativePath,
+      sha256: digest(notes),
+      mime: "text/markdown" as const,
+      size: notes.byteLength,
+    },
+  });
+  const [inside, escaping] = [file("notes.md"), file("escape.md")];
+  seeded.result("Produced files", {
+    sourceId: seeded.source.sourceId,
+    artifacts: [inside, escaping],
+  });
+  const url = (id: string) =>
+    `/api/operator/tasks/${seeded.taskId}/artifacts/${id}`;
+  for (const r of [
+    await s.bearer(token, url(inside.artifactId)),
+    await s.sessionGet(url(inside.artifactId)),
+  ]) {
+    assert.equal(r.status, 200);
+    assert.equal(r.headers.get("content-type"), "text/markdown");
+    assert.equal(r.headers.get("content-disposition"), "attachment");
+    assert.match(r.headers.get("content-security-policy") ?? "", /sandbox/);
+    assert.deepEqual(Buffer.from(await r.arrayBuffer()), notes);
+  }
+  for (const r of [
+    await s.bearer(token, url(escaping.artifactId)),
+    await s.sessionGet(url(escaping.artifactId)),
+  ]) {
+    assert.equal(r.status, 404);
+    assert.equal(r.headers.get("x-cab-sha256"), null);
+  }
+});
+
 test("a committed artifact is served from the recorded commit once the workspace moves on or is cleaned", async (t) => {
   const s = await startCliService(t);
   const { token } = await s.issue("read");
@@ -114,6 +166,13 @@ test("a committed artifact is served from the recorded commit once the workspace
   assert.deepEqual(Buffer.from(await r.arrayBuffer()), png);
   assert.equal(r.headers.get("x-cab-evidence-source"), "recorded-commit");
 
+  const removed = async () =>
+    (
+      (await (
+        await s.bearer(token, `/api/operator/tasks/${native.seeded.taskId}`)
+      ).json()) as { data: { results: { workspaceRemoved?: boolean }[] } }
+    ).data.results[0]?.workspaceRemoved;
+  assert.equal(await removed(), false);
   // After removal the worktree is gone; the repository still holds the commit.
   worktreeGit(native.worktree, "checkout", "--quiet", "--", ".");
   await recordDeliveredHeads(s.f, native.seeded.taskId);
@@ -123,6 +182,7 @@ test("a committed artifact is served from the recorded commit once the workspace
     "manual",
   );
   assert.equal(cleaned.outcome, "cleaned");
+  assert.equal(await removed(), true);
   r = await s.bearer(token, path);
   assert.equal(r.status, 200);
   assert.deepEqual(Buffer.from(await r.arrayBuffer()), png);

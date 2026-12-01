@@ -1,9 +1,15 @@
-import { type SyntheticEvent, useState } from "react";
+import { type SyntheticEvent, useEffect, useState } from "react";
 import type { z } from "zod";
 import type { feedbackReferenceSchema } from "../../src/core/task-review-contracts.js";
 import type { TaskRead } from "../../src/operator/contracts.js";
 import { ActionLink, Button, ShortId } from "./components.js";
 import { reviewHeadComparison } from "./delivery-presentation.js";
+import { fileSizeLabel } from "./presentation.js";
+import {
+  artifactFileView,
+  artifactUnavailableText,
+} from "./result-review-presentation.js";
+import { MarkdownPreview } from "./task-files.js";
 import { criterionRows } from "./task-overview.js";
 
 /** Result criteria and evidence, shared by task detail's Latest result and the result review panel. */
@@ -179,6 +185,9 @@ export function ReviewEvidence({
     (r) => r.resultId === resultId,
   )?.metadata;
   if (!metadata) return null;
+  const removed =
+    data.results.find((r) => r.resultId === resultId)?.workspaceRemoved ??
+    false;
   return (
     <>
       {metadata.decisions
@@ -258,6 +267,7 @@ export function ReviewEvidence({
                           key={a.artifactId}
                           taskId={data.task.id}
                           artifact={a}
+                          removed={removed}
                           ask={
                             ask &&
                             (() =>
@@ -303,50 +313,103 @@ export function ReviewEvidence({
     </>
   );
 }
+/** The file's response; undefined when it cannot be read. */
+const readArtifact = (src: string) =>
+  fetch(src).then(
+    (r) => (r.ok ? r : undefined),
+    () => undefined,
+  );
 function Artifact({
   taskId,
   artifact,
+  removed,
   ask,
 }: {
   taskId: string;
   artifact: NonNullable<
     TaskRead["data"]["review"]
   >["results"][number]["metadata"]["artifacts"][number];
+  /** The result's workspace was removed: a failed read means the file is gone. */
+  removed: boolean;
   ask: (() => void) | undefined;
 }) {
   const [failed, setFailed] = useState(false),
-    [retry, setRetry] = useState(0);
+    [retry, setRetry] = useState(0),
+    [text, setText] = useState<string>();
+  const src = `/api/operator/tasks/${taskId}/artifacts/${artifact.artifactId}`,
+    file = artifact.file,
+    // A record without a file keeps the image route, which reports it unavailable.
+    view = artifactFileView(file?.mime ?? "image/png"),
+    name = file?.relativePath.split("/").at(-1) ?? artifact.label,
+    available = artifact.availability === "available";
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Retry rereads the file.
+  useEffect(() => {
+    if (!available || (view !== "text" && view !== "markdown")) return;
+    let live = true;
+    void readArtifact(src)
+      .then((r) => r?.text())
+      .catch(() => undefined)
+      .then((body) => {
+        if (!live) return;
+        if (body === undefined) setFailed(true);
+        else setText(body);
+      });
+    return () => {
+      live = false;
+    };
+  }, [src, view, available, retry]);
+  const download = async () => {
+    const blob = await (await readArtifact(src))?.blob().catch(() => undefined);
+    if (!blob) return setFailed(true);
+    const url = URL.createObjectURL(blob),
+      link = document.createElement("a");
+    link.href = url;
+    link.download = name;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url));
+  };
   return (
     <figure data-record-id={artifact.artifactId}>
       <figcaption>
         {artifact.role}: {artifact.label} · revision {artifact.revision} · pair{" "}
         {artifact.pairId ?? "none recorded"}
+        {file && ` · ${name} · ${fileSizeLabel(file.size)}`}
       </figcaption>
-      {artifact.availability === "available" ? (
+      {available ? (
         <>
-          <img
-            key={retry}
-            loading="lazy"
-            src={`/api/operator/tasks/${taskId}/artifacts/${artifact.artifactId}`}
-            alt={`${artifact.role}: ${artifact.label}`}
-            onError={() => setFailed(true)}
-            hidden={failed}
-          />
-          {failed && (
+          {failed ? (
             <>
-              <p>
-                Preview unavailable or mismatched. Recorded identity retained.
-              </p>
-              <Button
-                variant="secondary"
-                onClick={() => {
-                  setFailed(false);
-                  setRetry((n) => n + 1);
-                }}
-              >
-                Retry recorded preview
-              </Button>
+              <p>{artifactUnavailableText(removed)}</p>
+              {!removed && (
+                <Button
+                  variant="secondary"
+                  onClick={() => {
+                    setFailed(false);
+                    setText(undefined);
+                    setRetry((n) => n + 1);
+                  }}
+                >
+                  Retry recorded preview
+                </Button>
+              )}
             </>
+          ) : view === "image" ? (
+            <img
+              key={retry}
+              loading="lazy"
+              src={src}
+              alt={`${artifact.role}: ${artifact.label}`}
+              onError={() => setFailed(true)}
+            />
+          ) : view === "markdown" && text !== undefined ? (
+            <MarkdownPreview text={text} />
+          ) : view === "text" && text !== undefined ? (
+            <Literal text={text} />
+          ) : null}
+          {file && !failed && (
+            <Button variant="secondary" onClick={() => void download()}>
+              Download {name}
+            </Button>
           )}
           {artifact.url && (
             <ActionLink href={artifact.url}>

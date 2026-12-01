@@ -77,3 +77,19 @@ export const pendingReviews = (data: Pick<Data, "resultReviews">) =>
   (data.resultReviews ?? []).filter(
     (r) => r.status === "pending" && r.lifecycle?.status !== "dismissed",
   );
+
+/** How the task page opens a file a result references; HTML and SVG are never among the types. */
+export function artifactFileView(
+  mime: string,
+): "image" | "markdown" | "text" | "download" {
+  if (mime.startsWith("image/")) return "image";
+  if (mime === "text/markdown") return "markdown";
+  if (mime.startsWith("text/") || mime === "application/json") return "text";
+  return "download";
+}
+
+/** Why a referenced file cannot be shown: gone with its workspace, or changed since the result. */
+export const artifactUnavailableText = (workspaceRemoved: boolean) =>
+  workspaceRemoved
+    ? "No longer available. This item's workspace was removed, and cab keeps no copy of files it didn't commit."
+    : "Preview unavailable or mismatched. Recorded identity retained.";

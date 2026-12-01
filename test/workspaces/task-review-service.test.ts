@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import { randomUUID, createHash } from "node:crypto";
-import { mkdtemp, writeFile, symlink, rename, rm } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import {
+  mkdir,
+  mkdtemp,
+  writeFile,
+  symlink,
+  rename,
+  rm,
+} from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { test } from "node:test";
@@ -9,6 +17,7 @@ import { seedReviewTask } from "../fixtures/task-review.js";
 import { ExecutionState } from "../../src/standalone/state.js";
 import { CoordinationStore } from "../../src/core/coordination.js";
 import {
+  artifactBytesMatch,
   previewRecordedArtifact,
   type PreviewBinding,
 } from "../../src/standalone/task-review.js";
@@ -416,6 +425,63 @@ test("recorded PNG preview reads correct bytes and rejects symlinks, unsupported
     previewRecordedArtifact(async () => f.b),
     /mismatch/,
   );
+});
+test("a result's file read refuses symlinks and directories leaving the workspace, and non-regular files", async (t) => {
+  const f = await previewFixture(),
+    outside = await mkdtemp(join(tmpdir(), "ui04-outside-"));
+  t.after(f.close);
+  t.after(() => rm(outside, { recursive: true, force: true }));
+  await writeFile(join(outside, "secret.png"), png);
+  await symlink(join(outside, "secret.png"), join(f.workspace, "escape.png"));
+  await symlink(outside, join(f.workspace, "escaped"));
+  await mkdir(join(f.workspace, "out"));
+  execFileSync("mkfifo", [join(f.workspace, "out", "pipe.png")]);
+  for (const relativePath of [
+    "escape.png",
+    "escaped/secret.png",
+    "out/pipe.png",
+    "/etc/hosts",
+    "out/../../outside.png",
+  ])
+    await assert.rejects(
+      previewRecordedArtifact(async () => ({
+        ...f.b,
+        artifact: {
+          ...f.b.artifact,
+          file: { ...f.b.artifact.file!, relativePath },
+        },
+      })),
+    );
+});
+test("a result's file matches its recorded type: image and PDF magic, UTF-8 text, or any bytes", () => {
+  const check = (
+    mime: NonNullable<PreviewBinding["artifact"]["file"]>["mime"],
+    bytes: Buffer,
+  ) =>
+    artifactBytesMatch(
+      {
+        relativePath: "f",
+        mime,
+        size: bytes.length,
+        sha256: createHash("sha256").update(bytes).digest("hex"),
+      },
+      bytes,
+    );
+  const webp = Buffer.concat([
+    Buffer.from("RIFF"),
+    Buffer.alloc(4),
+    Buffer.from("WEBPVP8 "),
+  ]);
+  assert.ok(check("image/gif", Buffer.from("GIF89a....")));
+  assert.ok(check("image/webp", webp));
+  assert.ok(check("application/pdf", Buffer.from("%PDF-1.7\n")));
+  assert.ok(check("text/markdown", Buffer.from("# Notes ✓\n")));
+  assert.ok(check("application/json", Buffer.from('{"a":1}')));
+  assert.ok(check("application/octet-stream", Buffer.from([0, 255, 1])));
+  assert.ok(!check("image/gif", png));
+  assert.ok(!check("application/pdf", png));
+  assert.ok(!check("text/plain", Buffer.from([0x61, 0, 0x62])));
+  assert.ok(!check("text/csv", Buffer.from([0xc3, 0x28])));
 });
 test("path replacement and recorded revision/redaction changes during delayed open cannot leak substituted bytes", async (t) => {
   const f = await previewFixture();

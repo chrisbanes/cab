@@ -25,20 +25,44 @@ const same = (
   a.dev === b.dev &&
   a.size === b.size &&
   a.mtimeMs === b.mtimeMs;
-/** The recorded size and SHA-256, and PNG/JPEG magic for those types. */
+const utf8 = new TextDecoder("utf-8", { fatal: true });
+/** Whether the bytes are what the recorded type says: image and PDF magic, or UTF-8 text without NUL. */
+function bytesAreType(mime: NonNullable<Artifact["file"]>["mime"], b: Buffer) {
+  const ascii = (start: number, text: string) =>
+    b.subarray(start, start + text.length).toString("latin1") === text;
+  switch (mime) {
+    case "image/png":
+      return b
+        .subarray(0, 8)
+        .equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
+    case "image/jpeg":
+      return b[0] === 255 && b[1] === 216 && b[2] === 255;
+    case "image/gif":
+      return ascii(0, "GIF87a") || ascii(0, "GIF89a");
+    case "image/webp":
+      return ascii(0, "RIFF") && ascii(8, "WEBP");
+    case "application/pdf":
+      return ascii(0, "%PDF-");
+    case "application/octet-stream":
+      return true;
+    default:
+      try {
+        utf8.decode(b);
+        return !b.includes(0);
+      } catch {
+        return false;
+      }
+  }
+}
+/** The recorded size and SHA-256, and content matching the recorded type. */
 export function artifactBytesMatch(
   file: NonNullable<Artifact["file"]>,
   bytes: Buffer,
 ): boolean {
-  const png = bytes
-      .subarray(0, 8)
-      .equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])),
-    jpeg = bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255;
   return (
     bytes.length === file.size &&
     createHash("sha256").update(bytes).digest("hex") === file.sha256 &&
-    (file.mime !== "image/png" || png) &&
-    (file.mime !== "image/jpeg" || jpeg)
+    bytesAreType(file.mime, bytes)
   );
 }
 /** No client pathname or remote fetch. Revalidate live task binding and recorded material after every async read. */

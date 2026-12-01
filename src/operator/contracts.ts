@@ -1551,6 +1551,8 @@ const result = z
           .strict(),
       )
       .max(20),
+    /** The workspace the result ran in was removed, so files it never committed are gone. */
+    workspaceRemoved: z.boolean().optional(),
   })
   .strict();
 const sandboxEscalationSchema = z

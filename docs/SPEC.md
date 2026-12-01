@@ -2852,9 +2852,9 @@ Below 1024px nothing changes.
 - Preview text/code, Markdown, common raster images and PDFs. Inspection is
   preview-only: unsupported files remain visible with metadata, without file
   downloads, workspace export or execution.
-- Preserve bounded copies of result-linked files and diffs so that exact result
-  evidence remains inspectable after later workspace changes or removal. Do not
-  promise a retained snapshot of the entire result workspace.
+- Read result-linked files from the workspace or the result's recorded commit
+  and keep no copy, so a file never committed lasts as long as its workspace (see
+  [Files an agent produced](#files-an-agent-produced)).
 - Hide ignored clutter initially and allow the operator to reveal ignored files.
   Sensitive/private-path exclusions remain enforced in every inspection surface.
 - Offer a comparison dropdown with Branch, Last turn and Uncommitted targets.
@@ -3026,6 +3026,34 @@ never committed and has changed since is not served. Both reads apply the curren
 policy first and again after reading: a repository the project no longer links
 or an excluded or control path is withheld, and a policy change during the read
 withholds the bytes.
+
+#### Files an agent produced
+
+The files an agent produced are the files its results reference: each
+`review.artifacts[].file` names a workspace-relative path, its size (at most
+5,000,000 bytes), SHA-256 and type. cab stores no copy
+([ADR-1039](adr/1039-one-agent-per-task-behind-one-inbox.md)); the item page's
+Evidence lists each file with its name and size and opens it by type:
+
+| Type | Shown as |
+| --- | --- |
+| `image/png`, `image/jpeg`, `image/gif`, `image/webp` | Inline image |
+| `text/markdown` | Rendered Markdown, without HTML, links or images |
+| `text/plain`, `text/csv`, `application/json` | Text |
+| `application/pdf`, `application/octet-stream` (anything else) | Download |
+
+Every file can also be downloaded. A result records a path that is relative and
+free of `..`; the read resolves it against the workspace's real path and refuses a
+path that leaves the workspace, a symbolic link, anything but a regular file, a
+size or hash that differs from the record, and content that is not its type: the
+image or PDF signature, or UTF-8 text without NUL bytes for the text types.
+Responses carry `Content-Disposition: attachment`, `X-Content-Type-Options:
+nosniff` and a sandboxing Content Security Policy, so workspace content never
+renders as a page; HTML and SVG are not supported types.
+
+Files last as long as their workspace. Once the workspace a result ran in is
+removed, the task read marks that result `workspaceRemoved`, and a file its
+recorded commit cannot supply shows "No longer available" rather than an error.
 
 Workspace cleanup refuses while a result recorded uncommitted changes in a
 repository and that work is neither committed nor delivered, naming the result:
