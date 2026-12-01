@@ -140,6 +140,11 @@ export function previousSchemaDatabase(projectCount = 1) {
   new Store(db).ensureHost("test");
   const domain = new DomainStore(db);
   domain.migrate();
+  // These databases test the source storage move alone; the delivery upgrade that settles earlier
+  // merge closures and closure-proof holds is tested on its own, so it counts as already run.
+  db.prepare(
+    "INSERT OR IGNORE INTO delivery_migrations VALUES ('merge-closures-not-own-v1')",
+  ).run();
   const projectIds = Array.from({ length: projectCount }, (_, index) => {
     const projectId = randomUUID();
     domain.execute({
