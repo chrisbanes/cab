@@ -6870,25 +6870,37 @@ export class OperatorApi {
       b = v.binding;
     // The source's name is the PR's repository name only when `githubPullUrl` verifies it is the PR's own.
     const source =
-      b || v.branches.length ? this.sourceSummary(taskId, excluded) : null;
-    const link = b ? this.link(taskId, b.observation.repositoryId) : undefined;
-    const gitlab = link?.codeHost === "gitlab" ? link : null;
-    let url: string | null = null;
-    if (b)
-      url = gitlab
+      b || v.branches.length || v.changeRequests.length
+        ? this.sourceSummary(taskId, excluded)
+        : null;
+    /** A change request's link and the repository name it verifies, on its link's code host. */
+    const located = (observation: { repositoryId: string; number: number }) => {
+      const link = this.link(taskId, observation.repositoryId);
+      const gitlab = link?.codeHost === "gitlab" ? link : null;
+      let url = gitlab
         ? gitlabMergeRequestUrl(
             gitlab.projectPath,
-            b.observation.number,
+            observation.number,
             gitlab.host,
           )
         : githubPullUrl(
             source?.repositoryName ?? null,
             source?.identity.repositoryId ?? null,
-            b.observation.repositoryId,
-            b.observation.number,
+            observation.repositoryId,
+            observation.number,
             link?.host ?? "github.com",
           );
-    if (gitlab && url && !this.disclosable(url, excluded)) url = null;
+      if (gitlab && url && !this.disclosable(url, excluded)) url = null;
+      return {
+        ...(gitlab ? { codeHost: "gitlab" as const } : {}),
+        repositoryName: url
+          ? (gitlab?.projectPath ??
+            source?.repositoryName ??
+            observation.repositoryId)
+          : observation.repositoryId,
+        ...(url ? { url } : {}),
+      };
+    };
     return deliveryReadSchema.parse({
       mode: v.mode,
       policyVersion: v.policyVersion,
@@ -6906,17 +6918,24 @@ export class OperatorApi {
         lastPushedSha: r.lastPushedSha,
         outsideHeadSha: r.outsideHeadSha,
       })),
+      changeRequests: v.changeRequests.slice(0, 64).map((r) => ({
+        number: r.observation.number,
+        ...located(r.observation),
+        draft: r.observation.draft,
+        headSha: r.observation.headSha,
+        state: r.observation.state,
+        withdrawn:
+          Boolean(r.settled) ||
+          (r.observation.state === "CLOSED" && !r.observation.merged),
+        observedAt: r.observedAt,
+        readError: this.safe(r.readError, excluded),
+      })),
       binding: b
         ? {
             revision: b.revision,
             number: b.observation.number,
-            ...(gitlab ? { codeHost: "gitlab" as const } : {}),
-            repositoryName: url
-              ? (gitlab?.projectPath ??
-                source?.repositoryName ??
-                b.observation.repositoryId)
-              : b.observation.repositoryId,
-            ...(url ? { url } : {}),
+            ...located(b.observation),
+            ...(b.converted ? { converted: true } : {}),
             draft: b.observation.draft,
             headSha: b.observation.headSha,
             state: b.observation.state,
@@ -10558,20 +10577,6 @@ export class OperatorApi {
           recorded: true,
           taskId: c.taskId,
           operation: c.type,
-        });
-      }
-      if (c.type === "delivery.settle") {
-        this.requireTask(c.taskId);
-        // Refusals are domain conflicts, which the catch below answers with 409.
-        const { type: _type, ...settlement } = c;
-        const settled = await this.coordination().settleHandback(settlement);
-        return commandReceiptSchema.parse({
-          kind: "delivery-settlement",
-          key: c.key,
-          recorded: true,
-          taskId: c.taskId,
-          decision: c.decision,
-          revision: settled.revision,
         });
       }
       if (c.type === "delivery.refresh") {

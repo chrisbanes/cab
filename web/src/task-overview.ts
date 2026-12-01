@@ -9,7 +9,10 @@ import {
 } from "../../src/operator/closed-issue-copy.js";
 import { type WaitCode, waitLabels } from "../../src/operator/wait-reasons.js";
 import { executionSummary } from "./execution-runtime.js";
-import { pullRequestReference } from "./delivery-presentation.js";
+import {
+  pullRequestReference,
+  summaryChangeRequest,
+} from "./delivery-presentation.js";
 import { clockLabel, midSentence, shortId } from "./presentation.js";
 import {
   executionNotSettled,
@@ -347,6 +350,7 @@ export const deliveryApplies = (
     data.source ||
       data.repositoryLinked ||
       data.delivery?.binding ||
+      data.delivery?.changeRequests?.length ||
       data.delivery?.unregisteredPr,
   );
 
@@ -358,7 +362,7 @@ export function executionFacts(
       (a) => a.assignmentId === data.leadAssignmentId,
     ),
     delivery = data.delivery,
-    binding = delivery?.binding;
+    binding = delivery ? summaryChangeRequest(delivery) : null;
   return {
     running: data.assignments.filter((a) => a.state === "running").length,
     lead: lead ? executionSummary(lead).line : null,

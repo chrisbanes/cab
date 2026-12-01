@@ -788,15 +788,13 @@ a.task-source-chip:hover {
   }
 }
 
-/* Handback settlement and a delegated assignment's message: a short stack with one action row. */
-.handback-settlement,
+/* A delegated assignment's message: a short stack with one action row. */
 .assignment-message {
   display: flex;
   flex-direction: column;
   gap: var(--space-8);
   min-width: 0;
 }
-.handback-settlement p,
 .assignment-message p {
   margin: 0;
 }

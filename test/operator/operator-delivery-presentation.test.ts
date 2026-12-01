@@ -10,6 +10,10 @@ import {
 } from "../../src/operator/delivery-action-copy.js";
 import {
   checkStatusWord,
+  liveBinding,
+  registeredChangeRequestsHeading,
+  registeredChangeRequestState,
+  summaryChangeRequest,
   repositoryCredentialState,
   repositoryDeliveryNeeds,
   repositoryAuthorityGroups,
@@ -433,8 +437,6 @@ test("base changes and review head comparisons name the code host's request", ()
 
 test("delivery blockers read as sentences and unknown codes fall back", () => {
   const known = {
-    "reviewable-pr-awaiting-current-settlement":
-      "Waiting for the current PR head to be settled.",
     "pr-not-confirmed-merged": "Waiting for GitHub to confirm the PR merged.",
     "delivery-provider-read-unavailable":
       "The last GitHub read failed, so delivery state may be out of date.",
@@ -896,5 +898,66 @@ test("a grant reads as a sentence of names, and an ID with no name says so", () 
       { ...names, options: [undefined, "Ready"] },
     ),
     /to A \(name not found\), Ready on/,
+  );
+});
+
+test("registered change requests are counted for the item and a withdrawn one says so", () => {
+  assert.equal(
+    registeredChangeRequestsHeading(1),
+    "1 change request registered for this item",
+  );
+  assert.equal(
+    registeredChangeRequestsHeading(3),
+    "3 change requests registered for this item",
+  );
+  assert.equal(
+    registeredChangeRequestState({
+      state: "OPEN",
+      draft: true,
+      withdrawn: false,
+    }),
+    "Draft",
+  );
+  assert.equal(
+    registeredChangeRequestState({ state: "CLOSED", withdrawn: true }),
+    "Withdrawn",
+  );
+  // A request withdrawn by a reopen keeps saying it merged.
+  assert.equal(
+    registeredChangeRequestState({ state: "MERGED", withdrawn: true }),
+    "Merged",
+  );
+  assert.equal(
+    registeredChangeRequestState({ state: "OPEN", withdrawn: true }),
+    "Withdrawn",
+  );
+});
+
+test("a converted binding gives way to the registered request that carries its live state", () => {
+  const pr = (state: "OPEN" | "MERGED", extra = {}) => ({
+    number: 7,
+    repositoryName: "org/repo",
+    state,
+    ...extra,
+  });
+  const binding = pr("OPEN", { converted: true });
+  const live = { ...pr("MERGED"), withdrawn: false };
+  assert.equal(liveBinding({ binding, changeRequests: [live] }), null);
+  assert.equal(summaryChangeRequest({ binding, changeRequests: [live] }), live);
+  // A binding not converted, or one no registered request covers, still shows.
+  assert.equal(
+    liveBinding({ binding: pr("OPEN"), changeRequests: [live] })?.state,
+    "OPEN",
+  );
+  assert.equal(liveBinding({ binding, changeRequests: [] }), binding);
+  // A summary prefers a request still counting over a withdrawn one.
+  const withdrawn = { ...pr("OPEN"), number: 8, withdrawn: true };
+  assert.equal(
+    summaryChangeRequest({ binding: null, changeRequests: [live, withdrawn] }),
+    live,
+  );
+  assert.equal(
+    summaryChangeRequest({ binding: null, changeRequests: [withdrawn] }),
+    withdrawn,
   );
 });

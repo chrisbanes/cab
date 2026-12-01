@@ -8,6 +8,7 @@ import { taskAttentionProjection } from "./inbox-presentation.js";
 import {
   pullRequestReference,
   pullRequestRepository,
+  summaryChangeRequest,
 } from "./delivery-presentation.js";
 import {
   resultLabel,
@@ -65,7 +66,8 @@ export function TaskInspector({
   const source = data.source,
     comment = commentAvailability(data.commentPolicy),
     facts = executionFacts(data),
-    attention = taskAttentionProjection(data, "approve", deciding);
+    attention = taskAttentionProjection(data, "approve", deciding),
+    shown = data.delivery ? summaryChangeRequest(data.delivery) : null;
   const show = (resultId: string) => (event: MouseEvent<HTMLAnchorElement>) => {
     if (!isPlainClick(event)) return;
     event.preventDefault();
@@ -266,9 +268,7 @@ export function TaskInspector({
           </Group>
         )}
         <Group label="Results & artifacts">
-          {data.results.length ||
-          data.delivery?.binding ||
-          data.delivery?.unregisteredPr ? (
+          {data.results.length || shown || data.delivery?.unregisteredPr ? (
             <ul className="inspector-rows">
               {data.results
                 .slice()
@@ -286,15 +286,14 @@ export function TaskInspector({
               {data.delivery?.unregisteredPr && (
                 <li>{data.delivery.unregisteredPr}</li>
               )}
-              {data.delivery?.binding && (
+              {shown && (
                 <li>
-                  {pullRequestRepository(data.delivery.binding)
-                    ? data.delivery.binding.codeHost === "gitlab"
+                  {pullRequestRepository(shown)
+                    ? shown.codeHost === "gitlab"
                       ? "Merge request "
                       : "Pull request "
                     : ""}
-                  {pullRequestReference(data.delivery.binding)} ·{" "}
-                  {data.delivery.binding.state.toLowerCase()}
+                  {pullRequestReference(shown)} · {shown.state.toLowerCase()}
                 </li>
               )}
             </ul>

@@ -1453,20 +1453,6 @@
       "gap": "Exercised through the in-process CLI against a real loopback service with fixture runtimes and no live code host: not through the installed binary in the live journey, and no second machine or private HTTPS (prerequisite unavailable: no second trusted machine was granted)."
     },
     {
-      "id": "delivery settle",
-      "kind": "command",
-      "area": "result/artifact/delivery",
-      "scenarios": ["CLI02", "CLI04"],
-      "evidence": ["test/delivery/operator-cli-delivery.test.ts"],
-      "effect": "Records the operator's handback settlement (accepted or closed) of a reviewable PR for the head, delivery policy version and task version it was read at, with the delivery-settlement receipt; it does not merge, close, comment or complete the task.",
-      "denial": "A read-only credential exits 3 and the command route is not called; a missing or invalid --decision, a malformed --expected-head-sha and a task without a reviewable PR send nothing; accepting a draft or closed PR, or a task branch with an outside push, is refused with nothing sent, while settling as closed stays possible on a closed PR.",
-      "revision": "A stale task version, binding revision, policy version or head exits 4 naming the current values and records nothing; the omitted value is the one the command read first.",
-      "retry": "The same --request-id and pins replay the original receipt after the binding revision moves; a lost reply exits 6 naming --request-id and the pins (operation get does not read delivery.settle receipts); a reused key with other material exits 4; a pin-less rerun after the settlement is refused as already settled.",
-      "observation": "synthetic",
-      "state": "bounded",
-      "gap": "A settlement is final for one head and policy version and has no undo. Scripted GitHub only; no live GitHub. Exercised only through the in-process CLI against a real loopback service with fixture runtimes: not through the installed binary in the live journey, and no second machine or private HTTPS (prerequisite unavailable: no second trusted machine was granted)."
-    },
-    {
       "id": "delivery review-comment",
       "kind": "command",
       "area": "result/artifact/delivery",
@@ -1846,10 +1832,6 @@
     {
       "id": "source.review",
       "reason": "design excludes from first release: docs/design/operator-cli.md (Sources and delivery) lists source.review as a JSON command used by the web task workspace and not a CLI command; CLI4 record 'Not exposed'."
-    },
-    {
-      "id": "handback settlement",
-      "reason": "design excludes from first release: docs/design/operator-cli.md (Sources and delivery) lists handback settlement as not a CLI command; CLI4 record 'Not exposed'."
     },
     {
       "id": "list of pending comment reviews",

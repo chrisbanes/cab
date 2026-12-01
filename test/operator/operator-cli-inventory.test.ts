@@ -89,7 +89,6 @@ const documentedWrites = [
   "project place-task",
   "delivery refresh",
   "delivery configure",
-  "delivery settle",
   "delivery review-comment",
   "delivery confirm-comment",
   "delivery send-comment",

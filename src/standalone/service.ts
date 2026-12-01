@@ -90,7 +90,6 @@ import {
   type DeliveryCaller,
   DeliveryStore,
   type ExternalAction,
-  externalActionArgumentsSchema,
   isOperatorAction,
   isOperatorDeliveryCaller,
   isOperatorPublicationCaller,
@@ -240,7 +239,6 @@ import {
 } from "./data-directory.js";
 import {
   DeliveryCoordinator,
-  deliveryInternalFailureText,
   deliveryToolFailureText,
   assertDeliveryArguments,
   unresolvedThreadSummary,
@@ -930,17 +928,6 @@ const backgroundDiagnosticTimeoutMs = 50;
 const backgroundDiagnosticFallback =
   '{"errorCode":"diagnostic-writer-failed"}\n';
 
-/** What a lead needs to act on a publication refused or held by its target check. */
-function publicationCheckText(
-  observation: DeliveryActionRecord["observation"] | undefined,
-): string {
-  const conflict = observation?.conflict;
-  if (conflict)
-    return `\nThe commit ${conflict.headSha} conflicts with ${conflict.targetBranch} at ${conflict.targetSha} in: ${conflict.paths.join(", ")}${conflict.truncated ? " (more paths omitted)" : ""}. Nothing was published. ${conflict.targetRetained ? `The target is at refs/cab/target/${conflict.targetBranch} in the workspace repository; merge or rebase onto it` : "This legacy workspace keeps no copy of the target; integrate it"}, validate, and send a new request.`;
-  if (observation?.conflictCheck)
-    return `\nThe merge with the change request target could not be checked (${observation.conflictCheck}). Nothing was published; this is not a conflict. Send a new request once it clears.`;
-  return "";
-}
 /** A link's remote base as a workspace input; an explicit ref adds nothing. */
 function workspaceBase(link: StoredRepositoryLink) {
   const { baseMode, fetchBeforeProvisioning } = linkBase(link);
@@ -4584,12 +4571,6 @@ export class StandaloneService {
     return this.started().githubSources;
   }
 
-  async settleHandback(input: unknown) {
-    const result =
-      await this.started().deliveryCoordinator.settleHandback(input);
-    await this.wakeScheduler();
-    return result;
-  }
   private async finalizeDeliveryCompletion(requestId: string, workId: string) {
     return this.withProjectWrite(
       workProjectId(this.cache!, workId),
@@ -4723,7 +4704,7 @@ export class StandaloneService {
       threadId: intent.threadId,
       turnId: intent.turnId,
       callId: "delivery-authority",
-      tool: "cab_external_action",
+      tool: "cab_register_pr",
       arguments: {},
     });
     if (canonicalMaterial(current) !== canonicalMaterial(caller))
@@ -5670,7 +5651,6 @@ export class StandaloneService {
         ),
       {
         readTask: (taskId) => this.delivery().publicTask(taskId),
-        settleHandback: (command) => this.settleHandback(command),
         refresh: () => this.refreshGitHub(),
       },
     );
@@ -6467,7 +6447,10 @@ export class StandaloneService {
                 refused instanceof Error
                   ? refused.message
                   : (record?.observation?.reason ?? record?.state ?? "failed");
-              const reason = `Pushing ${repository.repositoryId} to its task branch was refused: ${why}`;
+              const reason =
+                record?.observation?.reason === "branch-outside-change"
+                  ? `Pushing ${repository.repositoryId} to its task branch was refused: the branch changed outside cab, which cab does not overwrite. Push the commits yourself, or reset the task to discard them.`
+                  : `Pushing ${repository.repositoryId} to its task branch was refused: ${why}`;
               lifecycle.refuseOperation(owner, operationId, reason);
               return retained(
                 workspaceBindings.get(taskId) ?? binding,
@@ -8268,7 +8251,7 @@ export class StandaloneService {
         success: false,
       });
     if (binding.draftTurn) {
-      const decision = draftTurnToolDecision(call.tool, call.arguments);
+      const decision = draftTurnToolDecision(call.tool);
       if (!decision.allowed)
         return Promise.resolve({ text: decision.text, success: false });
     }
@@ -8284,57 +8267,6 @@ export class StandaloneService {
     let capturedDeliveryCaller: RuntimeDeliveryCaller | undefined;
     const pending = Promise.resolve()
       .then(async () => {
-        if (call.tool === "cab_external_action") {
-          const caller = coordination.deliveryCaller(call as CoordinationCall);
-          capturedDeliveryCaller = caller;
-          let refusal: string | undefined;
-          assertDeliveryArguments(
-            externalActionArgumentsSchema,
-            call.arguments,
-          );
-          const result = await this.started().deliveryCoordinator.submit(
-            call.arguments,
-            caller,
-            (error) => {
-              // Untyped refusals (mostly send-time races) keep just their recorded reason.
-              const text = deliveryToolFailureText(error);
-              if (text !== deliveryInternalFailureText) refusal = text;
-            },
-          );
-          const response = coordination.recordAsyncReceipt(
-            call as CoordinationCall,
-            caller,
-            {
-              text: `External action ${result.operationId}: ${result.state}${result.observation?.reason ? ` (${result.observation.reason})` : ""}${result.observation?.receipt ? `; confirmed provider receipt ${JSON.stringify(result.observation.receipt)}` : ""}${refusal ? `. ${refusal}` : ""}${publicationCheckText(result.observation)}${result.request.action.kind === "pr.create" && result.state === "confirmed-success" ? `\n${this.delivery().unregisteredPr(caller.taskId) ?? ""}` : ""}`,
-              success: result.state === "confirmed-success",
-            },
-          );
-          // Post-commit: a refresh or wake failure must not report committed work as failed.
-          const generation = this.generation;
-          const kind = result.request.action.kind;
-          const refreshesPr = kind.startsWith("pr.");
-          const refreshesSources =
-            kind === "pr.merge" || kind === "issue.close";
-          if (
-            generation &&
-            result.state === "confirmed-success" &&
-            (refreshesPr || refreshesSources)
-          )
-            await this.observeBackgroundFailure(
-              generation,
-              "github-poll",
-              async () => {
-                if (refreshesPr)
-                  await this.started().deliveryCoordinator.refresh();
-                if (refreshesSources) await this.refreshGitHub();
-              },
-            );
-          if (generation)
-            this.observeBackgroundFailure(generation, "domain-wake", () =>
-              this.wakeScheduler(0, generation),
-            );
-          return response;
-        }
         if (call.tool === "cab_register_pr") {
           const caller = coordination.deliveryCaller(call as CoordinationCall);
           capturedDeliveryCaller = caller;
@@ -8428,9 +8360,7 @@ export class StandaloneService {
         return response;
       })
       .catch((error: unknown) => {
-        const deliveryCall =
-          call.tool === "cab_external_action" ||
-          call.tool === "cab_register_pr";
+        const deliveryCall = call.tool === "cab_register_pr";
         const response = {
           text: deliveryCall
             ? deliveryToolFailureText(error)
@@ -10189,7 +10119,6 @@ export class StandaloneService {
       projectId,
       binding.instructionsRevision,
     );
-    const deliveryPolicy = this.delivery().publicConfiguration(projectId);
     const roleContext = leadBinding
       ? "Assignment role: project lead. You are accountable for coordinating this task, reviewing its results, and deciding whether to request completion."
       : "Assignment role: project assignee. The project lead remains accountable for coordinating this task and reviewing its results before completion. Report your result and durable next action through cab.";
@@ -10198,7 +10127,6 @@ export class StandaloneService {
       projectId,
       assignmentId: binding.assignmentId,
       leadProfileId: domain.taskAgentId(binding.taskId),
-      deliveryPolicy,
     });
     const capture = (() => {
       try {
@@ -10254,7 +10182,6 @@ export class StandaloneService {
         }\nProfile summaries describe suitability, not authority. cab tools enforce current permissions. Ask operator questions through cab_ask_question, never native asynchronous input tools. For a decision with known alternatives, pass a form with one question per decision, concrete options and a recommended option; use a plain question only for open-ended input. Write each question for a person: one plain sentence without identifiers, background in context, and what each option causes. Do not ask the operator to diagnose cab refusals; fix the input from the refusal message.${
           leadBinding
             ? `\n${leadDeliveryGuidance(
-                deliveryPolicy,
                 domain
                   .repositoryLinks(projectId)
                   .links.map((link) => link.repositoryId),

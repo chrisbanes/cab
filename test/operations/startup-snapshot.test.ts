@@ -1111,6 +1111,8 @@ function restoreRequestSchema21(db: DatabaseSync) {
 
 /** The schema digest each migration level created. Append an entry with every level bump. */
 const SCHEMA_PINS: Record<number, string> = {
+  // Data only: guarded PR bindings become agent-owned change requests.
+  45: "c3d01e793de02f6c50c46b53778d6ba20b9a26965be30978e1e6c036bf9908d5",
   // Data only: the built-in project.
   44: "c3d01e793de02f6c50c46b53778d6ba20b9a26965be30978e1e6c036bf9908d5",
   // The tasks agents created, with their root task, and the dependents to resume.

@@ -321,6 +321,7 @@ export async function deliveryWorld(
       requiredChecks: [{ name: "build", appId: 17 }],
     });
   grant(mode);
+  f.linkRepository();
   // Activation reads a complete, empty selection; nothing reaches GitHub.
   const s = await serveCli(t, f, {
     previewReader: () => ({

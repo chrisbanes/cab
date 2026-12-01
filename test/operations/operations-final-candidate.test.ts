@@ -91,38 +91,9 @@ test("final candidate CLI snapshot preserves whole schema and immutable history 
     snapshot = join(f.directory, "snapshot");
   try {
     const d = f.service.domain();
-    d.execute({
-      type: "delivery.configure",
-      actor: "operator",
-      key: randomUUID(),
-      projectId: f.projectId,
-      expectedVersion: 2,
-      mode: "reviewable-pr",
-      credentialRef: null,
-      grants: [
-        { action: "issue.comment", repositoryId: "R1", mode: "allow" },
-        { action: "pr.merge", repositoryId: "R1", mode: "allow" },
-      ],
-      requiredChecks: [{ name: "build", appId: 17 }],
-    });
+    f.linkRepository();
     await f.register();
     f.runtime.emitHistory(1, "Synthetic exact bound conversation history");
-    const confirmedId = randomUUID();
-    assert.equal(
-      (
-        await f.call("cab_external_action", {
-          operationId: confirmedId,
-          action: {
-            kind: "issue.comment",
-            target: { repositoryId: "R1", nodeId: "I1", number: 1 },
-            body: "Confirmed synthetic comment",
-          },
-        })
-      ).success,
-      true,
-    );
-    assert.equal((await f.merge()).success, false);
-    assert.equal(f.scripted.state.commentWrites, 1);
     assert.equal(f.scripted.state.writes, 0);
     const workspace = await f.service.taskWorkspace(f.taskId);
     assert.ok(workspace);
@@ -214,7 +185,9 @@ test("final candidate CLI snapshot preserves whole schema and immutable history 
     await f.service.refreshGitHub();
     await f.waitTurn(1);
     await f.terminal(1);
-    await f.service.settleHandback(f.settlement());
+    // The agent's change request closes without a merge: it is withdrawn and wakes the agent.
+    f.scripted.state.closed = true;
+    await f.service.refreshGitHub();
     await f.waitTurn(2);
     await f.terminal(2);
     await f.waitTurn(3);
@@ -340,13 +313,16 @@ test("final candidate CLI snapshot preserves whole schema and immutable history 
       ready: true,
     });
     await f.waitTurn(5);
-    f.scripted.state.unknownComment = true;
+    // A comment whose effect is unknown, as a lost response leaves it.
     const uncertainId = randomUUID();
-    assert.equal(
-      (
-        await f.call(
-          "cab_external_action",
-          {
+    f.seedPersistedState((db) =>
+      db.prepare("INSERT INTO delivery_actions VALUES (?,?,?,?)").run(
+        uncertainId,
+        pendingTask,
+        "0".repeat(64),
+        JSON.stringify({
+          operationId: uncertainId,
+          request: {
             operationId: uncertainId,
             action: {
               kind: "issue.comment",
@@ -354,12 +330,30 @@ test("final candidate CLI snapshot preserves whole schema and immutable history 
               body: "Unknown synthetic effect",
             },
           },
-          5,
-        )
-      ).success,
-      false,
+          binding: {
+            projectId: f.projectId,
+            taskId: pendingTask,
+            taskVersion: 2,
+            assignmentId: randomUUID(),
+            assignmentVersion: 1,
+            workId: "work",
+            workRevision: 1,
+            conversationRevision: 1,
+          },
+          policyVersion: 1,
+          state: "uncertain",
+          attempts: 1,
+          beforeState: {},
+          observation: {
+            state: "uncertain",
+            reason: "provider-effect-unproved",
+            receipt: null,
+          },
+          createdAt: 1,
+          updatedAt: 1,
+        }),
+      ),
     );
-    assert.equal(f.scripted.state.commentWrites, 2);
     assert.equal(f.service.delivery().action(uncertainId)?.state, "uncertain");
     await f.service.stopTask(pendingTask);
     await until(
@@ -442,7 +436,6 @@ test("final candidate CLI snapshot preserves whole schema and immutable history 
       "task_review_artifact_ids",
       "coordination_receipts",
       "coordination_completion_requests",
-      "delivery_settlement_receipts",
       "task_review_contexts",
       "inbox_request_supersessions",
       "conversation_history_items",
@@ -478,8 +471,6 @@ test("final candidate CLI snapshot preserves whole schema and immutable history 
         `${table} is populated before snapshot`,
       );
     const actionRows = Object.values(f.service.delivery().actions());
-    assert.ok(actionRows.some((a) => a.state === "confirmed-success"));
-    assert.ok(actionRows.some((a) => a.state === "denied"));
     assert.ok(actionRows.some((a) => a.state === "uncertain"));
     await f.service.stop();
     const before = readDatabase(join(f.directory, "data", "standalone.sqlite"));
@@ -569,7 +560,7 @@ test("final candidate CLI snapshot preserves whole schema and immutable history 
     assert.equal(restored.domain().task(f.taskId).state, "done");
     assert.equal(restored.taskHold(pendingTask), "Task stopped");
     assert.equal(restored.delivery().action(uncertainId)?.state, "uncertain");
-    assert.equal(f.scripted.state.commentWrites, 2);
+    assert.equal(f.scripted.state.commentWrites, 0);
     assert.equal(f.scripted.state.writes, 0);
     assert.equal((await restored.taskWorkspace(pendingTask))?.state, "held");
     assert.match(
@@ -598,13 +589,9 @@ test("final candidate CLI snapshot preserves whole schema and immutable history 
       restored.delivery().action(uncertainId)?.state,
       "confirmed-success",
     );
-    assert.equal(
-      restored.delivery().action(confirmedId)?.state,
-      "confirmed-success",
-    );
     assert.equal(restored.taskHold(pendingTask), "Task stopped");
     assert.equal((await restored.taskWorkspace(pendingTask))?.state, "held");
-    assert.equal(f.scripted.state.commentWrites, 2);
+    assert.equal(f.scripted.state.commentWrites, 0);
     assert.equal(runtime.turns, 0);
     // A new repository-free task has no old-root binding; current independent controls still apply.
     await restored.provisionTask(admissionTask);
@@ -627,7 +614,7 @@ test("final candidate CLI snapshot preserves whole schema and immutable history 
     assert.equal(runtime.turns, 0);
     await restored.resumeTask(admissionTask);
     await until(() => runtime.turns === 1, "one separate admitted task");
-    assert.equal(f.scripted.state.commentWrites, 2);
+    assert.equal(f.scripted.state.commentWrites, 0);
     assert.equal(restored.taskHold(pendingTask), "Task stopped");
     const waiting = await runtime.callTool({
       callId: randomUUID(),
@@ -653,7 +640,7 @@ test("final candidate CLI snapshot preserves whole schema and immutable history 
     });
     await restored.start();
     assert.equal(runtime2.turns, 0);
-    assert.equal(f.scripted.state.commentWrites, 2);
+    assert.equal(f.scripted.state.commentWrites, 0);
     assert.equal(
       restored.delivery().action(uncertainId)?.state,
       "confirmed-success",

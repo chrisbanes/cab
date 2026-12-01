@@ -20,7 +20,6 @@ Each semicolon-separated control has an individual disposition. Project controls
 | Project Settings | github.place | conflicting placement | `/projects/:id/settings?tab=sync` | yes |
 | Project Settings | delivery.configure | completion mode; branch prefix; scoped grants; required checks; set/clear credential reference | `/projects/:id/settings?tab=delivery` | yes |
 | /tasks/:id | delivery.read | issue observation; Project field observations; PR identity/head/state; provider feedback; external action states; local task state; delivery holds | Task Changes tab | yes |
-| /tasks/:id | delivery.settle | Accept handback; Settle as closed; task/delivery/policy revisions; head guard | Task Changes tab | yes |
 | /tasks/:id | delivery.refresh | refresh delivery observations | Task Changes tab | yes |
 | Task composer | task.create | draft; create and start; shared task creation capability | Task composer (`/tasks/new`) | yes |
 | /tasks/:id | task.configure | local title; outcome; readiness | Task header Edit item… | yes |
@@ -42,7 +41,7 @@ Each semicolon-separated control has an individual disposition. Project controls
 | all authenticated views | /api/operator/logout | sign-out | Account menu | yes |
 | all views | navigation | delivered Inbox/project List/Board/composer; agent/Runtime Settings destinations | App shell | curated reads |
 
-The delivery rows describe the structured Delivery tab, with curated JSON reads, `delivery.configure` and minimal receipts. All 17 action kinds, optional scopes, required-check app bindings and absent versus empty prefixes retain their existing meanings. Unavailable saved rows and prefix are preserved without revealing them. The task delivery facts, guarded handback settlement (`delivery.settle`) and observation refresh (`delivery.refresh`) live in the task's Changes tab. Settlement records an operator decision; refresh requests provider observations. Neither action alone completes the local task.
+The delivery rows describe the structured Delivery tab, with curated JSON reads, `delivery.configure` and minimal receipts. All 17 action kinds, optional scopes, required-check app bindings and absent versus empty prefixes retain their existing meanings. Unavailable saved rows and prefix are preserved without revealing them. The task delivery facts, the change requests its agent registered and observation refresh (`delivery.refresh`) live in the task's Changes tab. Refresh requests provider observations; it does not complete the local task.
 
 Jira source definitions and readiness use the existing source Settings section, selected by the saved tracker or `?tab=github&tracker=jira`. Source and repository rows withheld by exclusions remain keep/remove placeholders bound to project, section, version and ordinal. An unsafe optional status-mapping view is omitted as a whole, leaving the persisted mapping unchanged. A missing view is not an editable empty mapping. The legacy project route, four links and eight exclusive form handlers are absent. Project Settings and the task composer provide the current controls; shared task creation and other domain commands remain through JSON and CLI.
 

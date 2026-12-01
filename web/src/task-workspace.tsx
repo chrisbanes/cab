@@ -9,7 +9,6 @@ import { useSendEntry } from "./command-send.js";
 import { isDefiniteRefusal } from "./command-lifecycle.js";
 import {
   AssignmentReply,
-  HandbackSettlement,
   ResultDestination,
   RetainedSends,
   SendFeedback,
@@ -88,6 +87,9 @@ import {
   mergeBlockerText,
   pullRequestReference,
   pullRequestStateLabel,
+  liveBinding,
+  registeredChangeRequestsHeading,
+  registeredChangeRequestState,
   safePullRequestUrl,
 } from "./delivery-presentation.js";
 import { commentAvailability } from "../../src/operator/github-reasons.js";
@@ -2667,16 +2669,6 @@ export function TaskWorkspace({
               The lead requested completion (revision {r.revision}). It finishes
               once the holds below clear.
             </p>
-            {data.delivery?.blockers.includes(
-              "reviewable-pr-awaiting-current-settlement",
-            ) && (
-              <ActionLink
-                variant="secondary"
-                href={`/tasks/${taskId}?section=changes`}
-              >
-                Settle handback
-              </ActionLink>
-            )}
           </div>
         ))}
         {attention.unresolvedResults.map((item) => (
@@ -2886,7 +2878,6 @@ export function TaskWorkspace({
         })
       }
       refreshDisabled={projectReadOnly || Boolean(unconfirmed)}
-      reread={refreshAll}
       unconfirmed={unconfirmedCheck("delivery.refresh")}
       outcome={
         !pending &&
@@ -3624,8 +3615,20 @@ function CommentReview({
 }
 function PullRequestLine({
   binding,
+  stateLabel,
 }: {
-  binding: NonNullable<NonNullable<TaskRead["data"]["delivery"]>["binding"]>;
+  binding: Pick<
+    NonNullable<NonNullable<TaskRead["data"]["delivery"]>["binding"]>,
+    | "number"
+    | "repositoryName"
+    | "codeHost"
+    | "url"
+    | "draft"
+    | "headSha"
+    | "state"
+  >;
+  /** Replaces the state's own label, such as a registered request's Withdrawn. */
+  stateLabel?: string;
 }) {
   const href = safePullRequestUrl(binding.url, binding.codeHost),
     host = codeHostName(binding.codeHost),
@@ -3645,7 +3648,7 @@ function PullRequestLine({
         pullRequestReference(binding)
       )}{" "}
       <StatusBadge tone={tone[binding.state]}>
-        {pullRequestStateLabel(binding.state, binding.draft)}
+        {stateLabel ?? pullRequestStateLabel(binding.state, binding.draft)}
       </StatusBadge>{" "}
       head <ShortId value={binding.headSha} />
       {!href && (
@@ -3670,7 +3673,6 @@ function Changes({
   changed,
   refresh,
   refreshDisabled,
-  reread,
   unconfirmed,
   outcome,
 }: {
@@ -3685,15 +3687,16 @@ function Changes({
   changed: () => void;
   refresh: () => void;
   refreshDisabled: boolean;
-  /** Rereads the task after a handback settlement. */
-  reread: () => void;
   /** The check for a refresh whose response was lost; it stays until resolved, even once delivery stops applying. */
   unconfirmed: ReactNode;
   /** The last settled refresh's outcome; it leaves with the delivery controls. */
   outcome: ReactNode;
 }) {
   const changes = selected?.metadata.changes,
-    d = data.delivery,
+    d = data.delivery && {
+      ...data.delivery,
+      binding: liveBinding(data.delivery),
+    },
     delivers = deliveryApplies(data);
   return (
     <section id="changes">
@@ -3764,6 +3767,18 @@ function Changes({
           push, or the lead adopts that head or overwrites it with your
           approval.
         </p>
+      )}
+      {d?.changeRequests && d.changeRequests.length > 0 && (
+        <div className="registered-change-requests">
+          <h4>{registeredChangeRequestsHeading(d.changeRequests.length)}</h4>
+          {d.changeRequests.map((r) => (
+            <PullRequestLine
+              key={`${r.repositoryName}:${r.number}`}
+              binding={r}
+              stateLabel={registeredChangeRequestState(r)}
+            />
+          ))}
+        </div>
       )}
       {d?.binding && (
         <>
@@ -3868,15 +3883,6 @@ function Changes({
             <OutcomeDetails fields={[["Code", b]]} />
           </div>
         ))}
-      {delivers && (
-        <HandbackSettlement
-          readOnly={taskProjectReadOnly(data.task.projectId, data.project)}
-          client={client}
-          session={session}
-          task={data}
-          onChanged={reread}
-        />
-      )}
       {delivers && (
         <Button
           variant="secondary"

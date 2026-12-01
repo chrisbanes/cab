@@ -121,8 +121,8 @@ sources (a `github.configure` change document applied with `project apply`), act
 a selection and place a conflicting imported task; `project prepare-repositories`
 changes the project's repository links (a `repositories.configure` change document
 applied the same way);
-`delivery get|refresh|settle|review-comment|confirm-comment|send-comment` inspect delivery
-and drive the existing refresh, handback settlement and staged comment commands;
+`delivery get|refresh|review-comment|confirm-comment|send-comment` inspect delivery
+and drive the existing refresh and staged comment commands;
 `result deliver` delivers an undelivered result to its permitted recipient; and
 `delivery publish-review|publish-confirm|publish-send|publish-link|publish-abandon`
 publish a local task as a GitHub issue with the operator UI's own commands. `recovery
@@ -626,7 +626,7 @@ both as they are then.
 After the lead hands work back (a completion request, or a reported result settled by its
 successful turn) or the task becomes Done without a lead turn (provider completion,
 import as Done), a later source revision sets `issueChangedSinceHandback` on the task
-read; the task view, the Settle handback review and `cab task get` show it. An edit that
+read; the task view and `cab task get` show it. An edit that
 is reverted still counts, and a later Done transition does not clear it. It is informational: it reopens nothing, creates no inbox item and changes
 no settlement, completion or admission. A later handback anchors again.
 
@@ -3478,7 +3478,9 @@ Issue actions (`issue.*` and `project.*`) go to the project's issue tracker and 
 scoped to its container, a GitHub repository today; they need no repository link. Pull request
 and branch actions go to the code host of the target's repository link.
 
-Each project chooses reviewable PR (default) or through-merge delivery. Reviewable-PR handback waits for settlement; feedback/CI failures wake the
+Agents no longer request actions through cab ([agent-owned change requests](#agent-owned-change-requests));
+the guarded rules below govern operator and service actions and the records of earlier agent
+actions until they are removed. Each project chooses reviewable PR (default) or through-merge delivery. Handback settlement is removed (below); feedback/CI failures wake the
 task-scoped project lead, while merge remains operator-owned. Through-merge requires granted authority (with
 operator approval where the grant requires it) and the code host's actual
 requirements. Project instructions may add the operator's merge conditions; empty
@@ -3710,12 +3712,11 @@ records ([ADR-1017](adr/1017-non-agent-readiness-writes.md)).
   changes to a mapped one, once per transition; leaving an event and re-entering it is a new
   transition. The operation id is stored before the write, so a restart resumes the same
   operation, once any older status write still in flight has settled. It runs after every GitHub refresh, when a turn binds and on scheduler wake. A
-  reviewable PR stays handed back, open, merged or accepted, until the task is Done; a handback the
-  operator settles as closed, or a PR that closes without merging, is sent back: the card stays
-  handed back until a turn starts after the writer first sees it sent back (a turn that binds before
-  that pass counts as already started), and then the event falls back to turn started. A
-  reworked PR whose new head clears the settlement counts as handed back again, so a rework cycle can
-  move the card back to the handed-back option before the lead hands it back. An unknown dependency read (a
+  task is handed back while one of its registered change requests (not withdrawn by a reopen) is
+  out of draft, open or merged, until the task is Done. When every one has closed without merging
+  it is sent back: the card stays handed back until a turn starts after the writer first sees it
+  sent back (a turn that binds before that pass counts as already started), and then the event
+  falls back to turn started. An unknown dependency read (a
   partial read) is not a block and keeps a held task held. A write needs the issue's current
   item in the mapped Project selection.
 - **Conditional write.** Immediately before writing, the provider reads the item's Status. If
@@ -3802,13 +3803,14 @@ and a retry of an operation superseded by a newer push is refused. Git reporting
 the outcome unproved until a read shows it (a first push whose branch is deleted before the read cannot be
 told from read lag, so it stays unproved until an operator acts); a later third head then records the push and the outside
 head separately. Any head cab does not own, seen at a push or on the task's PR, is an outside
-change: the push is refused, the lead is woken and handback settlement is invalidated at once;
-without a PR it is noticed at the next push, as cab does not poll branches. While any of the
-task's branches, in any repository and with or without a PR, holds an outside head, or the bound
-PR's head is not cab's last push, completion, accepted settlement and `issue.close` are held
-(closing the outcome of a closed PR stays possible). A PR merged on GitHub counts as acceptance,
-even at an outside head, and a closed PR's own branch never holds, because GitHub may delete it
-and no operator action clears that. PR actions that name the task branch (`pr.create`, `pr.edit`,
+change: the push is refused and recorded; without a PR it is noticed at the next push, as cab
+does not poll branches. An outside head or a deleted task branch no longer holds completion or
+any other action, and no recovery is requested: agents push their own branches, and nothing
+could clear one (the upgrade to level 45 cleared every recorded outside head). Workspace
+removal is not held by one either: a recorded outside head that contains the workspace's head
+proves the work kept, as when the agent pushed the branch, and otherwise removal still pushes
+the work and, refused because the branch changed outside cab, keeps the workspace and says to
+push the commits or reset the task. PR actions that name the task branch (`pr.create`, `pr.edit`,
 `pr.ready`, `pr.merge`, `pr.update-branch`) need `expectedHeadSha` to equal cab's last push. A branch found absent is held the same way and stays held, even while the PR still shows its head commit, until a ref read
 shows it back at that commit. The record clears when
 the branch is read back at that commit or cab pushes again; a PR inspection that still shows the last push while
@@ -3821,8 +3823,9 @@ ambient host credentials once a project's command network access is enabled; it 
 result as an outside change. Plain pushes to a task branch whose head was changed outside stay
 refused until the branch is recovered or the remote returns to the last pushed commit.
 
-Recovery is requested by the lead after the outside-change wake and is always approved by the
-operator, whatever the grants: it is never covered by an `allow` grant, and the service,
+Recovery from an outside change (overwrite or adoption) needed the lead's request and the
+operator's approval; agents can no longer request it, and the rules below describe records of it.
+It was always approved by the operator, whatever the grants: it is never covered by an `allow` grant, and the service,
 operator-delivery and publication callers cannot use it. Both paths name the task branch, the
 outside head (git's all-zero id for a deleted branch) and the commit cab last pushed (null
 before any push); the approval binds all of it, and the approval view shows these values with a
@@ -3858,8 +3861,7 @@ refuses it, and an approval is never reused after a refusal.
   approximately). That adoption is refused as `branch-adopt-too-large`, imports nothing, removes
   the scratch repository, and keeps the outside change held with overwrite available.
 
-After either recovery succeeds the outside change clears, completion and handback settlement
-are re-evaluated against the new head (the PR is read again), and plain pushes resume. A PR that
+After either recovery succeeded the outside change cleared and plain pushes resumed. A PR that
 still shows the head a recovery replaced or adopted is lagging, not another outside change. The
 bounded live run of plain publication is in the
 [branch publication evidence](evidence/2026-10-19-branch-publication.md); the bounded live run of both
@@ -3869,50 +3871,14 @@ The lead explicitly submits merge or issue closure with its current reviewed res
 set. Shared completion checks run with the current action intent transition, excluding
 only that lead's current work/turn, its result effect and that callback. Confirmed
 merge does not mark Done. A new eligible lead work revision must request completion,
-end successfully and pass all existing gates. Operator settlement and final
-PR-dependent completion inspect GitHub freshly and revalidate local revisions after
-the await. Changed heads invalidate settlement and wake the retained lead. New
+end successfully and pass all existing gates. Final
+PR-dependent completion inspects GitHub freshly and revalidate local revisions after
+the await. Changed heads wake the retained lead. New
 comment/review/check identities also wake it; unchanged polls are deduplicated.
 
-A settlement is bound to the PR head, the policy version, the task version and the values
-the imported task's readiness rule reads. Those values are the presence of each label the
-rule names (compared case-insensitively), the complete option set of each Project field
-or Jira select field it names, and a Jira status it names; other labels, fields, names
-and display text are not compared, and neither is the order or repetition of a set. They
-are frozen with the settlement and compared on every committed source update, whether or
-not it moves Ready or the task version, so a change between two values that both satisfy
-the rule ends the settlement. An observed change stays recorded: reading the old values
-again does not restore it, and only a new settlement, which freezes the values then
-observed, does. A changed rule is such a change. A settlement made without frozen values,
-or whose values the source cannot currently vouch for (an input not returned by the last
-read, an item with no Project membership, a selection without a complete read), holds until
-a complete read or a new settlement; a closed issue a filtered listing no longer returns
-keeps the values it was settled with. Accepting a handback is refused while the values are
-not observed; closing the outcome is not.
-
-It stays valid across a task-version change made only by cab's own confirmed
-`issue.close`: the closure and the readiness it removes, while the issue is observed
-closed. Closure readiness can use the frozen Project values only when the current settlement
-is complete and uninvalidated, the same item and rule are observed, and a referenced field
-actually moved from an accepted option set to a nonempty unaccepted set. Other referenced
-changes are still effective even when an `any` rule remains satisfied. The close's own effects on the values are not changes: for Jira, the move to the
-Done status the close recorded as its target, and for a Project field the rule reads, a
-move to an option the rule does not accept (a Project workflow that sets Status to Done
-when the issue closes). While the close is in flight, uncertain or confirmed such a move
-does not latch the settlement; completion accepts it once the close is confirmed and the
-issue observed closed. No other status counts as the Jira move, a move to an option the
-rule accepts is a change, and every label and other value is still compared in the same
-read. A source read that still lists the issue open does not end it
-once a later read shows the issue closed with nothing else changed. Any other task
-change that moves readiness, a change to a value the rule reads, a closure outside cab, an
-unconfirmed close or a reopen requires a new settlement. Cab's own mapped status writes
-after the settlement are changes to the values like any other. The rule is the same for
-GitHub and Jira. Accepted limits: a change and its reversion that both fall between two
-source observations is not detected; a reopen and manual re-close that both happen before an
-explicit closure's first proof (the attribution limit below); and a person's move, just
-before cab's close and unseen by any source read, to the Jira status or the unaccepted
-Project option the close's own effect would also reach, because that effect is exempt and
-the value before it is not recorded by a conditional transition.
+Handback settlement was removed with agents' delivery actions
+([agent-owned change requests](#agent-owned-change-requests)); recorded settlements and
+their receipts stay as history.
 
 Only proven own closure permits the retained lead's completion continuation. The
 service obtains a fresh closed-issue snapshot before open-only source reconciliation;
@@ -3949,14 +3915,13 @@ operations and cutover are not qualified there.
 
 ### Agent-owned change requests
 
-A repository with no code-host grants (**Not set up**) is delivered by the task's agent
-itself ([ADR-1039](adr/1039-one-agent-per-task-behind-one-inbox.md)); guarded delivery keeps
-every repository with a grant until it is removed. The agent pushes its branch from its task
-worktree and opens the change request as the service user, then calls `cab_register_pr` with
-the repository ID, its number (the IID on GitLab), its node ID (GitLab's instance-wide merge
-request ID) and its current head commit. Registration takes the agent-owned path when the
-repository is Not set up and the task has no guarded binding; a task with a guarded binding
-keeps registering on the guarded path.
+A task's agent delivers its changes itself
+([ADR-1039](adr/1039-one-agent-per-task-behind-one-inbox.md)): agents have no
+`cab_external_action` tool, so cab neither pushes, opens, merges nor comments for them. The
+agent pushes its branch from its task worktree and opens the change request as the service
+user, then calls `cab_register_pr` with the repository ID, its number (the IID on GitLab), its
+node ID (GitLab's instance-wide merge request ID) and its current head commit. Every
+registration is agent-owned, whatever the project's delivery grants say.
 
 - **Registration.** Only the task's agent (its lead) may register. A repository that is not
   one of the project's linked repositories is refused, as is a read that does not show exactly
@@ -3996,5 +3961,26 @@ keeps registering on the guarded path.
   deletion as an open change request, unless withdrawn, and deletion lists each registered request's branch and
   change request among the external remnants it leaves on the code host.
 - cab doesn't record or approve the agent's own writes to the code host, and a change request
-  the agent never registers isn't tracked. Registered requests don't drive the status mapping's
-  review event or the task's Changes tab yet.
+  the agent never registers isn't tracked. Registered requests drive the status mapping's
+  handed-back event (below). The task's Changes view, its inspector and `cab delivery get` list
+  them with their link and state, a withdrawn one marked so.
+- **Upgrade.** A database from before agents delivered themselves is settled once, at
+  startup migration level 45. Every guarded PR binding becomes a registered change request
+  with the binding's last observation, so cab keeps reading it until it merges and the Done
+  rule above applies; the binding stays as history that only the delivery view reads. A
+  handback the operator had accepted no longer completes the task: it completes when the
+  request merges. A binding already merged or closed is converted settled, as history: it
+  neither holds nor completes its task, so a task reopened after its PR merged stays open, and
+  the Changes view shows it merged. A binding on a repository the project no longer links is
+  read through the default GitHub provider. Every task's recorded outside head is cleared, and
+  an outside head or deleted task branch no longer holds completion or workspace removal: the agent
+  pushes its own branches, and nothing could clear one. A converted binding is shown only where
+  no registered request covers the same change request; elsewhere the request's live state is
+  shown. For the status mapping, a converted open through-merge PR now counts as handed back,
+  a converted merged one is settled history that counts as nothing, and a handback the operator
+  settled as closed reads as handed back while its PR is still open. So an open task whose
+  guarded PR had already merged writes one transition at upgrade: handed back to turn started. Every agent action cab had not finished (prepared, attempting, uncertain or
+  waiting for a retry) is settled as a confirmed failure, `agent-delivery-removed`, keeping
+  any receipt it had; it is never sent or read back, so an effect it had stays on the code host
+  and the agent registers any change request it opened. Handback settlement is removed: the
+  `delivery.settle` command, `cab delivery settle` and the Settle handback controls.

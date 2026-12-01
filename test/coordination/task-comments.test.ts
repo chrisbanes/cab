@@ -4,7 +4,6 @@ import { test } from "node:test";
 import { deliveryFixture } from "../fixtures/delivery-fixture.js";
 import { OperatorApi } from "../../src/standalone/operator-api.js";
 import { DomainPolicyError } from "../../src/core/domain.js";
-import { runtimeDeliveryCallerSchema } from "../../src/core/delivery.js";
 import { wrapTaskExclusions } from "../fixtures/exclusions-hook.js";
 import { startedOf } from "../fixtures/service-internals.js";
 const policy = (
@@ -33,7 +32,7 @@ const send = (
   expectedTaskVersion: Number(f.domain.task(f.taskId).version),
   body,
 });
-test("operator issue.comment uses server-owned imported identity, rejects spoofing/non-comment/wrong target and preserves runtime actor material", async (t) => {
+test("operator issue.comment uses server-owned imported identity, rejects spoofing, non-comment and wrong target", async (t) => {
   const f = await deliveryFixture("reviewable-pr", true);
   t.after(() => f.close());
   const api = new OperatorApi(f.service, [f.root]),
@@ -100,35 +99,7 @@ test("operator issue.comment uses server-owned imported identity, rejects spoofi
     ).state,
     "denied",
   );
-  const runtime = await f.call("cab_external_action", {
-    operationId: randomUUID(),
-    action: {
-      kind: "issue.comment",
-      target: { nodeId: "I1", repositoryId: "R1", number: 1 },
-      body: "Runtime original authority",
-    },
-  });
-  assert.equal(runtime.success, true, runtime.text);
-  const runtimeRecord = f.service
-    .delivery()
-    .actions(f.taskId)
-    .find(
-      (a) =>
-        a.request.action.kind === "issue.comment" &&
-        a.request.action.body === "Runtime original authority",
-    );
-  assert.ok(runtimeRecord);
-  assert.deepEqual(
-    runtimeDeliveryCallerSchema.parse(runtimeRecord.binding),
-    runtimeRecord.binding,
-  );
-  await assert.rejects(
-    f.service.postOperatorComment({
-      ...send(f),
-      key: runtimeRecord.operationId,
-    }),
-  );
-  assert.equal(f.effects.length, 2);
+  assert.equal(f.effects.length, 1);
 });
 test("approval-mode operator comment requires distinct exact durable review and confirmation; login/generic boolean/unrelated runtime approval cannot authorize", async (t) => {
   const f = await deliveryFixture("reviewable-pr", true);

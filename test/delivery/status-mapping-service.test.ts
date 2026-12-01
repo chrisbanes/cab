@@ -536,7 +536,7 @@ test("a prepared status write left by a crash is attempted once by reconcile", a
   }
 });
 
-test("a hung status write is given up and never delays an agent action or completion qualification", async (t) => {
+test("a hung status write is given up and never delays completion qualification", async (t) => {
   // The limit is the only handle that can settle a call that never does: it must keep the process alive.
   const limits: ReturnType<typeof setTimeout>[] = [];
   const realSetTimeout = globalThis.setTimeout;
@@ -562,17 +562,8 @@ test("a hung status write is given up and never delays an agent action or comple
       assert.ok(Date.now() < deadline, "the status write was never prepared");
       await new Promise((resolve) => setTimeout(resolve, 10));
     }
-    const comment = await f.call("cab_external_action", {
-      operationId: randomUUID(),
-      action: {
-        kind: "issue.comment",
-        target: { repositoryId: "R1", nodeId: "I1", number: 1 },
-        body: "While the status write hangs",
-      },
-    });
-    assert.equal(comment.success, true, comment.text);
     await startedOf(f.service).deliveryCoordinator.qualifyCompletion(f.taskId);
-    // Both finished while the status write was still waiting on GitHub.
+    // It finished while the status write was still waiting on GitHub.
     assert.equal(settled, false);
     await run;
     // Given up before any effect: refused, never sent, and not held.
@@ -657,15 +648,13 @@ test("Done is not written for a done task that is not Ready while its issue is s
   }
 });
 
-test("a handback stays handed back, merged or accepted, until Done; sent back, it waits for the next turn", () => {
-  const binding = (change: Record<string, unknown>) => ({
-    mode: "reviewable-pr",
-    observation: { state: "OPEN", draft: false, merged: false },
-    settlement: null,
-    ...change,
+test("a registered change request stays handed back, merged included, until Done; sent back, it waits for the next turn", () => {
+  const request = (observation: Record<string, unknown>, settled?: true) => ({
+    observation: { state: "OPEN", draft: false, merged: false, ...observation },
+    ...(settled ? { settled } : {}),
   });
   const event = (
-    value: unknown,
+    requests: unknown[],
     sentBackTurns: number | null = null,
     turns = 1,
   ) =>
@@ -679,41 +668,30 @@ test("a handback stays handed back, merged or accepted, until Done; sent back, i
           taskHold: () => undefined,
           taskStartedTurnCount: () => turns,
         },
-        deliveryStore: { actionBlockers: () => [], delivery: () => value },
+        deliveryStore: {
+          actionBlockers: () => [],
+          changeRequests: () => requests,
+        },
         mappings: { taskState: () => ({ sentBackTurns }) },
       } as never,
       "task",
     );
-  assert.equal(event(binding({})), "handedBack");
+  assert.equal(event([request({})]), "handedBack");
   assert.equal(
-    event(
-      binding({ observation: { state: "MERGED", draft: false, merged: true } }),
-    ),
+    event([request({ state: "MERGED", merged: true })]),
     "handedBack",
   );
-  assert.equal(
-    event(binding({ settlement: { decision: "accepted" } })),
-    "handedBack",
-  );
-  // Sent back: the operator settled it as closed, or the PR closed without merging. The card
-  // stays put until a turn starts after that.
-  const closedSettlement = binding({ settlement: { decision: "closed" } });
-  const closedPr = binding({
-    observation: { state: "CLOSED", draft: false, merged: false },
-  });
-  for (const sent of [closedSettlement, closedPr]) {
-    assert.equal(event(sent, null, 1), "handedBack");
-    assert.equal(event(sent, 1, 1), "handedBack");
-    assert.equal(event(sent, 1, 2), "turnStarted");
-  }
-  assert.equal(
-    event(
-      binding({ observation: { state: "OPEN", draft: true, merged: false } }),
-    ),
-    "turnStarted",
-  );
-  assert.equal(event(null), "turnStarted");
-  assert.equal(event(binding({ mode: "through-merge" })), "turnStarted");
+  // Sent back: every request closed without merging. The card stays put until a turn starts after that.
+  const closed = [request({ state: "CLOSED" })];
+  assert.equal(event(closed, null, 1), "handedBack");
+  assert.equal(event(closed, 1, 1), "handedBack");
+  assert.equal(event(closed, 1, 2), "turnStarted");
+  // One still open keeps it handed back.
+  assert.equal(event([...closed, request({})], 1, 2), "handedBack");
+  assert.equal(event([request({ draft: true })]), "turnStarted");
+  // A request withdrawn by a reopen does not count.
+  assert.equal(event([request({}, true)]), "turnStarted");
+  assert.equal(event([]), "turnStarted");
 });
 
 test("a sent-back handback keeps the card in review until the next turn starts", async () => {

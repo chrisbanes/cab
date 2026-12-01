@@ -1728,34 +1728,7 @@ test("Settings retains exact delivery authority and bound-PR detail without prov
     await page.setViewportSize(viewport);
     await capture(page, `${viewport.width}-retained-delivery-policy`);
   }
-  // The in-app handback settlement binds the exact material shown; the request is held back to read it.
   const delivery = page.locator("#changes");
-  for (const [button, decision] of [
-    ["Accept handback", "accepted"],
-    ["Settle as closed", "closed"],
-  ] as const) {
-    await page.goto(`${web.origin}/tasks/${ids.taskId}?section=changes`);
-    await delivery
-      .getByText("Reviewable PR handed back.", { exact: true })
-      .waitFor();
-    let posted: Record<string, unknown> | undefined;
-    await page.route("**/api/operator/commands", async (route) => {
-      posted = JSON.parse(route.request().postData() ?? "null");
-      await route.abort();
-    });
-    await delivery.getByRole("button", { name: button, exact: true }).click();
-    await page
-      .getByRole("button", { name: "Check whether it saved", exact: true })
-      .waitFor();
-    await page.unroute("**/api/operator/commands");
-    assert.equal(posted?.type, "delivery.settle");
-    assert.equal(posted.taskId, ids.taskId);
-    assert.equal(posted.expectedTaskVersion, caller.taskVersion);
-    assert.equal(posted.expectedDeliveryRevision, 1);
-    assert.equal(posted.expectedPolicyVersion, 2);
-    assert.equal(posted.expectedHeadSha, "1".repeat(40));
-    assert.equal(posted.decision, decision);
-  }
   await page.goto(`${web.origin}/tasks/${ids.taskId}?section=changes`);
   await delivery.getByText(/PR #7/).first().waitFor();
   for (const fact of ["Open", "No checks or repair owner were observed"])
@@ -1781,7 +1754,7 @@ test("Settings retains exact delivery authority and bound-PR detail without prov
   assert.deepEqual(external, []);
   assert.deepEqual(errors, []);
   console.log(
-    `UI06 retained delivery: two guarded settlement commands, nine representative grant kinds, zero provider calls; screenshots ${journey.directory}`,
+    `UI06 retained delivery: nine representative grant kinds, zero provider calls; screenshots ${journey.directory}`,
   );
 });
 

@@ -1906,6 +1906,27 @@ export const deliveryReadSchema = z
       )
       .max(20)
       .default([]),
+    /** The change requests the task's agent registered, in registration order; absent from older servers. */
+    changeRequests: z
+      .array(
+        z
+          .object({
+            number: revision,
+            repositoryName: text,
+            codeHost: z.enum(["github", "gitlab"]).optional(),
+            url: z.url().startsWith("https://").optional(),
+            draft: z.boolean().optional(),
+            headSha: text,
+            state: z.enum(["OPEN", "CLOSED", "MERGED"]),
+            /** Closed without a merge, or set aside when the item reopened: it no longer counts. */
+            withdrawn: z.boolean(),
+            observedAt: time,
+            readError: safeText,
+          })
+          .strict(),
+      )
+      .max(64)
+      .optional(),
     binding: z
       .object({
         revision,
@@ -1918,6 +1939,8 @@ export const deliveryReadSchema = z
         draft: z.boolean().optional(),
         headSha: text,
         state: z.enum(["OPEN", "CLOSED", "MERGED"]),
+        /** Converted to a registered change request when agents began delivering themselves: a frozen record. */
+        converted: z.boolean().optional(),
         /** The operator's handback settlement of a reviewable PR, and the head it covers; absent from older servers. */
         settlement: z
           .object({
@@ -3707,18 +3730,6 @@ export const operatorCommandSchema = z.discriminatedUnion("type", [
     .strict(),
   z
     .object({ ...base, type: z.literal("delivery.refresh"), taskId: uuid })
-    .strict(),
-  z
-    .object({
-      ...base,
-      type: z.literal("delivery.settle"),
-      taskId: uuid,
-      expectedTaskVersion: revision,
-      expectedDeliveryRevision: revision,
-      expectedPolicyVersion: revision,
-      expectedHeadSha: z.string().regex(/^[0-9a-f]{40}$/),
-      decision: z.enum(["accepted", "closed"]),
-    })
     .strict(),
   z
     .object({

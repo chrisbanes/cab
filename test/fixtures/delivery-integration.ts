@@ -916,24 +916,6 @@ export async function createReleaseDeliveryFixture(
           ),
       );
     },
-    async merge(operationId = randomUUID(), baseRef = "main") {
-      return call("cab_external_action", {
-        operationId,
-        action: {
-          kind: "pr.merge",
-          target: {
-            repositoryId: "R1",
-            nodeId: "P7",
-            number: 7,
-            headRef: scripted.state.headRef,
-            baseRef,
-            expectedHeadSha: scripted.state.head,
-          },
-          method: "squash",
-          reviewedResultIds: [],
-        },
-      });
-    },
     /** Replaces the project's delivery grants; the runtime keeps its bound lead turn. */
     grant(...grants: Array<{ action: string; mode: "allow" | "approval" }>) {
       d.execute({
@@ -953,48 +935,6 @@ export async function createReleaseDeliveryFixture(
         repositories: f.service.delivery().configuration(projectId)
           .repositories,
       });
-    },
-    async threadAction(
-      action: Record<string, unknown>,
-      operationId = randomUUID(),
-      index = f.runtime.turns,
-      approval?: { interactionId: string; expectedRevision: number },
-    ) {
-      return call(
-        "cab_external_action",
-        {
-          operationId,
-          action: {
-            ...action,
-            target: {
-              repositoryId: "R1",
-              nodeId: "P7",
-              number: 7,
-              threadNodeId: "T1",
-            },
-          },
-          ...(approval ? { approval } : {}),
-        },
-        index,
-      );
-    },
-    settlement() {
-      const b = f.service.delivery().delivery(taskId);
-      assert.ok(b);
-      return {
-        actor: "operator" as const,
-        key: randomUUID(),
-        taskId,
-        expectedTaskVersion: Number(f.service.domain().task(taskId).version),
-        expectedDeliveryRevision: b.revision,
-        expectedPolicyVersion: f.service.delivery().configuration(projectId)
-          .version,
-        repositoryId: "R1",
-        prNumber: 7,
-        expectedPrNodeId: "P7",
-        expectedHeadSha: scripted.state.head,
-        decision: "accepted" as const,
-      };
     },
     async terminal(index = f.runtime.turns) {
       f.runtime.complete(index);

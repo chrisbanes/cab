@@ -28,13 +28,15 @@ export interface StatusMappingFacts {
   mappings: StatusMappingStore;
 }
 
-type Binding = ReturnType<DeliveryStore["delivery"]>;
-const isHandedBack = (binding: Binding) =>
-  binding?.mode === "reviewable-pr" && !binding.observation.draft;
-/** The operator settled the handback as closed, or the PR closed without merging. */
-const isSentBack = (binding: Binding) =>
-  binding?.settlement?.decision === "closed" ||
-  (binding?.observation.state === "CLOSED" && !binding.observation.merged);
+type ChangeRequest = ReturnType<DeliveryStore["changeRequests"]>[number];
+/** Handed back once a registered change request is out of draft, open or merged. */
+const isHandedBack = (requests: ChangeRequest[]) =>
+  requests.some((r) => !r.observation.draft);
+/** Every registered change request closed without merging. */
+const isSentBack = (requests: ChangeRequest[]) =>
+  requests.every(
+    (r) => r.observation.state === "CLOSED" && !r.observation.merged,
+  );
 
 /**
  * The event a task is in now, from durable facts, in precedence `done > held > handedBack >
@@ -61,13 +63,15 @@ export function statusMappingEvent(
     domain.blockingDependencies(taskId).length
   )
     return "held";
-  const binding = deliveryStore.delivery(taskId);
-  // Handed back until the task is Done, merged or accepted included. A handback the operator
-  // settles as closed, or a PR that closes without merging, is sent back; the next turn after it
-  // moves the card back, so it stays handed back until a turn starts.
-  if (isHandedBack(binding)) {
+  const requests = deliveryStore
+    .changeRequests(taskId)
+    .filter((r) => !r.settled);
+  // Handed back until the task is Done, merged included. Change requests that all close without
+  // merging are sent back; the next turn after it moves the card back, so it stays handed back
+  // until a turn starts.
+  if (isHandedBack(requests)) {
     const baseline = mappings.taskState(taskId).sentBackTurns;
-    return isSentBack(binding) &&
+    return isSentBack(requests) &&
       baseline !== null &&
       state.taskStartedTurnCount(taskId) > baseline
       ? "turnStarted"
@@ -197,9 +201,11 @@ export class StatusMappingWriter {
     if (fresh.state === "cancelled") return;
     const ready = fresh.ready === 1;
     let state = this.mappings.taskState(taskId);
-    // A handback sent back waits for the next turn: note how many turns had started when it was.
-    const binding = deliveryStore.delivery(taskId);
-    const sentBack = isHandedBack(binding) && isSentBack(binding);
+    // Change requests sent back wait for the next turn: note how many turns had started when they were.
+    const requests = deliveryStore
+      .changeRequests(taskId)
+      .filter((r) => !r.settled);
+    const sentBack = isHandedBack(requests) && isSentBack(requests);
     if (sentBack && state.sentBackTurns === null) {
       this.mappings.setSentBack(taskId, execution.taskStartedTurnCount(taskId));
       state = this.mappings.taskState(taskId);

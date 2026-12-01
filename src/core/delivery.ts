@@ -835,20 +835,6 @@ export const registerPrArgumentsSchema = z
     expectedHeadSha: z.string().regex(/^[0-9a-f]{40}$/),
   })
   .strict();
-export const handbackSettlementSchema = registerPrArgumentsSchema
-  .extend({
-    actor: z.literal("operator"),
-    key: z.string().uuid(),
-    taskId: z.string().uuid(),
-    expectedTaskVersion: z.number().int().positive(),
-    expectedDeliveryRevision: z.number().int().positive(),
-    expectedPolicyVersion: z.number().int().positive(),
-    decision: z.enum(["accepted", "closed"]),
-  })
-  .strict();
-export type HandbackSettlement = z.output<typeof handbackSettlementSchema>;
-/** A settlement refused because its target or material is no longer current. */
-export class HandbackSettlementRefusedError extends DomainConflictError {}
 export const prBindingSchema = z
   .object({
     taskId: z.string().uuid(),
@@ -891,6 +877,8 @@ export const prBindingSchema = z
       })
       .strict()
       .nullable(),
+    /** Converted to an agent-owned change request when agents began delivering themselves: history only. */
+    converted: z.literal(true).optional(),
   })
   .strict()
   .transform((b) => ({
@@ -1069,6 +1057,80 @@ export class DeliveryStore {
     this.stripIssueStatusGrants();
     this.grantUpdateBranchAtPresetLevels();
     this.allowReversibleGrants();
+    this.convertGuardedBindings();
+  }
+  /**
+   * Once per store: every guarded PR binding becomes an agent-owned change request with the same
+   * last observation, so cab keeps reading it until it merges, as for one the agent registered;
+   * one already merged or closed is converted settled, as history. The binding is kept, marked
+   * converted, as history that only the delivery view reads. Every task's recorded outside head is
+   * cleared. Every
+   * unfinished agent action is settled as `agent-delivery-removed`, and is never sent or read back.
+   */
+  private convertGuardedBindings(): void {
+    const migrationId = "guarded-bindings-agent-owned-v1";
+    this.transaction(() => {
+      if (
+        this.db
+          .prepare("SELECT 1 FROM delivery_migrations WHERE migrationId=?")
+          .get(migrationId)
+      )
+        return;
+      const rows = this.db
+        .prepare("SELECT taskId, recordJson FROM delivery_pr_bindings")
+        .all() as { taskId: string; recordJson: string }[];
+      for (const row of rows) {
+        const parsed = prBindingSchema.safeParse(JSON.parse(row.recordJson));
+        // An invalid binding is left as it is; reading it keeps reporting it invalid.
+        if (!parsed.success || parsed.data.converted) continue;
+        const b = parsed.data;
+        this.db
+          .prepare(
+            "INSERT OR IGNORE INTO delivery_change_requests VALUES (?,?,?,?)",
+          )
+          .run(
+            b.taskId,
+            b.observation.repositoryId,
+            b.observation.number,
+            canonicalMaterial(
+              changeRequestSchema.parse({
+                taskId: b.taskId,
+                projectId: b.projectId,
+                revision: b.revision,
+                observation: b.observation,
+                observationDigest: b.observationDigest,
+                registeredAt: b.observedAt,
+                observedAt: b.observedAt,
+                readError: b.readError,
+                // A merged or closed PR is history: it neither holds nor completes its task again.
+                ...(b.observation.state === "OPEN" ? {} : { settled: true }),
+              }),
+            ),
+          );
+
+        this.db
+          .prepare(
+            "UPDATE delivery_pr_bindings SET recordJson=json_set(recordJson,'$.converted',json('true')) WHERE taskId=?",
+          )
+          .run(row.taskId);
+      }
+      // Nothing can clear an outside head once agents push their own branches: none holds anything.
+      this.db
+        .prepare("UPDATE delivery_task_branches SET outsideHeadSha=NULL")
+        .run();
+      // An agent action cab never finished is no longer followed: its effect, if any, stays on
+      // the code host, and the agent registers any change request it opened.
+      this.db
+        .prepare(
+          `UPDATE delivery_actions SET recordJson=json_set(recordJson,'$.state','confirmed-failure','$.observation',json_object('state','confirmed-failure','reason','agent-delivery-removed','receipt',json_extract(recordJson,'$.observation.receipt')))
+          WHERE json_type(recordJson,'$.binding.actor') IS NULL AND (json_extract(recordJson,'$.state') IN ('prepared','attempting','uncertain')
+            OR (json_extract(recordJson,'$.state')='confirmed-failure' AND json_extract(recordJson,'$.observation.retryable')=1))`,
+        )
+        .run();
+      this.db
+        .prepare("INSERT INTO delivery_migrations VALUES (?)")
+        .run(migrationId);
+    });
   }
   /**
    * Once per store (ADR-1032): existing `approval` grants of the reversible, cab-owned kinds become
@@ -1304,6 +1366,11 @@ export class DeliveryStore {
     const binding = this.delivery(taskId);
     if (binding?.observation.state === "OPEN" || binding?.readError)
       return { kind: "change-request", number: binding.observation.number };
+    const open = this.changeRequests(taskId).find(
+      (r) => !r.settled && (r.observation.state === "OPEN" || r.readError),
+    );
+    if (open)
+      return { kind: "change-request", number: open.observation.number };
     const pending = this.actions(taskId).find(
       (record) =>
         !isServiceDeliveryCaller(record.binding) &&
@@ -2768,27 +2835,32 @@ export class DeliveryStore {
       }),
     ]);
   }
-  delivery(taskId: string): PrDeliveryBinding | null {
+  /** The task's guarded PR binding; a converted one only with `history`, for the delivery view. */
+  delivery(taskId: string, history = false): PrDeliveryBinding | null {
     const row = this.db
       .prepare("SELECT recordJson FROM delivery_pr_bindings WHERE taskId=?")
       .get(taskId) as { recordJson: string } | undefined;
     if (!row) return null;
+    let binding: PrDeliveryBinding;
     try {
-      return prBindingSchema.parse(JSON.parse(row.recordJson));
+      binding = prBindingSchema.parse(JSON.parse(row.recordJson));
     } catch {
       throw new Error("Invalid persisted PR delivery");
     }
+    return binding.converted && !history ? null : binding;
   }
   deliveries(): PrDeliveryBinding[] {
     return (
       this.db
         .prepare("SELECT taskId FROM delivery_pr_bindings ORDER BY rowid")
         .all() as { taskId: string }[]
-    ).map((row) => {
-      const binding = this.delivery(row.taskId);
-      if (!binding) throw new Error("PR delivery disappeared");
-      return binding;
-    });
+    )
+      .map((row) => {
+        const binding = this.delivery(row.taskId, true);
+        if (!binding) throw new Error("PR delivery disappeared");
+        return binding;
+      })
+      .filter((binding) => !binding.converted);
   }
   private saveDelivery(binding: PrDeliveryBinding): void {
     assertOwnedTaskWritable(this.db, binding.taskId);
@@ -3152,26 +3224,6 @@ export class DeliveryStore {
       )
       .run(taskId, repositoryId);
   }
-  /**
-   * Any task branch, in any repository and with or without a PR, that records an outside head holds
-   * completion. The bound PR's own branch also holds when its head is not cab's last push, and
-   * a closed PR's own branch never holds, because GitHub may delete it and nothing clears that.
-   */
-  private branchHold(
-    taskId: string,
-    binding: PrDeliveryBinding | null,
-  ): boolean {
-    const observation = binding?.observation;
-    return this.taskBranches(taskId).some((branch) =>
-      observation &&
-      branch.repositoryId === observation.repositoryId &&
-      branch.branch === observation.headRef
-        ? observation.state !== "CLOSED" &&
-          (branch.outsideHeadSha !== null ||
-            branch.lastPushedSha !== observation.headSha)
-        : branch.outsideHeadSha !== null,
-    );
-  }
   recordPrReadFailure(taskId: string): void {
     if (!taskAcceptsWrites(this.db, taskId)) return;
     this.transaction(() => this.recordPrReadFailureWithinTransaction(taskId));
@@ -3184,86 +3236,8 @@ export class DeliveryStore {
     binding.readError = "provider-read-unavailable";
     this.saveDelivery(binding);
   }
-  settlementReceipt(command: HandbackSettlement): PrDeliveryBinding | null {
-    const row = this.db
-      .prepare(
-        "SELECT payloadHash,recordJson FROM delivery_settlement_receipts WHERE commandKey=?",
-      )
-      .get(command.key) as
-      | { payloadHash: string; recordJson: string }
-      | undefined;
-    if (!row) return null;
-    if (row.payloadHash !== materialDigest(command))
-      throw new HandbackSettlementRefusedError(
-        "Settlement key has different material",
-      );
-    return prBindingSchema.parse(JSON.parse(row.recordJson));
-  }
-  settleHandbackWithinTransaction(
-    command: HandbackSettlement,
-  ): PrDeliveryBinding {
-    const prior = this.settlementReceipt(command);
-    if (prior) return prior;
-    assertOwnedTaskWritable(this.db, command.taskId);
-    const binding = this.delivery(command.taskId);
-    if (!binding)
-      throw new HandbackSettlementRefusedError("Unknown PR delivery");
-    // Closing the outcome does not accept the branch's content, so it stays possible on a closed PR.
-    if (
-      command.decision === "accepted" &&
-      this.branchHold(command.taskId, binding)
-    )
-      throw new HandbackSettlementRefusedError(
-        "Task branch changed outside cab",
-      );
-    if (
-      binding.mode !== "reviewable-pr" ||
-      binding.revision !== command.expectedDeliveryRevision ||
-      binding.observation.headSha !== command.expectedHeadSha ||
-      binding.readError ||
-      this.configuration(binding.projectId).version !==
-        command.expectedPolicyVersion
-    )
-      throw new HandbackSettlementRefusedError("Handback material changed");
-    if (
-      command.decision === "accepted" &&
-      (binding.observation.draft || binding.observation.state === "CLOSED")
-    )
-      throw new HandbackSettlementRefusedError("PR is not reviewable");
-    // Frozen before the binding changes: unobserved inputs refuse an acceptance whole. Closing
-    // the outcome stays possible and, without a record, holds until settled again.
-    if (
-      !new DeliveryReadinessStore(this.db).capture(
-        command.key,
-        command.taskId,
-        command.decision === "accepted",
-      )
-    )
-      throw new HandbackSettlementRefusedError(
-        "Readiness inputs are not fully observed",
-      );
-    binding.revision++;
-    binding.settlement = {
-      key: command.key,
-      decision: command.decision,
-      headSha: command.expectedHeadSha,
-      taskVersion: command.expectedTaskVersion,
-      policyVersion: command.expectedPolicyVersion,
-      createdAt: Date.now(),
-    };
-    this.saveDelivery(binding);
-    this.db
-      .prepare("INSERT INTO delivery_settlement_receipts VALUES (?,?,?)")
-      .run(command.key, materialDigest(command), canonicalMaterial(binding));
-    return binding;
-  }
-  completionBlockers(
-    taskId: string,
-    taskVersion?: number,
-    exceptOperationId?: string,
-  ): string[] {
-    const reasons = this.actionBlockers(taskId, exceptOperationId),
-      binding = this.delivery(taskId);
+  completionBlockers(taskId: string, exceptOperationId?: string): string[] {
+    const reasons = this.actionBlockers(taskId, exceptOperationId);
     // Merged and closed requests no longer hold: a request closed without a merge is withdrawn.
     for (const r of this.changeRequests(taskId))
       if (r.observation.state === "OPEN" && !r.settled)
@@ -3271,37 +3245,8 @@ export class DeliveryStore {
           "change-request-open",
           ...(r.readError ? ["delivery-provider-read-unavailable"] : []),
         );
-    if (!binding)
-      return this.branchHold(taskId, null)
-        ? [...reasons, "task-branch-outside-change"]
-        : reasons;
-    if (binding.readError) reasons.push("delivery-provider-read-unavailable");
-    const policy = this.configuration(binding.projectId);
-    if (binding.mode !== policy.mode) reasons.push("delivery-mode-changed");
-    if (binding.observation.merged) return reasons;
-    if (this.branchHold(taskId, binding))
-      reasons.push("task-branch-outside-change");
-    if (binding.mode === "through-merge")
-      reasons.push("pr-not-confirmed-merged");
-    else if (
-      !binding.settlement ||
-      binding.settlement.headSha !== binding.observation.headSha ||
-      binding.settlement.policyVersion !== policy.version ||
-      this.readiness().holds(
-        taskId,
-        binding.settlement.key,
-        this.ownClose(taskId, true),
-      ) ||
-      (taskVersion !== undefined &&
-        binding.settlement.taskVersion !== taskVersion &&
-        !this.closureCarriesSettlement(
-          taskId,
-          binding.settlement.taskVersion,
-          taskVersion,
-        ))
-    )
-      reasons.push("reviewable-pr-awaiting-current-settlement");
-    return [...new Set(reasons)];
+    // An outside head on a task branch no longer holds: the agent pushes its own branches.
+    return reasons;
   }
   /** A held base change reads as a merge blocker where the delivery is shown; the stored observation is unchanged. */
   private withBaseHold(binding: PrDeliveryBinding | null) {
@@ -3401,10 +3346,11 @@ export class DeliveryStore {
       projectFieldObservations: projectFields,
       policyVersion: configuration.version,
       mode: configuration.mode,
-      binding: this.withBaseHold(this.delivery(taskId)),
+      binding: this.withBaseHold(this.delivery(taskId, true)),
       unregisteredPr: this.unregisteredPr(taskId),
+      changeRequests: this.changeRequests(taskId),
       branches: this.taskBranches(taskId),
-      blockers: this.completionBlockers(taskId, task.version),
+      blockers: this.completionBlockers(taskId),
       actions: this.actions(taskId).map((a) => ({
         operationId: a.operationId,
         kind: a.request.action.kind,
@@ -3564,35 +3510,6 @@ export class DeliveryStore {
         )
         .run(version, version + 1, operation.operationId);
   }
-  /** The settled version differs from the current one only by cab's own confirmed close, with the issue observed closed. */
-  private closureCarriesSettlement(
-    taskId: string,
-    settledVersion: number,
-    version: number,
-  ): boolean {
-    const item = this.db
-      .prepare(
-        "SELECT externalId, observedState FROM external_items WHERE taskId=?",
-      )
-      .get(taskId) as { externalId: string; observedState: string } | undefined;
-    if (item?.observedState !== "closed") return false;
-    const operation = this.ownClosureOperation(taskId, item.externalId);
-    if (operation?.request.action.kind !== "issue.close") return false;
-    const row = this.db
-      .prepare(
-        "SELECT baseVersion, version FROM delivery_closure_versions WHERE operationId=?",
-      )
-      .get(operation.operationId) as
-      | { baseVersion: number; version: number }
-      | undefined;
-    // The row advances one bump at a time, so every version from baseVersion to version is the closure's.
-    return (
-      row !== undefined &&
-      row.baseVersion <= settledVersion &&
-      settledVersion <= row.version &&
-      row.version === version
-    );
-  }
   /** The latest confirmed operation that closed the issue, unless a reopen superseded it. */
   ownClosureOperation(
     taskId: string,
@@ -3750,7 +3667,7 @@ export class DeliveryStore {
   }
   private inFlight(projectId: string): boolean {
     return [
-      "SELECT 1 FROM delivery_pr_bindings b JOIN domain_tasks t ON t.id=b.taskId WHERE t.projectId=? AND json_extract(b.recordJson,'$.observation.state')='OPEN'",
+      "SELECT 1 FROM delivery_pr_bindings b JOIN domain_tasks t ON t.id=b.taskId WHERE t.projectId=? AND json_extract(b.recordJson,'$.converted') IS NULL AND json_extract(b.recordJson,'$.observation.state')='OPEN'",
       "SELECT 1 FROM coordination_interactions i JOIN domain_tasks t ON t.id=i.taskId WHERE t.projectId=? AND i.kind='approval' AND i.status='open'",
       // Approved but not yet used: the lead's retry needs the binding's policy version to be current.
       "SELECT 1 FROM delivery_approval_bindings b JOIN domain_tasks t ON t.id=b.taskId JOIN coordination_interactions i ON i.interactionId=b.interactionId WHERE t.projectId=? AND b.operationId IS NULL AND i.status IN ('open','approved')",

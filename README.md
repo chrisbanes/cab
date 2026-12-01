@@ -177,11 +177,11 @@ owns delivery scope and status.
   replacements, source observations, installation capacity and curated recovery.
 - **GitHub.** Local discovery of selected repository issues, searches and Projects,
   with provider-owned readiness and dependency holds; operators can inspect and
-  refresh source state. Scoped delivery records durable intents, confirmed readback,
-  retained PR feedback and operator settlement controls. On a repository with no
-  delivery grants, the agent pushes through the managed repository's `origin` and
-  opens the change request with the service user's own `gh` or `glab` login; cab
-  reads each one it registers and completes the task once they have merged
+  refresh source state. Agents deliver their changes themselves: the agent pushes
+  through the managed repository's `origin` and opens the change request with the
+  service user's own `gh` or `glab` login; cab reads each one it registers and
+  completes the task once they have merged. A PR bound by cab's earlier guarded
+  delivery became such a change request at upgrade
   ([agent-owned change requests](docs/SPEC.md#agent-owned-change-requests)).
 - **Network configuration.** `cab service configure` shows or changes an optional
   IPv4 LAN listener offline; restarting the service applies it. LAN HTTP carries

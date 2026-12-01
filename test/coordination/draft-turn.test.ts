@@ -717,10 +717,6 @@ test("a draft turn allows questions and refuses every other tool without recordi
   const snapshot = () =>
     tables.map((table) => count(f, `SELECT COUNT(*) AS n FROM ${table}`));
   const before = snapshot();
-  const action = (kind: string) => ({
-    operationId: randomUUID(),
-    action: { kind },
-  });
   const refused: Array<[string, Record<string, unknown>]> = [
     [
       "cab_register_pr",
@@ -731,9 +727,6 @@ test("a draft turn allows questions and refuses every other tool without recordi
         expectedHeadSha: "1".repeat(40),
       },
     ],
-    ["cab_external_action", action("pr.create")],
-    ["cab_external_action", action("pr.merge")],
-    ["cab_external_action", action("issue.close")],
     ["cab_request_completion", { reviewedResultIds: [] }],
     ["cab_report_result", { summary: "Done" }],
     ["cab_request_follow_up", { brief: "More" }],
@@ -748,13 +741,6 @@ test("a draft turn allows questions and refuses every other tool without recordi
     f.service.domain().assignment(task.assignmentId).state,
     "pending",
   );
-  // Granted GitHub kinds pass the draft-turn filter; any refusal is the action's own.
-  for (const kind of ["issue.comment", "issue.labels"]) {
-    const result = await f.runtime.callTool(
-      call(running, "cab_external_action", action(kind)),
-    );
-    assert.doesNotMatch(result.text, /^Draft turn: /, kind);
-  }
 });
 
 test("a question asked in a draft turn is answered later and the answer reaches the next draft turn only", async (t) => {
