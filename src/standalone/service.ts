@@ -1831,11 +1831,9 @@ export class StandaloneService {
       let refusedAfter = 0;
       for (;;) {
         const page = db
-          .prepare(
-            `SELECT sequence,workId FROM turn_requests
+          .prepare(`SELECT sequence,workId FROM turn_requests
           WHERE sequence>? AND state='held' AND kind='assignment' AND draftTurn=0
-          ORDER BY sequence LIMIT 100`,
-          )
+          ORDER BY sequence LIMIT 100`)
           .all(refusedAfter) as Array<{ sequence: number; workId: string }>;
         if (!page.length) break;
         for (const request of page) {
