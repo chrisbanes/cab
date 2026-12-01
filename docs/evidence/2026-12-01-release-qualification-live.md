@@ -27,7 +27,23 @@ pinned Playwright. Claude Agent SDK 0.3.319 with installed `claude` 2.1.332, mod
 `sonnet`, low effort. Every turn reported `apiKeySource: "none"`: the native login, no token.
 The candidates are `29960bbd9` (routine), `c4ea42c70` (triage attempt 1) and `3f5e50530`
 (triage attempt 2 and Haze), on `8489326f8`. Rebased onto `e6c65ab38` they are `f2b269267`,
-`4c987a426` and `a86d052fb`; the rebase changed no harness or product code they ran.
+`4c987a426` and `a86d052fb`. The rebase brought in #1858, which changed product code these
+runs exercised: the connector list validation `profile.configure` uses
+(`src/core/connector-tools.ts`) and the path that hands an agent's list to a Claude turn
+(`connectorGrants(...).claude` in `src/standalone/service.ts`). It adds `codex:<server>` grants
+beside the claude.ai names; how an `mcp__claude_ai_*` name is validated, stored and passed to a
+Claude turn is unchanged, and #1858's own suites cover that path. No harness code changed.
+
+After the runs, review changed the harness in three ways. The runs used the earlier code; no
+escalation reached the operator, so the earlier approval filter never decided anything.
+
+- **The approval fallback.** The operator now approves only the exact push of HEAD to the
+  run's branch, its draft change request against `main` and its read of that request, each a
+  single command with no shell joiner, substitution or redirect.
+- **A resume deadline.** A resume whose deadline passes with the change request still open
+  keeps the root for another resume and fails.
+- **Cleanup after a failure.** A failed run closes its own open draft change request and
+  deletes its branch.
 
 ## Attempts
 
@@ -85,8 +101,10 @@ with it.
   None of them was called, and no call to a tool outside the list was made, so cab's hook had
   nothing to refuse. Refusal of an unlisted tool was shown in
   [the connector record](2026-12-01-claude-login-connectors-live.md).
-- Gmail held no draft before either attempt and one afterwards; the operator deletes it. No
-  message was sent, trashed, labelled or deleted.
+- Outside the harness, the agent running it listed the mailbox's drafts through the same Gmail
+  connector, under the service user's session: none before attempt 1, none between the
+  attempts and one after attempt 2. The harness JSON doesn't record this. The operator deletes
+  the draft. No tool that sends, trashes, labels or deletes ran in any turn.
 
 ## Haze coding task
 
@@ -108,8 +126,9 @@ issue" to "an issue" in `HazeSourceNode.android.kt`), delivered as a draft chang
 - The resumed run started a new service on the same data directory. cab read the change request
   as merged and completed the task with no further turn. The item was Done on *Closed* in the
   API and in Chromium.
-- The change request touched one line in one file, authored and committed as the service user,
-  with no attribution line.
+- After the run, `gh pr view` and `gh pr diff` showed one line changed in one file, a single
+  commit authored by the service user and a body with no attribution line. The harness JSON
+  doesn't record this.
 
 ## Outcomes
 

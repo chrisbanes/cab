@@ -34,9 +34,11 @@ the task when it merges. A decision needing your input appears in the Inbox's
 
 Routines work the same way. A schedule creates a new task at each due time, and a time
 missed while the Mac was off or asleep runs once, marked late. A triage agent given read
-and draft connector tools turns each message that needs you into an item with the
-sender, a link and the quoted text, and saves draft replies you send yourself. No agent
-is given a tool that sends or deletes.
+and draft connector tools creates an item for each message its instructions select, with
+the sender, a link and the quoted text, and saves draft replies you send yourself. How
+well an agent judges which messages need you is untested
+([release record](docs/evidence/2026-12-01-release-qualification-live.md)). cab refuses to
+list a connector tool whose name says it sends or deletes.
 
 The agent stays accountable for the outcome. Planning, implementation and review
 come from the agents' instructions, and an agent that wants a review or a split
@@ -100,7 +102,8 @@ owns delivery scope and status.
   user's `gh` or `glab` login and register them with `cab_register_pr`; cab completes the
   task when they merge. Each agent's connector list grants claude.ai tools to Claude
   turns and servers from the service user's Codex configuration to Codex turns, and
-  refuses tools that send or delete.
+  refuses tools whose names say they send or delete; a tool whose name hides that is
+  not caught ([#1860](https://github.com/chrisbanes/cab/issues/1860)).
 - **Operator UI.** An authenticated React interface whose home page is the Inbox: every
   task, shown as an item, under Needs you (ordered by priority), In progress or Closed,
   with a Snoozed view beside them and problems that belong to no task pinned above. Per-project List and Board views, a local task
@@ -263,7 +266,8 @@ each acceptance scenario to its evidence and disposition.
   [one live qualification](docs/evidence/2026-12-01-release-qualification-live.md), in
   process with power supervision off. Sleep and wake under the installed service
   ([#1829](https://github.com/chrisbanes/cab/issues/1829)) and access from an
-  independent device are unproved. cab can take over Haze work; retiring the installed
+  independent device are unproved. cab can take over Haze work for an operator who runs
+  it interactively on an awake Mac, with sleep and wake still pending; retiring the installed
   Haze prototype ([#761](https://github.com/chrisbanes/cab/issues/761),
   [proposal](docs/operations/standalone-cutover-proposal.md)) is the operator's
   decision.

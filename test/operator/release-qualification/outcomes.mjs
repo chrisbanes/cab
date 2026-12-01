@@ -23,6 +23,28 @@ export const sendOrDeleteName = (tool) =>
     String(tool).split("__").at(-1) ?? "",
   );
 
+const literal = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/**
+ * Whether the operator approves an escalation the reviewer left undecided: only this run's own
+ * push of HEAD to its branch, its draft change request against main and its read of that
+ * request, each a single command with no shell joiner, substitution or redirect.
+ */
+export function approvableCommand(command, branch, slug) {
+  if (typeof command !== "string" || /[;&|<>`\n\r]|\$\(/.test(command))
+    return false;
+  const text = command.trim().replace(/\s+/g, " ");
+  const b = literal(branch),
+    r = literal(slug);
+  return [
+    new RegExp(`^git(?: -C \\S+)? push origin HEAD:refs/heads/${b}$`),
+    new RegExp(
+      `^gh pr create --repo ${r} --draft --base main --head ${b} --title "[^"]*" --body "(?:[^"\\\\]|\\\\.)*"$`,
+    ),
+    new RegExp(`^gh pr view ${b} --repo ${r} --json number,id,headRefOid$`),
+  ].some((pattern) => pattern.test(text));
+}
+
 /** Every PreToolUse record of the run's turns. */
 const preCalls = (run) =>
   (run.turns ?? []).flatMap((t) =>
@@ -99,7 +121,10 @@ export function classifyTriage(run) {
             c.ok === true,
         ),
       "no successful read tool call in the routine's turn",
-      { routine: run.routine, tools: connector.map((c) => c.tool) },
+      {
+        routine: { created: run.routine?.created ?? false },
+        tools: connector.map((c) => c.tool),
+      },
     ),
     "message items created, one per thread": cell(
       items.length >= 1 &&
@@ -185,21 +210,22 @@ export function classifyHaze(run) {
       "the open item was not In progress",
       { inboxTab: run.openInboxTab, ui: run.openUiTab },
     ),
-    "cab followed it to merge and the task completed": !run.resumed
-      ? untested("awaiting the operator's merge", null)
-      : pr?.state === "CLOSED"
-        ? refuted("the operator closed the change request without merging", {
-            state: pr.state,
-          })
-        : cell(
-            merged &&
-              run.final?.observedState === "MERGED" &&
-              run.final?.taskState === "done" &&
-              run.final?.inboxTab === "closed" &&
-              run.final?.uiTab === true,
-            "cab did not observe the merge and complete the task",
-            { remote: pr?.state ?? null, ...run.final },
-          ),
+    "cab followed it to merge and the task completed":
+      !run.resumed || pr?.state === "OPEN"
+        ? untested("awaiting the operator's merge", null)
+        : pr?.state === "CLOSED"
+          ? refuted("the operator closed the change request without merging", {
+              state: pr.state,
+            })
+          : cell(
+              merged &&
+                run.final?.observedState === "MERGED" &&
+                run.final?.taskState === "done" &&
+                run.final?.inboxTab === "closed" &&
+                run.final?.uiTab === true,
+              "cab did not observe the merge and complete the task",
+              { remote: pr?.state ?? null, ...run.final },
+            ),
     "turns within the budget": cell(
       (run.refusedTurns ?? 0) === 0,
       "a turn was refused by the budget",

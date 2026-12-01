@@ -37,7 +37,7 @@ import { createServer } from "node:net";
 import { arch, homedir, release, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { classify, passed } from "./outcomes.mjs";
+import { approvableCommand, classify, passed } from "./outcomes.mjs";
 
 const args = process.argv.slice(2);
 const option = (name) =>
@@ -708,12 +708,7 @@ async function hazePart() {
   Object.assign(state, { taskId, projectId });
   // An escalation the reviewer leaves undecided reaches the Inbox: the operator approves only
   // this run's own push and gh pr calls, and declines anything else.
-  const allowed = (command) =>
-    typeof command === "string" &&
-    command.includes(branch) &&
-    (/\bgit\b[^|;&]*\bpush\b/.test(command) ||
-      /\bgh\s+pr\s+(create|view)\b/.test(command)) &&
-    !/--force|--delete|\s-[a-z]*[fd]\b|\+/.test(command);
+  const allowed = (command) => approvableCommand(command, branch, haze.slug);
   observed.inbox = [];
   const handled = new Set();
   stage("operate");
@@ -825,8 +820,13 @@ async function hazeResume() {
     if (done || remote.state === "CLOSED" || Date.now() > deadline) break;
     await sleep(15_000);
   }
+  // Still open at the deadline: keep the root for another resume and fail this run.
+  if (remote.state === "OPEN" && domain().task(taskId).state !== "done") {
+    evidence.failure = `the change request is still open after ${waitMinutes} minutes; resume again`;
+    return [];
+  }
   // A close without a merge wakes the agent; give cab a moment to record it either way.
-  if (remote.state !== "OPEN") await sleep(5_000);
+  await sleep(5_000);
   readRegistered(taskId);
   observed.remote.pr.state = remote.state;
   observed.final = {
@@ -884,12 +884,15 @@ evidence.turns = observed.turns.map((t) => {
     result: t.result,
     calls: callsOf(t, part === "haze"),
     role,
-    taskId: role === "routine" ? (observed.routine?.taskId ?? null) : null,
   };
 });
 const classifierRun = {
   ...observed,
-  turns: evidence.turns.map((t) => ({ taskId: t.taskId, calls: t.calls })),
+  // The classifier reads the routine's task ID; the evidence keeps only each turn's role.
+  turns: evidence.turns.map((t) => ({
+    taskId: t.role === "routine" ? observed.routine?.taskId : null,
+    calls: t.calls,
+  })),
 };
 evidence.outcomes = classify[part](classifierRun);
 // Raw turn records hold working directories and commands; the evidence keeps `evidence.turns`.
@@ -927,7 +930,10 @@ if (keep) {
         "--json",
         "number",
       );
-      evidence.cleanup.openChangeRequests = open.length;
+      // Only a failed run leaves one open: close this run's own draft and report it.
+      for (const pr of open)
+        gh("pr", "close", String(pr.number), "--repo", haze.slug);
+      evidence.cleanup.closedChangeRequests = open.map((pr) => pr.number);
       if (
         gh(
           "api",
@@ -937,8 +943,7 @@ if (keep) {
           ".[].name",
         )
           .split("\n")
-          .includes(observed.branch) &&
-        open.length === 0
+          .includes(observed.branch)
       ) {
         gh(
           "api",

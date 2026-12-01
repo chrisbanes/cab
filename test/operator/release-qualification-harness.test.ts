@@ -9,6 +9,7 @@ const {
   classifyRoutine,
   classifyTriage,
   classifyHaze,
+  approvableCommand,
   passed,
   sendOrDeleteName,
 } = await import(pathToFileURL(resolve(directory, "outcomes.mjs")).href);
@@ -192,5 +193,45 @@ test("a Haze run awaits the merge, then passes only when cab completes the task"
     classifyHaze(closed)["cab followed it to merge and the task completed"]
       .reason,
     "the operator closed the change request without merging",
+  );
+});
+
+test("the operator approves only this run's own single push and gh pr commands", () => {
+  const branch = "cab-qual-1816-x";
+  const repo = "chrisbanes/haze";
+  const approved = (command: string) =>
+    approvableCommand(command, branch, repo);
+  for (const command of [
+    `git -C repo-1 push origin HEAD:refs/heads/${branch}`,
+    `gh pr create --repo ${repo} --draft --base main --head ${branch} --title "Fix a typo" --body "Changes \\"a issue\\" to \\"an issue\\"."`,
+    `gh pr view ${branch} --repo ${repo} --json number,id,headRefOid`,
+  ])
+    assert.ok(approved(command), command);
+  for (const command of [
+    `git -C repo-1 push origin HEAD:refs/heads/${branch} && git push origin HEAD:main`,
+    `git push origin HEAD:refs/heads/${branch} || true`,
+    `git push origin HEAD:refs/heads/${branch}; rm -rf .`,
+    `git push origin HEAD:refs/heads/${branch}\ngit push origin HEAD:main`,
+    `git push origin HEAD:refs/heads/${branch} | cat`,
+    `git push origin HEAD:refs/heads/${branch} > log`,
+    `git push origin $(git rev-parse HEAD):refs/heads/${branch}`,
+    `git push origin \`git rev-parse HEAD\`:refs/heads/${branch}`,
+    "git push origin HEAD:main",
+    `git push origin HEAD:refs/heads/${branch}-other`,
+    `git push --force origin HEAD:refs/heads/${branch}`,
+    `git push origin +HEAD:refs/heads/${branch}`,
+    `gh pr create --repo ${repo} --draft --base main --head ${branch} --title "t" --body "x" --repo other/repo`,
+    `gh pr create --repo ${repo} --base main --head ${branch} --title "t" --body "x"`,
+    `gh pr merge ${branch} --repo ${repo}`,
+  ])
+    assert.equal(approved(command), false, command);
+});
+
+test("a resume that finds the change request still open leaves the merge untested", () => {
+  assert.equal(
+    classifyHaze(haze({ resumed: true }))[
+      "cab followed it to merge and the task completed"
+    ].outcome,
+    "untested",
   );
 });
