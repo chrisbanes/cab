@@ -4682,8 +4682,10 @@ export class OperatorApi {
         files: (
           this.service.taskReview().result(taskId, r.resultId)?.metadata
             .artifacts ?? []
-        ).flatMap(({ artifactId, file }) =>
-          file ? [{ artifactId, mime: file.mime, size: file.size }] : [],
+        ).flatMap(({ artifactId, label, file }) =>
+          file && excluded !== undefined && this.disclosable(label, excluded)
+            ? [{ artifactId, mime: file.mime, size: file.size }]
+            : [],
         ),
       })),
       unresolvedResults: view.unresolvedResults.map((u) => {
@@ -7229,6 +7231,9 @@ export class OperatorApi {
         location.originRoot,
         policy,
       )) ||
+      // PDFs and other downloads carry text too; only images are exempt from the value check.
+      (!file.type.startsWith("image/") &&
+        !isDisclosable(file.body.toString("utf8"), policy.excluded)) ||
       !this.sameRetainedPolicy(
         await this.retainedEvidencePolicy(taskId),
         policy,

@@ -1,4 +1,4 @@
-import { type SyntheticEvent, useEffect, useState } from "react";
+import { type SyntheticEvent, useEffect, useRef, useState } from "react";
 import type { z } from "zod";
 import type { feedbackReferenceSchema } from "../../src/core/task-review-contracts.js";
 import type { TaskRead } from "../../src/operator/contracts.js";
@@ -6,6 +6,7 @@ import { ActionLink, Button, ShortId } from "./components.js";
 import { reviewHeadComparison } from "./delivery-presentation.js";
 import { fileSizeLabel } from "./presentation.js";
 import {
+  artifactDownloadName,
   artifactFileView,
   artifactUnavailableText,
 } from "./result-review-presentation.js";
@@ -315,11 +316,11 @@ export function ReviewEvidence({
     </>
   );
 }
-/** The file's response; undefined when it cannot be read. */
+/** The file's response, or the failure's HTTP status (0 when the request itself failed). */
 const readArtifact = (src: string) =>
   fetch(src).then(
-    (r) => (r.ok ? r : undefined),
-    () => undefined,
+    (r) => (r.ok ? r : r.status),
+    () => 0,
   );
 function Artifact({
   taskId,
@@ -340,42 +341,59 @@ function Artifact({
   removed: boolean;
   ask: (() => void) | undefined;
 }) {
-  const [failed, setFailed] = useState(false),
+  /** The failed read's HTTP status; undefined while nothing has failed. */
+  const [failed, setFailed] = useState<number>(),
     [retry, setRetry] = useState(0),
-    [text, setText] = useState<string>();
+    [text, setText] = useState<string>(),
+    [shown, setShown] = useState(false),
+    figure = useRef<HTMLElement>(null);
   const src = `/api/operator/tasks/${taskId}/artifacts/${artifact.artifactId}`,
     // A record without a file keeps the image route, which reports it unavailable.
-    view = artifactFileView(file?.mime ?? "image/png"),
-    name = artifact.label,
-    available = artifact.availability === "available";
+    view = artifactFileView(file?.mime ?? "image/png", file?.size ?? 0),
+    available = artifact.availability === "available",
+    // Only a not-found read of a removed workspace means the file is gone.
+    gone = removed && failed === 404;
+  // Read text only once the figure is on screen, such as when its Evidence section opens.
+  useEffect(() => {
+    const node = figure.current;
+    if (!node || shown) return;
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((e) => e.isIntersecting)) setShown(true);
+    });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [shown]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: Retry rereads the file.
   useEffect(() => {
-    if (!available || (view !== "text" && view !== "markdown")) return;
+    if (!shown || !available || (view !== "text" && view !== "markdown"))
+      return;
     let live = true;
-    void readArtifact(src)
-      .then((r) => r?.text())
-      .catch(() => undefined)
-      .then((body) => {
-        if (!live) return;
-        if (body === undefined) setFailed(true);
-        else setText(body);
-      });
+    void readArtifact(src).then(async (r) => {
+      const body = typeof r === "number" ? r : await r.text().catch(() => 0);
+      if (!live) return;
+      if (typeof body === "number") setFailed(body);
+      else setText(body);
+    });
     return () => {
       live = false;
     };
-  }, [src, view, available, retry]);
+  }, [src, view, available, retry, shown]);
   const download = async () => {
-    const blob = await (await readArtifact(src))?.blob().catch(() => undefined);
-    if (!blob) return setFailed(true);
+    const r = await readArtifact(src),
+      blob = typeof r === "number" ? r : await r.blob().catch(() => 0);
+    if (typeof blob === "number") return setFailed(blob);
     const url = URL.createObjectURL(blob),
       link = document.createElement("a");
     link.href = url;
-    link.download = name;
+    link.download = artifactDownloadName(
+      artifact.label,
+      file?.mime ?? "application/octet-stream",
+    );
     link.click();
     setTimeout(() => URL.revokeObjectURL(url));
   };
   return (
-    <figure data-record-id={artifact.artifactId}>
+    <figure ref={figure} data-record-id={artifact.artifactId}>
       <figcaption>
         {artifact.role}: {artifact.label} · revision {artifact.revision} · pair{" "}
         {artifact.pairId ?? "none recorded"}
@@ -383,14 +401,14 @@ function Artifact({
       </figcaption>
       {available ? (
         <>
-          {failed ? (
+          {failed !== undefined ? (
             <>
-              <p>{artifactUnavailableText(removed)}</p>
-              {!removed && (
+              <p>{artifactUnavailableText(gone)}</p>
+              {!gone && (
                 <Button
                   variant="secondary"
                   onClick={() => {
-                    setFailed(false);
+                    setFailed(undefined);
                     setText(undefined);
                     setRetry((n) => n + 1);
                   }}
@@ -405,16 +423,21 @@ function Artifact({
               loading="lazy"
               src={src}
               alt={`${artifact.role}: ${artifact.label}`}
-              onError={() => setFailed(true)}
+              // The element hides the status: ask the route why it failed.
+              onError={() =>
+                void readArtifact(src).then((r) =>
+                  setFailed(typeof r === "number" ? r : 0),
+                )
+              }
             />
           ) : view === "markdown" && text !== undefined ? (
             <MarkdownPreview text={text} />
           ) : view === "text" && text !== undefined ? (
             <Literal text={text} />
           ) : null}
-          {file && !failed && (
+          {file && failed === undefined && (
             <Button variant="secondary" onClick={() => void download()}>
-              Download {name}
+              Download {artifact.label}
             </Button>
           )}
           {artifact.url && (

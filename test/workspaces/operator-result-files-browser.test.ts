@@ -47,12 +47,13 @@ test("the item page lists and opens its agent's files, and shows them as no long
       size: bytes.length,
     },
   });
+  const [notesFile, reportFile] = [
+    file("notes.md", notes, "text/markdown"),
+    file("report.pdf", report, "application/pdf"),
+  ];
   a.result("Exported the report.", {
     sourceId: a.source.sourceId,
-    artifacts: [
-      file("notes.md", notes, "text/markdown"),
-      file("report.pdf", report, "application/pdf"),
-    ],
+    artifacts: [notesFile, reportFile],
   });
   const web = await journey.start("fixture.web", () => f.startWeb());
   browser = await journey.start("browser.launch", () => chromium.launch());
@@ -60,10 +61,21 @@ test("the item page lists and opens its agent's files, and shows them as no long
   journey.observe(page);
   page.setDefaultTimeout(5000);
   await stubReadiness(page);
+  const reads: string[] = [];
+  page.on("request", (r) => {
+    if (r.url().includes("/artifacts/")) reads.push(r.url());
+  });
   await signIn(page, web, `/tasks/${a.taskId}`);
 
   const evidence = page.locator("#result-evidence");
+  await evidence.getByText("Evidence", { exact: true }).waitFor();
+  // Nothing is read until the Evidence section opens.
+  assert.deepEqual(reads, []);
   await evidence.getByText("Evidence", { exact: true }).click();
+  // Like the images, a file is read once it scrolls into view.
+  await evidence
+    .locator(`[data-record-id="${notesFile.artifactId}"]`)
+    .scrollIntoViewIfNeeded();
   // Markdown renders as text: its HTML is never interpreted.
   await evidence.getByRole("heading", { name: "Findings" }).waitFor();
   assert.equal(await evidence.locator("b").count(), 0);
@@ -78,14 +90,30 @@ test("the item page lists and opens its agent's files, and shows them as no long
   finishTask(f.service, a.taskId);
   const removed = await f.service.removeTaskWorkspace(a.taskId, "manual");
   assert.equal(removed.outcome, "cleaned", JSON.stringify(removed));
+  // A withheld read (503) is not mistaken for a removed file: it keeps Retry.
+  await page.route(`**/artifacts/${notesFile.artifactId}`, (route) =>
+    route.fulfill({ status: 503, body: "{}" }),
+  );
   await page.reload();
   await evidence.getByText("Evidence", { exact: true }).click();
-  const gone = evidence.getByText(artifactUnavailableText(true));
-  await gone.first().waitFor();
-  await evidence.getByRole("button", { name: "Download report.pdf" }).click();
-  await gone.nth(1).waitFor();
+  const notesFigure = evidence.locator(
+      `[data-record-id="${notesFile.artifactId}"]`,
+    ),
+    reportFigure = evidence.locator(
+      `[data-record-id="${reportFile.artifactId}"]`,
+    );
+  await notesFigure.scrollIntoViewIfNeeded();
+  await notesFigure.getByText(artifactUnavailableText(false)).waitFor();
+  await notesFigure
+    .getByRole("button", { name: "Retry recorded preview" })
+    .waitFor();
+  // The PDF's read is a 404 after removal: gone, with no retry.
+  await reportFigure
+    .getByRole("button", { name: "Download report.pdf" })
+    .click();
+  await reportFigure.getByText(artifactUnavailableText(true)).waitFor();
   assert.equal(
-    await evidence.getByRole("button", { name: /Retry/ }).count(),
+    await reportFigure.getByRole("button", { name: /Retry/ }).count(),
     0,
   );
 });

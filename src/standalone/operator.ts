@@ -137,7 +137,8 @@ const API_HEADERS = {
 /** Workspace bytes never render as a page: images load through `<img>`, everything else downloads. */
 const artifactFileHeaders = {
   "content-disposition": "attachment",
-  "content-security-policy": "default-src 'none'; sandbox",
+  "content-security-policy":
+    "default-src 'none'; frame-ancestors 'none'; sandbox",
 };
 
 function writeJson(

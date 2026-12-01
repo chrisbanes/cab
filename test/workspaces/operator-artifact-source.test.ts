@@ -135,6 +135,52 @@ test("a result's text file downloads without rendering, and a symlink leaving th
   }
 });
 
+test("a downloaded file holding a withheld value is refused like text", async (t) => {
+  const s = await startCliService(t);
+  const { token } = await s.issue("read");
+  const seeded = await seedReviewTask(s.f, "Withheld", "Withheld download");
+  const workspace = await s.f.service.taskWorkspace(seeded.taskId);
+  if (workspace?.state !== "ready") throw Error("workspace");
+  const domain = s.f.service.domain();
+  domain.execute({
+    type: "profile.configure",
+    actor: "operator",
+    key: randomUUID(),
+    profileId: seeded.profileId,
+    expectedVersion: Number(domain.profile(seeded.profileId).version),
+    instructions: "leakedvalue",
+  });
+  const bytes = Buffer.concat([
+    Buffer.from([0, 1, 2]),
+    Buffer.from("prefix leakedvalue suffix"),
+  ]);
+  await writeFile(join(workspace.path, "dump.bin"), bytes);
+  const artifactId = randomUUID();
+  seeded.result("Withheld download", {
+    sourceId: seeded.source.sourceId,
+    artifacts: [
+      {
+        artifactId,
+        label: "Dump",
+        role: "evidence",
+        revision: 1,
+        availability: "available",
+        file: {
+          relativePath: "dump.bin",
+          sha256: digest(bytes),
+          mime: "application/octet-stream",
+          size: bytes.byteLength,
+        },
+      },
+    ],
+  });
+  const path = `/api/operator/tasks/${seeded.taskId}/artifacts/${artifactId}`;
+  for (const r of [await s.bearer(token, path), await s.sessionGet(path)]) {
+    assert.equal(r.status, 503);
+    assert.equal(r.headers.get("x-cab-sha256"), null);
+  }
+});
+
 test("a committed artifact is served from the recorded commit once the workspace moves on or is cleaned", async (t) => {
   const s = await startCliService(t);
   const { token } = await s.issue("read");

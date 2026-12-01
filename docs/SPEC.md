@@ -2849,9 +2849,10 @@ Below 1024px nothing changes.
 
 - Give reviewing code changes and inspecting generated outputs equal weight,
   including repository-free task outputs.
-- Preview text/code, Markdown, common raster images and PDFs. Inspection is
+- Preview text/code, Markdown, common raster images and PDFs. The Files tab is
   preview-only: unsupported files remain visible with metadata, without file
-  downloads, workspace export or execution.
+  downloads, workspace export or execution. Only files a result references can
+  be downloaded (see [Files an agent produced](#files-an-agent-produced)).
 - Read result-linked files from the workspace or the result's recorded commit
   and keep no copy, so a file never committed lasts as long as its workspace (see
   [Files an agent produced](#files-an-agent-produced)).
@@ -3034,27 +3035,35 @@ The files an agent produced are the files its results reference: each
 5,000,000 bytes), SHA-256 and type. cab stores no copy
 ([ADR-1039](adr/1039-one-agent-per-task-behind-one-inbox.md)); the item page's
 Evidence lists each file with its label and size and opens it by type. The task
-read carries each file's type and size, never its path:
+read carries each file's type and size, never its path, and only for an artifact
+whose label it discloses. A file is read once it is on screen, such as when the
+Evidence section opens:
 
 | Type | Shown as |
 | --- | --- |
 | `image/png`, `image/jpeg`, `image/gif`, `image/webp` | Inline image |
-| `text/markdown` | Rendered Markdown, without HTML, links or images |
-| `text/plain`, `text/csv`, `application/json` | Text |
-| `application/pdf`, `application/octet-stream` (anything else) | Download |
+| `text/markdown`, up to 1 MiB | Rendered Markdown, without HTML, links or images |
+| `text/plain`, `text/csv`, `application/json`, up to 1 MiB | Text |
+| Larger text, `application/pdf`, `application/octet-stream` (anything else) | Download |
 
-Every file can also be downloaded. A result records a path that is relative and
+Every file can also be downloaded, named after its label's stem in safe characters
+with the extension of its recorded type (`.bin` for `application/octet-stream`). A result records a path that is relative and
 free of `..`; the read resolves it against the workspace's real path and refuses a
 path that leaves the workspace, a symbolic link, anything but a regular file, a
 size or hash that differs from the record, and content that is not its type: the
-image or PDF signature, or UTF-8 text without NUL bytes for the text types.
+image or PDF signature, or UTF-8 text without NUL bytes for the text types. Every
+type but the images is also withheld when its bytes, read as UTF-8, contain a
+value the current disclosure exclusions withhold.
 Responses carry `Content-Disposition: attachment`, `X-Content-Type-Options:
-nosniff` and a sandboxing Content Security Policy, so workspace content never
+nosniff` and a Content Security Policy of `default-src 'none'; frame-ancestors
+'none'; sandbox`, so workspace content never
 renders as a page; HTML and SVG are not supported types.
 
 Files last as long as their workspace. Once the workspace a result ran in is
 removed, the task read marks that result `workspaceRemoved`, and a file its
-recorded commit cannot supply shows "No longer available" rather than an error.
+recorded commit cannot supply, so its read is not found, shows "No longer
+available" rather than an error. Any other failure, such as a withheld read, shows
+that the preview is unavailable and offers a retry.
 
 Workspace cleanup refuses while a result recorded uncommitted changes in a
 repository and that work is neither committed nor delivered, naming the result:

@@ -4,6 +4,7 @@ import { test } from "node:test";
 import type { TaskRead } from "../../src/operator/contracts.js";
 import { artifactFileMimes } from "../../src/core/task-review-contracts.js";
 import {
+  artifactDownloadName,
   artifactFileView,
   artifactUnavailableText,
   missingEvidence,
@@ -144,9 +145,11 @@ test("only pending, undismissed reviews wait on the operator", () => {
   assert.deepEqual(pendingReviews({}), []);
 });
 
-test("a result's files open by type, and a removed workspace reads as no longer available", () => {
+test("a result's files open by type and size, download under a safe name, and read as no longer available once gone", () => {
   assert.deepEqual(
-    Object.fromEntries(artifactFileMimes.map((m) => [m, artifactFileView(m)])),
+    Object.fromEntries(
+      artifactFileMimes.map((m) => [m, artifactFileView(m, 1024 * 1024)]),
+    ),
     {
       "image/png": "image",
       "image/jpeg": "image",
@@ -159,6 +162,22 @@ test("a result's files open by type, and a removed workspace reads as no longer 
       "application/pdf": "download",
       "application/octet-stream": "download",
     },
+  );
+  // Text over the Files tab's 1 MiB text limit downloads instead.
+  assert.equal(artifactFileView("text/markdown", 1024 * 1024 + 1), "download");
+  assert.equal(artifactFileView("image/png", 5_000_000), "image");
+  assert.equal(
+    artifactDownloadName("report.pdf", "application/pdf"),
+    "report.pdf",
+  );
+  assert.equal(
+    artifactDownloadName("../../etc/Résumé: final?", "text/markdown"),
+    "etc_R_sum_ final_.md",
+  );
+  assert.equal(artifactDownloadName("notes.exe", "text/plain"), "notes.txt");
+  assert.equal(
+    artifactDownloadName("///", "application/octet-stream"),
+    "file.bin",
   );
   assert.equal(
     artifactUnavailableText(true),

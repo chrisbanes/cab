@@ -78,18 +78,46 @@ export const pendingReviews = (data: Pick<Data, "resultReviews">) =>
     (r) => r.status === "pending" && r.lifecycle?.status !== "dismissed",
   );
 
+/** Text shown inline at most this size, as the Files tab's text preview (`inspectionLimits.maxTextBytes`). */
+export const maxInlineTextBytes = 1024 * 1024;
+
 /** How the task page opens a file a result references; HTML and SVG are never among the types. */
 export function artifactFileView(
   mime: string,
+  size: number,
 ): "image" | "markdown" | "text" | "download" {
   if (mime.startsWith("image/")) return "image";
+  if (size > maxInlineTextBytes) return "download";
   if (mime === "text/markdown") return "markdown";
   if (mime.startsWith("text/") || mime === "application/json") return "text";
   return "download";
 }
 
-/** Why a referenced file cannot be shown: gone with its workspace, or changed since the result. */
-export const artifactUnavailableText = (workspaceRemoved: boolean) =>
-  workspaceRemoved
+const extensions: Readonly<Record<string, string>> = {
+  "image/png": "png",
+  "image/jpeg": "jpg",
+  "image/gif": "gif",
+  "image/webp": "webp",
+  "text/markdown": "md",
+  "text/plain": "txt",
+  "text/csv": "csv",
+  "application/json": "json",
+  "application/pdf": "pdf",
+};
+
+/** A download's name: the label's stem in safe characters, with the recorded type's extension. */
+export function artifactDownloadName(label: string, mime: string): string {
+  const stem =
+    label
+      .replace(/\.[A-Za-z0-9]{1,5}$/, "")
+      .replace(/[^A-Za-z0-9 ._-]+/g, "_")
+      .replace(/^[ ._]+|[ .]+$/g, "")
+      .slice(0, 100) || "file";
+  return `${stem}.${extensions[mime] ?? "bin"}`;
+}
+
+/** Why a referenced file cannot be shown: gone with its removed workspace, or another failure. */
+export const artifactUnavailableText = (gone: boolean) =>
+  gone
     ? "No longer available. This item's workspace was removed, and cab keeps no copy of files it didn't commit."
     : "Preview unavailable or mismatched. Recorded identity retained.";
