@@ -186,6 +186,9 @@ test("a task workspace timer poll keeps the conversation, position and status qu
   await page.clock.runFor(15000);
   await page.getByText(/^The conversation could not be refreshed/).waitFor();
   assert.ok((await marker(2).count()) > 0);
+  // Every read the poll started finishes failing first; one landing after stop() would succeed
+  // and replace the alert, with its Retry button, mid-click.
+  await page.waitForLoadState("networkidle");
   await unreadable.stop();
   await page.getByRole("button", { name: "Retry", exact: true }).click();
   await page
