@@ -311,7 +311,8 @@ limits. A closed dependent is not woken. If a blocker
 of a dependent waiting this way is cancelled, the dependent shows a **blocker-cancelled**
 intervention until the dependency is removed or the blocker reopens.
 
-A **root task** is one no agent created: one the operator created or an imported issue.
+A **root task** is one no agent created: one the operator created, a schedule's run or an
+imported issue.
 Each task an agent creates records its root: the creating task's root, or the creating task
 itself when that is a root. At most 20 tasks are created beneath one root, directly or
 through tasks they created, and the cap is fixed for every project. Every created task
@@ -319,6 +320,44 @@ counts, open or closed. At the cap the service refuses creation and creates noth
 records a **creation-cap-reached** intervention on the root task while it is open, or
 otherwise on the task whose agent was refused; the refusal names that task. The operator
 can dismiss it, and a later refusal on the same task raises it again.
+
+### Schedules
+
+A **schedule** belongs to a project, the built-in one unless another is chosen. It has a
+name, instructions (up to 16,000 characters), an optional agent and when it's due. The
+agent must be the project's default agent or one of its permitted agents; without one each
+run gets the project's default agent. When a run is due and its named agent is no longer
+permitted or is revoked, that run gets the default agent instead.
+
+Times are written as a 24-hour local time (`HH:MM`), the weekdays it runs on (every day,
+weekdays, or any set of days) and an IANA time zone. The operator UI uses the browser's
+time zone and the CLI the CLI host's, unless `--time-zone` names another. Times follow the
+zone's clock across daylight saving changes: a time repeated when clocks go back runs once,
+at its first occurrence, and a time skipped when clocks go forward runs when the clock
+reaches the same time after the gap (02:30 becomes 03:30).
+
+Each due time creates a new root task, Ready, with the schedule's name as its title and its
+instructions as its outcome, bound to the schedule's agent, in a new conversation. It is
+admitted like any other task, under project pause, capacity, dependencies and the execution
+allowance. The task records the schedule and the time it was due, and the task page marks
+it **Scheduled**. The service checks schedules every 30 seconds and at every scheduler
+wake. A time missed while the service was stopped or the Mac was asleep runs once when cab
+is next awake: several missed times make one run, recorded against the earliest missed
+time and marked **ran late** (`late` in reads). A run that starts two minutes or more
+after its due time is late. Schedules follow the Mac's wall clock: if it jumps forward by
+mistake, the times it passes over run once, late, and a correction back leaves the schedule
+silent until the clock reaches the later time again.
+
+The operator creates, edits, pauses, resumes and deletes schedules in Settings ›
+Schedules, with `cab schedule`, and with the `schedule.create`, `schedule.configure`
+(edits, and `paused`) and `schedule.delete` commands; `GET /api/operator/schedules`
+lists them with their next due time (none while paused or while the project is archived)
+and latest run. Each change names the schedule's
+version. Pausing lets due times pass without a run, and resuming owes only times after
+it; new times likewise apply from the edit, so a time already missed does not run. Deleting
+is irreversible and keeps the tasks the schedule created. A schedule of an archived project
+creates nothing, and its missed times are dropped; deleting the project deletes its
+schedules.
 
 ### Delegated assignments from before removal
 

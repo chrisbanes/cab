@@ -264,6 +264,7 @@ export function operatorRouteAuthority(
       "/api/operator/discovery/gitlab-projects",
       "/api/operator/operations",
       "/api/operator/executions",
+      "/api/operator/schedules",
     ].includes(path) ||
     /^\/api\/operator\/executions\/[^/]+(?:\/(?:inputs|events))?$/.test(path) ||
     /^\/api\/operator\/(?:projects|profiles)\/[^/]+\/configuration$/.test(

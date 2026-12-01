@@ -1098,6 +1098,24 @@ export const projectDeletionInventory = {
     columns: ["taskId", "blockerTaskId", "agentAdded"],
     ownership: "taskId or blockerTaskId in T",
   },
+  schedules: {
+    columns: [
+      "id",
+      "projectId",
+      "version",
+      "name",
+      "instructions",
+      "profileId",
+      "timing",
+      "paused",
+      "dueAfter",
+    ],
+    ownership: "projectId=P",
+  },
+  scheduled_runs: {
+    columns: ["taskId", "scheduleId", "dueAt", "late"],
+    ownership: "taskId in T",
+  },
   agent_created_tasks: {
     columns: ["taskId", "rootTaskId", "creatorTaskId"],
     ownership: "taskId, rootTaskId or creatorTaskId in T",

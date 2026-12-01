@@ -459,6 +459,7 @@ export class OperatorWebBoundary {
     }
     if ([...query].length) throw new OperatorApiError(400, "invalid-input");
     if (path === "/api/operator/runtime") return this.api.readRuntimeSettings();
+    if (path === "/api/operator/schedules") return this.api.readSchedules();
     if (path === "/api/operator/discovery")
       return this.api.readDiscoveryStatus();
     if (path === "/api/operator/claude-token")

@@ -38,6 +38,7 @@ import { RuntimeSettings } from "./recovery.js";
 import { NotificationsSection } from "./notifications.js";
 import { OperatorCredentialsSection } from "./operator-credentials.js";
 import { ReadinessPanel } from "./readiness.js";
+import { SchedulesSettings } from "./schedules.js";
 import { useMediaQuery } from "./use-media-query.js";
 import { useOperatorResource } from "./resource.js";
 import {
@@ -224,6 +225,7 @@ export function SettingsSectionPage(
       projects: ProjectsSettings,
       runtime: RuntimeSettings,
       profiles: AgentsSettings,
+      schedules: SchedulesSettings,
       "github-discovery": DiscoverySettings,
       "gitlab-credentials": GitLabSettings,
       "cli-credentials": OperatorCredentialsSection,

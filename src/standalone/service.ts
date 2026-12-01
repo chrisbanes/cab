@@ -107,9 +107,15 @@ import {
   type CapacityConfigureCommand,
   type CapacityLimits,
   DomainConflictError,
+  DomainNotFoundError,
   DomainPolicyError,
   DomainStore,
 } from "../core/domain.js";
+import {
+  nextDueAt,
+  scheduleLateAfterMs,
+  ScheduleRunTakenError,
+} from "../core/schedules.js";
 import type {
   SandboxLevel,
   SandboxReviewIdentity,
@@ -721,6 +727,11 @@ export interface StandaloneServiceOptions {
   maintenancePass?: Partial<
     Pick<WorkspaceMaintenanceOptions, "measure" | "now" | "every">
   >;
+  /** Test-only: the schedule pass's clock and its periodic wake; production checks every 30 seconds. */
+  schedules?: {
+    now?: () => number;
+    every?: (ms: number, wake: () => void) => () => void;
+  };
   /** Execution diagnostic retention; `cli.ts` passes the environment limits. */
   diagnostics?: {
     limits?: Partial<DiagnosticLimits>;
@@ -747,13 +758,16 @@ export type BackgroundFailureOperation =
   | "scheduler-drain"
   /** Not fatal: a failed maintenance pass is retried on the next wake. */
   | "workspace-maintenance"
+  /** Not fatal: one schedule that fails is reported and skipped; the others still run. */
+  | "schedule-pass"
   | "safe-shutdown";
 
 export type BackgroundFailureCode =
   | "unexpected-background-failure"
   | "shutdown-failed"
   | "diagnostic-writer-failed"
-  | "workspace-maintenance-failed";
+  | "workspace-maintenance-failed"
+  | "schedule-failed";
 
 export interface BackgroundFailureDiagnostic {
   serviceId: string;
@@ -2092,6 +2106,16 @@ export class StandaloneService {
         });
         this.maintenance.start();
       }
+      // A timer is late after sleep, so a short period finds a time missed while asleep soon after waking.
+      const scheduleWake = () =>
+        void this.observeBackgroundFailure(
+          generation,
+          "domain-wake",
+          async () => this.runDueSchedules(),
+        );
+      if (this.options.schedules?.every)
+        this.options.schedules.every(30_000, scheduleWake);
+      else this.timers.add(setInterval(scheduleWake, 30_000).unref());
       this.sweepConversationArchives(generation);
       this.timers.add(
         setInterval(
@@ -9575,6 +9599,123 @@ export class StandaloneService {
     }
   }
 
+  /** The clock schedules are due by. */
+  scheduleNow(): number {
+    return (this.options.schedules?.now ?? Date.now)();
+  }
+
+  /**
+   * Creates one root task for each schedule that is due. Times missed while the service was
+   * stopped or the Mac asleep make one run, marked late; an archived project's are dropped.
+   */
+  private runningSchedules = false;
+  /** Schedules whose failure this generation already reported, so a bad row reports once. */
+  private readonly reportedSchedules = new Set<string>();
+
+  private runDueSchedules(): void {
+    const generation = this.generation;
+    // A run's task.create wakes the scheduler again; that nested pass would read stale rows.
+    if (!this.current || !generation || this.runningSchedules) return;
+    this.runningSchedules = true;
+    try {
+      const { domain } = this.current;
+      const now = this.scheduleNow();
+      const schedules = domain.schedules();
+      for (const id of schedules.ids())
+        try {
+          this.runSchedule(domain, schedules, id, now);
+        } catch (error) {
+          if (this.reportedSchedules.has(id)) continue;
+          this.reportedSchedules.add(id);
+          void this.writeBackgroundDiagnostic(generation, {
+            serviceId: generation.id,
+            incident: generation.incident,
+            operation: "schedule-pass",
+            errorCode: "schedule-failed",
+            error: sanitizeError(error, this.failureExclusions()),
+          }).catch(() => {});
+        }
+    } finally {
+      this.runningSchedules = false;
+    }
+  }
+
+  private runSchedule(
+    domain: DomainStore,
+    schedules: ReturnType<DomainStore["schedules"]>,
+    id: string,
+    now: number,
+  ): void {
+    const schedule = schedules.get(id);
+    if (!schedule || schedule.paused) return;
+    const since = schedule.dueAfter;
+    if (since === null) {
+      schedules.setDueAfter(schedule.id, now);
+      return;
+    }
+    const dueAt = nextDueAt(schedule.timing, since);
+    if (dueAt > now) return;
+    const project = domain.project(schedule.projectId);
+    if (project.archived === 1) {
+      schedules.setDueAfter(schedule.id, now);
+      return;
+    }
+    // An agent no longer permitted leaves the run to the project's default agent.
+    const agent =
+      schedule.profileId &&
+      domain.profile(schedule.profileId).revoked !== 1 &&
+      (project.leadProfileId === schedule.profileId ||
+        domain
+          .permittedAgents(schedule.projectId)
+          .candidateProfileIds.includes(schedule.profileId))
+        ? schedule.profileId
+        : null;
+    const taskId = randomUUID();
+    try {
+      domain.execute(
+        {
+          type: "task.create",
+          key: randomUUID(),
+          actor: "operator",
+          projectId: schedule.projectId,
+          taskId,
+          title: schedule.name,
+          outcome: schedule.instructions,
+          ready: true,
+          ...(agent
+            ? {
+                initialAssignment: {
+                  assignmentId: randomUUID(),
+                  profileId: agent,
+                },
+              }
+            : {}),
+        },
+        () =>
+          schedules.recordRun(
+            schedule.id,
+            taskId,
+            dueAt,
+            now - dueAt >= scheduleLateAfterMs,
+            since,
+            now,
+          ),
+      );
+    } catch (error) {
+      if (error instanceof ScheduleRunTakenError) return;
+      // A refused run is dropped rather than retried every pass.
+      if (
+        !(
+          error instanceof DomainConflictError ||
+          error instanceof DomainPolicyError ||
+          error instanceof DomainNotFoundError
+        )
+      )
+        throw error;
+      schedules.setDueAfter(schedule.id, now);
+    }
+  }
+
   private async wakeScheduler(
     refusalRebindPass = 0,
     generation = this.generation,
@@ -9583,6 +9724,8 @@ export class StandaloneService {
       return;
     // Unpublished during start-up, so start-up wakes cannot admit work.
     if (!this.current) return;
+    // Catches times missed while stopped, and starts edited or resumed schedules from now.
+    this.runDueSchedules();
     // Never rejects; a pass already running runs once more after it.
     void this.current.statusMappingWriter.run();
     // A cleared hold (Resume, a settled callback) can let a held turn release now.

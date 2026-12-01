@@ -778,6 +778,22 @@ name, version and preview digest. The service rechecks every confirmation atomic
      TASK_ID --agent-decides` hands it back, keeping its value. Neither takes
      `--expected-version`: they leave the task's version alone. `task get` prints
      `Priority:` and, while snoozed, `Snoozed: until TIME`.
+   - `schedule list` (either scope) prints each schedule's id, name, times, next due time
+     (`paused` while paused) and version. `schedule create [--project ID] --name N
+     (--instructions TEXT|- | --instructions-file FILE) --at HH:MM [--days
+     daily|weekdays|mon,tue,...] [--time-zone ZONE] [--agent PROFILE_ID]` creates one,
+     in the built-in project without `--project`; `--days` defaults to `daily` and
+     `--time-zone` to the CLI host's IANA zone. `schedule edit SCHEDULE_ID
+     [--expected-version N] [--name N] [--instructions ...] [--at HH:MM] [--days ...]
+     [--time-zone ZONE] [--agent PROFILE_ID|default]` changes the given fields, keeping
+     the rest of the times; `schedule pause|resume SCHEDULE_ID [--expected-version N]`
+     and `schedule delete SCHEDULE_ID [--expected-version N]` complete the set. Every
+     form takes `[--request-id UUID]`. A time, day list or zone that doesn't parse is
+     `invalid-input` before anything is sent; `--agent` follows `task create`'s rule.
+     Without `--expected-version` a change sends the version `schedule list` reads, and
+     a stale one is `conflict` (exit 4) naming the current version. A new schedule's id
+     is derived from the request key. Deleting cannot be undone, and keeps the items
+     the schedule created.
    - `task message TASK_ID --to ASSIGNMENT_ID --expected-version N --message-file
      FILE` addresses a pending or running assignment for its next eligible turn; it
      admits no work. A completed project lead is refused with a pointer to `task

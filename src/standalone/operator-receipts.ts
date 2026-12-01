@@ -296,6 +296,22 @@ export function commandReceipt(
             ready: outcome.result.ready === 1,
           },
         };
+      case "schedule.create":
+      case "schedule.configure":
+      case "schedule.delete":
+        return {
+          kind: "schedule" as const,
+          key,
+          recorded: true as const,
+          scheduleId: outcome.result.id,
+          projectId: outcome.result.projectId,
+          version: outcome.result.version,
+          state: outcome.result.deleted
+            ? ("deleted" as const)
+            : outcome.result.paused
+              ? ("paused" as const)
+              : ("active" as const),
+        };
       case "assignment.create":
         // These domain commands have no public operator receipt contract here yet.
         throw new ReceiptShapeError();

@@ -117,6 +117,11 @@ import {
   syncDependentsOf,
 } from "./dependency-records.js";
 import { TaskReviewStore } from "./task-review.js";
+import {
+  ScheduleStore,
+  scheduleTimingSchema,
+  schedulesTable,
+} from "./schedules.js";
 
 export {
   DomainConflictError,
@@ -332,6 +337,42 @@ const commandSchema = z.discriminatedUnion("type", [
       skills: profileSkillsSchema.optional(),
       // Null clears it. Alone, it changes no revision; see `avatarOnly`.
       avatar: agentAvatarSchema.nullable().optional(),
+    })
+    .strict(),
+  z
+    .object({
+      ...commandBase,
+      type: z.literal("schedule.create"),
+      projectId: id,
+      scheduleId: id,
+      name: label,
+      instructions: prose.min(1),
+      /** Null runs each task with the project's default agent. */
+      agentProfileId: id.nullable(),
+      timing: scheduleTimingSchema,
+    })
+    .strict(),
+  z
+    .object({
+      ...commandBase,
+      type: z.literal("schedule.configure"),
+      projectId: id,
+      scheduleId: id,
+      expectedVersion: z.number().int().positive(),
+      name: label.optional(),
+      instructions: prose.min(1).optional(),
+      agentProfileId: id.nullable().optional(),
+      timing: scheduleTimingSchema.optional(),
+      paused: z.boolean().optional(),
+    })
+    .strict(),
+  z
+    .object({
+      ...commandBase,
+      type: z.literal("schedule.delete"),
+      projectId: id,
+      scheduleId: id,
+      expectedVersion: z.number().int().positive(),
     })
     .strict(),
   z
@@ -975,6 +1016,7 @@ export class DomainStore {
           taskId TEXT PRIMARY KEY REFERENCES domain_tasks(id),
           generation INTEGER NOT NULL CHECK(generation > 0)
         );
+        ${schedulesTable}
         CREATE TABLE IF NOT EXISTS command_receipts (
           scope TEXT NOT NULL, key TEXT NOT NULL, payloadHash TEXT NOT NULL,
           result TEXT NOT NULL, PRIMARY KEY(scope, key)
@@ -1835,6 +1877,10 @@ export class DomainStore {
         );
       }
     return outcome.outcome;
+  }
+
+  schedules(): ScheduleStore {
+    return new ScheduleStore(this.db);
   }
 
   project(projectId: string): Row {
@@ -3331,6 +3377,78 @@ export class DomainStore {
         this.snapshotProfile(command.profileId);
         return this.profile(command.profileId);
       }
+      case "schedule.create": {
+        this.operator(command);
+        this.project(command.projectId);
+        if (
+          this.one("SELECT 1 FROM schedules WHERE id = ?", command.scheduleId)
+        )
+          throw new DomainConflictError("Schedule identity already exists");
+        if (command.agentProfileId)
+          this.assertScheduleAgent(command.projectId, command.agentProfileId);
+        this.db
+          .prepare(
+            "INSERT INTO schedules (id, projectId, version, name, instructions, profileId, timing, paused, dueAfter) VALUES (?, ?, 1, ?, ?, ?, ?, 0, NULL)",
+          )
+          .run(
+            command.scheduleId,
+            command.projectId,
+            command.name,
+            command.instructions,
+            command.agentProfileId,
+            canonical(command.timing),
+          );
+        return this.scheduleResult(command.scheduleId, false);
+      }
+      case "schedule.configure":
+      case "schedule.delete": {
+        this.operator(command);
+        const current = this.required(
+          "SELECT version, projectId FROM schedules WHERE id = ?",
+          command.scheduleId,
+        );
+        this.projectMatch(current, command.projectId);
+        this.version(current, command.expectedVersion);
+        if (command.type === "schedule.delete") {
+          const result = this.scheduleResult(command.scheduleId, true);
+          // Its runs stay: their tasks keep the schedule's id, which no longer resolves.
+          this.db
+            .prepare("DELETE FROM schedules WHERE id = ?")
+            .run(command.scheduleId);
+          return result;
+        }
+        if (command.agentProfileId)
+          this.assertScheduleAgent(command.projectId, command.agentProfileId);
+        const sets: string[] = ["version = version + 1"];
+        const values: (string | number | null)[] = [];
+        if (command.name !== undefined) {
+          sets.push("name = ?");
+          values.push(command.name);
+        }
+        if (command.instructions !== undefined) {
+          sets.push("instructions = ?");
+          values.push(command.instructions);
+        }
+        if (command.agentProfileId !== undefined) {
+          sets.push("profileId = ?");
+          values.push(command.agentProfileId);
+        }
+        if (command.timing !== undefined) {
+          sets.push("timing = ?");
+          values.push(canonical(command.timing));
+        }
+        if (command.paused !== undefined) {
+          sets.push("paused = ?");
+          values.push(Number(command.paused));
+        }
+        // New times, a pause or a resume owe only times after the service next sees it.
+        if (command.timing !== undefined || command.paused !== undefined)
+          sets.push("dueAfter = NULL");
+        this.db
+          .prepare(`UPDATE schedules SET ${sets.join(", ")} WHERE id = ?`)
+          .run(...values, command.scheduleId);
+        return this.scheduleResult(command.scheduleId, false);
+      }
       case "permitted-agents.configure": {
         this.operator(command);
         this.project(command.projectId);
@@ -4241,6 +4359,27 @@ export class DomainStore {
   private operator(command: { actor: "operator" | "agent" }): void {
     if (command.actor !== "operator")
       throw new DomainPolicyError("forbidden", "Operator authority required");
+  }
+
+  /** A schedule's agent must be an active default or permitted agent of its project. */
+  private assertScheduleAgent(projectId: string, profileId: string): void {
+    this.activeProfile(profileId);
+    if (
+      this.project(projectId).leadProfileId !== profileId &&
+      !this.permittedAgents(projectId).candidateProfileIds.includes(profileId)
+    )
+      throw new DomainPolicyError(
+        "forbidden",
+        "Agent is not permitted for this project. Add it in Permitted agents in project Settings.",
+      );
+  }
+
+  private scheduleResult(scheduleId: string, deleted: boolean) {
+    const row = this.required(
+      "SELECT id, projectId, version, paused FROM schedules WHERE id = ?",
+      scheduleId,
+    );
+    return { ...row, deleted: Number(deleted) };
   }
 
   /** The operator, or an agent acting for a task in the command's project. */

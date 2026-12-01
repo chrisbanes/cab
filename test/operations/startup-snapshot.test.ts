@@ -858,14 +858,22 @@ function restoreDraftingSchema25(db: DatabaseSync) {
     DROP TABLE drafting_runs_new;`);
 }
 
+/** Undo level 47, which added only the schedule tables. */
+function undoSchedules(db: DatabaseSync) {
+  db.exec(
+    "DROP TABLE IF EXISTS schedules; DROP TABLE IF EXISTS scheduled_runs;",
+  );
+}
+
 /** Undo level 46, which added only each task's priority, who set it and its snooze end. */
 function undoSnoozePriority(db: DatabaseSync) {
+  undoSchedules(db);
   db.exec(`ALTER TABLE domain_tasks DROP COLUMN priority;
     ALTER TABLE domain_tasks DROP COLUMN prioritySetBy;
     ALTER TABLE domain_tasks DROP COLUMN snoozedUntil;`);
 }
 
-/** Undo level 46; levels 45 and 44 changed only data, 44 adding the built-in project's rows. */
+/** Undo levels 47 and 46; levels 45 and 44 changed only data, 44 adding the built-in project's rows. */
 function undoBuiltInProject(db: DatabaseSync) {
   undoSnoozePriority(db);
   for (const table of [
@@ -1120,6 +1128,8 @@ function restoreRequestSchema21(db: DatabaseSync) {
 
 /** The schema digest each migration level created. Append an entry with every level bump. */
 const SCHEMA_PINS: Record<number, string> = {
+  // Schedules and the root tasks their runs created.
+  47: "cd3f51440087e7645c650abdb355089c9e29c8f6fcb555a6a9a9093f9a72c81f",
   // Each task's priority, who set it, and when its snooze ends.
   46: "aa58e21cd7ca8ce2656bf491ab063d8c5f0cdc4049f215301c47bb10d8de48c9",
   // Data only: guarded PR bindings become agent-owned change requests.
@@ -2433,6 +2443,21 @@ test("snooze and priority migration snapshots level 45 and leaves every task at 
     } finally {
       after.close();
     }
+  } finally {
+    dirs.cleanup();
+  }
+});
+
+test("schedule migration snapshots level 46 and adds the empty schedule tables", async () => {
+  const dirs = layout();
+  try {
+    await run(dirs.data, 46);
+    const before = new DatabaseSync(join(dirs.data, "standalone.sqlite"));
+    undoSchedules(before);
+    before.close();
+    await run(dirs.data);
+    assert.equal(readStartupState(dirs.data)?.snapshot?.from, 46);
+    assert.equal(schemaDigest(dirs.data), SCHEMA_PINS[47]);
   } finally {
     dirs.cleanup();
   }

@@ -18,6 +18,7 @@ const routes = {
   projects: "/settings/projects",
   runtime: "/settings/runtime",
   profiles: "/settings/agents",
+  schedules: "/settings/schedules",
   "github-discovery": "/settings/github-discovery",
   "gitlab-credentials": "/settings/gitlab-credentials",
   "cli-credentials": "/settings/cli-credentials",

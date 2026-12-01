@@ -445,6 +445,16 @@ export const projectDeletionStatements = [
     sql: "DELETE FROM lead_text_confirmed WHERE assignmentId IN (SELECT value FROM json_each(:assignments)) OR workId IN (SELECT value FROM json_each(:work))",
   },
   {
+    table: "scheduled_runs",
+    where: "taskId IN (SELECT value FROM json_each(:tasks))",
+    sql: "DELETE FROM scheduled_runs WHERE taskId IN (SELECT value FROM json_each(:tasks))",
+  },
+  {
+    table: "schedules",
+    where: "projectId = :projectId",
+    sql: "DELETE FROM schedules WHERE projectId = :projectId",
+  },
+  {
     table: "agent_created_tasks",
     where:
       "taskId IN (SELECT value FROM json_each(:tasks)) OR rootTaskId IN (SELECT value FROM json_each(:tasks)) OR creatorTaskId IN (SELECT value FROM json_each(:tasks))",

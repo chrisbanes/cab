@@ -1,3 +1,4 @@
+import { scheduledRunLabel } from "./schedule-presentation.js";
 import { randomUUID } from "./browser-crypto.js";
 import { AgentChip } from "./agent-chip.js";
 import { Ellipsis } from "lucide-react";
@@ -394,6 +395,11 @@ export function TaskStrip({
           </a>
         ) : (
           <span className="task-source-chip">{identity.label}</span>
+        )}
+        {data.scheduledRun && (
+          <span className="task-source-chip">
+            {scheduledRunLabel(data.scheduledRun)}
+          </span>
         )}
         <AgentChip className="task-strip-lead" agent={data.lead} />
       </div>
