@@ -1102,8 +1102,8 @@ checkout is written; its config sets `gc.auto=0`, `maintenance.auto=false` and
 `core.logAllRefUpdates=true`. Each task turn, in Codex and in Claude Code, can also write
 the managed repository's `objects/` and `reftable/` and the worktree's own
 `worktrees/<name>/` directory. The root, `config`, `info/` and hooks stay read-only. A
-task's branches and commits live only in the managed repository; delivery pushes the
-worktree's commits through `cab_external_action` as before. Git 2.45 or later is required
+task's branches and commits live in the managed repository until its agent pushes them
+from the worktree with the service user's own Git login; cab pushes nothing. Git 2.45 or later is required
 for reftable; with an older Git, provisioning fails with the reason on the task.
 
 A managed repository that no longer matches (it is not bare, not reftable, or its
@@ -1535,13 +1535,13 @@ before.
 
 ### Delivery configuration
 
-Each task's agent delivers its own change: it pushes its branch, opens the pull or merge request with `gh` or `glab` and registers it with cab, and cab completes the task once every registered request has merged. Open project Settings → Delivery to set what cab itself may write: the credential, the branch prefix and scoped grants for issue comments and edits, task publication (issue creation, Project items and fields) and branch pushes. A project chooses no completion mode, merge method or required checks; the code host's own branch rules apply to the agent's change request.
+Each task's agent delivers its own change: it pushes its branch, opens the pull or merge request with `gh` or `glab` and registers it with cab, and cab completes the task once every registered request has merged. Open project Settings → Delivery to set what cab itself may write: the credential and scoped grants for issue comments and edits and task publication (issue creation, Project items and fields). cab pushes nothing, so there are no branch grants or branch prefix. A project chooses no completion mode, merge method or required checks; the code host's own branch rules apply to the agent's change request.
 
 **Delivery credential.** A GitHub project's delivery credential is the detected GitHub CLI account (`gh:github.com`) or an environment variable (`env:NAME`); the tab shows whether it is usable and why not. A `gh:github.com` credential is read afresh on every delivery action and read, never cached or stored, and is excluded by name and value from agent environments like a source credential. Agents running as the same OS user can reach this host's GitHub CLI login, and cab adds no separate sandbox. Restart the service after adding a credential that a running runtime already inherits. GitLab repositories use the installation's GitLab credential.
 
-**Defaults and upgrade.** Guided setup grants `branch.push` on each repository it links, which cab needs to push a finished task's committed work when it removes the workspace, and, with a signed-in GitHub CLI, `gh:github.com` as the delivery credential, stated before Create; the HTML fallback and `cab project prepare-create` record nothing. On the first start of this version, each stored delivery policy keeps its credential, branch prefix and the grants a project still configures; its completion mode, merge methods, required checks and agents' grants are dropped, at the same policy version. A Delivery tab left open across the upgrade can't save (it is refused as invalid input and writes nothing): reload the page, which discards its unsaved draft. A save recorded before the upgrade is not replayed; check its outcome by its operation. Before reverting to older code, restore the pre-upgrade startup snapshot: older code cannot read the settled policy.
+**Defaults and upgrade.** Guided setup grants nothing and, with a signed-in GitHub CLI, records `gh:github.com` as the delivery credential, stated before Create; the HTML fallback and `cab project prepare-create` record nothing. On the first start of this version, each stored delivery policy keeps its credential and the grants a project still configures; its completion mode, merge methods, required checks, branch prefix and agents' and branch grants are dropped, at the same policy version. A Delivery tab left open across the upgrade can't save (it is refused as invalid input and writes nothing): reload the page, which discards its unsaved draft. A save recorded before the upgrade is not replayed; check its outcome by its operation. Before reverting to older code, restore the pre-upgrade startup snapshot: older code cannot read the settled policy.
 
-**CLI.** `cab delivery configure PROJECT_ID` writes a change document with `--credential-ref env:NAME|gh:github.com|none` and `--branch-prefix PREFIX` or `--branch-prefix-default`; `cab project apply --file` sends it. The saved grants are kept.
+**CLI.** `cab delivery configure PROJECT_ID` writes a change document with `--credential-ref env:NAME|gh:github.com|none`; `cab project apply --file` sends it. The saved grants are kept.
 
 ### Build and authenticate from a checkout
 

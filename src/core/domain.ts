@@ -3012,7 +3012,6 @@ export class DomainStore {
         if (command.deliveryDefault)
           new DeliveryStore(this.db).recordDefaultWithinTransaction(
             command.projectId,
-            repositories.map((repository) => repository.repositoryId),
             command.deliveryDefault.credentialRef ?? null,
           );
         return this.project(command.projectId);

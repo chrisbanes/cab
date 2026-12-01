@@ -3774,37 +3774,6 @@ function Changes({
         </>
       )}
       {d?.unregisteredPr && <p>{d.unregisteredPr}</p>}
-      {d?.branches.map((b) => (
-        <p key={`${b.repositoryName}:${b.branch}`}>
-          {b.repositoryName} · branch {b.branch ?? "withheld"} ·{" "}
-          {b.lastPushedSha ? (
-            <>
-              pushed <ShortId value={b.lastPushedSha} />
-            </>
-          ) : (
-            "not pushed yet"
-          )}{" "}
-          {b.outsideHeadSha && (
-            <StatusBadge tone="warning">
-              {/^0+$/.test(b.outsideHeadSha) ? (
-                "Branch deleted"
-              ) : (
-                <>
-                  Outside push <ShortId value={b.outsideHeadSha} />
-                </>
-              )}
-            </StatusBadge>
-          )}
-        </p>
-      ))}
-      {d && d.branches.length > 0 && (
-        <p>
-          cab assigns and pushes these. A head it did not push is flagged, and
-          cab will not push that branch again until it returns to cab's last
-          push, or the lead adopts that head or overwrites it with your
-          approval.
-        </p>
-      )}
       {d?.changeRequests && d.changeRequests.length > 0 && (
         <div className="registered-change-requests">
           <h4>{registeredChangeRequestsHeading(d.changeRequests.length)}</h4>

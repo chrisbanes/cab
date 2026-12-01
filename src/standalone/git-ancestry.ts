@@ -1,19 +1,6 @@
 import { createHash } from "node:crypto";
 import { runGit } from "./git-process.js";
 import type { GitChildObserver } from "./git-process.js";
-import type { PushVerification } from "./github-delivery.js";
-import { parseFilterDriverNames } from "./workspace-comparison.js";
-
-/** The repository's task worktree and the commit its configured base ref resolved to at provisioning. */
-export interface PushWorkspace {
-  workspacePath: string;
-  baseCommit: string | null;
-  /** The worktree's common directory, and whether it is cab's managed repository. */
-  commonDirectory: string | null;
-  managed: boolean;
-  /** The branch a remote base resolved to when the workspace was created. */
-  baseBranch: string | null;
-}
 
 const bounds = {
   timeoutMs: 30_000,
@@ -149,78 +136,4 @@ export function verifierGit(
     await observer.afterChild(sequence, result);
     return result;
   };
-}
-
-/**
- * Offline (no transport) proof that `commitSha` is the task's own work: reachable from the worktree's
- * `HEAD` and descended from the base commit the workspace was provisioned at, with every ancestry proved
- * from hash-verified commit objects. Null when it is not, or when Git cannot say. Uncommitted entries are
- * only counted; they are never pushed.
- */
-export async function verifyTaskPush(
-  workspace: Pick<PushWorkspace, "workspacePath" | "baseCommit">,
-  commitSha: string,
-  lastPushedSha: string | null,
-  signal?: AbortSignal,
-): Promise<PushVerification | null> {
-  const { workspacePath, baseCommit } = workspace;
-  const git = verifierGit(workspacePath, signal);
-  if (!oid.test(commitSha) || !baseCommit) return null;
-  const head = await git(["rev-parse", "--verify", "HEAD"]);
-  if (head.status !== "ok") return null;
-  const headSha = head.stdout.toString("utf8").trim();
-  if ((await provedAncestor(git, commitSha, headSha)) !== true) return null;
-  if ((await provedAncestor(git, baseCommit, commitSha)) !== true) return null;
-  // A last push Git cannot place (for example a missing object) is not a fast-forward.
-  const descendsFromLastPushed =
-    lastPushedSha === null
-      ? null
-      : (await provedAncestor(git, lastPushedSha, commitSha)) === true;
-  const uncommitted = await countUncommitted(git);
-  if (uncommitted === null) return null;
-  return {
-    workspacePath,
-    uncommittedEntries: uncommitted,
-    descendsFromLastPushed,
-  };
-}
-
-/** `git status` with every configured clean/process filter driver neutralised, as workspace comparison does. */
-async function countUncommitted(git: Git): Promise<number | null> {
-  const drivers = async () => {
-    const read = await git([
-      "config",
-      "--null",
-      "--name-only",
-      "--get-regexp",
-      "^filter\\..*\\.(clean|process)$",
-    ]);
-    // Exit 1 is "no such key": no drivers.
-    if (read.status === "exit" && read.exitCode === 1) return [];
-    if (read.status !== "ok") return null;
-    const parsed = parseFilterDriverNames(read.stdout);
-    return parsed.ok ? parsed.drivers : null;
-  };
-  const before = await drivers();
-  if (!before) return null;
-  const overrides = before.flatMap((driver) => [
-    "-c",
-    `filter.${driver}.clean=`,
-    "-c",
-    `filter.${driver}.process=`,
-    "-c",
-    `filter.${driver}.required=false`,
-  ]);
-  const status = await git([
-    ...overrides,
-    "status",
-    "--ignore-submodules=dirty",
-    "--porcelain=v1",
-    "-z",
-  ]);
-  if (status.status !== "ok") return null;
-  // A driver that appeared while status ran could have run unneutralised.
-  const after = await drivers();
-  if (!after || JSON.stringify(after) !== JSON.stringify(before)) return null;
-  return status.stdout.toString("utf8").split("\0").filter(Boolean).length;
 }

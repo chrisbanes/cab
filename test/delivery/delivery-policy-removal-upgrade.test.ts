@@ -35,7 +35,7 @@ const legacyPolicy = {
   ],
 };
 
-test("upgrading keeps a policy's credential, branch prefix and the grants a project still configures, at its version", async () => {
+test("upgrading keeps a policy's credential and the grants a project still configures, at its version", async () => {
   const f = await createReleaseDeliveryFixture();
   try {
     const receiptKey = randomUUID();
@@ -57,9 +57,9 @@ test("upgrading keeps a policy's credential, branch prefix and the grants a proj
           credentialConfigured: true,
         }),
       );
-      // As a database from before the upgrade: the settlement has not run.
+      // As a database from before the upgrade: the settlements have not run.
       db.prepare(
-        "DELETE FROM delivery_migrations WHERE migrationId='agent-policy-removed-v1'",
+        "DELETE FROM delivery_migrations WHERE migrationId IN ('agent-policy-removed-v1','branch-delivery-removed-v1')",
       ).run();
     });
     // The lead's first turn ends, so nothing holds the restart.
@@ -70,8 +70,7 @@ test("upgrading keeps a policy's credential, branch prefix and the grants a proj
     assert.deepEqual(f.service.delivery().configuration(f.projectId), {
       version: 7,
       credentialRef: "env:LEGACY_DELIVERY",
-      branchPrefix: "cab/",
-      grants: [comment, push],
+      grants: [comment],
     });
     const api = new OperatorApi(f.service);
     const read = (await api.readProjectConfiguration(f.projectId)).data
@@ -93,7 +92,7 @@ test("upgrading keeps a policy's credential, branch prefix and the grants a proj
       key: randomUUID(),
       projectId: f.projectId,
       expectedVersion: 7,
-      branchPrefix: "work/",
+      credentialRef: "env:LATER_DELIVERY",
       grants: [comment],
     });
     assert.equal(f.service.delivery().configuration(f.projectId).version, 8);
@@ -133,10 +132,10 @@ test("a policy the upgrade cannot settle, or cannot read, is left as it is and t
         )
         .run(projectId, json);
     seed(settled!, JSON.stringify(legacyPolicy));
-    // Branch adoption is only grantable with approval, so this kept grant fits no current policy.
+    // A kept grant with no repository fits no current policy.
     const adoptAllowed = JSON.stringify({
       ...legacyPolicy,
-      grants: [{ action: "branch.adopt", repositoryId: "R1", mode: "allow" }],
+      grants: [{ action: "issue.comment", repositoryId: "", mode: "allow" }],
     });
     seed(unsettled!, adoptAllowed);
     seed(unreadable!, "{not json");
@@ -146,7 +145,7 @@ test("a policy the upgrade cannot settle, or cannot read, is left as it is and t
     ).run();
 
     delivery.migrate();
-    assert.deepEqual(delivery.configuration(settled!).grants, [comment, push]);
+    assert.deepEqual(delivery.configuration(settled!).grants, [comment]);
     const raw = (projectId: string) =>
       (
         db

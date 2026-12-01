@@ -21,25 +21,12 @@ import {
   nextPageLink,
 } from "./github-http.js";
 import {
-  type AdoptFunction,
   type BranchFetch,
   type FetchBranchFunction,
-  adoptOutsideHead,
   fetchBranchHead,
 } from "./git-fetch.js";
-import { type PushOutcome, pushTaskCommit } from "./git-push.js";
 import type { CodeHostDeliveryProvider } from "./code-host.js";
 import type { IssueTrackerWriter } from "./issue-tracker.js";
-import {
-  type BranchRemote,
-  type BranchRemotes,
-  PublicationRefusal,
-  type PublicationTarget,
-  adoptBranchHead,
-  branchPreflight,
-  inspectBranchHead,
-  publishBranch,
-} from "./branch-delivery.js";
 import {
   actionObservationSchema,
   prObservationSchema,
@@ -72,37 +59,6 @@ export type ClosedIssueInspection =
         closerPrNodeId: string | null;
       } | null;
     };
-/** Offline facts about a push's commit in the task worktree, established before any network call. */
-export interface PushVerification {
-  workspacePath: string;
-  /** Changed or untracked worktree entries; they are never pushed. */
-  uncommittedEntries: number;
-  /** Whether the commit descends from the last commit cab pushed; null before the first push. */
-  descendsFromLastPushed: boolean | null;
-}
-export interface PublicationContext extends PushVerification {
-  /** The task's assigned branch, and the commit cab last pushed to it. */
-  branch: string;
-  lastPushedSha: string | null;
-  /** The approved outside head an overwrite replaces (git's all-zero id for a deleted branch). */
-  outsideHeadSha?: string;
-  /** A later attempt of an operation whose earlier attempt may have landed late. */
-  retry: boolean;
-  /** Where the proposed commit's merge with its change request target is checked. */
-  target: PublicationTarget;
-}
-/** Offline facts for adopting an outside head: the task's branch, last push, worktree and provisioned base. */
-export interface AdoptionContext {
-  branch: string;
-  lastPushedSha: string | null;
-  workspacePath: string;
-  baseCommit: string;
-}
-export type { AdoptFunction } from "./git-fetch.js";
-export { PublicationRefusal };
-export type PushFunction = (
-  request: Parameters<typeof pushTaskCommit>[0],
-) => Promise<PushOutcome>;
 /** An operator edit whose expected text is no longer what the issue shows on GitHub. */
 export class IssueChangedRefusal extends Error {
   readonly reason = issueChangedReason;
@@ -174,20 +130,6 @@ export interface GitHubDeliveryRequestBoundary {
   readonly fixtureRole?: "script" | "service";
   assertCurrent?(request?: GitHubDeliveryRequest): void;
   readonly fixtureMergeApiVersion?: "2026-03-10" | undefined;
-  afterGit?(
-    operation: "prove" | "adopt",
-    request: Readonly<Record<string, unknown>>,
-    result: unknown,
-  ): Promise<void>;
-  beforeGit?(
-    operation: "prove" | "adopt",
-    request: Readonly<Record<string, unknown>>,
-  ): Promise<{
-    executable: string;
-    maxFetchBytes: number;
-    signal: AbortSignal;
-    fixtureBoundary: import("./git-fetch.js").FixtureGitFetchBoundary;
-  }>;
   afterResponse?(
     request: GitHubDeliveryRequest,
     response: Response,
@@ -207,8 +149,6 @@ export class GitHubHttpDeliveryProvider
   constructor(
     credential: string | (() => Promise<string | undefined>),
     private readonly fetcher: typeof fetch = fetch,
-    private readonly push: PushFunction = pushTaskCommit,
-    private readonly adopt: AdoptFunction = adoptOutsideHead,
     private readonly host = "github.com",
     private readonly requestBoundary?: GitHubDeliveryRequestBoundary,
     private readonly fetchBranchFunction: FetchBranchFunction = fetchBranchHead,
@@ -436,29 +376,6 @@ export class GitHubHttpDeliveryProvider
     )
       throw new Error("provider-issue-mismatch");
     return value;
-  }
-  private async ref(path: string, ref: string): Promise<string> {
-    const value = z
-      .object({ ref: name, object: z.object({ sha }) })
-      .parse(
-        (
-          await this.request(
-            `${path}/git/ref/heads/${ref.split("/").map(encodeURIComponent).join("/")}`,
-          )
-        ).json,
-      );
-    if (value.ref !== `refs/heads/${ref}`)
-      throw new Error("provider-ref-mismatch");
-    return value.object.sha;
-  }
-  /** The branch's head, or null when the branch does not exist. */
-  private async optionalRef(path: string, ref: string): Promise<string | null> {
-    try {
-      return await this.ref(path, ref);
-    } catch (error) {
-      if (error instanceof ProviderFailure && error.status === 404) return null;
-      throw error;
-    }
   }
   async inspectClosedIssue(target: {
     repositoryId: string;
@@ -901,33 +818,25 @@ export class GitHubHttpDeliveryProvider
       reviewThreads,
     });
   }
+  /** Fetches exactly one recorded commit of a branch, for re-provisioning a removed workspace. */
   async fetchBranch(repositoryId: string, request: BranchFetch) {
-    return (await this.branchRemotes.verified(repositoryId)).fetchBranch(
-      request,
-    );
+    // Qualification fixtures grant no fetch scope.
+    if (this.requestBoundary) return { kind: "not-attempted" as const };
+    const nameWithOwner = (await this.repository(repositoryId)).path
+      .slice("/repos/".length)
+      .split("/")
+      .map(decodeURIComponent)
+      .join("/");
+    return this.fetchBranchFunction({
+      ...request,
+      host: this.host,
+      nameWithOwner,
+      token: (await this.credential()) ?? "",
+    });
   }
-  async preflight(
-    action: ExternalAction,
-    _policy: DeliveryPolicy,
-    publication?: PublicationContext,
-    adoption?: AdoptionContext,
-  ) {
+  async preflight(action: ExternalAction, _policy: DeliveryPolicy) {
     const repo = await this.repository(action.target.repositoryId);
     if (action.kind === "issue.create") return { repositoryPath: repo.path };
-    if (
-      action.kind === "branch.adopt" ||
-      action.kind === "branch.push" ||
-      action.kind === "branch.force-push"
-    )
-      return {
-        repositoryPath: repo.path,
-        ...(await branchPreflight(
-          action,
-          this.remoteAt(repo.path),
-          publication && "branch" in publication ? publication : undefined,
-          adoption,
-        )),
-      };
     if (!isSubmittableAction(action) || !("number" in action.target))
       throw new Error("provider-target-invalid");
     const issue = await this.issue(repo.path, action.target);
@@ -985,10 +894,6 @@ export class GitHubHttpDeliveryProvider
         "forbidden",
         "Publication delivery only permits its own issue.create, project.item.add and project.field",
       );
-    if (a.kind === "branch.push" || a.kind === "branch.force-push")
-      return publishBranch(record, a, this.branchRemotes);
-    if (a.kind === "branch.adopt")
-      return adoptBranchHead(record, a, this.branchRemotes);
     // A kind only an earlier build took is never sent.
     if (!isSubmittableAction(a)) throw new Error("provider-action-unsupported");
     try {
@@ -1059,89 +964,13 @@ export class GitHubHttpDeliveryProvider
       };
     }
   }
-  /** A branch remote for the repository at `path` (`/repos/owner/name`). */
-  private remoteAt(path: string): BranchRemote {
-    const nameWithOwner = path
-      .slice("/repos/".length)
-      .split("/")
-      .map(decodeURIComponent)
-      .join("/");
-    return {
-      readRef: (branch) => this.optionalRef(path, branch),
-      push: async (request) => {
-        if (this.requestBoundary) throw Error("fixture-git-publication-denied");
-        return this.push({
-          ...request,
-          host: this.host,
-          nameWithOwner,
-          token: (await this.credential()) ?? "",
-        });
-      },
-      fetchBranch: async (request) => {
-        // Qualification fixtures grant no fetch scope; the check holds as unproved.
-        if (this.requestBoundary) return { kind: "not-attempted" };
-        return this.fetchBranchFunction({
-          ...request,
-          host: this.host,
-          nameWithOwner,
-          token: (await this.credential()) ?? "",
-        });
-      },
-      adopt: async (request) => {
-        if (this.requestBoundary && !this.requestBoundary.beforeGit)
-          throw Error("fixture-git-scope-missing");
-        const material = Object.freeze({
-          ...request,
-          host: this.host,
-          nameWithOwner,
-        });
-        const scope = this.requestBoundary
-          ? await this.requestBoundary.beforeGit!("adopt", material)
-          : undefined;
-        const pending = this.adopt({
-          ...scope,
-          ...request,
-          host: this.host,
-          nameWithOwner,
-          token: (await this.credential()) ?? "",
-        });
-        if (!this.requestBoundary) return pending;
-        const result = await pending;
-        await this.requestBoundary.afterGit?.("adopt", material, result);
-        return result;
-      },
-    };
-  }
-  private readonly branchRemotes: BranchRemotes = {
-    recorded: (beforeState) =>
-      this.remoteAt(
-        z
-          .object({
-            repositoryPath: z.string().regex(/^\/repos\/[^/]+\/[^/]+$/),
-          })
-          .parse(beforeState).repositoryPath,
-      ),
-    verified: async (repositoryId) =>
-      this.remoteAt((await this.repository(repositoryId)).path),
-  };
   async inspectAction(
     record: DeliveryActionRecord,
   ): Promise<ProviderActionObservation> {
     try {
       const a = record.request.action;
-      // An adoption left unsettled by a restart runs again from its recorded context; it needs no
-      // repository read of its own, so an outage here can never leave it unproved.
-      if (a.kind === "branch.adopt")
-        return await adoptBranchHead(record, a, this.branchRemotes);
       const repo = await this.repository(a.target.repositoryId),
         marker = `<!-- cab-operation:${record.operationId} -->`;
-      if (a.kind === "branch.push" || a.kind === "branch.force-push")
-        return await inspectBranchHead(
-          record,
-          a,
-          record.observation?.pushed === true,
-          this.branchRemotes,
-        );
       const user = z
         .object({ node_id: name, login: name.optional() })
         .parse((await this.request("/user")).json);

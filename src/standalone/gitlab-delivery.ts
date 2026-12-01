@@ -1,43 +1,20 @@
 import { z } from "zod";
-import { DomainPolicyError, type DomainStore } from "../core/domain.js";
+import type { DomainStore } from "../core/domain.js";
 import {
-  type DeliveryActionRecord,
-  type DeliveryPolicy,
-  type ExternalAction,
   type PrDeliveryObservation,
-  type ProviderActionObservation,
-  isRuntimeDeliveryCaller,
   prObservationSchema,
 } from "../core/delivery.js";
 import { isGitLabProjectPath } from "../core/github-source.js";
-import {
-  type BranchRemote,
-  type BranchRemotes,
-  adoptBranchHead,
-  branchPreflight,
-  isBranchAction,
-  isBranchKind,
-  inspectBranchHead,
-  publishBranch,
-} from "./branch-delivery.js";
 import type {
   CodeHostDeliveryProvider,
   CodeHostProviderFactory,
 } from "./code-host.js";
 import {
-  type AdoptFunction,
   type BranchFetch,
   type FetchBranchFunction,
-  adoptOutsideHead,
   fetchBranchHead,
 } from "./git-fetch.js";
-import { pushTaskCommit } from "./git-push.js";
-import type {
-  AdoptionContext,
-  PrIdentity,
-  PublicationContext,
-  PushFunction,
-} from "./github-delivery.js";
+import type { PrIdentity } from "./github-delivery.js";
 import { type GitLabSeams, codeHostToken } from "./gitlab-credentials.js";
 import {
   type RateLimitPolicy,
@@ -139,8 +116,6 @@ export interface GitLabDeliveryOptions {
   /** The host's code-host credential; null when it is unusable. A `glab:` login's token is kept briefly by the service. */
   token: () => Promise<string | null>;
   fetcher?: typeof fetch | undefined;
-  push?: PushFunction | undefined;
-  adopt?: AdoptFunction | undefined;
   fetchBranch?: FetchBranchFunction | undefined;
   /** How a request waits out a 429; see `RateLimitPolicy`. */
   rateLimit?: RateLimitPolicy | undefined;
@@ -154,18 +129,16 @@ export interface GitLabDeliveryOptions {
 }
 
 /**
- * Branch delivery, and reads of the merge requests agents register, on a GitLab project. Every request goes to `https://<host>` with the host
- * credential as a bearer token and refuses redirects. The project is verified against the link
- * (numeric ID and path) before any push or fetch, and Git uses the path the API reports. The token
- * goes only to the request header and the Git child's environment.
+ * Reads of the merge requests agents register on a GitLab project, and the fetch of a recorded
+ * branch commit for re-provisioning. It takes no delivery action. Every request goes to
+ * `https://<host>` with the host credential as a bearer token and refuses redirects. The project is
+ * verified against the link (numeric ID and path) before any fetch, and Git uses the path the API
+ * reports. The token goes only to the request header and the Git child's environment.
  */
 export class GitLabHttpDeliveryProvider implements CodeHostDeliveryProvider {
   private readonly origin: string;
   constructor(private readonly options: GitLabDeliveryOptions) {
     this.origin = `https://${options.host}`;
-  }
-  supportsAction(kind: ExternalAction["kind"]): boolean {
-    return isBranchKind(kind);
   }
   private async token(): Promise<string> {
     const token = await this.options.token();
@@ -281,87 +254,19 @@ export class GitLabHttpDeliveryProvider implements CodeHostDeliveryProvider {
       throw new Error("provider-repository-mismatch");
     return value;
   }
-  private remoteFor(repositoryId: string, projectPath: string): BranchRemote {
-    return {
-      readRef: async (branch) => {
-        try {
-          const value = z
-            .object({
-              name: z.string(),
-              commit: z.object({ id: z.string().regex(/^[0-9a-f]{40}$/) }),
-            })
-            .parse(
-              await this.get(
-                `/projects/${repositoryId}/repository/branches/${encodeURIComponent(branch)}`,
-              ),
-            );
-          if (value.name !== branch) throw new Error("provider-ref-mismatch");
-          return value.commit.id;
-        } catch (error) {
-          // A 404 means no such branch only while the project itself still reads.
-          if (!(error instanceof GitLabFailure) || error.status !== 404)
-            throw error;
-          await this.project(repositoryId);
-          return null;
-        }
-      },
-      push: async (request) => {
-        const outcome = await (this.options.push ?? pushTaskCommit)({
-          ...request,
-          host: this.options.host,
-          codeHost: "gitlab",
-          nameWithOwner: projectPath,
-          token: await this.transportToken(),
-        });
-        // Git does not say why it failed: resolve the credential again for the next attempt.
-        if (["not-attempted", "rejected-remote", "uncertain"].includes(outcome))
-          this.options.reauthenticate?.();
-        return outcome;
-      },
-      fetchBranch: async (request) => {
-        const result = await (this.options.fetchBranch ?? fetchBranchHead)({
-          ...request,
-          host: this.options.host,
-          codeHost: "gitlab",
-          nameWithOwner: projectPath,
-          token: await this.transportToken(),
-        });
-        if (result.kind === "not-attempted" || result.kind === "fetch-failed")
-          this.options.reauthenticate?.();
-        return result;
-      },
-      adopt: async (request) => {
-        const outcome = await (this.options.adopt ?? adoptOutsideHead)({
-          ...request,
-          host: this.options.host,
-          codeHost: "gitlab",
-          nameWithOwner: projectPath,
-          token: await this.transportToken(),
-        });
-        if (["not-attempted", "fetch-failed"].includes(outcome))
-          this.options.reauthenticate?.();
-        return outcome;
-      },
-    };
-  }
-  private readonly remotes: BranchRemotes = {
-    recorded: (beforeState) => {
-      const recorded = z
-        .object({
-          repositoryPath: z.string().regex(/^\/projects\/[1-9][0-9]{0,18}$/),
-          projectPath: z.string().refine(isGitLabProjectPath),
-        })
-        .parse(beforeState);
-      return this.remoteFor(
-        recorded.repositoryPath.slice("/projects/".length),
-        recorded.projectPath,
-      );
-    },
-    verified: async (repositoryId) =>
-      this.remoteFor(repositoryId, await this.project(repositoryId)),
-  };
+  /** Fetches exactly one recorded commit of a branch, for re-provisioning a removed workspace. */
   async fetchBranch(repositoryId: string, request: BranchFetch) {
-    return (await this.remotes.verified(repositoryId)).fetchBranch(request);
+    const result = await (this.options.fetchBranch ?? fetchBranchHead)({
+      ...request,
+      host: this.options.host,
+      codeHost: "gitlab",
+      nameWithOwner: await this.project(repositoryId),
+      token: await this.transportToken(),
+    });
+    // Git does not say why it failed: resolve the credential again for the next attempt.
+    if (result.kind === "not-attempted" || result.kind === "fetch-failed")
+      this.options.reauthenticate?.();
+    return result;
   }
   /** The merge request a target names: the same instance-wide ID and IID, and never a fork. */
   private async boundMergeRequest(target: {
@@ -382,55 +287,6 @@ export class GitLabHttpDeliveryProvider implements CodeHostDeliveryProvider {
     )
       throw new Error("provider-pr-mismatch");
     return mr;
-  }
-  async preflight(
-    action: ExternalAction,
-    _policy: DeliveryPolicy,
-    publication?: PublicationContext,
-    adoption?: AdoptionContext,
-  ): ReturnType<CodeHostDeliveryProvider["preflight"]> {
-    if (!isBranchAction(action)) throw new Error("provider-action-unsupported");
-    const repositoryId = action.target.repositoryId;
-    const project = await this.projectInfo(repositoryId);
-    const projectPath = project.path_with_namespace;
-    return {
-      repositoryPath: `/projects/${repositoryId}`,
-      projectPath,
-      ...(await branchPreflight(
-        action,
-        this.remoteFor(repositoryId, projectPath),
-        publication && "branch" in publication ? publication : undefined,
-        adoption,
-      )),
-    };
-  }
-  async performAction(
-    record: DeliveryActionRecord,
-  ): Promise<ProviderActionObservation> {
-    const a = record.request.action;
-    if (!isRuntimeDeliveryCaller(record.binding) || !isBranchAction(a))
-      throw new DomainPolicyError(
-        "forbidden",
-        "GitLab delivery only permits a task's branch actions",
-      );
-    return a.kind === "branch.adopt"
-      ? adoptBranchHead(record, a, this.remotes)
-      : publishBranch(record, a, this.remotes);
-  }
-  async inspectAction(
-    record: DeliveryActionRecord,
-  ): Promise<ProviderActionObservation> {
-    const a = record.request.action;
-    if (!isBranchAction(a)) throw new Error("provider-action-unsupported");
-    // An adoption left unsettled by a restart runs again from its recorded context.
-    return a.kind === "branch.adopt"
-      ? adoptBranchHead(record, a, this.remotes)
-      : inspectBranchHead(
-          record,
-          a,
-          record.observation?.pushed === true,
-          this.remotes,
-        );
   }
   async inspectPr(identity: PrIdentity): Promise<PrDeliveryObservation> {
     // The link is verified against the project before the merge request is read.
@@ -559,8 +415,6 @@ export function gitLabDeliveryFactory(
     Parameters<typeof codeHostToken>[0],
   seams: GitLabSeams & {
     fetcher?: typeof fetch | undefined;
-    push?: PushFunction | undefined;
-    adopt?: AdoptFunction | undefined;
     fetchBranch?: FetchBranchFunction | undefined;
     rateLimit?: RateLimitPolicy | undefined;
     /** Test-only: the clock the service's GitLab reads are kept by. */
@@ -603,8 +457,6 @@ export function gitLabDeliveryFactory(
       },
       reauthenticate: () => cache.drop(`token|${host}|`),
       fetcher: seams.fetcher,
-      push: seams.push,
-      adopt: seams.adopt,
       fetchBranch: seams.fetchBranch,
       rateLimit: seams.rateLimit,
       cache,

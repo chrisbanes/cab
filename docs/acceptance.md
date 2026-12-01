@@ -108,9 +108,10 @@ The optional tarball and deferred desktop/Homebrew channel do not gate it.
 | A30 | Initial or later native dependency read or an imported blocker of a local task is incomplete, or a blocker appears during active work | Unknown state holds dispatch even before the first successful read and after a previously clear read; current turn may finish, but queued/new turns wait; ownership/results persist across restart; complete confirmed refresh resumes only when other controls permit | Adapter fault injection + runtime |
 | A31 | A task is stacked on a blocker, or stacking is on for its project, when cab is upgraded past stacking | The task waits for its blocker to be Done like any other dependent; a dependency an earlier Unstack retired stays retired; a stacked-blocker Inbox item is resolved; stacking records stay as history; an unfinished Unstack holds nothing; no stacking setting, Unstack, Cancel or stack read remains in the API, CLI or UI | Stacking rows written into the current schema (stacking left it unchanged, so no migration runs) + service |
 | A32 | A task is mid-delivery through guarded delivery when cab is upgraded past agents' delivery actions | An open PR binding becomes a registered change request cab keeps reading to merge, and a merged or closed one becomes settled history, so a task reopened after its merge stays open; the binding stays readable in the delivery view where no registered request covers it; recorded outside heads are cleared and no outside head holds completion; every unfinished agent action is settled as `agent-delivery-removed` and never sent, and no agent tool, CLI command or API route for guarded actions or handback settlement remains | SQLite migration (level 45) + service |
-| A33 | A project's delivery policy holds a completion mode, merge methods, required checks or grants of agents' actions when cab is upgraded past them | The policy keeps its credential, branch prefix and the grants a project still configures, at the same version; the rest is dropped once; receipts recorded before stay readable; a saved-row reference read before the upgrade is refused as out of date; the settled policy saves again | Service + SQLite (`delivery-policy-removal-upgrade.test.ts`, `operator-configuration.test.ts`) |
+| A33 | A project's delivery policy holds a completion mode, merge methods, required checks or grants of agents' actions when cab is upgraded past them | The policy keeps its credential and the grants a project still configures, at the same version; the rest is dropped once; receipts recorded before stay readable; a saved-row reference read before the upgrade is refused as out of date; the settled policy saves again | Service + SQLite (`delivery-policy-removal-upgrade.test.ts`, `operator-configuration.test.ts`) |
 | A34 | A request names a change request action, `issue.labels` or `issue.close`, or a database holds such actions and an unconverted guarded binding from an earlier build | The request is refused when parsed and nothing is recorded; no provider sends one; recorded actions of those kinds stay readable as history and are never read back or retried; an unfinished stacked create is settled by the agent-delivery upgrade; a guarded binding is read only as history; an approval request for such an action left open by an earlier build no longer clears itself when its change request closes: the operator answers it, and granting it does nothing | Service + SQLite + adapter (`delivery-store.test.ts`, `github-delivery-provider.test.ts`, `gitlab-delivery-provider.test.ts`, `jira-issue-delivery-provider.test.ts`, `guarded-delivery-upgrade.test.ts`, `stacking-removal-upgrade.test.ts`) |
 | A35 | A database holds change requests observed with the merge gate's fields, or an own closure an earlier build's `pr.merge` made, when cab is upgraded past the merge gate | Each change request's observation drops the gate's fields at the same revision, and the first read after the upgrade is not a new fact; the merge closure is superseded, so the task's provider closure completes it; history stays readable | Service + SQLite (`merge-gate-removal-upgrade.test.ts`, `github-service.test.ts`) |
+| A36 | A project's policy holds `branch.*` grants or a branch prefix, a task has an assigned task branch or an unfinished workspace-removal push, or the Workspace maintenance Inbox item names a refused push, when cab is upgraded past its own pushes | The policy drops its branch grants and prefix at the same version, so publication and status-mapping settlements bound to it stay valid; the removal push is settled as `push-transport-removed` and no longer holds removal; the Inbox blocker reads as `unpushed`; recorded branch actions stay readable history and task branches are not shown; no branch grant, branch prefix, push, adoption, outside-change recovery or publication target check remains in the API, CLI, UI or agent tools | Service + SQLite (`branch-delivery-removal-upgrade.test.ts`, `workspace-removal-push-upgrade.test.ts`, `operator-configuration.test.ts`, `gitlab-delivery-provider.test.ts`) |
 
 ### Standalone-specific scenarios
 
@@ -509,21 +510,15 @@ evidence. Per-scenario dispositions for A01–A30 and R01–R10 are in the
   of it. Evidence: [GitHub delivery](evidence/s07a-github-delivery.md),
   [release candidate](evidence/s07b-release-candidate.md),
   [inventory](evidence/release-candidate-inventory.json).
-- **Task commit publication** (#1199, ADR-1016) — **Bounded.** Deterministic tests
-  cover the `branch.push` and `branch.force-push` grants and approval, the assigned
-  task branch, offline commit verification, the fast-forward and lease rules, uncertain
-  and outside-change outcomes, and the credential-containing push invocation
-  (`git-push`, `git-environment`); the agent-driven publication tests and live harness are
-  retired with agents' delivery actions. One bounded live run on the fixture repository published
+- **Task commit publication** (#1199, ADR-1016) — **Retired.** cab pushes nothing: agents push
+  their own branches, and the push transport, branch grants, task branches and their tests are
+  removed (A36). Before then, one bounded live run on the fixture repository published
   a task commit, opened the PR and pushed a repair commit to the same branch, with
   verified cleanup; it was coordinator-level with no model turns, and a real foreign
   push, force-push and approval mode were not exercised live in that run. Evidence:
   [branch publication](evidence/2026-10-19-branch-publication.md). Recovery from an outside
-  change (#1206) is **Bounded.** Deterministic tests cover the approval-gated overwrite
-  and adoption, their binding and refusals, a remote that moves after approval, restart
-  mid-recovery, the isolated fetch child and its size bound, and the approval view (`git-fetch`,
-  `operator-task-detail-browser`); the agent-driven recovery tests and live harness are retired. One bounded
-  live run on the fixture repository overwrote one harness-made outside head and adopted another
+  change (#1206) is **Retired** with it; recorded recovery approvals stay readable. Before then,
+  one bounded live run on the fixture repository overwrote one harness-made outside head and adopted another
   (made through the git-data API, not a foreign `git push`), then pushed on top of the adopted head, with verified cleanup; it was coordinator-level with no model
   turns and a harness stand-in for the operator's approval. Evidence:
   [branch recovery](evidence/2026-10-28-branch-recovery.md).
@@ -915,7 +910,6 @@ does not repeat.
 | Archive and deleted-project cleanup remove the worktree from the managed repository and keep the repository | `workspaces.test.ts`, `deleted-project-cleanup.test.ts` |
 | A task turn sends its three Git roots (with network access when enabled) and a draft turn sends none; Git confined to the workspace and those roots branches, commits, amends, rebases and deletes a branch, while the managed config and the source stay unwritten | `task-git-access.test.ts` |
 | Codex adds the roots to `writableRoots`; Claude adds them to the sandbox `allowWrite` while its file-editing hook still refuses them; both disclosures name the writable paths and their limits | `codex-runtime.test.ts`, `claude-runtime.test.ts`, `operator-execution-runtime.test.ts` |
-| Delivery pushes a managed worktree's commit, whose base objects exist only in the source, through the nested alternate | `git-push.test.ts` |
 | Comparisons against a base branch read the operator's branches from the source checkout | `operator-comparisons.test.ts` |
 
 ## Local listening

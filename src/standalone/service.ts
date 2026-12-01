@@ -85,7 +85,6 @@ import {
 } from "../core/task-publication-contracts.js";
 import { TaskPublicationDriver } from "./task-publication.js";
 import {
-  acceptableBaseRefs,
   canonicalMaterial,
   type DeliveryActionRecord,
   type DeliveryCaller,
@@ -251,7 +250,6 @@ import {
 import { DeliveryHoldError } from "../core/domain-errors.js";
 import { StatusMappingStore } from "../core/status-mapping.js";
 import { StatusMappingWriter, statusMappingEvent } from "./status-mapping.js";
-import { type PushWorkspace, verifyTaskPush } from "./push-verification.js";
 import {
   type DiagnosticKind,
   type DiagnosticLimits,
@@ -276,14 +274,13 @@ import {
   ghToken,
 } from "./gh-credential.js";
 import type { CodeHostProviderFactories } from "./code-host.js";
-import type { AdoptFunction, FetchBranchFunction } from "./git-fetch.js";
+import type { FetchBranchFunction } from "./git-fetch.js";
 import {
   linkBase,
   linkBaseFields,
   type StoredRepositoryLink,
 } from "../core/repository-links.js";
 
-import type { PushFunction } from "./github-delivery.js";
 import { gitLabDeliveryFactory } from "./gitlab-delivery.js";
 import type { RateLimitPolicy } from "./gitlab-http.js";
 import {
@@ -667,9 +664,7 @@ export interface StandaloneServiceOptions {
     fetcher?: typeof fetch;
     providerFactories?: CodeHostProviderFactories;
     issueTrackerFactories?: IssueTrackerWriterFactories;
-    /** Test-only: the HTTPS push, the fetch of an adopted head and of a branch, in place of Git. */
-    push?: PushFunction;
-    adopt?: AdoptFunction;
+    /** Test-only: the HTTPS fetch of a branch, in place of Git. */
     fetchBranch?: FetchBranchFunction;
     /** Test-only: the clock and waits a GitLab 429 is retried with. */
     rateLimit?: RateLimitPolicy;
@@ -1409,38 +1404,6 @@ export class StandaloneService {
       const taskPublications = new TaskPublicationStore(db);
       // Read by activationAllowed and the Claude turn environment; set by spawnEnvironment.
       let runtimeSpawnSnapshot: NodeJS.ProcessEnv | undefined;
-      /**
-       * The task worktree of a repository and the base its pushes must descend from: the commit
-       * it was provisioned at.
-       */
-      const taskWorkspace = async (
-        taskId: string,
-        repositoryId: string,
-      ): Promise<PushWorkspace | null> => {
-        const binding = await workspaces.get(taskId),
-          repository =
-            binding?.state === "ready"
-              ? binding.repositories.find(
-                  (r) => r.repositoryId === repositoryId,
-                )
-              : undefined;
-        return repository
-          ? {
-              workspacePath: repository.workspacePath,
-              baseCommit: repository.commit,
-              commonDirectory: repository.gitCommonDir,
-              // A legacy binding's common directory is the operator's source: never written.
-              managed: !!repository.sourceGitCommonDir,
-              // The branch the workspace started from; a later link change never moves it.
-              baseBranch:
-                repository.baseBranch ??
-                acceptableBaseRefs(repository.ref).find(
-                  (ref) => ref !== "HEAD",
-                ) ??
-                null,
-            }
-          : null;
-      };
       const retryWaits = new AbortController();
       this.retryWaits = retryWaits;
       const deliveryCoordinator = new DeliveryCoordinator(
@@ -1452,12 +1415,6 @@ export class StandaloneService {
           }),
           ...(this.options.delivery?.fetcher
             ? { fetcher: this.options.delivery.fetcher }
-            : {}),
-          ...(this.options.delivery?.push
-            ? { push: this.options.delivery.push }
-            : {}),
-          ...(this.options.delivery?.adopt
-            ? { adopt: this.options.delivery.adopt }
             : {}),
           ...(this.options.delivery?.fetchBranch
             ? { fetchBranch: this.options.delivery.fetchBranch }
@@ -1479,8 +1436,6 @@ export class StandaloneService {
             gitlab: gitLabDeliveryFactory(domain, {
               glabExecutable: this.options.glabExecutable,
               fetcher: this.options.delivery?.fetcher,
-              push: this.options.delivery?.push,
-              adopt: this.options.delivery?.adopt,
               fetchBranch: this.options.delivery?.fetchBranch,
               // A stopping service ends the waits of requests it would retry.
               rateLimit: {
@@ -1559,7 +1514,6 @@ export class StandaloneService {
               );
             return false;
           },
-          taskWorkspace,
           projectWrite: (taskId, run) =>
             this.withProjectWrite(
               taskProjectId(db, taskId),
@@ -1569,17 +1523,6 @@ export class StandaloneService {
                 return run(() => projectLifecycleMatches(db, lifecycle));
               },
             ),
-          verifyPush: async ({
-            taskId,
-            repositoryId,
-            commitSha,
-            lastPushedSha,
-          }) => {
-            const workspace = await taskWorkspace(taskId, repositoryId);
-            return workspace
-              ? verifyTaskPush(workspace, commitSha, lastPushedSha)
-              : null;
-          },
           approved: (request, caller) =>
             isServiceDeliveryCaller(caller) || isWorkspaceRemovalCaller(caller)
               ? false
@@ -6290,12 +6233,6 @@ export class StandaloneService {
               : this.removalBlocker(taskId, operationId, taskVersion);
           const facts = () => ({
             workspaceId: binding.workspaceId,
-            branches: Object.fromEntries(
-              binding.repositories.map((r) => [
-                r.repositoryId,
-                deliveryStore.taskBranch(taskId, r.repositoryId) ?? null,
-              ]),
-            ),
             pushedHeads: Object.fromEntries(
               binding.repositories.map((r) => [
                 r.repositoryId,
@@ -6315,14 +6252,7 @@ export class StandaloneService {
             ),
             discardUnpushed:
               cause === "manual" ? request?.discardUnpushed : undefined,
-            pendingResultWork: coordination
-              .pendingDirtyResultWork(taskId)
-              .map((work) => ({
-                ...work,
-                lastPushedSha:
-                  deliveryStore.taskBranch(taskId, work.repositoryId)
-                    ?.lastPushedSha ?? null,
-              })),
+            pendingResultWork: coordination.pendingDirtyResultWork(taskId),
             ownership: () => blocked() === undefined && eligible(),
           });
           if (!eligible())
@@ -6789,8 +6719,6 @@ export class StandaloneService {
         )
       : -1;
     const ended = generation?.lastTurnEndedAt ?? null;
-    // Other generations are read only when a recorded push needs attributing.
-    let generations: ReturnType<typeof lifecycle.forTask> | undefined;
     const lastPushAt = generation?.lastPushAt ?? null;
     return {
       taskId,
@@ -6805,22 +6733,6 @@ export class StandaloneService {
       lastTurnEndedAt: ended,
       trimmedSinceTurn: ended !== null && lastTrim >= ended,
       lastPushAt,
-      // A push the delivery store knows but no generation's clock recorded predates the clock.
-      pushUnknown: binding.repositories.some((repository) => {
-        const pushed = deliveryStore.taskBranch(
-          taskId,
-          repository.repositoryId,
-        )?.lastPushedSha;
-        if (!pushed) return false;
-        generations ??= lifecycle.forTask(taskId);
-        return !generations.some((g) =>
-          g.repositoryClocks.some(
-            (c) =>
-              c.repositoryId === repository.repositoryId &&
-              c.pushedCommit === pushed,
-          ),
-        );
-      }),
       allMergedAt: terminal ? (generation?.allMergedAt ?? null) : null,
       fingerprint: JSON.stringify([
         task.version,

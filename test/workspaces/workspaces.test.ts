@@ -237,7 +237,6 @@ function removalFixture(options: WorkspaceManagerOptions = {}) {
       return target
         .remove(taskId, {
           workspaceId: binding.workspaceId,
-          branches: {},
           pushedHeads: {},
           pendingResultWork: [],
           ownership: () =>

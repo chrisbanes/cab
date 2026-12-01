@@ -335,6 +335,10 @@ export class WorkspaceLifecycleStore {
     });
   }
 
+  /**
+   * A confirmed task push. cab no longer pushes: only an earlier build's branch delivery recorded
+   * these, and the clocks still read them. Tests record them to build that history.
+   */
   recordPush(
     taskId: string,
     workId: string,
@@ -620,7 +624,7 @@ export class WorkspaceLifecycleStore {
         return existing;
       }
       // A repository that starts at a commit some removed generation of the task recorded as
-      // pushed to that repository's task branch holds that confirmed push from the start.
+      // pushed in that repository holds that confirmed push from the start.
       const inherited = new Set(
         this.forTask(parsed.taskId).flatMap((g) =>
           (this.removal(g)?.repositories ?? []).flatMap((p) =>

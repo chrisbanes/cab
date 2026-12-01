@@ -229,7 +229,7 @@ function DeliveryPolicyForm(p: TabProps) {
         <div className="settings-column">
           <Panel
             title="Delivery"
-            description="Choose the credential, branch prefix and scoped write authority for cab's own writes. Missing grants deny operator writes; agents deliver changes themselves, and the status mapping is its own authority. Saving does not start work or change the status mapping."
+            description="Choose the credential and scoped write authority for cab's own writes. Missing grants deny operator writes; agents deliver changes themselves, and the status mapping is its own authority. Saving does not start work or change the status mapping."
           >
             {authority !== undefined && (
               <p className="body">
@@ -248,30 +248,6 @@ function DeliveryPolicyForm(p: TabProps) {
                   Edit status mapping
                 </a>
               </p>
-            )}
-            <DraftField
-              draft={d}
-              field="prefixMode"
-              label="Branch prefix choice"
-            >
-              <option value="default">No configured prefix</option>
-              <option value="set">Set prefix (empty is allowed)</option>
-              {saved.branchPrefixUnavailable && (
-                <option value="preserve">
-                  Preserve unavailable saved prefix
-                </option>
-              )}
-            </DraftField>
-            <p className="metadata muted">
-              An unconfigured prefix uses the existing delivery default. An
-              explicit empty prefix is kept as empty.
-            </p>
-            {v.prefixMode === "set" && (
-              <DraftField
-                draft={d}
-                field="branchPrefix"
-                label="Branch prefix"
-              />
             )}
             <p className="metadata muted">
               {deliveryCredentialSummary(
@@ -368,9 +344,7 @@ function DeliveryPolicyForm(p: TabProps) {
                         }
                       >
                         <option value="approval">Require approval</option>
-                        {row.action !== "branch.adopt" && (
-                          <option value="allow">Allow</option>
-                        )}
+                        <option value="allow">Allow</option>
                       </Field>
                       {row.action === "project.field" ||
                       row.action === "project.item.add" ? (
@@ -456,10 +430,7 @@ function DeliveryPolicyForm(p: TabProps) {
             review={
               legacyGrant
                 ? undefined
-                : () =>
-                    d.adoptLatest(saved.version, initial, [
-                      ["prefixMode", "branchPrefix"],
-                    ])
+                : () => d.adoptLatest(saved.version, initial)
             }
           />
         </aside>

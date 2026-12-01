@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { localBranchFetch, unchangedTargetFetch } from "./branch-fetch.js";
 import type { FetchBranchFunction } from "../../src/standalone/git-fetch.js";
 import { randomUUID } from "node:crypto";
@@ -10,12 +11,10 @@ import {
   realpathSync,
 } from "node:fs";
 import { tmpdir as osTmp } from "node:os";
-import { canonicalMaterial } from "../../src/core/delivery.js";
 import type {
   StandaloneService,
   StandaloneServiceOptions,
 } from "../../src/standalone/service.js";
-import { git as runGit } from "./publication.js";
 import { GitHubHttpDeliveryProvider } from "../../src/standalone/github-delivery.js";
 import type { RuntimeConversationEvent } from "../../src/standalone/codex.js";
 import type { GitHubReaderFactory } from "../../src/standalone/github-sync.js";
@@ -25,6 +24,17 @@ import {
   OperatorFixtureRuntime,
 } from "./operator-web.js";
 import { until } from "./until.js";
+
+const runGit = (cwd: string, ...args: string[]): string =>
+  execFileSync(
+    "git",
+    ["-c", "user.name=T", "-c", "user.email=t@example.com", ...args],
+    {
+      cwd,
+      encoding: "utf8",
+      env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null" },
+    },
+  ).trim();
 export { until };
 
 class ReleaseRuntime extends OperatorFixtureRuntime {
@@ -601,25 +611,6 @@ export function scriptedDeliveryProvider(
     provider: new GitHubHttpDeliveryProvider(
       "synthetic-release-marker",
       fetcher,
-      async (request) => {
-        // A lease on any other head rejects the push, as Git does.
-        if ((state.refs[request.branch] ?? null) !== request.lease)
-          return "rejected-lease";
-        state.pushes.push({
-          branch: request.branch,
-          commitSha: request.commitSha,
-          lease: request.lease,
-        });
-        state.refs[request.branch] = request.commitSha;
-        return "pushed";
-      },
-      async (request) => {
-        state.adopts.push({
-          branch: request.branch,
-          commitSha: request.commitSha,
-        });
-        return "adopted";
-      },
       undefined,
       undefined,
       fetchBranch,
@@ -963,129 +954,26 @@ export async function createReleaseDeliveryFixture(
 }
 
 /** A repository with one commit, provisioned for the task as R1, or as the GitLab project when given. */
-export async function publicationWorld(
-  mode: "allow" | "approval",
+export async function linkedRepositoryWorld(
   gitlab?: GitLabLink,
   options: {
-    /** An existing checkout (already linked to its origin) to provision instead of a new repository. */
-    source?: string;
-    deliveryMode?: "reviewable-pr" | "through-merge";
     /** The task comes from a Jira source, and the project is left paused. */
     jira?: JiraSource;
   } = {},
 ) {
-  const repositoryId = gitlab?.repositoryId ?? "R1";
-  let source = options.source;
-  if (!source) {
-    source = realpathSync(makeTemp(join(osTmp(), "cab-publish-src-")));
-    runGit(source, "init", "-q", "-b", "main");
-    writeFile(join(source, "a.txt"), "a\n");
-    runGit(source, "add", ".");
-    runGit(source, "commit", "-q", "-m", "base");
-    if (gitlab) runGit(source, "remote", "add", "origin", gitlab.origin);
-  }
+  const source = realpathSync(makeTemp(join(osTmp(), "cab-linked-src-")));
+  runGit(source, "init", "-q", "-b", "main");
+  writeFile(join(source, "a.txt"), "a\n");
+  runGit(source, "add", ".");
+  runGit(source, "commit", "-q", "-m", "base");
+  if (gitlab) runGit(source, "remote", "add", "origin", gitlab.origin);
   const f = await createReleaseDeliveryFixture(
-    options.deliveryMode ?? "reviewable-pr",
+    "reviewable-pr",
     {},
     true,
     source,
     gitlab,
     options.jira,
   );
-  f.grant(
-    { action: "branch.push", mode },
-    // Recovery is approval-gated whatever the grant: an overwrite is granted as allow on purpose.
-    { action: "branch.force-push", mode: "allow" },
-    { action: "branch.adopt", mode: "approval" },
-  );
-  const binding = await f.service.taskWorkspace(f.taskId);
-  const workspace = binding?.repositories[0]?.workspacePath;
-  assert.ok(workspace);
-  const commit = (name: string) => {
-    writeFile(join(workspace, name), `${name}\n`);
-    runGit(workspace, "add", ".");
-    runGit(workspace, "commit", "-q", "-m", name);
-    return runGit(workspace, "rev-parse", "HEAD");
-  };
-  const push = (commitSha: string, index?: number, approval?: object) =>
-    f.call(
-      "cab_external_action",
-      {
-        operationId: randomUUID(),
-        action: {
-          kind: "branch.push",
-          target: { repositoryId },
-          commitSha,
-        },
-        ...(approval ? { approval } : {}),
-      },
-      index,
-    );
-  const createPr = (headRef: string, expectedHeadSha: string) =>
-    f.call("cab_external_action", {
-      operationId: randomUUID(),
-      action: {
-        kind: "pr.create",
-        target: {
-          repositoryId,
-          baseRef: "main",
-          headRef,
-          expectedHeadSha,
-        },
-        title: "Change",
-        body: "Body",
-        draft: true,
-      },
-    });
-  const action = (
-    kind: "branch.force-push" | "branch.adopt",
-    material: Record<string, unknown>,
-  ) => ({ kind, target: { repositoryId }, ...material });
-  const recover = (
-    recovery: Record<string, unknown>,
-    index: number,
-    approval?: object,
-  ) =>
-    f.call(
-      "cab_external_action",
-      {
-        operationId: randomUUID(),
-        action: recovery,
-        ...(approval ? { approval } : {}),
-      },
-      index,
-    );
-  /** The lead requests approval of exact recovery material and the operator approves it. */
-  const approve = async (recovery: Record<string, unknown>, turn: number) => {
-    const requested = await f.call(
-      "cab_request_approval",
-      {
-        action: recovery.kind,
-        target: canonicalMaterial(recovery.target),
-        material: recovery,
-      },
-      turn,
-    );
-    assert.equal(requested.success, true, requested.text);
-    const interaction = f.service
-      .coordinationView()
-      .readTask(f.taskId)
-      .approvals.filter((a) => a.status === "open")
-      .at(-1);
-    assert.ok(interaction);
-    await f.terminal(turn);
-    await f.service.coordinationView().decideApproval({
-      taskId: f.taskId,
-      key: randomUUID(),
-      interactionId: interaction.interactionId,
-      expectedRevision: 1,
-      decision: "approved",
-      action: String(recovery.kind),
-      target: canonicalMaterial(recovery.target),
-      material: recovery,
-    });
-    await f.waitTurn(turn + 1);
-    return { interactionId: interaction.interactionId, expectedRevision: 2 };
-  };
-  return { f, source, commit, push, createPr, action, recover, approve };
+  return { f, source };
 }

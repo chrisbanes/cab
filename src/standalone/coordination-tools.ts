@@ -81,7 +81,7 @@ export const coordinationTools: readonly RuntimeToolDefinition[] = [
     type: "function",
     name: "cab_request_approval",
     description:
-      "Request operator approval for a specific action and material. A known delivery action kind such as `branch.force-push` is shown with cab's own headline; any other `action` is the headline, so write it as one plain sentence of at most 120 characters with no IDs, SHAs or failure codes.",
+      "Request operator approval for a specific action and material. A known delivery action kind such as `issue.edit` is shown with cab's own headline; any other `action` is the headline, so write it as one plain sentence of at most 120 characters with no IDs, SHAs or failure codes.",
     inputSchema: object(
       {
         action: { type: "string", minLength: 1, maxLength: 512 },

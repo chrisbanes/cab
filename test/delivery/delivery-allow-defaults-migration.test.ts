@@ -9,13 +9,8 @@ import { Store } from "../../src/core/store.js";
 type Grant = DeliveryPolicy["grants"][number];
 const migrationId = "allow-default-kinds-v1";
 // The kinds a project can still grant; the migration's other kinds are dropped since.
-const switched = ["branch.push", "issue.comment"] as const;
-const kept = [
-  "issue.edit",
-  "issue.create",
-  "branch.force-push",
-  "branch.adopt",
-] as const;
+const switched = ["issue.comment"] as const;
+const kept = ["issue.edit", "issue.create"] as const;
 const projectGrants: Grant[] = [
   {
     action: "project.item.add",
@@ -72,7 +67,6 @@ function world() {
       projectId,
       expectedVersion: 1,
       credentialRef: "env:TEST_DELIVERY",
-      branchPrefix: "cab/",
       grants,
     });
     return projectId;
@@ -123,7 +117,7 @@ test("the migration adds no grant and leaves policies with nothing to switch byt
   try {
     const empty = w.project([]);
     const allowed = w.project([
-      { action: "branch.push", repositoryId: "R", mode: "allow" },
+      { action: "issue.comment", repositoryId: "R", mode: "allow" },
     ]);
     const before = [w.stored(empty), w.stored(allowed)];
     w.db.exec("PRAGMA foreign_keys = OFF");
@@ -132,7 +126,7 @@ test("the migration adds no grant and leaves policies with nothing to switch byt
       .prepare("INSERT INTO delivery_policies VALUES (?, 3, ?)")
       .run(malformed, "{not json");
     const migrated = w.project([
-      { action: "branch.push", repositoryId: "R", mode: "approval" },
+      { action: "issue.comment", repositoryId: "R", mode: "approval" },
     ]);
     w.remigrate();
     assert.deepEqual([w.stored(empty), w.stored(allowed)], before);
@@ -147,7 +141,7 @@ test("an in-flight approval keeps its binding while its grant switches to allow"
   const w = world();
   try {
     const projectId = w.project([
-      { action: "branch.push", repositoryId: "R", mode: "approval" },
+      { action: "issue.comment", repositoryId: "R", mode: "approval" },
     ]);
     const { version } = w.stored(projectId);
     w.db.exec("PRAGMA foreign_keys = OFF");
@@ -177,7 +171,7 @@ test("a grant the operator sets back to approval stays, and only the once-guard 
   const w = world();
   try {
     const projectId = w.project([
-      { action: "branch.push", repositoryId: "R", mode: "approval" },
+      { action: "issue.comment", repositoryId: "R", mode: "approval" },
     ]);
     w.remigrate();
     const { version } = w.stored(projectId);
@@ -188,8 +182,9 @@ test("a grant the operator sets back to approval stays, and only the once-guard 
       projectId,
       expectedVersion: version,
       credentialRef: "env:TEST_DELIVERY",
-      branchPrefix: "cab/",
-      grants: [{ action: "branch.push", repositoryId: "R", mode: "approval" }],
+      grants: [
+        { action: "issue.comment", repositoryId: "R", mode: "approval" },
+      ],
     });
     assert.equal(w.stored(projectId).version, version + 1);
     w.delivery.migrate();

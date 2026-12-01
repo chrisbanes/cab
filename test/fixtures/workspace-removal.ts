@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
+import { materialDigest } from "../../src/core/delivery.js";
 import type { StandaloneService } from "../../src/standalone/service.js";
 import type { TaskWorkspaceBinding } from "../../src/standalone/workspaces.js";
 
@@ -23,9 +24,59 @@ export function finishTask(
   });
 }
 
+/** Seeds an open change request the task's agent pushed at `head` and registered. */
+export function seedRegisteredHead(
+  f: {
+    service: StandaloneService;
+    seedPersistedState(seed: (db: DatabaseSync) => void): void;
+  },
+  taskId: string,
+  repositoryId: string,
+  head: string,
+  number = 900,
+): void {
+  const projectId = String(f.service.domain().task(taskId).projectId);
+  const observation = {
+    repositoryId,
+    nodeId: `PR_${number}`,
+    number,
+    baseRef: "main",
+    headRef: `agent/${taskId}`,
+    headSha: head,
+    baseSha: head,
+    state: "OPEN",
+    draft: false,
+    merged: false,
+    reviewDecision: null,
+    checks: [],
+  };
+  f.seedPersistedState((db) =>
+    db
+      .prepare(
+        "INSERT INTO delivery_change_requests VALUES (?,?,?,?) ON CONFLICT(taskId,repositoryId,number) DO UPDATE SET recordJson=excluded.recordJson",
+      )
+      .run(
+        taskId,
+        repositoryId,
+        number,
+        JSON.stringify({
+          taskId,
+          projectId,
+          revision: 1,
+          observation,
+          observationDigest: materialDigest(observation),
+          registeredAt: 1,
+          observedAt: 1,
+          readError: null,
+        }),
+      ),
+  );
+}
+
 /**
- * Records each repository's current HEAD as its task branch's last push: the delivery fact a
- * confirmed push leaves, for tests whose subject is not the push itself.
+ * Records each repository's current HEAD as the head of an open change request the task's agent
+ * pushed and registered: the delivery fact removal proves work kept from, for tests whose subject
+ * is not delivery itself.
  */
 export async function recordDeliveredHeads(
   f: {
@@ -35,21 +86,20 @@ export async function recordDeliveredHeads(
   taskId: string,
 ): Promise<void> {
   const binding = await f.service.taskWorkspace(taskId);
-  for (const repository of binding?.repositories ?? []) {
-    const head = execFileSync(
-      "git",
-      ["-C", repository.workspacePath, "rev-parse", "HEAD"],
-      { encoding: "utf8" },
-    ).trim();
-    f.seedPersistedState((db) =>
-      db
-        .prepare(
-          `INSERT INTO delivery_task_branches (taskId,repositoryId,branch,lastPushedSha,outsideHeadSha,assignedAt)
-          VALUES (?,?,?,?,NULL,1) ON CONFLICT(taskId,repositoryId) DO UPDATE SET lastPushedSha=excluded.lastPushedSha`,
-        )
-        .run(taskId, repository.repositoryId, `cab/${taskId}`, head),
+  for (const [index, repository] of (binding?.repositories ?? []).entries())
+    seedRegisteredHead(
+      f,
+      taskId,
+      repository.repositoryId,
+      execFileSync(
+        "git",
+        ["-C", repository.workspacePath, "rev-parse", "HEAD"],
+        {
+          encoding: "utf8",
+        },
+      ).trim(),
+      900 + index,
     );
-  }
 }
 
 /** Links the project to exactly `binding`'s repositories, as they were provisioned. */

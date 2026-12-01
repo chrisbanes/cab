@@ -77,8 +77,6 @@ export function deliveryPolicySubmission(draft: DeliveryPolicyDraft) {
     credentialIntent,
     credentialInput,
     grantKeys: _grantKeys,
-    branchPrefixUnavailable: _prefixUnavailable,
-    branchPrefix,
     ...policy
   } = draft;
   const keep = <T extends object>(row: T) =>
@@ -89,11 +87,6 @@ export function deliveryPolicySubmission(draft: DeliveryPolicyDraft) {
       : T;
   const values = {
     ...policy,
-    ...(branchPrefix === null
-      ? { preserveBranchPrefix: true as const }
-      : branchPrefix !== undefined
-        ? { branchPrefix }
-        : {}),
     grants: policy.grants.map(keep),
   };
   if (credentialIntent === "set") {
@@ -109,14 +102,6 @@ export function deliveryPolicySubmission(draft: DeliveryPolicyDraft) {
 export type DeliveryPolicyFieldError = { path: string; message: string };
 const identityValid = (value: string) =>
   value.trim().length > 0 && value.trim().length <= 512;
-const branchPrefixValid = (value: string) =>
-  value.length <= 64 &&
-  !value.startsWith("/") &&
-  /^[A-Za-z0-9._/-]*$/.test(value) &&
-  !value.includes("..") &&
-  !value.includes("//") &&
-  value.split("/").every((part) => !/^[.-]|\.lock$/.test(part));
-
 /** Indexed field errors for the domain's accepted policy shape and configure-time grant rules. */
 export function validateDeliveryPolicyDraft(
   draft: DeliveryPolicyDraft,
@@ -125,12 +110,6 @@ export function validateDeliveryPolicyDraft(
   const add = (path: string, message: string) => errors.push({ path, message });
   if (draft.grants.length > 256)
     add("grants", "At most 256 grants are allowed.");
-  if (
-    draft.branchPrefix !== undefined &&
-    draft.branchPrefix !== null &&
-    !branchPrefixValid(draft.branchPrefix)
-  )
-    add("branchPrefix", "Enter a valid branch prefix.");
   draft.grants.forEach((grant, index) => {
     if ("savedRow" in grant) {
       if (grant.savedRow.version !== draft.version)
@@ -143,8 +122,6 @@ export function validateDeliveryPolicyDraft(
     const at = `grants.${draft.grantKeys[index] ?? index}`;
     if (!identityValid(grant.repositoryId))
       add(`${at}.repositoryId`, "Enter a repository or tracker container ID.");
-    if (grant.action === "branch.adopt" && grant.mode !== "approval")
-      add(`${at}.mode`, "Branch adoption grants require approval.");
     if (grant.action === "project.field") {
       if (!grant.projectNodeId || !identityValid(grant.projectNodeId))
         add(`${at}.projectNodeId`, "Choose a Project.");
@@ -184,8 +161,6 @@ export function deliveryPolicyChangeText(
   after: DeliveryPolicyValues,
 ): string[] {
   const changes: string[] = [];
-  if (before.branchPrefix !== after.branchPrefix)
-    changes.push("Branch prefix changed");
   if (JSON.stringify(before.grants) !== JSON.stringify(after.grants))
     changes.push("Delivery grants changed");
   return changes;
@@ -213,13 +188,6 @@ export function deliveryEditorValues(seed: DeliveryPolicySeed): Values {
   const draft = deliveryPolicyDraft(seed);
   return {
     expectedVersion: String(seed.version),
-    prefixMode:
-      seed.branchPrefix === null
-        ? "preserve"
-        : seed.branchPrefix === undefined
-          ? "default"
-          : "set",
-    branchPrefix: seed.branchPrefix ?? "",
     referenceMode: "preserve",
     credentialRef: "",
     grants: JSON.stringify(
@@ -239,11 +207,6 @@ export function deliveryEditorDraft(values: Values): DeliveryPolicyDraft {
   const grants = deliveryRows<GrantRow>(values.grants);
   return {
     version: Number(values.expectedVersion),
-    ...(values.prefixMode === "preserve"
-      ? { branchPrefix: null, branchPrefixUnavailable: true as const }
-      : values.prefixMode === "set"
-        ? { branchPrefix: String(values.branchPrefix ?? "") }
-        : {}),
     credentialIntent:
       values.referenceMode === "set" || values.referenceMode === "gh"
         ? "set"

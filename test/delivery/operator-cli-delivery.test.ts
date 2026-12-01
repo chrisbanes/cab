@@ -532,11 +532,15 @@ test("delivery configure refuses bad flags before writing a document", async (t)
   };
   await refused(2, "--credential-ref", "gh:example.com");
   await refused(2, "--credential-ref", "GH_TOKEN");
-  await refused(2, "--branch-prefix", "x", "--branch-prefix-default");
-  await refused(2, "--branch-prefix", "../unsafe");
-  // The removed per-repository settings are unknown flags now.
-  for (const flag of ["--repository", "--level", "--merge-method"])
+  // The removed per-repository settings and branch prefix are unknown flags now.
+  for (const flag of [
+    "--repository",
+    "--level",
+    "--merge-method",
+    "--branch-prefix",
+  ])
     await refused(2, flag, "R1");
+  await refused(2, "--branch-prefix-default");
   assert.equal(w.delivery().grants.length, 0);
   assert.deepEqual(w.journal(), []);
 });
@@ -551,8 +555,6 @@ test("delivery configure prepares the exact delivery.configure, applies once and
     w.project,
     "--credential-ref",
     "gh:github.com",
-    "--branch-prefix",
-    "cab/",
     "--out",
     doc,
   ]);
@@ -564,11 +566,10 @@ test("delivery configure prepares the exact delivery.configure, applies once and
   assert.equal(document.expected.version, before.version);
   assert.deepEqual(
     document.preview.changes.map((c: Json) => c.field),
-    ["credentialRef", "branchPrefix"],
+    ["credentialRef"],
   );
   const { command } = document;
   assert.deepEqual(Object.keys(command).sort(), [
-    "branchPrefix",
     "credentialRef",
     "expectedVersion",
     "grants",
@@ -576,7 +577,6 @@ test("delivery configure prepares the exact delivery.configure, applies once and
     "type",
   ]);
   assert.equal(command.credentialRef, "gh:github.com");
-  assert.equal(command.branchPrefix, "cab/");
   assert.deepEqual(command.grants, []);
   assert.match(document.preview.notes.join(" "), /same OS user/);
 
@@ -584,15 +584,15 @@ test("delivery configure prepares the exact delivery.configure, applies once and
     "delivery",
     "configure",
     w.project,
-    "--branch-prefix",
-    "work/",
+    "--credential-ref",
+    "env:WORK_TOKEN",
     "--out",
     w.doc(),
     "--connection",
     "ro",
   ]);
   assert.match(human.out, /Prepared delivery\.configure for project:/);
-  assert.match(human.out, /branchPrefix: none -> work\//);
+  assert.match(human.out, /credentialRef: none -> env:WORK_TOKEN/);
 
   const applied = await w.cli("rw", ["project", "apply", "--file", doc]);
   assert.equal(applied.code, 0, applied.err + applied.out);
@@ -607,7 +607,7 @@ test("delivery configure prepares the exact delivery.configure, applies once and
   const after = w.delivery();
   assert.equal(after.version, before.version + 1);
   assert.equal(after.credentialRef, "gh:github.com");
-  assert.equal(after.branchPrefix, "cab/");
+  assert.equal(Object.hasOwn(after, "branchPrefix"), false);
   const recorded = await w.cli("ro", [
     "operation",
     "get",
@@ -637,113 +637,49 @@ test("delivery configure keeps what it was not asked to change and reports no ch
     credentialRef: null,
     grants: [{ action: "issue.comment", repositoryId: "R1", mode: "allow" }],
   });
+  const configure = (out: string, ...args: string[]) =>
+    w.cli("ro", ["delivery", "configure", w.project, ...args, "--out", out]);
   const first = w.doc();
-  let r = await w.cli("ro", [
-    "delivery",
-    "configure",
-    w.project,
-    "--branch-prefix",
-    "cab/",
-    "--out",
-    first,
-  ]);
+  let r = await configure(first, "--credential-ref", "gh:github.com");
   assert.equal(r.code, 0, r.err + r.out);
   r = await w.cli("rw", ["project", "apply", "--file", first]);
   assert.equal(r.code, 0, r.err + r.out);
   const saved = w.delivery();
+  assert.deepEqual(saved.grants, [
+    { action: "issue.comment", repositoryId: "R1", mode: "allow" },
+  ]);
 
   // Asking for what is already saved is no change, and writes no document.
   const noop = w.doc();
-  r = await w.cli("ro", [
-    "delivery",
-    "configure",
-    w.project,
-    "--branch-prefix",
-    "cab/",
-    "--out",
-    noop,
-  ]);
+  r = await configure(noop, "--credential-ref", "gh:github.com");
   assert.equal(r.code, 2, r.err + r.out);
   assert.match(r.json().error.message, /No change/);
   assert.equal(existsSync(noop), false);
 
-  // An unrelated change keeps the grants and prefix.
-  const keepDoc = w.doc();
-  r = await w.cli("ro", [
-    "delivery",
-    "configure",
-    w.project,
-    "--credential-ref",
-    "gh:github.com",
-    "--out",
-    keepDoc,
-  ]);
-  assert.equal(r.code, 0, r.err + r.out);
-  assert.equal(r.json().data.document.command.branchPrefix, "cab/");
-  assert.deepEqual(
-    r.json().data.document.preview.changes.map((c: Json) => c.field),
-    ["credentialRef"],
-  );
-  r = await w.cli("rw", ["project", "apply", "--file", keepDoc]);
-  assert.equal(r.code, 0, r.err + r.out);
-  const kept = w.delivery();
-  assert.deepEqual(kept.grants, saved.grants);
-  assert.equal(kept.branchPrefix, "cab/");
-
-  // Clearing the prefix and the credential.
+  // Clearing the credential keeps the grants.
   const clearDoc = w.doc();
-  r = await w.cli("ro", [
-    "delivery",
-    "configure",
-    w.project,
-    "--branch-prefix-default",
-    "--credential-ref",
-    "none",
-    "--out",
-    clearDoc,
-  ]);
+  r = await configure(clearDoc, "--credential-ref", "none");
   assert.equal(r.code, 0, r.err + r.out);
   r = await w.cli("rw", ["project", "apply", "--file", clearDoc]);
   assert.equal(r.code, 0, r.err + r.out);
   const cleared = w.delivery();
-  assert.equal(cleared.branchPrefix, undefined);
   assert.equal(cleared.credentialRef, null);
   assert.deepEqual(cleared.grants, saved.grants);
 
   // A stale expected version conflicts; so does an apply after another change.
-  r = await w.cli("ro", [
-    "delivery",
-    "configure",
-    w.project,
-    "--branch-prefix",
-    "x/",
+  r = await configure(
+    w.doc(),
+    "--credential-ref",
+    "env:X_TOKEN",
     "--expected-version",
     "1",
-    "--out",
-    w.doc(),
-  ]);
+  );
   assert.equal(r.code, 4, r.err + r.out);
   const stale = w.doc();
-  r = await w.cli("ro", [
-    "delivery",
-    "configure",
-    w.project,
-    "--branch-prefix",
-    "stale/",
-    "--out",
-    stale,
-  ]);
+  r = await configure(stale, "--credential-ref", "env:STALE_TOKEN");
   assert.equal(r.code, 0, r.err + r.out);
   const other = w.doc();
-  r = await w.cli("ro", [
-    "delivery",
-    "configure",
-    w.project,
-    "--branch-prefix",
-    "other/",
-    "--out",
-    other,
-  ]);
+  r = await configure(other, "--credential-ref", "env:OTHER_TOKEN");
   r = await w.cli("rw", ["project", "apply", "--file", other]);
   assert.equal(r.code, 0, r.err + r.out);
   const version = w.delivery().version;

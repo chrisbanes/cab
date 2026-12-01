@@ -7,7 +7,6 @@ import {
   statusMappingAuthorityText,
 } from "../operator/status-mapping-copy.js";
 import { createHash } from "node:crypto";
-import { absentBranchHead } from "../core/delivery.js";
 import {
   type CommandReceipt,
   commandReceiptSchema,
@@ -141,10 +140,6 @@ function deliveryLines(view: ReturnType<typeof deliveryView>): string[] {
       ...(d?.changeRequests ?? []).map((r): [string, string] => [
         "Registered change request",
         `${r.repositoryName}${r.codeHost === "gitlab" ? "!" : "#"}${r.number} ${r.withdrawn && r.state !== "MERGED" ? "WITHDRAWN" : r.state} head ${r.headSha.slice(0, 12)}, observed ${r.observedAt}${r.readError ? `, last read failed: ${r.readError}` : ""}`,
-      ]),
-      ...(d?.branches ?? []).map((r): [string, string] => [
-        "Branch",
-        `${r.repositoryName} ${unavailable(r.branch)} pushed ${r.lastPushedSha?.slice(0, 12) ?? "nothing yet"}${r.outsideHeadSha ? (r.outsideHeadSha === absentBranchHead ? ", branch deleted" : `, outside push ${r.outsideHeadSha.slice(0, 12)}`) : ""}`,
       ]),
     ]),
     ...(b?.checks.length

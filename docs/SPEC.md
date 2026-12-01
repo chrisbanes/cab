@@ -567,8 +567,8 @@ removal is settled when cab starts, without a provider call:
 
 - A task stacked on its blocker waits for that blocker to be Done like any other dependent.
   Its workspace stays where it started, on the blocker's head; its agent integrates the
-  blocker's merged change by merging it when it resumes. A rebase onto the default branch is
-  refused by push verification. A pending restack is dropped.
+  blocker's merged change by merging it when it resumes, and pushes the result itself. A
+  pending restack is dropped.
 - A dependency that a confirmed Unstack retired stays retired. An Unstack that had not
   finished is left as it was and never resent, so the code host can still show a partly
   removed stack.
@@ -579,13 +579,9 @@ removal is settled when cab starts, without a provider call:
 - The stacking setting, stacked dependencies and the Unstack journal stay as history. Only
   redaction and project deletion read them.
 
-Until guarded delivery itself is removed, these limits remain:
-
-- A change request stacked on a blocker that failed, or one whose unfinished Unstack retarget
-  reached the code host, keeps targeting the blocker's branch. Any other base change is held,
-  so recovery is to retarget it back on the code host.
-- When GitHub rebases a linked stack after the lower PR merges, the rebased head is recorded
-  as an outside change. Force-pushing back to cab's last push recovers it.
+A change request stacked on a blocker that failed, or one whose unfinished Unstack retarget
+reached the code host, keeps targeting the blocker's branch until its agent retargets it on
+the code host; cab neither retargets nor holds it.
 
 External identity includes provider instance and is independent of source query.
 Multiple sources in one project produce one task with multiple memberships.
@@ -1193,8 +1189,7 @@ it runs no transport, and nothing is ever written to the operator's checkout. A 
 can write, besides its workspace, the managed repository's `objects/` and `reftable/`
 directories and the worktree's own `worktrees/<name>/` admin directory. The repository's
 root, `config`, `info/` and hooks stay read-only, so agents branch, commit, amend and
-rebase with normal Git, and cab's [task commit publication](#github-and-completion)
-pushes the worktree's commits as before.
+rebase with normal Git, and push their branches themselves.
 
 The managed repository's `origin` remote is the source checkout's `remote.origin.url`, so an
 agent can run `git push origin` and `gh pr create` or `glab mr create` from its worktree
@@ -1334,9 +1329,7 @@ nested repository or submodule refuses. cab never pushes: HEAD must equal or be 
 ancestor of the head of a change request the task's agent pushed and registered in that
 repository (open or merged, as last read; a closed one's branch may be gone), or have
 no commits beyond its provisioned base, proved from rehashed commit objects rather than
-refs or a commit graph. Until branch delivery is removed, a task branch's outside head
-or last push that an earlier build recorded, and that holds HEAD, also proves the work
-kept. The proof uses the last stored read of each change request, not a fresh one. A
+refs or a commit graph. The proof uses the last stored read of each change request, not a fresh one. A
 workspace that pulled its base after its change request merged has HEAD beyond the
 merged head, so it stays `unpushed`; discarding is the way out. Committed work no such head holds keeps the whole workspace
 with the reason that it is unpushed (code `unpushed` on the Workspace maintenance Inbox
@@ -1408,8 +1401,8 @@ In order, it:
   repository's change request merged at cab's last confirmed push to it, whichever
   expires first (merged on an exact tie). A later push makes that repository unmerged
   again until its change request is observed merged at the new head.
-  A push made by removal does not restart the clock. An adoption of an outside head
-  makes the new head the task branch's confirmed push.
+  cab no longer pushes, so a confirmed push is one an earlier build's branch delivery made;
+  a push made by removal never restarted the clock.
   Each fact belongs to one workspace generation: a turn end and a confirmed push to the
   generation the work ran in, a
   removal's push to the generation it removed, and a terminal or reopening transition
@@ -2026,14 +2019,11 @@ Guided setup also records a delivery default, stated beside the source credentia
 before Create: each task's agent pushes its branch and opens its own change request, and,
 when the GitHub CLI login is signed in and a GitHub repository is linked, `gh:github.com`
 is the project's GitHub delivery credential for cab's own writes. The project's delivery
-policy is written at version 1 in the create transaction, granting `branch.push` (allow) on
-each repository the setup links and nothing else: workspace removal pushes a finished task's
-committed work as cab's own write, and needs it until cab's push transport is removed. The
-server trusts the operator's stated login as it does for the source credential and runs no
+policy is written at version 1 in the create transaction with no grants: cab pushes nothing,
+and its other writes need grants added in the Delivery tab. The server trusts the operator's stated login as it does for the source credential and runs no
 `gh` probe of its own. Creates from the HTML fallback or CLI, projects created without a
 repository, and repositories linked after setup record nothing. The ready check adds an
-informational delivery line that reports linked repositories with no `branch.push` grant and
-a missing or unusable GitHub delivery credential, linking to the Delivery tab; it never
+informational delivery line that reports a missing or unusable GitHub delivery credential, linking to the Delivery tab; it never
 blocks Resume. A GitHub project's
 delivery credential is `env:NAME` or exactly `gh:github.com`; GitLab repositories keep
 using the installation's GitLab credential.
@@ -2119,14 +2109,11 @@ withholds the ID. Settings, Delivery, the task workspace and `project get` label
 its ID. A Delivery grant row is chosen by name, as the Delivery tab below states. IDs remain
 the identity in stored links, commands, grants and requests. A GitLab link must also have an
 `origin` remote on its host whose full project path matches, case-insensitively, and
-a refusal names the link and reason without echoing a path or remote. Branch
-actions (`branch.push`, `branch.force-push`, `branch.adopt`) on a
-GitLab link are delivered to that project with the host's credential (an `env:` variable is read on every use,
-a `glab:` login's token is kept for up to 5 minutes);
-every other code-host action that names a GitLab link is refused with
-`code-host-delivery-unavailable`, before any provider or Git transport runs. Only merge
-requests inside the linked project are acted on, never a fork's. A host with no usable credential holds the
-action as `provider-preflight-held`, with no request and no Git. Saving the
+a refusal names the link and reason without echoing a path or remote. cab takes no action
+on a code host: it reads the merge requests agents register in a GitLab project, and fetches
+a recorded branch commit to re-provision a removed workspace, with the host's credential (an
+`env:` variable is read on every use, a `glab:` login's token is kept for up to 5 minutes).
+Only merge requests inside the linked project are read, never a fork's. Saving the
 GitHub source neither changes nor needs repository links, and saving links neither
 deactivates a selection nor changes the source version.
 
@@ -3091,7 +3078,8 @@ that the preview is unavailable and offers a retry.
 Workspace cleanup refuses while a result recorded uncommitted changes in a
 repository and that work is neither committed nor delivered, naming the result:
 committed means the repository's HEAD moved to a proved descendant of the
-recorded commit; delivered means the task branch's last push is one. An ancestry
+recorded commit; delivered means the head of a change request its agent pushed and
+registered (open or merged, as last read) is one. An ancestry
 Git cannot prove counts as neither. Task reset is the explicit discard: it marks
 the task's uncommitted result work as discarded for cleanup, and cab never
 commits, stashes or deletes workspace files for it.
@@ -3581,17 +3569,17 @@ conditions; observed PR auto-closure is reconciled, not assumed to complete all 
 Writes record confirmed success, confirmed failure or uncertainty; local edits
 cannot masquerade as confirmed remote updates.
 
-The additive Settings Delivery tab (`/projects/:id/settings?tab=delivery`) edits the credential reference, branch prefix and scoped grants for cab's own writes. A grant names one of `issue.comment`, `issue.edit`, `issue.create`, `project.item.add`, `project.field`, `branch.push`, `branch.force-push` and `branch.adopt`: agents deliver their own change requests, so no change request action, `issue.labels` or `issue.close` is granted, and a project chooses no completion mode, merge method or required checks. Credential Preserve omits the reference; Set and Clear are explicit. Saved reference names and values are never disclosed. Unavailable policy rows and prefix are kept with version-bound references; removing a row is explicit and Discard restores the loaded draft. Unavailable grant references also carry an opaque format marker, `post-policy-removal-v1`. A reference read before the upgrade that settled the policy (unmarked, from before `issue.status` grants were stripped, or `post-status-strip-v1`, from before agents' grants were dropped) may index another grant now, so a save with it at the current version is refused as out of date; refresh the policy and discard the draft. A Delivery tab opened before the upgrade still sends the removed fields, so its save is refused as invalid input (400) and writes nothing; a full page reload discards its unsaved draft and loads the current tab. A request recorded before the upgrade is not replayed: its outcome is recovered through its operation receipt, which stays readable. Indexed validation focuses the first invalid field. Unknown saves check the original operation receipt before any same-key retry. The curated configuration read omits the status-mapping view when any projected mapping or scope identity cannot be disclosed; the persisted mapping remains unchanged. The tab states what the saved status mapping lets cab write as a read-only line ("Status mapping: cab may set Status to Ready on Project Atlas roadmap" or "…move issues to In Progress, Done") with an Edit status mapping link to the mapping editor, and reads the Project's title from discovery where it lists it, else the node ID. The line is withheld with the mapping view, and a delivery save never warns about status-mapping authority, because the mapping needs no grant. The former `/project/:id` editor returns an authenticated 404 without redirection. Its eight exclusive form commands and four Settings links are removed; JSON commands and shared form capabilities remain available.
+The additive Settings Delivery tab (`/projects/:id/settings?tab=delivery`) edits the credential reference and scoped grants for cab's own writes. A grant names one of `issue.comment`, `issue.edit`, `issue.create`, `project.item.add` and `project.field`: agents push their own branches and deliver their own change requests, so no branch action, change request action, `issue.labels` or `issue.close` is granted, there is no branch prefix, and a project chooses no completion mode, merge method or required checks. Credential Preserve omits the reference; Set and Clear are explicit. Saved reference names and values are never disclosed. Unavailable policy rows are kept with version-bound references; removing a row is explicit and Discard restores the loaded draft. Unavailable grant references also carry an opaque format marker, `post-branch-removal-v1`. A reference read before an upgrade that settled the policy (unmarked, from before `issue.status` grants were stripped; `post-status-strip-v1`, from before agents' grants were dropped; or `post-policy-removal-v1`, from before branch grants were dropped) may index another grant now, so a save with it at the current version is refused as out of date; refresh the policy and discard the draft. A Delivery tab opened before the upgrade still sends the removed fields, so its save is refused as invalid input (400) and writes nothing; a full page reload discards its unsaved draft and loads the current tab. A request recorded before the upgrade is not replayed: its outcome is recovered through its operation receipt, which stays readable. Indexed validation focuses the first invalid field. Unknown saves check the original operation receipt before any same-key retry. The curated configuration read omits the status-mapping view when any projected mapping or scope identity cannot be disclosed; the persisted mapping remains unchanged. The tab states what the saved status mapping lets cab write as a read-only line ("Status mapping: cab may set Status to Ready on Project Atlas roadmap" or "…move issues to In Progress, Done") with an Edit status mapping link to the mapping editor, and reads the Project's title from discovery where it lists it, else the node ID. The line is withheld with the mapping view, and a delivery save never warns about status-mapping authority, because the mapping needs no grant. The former `/project/:id` editor returns an authenticated 404 without redirection. Its eight exclusive form commands and four Settings links are removed; JSON commands and shared form capabilities remain available.
 
-A grant row reads as a sentence of names ("Allow: set Status to Ready on Project Atlas roadmap for issues in acme/atlas"); an ID no read names shows as "<ID> (name not found)", and a row still being filled in shows "(not chosen)". Its Action select shows each kind's plain label and a one-line description, from the one wording the task's delivery actions and `cab delivery get` also use (a recorded action whose kind this version does not know keeps its recorded text). Its Repository is chosen from the project's linked repositories and, when GitHub discovery lists them, the others the credential can see; its Project, field and options are chosen from what discovery lists, the Project from the owner's Projects as well as those linked, with Other… to type a Project's node ID. Where discovery cannot list a value, or the saved value is not in the list, the control is a typed node-ID field labelled as the fallback and stays typed while it is shown. A Jira container is a typed Jira project ID, as no read lists them. Stored grants, the `delivery.configure` command and replay are unchanged: names are display only, and every value stays an ID. A new grant row, and a row whose Action changes, starts in its kind's default mode: Allow for the reversible, cab-owned actions (`branch.push`, `issue.comment`, `project.item.add`, `project.field`) and Require approval for `issue.edit`, `issue.create`, `branch.force-push` and `branch.adopt`. The operator can set any row but `branch.adopt` to the other mode; `issue.edit` still needs exact-material approval under an Allow row. A save the service refuses for a named field shows the service's fixed sentence for it in the save outcome, as a refused status mapping does, with a Go to field action that focuses the first highlighted control; the draft stays.
+A grant row reads as a sentence of names ("Allow: set Status to Ready on Project Atlas roadmap for issues in acme/atlas"); an ID no read names shows as "<ID> (name not found)", and a row still being filled in shows "(not chosen)". Its Action select shows each kind's plain label and a one-line description, from the one wording the task's delivery actions and `cab delivery get` also use (a recorded action whose kind this version does not know keeps its recorded text). Its Repository is chosen from the project's linked repositories and, when GitHub discovery lists them, the others the credential can see; its Project, field and options are chosen from what discovery lists, the Project from the owner's Projects as well as those linked, with Other… to type a Project's node ID. Where discovery cannot list a value, or the saved value is not in the list, the control is a typed node-ID field labelled as the fallback and stays typed while it is shown. A Jira container is a typed Jira project ID, as no read lists them. Stored grants, the `delivery.configure` command and replay are unchanged: names are display only, and every value stays an ID. A new grant row, and a row whose Action changes, starts in its kind's default mode: Allow for the reversible, cab-owned actions (`issue.comment`, `project.item.add`, `project.field`) and Require approval for `issue.edit` and `issue.create`. The operator can set any row to the other mode; `issue.edit` still needs exact-material approval under an Allow row. A save the service refuses for a named field shows the service's fixed sentence for it in the save outcome, as a refused status mapping does, with a Go to field action that focuses the first highlighted control; the draft stays.
 
 The project lead's context for each turn lists the project's linked repositories and tells the agent that it delivers itself: it pushes with `git push origin`, opens the change request with `gh` or `glab` and registers it with `cab_register_pr`, and cab completes the task once every change request it registered has merged. The lead is told to ask the operator through `cab_ask_question` after three unsuccessful repairs of the same failure or when reviewers give conflicting direction. This guidance is advisory and not enforced; project instructions apply in addition. Assignee prompts do not carry it.
 
 A store migration (startup migration level 27), also recorded once in `delivery_migrations`, switches each existing `approval` grant of the reversible, cab-owned kinds (`branch.push`, `pr.create`, `pr.edit`, `pr.ready`, `pr.thread.reply`, `pr.thread.resolve`, `issue.comment`, `issue.labels`, `project.item.add`, `project.field`) to `allow`. It adds and removes no grant and keeps every other field of each row, the delivery mode, credential, branch prefix and policy version, so settlements and approvals bound to the version stay valid and in-flight projects are migrated too; an open approval of a switched kind can still be decided. Grants of every other kind keep their mode. An operator who wants approval back sets the row to Require approval in project settings, and a later startup leaves it there; only the pre-migration startup snapshot restores every earlier mode at once.
 
-A store migration (startup migration level 48), recorded once in `delivery_migrations` as `agent-policy-removed-v1`, settles each stored policy to what a project still configures: its credential reference, branch prefix and the grants of the kinds above, in their order. It drops the completion mode, the project-wide and per-repository required checks, the per-repository merge methods and every grant of another kind (change request actions, `issue.labels` and `issue.close`). It is data only: the policy version stays, so approvals and settlements bound to it stay valid, and a saved-row reference read before it is refused by its format marker. A policy that cannot be read, or whose kept grants no current policy accepts, is left as it is and still reads as invalid; startup continues. Receipts and action records written before it stay readable; only the pre-migration startup snapshot restores the dropped settings.
+A store migration (startup migration level 48), recorded once in `delivery_migrations` as `agent-policy-removed-v1`, settled each stored policy to what a project then configured: its credential reference, branch prefix and the grants of the kinds it still granted, in their order. It drops the completion mode, the project-wide and per-repository required checks, the per-repository merge methods and every grant of another kind (change request actions, `issue.labels` and `issue.close`). It is data only: the policy version stays, so approvals and settlements bound to it stay valid, and a saved-row reference read before it is refused by its format marker. A policy that cannot be read, or whose kept grants no current policy accepts, is left as it is and still reads as invalid; startup continues. Receipts and action records written before it stay readable; only the pre-migration startup snapshot restores the dropped settings.
 
-`cab delivery configure PROJECT_ID` prepares a `delivery.configure` change document, as the other configuration commands do, and `cab project apply --file` sends it with the shared request ID, dry run, journal and exit codes. `--credential-ref env:NAME|gh:github.com|none` and `--branch-prefix PREFIX | --branch-prefix-default` set the credential and the prefix; the grants, including those the read withholds, are kept. A command that changes nothing writes no document.
+`cab delivery configure PROJECT_ID` prepares a `delivery.configure` change document, as the other configuration commands do, and `cab project apply --file` sends it with the shared request ID, dry run, journal and exit codes. `--credential-ref env:NAME|gh:github.com|none` sets the credential; the grants, including those the read withholds, are kept. A command that changes nothing writes no document.
 
 A read of a registered change request records its state, draft status, head, checks, feedback and review threads. cab takes no merge, so a read no longer records merge blockers, the checks a merge would require, the allowed merge methods or the issues a merge closed; an observation an earlier build recorded keeps them as history. A change in mergeability alone (a conflict, a base that moved, a merge rule) is no longer a new fact, so it does not wake the agent; a change in checks, feedback, review threads, head or state does.
 
@@ -3600,8 +3588,7 @@ A store migration (startup migration level 49), recorded once in `delivery_migra
 cab takes no change request action (`pr.create`, `pr.edit`, `pr.ready`, `pr.merge`, `pr.update-branch`, `pr.thread.reply`, `pr.thread.resolve`), no `issue.labels` and no `issue.close`: a request of one of those kinds is refused when it is parsed, before anything is recorded, and no provider implements them. An action of those kinds an earlier build took stays readable as history in `cab delivery get` and the task's Changes tab; the upgrade past agents' delivery actions settled every one left unfinished, and none is read back or retried. A guarded PR binding is history only: nothing reads it live, refreshes it or completes a task from it.
 
 The service implements operator-owned, versioned project delivery policy. Absent
-action grants deny cab's own writes, and guided setup grants only `branch.push` on the
-repositories it links (see above). Imported identity and
+action grants deny cab's own writes, and guided setup grants nothing (see above). Imported identity and
 repository access supply no write authority. Configured delivery credentials stay in
 service memory and are excluded from the Codex spawn environment, including nonempty
 exact-value aliases; a `gh:github.com` reference excludes gh's token variables and every
@@ -3664,8 +3651,8 @@ action's preflight, made by the credential account, moved it to that status. A r
 kept across restart and never resent. A Done transition by anyone else, or by GitLab's Jira
 integration, is an external closure, which holds the task. Under either setting, startup and
 recurring reconciliation then complete it under the current membership, execution-settlement,
-delivery-settlement and independent-hold gates described above. A task imported from Jira has a task branch
-named `<prefix><KEY>-<task id>-<slug>`, assigned once like every task branch. Two limits remain: a Done transition made in the browser, or by GitLab's Jira integration
+delivery-settlement and independent-hold gates described above. The agent names its own
+branch; naming the Jira key in it lets the code host link it. Two limits remain: a Done transition made in the browser, or by GitLab's Jira integration
 under the same Jira account as cab's credential, cannot be told apart from cab's own; and closing
 keywords or smart commits (such as `#close`) in commit messages are written by the agent, not checked
 by cab, so a transition they cause is an external closure.
@@ -3804,143 +3791,49 @@ records ([ADR-1017](adr/1017-non-agent-readiness-writes.md)).
   shutdown can wait up to the status-write limit (30 s) for a hung write. A Jira preflight makes two
   requests of 20 s each, so it exceeds the limit only when both hang.
 
-Agents never push. Task commit publication is two grantable actions per repository,
-`branch.push` (fast-forward) and `branch.force-push` (force-with-lease), each `allow` or
-`approval` (approval binds the exact commit) and following the same delivery lifecycle
-([ADR-1016](adr/1016-cab-owned-commit-publication.md)). cab assigns each task
-one **task branch** per repository, `<project prefix><task id hex>-<title slug>`, on
-first use; the operator sets the prefix per project (default `cab/`), agents cannot
-choose a name, and later renames never happen. The agent names an exact commit. Before any network call cab proves offline
-that it is the task worktree's `HEAD` or an ancestor of it and descends from the base the
-workspace was provisioned at. Each ancestry is proved from the commit objects themselves,
-every one read raw and rehashed, so a forged commit-graph, replace ref, graft or lying object
-cannot manufacture it; a history too long to walk is unproved, not assumed, and the proof assumes SHA-1 object ids as GitHub repositories use (another format fails closed). Uncommitted entries
-are reported and never pushed. A push needs the remote branch to be where cab last left
-it: absent before the first push, or equal to the last pushed commit. Every update is leased
-against that observed head (creation expects the branch to be absent), so a branch another writer
-created or moved after the read rejects the push and is an outside change. `branch.push` also
-refuses a commit that does not descend from the last pushed commit; `branch.force-push` needs a
-recorded last push, which is its lease.
+cab pushes nothing. A task's agent pushes its own branches from its task worktree, as the
+service user, and opens and registers its own change requests
+([agent-owned change requests](#agent-owned-change-requests)). Branch delivery is removed:
+the `branch.push`, `branch.force-push` and `branch.adopt` actions, their grants, the
+project's branch prefix, cab-assigned task branches, outside-change detection and
+recovery, and the target-conflict check that ran before a push. An earlier build's branch
+actions stay readable history in the task's delivery view, and its recorded task branches
+stay in the store but are no longer read or shown. Upgrading settles them: every
+unfinished agent branch action was settled as `agent-delivery-removed` at level 45, every
+unfinished workspace-removal push is settled as `push-transport-removed` at level 51,
+and at level 52 each stored policy drops its `branch.*` grants and branch prefix at the
+same version, so publication and status-mapping settlements bound to that version stay
+valid; a policy that cannot be read is left as it is. A Workspace maintenance Inbox
+blocker an earlier build recorded for a refused removal push reads as `unpushed`.
 
-Before each push and force-push, cab fetches the change request target afresh and
-checks that the exact commit merges cleanly into it with `git merge-tree`, which writes no
-worktree, `HEAD` or index ([ADR-1016](adr/1016-ensemble-owned-commit-publication.md)). The
-target is the branch the workspace started from. A demonstrated conflict refuses the write as `publication-target-conflict`, and the lead's
-result names the target branch and commit, the head commit and the conflicting paths (at most
-50), and where the fetched target is kept (`refs/cab/target/<branch>` in the workspace
-repository). The lead integrates it locally, validates, and sends a new request, which needs its
-usual approval and is checked again. A check that cannot be made is held as
-`publication-conflict-unproved` with its reason (`target-unavailable`, `target-unidentified`,
-`fetch-failed`, `too-large`, `credential-unavailable` or `computation-failed`),
-never reported as a conflict. A workspace started from a link ref that names no branch on the
-code host (a tag, a commit or a local-only branch name) has no target to check, so its pushes
-are held this way until a change request supplies one. The target can move
-after the check; the merge-time gate remains the code host's.
+Workspace maintenance changes for tasks from earlier builds. Committed work that exists
+only on a branch cab pushed, with no change request its agent registered, no longer proves
+the work kept, so an automatic removal past retention raises an `unpushed` Workspace
+maintenance item instead of removing it; the agent registers the change request, or the
+operator discards the work. With no new push to anchor it, delivered retention runs from
+the task's last push an earlier build recorded, or else from when it became terminal. A
+guarded binding converted to a registered change request proves its head kept, so such a
+task's workspace can become removable sooner than before.
 
-On a GitLab link all three branch actions (these two and `branch.adopt`) follow the same
-lifecycle. Before any push or fetch cab reads the project by its numeric ID and requires the
-reported ID and path to match the link, then pushes and fetches that project over HTTPS as
-`oauth2` with the host credential, which is only in the request header and the Git child's
-environment. Redirects are refused and every request stays on the link's host. The branch head is
-read through the branches API; a missing branch counts as absent only while the project still reads.
-
-cab owns a commit on the task branch only if it pushed it or an attempt of that push may have
-landed: one that ended unproved, was reported pushed by Git, was concluded not applied from a read,
-or was never settled. A push that never started or was rejected owns nothing, and neither does one Git skipped because the remote already held the commit (another writer's push). An ambiguous attempt keeps its possible ownership even when a later read shows a different head, which is then recorded as an outside change. A remote that equals
-the requested commit is therefore accepted only on a retry whose earlier attempt may have landed,
-and a retry of an operation superseded by a newer push is refused. Git reporting a push done keeps
-the outcome unproved until a read shows it (a first push whose branch is deleted before the read cannot be
-told from read lag, so it stays unproved until an operator acts); a later third head then records the push and the outside
-head separately. Any head cab does not own, seen at a push or on the task's PR, is an outside
-change: the push is refused and recorded; without a PR it is noticed at the next push, as cab
-does not poll branches. An outside head or a deleted task branch no longer holds completion or
-any other action, and no recovery is requested: agents push their own branches, and nothing
-could clear one (the upgrade to level 45 cleared every recorded outside head). Workspace
-removal is not held by one either: a recorded outside head that contains the workspace's head
-proves the work kept, as when the agent pushed the branch, and otherwise removal still pushes
-the work and, refused because the branch changed outside cab, keeps the workspace and says to
-push the commits or reset the task. A branch found absent is held the same way and stays held, even while the PR still shows its head commit, until a ref read
-shows it back at that commit. The record clears when
-the branch is read back at that commit or cab pushes again; a PR inspection that still shows the last push while
-the PR head lags behind a later cab push also clears it until the PR catches up. A rewritten history means the next review
-covers the whole new head. Success needs a read of the remote ref equal to the pushed commit; a
-timeout, cancellation or unobserved exit is uncertain, is settled by reading the ref and is never
-replayed blindly. cab does not delete branches or push tags or other remotes; merged branches
-follow the repository's head-branch deletion setting. cab cannot prevent a push made with
-ambient host credentials once a project's command network access is enabled; it detects the
-result as an outside change. Plain pushes to a task branch whose head was changed outside stay
-refused until the branch is recovered or the remote returns to the last pushed commit.
-
-Recovery from an outside change (overwrite or adoption) needed the lead's request and the
-operator's approval; agents can no longer request it, and the rules below describe records of it.
-It was always approved by the operator, whatever the grants: it is never covered by an `allow` grant, and the service,
-operator-delivery and publication callers cannot use it. Both paths name the task branch, the
-outside head (git's all-zero id for a deleted branch) and the commit cab last pushed (null
-before any push); the approval binds all of it, and the approval view shows these values with a
-GitHub or GitLab compare link, on the link's host, from the last push to the outside head (the outside
-commit alone when nothing was pushed; no link for a deleted branch). A GitLab link is built from the
-link's verified project path. The values must still be the task branch's recorded outside
-change when the approval is used and again immediately before the effect, so a record that moved
-refuses it, and an approval is never reused after a refusal.
-
-- **Overwrite** is `branch.force-push` carrying that material and the commit to push. It needs a
-  `branch.force-push` grant for the repository in either mode, but naming an outside head always
-  forces approval. The push leases against the approved outside head (expecting the branch absent
-  after a deletion, which recreates it), so a remote that moved since approval rejects it. The
-  new head is recorded as another outside change, the lead is woken again and the approval is
-  spent. A remote back at the last push clears the record without pushing. Success follows the
-  push lifecycle (intent before effect, readback, no blind replay) and records the commit as the
-  last push.
-- **Adopt** is `branch.adopt`, grantable per repository with `approval` only and not offered for a
-  deleted branch. cab reads the remote ref, fetches exactly that one commit from the
-  verified github.com repository over HTTPS in an isolated child (the credential reaches only
-  that child's environment; ADR-1016), proves from rehashed objects that the commit descends from
-  the task's provisioned base, imports the objects into the worktree's object store under an
-  cab-owned ref (`refs/cab/adopted/<task branch>`), reads the remote ref again and
-  records the commit as the last push. It does not require descent from the previous last push,
-  so a maintainer's rebase can be adopted, and it never moves the worktree's `HEAD`, index, local
-  commits or files: the agent integrates the outside commits offline, and the next `branch.push`
-  must descend from the adopted head. A head that does not descend from the base is refused and
-  overwrite stays available. Adoption's only remote act is a read, so an adoption interrupted by
-  a restart runs again from its recorded intent and records once. A failed, refused or cancelled
-  adoption leaves the outside change held with no unresolved action, and the lead can request it
-  again with a new approval. The fetch is also bounded in size: cab watches the bytes the
-  child writes to its scratch object store and stops it past 512 MiB (checked every 200 ms, so
-  approximately). That adoption is refused as `branch-adopt-too-large`, imports nothing, removes
-  the scratch repository, and keeps the outside change held with overwrite available.
-
-After either recovery succeeded the outside change cleared and plain pushes resumed. A PR that
-still shows the head a recovery replaced or adopted is lagging, not another outside change. The
-bounded live run of plain publication is in the
-[branch publication evidence](evidence/2026-10-19-branch-publication.md); the bounded live run of both
-recoveries is in the [branch recovery evidence](evidence/2026-10-28-branch-recovery.md).
-
-The lead explicitly submits merge or issue closure with its current reviewed result
-set. Shared completion checks run with the current action intent transition, excluding
-only that lead's current work/turn, its result effect and that callback. Confirmed
-merge does not mark Done. A new eligible lead work revision must request completion,
-end successfully and pass all existing gates. Final
-PR-dependent completion inspects GitHub freshly and revalidate local revisions after
-the await. Changed heads wake the retained lead. New
-comment/review/check identities also wake it; unchanged polls are deduplicated.
+cab takes no merge and no issue closure: a task completes when every change request its
+agent registered has merged and nothing else is open on it
+([agent-owned change requests](#agent-owned-change-requests)). Changed heads, comments,
+reviews and checks on a registered change request wake its agent; unchanged reads are
+deduplicated. Merges and issue closures an earlier build took stay readable as history.
 
 Handback settlement was removed with agents' delivery actions
 ([agent-owned change requests](#agent-owned-change-requests)); recorded settlements and
 their receipts stay as history.
 
-Only proven own closure permits the retained lead's completion continuation. The
-service obtains a fresh closed-issue snapshot before open-only source reconciliation;
-only a recorded `issue.close` whose latest ClosedEvent has no closer counts as cab's own
-closure, and an earlier build's merge closure does not. The proved ClosedEvent is
-pinned to the closing operation; a fresh read showing the issue open, or closed by a
-different ClosedEvent, proves a reopen and supersedes that own closure. When a
-readiness rule exists, current label readiness must still hold, and
-repository-selection proof must hold in every case. Field/search cases
-without that proof and independent holds remain held. Explicit
-issue closure requires observed open before the effect; a concurrent independent
-closure between that read and write remains an attribution limit, as does a reopen
-and manual re-close with no closer that both happen before an explicit closure's
-first proof.
+An own closure is history: only an `issue.close` an earlier build recorded, whose latest
+ClosedEvent has no closer, still counts as cab's own closure, and an earlier build's merge
+closure does not. The service obtains a fresh closed-issue snapshot before open-only
+source reconciliation; the proved ClosedEvent is pinned to that recorded operation, and a
+fresh read showing the issue open, or closed by a different ClosedEvent, proves a reopen
+and supersedes the own closure. When a readiness rule exists, current label readiness
+must still hold, and repository-selection proof must hold in every case. Field/search
+cases without that proof and independent holds remain held. Every other closure is the
+provider closure path.
 
 On startup, after complete provider/source reconciliation and before scheduler
 admission, a queued inbox request may receive one durable fresh generation when

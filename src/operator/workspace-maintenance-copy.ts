@@ -54,11 +54,9 @@ export const maintenanceReasonLabels: Record<
     "Uncommitted work remains: modified tracked files or untracked files that are not ignored",
   "pending-result":
     "A result's uncommitted changes are neither committed nor delivered",
-  "push-refused": "Pushing committed work to the task branch was refused",
   unpushed:
     "Committed work no registered change request holds; push and register it, or discard it",
-  history:
-    "Its history does not provably follow the last push or base, or the task branch changed outside cab",
+  history: "Its history does not provably follow its provisioned base",
   "delivery-unsettled": "A delivery action's outcome is not settled",
   "maintenance-held":
     "Earlier maintenance stopped and is held for reconciliation",

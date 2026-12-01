@@ -34,10 +34,8 @@ export interface MaintenanceCandidate {
   lastTurnEndedAt: number | null;
   /** A completed trim follows the last ended turn, so trimming again frees nothing new. */
   trimmedSinceTurn: boolean;
-  /** The last confirmed task push, excluding pushes made by removal. */
+  /** The last task push an earlier build's branch delivery confirmed, excluding removal's. */
   lastPushAt: number | null;
-  /** The delivery store knows a push the lifecycle clock never recorded (legacy). */
-  pushUnknown: boolean;
   /** First observation that every repository's change request is merged. */
   allMergedAt: number | null;
   /**
@@ -150,7 +148,6 @@ const basis = (c: MaintenanceCandidate) =>
     c.workspaceId,
     c.terminal,
     c.terminalAt,
-    c.pushUnknown,
     c.allMergedAt,
     c.fingerprint,
   ]);
@@ -204,9 +201,7 @@ export function retentionDue(
   if (!candidate.terminal) return null;
   const delivered = hours(settings.deliveredRetentionHours),
     merged = hours(settings.mergedRetentionHours);
-  const deliveredAnchor = candidate.pushUnknown
-    ? null
-    : (candidate.lastPushAt ?? candidate.terminalAt);
+  const deliveredAnchor = candidate.lastPushAt ?? candidate.terminalAt;
   const options = [
     merged !== null && candidate.allMergedAt !== null
       ? {
@@ -686,7 +681,6 @@ export class WorkspaceMaintenance {
 export function maintenanceReason(reason: string): WorkspaceMaintenanceReason {
   const table: Array<[RegExp, WorkspaceMaintenanceReason]> = [
     [/^Only a done or cancelled task/, "task-open"],
-    [/^Pushing .* was refused/, "push-refused"],
     [/[Cc]ommitted work no change request/, "unpushed"],
     [
       /unfinished maintenance|Workspace removal stopped|interrupted/i,
@@ -694,7 +688,7 @@ export function maintenanceReason(reason: string): WorkspaceMaintenanceReason {
     ],
     [/^Uncommitted work remains/, "uncommitted"],
     [/^Result .* recorded uncommitted changes/, "pending-result"],
-    [/does not provably follow|changed outside cab/, "history"],
+    [/does not provably follow/, "history"],
     [/delivery actions/i, "delivery-unsettled"],
     [/not settled|is held|callback .* still running|replaced/i, "unsettled"],
     [/[Aa]rchived projects are read-only|being deleted/, "project-read-only"],

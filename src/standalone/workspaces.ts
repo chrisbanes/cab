@@ -47,9 +47,9 @@ import { realpathSync } from "node:fs";
 import { z } from "zod";
 import { transaction, type Database } from "../core/store.js";
 import { runGit } from "./git-process.js";
-import { absentBranchHead, safeBranchName } from "../core/delivery.js";
+import { safeBranchName } from "../core/delivery.js";
 import type { BranchFetch, FetchBranchResult } from "./git-fetch.js";
-import { provedAncestor, verifierGit } from "./push-verification.js";
+import { provedAncestor, verifierGit } from "./git-ancestry.js";
 import {
   resultWorkspaceObservationsSchema,
   type ResultWorkspaceObservation,
@@ -261,13 +261,6 @@ export interface CapturedWorkspaceRemovalJournal {
   unobserved(): void;
 }
 
-/** The task branch a repository delivers to, as the delivery store recorded it. */
-export interface RemovalBranch {
-  branch: string;
-  lastPushedSha: string | null;
-  outsideHeadSha: string | null;
-}
-
 /** A branch head the task's agent pushed and registered as a change request. */
 export interface PushedHead {
   branch: string;
@@ -283,7 +276,6 @@ export interface UnpushedHead {
 /** Facts the service derived for removal; the manager proves the rest from Git and the disk. */
 export interface WorkspaceRemovalInput {
   workspaceId: string;
-  branches: Readonly<Record<string, RemovalBranch | null>>;
   /** Each repository's registered change request heads, which the agent pushed. */
   pushedHeads: Readonly<Record<string, readonly PushedHead[]>>;
   /**
@@ -315,7 +307,6 @@ export interface PendingResultWork {
   resultId: string;
   repositoryId: string;
   headCommit: string;
-  lastPushedSha: string | null;
 }
 
 /** Cleaned: the workspace and Claude base were read back gone, with the completed removal record. */
@@ -965,7 +956,7 @@ export class WorkspaceManager implements TaskWorkspaceLifecycle {
    * Call under the task lock. Replaces a removed generation with a new ID and path whose
    * repositories start at their recorded pushed commit or provisioned base, never another
    * branch's tip. Each source must still match its recorded identity, and a commit missing
-   * from the repository is fetched from its task branch only when that fetch is configured
+   * from the repository is fetched from the recorded branch only when that fetch is configured
    * and returns exactly the recorded commit. Otherwise it throws, leaving the old binding.
    * Undefined when the binding has no completed removal record.
    */
@@ -1360,7 +1351,6 @@ export class WorkspaceManager implements TaskWorkspaceLifecycle {
           `Uncommitted work remains in ${repositoryId}: modified tracked files or untracked files that are not ignored`,
           "uncommitted",
         );
-      const branch = input.branches[repositoryId] ?? null;
       if (!/^[0-9a-f]{40}$/.test(head))
         return this.retained(
           checked,
@@ -1377,7 +1367,6 @@ export class WorkspaceManager implements TaskWorkspaceLifecycle {
         (tip === head || (await provedAncestor(git, head, tip)) === true);
       const descends = async (older: string | null | undefined) =>
         !older || (await provedAncestor(git, older, head)) === true;
-      const lastPushed = branch?.lastPushedSha ?? null;
       // A change request head the agent pushed and registered, that holds the work, proves it kept.
       let registered: PushedHead | undefined;
       for (const pushed of input.pushedHeads[repositoryId] ?? [])
@@ -1388,11 +1377,6 @@ export class WorkspaceManager implements TaskWorkspaceLifecycle {
           registered = pushed;
           break;
         }
-      // A head an earlier build saw pushed outside cab, that holds the work, also proves it kept.
-      const outside =
-        branch?.outsideHeadSha && /^[0-9a-f]{40}$/.test(branch.outsideHeadSha)
-          ? branch.outsideHeadSha
-          : null;
       if (registered)
         repositories.push({
           repositoryId,
@@ -1402,33 +1386,6 @@ export class WorkspaceManager implements TaskWorkspaceLifecycle {
             repositoryId,
             branch: registered.branch,
             commit: registered.commit,
-          },
-        });
-      else if (
-        branch &&
-        outside &&
-        outside !== absentBranchHead &&
-        (await contains(outside))
-      )
-        repositories.push({
-          repositoryId,
-          head,
-          proof: {
-            kind: "pushed",
-            repositoryId,
-            branch: branch.branch,
-            commit: outside,
-          },
-        });
-      else if (branch && lastPushed && (await contains(lastPushed)))
-        repositories.push({
-          repositoryId,
-          head,
-          proof: {
-            kind: "pushed",
-            repositoryId,
-            branch: branch.branch,
-            commit: lastPushed,
           },
         });
       else if (
@@ -1442,7 +1399,7 @@ export class WorkspaceManager implements TaskWorkspaceLifecycle {
           proof: {
             kind: "base",
             repositoryId,
-            branch: branch?.branch ?? repository.baseBranch ?? repository.ref,
+            branch: repository.baseBranch ?? repository.ref,
             commit: repository.commit,
             noTaskCommits: true,
           },
@@ -1513,7 +1470,14 @@ export class WorkspaceManager implements TaskWorkspaceLifecycle {
       const repository = checked.repositories.find(
         (candidate) => candidate.repositoryId === work.repositoryId,
       );
-      if (repository && (await this.resultWorkSettled(repository, work)))
+      if (
+        repository &&
+        (await this.resultWorkSettled(
+          repository,
+          work,
+          (input.pushedHeads[work.repositoryId] ?? []).map((h) => h.commit),
+        ))
+      )
         continue;
       return this.retained(
         checked,
@@ -1732,10 +1696,11 @@ export class WorkspaceManager implements TaskWorkspaceLifecycle {
     );
   }
 
-  /** Committed: HEAD moved to a proved descendant. Delivered: the last push is a proved descendant. */
+  /** Committed: HEAD moved to a proved descendant. Delivered: a registered change request head is. */
   private async resultWorkSettled(
     repository: TaskWorkspaceRepository,
     work: PendingResultWork,
+    pushed: readonly string[],
   ): Promise<boolean> {
     this.assertNotCancelled();
     const git = verifierGit(
@@ -1746,7 +1711,7 @@ export class WorkspaceManager implements TaskWorkspaceLifecycle {
     const head = await git(["rev-parse", "--verify", "HEAD^{commit}"]);
     const descendants = [
       head.status === "ok" ? head.stdout.toString("utf8").trim() : null,
-      work.lastPushedSha,
+      ...pushed.filter((commit) => /^[0-9a-f]{40}$/.test(commit)),
     ];
     for (const commit of descendants)
       if (

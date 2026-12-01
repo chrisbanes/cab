@@ -492,129 +492,7 @@ test("failed startup releases delivery state before a clean retry", async () => 
   }
 });
 
-test("delivery resolves the code-host factory from the target's repository link", async () => {
-  const directory = mkdtempSync(join(tmpdir(), "cab-delivery-")),
-    db = new DatabaseSync(join(directory, "db.sqlite"));
-  const projectId = randomUUID(),
-    taskId = randomUUID();
-  new Store(db).ensureHost("test");
-  const domain = new DomainStore(db);
-  domain.migrate();
-  domain.execute({
-    type: "project.create",
-    key: randomUUID(),
-    actor: "operator",
-    projectId,
-    name: "P",
-    leadProfileId: null,
-  });
-  domain.execute({
-    type: "task.create",
-    key: randomUUID(),
-    actor: "operator",
-    projectId,
-    taskId,
-    title: "T",
-    outcome: "O",
-  });
-  domain.execute({
-    type: "delivery.configure",
-    key: randomUUID(),
-    actor: "operator",
-    projectId,
-    expectedVersion: 1,
-    credentialRef: null,
-    grants: ["R1", "R2"].map((repositoryId) => ({
-      action: "branch.push" as const,
-      repositoryId,
-      mode: "allow" as const,
-    })),
-  });
-  const store = new DeliveryStore(db);
-  store.migrate();
-  const hosts: string[] = [];
-  const provider: CodeHostDeliveryProvider = {
-    async preflight() {
-      return { nodeId: "I1" };
-    },
-    async performAction() {
-      return {
-        state: "confirmed-success",
-        reason: null,
-        receipt: { nodeId: "C1" },
-      };
-    },
-    async inspectAction() {
-      throw new Error("unused");
-    },
-    async inspectPr() {
-      throw new Error("unused");
-    },
-  };
-  const requested: Array<[string, string]> = [];
-  const coordinator = new DeliveryCoordinator(store, {
-    providerFactories: {
-      github: (_project, _policy, host) => {
-        hosts.push(host);
-        return provider;
-      },
-    },
-    codeHostOf: (project, repositoryId) => {
-      requested.push([project, repositoryId]);
-      return repositoryId === "R1"
-        ? { codeHost: "github", host: "github.com" }
-        : null;
-    },
-    verifyPush: async () => ({
-      workspacePath: directory,
-      uncommittedEntries: 0,
-      descendsFromLastPushed: null,
-    }),
-    authorize: () => {},
-    approved: () => false,
-  });
-  const caller: DeliveryCaller = {
-    projectId,
-    taskId,
-    assignmentId: randomUUID(),
-    taskVersion: 1,
-    assignmentVersion: 1,
-    workId: "w",
-    workRevision: 1,
-    conversationRevision: 1,
-  };
-  try {
-    for (const repositoryId of ["R1", "R2"])
-      assert.equal(
-        (
-          await coordinator.submit(
-            {
-              operationId: randomUUID(),
-              action: {
-                kind: "branch.push" as const,
-                target: { repositoryId },
-                commitSha: "a".repeat(40),
-              },
-            },
-            caller,
-          )
-        ).state,
-        "confirmed-success",
-      );
-    // The linked repository and the unlinked default both reach the GitHub factory on github.com.
-    assert.deepEqual(hosts, ["github.com", "github.com"]);
-    assert.deepEqual(requested, [
-      [projectId, "R1"],
-      [projectId, "R2"],
-    ]);
-    await coordinator.stop();
-  } finally {
-    db.close();
-    rmSync(directory, { recursive: true, force: true });
-  }
-});
-
-test("a delivery action naming a GitLab link is refused and nothing is pushed", async () => {
+test("issue writes go to the issue-tracker writer whatever code host the repository is linked to", async () => {
   const directory = mkdtempSync(join(tmpdir(), "cab-delivery-"));
   const db = new DatabaseSync(join(directory, "delivery.sqlite"));
   const projectId = randomUUID(),
@@ -646,18 +524,16 @@ test("a delivery action naming a GitLab link is refused and nothing is pushed", 
     projectId,
     expectedVersion: 1,
     credentialRef: null,
-    grants: ["R1", "4242"].flatMap((repositoryId) =>
-      (["issue.comment", "branch.push"] as const).map((action) => ({
-        action,
-        repositoryId,
-        mode: "allow" as const,
-      })),
-    ),
+    grants: ["R1", "4242"].map((repositoryId) => ({
+      action: "issue.comment" as const,
+      repositoryId,
+      mode: "allow" as const,
+    })),
   });
   const store = new DeliveryStore(db);
   store.migrate();
   const calls: string[] = [];
-  const provider: CodeHostDeliveryProvider & IssueTrackerWriter = {
+  const provider: IssueTrackerWriter = {
     ...unusedIssueInspection,
     async preflight() {
       calls.push("preflight");
@@ -674,17 +550,8 @@ test("a delivery action naming a GitLab link is refused and nothing is pushed", 
     async inspectAction() {
       throw new Error("unused");
     },
-    async inspectPr() {
-      throw new Error("unused");
-    },
   };
   const coordinator = new DeliveryCoordinator(store, {
-    providerFactories: {
-      github: () => {
-        calls.push("github");
-        return provider;
-      },
-    },
     issueTrackerFactories: {
       github: () => {
         calls.push("issue-tracker");
@@ -695,14 +562,6 @@ test("a delivery action naming a GitLab link is refused and nothing is pushed", 
       repositoryId === "4242"
         ? { codeHost: "gitlab", host: "gitlab.example.com" }
         : { codeHost: "github", host: "github.com" },
-    verifyPush: async () => {
-      calls.push("verifyPush");
-      return null;
-    },
-    push: async () => {
-      calls.push("push");
-      throw new Error("unused");
-    },
     authorize: () => {},
     approved: () => true,
   });
@@ -719,15 +578,6 @@ test("a delivery action naming a GitLab link is refused and nothing is pushed", 
   const submit = (action: ExternalAction) =>
     coordinator.submit({ operationId: randomUUID(), action }, caller);
   try {
-    const refused = await submit({
-      kind: "branch.push",
-      target: { repositoryId: "4242" },
-      commitSha: "a".repeat(40),
-    });
-    assert.equal(refused.state, "confirmed-failure");
-    assert.equal(refused.observation?.reason, "code-host-delivery-unavailable");
-    assert.equal(refused.observation?.receipt, null);
-    assert.deepEqual(calls, []);
     // Issue writes go to the issue-tracker writer, whatever code host the repository is linked to.
     for (const repositoryId of ["4242", "R1"]) {
       const delivered = await submit({
@@ -746,39 +596,6 @@ test("a delivery action naming a GitLab link is refused and nothing is pushed", 
       "perform",
     ]);
     await coordinator.stop();
-
-    // A GitLab provider that implements branch actions takes a branch push on to its checks.
-    const seen: string[] = [];
-    const branchOnly = new DeliveryCoordinator(store, {
-      providerFactories: {
-        gitlab: () => ({
-          ...provider,
-          supportsAction: (kind) => kind.startsWith("branch."),
-        }),
-      },
-      codeHostOf: () => ({ codeHost: "gitlab", host: "gitlab.example.com" }),
-      verifyPush: async () => {
-        seen.push("verifyPush");
-        return null;
-      },
-      authorize: () => {},
-      approved: () => true,
-    });
-    const branch = await branchOnly.submit(
-      {
-        operationId: randomUUID(),
-        action: {
-          kind: "branch.push",
-          target: { repositoryId: "4242" },
-          commitSha: "a".repeat(40),
-        },
-      },
-      caller,
-    );
-    // Supported, so it went on to the offline commit check.
-    assert.equal(branch.observation?.reason, "push-commit-not-verified");
-    assert.deepEqual(seen, ["verifyPush"]);
-    await branchOnly.stop();
   } finally {
     db.close();
     rmSync(directory, { recursive: true, force: true });
@@ -897,14 +714,13 @@ function recordingFake(
   };
 }
 
-test("delivery routes issue actions to the project's issue-tracker writer and code-host actions to the link's provider", async () => {
+test("delivery routes every action to the project's issue-tracker writer and none to a code-host provider", async () => {
   const calls: string[] = [];
   const instances: string[] = [];
   const f = routingFixture(
     [
       { action: "issue.comment", repositoryId: "R1", mode: "allow" },
       { action: "issue.edit", repositoryId: "R1", mode: "allow" },
-      { action: "branch.push", repositoryId: "R1", mode: "allow" },
       {
         action: "project.field",
         repositoryId: "R1",
@@ -924,11 +740,6 @@ test("delivery routes issue actions to the project's issue-tracker writer and co
           return recordingFake("issue-tracker", calls);
         },
       },
-      verifyPush: async () => ({
-        workspacePath: tmpdir(),
-        uncommittedEntries: 0,
-        descendsFromLastPushed: null,
-      }),
     },
   );
   try {
@@ -944,11 +755,6 @@ test("delivery routes issue actions to the project's issue-tracker writer and co
         fieldNodeId: "F",
         optionNodeId: "O",
       },
-      {
-        kind: "branch.push",
-        target: { repositoryId: "R1" },
-        commitSha: "a".repeat(40),
-      },
     ];
     for (const action of actions)
       assert.equal((await f.submit(action)).state, "confirmed-success");
@@ -956,7 +762,6 @@ test("delivery routes issue actions to the project's issue-tracker writer and co
       "issue-tracker:preflight:issue.comment",
       "issue-tracker:preflight:issue.edit",
       "issue-tracker:preflight:project.field",
-      "code-host:preflight:branch.push",
     ]);
     assert.deepEqual(instances, Array(3).fill("github.com"));
   } finally {

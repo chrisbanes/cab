@@ -144,4 +144,4 @@ explicit press.
 
 ## Repair delivery setup
 
-The ready check's delivery line reports linked repositories with no branch push grant (cab needs it to push a finished task's committed work when it removes the workspace) and a missing or unusable GitHub delivery credential, and links to the Delivery tab. Set a usable credential there: cab uses it for its own writes, such as comments and task publication, and agents push and open their change requests themselves. Credential edits stay unconfirmed until Save delivery and Refresh. Code-host permissions and each change request's branch rules are still checked when acting.
+The ready check's delivery line reports a missing or unusable GitHub delivery credential, and links to the Delivery tab. Set a usable credential there: cab uses it for its own writes, such as comments and task publication, and agents push and open their change requests themselves. Credential edits stay unconfirmed until Save delivery and Refresh. Code-host permissions and each change request's branch rules are still checked when acting.

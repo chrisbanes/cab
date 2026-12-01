@@ -25,8 +25,8 @@ export interface GitRunOptions {
   /** Captured destructive cleanup alone retains exact-child exit notification after a bounded result. */
   observeSettlement?: boolean;
   /**
-   * Applied over the offline `gitEnvironment()`. Only `git-push.ts` and `git-fetch.ts` (which enable the one HTTPS
-   * transport) and `push-verification.ts` (which only hardens object reads) pass this, as a
+   * Applied over the offline `gitEnvironment()`. Only `git-fetch.ts` (which enables the one HTTPS
+   * transport) and `git-ancestry.ts` (which only hardens object reads) pass this, as a
    * structural test enforces: every other Git child stays without transports.
    */
   environmentOverrides?: Readonly<Record<string, string>>;
