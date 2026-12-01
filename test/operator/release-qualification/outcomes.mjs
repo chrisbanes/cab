@@ -130,7 +130,7 @@ export function classifyTriage(run) {
         tools: connector.map((c) => c.tool),
       },
     ),
-    "message items created, one per thread": cell(
+    "message items created": cell(
       items.length >= 1 &&
         items.length <= 3 &&
         items.every(
@@ -149,6 +149,14 @@ export function classifyTriage(run) {
         ).length,
       },
     ),
+    // The harness records only how many distinct links the items carry, never the links.
+    "one message item per thread": !Number.isInteger(run.distinctThreads)
+      ? untested("no count of distinct threads was recorded", null)
+      : cell(
+          items.length >= 1 && run.distinctThreads === items.length,
+          "two message items carry the same thread",
+          { items: items.length, distinctThreads: run.distinctThreads },
+        ),
     "message items in Needs you": cell(
       items.length >= 1 &&
         items.every((i) => i.inboxTab === "needs-you" && i.uiPage === true),

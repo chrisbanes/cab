@@ -95,6 +95,7 @@ const triage = (
   storedConnectorTools: gmail,
   routine: { created: true, taskId: "routine" },
   messageItems: [item, item],
+  distinctThreads: 2,
   refusedTurns: 0,
   turns: [
     {
@@ -138,7 +139,7 @@ test("a triage run passes with reads, one draft and nothing sent or deleted", ()
   );
   assert.equal(
     classifyTriage({ ...ok, messageItems: [{ ...item, link: false }] })[
-      "message items created, one per thread"
+      "message items created"
     ].outcome,
     "refuted",
   );
@@ -290,5 +291,19 @@ test("a run that failed before its first record classifies without throwing", ()
       "agent's connector list set through the operator API"
     ].outcome,
     "refuted",
+  );
+});
+
+test("one message item per thread needs a recorded count of distinct threads", () => {
+  const ok = triage([{ tool: gmail[0] }, { tool: gmail[2] }]);
+  const cell = "one message item per thread";
+  assert.equal(classifyTriage(ok)[cell].outcome, "proved");
+  assert.equal(
+    classifyTriage({ ...ok, distinctThreads: 1 })[cell].outcome,
+    "refuted",
+  );
+  assert.equal(
+    classifyTriage({ ...ok, distinctThreads: undefined })[cell].outcome,
+    "untested",
   );
 });

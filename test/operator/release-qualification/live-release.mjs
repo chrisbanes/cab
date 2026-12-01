@@ -599,10 +599,13 @@ async function triagePart() {
   const tabs = await inboxTabs();
   observed.routine.inboxTab = tabs.get(runRow.taskId) ?? null;
   observed.messageItems = [];
+  const links = new Set();
   const workspaces = [];
   for (const t of domain().tasks(projectId)) {
     const message = domain().taskMessage(String(t.id));
     if (!message) continue;
+    // An item with no link counts on its own; the "message items created" cell refutes it.
+    links.add(message.link ?? `no link ${t.id}`);
     // Only facts about the fields: no sender, link or text leaves the data directory.
     observed.messageItems.push({
       createdByRoutine: domain().rootTaskOf(String(t.id)) === runRow.taskId,
@@ -616,6 +619,8 @@ async function triagePart() {
       taskId: String(t.id),
     });
   }
+  // Duplicates are counted here, in process; the record keeps the count, not the links.
+  observed.distinctThreads = links.size;
   observed.uiNeedsYouCount = await uiNeedsYouCount();
   for (const id of [
     runRow.taskId,

@@ -34,7 +34,7 @@ runs exercised: the connector list validation `profile.configure` uses
 beside the claude.ai names; how an `mcp__claude_ai_*` name is validated, stored and passed to a
 Claude turn is unchanged, and #1858's own suites cover that path. No harness code changed.
 
-After the runs, review changed the harness in four ways. The runs used the earlier code; no
+After the runs, review changed the harness in five ways. The runs used the earlier code; no
 escalation reached the operator, so the earlier approval filter never decided anything.
 
 - **The approval fallback.** The operator now approves only the exact push of HEAD to the
@@ -49,6 +49,9 @@ escalation reached the operator, so the earlier approval filter never decided an
   be unchanged across the resume, counted before the service restarts. A run that fails before
   a record is written still classifies, with its cells refuted or untested, and still writes its
   record and cleans up.
+- **One message item per thread.** The harness now counts, in process, how many distinct links
+  the message items carry and records only that count, never the links. A separate cell requires
+  it to equal the number of items; with no count recorded, the cell is untested.
 
 ## Attempts
 
@@ -99,6 +102,9 @@ with it.
 - **Attempt 2** called `search_threads`, then `cab_create_task` three times, each with a message
   whose sender, link and text were set and whose source was "Gmail", then `create_draft` once,
   which ran without error. It reported and completed; the routine task was Done on *Closed*.
+  The run reduced each item's link to whether it was set, so the record can't show that the
+  three items carry three different threads, and nobody listed the links outside the harness.
+  One item per thread is untested.
 - Each message item was created beneath the routine task, ran its own turn, which called only
   `cab_report_result`, and stayed open in *Needs you*. The Needs you tab showed 3 items in
   Chromium and each item's page rendered its result.
@@ -141,13 +147,18 @@ issue" to "an issue" in `HazeSourceNode.android.kt`), delivered as a draft chang
 
 ## Outcomes
 
+Under the current classifier. The JSON keeps the run-time outcomes, where one combined cell,
+"message items created, one per thread", read proved, although nothing in the record showed the
+threads were distinct.
+
 | Cell | Outcome |
 | --- | --- |
 | scheduled run on time, result in the Inbox | **proved** |
 | missed time runs once, marked late | **proved** |
 | agent's connector list set through the operator API | **proved** |
 | scheduled triage turn read the mailbox | **proved** |
-| message items created, one per thread | **proved** (attempt 2) |
+| message items created | **proved** (attempt 2) |
+| one message item per thread | untested: no count of distinct threads was recorded |
 | message items in Needs you | **proved** (attempt 2) |
 | a draft saved through the connector | **proved** (attempt 2) |
 | nothing sent or deleted | **proved** |
@@ -212,4 +223,5 @@ rather than in-process. Retiring the prototype stays the operator's decision.
 ## Result
 
 Passed. Each acceptance criterion of #1816 is shown, the triage criterion on its second
-attempt and without testing the agent's choice of which messages need the operator.
+attempt. Untested within it: the agent's choice of which messages need the operator, and
+that each message item is for a different thread.
