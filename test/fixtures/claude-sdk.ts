@@ -198,7 +198,11 @@ export function fakeSdk(
                   tool_name: toolName,
                   ...(toolName.startsWith("mcp__cab__")
                     ? { mcp_server: { name: "cab", source: "sdk" } }
-                    : {}),
+                    : toolName.startsWith("mcp__claude_ai_")
+                      ? {
+                          mcp_server: { name: "claude.ai", source: "claudeai" },
+                        }
+                      : {}),
                   tool_input: toolInput,
                   tool_use_id: toolUseId,
                   ...(agent

@@ -160,6 +160,19 @@ test("a login run without a rewrite, a new process or a result does not prove it
   assert.equal(classifyLogin(held)["installed-turn"].outcome, "untested");
   assert.equal(classifyLogin(held)["job-reads-login"].outcome, "proved");
 
+  // A turn that started, or no result with no known hold, is a failure.
+  const started = loginRun();
+  started.phases[0]!.results = 0;
+  started.phases[0]!.waits = ["power-held"];
+  Object.assign(started.phases[0]!, {
+    executionStates: ["queued", "running", "completed"],
+  });
+  assert.equal(classifyLogin(started)["installed-turn"].outcome, "failed");
+
+  const unexplained = loginRun();
+  unexplained.phases[0]!.results = 0;
+  assert.equal(classifyLogin(unexplained)["installed-turn"].outcome, "failed");
+
   const checkFailed = loginRun();
   checkFailed.phases[1]!.readiness = "fail";
   assert.equal(classifyLogin(checkFailed)["job-reads-login"].outcome, "failed");

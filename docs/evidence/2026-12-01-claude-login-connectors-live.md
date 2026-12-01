@@ -24,11 +24,19 @@ in the environment or configured in cab.
 
 `ClaudeRuntime` takes an optional `connectorTools` list of full MCP tool names. When it is set,
 cab's PreToolUse hook refuses every MCP tool other than cab's own that the list does not name,
-before the tool runs, with the reason "`<tool>` is not in this agent's connector tool list".
-Tools the list names get the hook's existing allow. Unset, native MCP tools stay trusted, as
+before the tool runs, with the reason "`<tool>` is not in this agent's connector tool list". A
+listed name runs only when the CLI reports its server's source as `claudeai`; a same-named tool
+from any other server is refused. cab's own tools are unaffected, and subagent calls get the
+same checks. The hook fails closed: if cab's check throws it denies the call, and the matcher
+sets `onFailure: "block"` on every turn, so a hook that fails or times out in the CLI blocks the
+call instead of leaving it to settings allow rules. Unset, native MCP tools stay trusted, as
 before. No product surface sets the list yet: the per-agent list is #1809. The harness passes the
 list to the real runtime the way #1809 would. `test/execution/claude-runtime.test.ts` covers the
-hook offline.
+hook offline: listed and unlisted tools on the main turn and in a subagent, a listed name from a
+`project` server, cab's own tools, and a check that throws.
+
+Attempt 1 ran before the provenance check and fail-closed handling were added; its allowed tool
+reported source `claudeai`, so the provenance check would have allowed it too.
 
 ## Attempts
 
@@ -83,7 +91,8 @@ installation's local access.
 - In every phase the task waited 10 minutes with the wait reason `power-held` and no turn
   started. cab's "Claude native login" readiness check passed in each phase, in both job
   processes. That check runs `claude` from the job, under the token-free turn environment, and
-  requires a first-party subscription account.
+  calls the SDK's `accountInfo()` and `supportedModels()`: it shows a first-party subscription
+  login was found, not that a model request authenticated.
 - The stored login's Keychain item was last rewritten at 07:16:33 UTC and was not rewritten
   during the run, so no refresh happened.
 
@@ -92,7 +101,8 @@ admission stays held with "Power-event history is incomplete or ambiguous". On m
 `pmset -g log` begins with `PM ASL data store: /var/log/powermanagement` and no longer prints
 the `Time stamp` / `=====` / `UUID:` header that cab's parser in `src/standalone/power.ts`
 requires. The read itself takes about 3.6 s. Every installed cab on this host holds all turns
-until that is fixed. This is unrelated to the Claude login.
+until that is fixed ([#1848](https://github.com/chrisbanes/cab/issues/1848)). This is unrelated
+to the Claude login.
 
 ## Outcomes
 
@@ -111,8 +121,11 @@ until that is fixed. This is unrelated to the Claude login.
 
 Attempt 2's outcomes are under the final classifier. It ran with one that counted a held turn
 as failed; the stored run was reclassified offline, and the JSON keeps the run-time outcomes as
-`outcomesAtRun`. The final classifier counts a missing result as failed only when the login is
-the reason, and adds the job's native-login check as its own cell.
+`outcomesAtRun`. The final classifier counts a phase with no result as untested only when no
+turn started and a known non-login hold (`power-held`) stopped admission; anything else is a
+failure. It also adds the job's native-login check as its own cell. The harness now records each
+phase's task execution states; the stored run predates that field, and its `power-held` wait
+held admission, so no turn started.
 
 ## Cleanup
 
@@ -139,8 +152,10 @@ the reason, and adds the job's native-login check as its own cell.
 
 ## Accepted limits
 
-- **The list is matched by tool name.** A listed name runs whatever server provides it. The
-  probes ran on `claudeai`-sourced tools; source checks are #1809's to decide.
+- **The list trusts the CLI's source report.** A listed name runs only from a server the CLI
+  reports as `claudeai`. A project's `.mcp.json` or `.claude/settings.json`, or the user's own
+  settings, can declare a server whose tools take a connector's name; those are refused, but cab
+  relies on Claude Code to report each server's source truthfully.
 - **Native MCP tools stay trusted without a list.** The user's own MCP servers, including ones
   with write tools, loaded in the attempt-1 turn alongside the connectors. With no list set, as
   today in production, cab's hook allows every one of them.
@@ -153,16 +168,15 @@ the reason, and adds the job's native-login check as its own cell.
 
 ## Subscription token
 
-Keep it retired, including for installations with no connectors. Turns already use the
-native login, and the job's own `claude` read it across a restart. The token would add a second
-credential without connectors, and the evidence gives no case it fixes. The one case it might
-help, a LaunchDaemon before login, is untested. Reconsider only if that case is needed and
-fails.
+Provisionally, keep it retired, including for installations with no connectors. Turns already
+use the native login, and the job's own `claude` found it across a restart. The token would add
+a second credential without connectors, and the evidence gives no case it fixes. Reconsider if
+the repeat installed-service or refresh run fails, or if a LaunchDaemon before login, the one
+untested case it might help, is needed and fails.
 
 ## Result
 
 The connector part passed. The login part showed that the job reads the native login and
 holds no token, but no installed-service turn ran, so its turn and refresh cells are untested,
 not failed. Neither part failed, so ADR-1039's decisions stand unchanged. ADR-1039 "To qualify"
-item 4 stays open until the power-event parser accepts macOS 27.0.1's `pmset` output and the
-login run is repeated.
+item 4 stays open until #1848 is fixed and the login run is repeated.

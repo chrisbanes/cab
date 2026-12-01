@@ -57,8 +57,10 @@ if (
   );
   process.exit(2);
 }
+let root;
 const refuse = (reason) => {
   process.stderr.write(`Refusing Claude login live run: ${reason}.\n`);
+  if (root) rmSync(root, { recursive: true, force: true });
   process.exit(2);
 };
 if (process.platform !== "darwin") refuse("it needs macOS");
@@ -92,7 +94,7 @@ function loginModifiedAt() {
 
 const cache = join(homedir(), ".cache");
 mkdirSync(cache, { recursive: true });
-const root = realpathSync(mkdtempSync(join(cache, "cab-claude-login-live-")));
+root = realpathSync(mkdtempSync(join(cache, "cab-claude-login-live-")));
 chmodSync(root, 0o700);
 const evidence = {
   candidate: run("git", ["rev-parse", "HEAD"], { cwd: repository }),
@@ -426,6 +428,21 @@ async function login() {
   };
   const pids = new Set();
   let bin;
+  process.stderr.write(`[claude-login-live] label ${label}\n`);
+  // An interrupted run still uninstalls its own label and removes its root.
+  for (const signal of ["SIGINT", "SIGTERM"])
+    process.once(signal, () => {
+      stage(`${signal}: uninstall`);
+      if (bin)
+        spawnSync(bin, ["service", "uninstall", ...options], {
+          env,
+          stdio: "ignore",
+          timeout: 300_000,
+        });
+      if (print()?.path === plist) spawnSync(LAUNCHCTL, ["bootout", target]);
+      rmSync(root, { recursive: true, force: true });
+      process.exit(130);
+    });
   const dataDirectory = () =>
     JSON.parse(readFileSync(join(state, "launchd", `${label}.json`), "utf8"))
       .configuration.dataDirectory;
@@ -567,6 +584,8 @@ async function login() {
         readiness: null,
         results: 0,
         waits: [],
+        // Every task execution state seen, in order; the last is where the phase ended.
+        executionStates: [],
         durationMs: null,
       };
       observed.phases.push(phase);
@@ -599,6 +618,9 @@ async function login() {
         phase.waits = (task.waits ?? []).map(
           (w) => w.code ?? w.kind ?? w.reason ?? null,
         );
+        const state = task.execution?.state ?? null;
+        if (phase.executionStates.at(-1) !== state)
+          phase.executionStates.push(state);
         if (phase.results > 0) break;
         await sleep(2000);
       }

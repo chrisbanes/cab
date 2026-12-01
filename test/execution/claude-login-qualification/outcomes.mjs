@@ -100,6 +100,17 @@ export function classifyConnectors(run) {
   return out;
 }
 
+/** Task execution states that mean a turn was admitted and started. */
+const turnStartedStates = [
+  "starting",
+  "running",
+  "stopping",
+  "uncertain",
+  "completed",
+];
+/** Waits that stop admission for a reason other than the Claude login. */
+const nonLoginHolds = ["power-held"];
+
 export const loginCells = [
   "no-subscription-token",
   "job-reads-login",
@@ -116,14 +127,20 @@ export function classifyLogin(run) {
     p.results > 0 &&
     p.readiness === "pass" &&
     !p.waits?.includes("claude-token-unavailable");
-  // No result is a failure only when the login is the reason; any other hold leaves it untested.
-  const noTurn = (p, what) =>
-    p.waits?.includes("claude-token-unavailable") || p.readiness === "fail"
-      ? cell("failed", `${what} could not use the login`)
+  // No result is untested only when the turn never started and a known non-login hold stopped
+  // admission; anything else without a result is a failure.
+  const noTurn = (p, what) => {
+    const started = (p.executionStates ?? []).some((s) =>
+      turnStartedStates.includes(s),
+    );
+    const held = (p.waits ?? []).filter((w) => nonLoginHolds.includes(w));
+    return !started && held.length > 0 && p.readiness !== "fail"
+      ? cell("untested", `${what} ran no turn: held by ${held.join(", ")}`)
       : cell(
-          "untested",
-          `${what} ran no turn: held by ${(p.waits ?? []).join(", ") || "nothing reported"}`,
+          "failed",
+          `${what} reported no result (${started ? "a turn started" : "no turn started"}, ended ${p.executionStates?.at(-1) ?? "unrecorded"})`,
         );
+  };
   const out = {};
 
   const envTokens = tokenNames.filter((name) => run.jobEnvKeys?.includes(name));
