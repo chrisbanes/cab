@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { randomUUID } from "node:crypto";
 import { builtInProject } from "../../src/core/project-names.js";
+import type { AttentionCode } from "../../src/operator/attention.js";
 import {
   ageLabel,
   assignmentChain,
@@ -1614,4 +1615,33 @@ test("a message item names its sender and source, and links only to an http(s) m
   assert.equal(messageLink("javascript:alert(1)"), null);
   assert.equal(messageLink("not a url"), null);
   assert.equal(messageLink(null), null);
+});
+
+test("a cab-written intervention reason is rendered from its code with item wording; other reasons stay as written", () => {
+  const item = (attentionCode: AttentionCode, reason: string) =>
+    requestHeading({
+      kind: "intervention",
+      headline: null,
+      taskTitle: "Fix login",
+      projectId: "p",
+      projectName: "Project",
+      reason,
+      attentionCode,
+    });
+  assert.equal(
+    item(
+      "creation-cap-reached",
+      "Its agents created the most tasks allowed beneath it; cab refuses more",
+    ).reason,
+    "Its agents created the most items allowed beneath it; cab refuses more",
+  );
+  assert.equal(
+    item("blocker-cancelled", "ignored").reason,
+    "An item this item waits on was cancelled, so it would wait for ever",
+  );
+  // Execution-uncertain reasons can name agents and holds, so the service's text is kept.
+  assert.equal(
+    item("execution-uncertain", "task hold: the agent's task broke").reason,
+    "task hold: the agent's task broke",
+  );
 });
