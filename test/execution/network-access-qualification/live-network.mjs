@@ -96,7 +96,7 @@ try {
       return runtime;
     },
     undefined,
-    { power: { enabled: false }, routingClient: null },
+    { power: { enabled: false } },
   );
   stage("service-start");
   await service.start();

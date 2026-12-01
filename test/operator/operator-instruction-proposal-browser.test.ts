@@ -39,7 +39,7 @@ async function launch(
   viewport: { width: number; height: number },
 ) {
   const f = await j.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, j.fixtureOptions),
+    createOperatorFixture(undefined, undefined, j.fixtureOptions),
   );
   let browser: Browser | undefined;
   j.cleanup(
@@ -357,12 +357,11 @@ test("a selection that becomes withheld or a target that is no longer permitted 
   });
   // And Rae is no longer a permitted agent of this project.
   domain.execute({
-    type: "routing.configure",
+    type: "permitted-agents.configure",
     actor: "operator",
     key: randomUUID(),
     projectId,
-    expectedVersion: Number(domain.routing(projectId).version),
-    enabled: false,
+    expectedVersion: Number(domain.permittedAgents(projectId).version),
     candidateProfileIds: [],
   });
   await page.reload();

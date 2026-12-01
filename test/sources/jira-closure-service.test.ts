@@ -69,7 +69,6 @@ async function fixture(
     new StandaloneService(join(root, "data"), () => runtime, undefined, {
       runtimeHarnesses: ["codex"],
       power: { enabled: false },
-      routingClient: null,
       issueTrackers: { jiraFetcher: fetcher, intervalMs: 3_600_000 },
     });
   let service = make();

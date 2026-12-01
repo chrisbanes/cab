@@ -134,7 +134,6 @@ export async function boundWorld(
         ? [harness, harness === "codex" ? "claude" : "codex"]
         : [harness],
       power: { enabled: false },
-      routingClient: null,
       terminationVerifier: verifier,
       ...(options.heldTurnRelease && {
         heldTurnRelease: options.heldTurnRelease,
@@ -175,11 +174,9 @@ export async function boundWorld(
     paused: true,
   });
   command({
-    type: "routing.configure",
+    type: "permitted-agents.configure",
     projectId,
     expectedVersion: 1,
-    enabled: false,
-    guidance: "",
     candidateProfileIds: [],
   });
   command({

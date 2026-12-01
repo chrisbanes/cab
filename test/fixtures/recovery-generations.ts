@@ -319,11 +319,9 @@ export async function holdGeneration(
     paused: noTurn,
   });
   command(service, {
-    type: "routing.configure",
+    type: "permitted-agents.configure",
     projectId,
     expectedVersion: 1,
-    enabled: false,
-    guidance: "",
     candidateProfileIds: [],
   });
   command(service, {

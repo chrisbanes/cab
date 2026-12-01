@@ -91,7 +91,7 @@ export function commandReceipt(
             revoked: outcome.result.revoked === 1,
           },
         };
-      case "routing.configure":
+      case "permitted-agents.configure":
         return {
           kind: "configuration" as const,
           key,
@@ -100,8 +100,6 @@ export function commandReceipt(
             commandType: outcome.type,
             resourceId,
             version: outcome.result.version,
-            enabled: outcome.result.enabled === 1,
-            credentialConfigured: outcome.result.credentialAvailable === 1,
           },
         };
       case "delivery.configure":

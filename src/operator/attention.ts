@@ -20,17 +20,15 @@ export const attentionCodes = [
   "unresolved-result",
   "completion-rejected",
   "question-delivery",
-  "lead-review",
 ] as const;
 export type AttentionCode = (typeof attentionCodes)[number];
 export const attentionCodeSchema = z.enum(attentionCodes);
 
 /**
  * Who acts next for each code, shared by the List, the Inbox and the task detail. cab owns
- * `question-delivery` (a recorded answer it is still delivering to the agent) and `lead-review`
- * (a routing fallback it commits to the project lead, or marks stale, on its next coordination
- * pass); the operator owns the rest, and only those raise Inbox interventions. A recorded answer
- * still keeps its Inbox question item, labelled from this table.
+ * `question-delivery` (a recorded answer it is still delivering to the agent); the operator owns
+ * the rest, and only those raise Inbox interventions. A recorded answer still keeps its Inbox
+ * question item, labelled from this table.
  */
 export const attentionNext: Record<
   AttentionCode,
@@ -108,12 +106,6 @@ export const attentionNext: Record<
     operator: false,
     action: "delivering answer",
     reason: "Answer recorded; delivery to the agent is pending",
-    inboxAction: "View task",
-  },
-  "lead-review": {
-    operator: false,
-    action: "recording routing fallback",
-    reason: "Routing fell back to the project lead",
     inboxAction: "View task",
   },
 };

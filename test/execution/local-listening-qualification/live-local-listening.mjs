@@ -151,7 +151,6 @@ try {
     {
       runtimeHarnesses: [harness],
       power: { enabled: false },
-      routingClient: null,
     },
   );
   stage("service-start");

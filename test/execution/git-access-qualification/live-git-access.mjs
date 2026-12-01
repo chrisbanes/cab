@@ -195,7 +195,6 @@ step source-branch git -C '${source}' branch evil
     {
       runtimeHarnesses: [harness],
       power: { enabled: false },
-      routingClient: null,
     },
   );
   stage("service-start");

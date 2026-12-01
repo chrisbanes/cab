@@ -17,7 +17,7 @@ import type {
 } from "../../src/standalone/git-fetch.js";
 
 async function world(delivery?: StandaloneServiceOptions["delivery"]) {
-  const f = await createOperatorFixture(null, undefined, delivery);
+  const f = await createOperatorFixture(undefined, delivery);
   const projectId = randomUUID();
   const run = (body: Record<string, unknown>) =>
     f.service

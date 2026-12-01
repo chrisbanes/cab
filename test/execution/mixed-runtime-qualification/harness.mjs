@@ -19,7 +19,8 @@ export const ROOT_PREFIX = "cab-c5-";
 export const FACETS = {
   scrub: { claude: 1, codex: 0 },
   "claude-only": { claude: 8, codex: 0 },
-  mixed: { claude: 3, codex: 4 },
+  // A Codex lead reports and requests completion itself; no Claude turn.
+  "codex-lead": { claude: 0, codex: 2 },
   stop: { claude: 1, codex: 0 },
   // A completed turn, the killed follow-up and the recovered turn: only a
   // completed turn gives recovery a session to resume.
@@ -282,6 +283,9 @@ export function reserveTurnInFile(harness, file = ledgerPath()) {
  * A completed attempt's outcome. Scrub passes only when qualified; residual
  * exposure or an inconclusive probe is recorded as its disposition and fails.
  */
+/** Whether a facet starts any Claude turn, so its Claude CLI evidence is checked. */
+export const runsClaude = (facet) => FACETS[facet].claude > 0;
+
 export const facetOutcomeOf = (facet, observations) =>
   facet !== "scrub" || observations.disposition === "qualified"
     ? "passed"

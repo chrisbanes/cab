@@ -292,7 +292,6 @@ async function pushFixture(options: Options = {}) {
     : undefined;
   const f = exhaustion
     ? await createOperatorFixture(
-        null,
         undefined,
         undefined,
         {},

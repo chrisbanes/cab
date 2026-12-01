@@ -89,7 +89,6 @@ function harnessFixture(t: { after: (fn: () => Promise<void>) => void }) {
     {
       runtimeHarnesses: ["codex", "claude"],
       power: { enabled: false },
-      routingClient: null,
     },
   );
   t.after(async () => {
@@ -290,7 +289,6 @@ test("a Claude preflight reason keeps work queued without admission, then the ne
     {
       runtimeHarnesses: ["codex", "claude"],
       power: { enabled: false },
-      routingClient: null,
     },
   );
   t.after(async () => {
@@ -338,11 +336,9 @@ test("a Claude preflight reason keeps work queued without admission, then the ne
     paused: false,
   });
   execute({
-    type: "routing.configure",
+    type: "permitted-agents.configure",
     projectId,
     expectedVersion: 1,
-    enabled: false,
-    guidance: "",
     candidateProfileIds: [worker],
   });
   const taskId = randomUUID();
@@ -528,7 +524,6 @@ function claudeHarness(
     {
       runtimeHarnesses: ["codex", "claude"],
       power: { enabled: false },
-      routingClient: null,
       terminationVerifier: verifier,
       ...(controls.exclusions
         ? { conversationHistoryExclusions: controls.exclusions }
@@ -592,11 +587,9 @@ function claudeHarness(
       paused: false,
     });
     execute({
-      type: "routing.configure",
+      type: "permitted-agents.configure",
       projectId,
       expectedVersion: 1,
-      enabled: false,
-      guidance: "",
       candidateProfileIds: [worker],
     });
     return { projectId, worker };

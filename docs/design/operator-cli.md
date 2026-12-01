@@ -254,7 +254,7 @@ the current instructions for the next turn. An active turn is not rewritten.
 
 A change document (`cab.cli.change/v1`) holds exactly one typed command
 without its request key: `profile.create`, `profile.configure`, `project.create`,
-`project.configure`, `routing.configure` or `capacity.configure`. The design's
+`project.configure`, `permitted-agents.configure` or `capacity.configure`. The design's
 `create` verbs are `prepare-create` followed by `apply`. A prepare writes the
 document to `--out FILE`, or by default to a new `./cab-<kind>-<id8>.json` that
 never overwrites a file; `apply --file FILE --dry-run` prints the stored change
@@ -265,8 +265,7 @@ MAC against a same-user writer, so the service's revision checks and the
 installation check still decide. Restore takes only instruction text, and only when
 the retained revision is neither redacted nor omitted; other fields have their own
 flags. A diff against redacted or withheld current text says so with the
-`content-redacted`, `redaction-unavailable` or `content-unavailable` gap; routing
-guidance is never read back, so its diff shows only the proposed text.
+`content-redacted`, `redaction-unavailable` or `content-unavailable` gap.
 `capacity.configure` requires `minimumLeadSlots` and takes `agentOverrides` and
 `projectOverrides` (`null` removes one). It accepts an optional `expectedCurrent`
 (global limit, minimum lead slots and the listed agent and project overrides, `null`
@@ -418,7 +417,7 @@ Node.js version and package tooling; distribution follows
 | Area | First-release operations |
 | --- | --- |
 | `auth`, `connection` | Login, status, logout; select/list/remove named connections; deliberately adopt local access |
-| `project` | List/get/create; inspect and prepare/apply supported configuration, instructions, routing and source settings |
+| `project` | List/get/create; inspect and prepare/apply supported configuration, instructions, Permitted agents and source settings |
 | `profile` | List/get/create; inspect revisions; prepare/apply supported fields and restore earlier content as a new revision |
 | `task` | List/search/get/create/configure; dependencies; existing task controls, messages, follow-up and draft turns. `task message` and `task follow-up` keep their single explicit recipient; shared task comments with several recipients are a browser and `task.comment.send` JSON command surface only |
 | `assignment` | Get/history; compare bound/current instructions; explicit current-revision adoption |
@@ -449,7 +448,6 @@ cab --connection home profile prepare PROFILE --instructions-file instructions.m
 cab --connection home profile apply --file change.json --request-id REQUEST
 cab --connection home profile prepare PROFILE --model MODEL --effort high --out change.json
 cab --connection home assignment apply-current ASSIGNMENT --expected-version 7 --request-id REQUEST
-cab --connection home assignment withdraw ASSIGNMENT --reason "Replaced by a new delegate"
 cab --connection home operation get REQUEST --scope SCOPE --output json
 ```
 
@@ -470,11 +468,9 @@ may prepare it, but cannot infer attestations, manufacture independent review or
 replace missing evidence with a confirmation flag. Preserve existing staged
 review/confirm/send semantics for external comments.
 
-`assignment withdraw ASSIGNMENT_ID --reason TEXT` ends an idle delegate that will
-not finish, so it stops holding back its lead. It reads the assignment, refuses
-with exit 4 and the condition's way out when the read says it cannot be withdrawn,
-and otherwise sends the version it read. Withdrawal is final: there is no restore,
-and the lead delegates again to redo the work.
+There is no command to delegate, withdraw a delegate or route a task. Delegates
+from before delegation was removed are settled by the service, and
+`assignment get`/`history` show their withdrawal records.
 
 ## Machine interface and retries
 

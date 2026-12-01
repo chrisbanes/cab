@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 import { OperatorApi } from "../../src/standalone/operator-api.js";
+import { delegationRemovedReason } from "../../src/core/delegate-withdrawal.js";
 import { db } from "../fixtures/refused-turn.js";
-import { startedOf } from "../fixtures/service-internals.js";
+import { settleDelegates, startedOf } from "../fixtures/service-internals.js";
 import { until } from "../fixtures/until.js";
 import { ManualRestartClock } from "../fixtures/restart-clock.js";
 import { boundWorld } from "./bound-turn-recovery-fixture.js";
@@ -60,7 +61,7 @@ async function recoverHeldTurn(
   return record.workId;
 }
 
-test("a delegate whose interrupted turn was recovered with no successor, and its conversation replaced, can be withdrawn", async (t) => {
+test("cab withdraws a delegate whose interrupted turn was recovered with no successor and its conversation replaced", async (t) => {
   const w = await boundWorld(t);
   const service = w.s.f.service;
   // The lead's own interrupted turn is recovered first, so no task hold remains.
@@ -92,23 +93,11 @@ test("a delegate whose interrupted turn was recovered with no successor, and its
     expectedConversationRevision: 1,
   });
 
-  const api = new OperatorApi(service);
-  const read = await api.readAssignment(delegateId);
-  assert.deepEqual(
-    read.data.withdrawal,
-    { record: null, available: true },
-    JSON.stringify(read.data.withdrawal),
-  );
-  const receipt = await api.execute({
-    type: "assignment.withdraw",
-    key: randomUUID(),
-    taskId: w.g.taskId,
-    assignmentId: delegateId,
-    expectedVersion: read.data.version,
-    reason: "Recovered with no successor; replaced",
-  });
-  assert.equal(receipt.kind, "assignment-withdraw");
+  await settleDelegates(service);
   assert.equal(service.domain().assignment(delegateId).state, "withdrawn");
+  const read = await new OperatorApi(service).readAssignment(delegateId);
+  assert.equal(read.data.withdrawal?.record?.actor, "cab");
+  assert.equal(read.data.withdrawal?.record?.reason, delegationRemovedReason);
   // Its recovered request stays held with no continuation, yet no longer counts as
   // unfinished work for the lead's completion or Reset.
   const { state, coordination } = startedOf(service);
@@ -138,7 +127,7 @@ async function recoveredDelegate(w: Awaited<ReturnType<typeof boundWorld>>) {
   return delegateId;
 }
 
-test("an operator Stop alone does not keep a recovered delegate from being withdrawn", async (t) => {
+test("an operator Stop alone does not keep cab from withdrawing a recovered delegate", async (t) => {
   const w = await boundWorld(t);
   const service = w.s.f.service;
   const delegateId = await recoveredDelegate(w);
@@ -151,25 +140,11 @@ test("an operator Stop alone does not keep a recovered delegate from being withd
       .get(w.g.taskId),
     "the task is stopped",
   );
-  const api = new OperatorApi(service);
-  const read = await api.readAssignment(delegateId);
-  assert.equal(
-    read.data.withdrawal?.available,
-    true,
-    JSON.stringify(read.data.withdrawal),
-  );
-  await api.execute({
-    type: "assignment.withdraw",
-    key: randomUUID(),
-    taskId: w.g.taskId,
-    assignmentId: delegateId,
-    expectedVersion: read.data.version,
-    reason: "Recovered while the task was stopped",
-  });
+  await settleDelegates(service);
   assert.equal(service.domain().assignment(delegateId).state, "withdrawn");
 });
 
-test("a writer ambiguity hold still keeps a recovered delegate from being withdrawn", async (t) => {
+test("a writer ambiguity hold keeps cab from withdrawing a recovered delegate", async (t) => {
   const w = await boundWorld(t);
   const service = w.s.f.service;
   const delegateId = await recoveredDelegate(w);
@@ -180,8 +155,8 @@ test("a writer ambiguity hold still keeps a recovered delegate from being withdr
       )
       .run(w.g.taskId),
   );
-  const read = await new OperatorApi(service).readAssignment(delegateId);
-  assert.equal(read.data.withdrawal?.available, false);
+  await settleDelegates(service);
+  assert.notEqual(service.domain().assignment(delegateId).state, "withdrawn");
   assert.ok(
     startedOf(service)
       .coordination.delegateStatus(delegateId)
@@ -221,7 +196,7 @@ test("another turn a Stop interrupted only holds a recovered delegate's withdraw
   assert.equal(strict(), undefined);
 });
 
-test("a delegate whose held turn cab released can be withdrawn, and is never offered Start again", async (t) => {
+test("cab withdraws a delegate once its held turn is released, and never offers it Start again", async (t) => {
   const clock = new ManualRestartClock();
   const w = await boundWorld(t, "codex", [], false, false, {
     mode: "unknown",
@@ -260,7 +235,9 @@ test("a delegate whose held turn cab released can be withdrawn, and is never off
       );
   await until(() => held() !== undefined, "delegate held turn");
   const workId = held()!.workId;
-  // While the release waits, the delegate is not withdrawable.
+  // While the release waits, cab does not withdraw the delegate.
+  await settleDelegates(service);
+  assert.notEqual(service.domain().assignment(delegateId).state, "withdrawn");
   assert.ok(
     startedOf(service)
       .coordination.delegateStatus(delegateId)
@@ -270,21 +247,7 @@ test("a delegate whose held turn cab released can be withdrawn, and is never off
   );
   await quiet(workId);
 
-  const api = new OperatorApi(service);
-  const read = await api.readAssignment(delegateId);
-  assert.deepEqual(
-    read.data.withdrawal,
-    { record: null, available: true },
-    JSON.stringify(read.data.withdrawal),
-  );
-  await api.execute({
-    type: "assignment.withdraw",
-    key: randomUUID(),
-    taskId: w.g.taskId,
-    assignmentId: delegateId,
-    expectedVersion: read.data.version,
-    reason: "Its held turn was released",
-  });
+  await settleDelegates(service);
   assert.equal(service.domain().assignment(delegateId).state, "withdrawn");
   // Start again targets the lead's released turn, never the withdrawn delegate.
   assert.deepEqual(service.startAgainAvailability(w.g.taskId), {

@@ -245,7 +245,6 @@ async function run() {
   runtime = new ObservedCodexRuntime();
   service = new StandaloneService(dataDir, () => runtime, undefined, {
     power: { enabled: false },
-    routingClient: null,
     supervisor: { observationMs: 500 },
   });
   activeService = service;
@@ -282,11 +281,9 @@ async function run() {
     paused: false,
   });
   command({
-    type: "routing.configure",
+    type: "permitted-agents.configure",
     projectId,
     expectedVersion: 1,
-    enabled: false,
-    guidance: "",
     candidateProfileIds: [],
   });
   command({
@@ -436,7 +433,6 @@ async function run() {
   runtime = new ObservedCodexRuntime();
   service = new StandaloneService(dataDir, () => runtime, undefined, {
     power: { enabled: false },
-    routingClient: null,
     supervisor: { observationMs: 500 },
   });
   activeService = service;

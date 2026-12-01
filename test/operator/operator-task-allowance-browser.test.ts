@@ -12,7 +12,7 @@ const test = browserSuite("ui-task-allowance");
 
 test("the exhausted allowance opens from the Inbox, and a set total updates the section or keeps its draft on conflict", async (_t, j) => {
   const f = await j.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, j.fixtureOptions),
+    createOperatorFixture(undefined, undefined, j.fixtureOptions),
   );
   let browser: Browser | undefined;
   j.cleanup(

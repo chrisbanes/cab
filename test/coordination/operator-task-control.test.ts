@@ -28,7 +28,6 @@ type Fixture = Awaited<ReturnType<typeof createOperatorFixture>>;
 
 const fixture = async (t: { after(fn: () => unknown): void }) => {
   const f = await createOperatorFixture(
-    null,
     undefined,
     undefined,
     undefined,

@@ -44,31 +44,9 @@ export const coordinationTools: readonly RuntimeToolDefinition[] = [
   },
   {
     type: "function",
-    name: "cab_delegate",
-    description: "Assign a scoped task to a permitted project profile.",
-    inputSchema: object({ profileId: uuid, brief: text }, [
-      "profileId",
-      "brief",
-    ]),
-  },
-  {
-    type: "function",
-    name: "cab_withdraw_delegate",
-    description:
-      "Withdraw an idle delegate you requested that will not finish, so it stops holding back your report. Final: no result and no restore; delegate again to redo the work. Refused while it has a live, held or uncertain execution, an ownership or recovery hold, an open question or approval, or unfinished delegates of its own.",
-    inputSchema: object(
-      {
-        assignmentId: uuid,
-        reason: { type: "string", minLength: 1, maxLength: 2000 },
-      },
-      ["assignmentId", "reason"],
-    ),
-  },
-  {
-    type: "function",
     name: "cab_report_result",
     description:
-      "Persist the assignment's final result for its requester. This is not a progress update: finish work and ask any needed cab questions before reporting. Result persistence does not end the runtime turn; the assignment completes only after a successful terminal with no outstanding questions or delegated work. End your turn after reporting unless you still need a durable cab action. Use cab_ask_question for questions, never native asynchronous input tools. State what changed and why in `summary`; put evidence in `review` (screenshots for UI behaviour, validations naming tests for backend work). Task lead only: pass `operatorReview` only when the result needs an operator decision or intervention, never for routine completion. Its `decision` states the exact response needed in one plain sentence (at most 120 characters, one line, no IDs or SHAs); `recommendation` is what you recommend and why; list any remaining `uncertainties`. It grants and blocks nothing; a newer result supersedes it.",
+      "Persist the assignment's final result for its requester. This is not a progress update: finish work and ask any needed cab questions before reporting. Result persistence does not end the runtime turn; the assignment completes only after a successful terminal with no outstanding questions. End your turn after reporting unless you still need a durable cab action. Use cab_ask_question for questions, never native asynchronous input tools. State what changed and why in `summary`; put evidence in `review` (screenshots for UI behaviour, validations naming tests for backend work). Task lead only: pass `operatorReview` only when the result needs an operator decision or intervention, never for routine completion. Its `decision` states the exact response needed in one plain sentence (at most 120 characters, one line, no IDs or SHAs); `recommendation` is what you recommend and why; list any remaining `uncertainties`. It grants and blocks nothing; a newer result supersedes it.",
     inputSchema: object(
       {
         summary: text,
@@ -140,11 +118,8 @@ export function isCoordinationTool(name: string): boolean {
 export function dispatchCoordinationTool(
   store: CoordinationStore,
   call: CoordinationCall,
-  externalAdmission: () => boolean = () => true,
 ): CoordinationToolResponse {
   switch (call.tool) {
-    case "cab_delegate":
-      return store.delegate(call, externalAdmission);
     case "cab_ask_question":
       return store.requestQuestion(call);
     case "cab_request_approval":
@@ -153,8 +128,6 @@ export function dispatchCoordinationTool(
       return store.requestFollowUp(call);
     case "cab_request_completion":
       return store.requestTaskCompletion(call);
-    case "cab_withdraw_delegate":
-      return store.withdrawDelegate(call);
     case "cab_withdraw_result_review":
       return store.withdrawResultReview(call);
     default:

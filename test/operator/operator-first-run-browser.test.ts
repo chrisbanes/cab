@@ -117,7 +117,7 @@ async function firstRun(
   await firstScreen(journey, page, "Home", [card, create]);
   await click(create);
 
-  const profile = page.getByRole("group", { name: "New lead agent" });
+  const profile = page.getByRole("group", { name: "New default agent" });
   const projectName = page.getByLabel("Project name", { exact: true });
   const profileName = profile.getByLabel("Agent name", { exact: true });
   const createProfile = profile.getByRole("button", { name: "Create agent" });
@@ -150,7 +150,7 @@ async function firstRun(
       .waitFor();
   }
   await click(createProfile);
-  const lead = page.getByLabel("Lead agent", { exact: true });
+  const lead = page.getByLabel("Default agent", { exact: true });
   await lead.waitFor();
   assert.equal(
     await lead.evaluate(
@@ -239,10 +239,9 @@ async function firstRun(
   assert.equal(domain.projects().length, 1);
   assert.equal(domain.profiles().length, starters ? 3 : 1);
   assert.equal(
-    domain.routingCandidates(String(project.id)).length,
+    domain.permittedProfiles(String(project.id)).length,
     starters ? 2 : 0,
   );
-  assert.equal(domain.routing(String(project.id)).enabled, 0);
   assert.equal(domain.project(String(project.id)).paused, 0);
   assert.equal(domain.tasks(String(project.id)).length, importedTasks + 1);
 }

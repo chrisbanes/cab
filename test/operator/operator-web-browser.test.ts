@@ -47,7 +47,7 @@ for (const viewport of [
 ])
   test(`React shell browser lifecycle, states, focus and layout ${viewport.width}`, async (_t, journey) => {
     const f = await journey.start("fixture.create", () =>
-      createOperatorFixture(null, undefined, undefined, journey.fixtureOptions),
+      createOperatorFixture(undefined, undefined, journey.fixtureOptions),
     );
     let browser: Browser | undefined;
     journey.cleanup(
@@ -471,7 +471,7 @@ for (const viewport of [
   });
 test("browser API guards, absolute expiry, successful logout and restart reject private reads and writes", async (_t, journey) => {
   const f = await journey.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, journey.fixtureOptions),
+    createOperatorFixture(undefined, undefined, journey.fixtureOptions),
   );
   let browser: Browser | undefined;
   journey.cleanup(
@@ -615,7 +615,6 @@ test("React shell announces an unavailable Codex runtime without a reload", asyn
   const restartClock = new ManualRestartClock();
   const f = await journey.start("fixture.create", () =>
     createOperatorFixture(
-      null,
       undefined,
       undefined,
       journey.fixtureOptions,
@@ -659,7 +658,6 @@ test("React shell Inbox poll surfaces a runtime failure on its own", async (_t, 
   const restartClock = new ManualRestartClock();
   const f = await journey.start("fixture.create", () =>
     createOperatorFixture(
-      null,
       undefined,
       undefined,
       journey.fixtureOptions,

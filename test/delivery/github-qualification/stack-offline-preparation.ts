@@ -24,7 +24,7 @@ export async function freshOfflineStack(t: TestContext) {
       throw Error("offline-preparation-must-never-run");
     },
     undefined,
-    { runtimeHarnesses: [], routingClient: null, power: { enabled: false } },
+    { runtimeHarnesses: [], power: { enabled: false } },
   );
   await service.start();
   t.after(async () => {

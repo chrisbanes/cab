@@ -15,16 +15,6 @@ export class TaskNotOpenError extends DomainConflictError {
   }
 }
 
-export class DomainStaleDispositionError extends Error {
-  constructor(
-    message: string,
-    readonly reason: "external-admission" | "stale",
-  ) {
-    super(message);
-    this.name = "DomainStaleDispositionError";
-  }
-}
-
 export class DomainNotFoundError extends Error {
   constructor() {
     super("Unknown domain record");

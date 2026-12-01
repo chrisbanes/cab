@@ -27,7 +27,7 @@ TypeScript operation keeps a separate incremental cache under `dist/`; deleting
 without restoring TypeScript caches.
 
 Tests include deterministic scheduler, supervision, recovery, power and
-service-integration fixtures, coordination, routing, inbox, interaction and
+service-integration fixtures, coordination, inbox, interaction and
 completion tests, and the operator auth, HTTP and browser tests. CI
 builds once and runs nine test jobs. Browser jobs run only the test files that register
 browser cases (`--browser-files-only`): one lane for every suite except operator, and
@@ -243,7 +243,7 @@ TMPDIR="$W/tmp" npm_config_cache="$W/npm-cache" codex sandbox \
 
 Real App Server
 qualification is separate and runs only when requested explicitly, for example
-`npm run recovery:live`, `npm run planned-restart:live` and `npm run routing:live`,
+`npm run recovery:live` and `npm run planned-restart:live`,
 which require their `--live` opt-in
 (see the other `*:live` scripts in `package.json`). Signal restart and bound-turn
 recovery use `node test/execution/signal-qualification/live-signals.mjs --live
@@ -485,9 +485,8 @@ name, version and preview digest. The service rechecks every confirmation atomic
 
 5. Configuration changes, with a read/write credential to apply:
    - `profile prepare PROFILE_ID`, `profile prepare-create`, `project prepare
-     PROJECT_ID`, `project prepare-create`, `project prepare-permitted-agents PROJECT_ID` and
-     its compatible alias `project prepare-routing PROJECT_ID` (the list flags are
-     `--permitted-agents` and `--candidates`, respectively), and
+     PROJECT_ID`, `project prepare-create`, `project prepare-permitted-agents PROJECT_ID`
+     (`--permitted-agents ID,ID|none`), and
      `capacity prepare` read the current state and write a change document with mode
      `0600`, to `--out FILE` or by default to `./cab-<kind>-<id8>.json` (kind
      such as `project-configure`, id8 the first eight characters of the target's ID;
@@ -502,7 +501,7 @@ name, version and preview digest. The service rechecks every confirmation atomic
      was prepared against), a diff and a preparation-time affected-assignment list.
      That list is informational: assignments created later may also become stale,
      and bound leads without an assignment row are not listed.
-   - `profile apply`, `project apply` (project and routing documents) and
+   - `profile apply`, `project apply` (project and Permitted agents documents) and
      `capacity apply` take `--file FILE [--request-id UUID]`. Apply refuses a
      symlinked, group/other-readable, oversized, malformed or modified document
      (`change-document-invalid`) and a document for another installation
@@ -520,16 +519,15 @@ name, version and preview digest. The service rechecks every confirmation atomic
      on `profile|project prepare-create` and `profile|project prepare`; give one, and
      neither with `--restore-revision`. Instruction text is at most 16,000 Unicode
      characters (code points) however it is given. Other text-file flags
-     (`--capabilities-file`, `--guidance-file`, `--edit-file`, `--message-file` and the
+     (`--capabilities-file`, `--edit-file`, `--message-file` and the
      like) take files only.
      An empty `profile list` ends with a `Next:` line naming `profile prepare-create`.
    - `--restore-revision N` proposes revision N's exact instructions as a new
      revision, and refuses redacted or omitted text. `--revoked`, `--paused`,
-     `--enabled`, `--candidates`, `--credential-ref env:NAME|none` and
+     `--permitted-agents none` and
      `--project-limit PROJECT_ID=N|none` and `--agent-limit AGENT_ID=N|none` are the
      reverse paths. Creation is not
-     reversible: revoke an agent or pause a project instead. Routing guidance is
-     replace-only. Runtime, model, repository and GitHub settings are not offered.
+     reversible: revoke an agent or pause a project instead. Runtime, model, repository and GitHub settings are not offered.
    - `assignment apply-current ASSIGNMENT_ID --expected-version N` rebinds the
      assignment to the current agent and project revisions for its next turn; an
      active turn is not rewritten. Adoption is one-way: restore older text as a new
@@ -571,7 +569,7 @@ name, version and preview digest. The service rechecks every confirmation atomic
 
    The `--expected-*` flags check different records, so each command's help prints one
    line under its usage naming the record its flag refers to and the command that shows
-   it (the task, an assignment, an agent, a project or its routing, the source
+   it (the task, an assignment, an agent, a project or its Permitted agents, the source
    configuration, a placement conflict, a question, an approval or a comment review). No flag is renamed:
    `--expected-version`, `--expected-revision`, `--expected-task-version` and
    `--expected-conversation-revision` keep their meaning, and `task configure` keeps

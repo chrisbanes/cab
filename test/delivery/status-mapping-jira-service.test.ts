@@ -188,7 +188,6 @@ async function fixture(
     new StandaloneService(dataDir, () => runtime, undefined, {
       runtimeHarnesses: ["codex"],
       power: { enabled: false },
-      routingClient: null,
       delivery: {
         providerFactories: { github: () => codeHost },
         ...(statusWriteTimeoutMs ? { statusWriteTimeoutMs } : {}),

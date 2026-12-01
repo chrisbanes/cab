@@ -205,7 +205,6 @@ try {
     {
       runtimeHarnesses: ["claude"],
       power: { enabled: false },
-      routingClient: null,
     },
   );
   await service.start();

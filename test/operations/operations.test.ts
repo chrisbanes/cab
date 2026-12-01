@@ -33,7 +33,6 @@ import type {
   RuntimeProcessIdentity,
   TerminationVerifier,
 } from "../../src/standalone/recovery-types.js";
-import type { RoutingChoiceClient } from "../../src/standalone/routing.js";
 import {
   createSnapshot,
   restoreSnapshot,
@@ -850,30 +849,12 @@ test("restored public state keeps exact execution holds until Resume before one 
   const admissionTaskId = randomUUID();
   let routedAssignmentId = "";
   const directWorkId = `direct:${randomUUID()}`;
-  const routingClient: RoutingChoiceClient = {
-    async choose(request) {
-      const probabilities = Object.fromEntries(
-        request.choices.map((choice) => [
-          choice,
-          choice === "lead_review" ? 1 : 0,
-        ]),
-      );
-      return {
-        choice: "lead_review",
-        model: request.requestedModel,
-        confidence: 1,
-        probabilities,
-        usage: { inputTokens: 0, outputTokens: 0 },
-      };
-    },
-  };
   let sourceService: StandaloneService | undefined = new StandaloneService(
     sourceData,
     () => sourceRuntime,
     undefined,
     {
       power: { enabled: false },
-      routingClient,
       supervisor: { observationMs: 1 },
     },
   );
@@ -916,13 +897,10 @@ test("restored public state keeps exact execution holds until Resume before one 
       globalLimit: 5,
     });
     domainCommand(sourceService, {
-      type: "routing.configure",
+      type: "permitted-agents.configure",
       actor: "operator",
       projectId,
       expectedVersion: 1,
-      enabled: true,
-      guidance: "Route to the lead for review.",
-      credentialRef: "env:OPERATIONS_JOURNEY_ROUTING",
       candidateProfileIds: [candidateProfileId],
     });
     domainCommand(sourceService, {
@@ -1071,7 +1049,6 @@ test("restored public state keeps exact execution holds until Resume before one 
       undefined,
       {
         power: { enabled: false },
-        routingClient: null,
         supervisor: { observationMs: 1 },
         terminationVerifier,
         workspaceManager: {
@@ -1109,11 +1086,6 @@ test("restored public state keeps exact execution holds until Resume before one 
         item.text?.includes("Preserve this operator message"),
       ),
       true,
-    );
-    assert.equal(restoredTask.routing.dispositions.length, 1);
-    assert.match(
-      restoredTask.routing.dispositions[0]?.disposition ?? "",
-      /^lead-review:/,
     );
 
     const restoredBinding = await restoredService.taskWorkspace(routedTaskId);
@@ -1195,7 +1167,6 @@ test("restored public state keeps exact execution holds until Resume before one 
       undefined,
       {
         power: { enabled: false },
-        routingClient: null,
         supervisor: { observationMs: 1 },
       },
     );

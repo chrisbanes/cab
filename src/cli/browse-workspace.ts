@@ -55,7 +55,7 @@ const runtimeNote = (r: { state: string; since?: number }) =>
   r.state === "available"
     ? []
     : [`Runtime: unavailable since ${isoTime(r.since ?? 0)}`];
-/** The lead profile's name from the same read, `none` without a lead. */
+/** The default agent's name from the same read, `none` without one. */
 const leadName = (
   profileId: string | null,
   profiles: readonly { id: string; name: string | null }[],
@@ -94,7 +94,7 @@ const projectList: BrowseCommand = {
           ? table(
               [
                 "Name",
-                "Lead",
+                "Default agent",
                 "Paused",
                 ...(ctx.values.archived ? ["Archived"] : []),
                 "Version",
@@ -212,7 +212,7 @@ const projectGet: BrowseCommand = {
           ["Version", String(d.project.version)],
           ["Paused", d.project.paused ? "yes" : "no"],
           ["Archived", d.project.archived ? "yes" : "no"],
-          ["Lead", leadName(d.project.leadProfileId, d.profiles)],
+          ["Default agent", leadName(d.project.leadProfileId, d.profiles)],
           [
             "Instructions",
             `revision ${d.instructionsRevision}, ${d.instructionPresent ? "present" : "empty"}`,
@@ -257,8 +257,8 @@ const projectGet: BrowseCommand = {
                 : "off",
           ],
           [
-            "Routing",
-            `${d.routing.availability} (${d.routing.enabled ? "enabled" : "disabled"}, ${d.routing.candidateProfileIds.length} candidates)`,
+            "Permitted agents",
+            `${d.permittedAgents.candidateProfileIds.length} (version ${d.permittedAgents.version})`,
           ],
           ["Sources", `${d.source.selections.length} selections`],
           [

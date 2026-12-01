@@ -12,7 +12,7 @@ import { seedOwnQuestion, seedPlainQuestion } from "../fixtures/questions.js";
 const test = browserSuite("operator-question-browser");
 test("a page refresh does not reread a request whose answer is unconfirmed", async (_t, j) => {
   const f = await j.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, j.fixtureOptions),
+    createOperatorFixture(undefined, undefined, j.fixtureOptions),
   );
   let browser: Browser | undefined;
   j.cleanup(
@@ -93,7 +93,7 @@ test("a page refresh does not reread a request whose answer is unconfirmed", asy
 
 test("an unconfirmed answer is still checkable after leaving the task and coming back", async (_t, j) => {
   const f = await j.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, j.fixtureOptions),
+    createOperatorFixture(undefined, undefined, j.fixtureOptions),
   );
   let browser: Browser | undefined;
   j.cleanup(
@@ -169,7 +169,7 @@ test("an unconfirmed answer is still checkable after leaving the task and coming
 
 test("an answer the service recorded but whose reply was lost is checkable when the task is reopened without its request", async (_t, j) => {
   const f = await j.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, j.fixtureOptions),
+    createOperatorFixture(undefined, undefined, j.fixtureOptions),
   );
   let browser: Browser | undefined;
   j.cleanup(
@@ -256,7 +256,7 @@ test("an answer the service recorded but whose reply was lost is checkable when 
 
 test("production mixed form preserves literal schema, keyboard input, field errors and original unknown command across task navigation", async (_t, j) => {
   const f = await j.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, j.fixtureOptions),
+    createOperatorFixture(undefined, undefined, j.fixtureOptions),
   );
   let browser: Browser | undefined;
   j.cleanup(
@@ -578,7 +578,7 @@ async function runQuestionTextareaJourney(
   j: BrowserJourney,
 ) {
   const f = await j.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, j.fixtureOptions),
+    createOperatorFixture(undefined, undefined, j.fixtureOptions),
   );
   let browser: Browser | undefined;
   j.cleanup(
@@ -776,7 +776,7 @@ for (const engine of textareaEngines)
 
 test("Inbox queue and selected detail scroll independently at phone heights", async (_t, j) => {
   const f = await j.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, j.fixtureOptions),
+    createOperatorFixture(undefined, undefined, j.fixtureOptions),
   );
   let browser: Browser | undefined;
   j.cleanup(
@@ -1013,7 +1013,7 @@ test("Inbox queue and selected detail scroll independently at phone heights", as
 
 test("action Inbox preserves drafts across exact task entry, filter and phone queue/detail; resolved selection stays explicit", async (_t, j) => {
   const f = await j.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, j.fixtureOptions),
+    createOperatorFixture(undefined, undefined, j.fixtureOptions),
   );
   let browser: Browser | undefined;
   j.cleanup(
@@ -1175,7 +1175,7 @@ test("action Inbox preserves drafts across exact task entry, filter and phone qu
 
 test("collision-shaped literal IDs keep unique DOM controls, label activation and shared restored focus", async (_t, j) => {
   const f = await j.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, j.fixtureOptions),
+    createOperatorFixture(undefined, undefined, j.fixtureOptions),
   );
   let browser: Browser | undefined;
   j.cleanup(
@@ -1375,7 +1375,7 @@ test("collision-shaped literal IDs keep unique DOM controls, label activation an
 
 test("a plain question shows a visible Your answer label and a keyboard-reachable box in the Inbox and the task view", async (_t, j) => {
   const f = await j.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, j.fixtureOptions),
+    createOperatorFixture(undefined, undefined, j.fixtureOptions),
   );
   let browser: Browser | undefined;
   j.cleanup(
@@ -1430,7 +1430,7 @@ test("a plain question shows a visible Your answer label and a keyboard-reachabl
 
 test("question background sits behind a keyboard Details disclosure while option consequences stay visible", async (_t, j) => {
   const f = await j.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, j.fixtureOptions),
+    createOperatorFixture(undefined, undefined, j.fixtureOptions),
   );
   let browser: Browser | undefined;
   j.cleanup(

@@ -52,7 +52,7 @@ async function loadEarlierUntil(page: Page, target: Locator) {
 }
 test("production workspace retains literal captured text, pending request, focused reply and exact result through updates and failed reads on desktop and phone", async (_t, j) => {
   const f = await j.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, j.fixtureOptions),
+    createOperatorFixture(undefined, undefined, j.fixtureOptions),
   );
   let browser: Browser | undefined;
   j.cleanup(
@@ -898,7 +898,7 @@ test("production workspace retains literal captured text, pending request, focus
 
 test("a replayed auxiliary request focuses its control after the page commits", async (_t, j) => {
   const f = await j.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, j.fixtureOptions),
+    createOperatorFixture(undefined, undefined, j.fixtureOptions),
   );
   let browser: Browser | undefined;
   j.cleanup(
@@ -1028,7 +1028,7 @@ test("a replayed auxiliary request focuses its control after the page commits", 
 
 test("mounted Inbox discovers new requests and holds through timer and header refresh while retaining known detail focus", async (_t, j) => {
   const f = await j.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, j.fixtureOptions),
+    createOperatorFixture(undefined, undefined, j.fixtureOptions),
   );
   let browser: Browser | undefined;
   j.cleanup(

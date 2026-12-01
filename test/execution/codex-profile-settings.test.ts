@@ -104,7 +104,7 @@ test("Codex turns carry the captured profile revision's settings, wait on a pref
     join(root, "data"),
     () => runtime,
     undefined,
-    { power: { enabled: false }, routingClient: null },
+    { power: { enabled: false } },
   );
   t.after(async () => {
     await service.stop().catch(() => {});
@@ -151,11 +151,9 @@ test("Codex turns carry the captured profile revision's settings, wait on a pref
     paused: false,
   });
   execute({
-    type: "routing.configure",
+    type: "permitted-agents.configure",
     projectId,
     expectedVersion: 1,
-    enabled: false,
-    guidance: "",
     candidateProfileIds: [worker],
   });
   const taskId = randomUUID();
@@ -297,7 +295,7 @@ test("a follow-up turn of a Codex profile without settings resumes with its work
     join(root, "data"),
     () => runtime,
     undefined,
-    { power: { enabled: false }, routingClient: null },
+    { power: { enabled: false } },
   );
   t.after(async () => {
     await service.stop().catch(() => {});

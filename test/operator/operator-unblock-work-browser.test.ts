@@ -161,7 +161,7 @@ async function start(
   viewport: { width: number; height: number },
 ) {
   const f = await journey.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, journey.fixtureOptions),
+    createOperatorFixture(undefined, undefined, journey.fixtureOptions),
   );
   let browser: Browser | undefined;
   journey.cleanup(

@@ -193,7 +193,6 @@ function openService(
     {
       runtimeHarnesses: ["codex", "claude"],
       power: { enabled: false },
-      routingClient: null,
       resolveExecutable: async (harness) => options.resolve?.(harness) ?? true,
       runtimeRestart: { clock, wallNow: clock.wallNow },
       ...(options.startTimeoutMs
@@ -282,11 +281,9 @@ function project(service: StandaloneService, leadProfileId: string) {
     paused: false,
   });
   execute(service, {
-    type: "routing.configure",
+    type: "permitted-agents.configure",
     projectId,
     expectedVersion: 1,
-    enabled: false,
-    guidance: "",
     candidateProfileIds: [leadProfileId],
   });
   return projectId;

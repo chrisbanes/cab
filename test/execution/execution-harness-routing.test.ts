@@ -236,7 +236,6 @@ function open(
     {
       runtimeHarnesses: harnesses,
       power: { enabled: false },
-      routingClient: null,
     },
   );
 }
@@ -282,11 +281,9 @@ function project(
     paused: false,
   });
   execute(service, {
-    type: "routing.configure",
+    type: "permitted-agents.configure",
     projectId,
     expectedVersion: 1,
-    enabled: false,
-    guidance: "",
     candidateProfileIds,
   });
   return projectId;
@@ -1524,7 +1521,6 @@ test("a secondary runtime with pending startup does not block healthy work", asy
       runtimeHarnesses: ["codex", "claude"],
       secondaryRuntimeStartTimeoutMs: 50,
       power: { enabled: false },
-      routingClient: null,
     },
   );
   const describe = diagnostics(service, runtimes);
@@ -1621,7 +1617,6 @@ test("shutdown retains pending secondary startup until its late cleanup settles"
       runtimeHarnesses: ["codex", "claude"],
       secondaryRuntimeStartTimeoutMs: 50,
       power: { enabled: false },
-      routingClient: null,
     },
   );
   let stopped = false;
@@ -1669,7 +1664,6 @@ function openLive(
     {
       runtimeHarnesses: ["codex", "claude"],
       power: { enabled: false },
-      routingClient: null,
       resolveExecutable: async (harness) => options.resolves?.(harness) ?? true,
     },
   );

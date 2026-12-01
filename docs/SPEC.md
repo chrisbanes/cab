@@ -1,9 +1,8 @@
 # cab behavioural specification
 
 This is the reviewed product behaviour contract for the standalone service. The
-product scope, the minimum S01 integration contract, and assignment routing with
-project-lead accountability ([ADR-1005](adr/1005-service-assignment-routing.md)) are
-confirmed. Runtime-specific implementation contracts remain subject to S01 evidence.
+product scope, the minimum S01 integration contract, and one accountable agent per
+task ([ADR-1039](adr/1039-one-agent-per-task-behind-one-inbox.md)) are confirmed. Runtime-specific implementation contracts remain subject to S01 evidence.
 [ADR-1004](adr/1004-standalone-service.md) removes BB from the target architecture.
 This specification preserves the product policies from ADR-1001, ADR-1002 and
 ADR-1003 with that ownership change. The BB prototype is preserved on branch
@@ -13,8 +12,8 @@ ADR-1003 with that ownership change. The BB prototype is preserved on branch
 
 The standalone service implements durable scheduling, capacity admission,
 supervision and conservative recovery; task coordination (durable results and
-recipient inboxes, human requests, retained-assignee follow-up, revision-bound lead
-completion and assignment routing); the authenticated operator UI; GitHub discovery
+recipient inboxes, human requests, retained-assignee follow-up and revision-bound lead
+completion); the authenticated operator UI; GitHub discovery
 and scoped delivery; and an offline operations CLI. Release and cutover are not
 qualified: access from an independent device, physical sleep/wake behaviour, final
 operations and cutover still need evidence. Requirements below are product
@@ -40,10 +39,11 @@ historical BB record import is outside the first release.
 Agent instructions determine how to plan, implement, review and revise work.
 Those activities are not required stages or assignment types. Projects contain
 optional linked repositories, reusable agents, instructions and permissions.
-The project lead is accountable for every task outcome, using a separate
-conversation per task with the same lead agent. There is no separate task-owner
-role. Assignees execute work and may delegate concurrent assignments. Agents may
-select permitted agents but cannot create agents or expand project authority.
+The project's default agent is each task's lead and is accountable for its outcome,
+using a separate conversation per task. There is no separate task-owner role, and
+agents cannot delegate, create agents or expand project authority. An agent's
+in-turn harness subagents ([ADR-1021](adr/1021-profile-skill-plugins-and-subagents.md))
+are part of its own turn.
 
 Local tasks are built in. GitHub.com repository issues and GitHub Projects are the
 first external sources. Import the selected backlog, excluding PRs and draft
@@ -105,7 +105,7 @@ upgrade readiness use the selected connection's mode. Settings issues, lists, ro
 and the packaged `cab` executable supports `auth login|status|logout`,
 `connection list|use|remove`, project and `profile` list/get/instructions/revisions,
 task list/search/get/messages, assignment get/history/instructions, result
-list/get and artifact get. Supported agent, project, routing and
+list/get and artifact get. Supported agent, project, Permitted agents and
 capacity configuration is changed through prepared, digest-bound change documents
 applied once by request key; `assignment apply-current` adopts current instructions
 for the next turn, and `operation get` reads configuration and adoption receipts
@@ -200,11 +200,10 @@ configures agents and permissions, and creates a task with an expected outcome.
 New projects start paused; new tasks start unready. Create and start may mark a
 task Ready, but cannot bypass project pause. Enablement admits eligible work.
 
-With routing enabled, the service uses the eligible task's requested outcome as
-the initial assignment brief and invokes TypeSafe to select an assignee without
-a preliminary lead turn. With routing disabled, the lead allocates work explicitly.
-Assignees may investigate, delegate, yield writer access, receive results and
-continue. Initial results wake the lead for assessment and a completion decision.
+An eligible task starts with its project's default agent as its lead, or with the
+permitted agent its creator named, whose initial result then wakes the lead. The
+lead may investigate, yield writer access, receive results and continue, and decides
+when to request completion.
 Questions appear in the attention inbox and task detail; answers resume the correct assignment. Outcomes,
 evidence, conversations and artifacts remain available after restart. The operator
 need not enter conversation IDs, poll workers or manually nudge each activity.
@@ -214,45 +213,48 @@ plus separate repository-free, question, pause, stop and restart scenarios.
 Artifact completion is not proof of GitHub delivery. The implementation agent runs
 automated service/UI integration and bounded real-runtime validation before handback.
 
-## Assignment routing and accountability
+## Default agent and accountability
 
-Each project has one **Permitted agents** list, editable on its own tab in
-project Settings and during project setup. It governs which agents the lead may
-delegate to whether routing is enabled or disabled. Routing chooses only from
-this same list; it has no separate candidate editor. The operator CLI prepares
-changes with `project prepare-permitted-agents --permitted-agents ID,ID|none`;
-`project prepare-routing --candidates ID,ID|none` remains a compatible alias.
+A project's lead setting is its **default agent**. Every task in the project is
+bound to it as the task's lead when its work starts, and the lead is accountable
+for the task's outcome. Questions, approvals, result review requests, follow-ups and
+task comments work with that agent.
 
-Routing is optional per project and part of the first standalone release. It
-requires explicit project opt-in and configured TypeSafe credentials. The service
-calls TypeSafe directly, with no PA agent turn. Supply the assignment brief,
-relevant supplied findings, candidate descriptions and operator-written project
-routing guidance; exclude credentials and full transcripts. Agent capabilities
-and project guidance define suitability, not required development stages.
+Each project has one **Permitted agents** list, editable on its own tab in project
+Settings and during project setup. It names the agents a task in the project may be
+given besides the default agent. A task created with an explicit permitted agent
+starts with that agent; its initial result goes to the lead. Choosing a task's agent
+does not authorize execution or grant readiness: every admission control is checked
+again before work starts. The operator CLI prepares changes with
+`project prepare-permitted-agents --permitted-agents ID,ID|none`.
 
-The service filters candidates by explicit eligibility and permissions. Route a
-new assignment when no assignee was specified; honor an explicit permitted agent
-selection without invoking TypeSafe. Routing does not authorize execution or grant
-readiness. Recheck all admission controls before starting work. Select for fit,
-then queue for capacity; do not substitute another agent merely because the
-selected agent is busy. An in-scope repair retains its assignee and agent;
-reassignment is explicit, rather than automatic routing on every follow-up.
+There is no delegation and no routing: an agent cannot assign work to another agent,
+and cab chooses no agent for a task. An agent that wants a review or a split asks
+the operator or, once agents can create tasks, creates another task.
 
-Missing routing context, uncertain recommendations, no suitable candidate or
-TypeSafe unavailability wake the project lead with the brief and available routing
-evidence. The lead can allocate explicitly without another TypeSafe call. Material
-ambiguity discovered during execution goes to the lead; the existing requirement
-for operator input on unresolved material scope or authority still applies.
+### Delegated assignments from before removal
 
-Initial assignment results return to the task-scoped lead conversation. Nested
-assignment results return to their requester; when that requester has completed,
+Tasks from before delegation was removed can hold delegated assignments. Their
+conversations, results and withdrawal records stay readable on the task view, in
+`cab assignment get`/`history` and in the task timeline. Each delegated assignment
+still open at upgrade is settled by one rule: cab withdraws it as soon as it is idle,
+deepest first, with the withdrawal reason that delegation was removed, and its
+requester gets a `delegate-withdrawn` Inbox event, or the task lead when that requester
+has completed. A delegate with live, held or uncertain execution, an ownership or
+recovery hold, an open question or approval, or unfinished delegates of its own stays
+until that clears; a held turn is released or recovered as usual, and an answered
+question lets its turn run. A delegate that reports first completes as before and
+its result reaches its requester. A withdrawn delegate takes no further turns,
+follow-ups or comments.
+
+Initial assignment results return to the task-scoped lead conversation. A delegated
+assignment's results return to its requester; when that requester has completed,
 new result events go to the same-task lead if it is pending or running. Otherwise
 the event remains undeliverable history with reason `recipient-completed`, addressed
 to the original requester. Result provenance keeps its original recipient. This
 also applies to explicit unresolved-result reconciliation; existing events are not
 rewritten. No completed assignment is revived, and normal pause, hold and admission
-controls still apply. The lead can inspect all work without being woken for every
-child result. These destinations survive restart. All lead
+controls still apply. These destinations survive restart. All lead
 turns, including draft turns, use normal admission, including project pause, task
 stop and writer controls. For capacity they are lead turns: they may use the slots
 held for lead turns as well as any free slot, they count against the global cap and
@@ -260,14 +262,11 @@ agent caps, and they do not count against a project cap. Project-wide coordinati
 individual task histories. The lead assesses initial results and requests further
 work or task completion; the service enforces completion conditions and permissions.
 
-See the [routing design](design/assignment-routing.md) for revision and failure
-boundaries. Typed judgments and confidence are not proof of correctness or authority.
-
 ## Project archive and deletion
 
 Archive freezes a paused, drained project without cancelling work or removing its
 open tasks, configuration, source memberships or history. Refuse while assignments,
-executions, ownership/recovery holds, pending effects, reservations, drafting/routing,
+executions, ownership/recovery holds, pending effects, reservations, drafting,
 agent requests or provider writes remain unresolved. Unknown inspection is a refusal.
 A read-only workspace inspection is not in-flight work and does not refuse archive; a
 hold it would record after archive is refused instead.
@@ -388,7 +387,7 @@ whose only exemption is that the task is not Ready.) Material ambiguity,
 scope expansion or ungranted actions require operator input.
 
 Dependencies gate execution separately from Ready. A blocked task remains visible
-and Ready but starts no task execution, new turn or delegation. Only the operator edits
+and Ready but starts no task execution or new turn. Only the operator edits
 local task edges, within the same project; reject cycles and self-dependencies.
 Local Done clears a blocker; cancellation does not. Imported GitHub tasks follow
 native dependency edges, including blockers outside the selection, without importing
@@ -547,7 +546,7 @@ placement and assignments; hold newly conflicted work without established assign
 and never combine permissions. Transfers of tasks with established assignments
 between projects are deferred. Discovery grants no additional repository access.
 
-Losing readiness, leaving all selections or external closure holds new delegation
+Losing readiness, leaving all selections or external closure holds new work
 and notifies the lead and active assignees to reach a safe stopping point. Operator resolution is needed
 to resume, except confirmed closure from this task's own delivery, external closure, which
 completes the task once settled (below), and the two source-caused holds
@@ -598,8 +597,8 @@ the later closure follows the provider-completion gates.
 synced title and body, for GitHub and Jira, at every stage: unstarted, running, handed
 back and Done. Each distinct revision is captured in source history. A text change is not
 structure: it sets no source hold, adds no admission reason, never releases or replaces
-another hold and leaves the task version unchanged, so queued turn requests, pending
-routing choices and handback settlements stay valid. Readiness, membership, closure,
+another hold and leaves the task version unchanged, so queued turn requests and
+handback settlements stay valid. Readiness, membership, closure,
 blocker and placement changes still invalidate them. Accepted limit: anyone who can
 edit the issue, including its author, can change a Ready task's scope before or while it
 runs; cab does not check who edited it, and issue text grants no cab permission.
@@ -646,8 +645,8 @@ turn is confirmed once `startTurn` returned and its exact execution identity bou
 turn. A submission left uncertain by a crash or a lost response does not count, so the
 next turn repeats the diff; a turn after no change carries none. A text change creates no
 inbox event, wakes no assignment and does not block `cab_report_result`: the lead sees it
-on its next turn, whatever starts that turn. A routed or delegated assignment keeps the
-brief its lead wrote and is not told, and does not receive the issue brief. An Improve draft turn queued before an edit is
+on its next turn, whatever starts that turn. Any other assignment keeps the
+brief it was given and is not told, and does not receive the issue brief. An Improve draft turn queued before an edit is
 refused, and `issue.edit` keeps its expected-text guard. An assignment that has never
 started a turn shows no instructions or agent staleness wait, since its first turn takes
 both as they are then.
@@ -872,7 +871,7 @@ work, inbox deliveries and PR waits to settle. A result addressed to its own
 assignment creates no redundant inbox event. Task completion still goes through the
 lead's separate completion request and all its gates. Failed or uncertain turns
 keep their ownership holds regardless of a saved result. Each assignment turn
-receives its current cab identities, permitted agent IDs and summaries, and public
+receives its current cab identities, its project's default agent and public
 delivery policy; that context grants no additional permission and tool admission
 rechecks the current policy.
 
@@ -886,47 +885,26 @@ Other held or completed assignments are not implicitly revived; resolve the hold
 create explicit follow-up/recovery first. Legacy inbox events do not dispatch a
 completed assignment.
 
-#### Delegate withdrawal
+#### Withdrawn delegates
 
-A delegate that will never finish, such as one whose held turn was released (or, from
-an earlier build, recovered with no successor) or whose request was refused before it
-started and was then replaced, would otherwise hold back its lead for good. Its requesting lead
-(`cab_withdraw_delegate`, with the assignment ID and a reason) or the operator
-(`cab assignment withdraw ASSIGNMENT_ID --reason TEXT`, or **Withdraw** on the task
-view, which asks for a reason and confirmation) can withdraw it. A lead can withdraw
-only a delegate it requested; nobody can withdraw a task lead or an assignment no
-other assignment requested.
+A delegated assignment that cab withdrew at upgrade (see
+[Delegated assignments from before removal](#delegated-assignments-from-before-removal)),
+or that a lead or the operator withdrew before delegation was removed, is in the
+terminal state `withdrawn`. It produces no result and counts as finished for its
+lead's report, its lead's outstanding work and task completion. Its record keeps who
+withdrew it (cab, the operator or the lead), when and why, and the task view and
+`cab assignment get`/`history` show it. Withdrawal never releases a hold or changes
+an execution, conversation or workspace. Undelivered inbox events addressed to the
+delegate become undeliverable and no longer wait for delivery. Its thread and
+workspace stay as history, and any later callback from its conversation, including
+`cab_report_result`, is refused as not bound to current work. There is no restore and
+no follow-up on a withdrawn assignment, and a completed assignment whose results go,
+directly or through its requesters, to a withdrawn delegate cannot be followed up or
+resumed by a comment either.
 
-Withdrawal is refused, naming the condition and its way out, while the delegate has
-a live or queued execution (wait for its result); a held or uncertain execution (the
-service releases a held turn itself; follow it with `cab recovery get`, where
-`cab recovery release` applies only to a generation that never sent a turn), or the
-task has an ownership or recovery hold (`cab recovery get` and `cab recovery release`);
-an open question or approval it asked for (answer or decline it in the Inbox); or unfinished delegates of its own (withdraw or finish
-those first). An operator Stop alone does not refuse it. Withdrawal never releases a
-hold or changes an execution, conversation or workspace.
-
-A withdrawn delegate moves to the terminal state `withdrawn`, produces no result and
-counts as finished for its lead's report, its lead's outstanding work and task
-completion. Its record keeps who withdrew it (operator or lead), when and why, and
-the task view and `cab assignment get`/`history` show it. An operator withdrawal gives the requesting assignment an Inbox event naming the delegate
-and the reason. A completed requester is never revived by an event, so the task lead gets
-it instead, and when the lead has completed too the event is kept as undeliverable history
-beside the withdrawal record. The lead's own withdrawal sends none. Undelivered inbox events addressed to the delegate become
-undeliverable and no longer wait for delivery. Its thread and workspace stay as
-history, and any later callback from its conversation, including
-`cab_report_result`, is refused as not bound to current work.
-
-Withdrawal is intentionally irreversible: there is no restore and no follow-up on a
-withdrawn assignment. A completed assignment whose results go, directly or through
-the chain of assignments its results are reported to, to a withdrawn delegate cannot be followed up or resumed by a comment
-either, since its next result would have nowhere to go; inbox events already waiting
-for that subtree become undeliverable at withdrawal. To redo the work, the lead
-delegates again.
-
-A lead's report refused while delegates are unfinished lists each blocking
-delegate with its short ID, state and way out, saying "still running" only for one
-with a live execution.
+A lead's report refused while delegates are unfinished lists each blocking delegate
+with its short ID, state and condition, saying "still running" only for one with a
+live execution and that cab withdraws an idle one shortly.
 
 A retained canonical initial assignment request positively refused for captured task or
 assignment revision mismatch before runtime admission can be continued by posting a
@@ -1052,7 +1030,7 @@ exit or retirement stays settled if the task reopens.
 Already-admitted execution and tools may survive coordinator or App Server failure
 and continue effects. A crash by itself releases neither writer ownership nor capacity: a crashed
 task turn keeps them until [held-turn release](#execution-and-recovery). No
-queued turn, follow-up, delegation or replacement may gain admission while cab
+queued turn, follow-up or replacement may gain admission while cab
 is unavailable. Retain unresolved holds rather than relaunching work. Historical
 conversation resume does not prove reattachment to a live execution. A
 [bounded real Codex journey](evidence/s04b-live-runtime-2026-09-29.md) observed
@@ -1097,7 +1075,7 @@ settle external effects, or qualify a final operational cutover. See the
 
 Decided by [ADR-1037](adr/1037-task-execution-allowance.md). A task may carry an
 optional allowance, off by default with no default number, on net charged execution
-generations shared by its lead and every cab delegate, including task draft turns.
+generations shared by every assignment of the task, including task draft turns.
 
 - **Charge.** Every admission of task-bound work records one charge for its `workId`
   in the admission transaction, whether or not the allowance is on, so turning it off
@@ -1619,7 +1597,7 @@ effect-free records with no recorded holds are collapsed under a settled count. 
 evidence caveat stays visible, and every record remains available in the disclosure. These
 use the same receipted JSON commands as the CLI. Settings is nine section pages, each
 with its own route and a persistent section navigation: Projects, Runtime & recovery,
-Agents (`/settings/agents`), Routing, GitHub discovery, GitLab credentials, CLI
+Agents (`/settings/agents`), GitHub discovery, GitLab credentials, CLI
 credentials, Notifications and Readiness, at `/settings/<section>`. Each page reads
 only what it shows. `/settings` opens Readiness until a task starts a turn, Projects
 afterwards, and stays with its Retry when the workspace cannot be read; an older
@@ -1785,7 +1763,7 @@ supervision hold, which applies to every task while the supervisor holds admissi
 no Fix and shows the supervisor's hold reason. An assignment that is waiting to run
 but is not admissible for its own reasons shows its own wait, named for its agent.
 A revoked or changed agent opens that agent, which does not re-bind the
-assignment; changed instructions, an agent that project routing does not permit and
+assignment; changed instructions, an agent the project does not permit and
 a held assignment have no Fix; a held assignment is explained whether or not a turn
 is queued for it. Revoked repository access (an imported task's ready workspace uses a
 repository the project no longer links) opens the project's repository settings, names no
@@ -1817,7 +1795,7 @@ discovery source, and preview, readiness and activation follow in project
 configuration. When discovery is unavailable or a list is truncated, setup accepts
 typed values and says so. The service lists folders only under the operator's home folder, and a typed
 repository is recorded with a provisional identity until discovery can name it.
-Advanced routing and external source configuration can follow later.
+Advanced external source configuration can follow later.
 Task tracker defaults to GitHub. Jira Cloud records the chosen tracker without a site,
 credential or selections; the ready check links to Task source to configure them
 and shows the informational Jira credential line for the chosen site.
@@ -1853,9 +1831,7 @@ bundle outcome retains the frozen IDs and command and re-reads its operation;
 missing or unreadable receipts retain the hold without resending creation. Creating
 the lead selects it without losing other setup values. Agent and project creation
 remain separate submissions. The subsequent project starts with both workers
-checked in its **Permitted agents** list, whichever lead is selected, with routing
-disabled, blank guidance and no routing credential; its coordination context permits
-them. The operator can change that list before creation. If a worker is revoked before project creation,
+checked in its **Permitted agents** list, whichever default agent is selected. The operator can change that list before creation. If a worker is revoked before project creation,
 setup offers an explicit way to continue without starter candidates while preserving
 the lead and remaining draft. Later projects use ordinary candidate selection.
 While discovery is unconfigured the repository step starts collapsed behind "Add
@@ -1944,8 +1920,7 @@ remain in process memory solely for exclusion and redaction after Clear or rotat
 they are never reused for reads or persisted. Each value is bounded to 512 bytes,
 while distinct rotations grow this retained set until restart. Existing Codex spawn
 environments need a service restart to apply changed exclusions. Runtime permissions
-may still let agents reach the host gh login or keychain. Routing remains
-env-only. A GitHub delivery credential is `env:NAME` or `gh:github.com`, resolved afresh
+may still let agents reach the host gh login or keychain. A GitHub delivery credential is `env:NAME` or `gh:github.com`, resolved afresh
 on each delivery action, read and refresh and excluded by name and value like a source
 credential; a failed resolution never falls back to another credential, `GH_TOKEN`
 included. Agents running as the same OS user can reach the host's GitHub CLI login; cab
@@ -2040,7 +2015,7 @@ names and meanings. Existing web routes remain valid, and an older Settings frag
 such as `/settings#profiles` opens its section page (`/settings/agents`).
 
 An agent has a name, an optional short summary, private instructions and
-capabilities. Settings and routing candidate lists show the name with its summary
+capabilities. Settings and Permitted agents lists show the name with its summary
 (for example "Eli · Repairs"). Like capabilities, the summary describes
 suitability; it grants no permission or repository access. An agent also selects
 its execution runtime, by default the first enabled runtime (Codex, then Claude;
@@ -2064,7 +2039,7 @@ user files, old cab homes, personal sessions or unresolved execution ownership.
 Claude retains its in-turn `Agent` tool with the same built-in execution/recovery
 boundary, and rejects isolation, model, effort and mode overrides. Background
 subagents and named-agent settings remain unqualified limits. Native loading grants
-no new background/delegation authority. Native MCP tools and hooks are trusted;
+no new background authority. Native MCP tools and hooks are trusted;
 cab cannot promise to confine their external effects through its shell policy.
 
 The operator enables or disables each execution runtime for the installation in
@@ -2134,8 +2109,8 @@ owner; the [current terms](https://code.claude.com/docs/en/legal-and-compliance)
 are rechecked when self-hosting by others is considered.
 
 Configuration forms edit current values in place rather than requiring a complete
-replacement. Routing edits retain the full saved candidate set within the existing
-request-size limit. The signed-in operator may reveal and edit instructions, routing guidance
+replacement. Permitted agents edits retain the full saved set within the existing
+request-size limit. The signed-in operator may reveal and edit instructions
 and saved search queries in place, and local paths display plainly: the web session is
 the operator's own private origin. Reveal is a dedicated read that requires that
 session; no CLI credential can make it, whatever its scope. Reveals are not recorded.
@@ -2525,8 +2500,9 @@ and every 60 seconds while it is, because a change keyed only by another record,
 a delivery operation or a runtime question, carries no notice.
 
 Preserve the task, assignment and conversation hierarchy: the task retains the
-outcome and accountable lead, assignments identify delegated responsibility, and
-each delegated assignment appears where the lead delegated it as a collapsible
+outcome and accountable lead, assignments identify their responsibility, and each
+delegated assignment from before delegation was removed appears where its lead
+delegated it as a collapsible
 sub-conversation with its agent, harness, state and the brief's first sentence, with
 the full brief on request. Do not invent narrative
 summaries, recommendations or ownership when the evidence is absent. Unavailable or
@@ -2596,10 +2572,7 @@ history.
   cab sends the policy and does not claim an independent sandbox. The Codex proof is
   [recorded](evidence/2026-10-19-codex-read-only-turn.md).
 - **Ready.** The lead stays pending through draft turns. When the task becomes Ready,
-  routing runs as for any task, without a preliminary lead turn, or, with routing off, the
-  lead's initial turn runs as ordinary execution and resumes the same conversation. With
-  routing on, a lead that has only had draft turns waits for the routing decision even
-  when answers are pending, and after a routed assignment it waits for the routed result, so a message to it waits too. A draft turn that is still queued or running when the task
+  the lead's initial turn runs as ordinary execution and resumes the same conversation. A draft turn that is still queued or running when the task
   becomes Ready finishes read-only first. Draft prompts and the first ordinary turn after
   draft turns carry the task's current title and outcome.
   Automatic draft turns, triage procedures and readiness proposals are not part of this.
@@ -2657,7 +2630,7 @@ only by [held-turn release](#execution-and-recovery); until then it stays held.
   block it; the new request queues and is held like any turn.
 - **Reset task** (`task.reset {key, taskId, expectedVersion}`) starts a new conversation
   for every assignment of the task: the existing conversation replacement, then a fresh
-  first turn for the current lead only, who re-delegates. Other assignments are not
+  first turn for the current lead only. Other assignments are not
   revived. A completed lead is reopened for it. The old conversations, results, history
   and the workspace stay readable and are kept, not reprovisioned; uncommitted work
   that earlier results recorded no longer holds workspace cleanup. The lead's refused
@@ -2674,9 +2647,9 @@ only by [held-turn release](#execution-and-recovery); until then it stays held.
   TASK_ID --expected-version N [--request-id UUID]` send the same commands and print
   the same reason text.
 
-### Task brief, evidence and delegation
+### Task brief, evidence and assignments
 
-The task workspace brings the brief, delegation, latest result and supporting
+The task workspace brings the brief, assignments, latest result and supporting
 evidence together:
 
 - **Issue brief.** Make the desired outcome, acceptance criteria,
@@ -2691,15 +2664,12 @@ evidence together:
   or artifact revision. Distinguish agent-reported claims from recorded verification;
   absent, unavailable, stale or redacted evidence cannot imply a passed criterion.
   Keep earlier results accessible without presenting them as the current outcome.
-- **Readable delegation.** Show each assignment's responsibility, assignee,
+- **Readable assignments.** Show each assignment's responsibility, assignee,
   requester, known reason for waiting and result destination. Keep the accountable
   project lead identifiable and distinguish assignments sharing an agent. Use
   durable coordination and runtime observations rather than inferring ownership,
   waiting or completion from conversation text. Unknown state stays explicit.
-  When the lead is held back by delegates that can be
-  [withdrawn](#delegate-withdrawal), the task view says the lead is waiting on
-  delegates that will not finish and offers Withdraw for each; a withdrawn
-  assignment reads Withdrawn with its record.
+  A [withdrawn delegate](#withdrawn-delegates) reads Withdrawn with its record.
 - **Compact progress across tasks.** Summarize the current work state, known wait
   reason and latest available result using source-faithful text. Keep ordinary
   progress and dependency waiting separate from decisions needing the operator.
@@ -3179,8 +3149,7 @@ exact references and anchors.
   wakes nobody, and a refresh never restores a removed
   recipient. An assignment's Reply action selects exactly that assignment.
 - Recipients are chosen by assignment identity and expected version. A name, `@name` or
-  agent in the text, whoever wrote it, resolves nothing and wakes nothing; agents
-  keep using explicit delegation and follow-up tools. A comment never creates an
+  agent in the text, whoever wrote it, resolves nothing and wakes nothing. A comment never creates an
   assignment, grants a permission, reopens a task or changes the lead binding.
 - Before Send the composer previews each selected recipient from the task read's
   `commentRecipients`: `input` (a pending or running assignment receives the comment
@@ -3259,7 +3228,7 @@ item are batched and written when the item completes or is omitted, at turn end 
 shutdown, or about one second after the first unwritten delta, so a crash can lose
 about one second of those counts; completed text is unaffected. The view labels unfinished or
 omitted items and limits the displayed item history; it is not a complete model/tool
-transcript. Known private instructions, all projects' declared routing, GitHub
+transcript. Known private instructions, GitHub
 source and delivery credential references, their environment key names and values,
 environment values whose names match `TOKEN|SECRET|PASSWORD|API_KEY|CREDENTIAL`,
 and workspace/control paths are excluded before storage; current exclusions are

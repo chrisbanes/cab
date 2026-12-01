@@ -42,7 +42,7 @@ async function launch(
   options: { lead?: boolean; engine?: "chromium" | "webkit" } = {},
 ) {
   const f = await j.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, j.fixtureOptions),
+    createOperatorFixture(undefined, undefined, j.fixtureOptions),
   );
   let browser: Browser | undefined;
   j.cleanup(

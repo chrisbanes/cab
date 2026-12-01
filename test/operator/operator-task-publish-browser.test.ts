@@ -44,7 +44,6 @@ async function launch(
   const gh = new FakeGitHub();
   const f = await j.start("fixture.create", () =>
     createOperatorFixture(
-      null,
       gh.readerFactory(),
       {
         providerFactories: { github: () => gh.provider() },

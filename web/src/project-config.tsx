@@ -47,7 +47,6 @@ import {
   DialogTrigger,
 } from "./ui/dialog.js";
 import { useOperatorResource } from "./resource.js";
-import { RoutingTab } from "./routing-config.js";
 import { PermittedAgentsTab } from "./permitted-agents-config.js";
 import {
   privateField,
@@ -226,14 +225,7 @@ export function ProjectConfiguration(
               </a>
             ))}
           </nav>
-          {tab === "routing" ? (
-            <RoutingTab
-              {...tabProps}
-              data={data}
-              loadedAt={resource.state.fetchedAt}
-              refreshConfiguration={refreshConfiguration}
-            />
-          ) : tab === "permitted-agents" ? (
+          {tab === "permitted-agents" ? (
             <PermittedAgentsTab
               {...tabProps}
               data={data}
@@ -371,17 +363,10 @@ function statusLine(
     : "Existing start rules still apply.";
   const withSaved = (line: string, savedAt: string | null) =>
     savedAt ? `${line} ${savedAt}.` : line;
-  if (tab === "routing")
-    return withSaved(
-      data.project.paused
-        ? `Paused: new tasks wait to start. Routing changes do not resume ${data.project.name ?? "this project"}.`
-        : admission,
-      saved("routing.configure", data.routing.version),
-    );
   if (tab === "permitted-agents")
     return withSaved(
       admission,
-      saved("permitted-agents", data.routing.version),
+      saved("permitted-agents", data.permittedAgents.version),
     );
   if (tab === "repositories")
     return withSaved(
@@ -568,7 +553,7 @@ function GeneralTab(p: TabProps) {
           >
             <div className="settings-fields">
               <DraftField draft={d} field="name" label="Project name" />
-              <DraftField draft={d} field="leadProfileId" label="Lead agent">
+              <DraftField draft={d} field="leadProfileId" label="Default agent">
                 <option value="">Unconfigured</option>
                 {data.profiles
                   .filter(
@@ -870,22 +855,12 @@ function CredentialReferences({
       </div>
     </article>
   );
-  const routing = data.routing.credentialConfigured,
-    source = data.source.credentialConfigured;
+  const source = data.source.credentialConfigured;
   return (
     <Panel
       title="Credential and environment references"
-      description="Routing uses env:NAME. GitHub sources accept a GitHub CLI login or env:NAME; Jira uses site credentials. Values stay server-side."
+      description="GitHub sources accept a GitHub CLI login or env:NAME; Jira uses site credentials. Values stay server-side."
     >
-      {row(
-        "Routing · TypeSafe",
-        routing
-          ? "Reference configured"
-          : "Reference unconfigured · routing is unavailable until one is set",
-        routing,
-        `${page}?tab=routing`,
-        "Change in Routing",
-      )}
       {row(
         `Task source · ${data.source.tracker === "jira" ? "Jira Cloud" : "GitHub"}`,
         sourceCredentialSummary(data.source),

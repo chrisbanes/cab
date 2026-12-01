@@ -875,35 +875,26 @@ async function serviceWorld(
     service?: StandaloneServiceOptions;
   } = {},
 ) {
-  const clock = { offset: 0 };
+  // `at`, when set, fixes the time exactly; otherwise it runs from real time plus `offset`.
+  const clock: { offset: number; at?: number } = { offset: 0 };
   const sizes = new Map<string, number | null>();
   let measures = 0;
-  const f = await createOperatorFixture(
-    null,
-    undefined,
-    undefined,
-    {},
-    undefined,
-    {
-      ...options.service,
-      workspaceMaintenance: { idleHours: "off", ...options.settings },
-      maintenancePass: {
-        now: () => Date.now() + clock.offset,
-        every: () => () => {},
-        measure:
-          options.measure ??
-          (async (roots) => {
-            measures++;
-            return new Map(
-              roots.map((r) => [
-                r.key,
-                sizes.has(r.key) ? sizes.get(r.key)! : 0,
-              ]),
-            );
-          }),
-      },
+  const f = await createOperatorFixture(undefined, undefined, {}, undefined, {
+    ...options.service,
+    workspaceMaintenance: { idleHours: "off", ...options.settings },
+    maintenancePass: {
+      now: () => clock.at ?? Date.now() + clock.offset,
+      every: () => () => {},
+      measure:
+        options.measure ??
+        (async (roots) => {
+          measures++;
+          return new Map(
+            roots.map((r) => [r.key, sizes.has(r.key) ? sizes.get(r.key)! : 0]),
+          );
+        }),
     },
-  );
+  });
   t.after(() => f.close());
   const domain = f.service.domain();
   const projectId = randomUUID();
@@ -955,7 +946,7 @@ async function serviceWorld(
     );
   /** A confirmed ordinary push recorded now, on the test clock. */
   const pushed = (binding: { taskId: string; workspaceId: string }) => {
-    const at = Date.now() + clock.offset;
+    const at = clock.at ?? Date.now() + clock.offset;
     lifecycle().observe(binding, {
       kind: "push",
       eventId: `push:${randomUUID()}`,
@@ -1000,10 +991,10 @@ test("an expired cancelled workspace with nothing pushed is removed by the pass,
   const { taskId, binding } = await w.task();
   finishTask(w.f.service, taskId, "cancelled");
   const terminalAt = w.lifecycle().current(taskId)!.terminal!.at;
-  w.clock.offset = terminalAt + 24 * H - 1 - Date.now();
+  w.clock.at = terminalAt + 24 * H - 1;
   await w.pass();
   assert.equal(existsSync(binding.path), true);
-  w.clock.offset = terminalAt + 24 * H - Date.now();
+  w.clock.at = terminalAt + 24 * H;
   const report = await w.pass();
   assert.deepEqual(report?.removed, [
     { workspaceId: binding.workspaceId, trigger: "delivered" },
@@ -1646,10 +1637,10 @@ test("an expired removal refuses after a new push and completion, until the new 
   assert.deepEqual(refused?.removed, []);
   assert.equal(refused?.attention, null);
   assert.equal(existsSync(binding.path), true);
-  w.clock.offset = pushedAt + 24 * H - 1 - Date.now();
+  w.clock.at = pushedAt + 24 * H - 1;
   assert.deepEqual((await w.pass())?.removed, []);
   assert.equal(existsSync(binding.path), true);
-  w.clock.offset = pushedAt + 24 * H - Date.now();
+  w.clock.at = pushedAt + 24 * H;
   assert.deepEqual((await w.pass())?.removed, [
     { workspaceId: binding.workspaceId, trigger: "delivered" },
   ]);
@@ -1786,10 +1777,10 @@ test("while one removal awaits Git, another expired workspace reopened, pushed a
   assert.equal(report?.attention, null);
   assert.equal(existsSync(removing.binding.path), false);
   assert.equal(existsSync(changed.binding.path), true);
-  w.clock.offset = pushedAt + 24 * H - 1 - Date.now();
+  w.clock.at = pushedAt + 24 * H - 1;
   assert.deepEqual((await w.pass())?.removed, []);
   assert.equal(existsSync(changed.binding.path), true);
-  w.clock.offset = pushedAt + 24 * H - Date.now();
+  w.clock.at = pushedAt + 24 * H;
   assert.deepEqual((await w.pass())?.removed, [
     { workspaceId: changed.binding.workspaceId, trigger: "delivered" },
   ]);

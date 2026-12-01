@@ -45,8 +45,6 @@ import {
   repositoryCommand,
   repositoryRowsFrom,
   permittedAgentsChanges,
-  routingChanges,
-  routingCommand,
   selectableCandidates,
   sourceChanges,
   sourceCommand,
@@ -144,12 +142,9 @@ const config = (): ProjectConfigurationData =>
     ],
     instructionsRevision: 1,
     instructionPresent: true,
-    routing: {
+    permittedAgents: {
       version: 2,
-      enabled: false,
       candidateProfileIds: [worker, reviewer],
-      credentialConfigured: false,
-      availability: "disabled",
     },
     placements: [],
     source: {
@@ -199,7 +194,7 @@ test("project and profile change lists name each change without private values",
     }),
     [
       "Project name: Atlas → Atlas II",
-      "Lead agent: Mira → Jonas",
+      "Default agent: Mira → Jonas",
       "Pause project",
       "Instructions edited",
     ],
@@ -339,101 +334,9 @@ test("project and profile change lists name each change without private values",
   });
 });
 
-test("routing lines and command keep guidance out unless edited", () => {
-  const c = config();
-  // The saved revoked candidate is not selectable, so dropping it is not a listed change.
-  assert.deepEqual(
-    routingChanges(c, { enabled: false, candidateProfileIds: [worker] }),
-    [],
-  );
-  assert.deepEqual(
-    routingChanges(c, {
-      enabled: true,
-      candidateProfileIds: [worker, mira],
-      guidance: "PRIVATE",
-      referenceMode: "set",
-    }),
-    [
-      "Routing enabled",
-      "Candidate added: Mira",
-      "Routing guidance edited",
-      "Credential reference: set new environment reference",
-    ],
-  );
-  assert.deepEqual(
-    routingChanges(
-      c,
-      { enabled: false, candidateProfileIds: [worker], guidance: "" },
-      "OLD",
-    ),
-    ["Routing guidance cleared"],
-  );
-  assert.deepEqual(
-    routingChanges(
-      { ...c, routing: { ...c.routing, enabled: true } },
-      { enabled: false, candidateProfileIds: [worker] },
-    ),
-    ["Routing disabled"],
-  );
-  assert.deepEqual(
-    routingChanges(
-      c,
-      { enabled: false, candidateProfileIds: [worker], guidance: "OLD" },
-      "OLD",
-    ),
-    [],
-  );
-  // A candidate revoked after it was checked is neither listed nor sent.
-  assert.deepEqual(
-    routingChanges(c, {
-      enabled: false,
-      candidateProfileIds: [worker, reviewer],
-    }),
-    [],
-  );
-  assert.deepEqual(
-    routingCommand(
-      projectId,
-      {
-        key: "k",
-        expectedVersion: "2",
-        enabled: false,
-        candidateProfileIds: [worker, reviewer],
-      },
-      c,
-    ).candidateProfileIds,
-    [worker],
-  );
-  const command = routingCommand(
-    projectId,
-    {
-      key: "k",
-      expectedVersion: "2",
-      enabled: true,
-      candidateProfileIds: [worker],
-    },
-    c,
-    "PRIVATE",
-  );
-  assert.equal("guidance" in command, false);
-  const edited = routingCommand(
-    projectId,
-    {
-      key: "k",
-      expectedVersion: "2",
-      enabled: true,
-      candidateProfileIds: [worker],
-      guidance: "NEW",
-    },
-    c,
-    "PRIVATE",
-  );
-  assert.equal((edited as Record<string, unknown>).guidance, "NEW");
-});
-
 test("permitted-agent preview matches save when a drafted profile is revoked", () => {
   const c = config();
-  c.routing.candidateProfileIds = [worker];
+  c.permittedAgents.candidateProfileIds = [worker];
   const draft = [worker, reviewer];
   assert.deepEqual(permittedAgentsChanges(c, draft), []);
   assert.deepEqual(selectableCandidates(c, draft), [worker]);
@@ -788,7 +691,7 @@ test("a named saved repository link reads by its name in summaries and change li
   ]);
   assert.equal(
     projectStateSummary(named, null, []).state[0],
-    "Lead: Mira · repository access: acme/atlas, R_plain",
+    "Default agent: Mira · repository access: acme/atlas, R_plain",
   );
   const rows = repositoryRowsFrom(named.repositories);
   const draft = (
@@ -1094,7 +997,6 @@ test("settings headers, saved lines, state cards and hold pills", () => {
     ["/settings/projects", "Projects", "Projects"],
     ["/settings/runtime", "Runtime capacity and recovery", "Runtime"],
     ["/settings/agents", "Agents", "Agents"],
-    ["/settings/routing", "Routing", "Routing"],
     ["/settings/github-discovery", "GitHub discovery", "GitHub discovery"],
     [
       "/settings/gitlab-credentials",
@@ -1172,7 +1074,10 @@ test("settings headers, saved lines, state cards and hold pills", () => {
   assert.equal(joinNames(["Ada", "Eli"]), "Ada and Eli");
   assert.equal(joinNames(["Ada", "Eli", "Bo"]), "Ada, Eli and Bo");
   const summary = projectStateSummary(c, null, []);
-  assert.equal(summary.state[0], "Lead: Mira · repository access: acme/atlas");
+  assert.equal(
+    summary.state[0],
+    "Default agent: Mira · repository access: acme/atlas",
+  );
   assert.equal(summary.next, "Nothing needs attention here.");
   // A source that is saved but not active reads inactive, and an unusable credential is the next step.
   assert.equal(summary.state[1], "GitHub S-1 active · not synced");

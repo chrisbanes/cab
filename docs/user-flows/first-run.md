@@ -6,7 +6,7 @@ install is implemented ([operations](../operations/standalone-macos.md#install))
 Keeping or unchecking the starter agents option is part of the same setup form
 fill. Both option states retain the seven-interaction repository-free journey and
 eight-interaction linked-project journey; checked setup adds ordinary workers as
-candidates with routing disabled and leaves the lead instructions blank.
+permitted agents and leaves the default agent's instructions blank.
 
 The interactions budget is asserted at 1366 × 900, 390 × 844 and in WebKit at
 390 × 844 by `first run budget: seven interactions from sign-in to a created task`

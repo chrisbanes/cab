@@ -222,10 +222,10 @@ test("the next actor is derived from recorded attention and state only", () => {
     "Next: you · inspect execution",
   );
   assert.equal(
-    next({ codes: ["lead-review"] }),
-    "Next: cab · recording routing fallback",
+    next({ codes: ["question-delivery"] }),
+    "Next: cab · delivering answer",
   );
-  assert.equal(operatorNext(summary({ codes: ["lead-review"] })), false);
+  assert.equal(operatorNext(summary({ codes: ["question-delivery"] })), false);
   assert.equal(next({ state: "done" }), "Next: none · no decision");
   assert.equal(next({ state: "cancelled" }), "Next: none · history retained");
   assert.equal(next({}), "No operator decision");

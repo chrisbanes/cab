@@ -10,7 +10,6 @@ import { emptyInput } from "../../web/src/composer-state.js";
 import {
   assignmentRow,
   resultLabel,
-  blockedLeadDelegates,
   briefParts,
   criterionRows,
   originLabel,
@@ -500,38 +499,26 @@ test("stopConsequences counts unfinished delegated assignments", () => {
   assert.equal(stopConsequences(data([], true, true)).held, true);
 });
 
-test("blocked-lead delegates are unfinished, withdrawable and not the lead; withdrawn ones are not counted", () => {
+test("Stop counts delegated assignments; withdrawn ones are not counted", () => {
   const lead = randomUUID();
-  const a = (
-    state: string,
-    available: boolean | undefined,
-    id = randomUUID(),
-  ) =>
+  const a = (state: string, id = randomUUID()) =>
     ({
       assignmentId: id,
       state,
       requesterAssignmentId: id === lead ? null : lead,
-      ...(available === undefined
-        ? {}
-        : { withdrawal: { record: null, available } }),
     }) as unknown as Data["assignments"][number];
-  const idle = a("running", true),
-    pending = a("pending", true);
+  const idle = a("running");
   const assignments = [
-    a("running", true, lead),
+    a("running", lead),
     idle,
-    pending,
-    a("running", false),
-    a("held", true),
-    a("withdrawn", false),
-    a("completed", false),
-    a("pending", undefined),
-    { ...a("running", true), requesterAssignmentId: idle.assignmentId },
+    a("pending"),
+    a("running"),
+    a("held"),
+    a("withdrawn"),
+    a("completed"),
+    a("pending"),
+    { ...a("running"), requesterAssignmentId: idle.assignmentId },
   ];
-  assert.deepEqual(
-    blockedLeadDelegates({ leadAssignmentId: lead, assignments }),
-    [idle, pending],
-  );
   assert.equal(
     stopConsequences({
       lead: { name: "Mira" },
@@ -544,7 +531,7 @@ test("blocked-lead delegates are unfinished, withdrawable and not the lead; with
   assert.equal(
     assignmentRow(
       {
-        ...a("withdrawn", false),
+        ...a("withdrawn"),
         runtime: { harness: "codex" },
       } as Data["assignments"][number],
       [],

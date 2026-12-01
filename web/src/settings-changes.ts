@@ -70,7 +70,6 @@ const nameOf = (
   id
     ? (profiles.find((p) => p.id === id)?.name ?? "Name unavailable")
     : "Unconfigured";
-const list = (v: Values[string] | undefined) => (Array.isArray(v) ? v : []);
 
 function referenceChange(v: Values) {
   return v.referenceMode === "set"
@@ -92,7 +91,7 @@ export function projectChanges(
   const lead = data.project.leadProfileId ?? "";
   if (v.leadProfileId !== undefined && v.leadProfileId !== lead)
     lines.push(
-      `Lead agent: ${nameOf(data.profiles, lead)} → ${nameOf(data.profiles, String(v.leadProfileId))}`,
+      `Default agent: ${nameOf(data.profiles, lead)} → ${nameOf(data.profiles, String(v.leadProfileId))}`,
     );
   if (v.paused !== undefined && Boolean(v.paused) !== data.project.paused)
     lines.push(v.paused ? "Pause project" : "Unpause project");
@@ -170,12 +169,12 @@ export function profileChanges(
 export const runtimeChanged = (runtime: ProfileRuntime, v: Values) =>
   JSON.stringify(runtimeCommand(v)) !== JSON.stringify(runtime);
 
-/** Candidates a routing save can keep: revoked profiles are not selectable. */
+/** Agents a Permitted agents save can keep: revoked profiles are not selectable. */
 const selectable = (data: ProjectConfigurationData, ids: string[]) =>
   ids.filter((id) => !data.profiles.find((p) => p.id === id)?.revoked);
 export const selectableCandidates = selectable;
 export const savedCandidates = (data: ProjectConfigurationData) =>
-  selectable(data, data.routing.candidateProfileIds);
+  selectable(data, data.permittedAgents.candidateProfileIds);
 
 export function permittedAgentsChanges(
   data: ProjectConfigurationData,
@@ -191,46 +190,6 @@ export function permittedAgentsChanges(
       .filter((id) => !next.includes(id))
       .map((id) => `Agent removed: ${nameOf(data.profiles, id)}`),
   ];
-}
-
-export function routingChanges(
-  data: ProjectConfigurationData,
-  v: Values,
-  revealed?: string,
-) {
-  const lines: string[] = [];
-  if (v.enabled !== undefined && Boolean(v.enabled) !== data.routing.enabled)
-    lines.push(v.enabled ? "Routing enabled" : "Routing disabled");
-  // A draft candidate revoked since it was checked is dropped, as the save drops it.
-  const saved = savedCandidates(data),
-    next = selectable(data, list(v.candidateProfileIds));
-  for (const id of next)
-    if (!saved.includes(id))
-      lines.push(`Candidate added: ${nameOf(data.profiles, id)}`);
-  for (const id of saved)
-    if (!next.includes(id))
-      lines.push(`Candidate removed: ${nameOf(data.profiles, id)}`);
-  const guidance = privateEdit(v.guidance, revealed);
-  if (guidance) lines.push(`Routing guidance ${guidance}`);
-  return [...lines, ...referenceChange(v)];
-}
-
-export function routingCommand(
-  projectId: string,
-  v: Values,
-  data: ProjectConfigurationData,
-  revealed?: string,
-) {
-  return {
-    type: "routing.configure",
-    key: v.key,
-    projectId,
-    expectedVersion: Number(v.expectedVersion),
-    enabled: Boolean(v.enabled),
-    candidateProfileIds: selectable(data, list(v.candidateProfileIds)),
-    ...privateField("guidance", v.guidance, revealed),
-    ...reference(v),
-  };
 }
 
 export function reference(v: Values) {

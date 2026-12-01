@@ -105,16 +105,26 @@ test("the ledger refuses the turn after each per-attempt cap and the global caps
     totals: { claude: 30, codex: 10 },
   };
   assert.throws(() => reserveTurn(spent, "claude"), /global claude/);
-  const mixed = {
-    ...beginAttempt(emptyLedger(), "mixed"),
+  const codexLead = {
+    ...beginAttempt(emptyLedger(), "codex-lead"),
     totals: spent.totals,
   };
-  assert.throws(() => reserveTurn(mixed, "codex"), /global codex/);
+  assert.throws(() => reserveTurn(codexLead, "codex"), /global codex/);
   assert.equal(
-    reserveTurn({ ...mixed, totals: { claude: 29, codex: 9 } }, "claude").totals
+    reserveTurn({ ...spent, totals: { claude: 29, codex: 9 } }, "claude").totals
       .claude,
     30,
   );
+});
+
+test("a facet with no Claude turns skips the Claude-path check", async () => {
+  const { FACETS, runsClaude } = await harness();
+  for (const [facet, caps] of Object.entries(
+    FACETS as Record<string, { claude: number }>,
+  ))
+    assert.equal(runsClaude(facet), caps.claude > 0, facet);
+  assert.equal(runsClaude("codex-lead"), false);
+  assert.equal(runsClaude("claude-only"), true);
 });
 
 test("attempts are capped at two, escalate to sonnet only after a compliance failure, and keep wall-time caps", async () => {
@@ -133,12 +143,12 @@ test("attempts are capped at two, escalate to sonnet only after a compliance fai
   state = finishAttempt(state, "failed", "harness");
   assert.throws(() => beginAttempt(state, "stop"), BudgetExhausted);
   const compliance = finishAttempt(
-    beginAttempt(emptyLedger(), "mixed"),
+    beginAttempt(emptyLedger(), "codex-lead"),
     "failed",
     "model-compliance",
   );
   assert.equal(
-    beginAttempt(compliance, "mixed").attempts.mixed[1].model,
+    beginAttempt(compliance, "codex-lead").attempts["codex-lead"][1].model,
     "sonnet",
   );
   assert.throws(
@@ -280,19 +290,16 @@ test("the skill and subagent facets are accepted, and their briefs name the tool
     assert.equal(parseArgs(["--live", "--facet", facet]), facet);
     assert.equal(FACETS[facet].codex, 0, facet);
   }
-  assert.match(
-    facetOutcome("claude-skill", { workerProfileId: "w", nonce: "n" }),
-    /Skill tool/,
-  );
+  assert.match(facetOutcome("claude-skill", { nonce: "n" }), /Skill tool/);
   assert.equal(
-    facetOutcome("claude-subagent-stop", { workerProfileId: "w", nonce: "n" }),
+    facetOutcome("claude-subagent-stop", { nonce: "n" }),
     subagentSleep,
   );
   // A Codex-only facet reserves no Claude turn.
   assert.equal(parseArgs(["--live", "--facet", "codex-skill"]), "codex-skill");
   assert.equal(FACETS["codex-skill"].claude, 0);
   assert.match(
-    facetOutcome("codex-skill", { workerProfileId: "w", nonce: "n" }),
+    facetOutcome("codex-skill", { nonce: "n" }),
     /skill probe-skill/,
   );
   // The nested-skill facets run one turn on their own harness and name the nested skill.
@@ -303,10 +310,7 @@ test("the skill and subagent facets are accepted, and their briefs name the tool
     assert.equal(parseArgs(["--live", "--facet", facet]), facet);
     assert.equal(FACETS[facet][own], 1);
     assert.equal(FACETS[facet][other], 0);
-    assert.match(
-      facetOutcome(facet, { workerProfileId: "w", nonce: "n" }),
-      /skill grilling/,
-    );
+    assert.match(facetOutcome(facet, { nonce: "n" }), /skill grilling/);
   }
   // The decision-question facets run one turn; the brief names the decisions, not the form.
   for (const [facet, own, other] of [
@@ -316,7 +320,7 @@ test("the skill and subagent facets are accepted, and their briefs name the tool
     assert.equal(parseArgs(["--live", "--facet", facet]), facet);
     assert.equal(FACETS[facet][own], 1);
     assert.equal(FACETS[facet][other], 0);
-    const brief = facetOutcome(facet, { workerProfileId: "w", nonce: "n" });
+    const brief = facetOutcome(facet, { nonce: "n" });
     assert.match(brief, /git metadata/);
     assert.match(brief, /listening ports/);
     assert.doesNotMatch(brief, /\bform\b/i);
@@ -329,7 +333,7 @@ test("the skill and subagent facets are accepted, and their briefs name the tool
     assert.equal(parseArgs(["--live", "--facet", facet]), facet);
     assert.equal(FACETS[facet][own], 3);
     assert.equal(FACETS[facet][other], 0);
-    const brief = facetOutcome(facet, { workerProfileId: "w", nonce: "n" });
+    const brief = facetOutcome(facet, { nonce: "n" });
     assert.match(brief, /skill cab-probe-phrase/);
     assert.match(brief, tool);
   }
@@ -347,7 +351,7 @@ test("facet turns that follow their brief need no repair turn, and the crash fol
     );
   // The bundled CLI refuses a command whose first part is `sleep N`, N >= 25.
   for (const brief of [
-    facetOutcome("stop", { workerProfileId: "w", nonce: "n" }),
+    facetOutcome("stop", { nonce: "n" }),
     shellOnly(SLEEP),
     shellOnly(CRASH_SLEEP),
   ])
@@ -409,7 +413,6 @@ test("facet turns that follow their brief need no repair turn, and the crash fol
     {
       runtimeHarnesses: ["codex", "claude"],
       power: { enabled: false },
-      routingClient: null,
     },
   );
   try {

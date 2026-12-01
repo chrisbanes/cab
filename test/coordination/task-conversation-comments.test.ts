@@ -89,12 +89,10 @@ function fixture() {
     domain.ensureLeadAssignment(id);
   }
   run({
-    type: "routing.configure",
+    type: "permitted-agents.configure",
     actor: "operator",
     projectId,
     expectedVersion: 1,
-    enabled: false,
-    guidance: "",
     candidateProfileIds: [workerProfile],
   });
   for (const [taskId, assignmentId] of [

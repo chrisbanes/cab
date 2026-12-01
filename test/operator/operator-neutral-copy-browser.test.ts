@@ -44,7 +44,6 @@ for (const [name, viewport] of [
     let claude: UnexpectedClaudeRuntime | undefined;
     const f = await journey.start("fixture.create", () =>
       createOperatorFixture(
-        null,
         undefined,
         undefined,
         journey.fixtureOptions,
@@ -103,11 +102,9 @@ for (const [name, viewport] of [
       paused: false,
     });
     run({
-      type: "routing.configure",
+      type: "permitted-agents.configure",
       projectId,
       expectedVersion: 1,
-      enabled: false,
-      guidance: "",
       candidateProfileIds: [worker, lead],
     });
     run({

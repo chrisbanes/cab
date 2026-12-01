@@ -1779,12 +1779,12 @@ test("every change prepare command defaults its document into the working direct
     [
       [
         "project",
-        "prepare-routing",
+        "prepare-permitted-agents",
         seed.projectA,
-        "--credential-ref",
-        "env:DEFAULT_PATH_REF",
+        "--permitted-agents",
+        seed.profileId,
       ],
-      `cab-routing-configure-${short(seed.projectA)}.json`,
+      `cab-permitted-agents-configure-${short(seed.projectA)}.json`,
     ],
   ];
   for (const [args, name] of routes) {

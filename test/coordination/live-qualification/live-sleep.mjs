@@ -1115,7 +1115,6 @@ async function runLiveJourney(approval) {
           assertion,
           pollIntervalMs: 1000,
         },
-        routingClient: null,
         supervisor: { observationMs: 500 },
       },
     );
@@ -1168,11 +1167,9 @@ async function runLiveJourney(approval) {
       paused: false,
     });
     command({
-      type: "routing.configure",
+      type: "permitted-agents.configure",
       projectId,
       expectedVersion: 1,
-      enabled: false,
-      guidance: "",
       candidateProfileIds: [],
     });
     command({

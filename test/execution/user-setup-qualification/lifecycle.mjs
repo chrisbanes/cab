@@ -288,7 +288,6 @@ export async function lifecycle(path, harnesses = ["claude", "codex"]) {
       new StandaloneService(join(root, "data"), factory, undefined, {
         runtimeHarnesses: [harness],
         power: { enabled: false },
-        routingClient: null,
       });
     const command = (body) =>
       service

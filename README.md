@@ -29,10 +29,10 @@ The intended experience starts with a task, such as:
 > “Add keyboard navigation to the settings screen. Follow the project's
 > accessibility conventions and have the changes reviewed.”
 
-The project lead would organise the work, delegate assignments and bring the
-results together. Independent assignments could run concurrently. A reviewer
-could ask for revisions. A decision needing your input would appear in the
-operator interface, alongside the work it belongs to.
+The project's default agent would take the task, do the work and bring the
+results together, asking for the review its instructions call for. A decision
+needing your input would appear in the operator interface, alongside the work
+it belongs to.
 
 The lead stays accountable for the outcome. Planning, implementation and review
 come from the agents' instructions, so each project can have its own way of
@@ -56,8 +56,8 @@ agents are working at once:
 - **Assignments that outlast a chat.** Retain ownership, follow-ups and results
   when an agent needs a new conversation. Keep the task's working files with
   the task.
-- **Room for parallel work.** Let agents delegate independent assignments while
-  cab manages shared execution capacity and access to task workspaces.
+- **Room for parallel work.** Run independent tasks concurrently while cab manages
+  shared execution capacity and access to task workspaces.
 - **A place for your attention.** See questions, approval requests, results and
   recovery state in the operator UI, with the context needed to respond.
 
@@ -86,7 +86,8 @@ owns delivery scope and status.
   crash, a held turn keeps its writer and capacity holds until cab sees it end,
   verifies its process exited or 30 quiet minutes pass, and it continues only
   through an explicit Start again. Task coordination covers assignments, results, inboxes,
-  questions, approvals, lead-gated completion and assignment routing.
+  questions, approvals and lead-gated completion. Each task has one accountable agent,
+  its project's default agent; there is no delegation or routing.
 - **Operator UI.** An authenticated React interface at `/` with an attention
   overview, cross-project and per-project List and Board views, a local task
   composer, the Inbox, retained search and Settings. The operator listener requires
@@ -101,7 +102,7 @@ owns delivery scope and status.
 - **Draft turns.** On a task that is not Ready, the operator can start one read-only
   turn of the project lead from the task page or `cab task draft-turn`. The lead
   can read, investigate, ask questions and, where granted, comment on or label the
-  issue; delegation, writes, pull request actions, results and completion are refused,
+  issue; writes, pull request actions, results and completion are refused,
   and the task stays not Ready. Codex runs it with a read-only sandbox policy and
   command network access off; cab claims no independent sandbox.
 - **Start again and Reset task.** A request refused before it ran, at admission or because
@@ -199,7 +200,7 @@ owns delivery scope and status.
   credential issued from Settings, manages named connections and browses projects,
   agents (through `cab profile`), tasks, assignments, instruction revisions, conversation history, results
   and their recorded workspace state with paged, coverage-reporting reads. It prepares reviewable
-  change documents for agent, project, routing and capacity configuration, applies
+  change documents for agent, project, Permitted agents and capacity configuration, applies
   their exact command once with a journalled request key, adopts current instructions
   for an assignment's next turn and reads receipts back. It lists task-bound
   executions, shows their captured supplied inputs, observed settings and bounded,

@@ -44,7 +44,7 @@ async function assertSidebarPaused(scope: Locator) {
   assert.ok(name.height <= name.lineHeight * 1.5, JSON.stringify(name));
 }
 
-test("Settings pages list projects, profiles and routing from their own reads", async (_t, journey) => {
+test("Settings pages list projects and profiles from their own reads", async (_t, journey) => {
   const { ids, page, web } = await startSettings(journey, "/settings/projects");
   const main = page.locator("main");
   await page.getByRole("heading", { level: 1, name: "Projects" }).waitFor();
@@ -52,7 +52,7 @@ test("Settings pages list projects, profiles and routing from their own reads", 
     has: page.getByRole("heading", { name: "Projects", exact: true }),
   });
   await projects.getByText("3 projects · 1 paused", { exact: false }).waitFor();
-  await projects.getByText("Lead: Mira").waitFor();
+  await projects.getByText("Default agent: Mira").waitFor();
   assert.equal(
     await page
       .getByRole("link", { name: "Configure Atlas", exact: true })
@@ -115,20 +115,6 @@ test("Settings pages list projects, profiles and routing from their own reads", 
     ((await revoked.getAttribute("class")) ?? "").includes("text-(--attn)"),
   );
   assert.deepEqual(await unpairedBadges(main), []);
-  await page.goto(`${web.origin}/settings/routing`);
-  const routing = main.locator(".settings-panel", {
-    has: page.getByRole("heading", { name: "Routing", exact: true }),
-  });
-  await routing
-    .getByText("Enabled · 3 candidates · reference configured")
-    .waitFor();
-  assert.equal(await routing.getByText("Disabled · no candidates").count(), 2);
-  assert.equal(
-    await page
-      .getByRole("link", { name: "Open routing for Relay", exact: true })
-      .getAttribute("href"),
-    `/projects/${ids.relay}/settings?tab=routing`,
-  );
   const text = await page.locator("body").innerText();
   for (const secret of ["PRIVATE", "FIXTURE_GITHUB", "atlas-checkout"])
     assert.equal(text.includes(secret), false, secret);
@@ -142,7 +128,7 @@ test("a failed project configuration read marks only that row unavailable", asyn
     await page.goto(`${web.origin}/settings/projects`);
     await page.getByRole("heading", { level: 1, name: "Projects" }).waitFor();
     await page.getByRole("button", { name: "Retry Atlas" }).first().waitFor();
-    await page.getByText("Lead: Jonas").waitFor();
+    await page.getByText("Default agent: Jonas").waitFor();
     await page.getByText("None · repository-free").first().waitFor();
     // Relay and Fieldnotes only: the failed Atlas read is never shown as repository-free.
     assert.equal(await page.getByText("None · repository-free").count(), 2);
@@ -150,13 +136,13 @@ test("a failed project configuration read marks only that row unavailable", asyn
     await page.unroute(route);
   }
   await page.getByRole("button", { name: "Retry Atlas" }).first().click();
-  await page.getByText("Lead: Mira").waitFor();
+  await page.getByText("Default agent: Mira").waitFor();
 });
 
 test("a Settings page is one column with 44px targets on a phone", async (_t, journey) => {
   const { page } = await startSettings(journey, "/settings/projects", phone);
   await page.getByRole("heading", { level: 1, name: "Projects" }).waitFor();
-  await page.getByText("Lead: Mira").waitFor();
+  await page.getByText("Default agent: Mira").waitFor();
   // Open the section list, so its links are measured too.
   await page.getByRole("button", { name: "Sections · Projects" }).click();
   assert.deepEqual(await unpairedBadges(page.locator("main")), []);

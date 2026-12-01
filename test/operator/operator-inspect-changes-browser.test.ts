@@ -55,7 +55,7 @@ async function start(
   path: (ids: { taskId: string }) => string,
 ) {
   const f = await journey.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, journey.fixtureOptions),
+    createOperatorFixture(undefined, undefined, journey.fixtureOptions),
   );
   let browser: Browser | undefined;
   journey.cleanup(
@@ -204,7 +204,7 @@ for (const [label, viewport] of [
 
   test(`inspect changes budget: one interaction from the Inbox evidence link (${label})`, async (_t, journey) => {
     const f = await journey.start("fixture.create", () =>
-      createOperatorFixture(null, undefined, undefined, journey.fixtureOptions),
+      createOperatorFixture(undefined, undefined, journey.fixtureOptions),
     );
     let browser: Browser | undefined;
     journey.cleanup(
@@ -252,7 +252,7 @@ for (const [label, viewport] of [
 for (const wheel of [false, true])
   test(`a delayed initial conversation keeps Changes position${wheel ? " after a wheel" : ""}`, async (_t, journey) => {
     const f = await journey.start("fixture.create", () =>
-      createOperatorFixture(null, undefined, undefined, journey.fixtureOptions),
+      createOperatorFixture(undefined, undefined, journey.fixtureOptions),
     );
     let browser: Browser | undefined;
     journey.cleanup(

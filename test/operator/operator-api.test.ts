@@ -33,7 +33,6 @@ import {
   OperatorApi,
   OperatorApiError,
 } from "../../src/standalone/operator-api.js";
-import { RoutingAttemptStore } from "../../src/standalone/routing.js";
 import {
   ExecutionState,
   refusedRevisionPrefix,
@@ -1215,7 +1214,6 @@ test("post-commit wakeup rejection is unknown and matching key reconciles one or
     domain,
     coordination,
     new ExecutionState(db),
-    new RoutingAttemptStore(db),
     async () => {
       if (rejectWakeup) throw wakeError;
     },
@@ -2254,14 +2252,9 @@ test("polled task list, project and Inbox reads redact stored workspace paths wi
   ])
     execFileSync("git", args);
   const controlled = controlledGit();
-  const f = await createOperatorFixture(
-    null,
-    undefined,
-    undefined,
-    {},
-    undefined,
-    { workspaceManager: { gitExecutable: controlled.executable } },
-  );
+  const f = await createOperatorFixture(undefined, undefined, {}, undefined, {
+    workspaceManager: { gitExecutable: controlled.executable },
+  });
   t.after(async () => {
     await f.close();
     await controlled.cleanup();
@@ -2578,7 +2571,7 @@ test("rich creation rejects a revoked explicit assignee without recording a task
   assert.ok(!d.tasks(ids.projectId).some((t) => t.id === taskId));
 });
 
-test("catalog attention tracks current rejected completion and lead review, excluding historical fallback", async (t) => {
+test("catalog attention tracks the current rejected completion", async (t) => {
   const f = await createOperatorFixture();
   t.after(() => f.close());
   const ids = await seed(f, true),
@@ -2633,47 +2626,6 @@ test("catalog attention tracks current rejected completion and lead review, excl
   assert.equal(
     (await codes(ids.taskId)).includes("completion-rejected"),
     false,
-  );
-  const other = await seed(f);
-  f.seedPersistedState((db) => {
-    const routing = new RoutingAttemptStore(db),
-      operation = routing.ensureOperation({
-        projectId: other.projectId,
-        taskId: other.taskId,
-        taskVersion: 1,
-        guidanceRevision: 1,
-        brief: "Work",
-        findings: "",
-        guidance: "",
-        candidates: [],
-      });
-    routing.completeFallback(operation.operationId, {
-      kind: "lead-review",
-      reason: "no-candidates",
-      requestedModel: "jev-1.13.0",
-    });
-  });
-  assert.ok((await codes(other.taskId)).includes("lead-review"));
-  // cab owns a routing fallback, so it raises no Inbox intervention.
-  assert.deepEqual(
-    taskItems((await api.readInbox()).data.items).filter(
-      (i) => i.taskId === other.taskId,
-    ),
-    [],
-  );
-  f.service.domain().execute({
-    type: "task.configure",
-    key: randomUUID(),
-    actor: "operator",
-    projectId: other.projectId,
-    taskId: other.taskId,
-    expectedVersion: 1,
-    title: "Next version",
-  });
-  assert.deepEqual(await codes(other.taskId), []);
-  assert.equal(
-    f.service.coordinationView().readTask(other.taskId).routing.attempts.length,
-    1,
   );
 });
 test("an answered native question awaiting delivery is cab's, not an operator question", async (t) => {
@@ -2759,150 +2711,6 @@ test("an answered native question awaiting delivery is cab's, not an operator qu
       },
     ],
   );
-});
-test("a routing fallback on a task with no project lead clears without operator action", async (t) => {
-  const f = await createOperatorFixture({
-      choose: () => Promise.reject(new Error("no candidates never asks")),
-    }),
-    d = f.service.domain(),
-    api = new OperatorApi(f.service, [f.directory]),
-    leadProfileId = randomUUID();
-  t.after(() => f.close());
-  d.execute({
-    type: "profile.create",
-    actor: "operator",
-    key: randomUUID(),
-    profileId: leadProfileId,
-    name: "Lead",
-    instructions: "Coordinate",
-    capabilities: "coordination",
-  });
-  // A ready, provisioned task in an unpaused project with routing enabled and no lead.
-  const leadless = async () => {
-    const projectId = randomUUID(),
-      taskId = randomUUID();
-    d.execute({
-      type: "project.create",
-      actor: "operator",
-      key: randomUUID(),
-      projectId,
-      name: `Leadless ${projectId.slice(0, 8)}`,
-      leadProfileId: null,
-    });
-    d.execute({
-      type: "project.configure",
-      actor: "operator",
-      key: randomUUID(),
-      projectId,
-      expectedVersion: 1,
-      paused: false,
-    });
-    d.execute({
-      type: "routing.configure",
-      actor: "operator",
-      key: randomUUID(),
-      projectId,
-      expectedVersion: Number(d.routing(projectId).version),
-      enabled: true,
-      guidance: "Route parser work.",
-      credentialRef: "env:TEST_TYPESAFE_KEY",
-      candidateProfileIds: [],
-    });
-    d.execute({
-      type: "task.create",
-      actor: "operator",
-      key: randomUUID(),
-      projectId,
-      taskId,
-      title: "Leadless task",
-      outcome: "Ship",
-      ready: false,
-    });
-    await f.service.provisionTask(taskId);
-    d.execute({
-      type: "task.configure",
-      actor: "operator",
-      key: randomUUID(),
-      projectId,
-      taskId,
-      expectedVersion: 1,
-      ready: true,
-    });
-    return { projectId, taskId };
-  };
-  const seeded = await leadless(),
-    never = await leadless(),
-    version = Number(d.task(seeded.taskId).version),
-    attempts = (taskId: string) =>
-      f.service.coordinationView().readTask(taskId).routing.attempts;
-  assert.ok(
-    d.admission(seeded.taskId).reasons.includes("project-lead-unconfigured"),
-  );
-  // Routing recorded a fallback that cab has not committed to a lead yet.
-  f.seedPersistedState((db) => {
-    const routing = new RoutingAttemptStore(db),
-      operation = routing.ensureOperation({
-        projectId: seeded.projectId,
-        taskId: seeded.taskId,
-        taskVersion: version,
-        guidanceRevision: Number(d.routing(seeded.projectId).version),
-        brief: "Ship",
-        findings: "",
-        guidance: "Route parser work.",
-        candidates: [],
-      });
-    routing.completeFallback(operation.operationId, {
-      kind: "lead-review",
-      reason: "no-candidates",
-      requestedModel: "jev-1.13.0",
-    });
-  });
-  assert.ok(
-    (await listedAttention(api, seeded.taskId)).includes("lead-review"),
-  );
-  assert.deepEqual(
-    taskItems((await api.readInbox()).data.items).filter(
-      (i) => i.taskId === seeded.taskId,
-    ),
-    [],
-  );
-  // The next coordination pass, woken without a task edit, retires the fallback.
-  d.execute({
-    type: "profile.create",
-    actor: "operator",
-    key: randomUUID(),
-    profileId: randomUUID(),
-    name: "Wake",
-    instructions: "Wake",
-    capabilities: "none",
-  });
-  await until(() => attempts(seeded.taskId)[0]?.status === "stale");
-  assert.equal(attempts(seeded.taskId)[0]?.staleReason, "admission-held");
-  assert.deepEqual(await listedAttention(api, seeded.taskId), []);
-  assert.equal(Number(d.task(seeded.taskId).version), version);
-  // That pass never routed a task whose project has no lead.
-  assert.deepEqual(attempts(never.taskId), []);
-  assert.deepEqual(d.routingOperations(never.taskId), []);
-  // Configuring a lead routes the never-routed task on its current version.
-  d.execute({
-    type: "project.configure",
-    actor: "operator",
-    key: randomUUID(),
-    projectId: never.projectId,
-    expectedVersion: Number(d.project(never.projectId).version),
-    leadProfileId,
-  });
-  await until(() => d.assignments(never.taskId).length > 0);
-  assert.deepEqual(
-    d.routingOperations(never.taskId).map((o) => o.disposition),
-    ["lead-review:no-candidates"],
-  );
-  assert.deepEqual(
-    d.assignments(never.taskId).map((a) => String(a.profileId)),
-    [leadProfileId],
-  );
-  assert.equal(Number(d.task(never.taskId).version), version);
-  assert.deepEqual(await listedAttention(api, never.taskId), []);
 });
 test("a task read reports a source hold and unknown source as source-held", async (t) => {
   const f = await createOperatorFixture();
@@ -3076,13 +2884,11 @@ test("task reads report the persisted binding harness of each execution generati
     runtime: { harness: "claude", model: null, reasoningEffort: null },
   });
   d.execute({
-    type: "routing.configure",
+    type: "permitted-agents.configure",
     actor: "operator",
     key: randomUUID(),
     projectId: ids.projectId,
     expectedVersion: 1,
-    enabled: false,
-    guidance: "",
     candidateProfileIds: [claudeProfile],
   });
   d.execute({
@@ -3257,7 +3063,6 @@ test("workspace reads report every harness's status", async (t) => {
   assert.deepEqual(read.data.runtime, { state: "available" });
 
   const both = await createOperatorFixture(
-    null,
     undefined,
     undefined,
     {},
@@ -3282,7 +3087,6 @@ test("workspace reads report every harness's status", async (t) => {
 
 test("profile commands reject Claude values the started runtime does not support", async (t) => {
   const f = await createOperatorFixture(
-    null,
     undefined,
     undefined,
     {},
@@ -3362,7 +3166,6 @@ test("unknown well-shaped Claude values save while supported settings are unknow
 
 test("Codex settings are validated against the runtime catalogue and a rejected revision waits with the profile Fix", async (t) => {
   const f = await createOperatorFixture(
-    null,
     undefined,
     undefined,
     {},
@@ -3429,7 +3232,6 @@ test("an exact profile replay returns its receipt after supported settings becom
   }
   const claude = new LateSettings();
   const f = await createOperatorFixture(
-    null,
     undefined,
     undefined,
     {},
@@ -3733,14 +3535,9 @@ test("task and composer reads return ordered waits with Fix kinds and blocker li
 
 test("a power-supervision hold is a task and composer wait until it releases", async (t) => {
   const events = new ControllablePowerEvents();
-  const f = await createOperatorFixture(
-    null,
-    undefined,
-    undefined,
-    {},
-    undefined,
-    { power: supervisedPower(events) },
-  );
+  const f = await createOperatorFixture(undefined, undefined, {}, undefined, {
+    power: supervisedPower(events),
+  });
   t.after(() => f.close());
   const d = f.service.domain(),
     api = new OperatorApi(f.service, [f.directory]);
@@ -3830,13 +3627,11 @@ test("runtime waits come from the pending assignment's profile, not only the lea
     runtime: { harness: "claude", model: null, reasoningEffort: null },
   });
   d.execute({
-    type: "routing.configure",
+    type: "permitted-agents.configure",
     actor: "operator",
     key: randomUUID(),
     projectId: ids.projectId,
     expectedVersion: 1,
-    enabled: false,
-    guidance: "",
     candidateProfileIds: [claude],
   });
   // The healthy Codex lead alone gives no runtime wait.
@@ -3910,13 +3705,11 @@ async function seedPendingWorker(
     capabilities: "code",
   });
   d.execute({
-    type: "routing.configure",
+    type: "permitted-agents.configure",
     actor: "operator",
     key: randomUUID(),
     projectId: ids.projectId,
     expectedVersion: 1,
-    enabled: false,
-    guidance: "",
     candidateProfileIds: [worker],
   });
   await f.service.provisionTask(ids.taskId);
@@ -4015,13 +3808,11 @@ for (const [reason, code, named, change] of [
     "Worker",
     (d: DomainStore, ids: { projectId: string }) =>
       d.execute({
-        type: "routing.configure",
+        type: "permitted-agents.configure",
         actor: "operator",
         key: randomUUID(),
         projectId: ids.projectId,
-        expectedVersion: Number(d.routing(ids.projectId).version),
-        enabled: false,
-        guidance: "",
+        expectedVersion: Number(d.permittedAgents(ids.projectId).version),
         candidateProfileIds: [],
       }),
   ],
@@ -4268,13 +4059,11 @@ test("a running assignment with a queued turn reports its own runtime waits", as
     runtime: { harness: "claude", model: null, reasoningEffort: null },
   });
   d.execute({
-    type: "routing.configure",
+    type: "permitted-agents.configure",
     actor: "operator",
     key: randomUUID(),
     projectId: ids.projectId,
     expectedVersion: 1,
-    enabled: false,
-    guidance: "",
     candidateProfileIds: [claude],
   });
   await f.service.provisionTask(ids.taskId);
@@ -4318,18 +4107,10 @@ test("a running assignment with a queued turn reports its own runtime waits", as
 
 test("runtime.configure refuses a missing executable, asks to confirm bound work and reads its receipt back", async (t) => {
   let claudeOnPath = true;
-  const f = await createOperatorFixture(
-    null,
-    undefined,
-    undefined,
-    {},
-    undefined,
-    {
-      runtimeHarnesses: ["codex", "claude"],
-      resolveExecutable: async (harness) =>
-        harness !== "claude" || claudeOnPath,
-    },
-  );
+  const f = await createOperatorFixture(undefined, undefined, {}, undefined, {
+    runtimeHarnesses: ["codex", "claude"],
+    resolveExecutable: async (harness) => harness !== "claude" || claudeOnPath,
+  });
   t.after(() => f.close());
   const api = new OperatorApi(f.service, [f.directory]);
   const ids = await seed(f);

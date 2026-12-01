@@ -51,7 +51,7 @@ const AREA: Record<ChangeKind, string> = {
   "profile.configure": "profile",
   "project.create": "project",
   "project.configure": "project",
-  "routing.configure": "project",
+  "permitted-agents.configure": "project",
   "delivery.configure": "project",
   "capacity.configure": "capacity",
   "github.configure": "project",
@@ -82,8 +82,8 @@ export const CHANGE_COMMANDS: Record<
     prepare: "cab project prepare",
     read: (id) => `cab project get ${id}`,
   },
-  "routing.configure": {
-    prepare: "cab project prepare-routing",
+  "permitted-agents.configure": {
+    prepare: "cab project prepare-permitted-agents",
     read: (id) => `cab project get ${id}`,
   },
   "delivery.configure": {

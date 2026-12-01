@@ -78,7 +78,6 @@ async function launch(
   });
   const f = await j.start("fixture.create", () =>
     createOperatorFixture(
-      null,
       () => ({
         async readSelection() {
           return { complete: true as const, issues: [issue()], reason: null };

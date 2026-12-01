@@ -65,7 +65,7 @@ async function seedCoordination(f: Fixture) {
 
 test("the task view delivers an undelivered result and messages a delegated assignment", async (_t, j) => {
   const f = await j.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, j.fixtureOptions),
+    createOperatorFixture(undefined, undefined, j.fixtureOptions),
   );
   let browser: Browser | undefined;
   j.cleanup(
@@ -173,7 +173,7 @@ const check = (scope: Page | Locator) =>
 
 test("an unconfirmed result delivery is still checkable after leaving the task and coming back", async (_t, j) => {
   const f = await j.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, j.fixtureOptions),
+    createOperatorFixture(undefined, undefined, j.fixtureOptions),
   );
   const hold: { browser?: Browser } = {};
   j.cleanup(
@@ -218,7 +218,7 @@ test("an unconfirmed result delivery is still checkable after leaving the task a
 
 test("a result delivery the service already recorded is still checkable after returning, though its row is gone", async (_t, j) => {
   const f = await j.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, j.fixtureOptions),
+    createOperatorFixture(undefined, undefined, j.fixtureOptions),
   );
   const hold: { browser?: Browser } = {};
   j.cleanup(
@@ -261,7 +261,7 @@ test("a result delivery the service already recorded is still checkable after re
 
 test("a retained check that the service refuses shows the refusal and can be dismissed", async (_t, j) => {
   const f = await j.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, j.fixtureOptions),
+    createOperatorFixture(undefined, undefined, j.fixtureOptions),
   );
   const hold: { browser?: Browser } = {};
   j.cleanup(
@@ -312,7 +312,7 @@ test("a retained check that the service refuses shows the refusal and can be dis
 
 test("a check settles as refused only on a definite refusal, and a new session starts clean", async (_t, j) => {
   const f = await j.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, j.fixtureOptions),
+    createOperatorFixture(undefined, undefined, j.fixtureOptions),
   );
   const hold: { browser?: Browser } = {};
   j.cleanup(

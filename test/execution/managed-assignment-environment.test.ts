@@ -26,16 +26,10 @@ test("service runtime children get the managed-assignment marker and no CLI sele
   delete process.env.CAB_MANAGED_ASSIGNMENT;
   process.env.MANAGED_ENV_SENTINEL = "kept";
   const contexts: RuntimeSpawnContext[] = [];
-  const f = await createOperatorFixture(
-    null,
-    undefined,
-    undefined,
-    {},
-    (context) => {
-      contexts.push(context);
-      return new OperatorFixtureRuntime();
-    },
-  );
+  const f = await createOperatorFixture(undefined, undefined, {}, (context) => {
+    contexts.push(context);
+    return new OperatorFixtureRuntime();
+  });
   t.after(() => f.close());
   const environment = contexts[0]?.spawnEnvironment();
   assert.ok(environment);

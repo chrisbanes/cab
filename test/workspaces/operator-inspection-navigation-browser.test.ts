@@ -20,7 +20,7 @@ const test = browserSuite("operator-inspection-navigation-browser");
 
 test("inspection sections are reached from task origins and exact direct links without substitution", async (_t, j) => {
   const f = await j.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, j.fixtureOptions),
+    createOperatorFixture(undefined, undefined, j.fixtureOptions),
   );
   let browser: Browser | undefined;
   j.cleanup(
@@ -133,7 +133,7 @@ test("inspection sections are reached from task origins and exact direct links w
 
 test("overview, project list and inbox origins return correctly from Files", async (_t, j) => {
   const f = await j.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, j.fixtureOptions),
+    createOperatorFixture(undefined, undefined, j.fixtureOptions),
   );
   let browser: Browser | undefined;
   j.cleanup(

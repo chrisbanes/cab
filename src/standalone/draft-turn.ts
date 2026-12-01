@@ -66,7 +66,7 @@ export class DraftTurnUnavailableError extends Error {
 export const draftTurnInstruction = [
   "This is a draft turn: the task is not Ready.",
   "You can read the task and its repositories, investigate, ask the operator questions, and, when granted, comment on or label the issue.",
-  "Delegation, workspace writes, pull request actions, results and completion requests are refused until the task is Ready.",
+  "Workspace writes, pull request actions, results and completion requests are refused until the task is Ready.",
   "You cannot make the task Ready.",
 ].join(" ");
 

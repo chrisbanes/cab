@@ -675,7 +675,7 @@ test("partial shared startup retains its original owner and reports rejected cle
         async (journey) => {
           await journey.start("fixture.create", async () => {
             try {
-              return await createOperatorFixture(null, undefined, undefined, {
+              return await createOperatorFixture(undefined, undefined, {
                 operation: async (name, operation) => {
                   if (name === "service.start" || name === "directory.remove")
                     throw Error(`Injected ${name} rejection`);

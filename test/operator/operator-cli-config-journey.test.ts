@@ -440,7 +440,7 @@ test("configuration journey through the CLI and the shared service", async (t) =
     "--scope",
     `project:${projectId}`,
     "--type",
-    "routing.configure",
+    "permitted-agents.configure",
   ]);
   assert.equal(r.code, 4);
   const changed = out();

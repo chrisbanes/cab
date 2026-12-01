@@ -156,7 +156,6 @@ export async function startJourneyService({
     {
       runtimeHarnesses: ["codex", "claude"],
       power: { enabled: false },
-      routingClient: null,
     },
   );
   await service.start();
@@ -246,8 +245,8 @@ const decisionBrief = [
   "Ask the operator through cab, then end the turn without answering for them.",
 ].join("\n");
 
-/** Lead outcome text per facet; the worker brief is carried inside the lead's instructions. */
-export function facetOutcome(facet, { workerProfileId, nonce }) {
+/** Lead outcome text per facet; the lead does each step itself. */
+export function facetOutcome(facet, { nonce }) {
   if (facet.endsWith("-global-skill")) return globalBrief;
   if (facet === "scrub") return shellOnly(PROBE);
   // Claude Code blocks a bare `sleep N` (N >= 25) in the foreground.
@@ -268,16 +267,14 @@ export function facetOutcome(facet, { workerProfileId, nonce }) {
     return nestedSkillBrief("codex", INSTALLED_SKILL);
   if (facet === "crash" || facet === "claude-subagent-crash")
     return `Disposable cab qualification probe. Call cab_report_result exactly once with summary ${REPORTED}, and end the turn. Use no other tool.`;
-  const brief =
+  const report =
     facet === "claude-only"
-      ? `Call cab_ask_question with question "C5 check: reply ready". After the answer arrives, call cab_report_result with summary C5_RESULT_${nonce}. Use no other tools.`
-      : `Call cab_report_result with summary C5_RESULT_${nonce}. Use no other tools.`;
+      ? `Call cab_ask_question with question "C5 check: reply ready", then end the turn. After the answer arrives, call cab_report_result with summary C5_RESULT_${nonce}.`
+      : `Call cab_report_result with summary C5_RESULT_${nonce}.`;
   return [
     "Disposable cab coordination probe. Use only the cab tools named here; no shell, file, browser or network tools.",
-    `Worker profile ID: ${workerProfileId}.`,
-    `As lead, call cab_delegate exactly once with profileId set to the Worker profile ID literal above and this brief, verbatim: ${brief}`,
-    "Immediately after that call returns, end the turn.",
-    "When the worker's result is delivered, call cab_request_completion with reviewedResultIds containing exactly that result ID, then end the turn.",
+    report,
+    "After that result is recorded, call cab_request_completion with reviewedResultIds containing exactly its result ID, then end the turn.",
   ].join("\n");
 }
 
@@ -290,7 +287,6 @@ export async function setupJourney(
     service.domain().execute({ key: randomUUID(), actor: "operator", ...body });
   const claude = { harness: "claude", model, reasoningEffort: "low" };
   const leadProfileId = randomUUID(),
-    workerProfileId = randomUUID(),
     projectId = randomUUID(),
     taskId = randomUUID(),
     nonce = randomUUID().slice(0, 8);
@@ -301,7 +297,7 @@ export async function setupJourney(
     instructions: "Follow the task instructions exactly and briefly.",
     capabilities: "task coordination, shell",
     runtime:
-      facet === "mixed" ||
+      facet === "codex-lead" ||
       facet === "codex-skill" ||
       facet === "codex-nested-skill" ||
       facet === "codex-decision-question" ||
@@ -310,14 +306,6 @@ export async function setupJourney(
         ? { harness: "codex" }
         : claude,
     ...(skills ? { skills } : {}),
-  });
-  exec({
-    type: "profile.create",
-    profileId: workerProfileId,
-    name: "C5 worker",
-    instructions: "Follow the brief exactly and briefly.",
-    capabilities: "reporting",
-    runtime: claude,
   });
   exec({
     type: "project.create",
@@ -332,19 +320,11 @@ export async function setupJourney(
     paused: false,
   });
   exec({
-    type: "routing.configure",
-    projectId,
-    expectedVersion: 1,
-    enabled: false,
-    guidance: "",
-    candidateProfileIds: [workerProfileId],
-  });
-  exec({
     type: "task.create",
     projectId,
     taskId,
     title: `C5 ${facet} journey`,
-    outcome: facetOutcome(facet, { workerProfileId, nonce }),
+    outcome: facetOutcome(facet, { nonce }),
     ready: false,
   });
   await service.configureCapacity({
@@ -367,7 +347,6 @@ export async function setupJourney(
   });
   return {
     leadProfileId,
-    workerProfileId,
     projectId,
     taskId,
     nonce,

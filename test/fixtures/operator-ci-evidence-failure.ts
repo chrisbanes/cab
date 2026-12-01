@@ -9,12 +9,7 @@ try {
     "synthetic CI assertion failure",
     async (journey) => {
       const fixture = await journey.start("fixture.create", () =>
-        createOperatorFixture(
-          null,
-          undefined,
-          undefined,
-          journey.fixtureOptions,
-        ),
+        createOperatorFixture(undefined, undefined, journey.fixtureOptions),
       );
       let browser: Browser | undefined;
       journey.cleanup(

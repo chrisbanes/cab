@@ -267,7 +267,7 @@ test("preview original activation receipt replays without provider access after 
       return { status: "unknown" as const };
     },
   };
-  const f = await createOperatorFixture(null, () => reader);
+  const f = await createOperatorFixture(() => reader);
   t.after(() => f.close());
   const api = new OperatorApi(
       f.service,
@@ -336,7 +336,7 @@ async function previewFixture(
       return { status: "unknown" as const };
     },
   };
-  const f = await createOperatorFixture(null, () => reader);
+  const f = await createOperatorFixture(() => reader);
   t.after(() => f.close());
   const build = () =>
     new OperatorApi(f.service, [f.directory], undefined, () => reader);
@@ -990,66 +990,6 @@ test("typed post-commit failure remains unknown through private configuration co
     (error) => error instanceof OperatorApiError && error.status === 409,
   );
   assert.equal(f.runtime.turns, 0);
-});
-
-test("routing guidance is kept when omitted and cleared only by an explicit empty string", async (t) => {
-  const f = await createOperatorFixture();
-  t.after(() => f.close());
-  const api = new OperatorApi(f.service, [f.directory]),
-    d = f.service.domain(),
-    projectId = randomUUID(),
-    profileId = randomUUID();
-  await api.execute({
-    type: "profile.create",
-    key: randomUUID(),
-    profileId,
-    name: "Worker",
-    instructions: "Work",
-    capabilities: "Build",
-  });
-  await api.execute({
-    type: "project.create",
-    key: randomUUID(),
-    projectId,
-    name: "Routing",
-    leadProfileId: null,
-  });
-  const routing = {
-    type: "routing.configure" as const,
-    projectId,
-    enabled: false,
-    candidateProfileIds: [],
-  };
-  const disabledReceipt = await api.execute({
-    ...routing,
-    key: randomUUID(),
-    expectedVersion: 1,
-    guidance: "PRIVATE ROUTING SENTINEL",
-  });
-  assert.match(JSON.stringify(disabledReceipt), /"enabled":false/);
-  assert.match(JSON.stringify(disabledReceipt), /"credentialConfigured":false/);
-  const before = d.routing(projectId);
-  const omitted = {
-    ...routing,
-    key: randomUUID(),
-    expectedVersion: Number(before.version),
-    enabled: true,
-    candidateProfileIds: [profileId],
-  };
-  const receipt = await api.execute(omitted);
-  assert.match(JSON.stringify(receipt), /"enabled":true/);
-  const after = d.routing(projectId);
-  assert.equal(after.guidance, "PRIVATE ROUTING SENTINEL");
-  assert.equal(after.enabled, 1);
-  assert.equal(Number(after.version), Number(before.version) + 1);
-  assert.equal(JSON.stringify(receipt).includes("PRIVATE"), false);
-  await api.execute({
-    ...routing,
-    key: randomUUID(),
-    expectedVersion: Number(after.version),
-    guidance: "",
-  });
-  assert.equal(d.routing(projectId).guidance, "");
 });
 
 test("a GitLab link saves with a matching origin and a mismatch is refused with its reason", async (t) => {
@@ -1765,14 +1705,9 @@ setTimeout(() => {
 `,
   );
   await chmod(executable, 0o700);
-  const f = await createOperatorFixture(
-    null,
-    undefined,
-    undefined,
-    {},
-    undefined,
-    { ghExecutable: executable },
-  );
+  const f = await createOperatorFixture(undefined, undefined, {}, undefined, {
+    ghExecutable: executable,
+  });
   t.after(() => f.close());
   const d = f.service.domain();
   const oldGh = process.env.GH_TOKEN;
@@ -4162,7 +4097,7 @@ test("an excluded sibling selection withholds the authority summary, and an excl
   assert.equal(JSON.stringify(await authorities()).includes(envKey), false);
 });
 
-test("routing Settings partial edits preserve an existing 129-candidate domain configuration", async (t) => {
+test("Permitted agents save and read back a 129-agent set through the keyed API", async (t) => {
   const { f, api, projectId } = await deliveryFixture(t);
   const domain = f.service.domain();
   const ids = Array.from({ length: 129 }, () => randomUUID()).sort();
@@ -4173,41 +4108,27 @@ test("routing Settings partial edits preserve an existing 129-candidate domain c
       key: randomUUID(),
       profileId,
       name: "Candidate",
-      instructions: "Routing candidate",
+      instructions: "Permitted agent",
       capabilities: "Work",
     });
-  domain.execute({
-    type: "routing.configure",
-    actor: "operator",
+  const command = {
+    type: "permitted-agents.configure" as const,
     key: randomUUID(),
     projectId,
     expectedVersion: 1,
-    enabled: true,
-    guidance: "Original",
+    candidateProfileIds: ids,
+  };
+  assert.ok(Buffer.byteLength(JSON.stringify(command)) < 64 * 1024);
+  const receipt = await api.execute(command);
+  assert.ok(
+    receipt.kind === "configuration" &&
+      receipt.result.commandType === "permitted-agents.configure",
+  );
+  const after = await api.readProjectConfiguration(projectId);
+  assert.deepEqual(after.data.permittedAgents, {
+    version: 2,
     candidateProfileIds: ids,
   });
-  const read = await api.readProjectConfiguration(projectId);
-  assert.deepEqual(read.data.routing.candidateProfileIds, ids);
-  const { routingCommand } = await import("../../web/src/settings-changes.js");
-  const command = routingCommand(
-    projectId,
-    {
-      key: randomUUID(),
-      expectedVersion: "2",
-      enabled: true,
-      candidateProfileIds: ids,
-      guidance: "Updated",
-      referenceMode: "preserve",
-    },
-    read.data,
-    "Original",
-  );
-  assert.ok(Buffer.byteLength(JSON.stringify(command)) < 64 * 1024);
-  await api.execute(command);
-  const after = await api.readProjectConfiguration(projectId);
-  assert.deepEqual(after.data.routing.candidateProfileIds, ids);
-  assert.equal(domain.routing(projectId).guidance, "Updated");
-  assert.equal(domain.routing(projectId).enabled, 1);
   assert.equal(f.runtime.turns, 0);
 });
 

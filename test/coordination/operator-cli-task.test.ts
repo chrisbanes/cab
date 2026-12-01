@@ -695,13 +695,11 @@ test("task get names the next assignment's revoked profile and prints its Settin
     leadProfileId: lead,
   });
   d.execute({
-    type: "routing.configure",
+    type: "permitted-agents.configure",
     actor: "operator",
     key: randomUUID(),
     projectId,
     expectedVersion: 1,
-    enabled: false,
-    guidance: "",
     candidateProfileIds: [worker],
   });
   d.execute({

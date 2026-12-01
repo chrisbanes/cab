@@ -2,29 +2,19 @@ import { z } from "zod";
 import type { Database } from "../core/store.js";
 
 const workId = z.object({ workId: z.string().min(1) });
-const operationId = z.object({ id: z.string().min(1) });
 const pendingCompletion = z.object({
   requestId: z.string().min(1),
   taskId: z.string().min(1),
   leadAssignmentId: z.string().min(1),
   leadWorkId: z.string().min(1),
 });
-const uncommittedAttempt = z.object({
-  operationId: z.string().min(1),
-  projectId: z.string().min(1),
-  taskId: z.string().min(1),
-  taskVersion: z.number().int().positive(),
-});
 
 export type PendingCompletionIdentity = z.infer<typeof pendingCompletion>;
-export type UncommittedRoutingAttemptIdentity = z.infer<
-  typeof uncommittedAttempt
->;
 
 /**
  * Narrow, read-only current-state queries for scheduler wakes. Each call reads
  * the database afresh and projects identities only, so a wake never loads
- * unrelated request, completion or routing history and never works from a
+ * unrelated request or completion history and never works from a
  * snapshot taken before an earlier iteration mutated state.
  */
 export class SchedulerWakeQueries {
@@ -36,12 +26,8 @@ export class SchedulerWakeQueries {
       CREATE INDEX IF NOT EXISTS scheduler_wake_pending_completions
         ON coordination_completion_requests(createdAt, requestId)
         WHERE status = 'pending';
-      CREATE INDEX IF NOT EXISTS scheduler_wake_routing_fallbacks
-        ON routing_operations(id)
-        WHERE disposition GLOB 'lead-review:*';
-      CREATE INDEX IF NOT EXISTS scheduler_wake_open_routing_attempts
-        ON routing_attempt_operations(createdAt, operationId)
-        WHERE status <> 'stale';
+      DROP INDEX IF EXISTS scheduler_wake_routing_fallbacks;
+      DROP INDEX IF EXISTS scheduler_wake_open_routing_attempts;
     `);
   }
 
@@ -79,39 +65,5 @@ export class SchedulerWakeQueries {
       )
       .all()
       .map((row) => pendingCompletion.parse(row));
-  }
-
-  /**
-   * Lead-review routing operations with no fallback inbox event yet, in rowid
-   * order. `+rowid` stops the planner scanning the whole table in rowid order
-   * instead of using the partial index and sorting the few matches.
-   */
-  missingRoutingFallbackOperationIds(): string[] {
-    return this.db
-      .prepare(
-        `SELECT id FROM routing_operations
-        WHERE disposition GLOB 'lead-review:*'
-          AND NOT EXISTS (
-            SELECT 1 FROM coordination_inbox_events
-            WHERE coordination_inbox_events.routingOperationId = routing_operations.id)
-        ORDER BY +rowid`,
-      )
-      .all()
-      .map((row) => operationId.parse(row).id);
-  }
-
-  /** Non-stale routing attempts with no committed routing operation. */
-  uncommittedRoutingAttemptIdentities(): UncommittedRoutingAttemptIdentity[] {
-    return this.db
-      .prepare(
-        `SELECT operationId, projectId, taskId, taskVersion FROM routing_attempt_operations
-        WHERE status <> 'stale'
-          AND NOT EXISTS (
-            SELECT 1 FROM routing_operations
-            WHERE routing_operations.id = routing_attempt_operations.operationId)
-        ORDER BY createdAt, operationId`,
-      )
-      .all()
-      .map((row) => uncommittedAttempt.parse(row));
   }
 }

@@ -857,8 +857,30 @@ function restoreDraftingSchema25(db: DatabaseSync) {
     DROP TABLE drafting_runs_new;`);
 }
 
-/** Level 39 added only the closed-task leftover settlement table. */
+/**
+ * Level 40 removed routing and delegation: it dropped the routing wake indexes and lets cab
+ * record a withdrawal. Restoring both gives the level 39 DDL verbatim.
+ */
+function undoDelegationRemoval(db: DatabaseSync) {
+  widenCheck(
+    db,
+    "assignment_withdrawals",
+    "CHECK(actor IN ('operator','lead','cab'))",
+    "CHECK(actor IN ('operator','lead'))",
+  );
+  db.exec(`
+      CREATE INDEX IF NOT EXISTS scheduler_wake_routing_fallbacks
+        ON routing_operations(id)
+        WHERE disposition GLOB 'lead-review:*';
+      CREATE INDEX IF NOT EXISTS scheduler_wake_open_routing_attempts
+        ON routing_attempt_operations(createdAt, operationId)
+        WHERE status <> 'stale';
+    `);
+}
+
+/** Undo level 40; level 39 added only the closed-task leftover settlement table. */
 function undoLeftoverSettlements(db: DatabaseSync) {
+  undoDelegationRemoval(db);
   db.exec("DROP TABLE closed_task_leftover_settlements");
 }
 
@@ -1050,6 +1072,8 @@ function restoreRequestSchema21(db: DatabaseSync) {
 
 /** The schema digest each migration level created. Append an entry with every level bump. */
 const SCHEMA_PINS: Record<number, string> = {
+  // Routing and delegation removed: no routing wake indexes; cab records a withdrawal.
+  40: "dd01ad5c3ca50de8ca9ee7ecfc8edb1ac3dc023e07c61a9072edf53e032a285d",
   // What settled a closed task's leftover execution.
   39: "21085732faa0bfd27c31f4bc8248245b775a894c3e93b7ea50ad68e94915b5c0",
   // The workspace generation, lifecycle event and maintenance operation tables, and the

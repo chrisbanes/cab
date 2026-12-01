@@ -11,7 +11,7 @@ import { createOperatorFixture } from "../fixtures/operator-web.js";
 
 test("long approval material stays within the phone app viewport", async (_t, journey) => {
   const f = await journey.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, journey.fixtureOptions),
+    createOperatorFixture(undefined, undefined, journey.fixtureOptions),
   );
   let browser: Browser | undefined;
   journey.cleanup(
@@ -114,7 +114,7 @@ test("long approval material stays within the phone app viewport", async (_t, jo
 
 test("Nova primitives keep 32px controls, the documented radii and tinted destructive tokens", async (_t, journey) => {
   const f = await journey.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, journey.fixtureOptions),
+    createOperatorFixture(undefined, undefined, journey.fixtureOptions),
   );
   let browser: Browser | undefined;
   journey.cleanup(

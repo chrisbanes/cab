@@ -12,7 +12,6 @@ import {
   CircleCheck,
   CirclePause,
   CircleQuestionMark,
-  CircleSlash,
 } from "lucide-react";
 import {
   projectConfigurationSchema,
@@ -54,7 +53,6 @@ import {
   observationSymbol,
   plural,
   repositoryLines,
-  routingLine,
   selectionLine,
 } from "./settings-view.js";
 
@@ -226,7 +224,6 @@ export function SettingsSectionPage(
       projects: ProjectsSettings,
       runtime: RuntimeSettings,
       profiles: AgentsSettings,
-      routing: RoutingSettings,
       "github-discovery": DiscoverySettings,
       "gitlab-credentials": GitLabSettings,
       "cli-credentials": OperatorCredentialsSection,
@@ -234,11 +231,9 @@ export function SettingsSectionPage(
       readiness: ReadinessSettings,
     };
   const Page = pages[p.section];
-  // Projects, Agents and Routing list the workspace: without it they show no counts or
-  // rows, so a loading or failed read never reads as an empty workspace.
-  const listsWorkspace = ["projects", "profiles", "routing"].includes(
-    p.section,
-  );
+  // Projects and Agents list the workspace: without it they show no counts or rows, so a
+  // loading or failed read never reads as an empty workspace.
+  const listsWorkspace = ["projects", "profiles"].includes(p.section);
   return (
     <SettingsLayout current={p.section}>
       {listsWorkspace && !p.workspace ? (
@@ -368,7 +363,7 @@ function ProjectsSettings(p: SettingsProps) {
               </h3>
               {c && (
                 <span className="metadata muted">
-                  Lead: {lead ?? "Unconfigured"}
+                  Default agent: {lead ?? "Unconfigured"}
                 </span>
               )}
               <StatusBadge
@@ -492,64 +487,6 @@ function AgentsSettings(p: SettingsProps) {
                 aria-label={`Edit ${name}`}
               >
                 Edit
-              </ActionLink>
-            </div>
-          </article>
-        );
-      })}
-    </Panel>
-  );
-}
-
-function RoutingSettings(p: SettingsProps) {
-  const projects = visibleProjects(p.workspace?.data.projects ?? [], false),
-    projectLabels = workspaceLabels(p.workspace);
-  const { configs, retry } = useProjectConfigurations(
-    p.client,
-    p.session.csrfToken,
-    projects.map((r) => r.id),
-    p.refreshNonce,
-  );
-  const unavailable = useUnavailable(retry);
-  return (
-    <Panel
-      id="routing"
-      title="Routing"
-      description="Per project. Requires opt-in and a TypeSafe credential reference."
-    >
-      {projects.map((r) => {
-        const label = projectLabel(projectLabels, r.id, r.name),
-          name = label.text,
-          c = configs[r.id];
-        return (
-          <article className="settings-row" key={r.id}>
-            <div className="settings-row-heading">
-              <div>
-                <h3 className="small-heading">
-                  <ProjectName label={label} id={r.id} />
-                </h3>
-                {c === undefined ? (
-                  <p className="metadata muted">Loading…</p>
-                ) : c === null ? (
-                  unavailable(r.id, name)
-                ) : (
-                  <p className="metadata muted">{routingLine(c.routing)}</p>
-                )}
-              </div>
-              {c && (
-                <StatusBadge
-                  tone="idle"
-                  icon={c.routing.enabled ? CircleCheck : CircleSlash}
-                >
-                  {c.routing.enabled ? "Enabled" : "Disabled"}
-                </StatusBadge>
-              )}
-              <ActionLink
-                variant="secondary"
-                href={`/projects/${r.id}/settings?tab=routing`}
-                aria-label={`Open routing for ${name}`}
-              >
-                Open routing
               </ActionLink>
             </div>
           </article>

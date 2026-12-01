@@ -232,7 +232,7 @@ test("ordinary GitHub observation identity survives changed redaction exclusions
     labels: ["ready"],
     projectFields: [],
   };
-  const f = await createOperatorFixture(null, () => ({
+  const f = await createOperatorFixture(() => ({
     async readSelection() {
       return { complete: true, issues: [issue], reason: null };
     },

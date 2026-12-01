@@ -277,12 +277,10 @@ export function createTask(service: StandaloneService) {
   });
   domain.ensureLeadAssignment(taskId);
   run({
-    type: "routing.configure",
+    type: "permitted-agents.configure",
     actor: "operator",
     projectId,
     expectedVersion: 1,
-    enabled: false,
-    guidance: "",
     candidateProfileIds: [workerProfileId],
   });
   run({

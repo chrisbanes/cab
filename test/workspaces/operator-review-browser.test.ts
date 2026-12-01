@@ -20,7 +20,7 @@ import { openTaskTab, openOverviewCard } from "../fixtures/task-tabs.js";
 const test = browserSuite("operator-review-browser");
 test("exact S1 R2 R3 S2 review retains scoped outcomes, captured context, comparison identities and local artifact feedback on desktop and phone", async (_t, j) => {
   const f = await j.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, j.fixtureOptions),
+    createOperatorFixture(undefined, undefined, j.fixtureOptions),
   );
   let browser: Browser | undefined;
   j.cleanup(
@@ -524,7 +524,6 @@ for (const [limitCase, sourceBody] of [
     };
     const f = await j.start("fixture.create", () =>
       createOperatorFixture(
-        null,
         () => ({
           async readSelection() {
             return { complete: true, issues: [issue], reason: null };
@@ -728,7 +727,7 @@ for (const [limitCase, sourceBody] of [
 
 test("partial literal checklist coverage remains explicit with collapsed and expanded source text", async (_t, j) => {
   const f = await j.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, j.fixtureOptions),
+    createOperatorFixture(undefined, undefined, j.fixtureOptions),
   );
   let browser: Browser | undefined;
   j.cleanup(
@@ -802,7 +801,7 @@ test("partial literal checklist coverage remains explicit with collapsed and exp
 
 test("bounded captured context warns with exact omitted count while pinning an old result on desktop and phone", async (_t, j) => {
   const f = await j.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, j.fixtureOptions),
+    createOperatorFixture(undefined, undefined, j.fixtureOptions),
   );
   let browser: Browser | undefined;
   j.cleanup(
@@ -868,7 +867,7 @@ test("bounded captured context warns with exact omitted count while pinning an o
 
 test("every lead composer shows the same resume line for a completed lead and keeps refused drafts", async (_t, j) => {
   const f = await j.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, j.fixtureOptions),
+    createOperatorFixture(undefined, undefined, j.fixtureOptions),
   );
   let browser: Browser | undefined;
   j.cleanup(
@@ -1012,7 +1011,7 @@ test("every lead composer shows the same resume line for a completed lead and ke
 
 test("an imported task's current issue brief shows beside the retained source brief", async (_t, j) => {
   const f = await j.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, j.fixtureOptions),
+    createOperatorFixture(undefined, undefined, j.fixtureOptions),
   );
   let browser: Browser | undefined;
   j.cleanup(

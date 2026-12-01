@@ -131,7 +131,7 @@ function exhaustive(outcome: DomainCommandOutcome): string {
     case "task.configure":
     case "profile.create":
     case "profile.configure":
-    case "routing.configure":
+    case "permitted-agents.configure":
     case "github.configure":
     case "github.activate":
     case "github.place":

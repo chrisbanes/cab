@@ -32,7 +32,6 @@ async function launch(
 ) {
   const f = await journey.start("fixture.create", () =>
     createOperatorFixture(
-      null,
       undefined,
       undefined,
       journey.fixtureOptions,

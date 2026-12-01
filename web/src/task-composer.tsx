@@ -490,20 +490,13 @@ export function TaskComposer({
                     onChange={(e) => edit({ profileId: e.target.value })}
                     disabled={!o || options.state.status !== "fresh"}
                   >
-                    <option value="">
-                      {o?.routingEnabled
-                        ? "Automatic allocation via project routing"
-                        : "Default project lead allocation"}
-                    </option>
+                    <option value="">Default agent</option>
                     {o?.profiles.map((p) => (
                       <option key={p.id} value={p.id}>
                         {p.name ?? "Name unavailable"}
                       </option>
                     ))}
                   </NativeSelect>
-                  <span className="metadata muted">
-                    Overrides project routing.
-                  </span>
                   {error("profileId")}
                 </label>
                 <fieldset
@@ -665,7 +658,7 @@ export function TaskComposer({
                 />
                 {o && (
                   <div className="composer-policy">
-                    <p className="metadata muted">Accountable lead</p>
+                    <p className="metadata muted">Default agent</p>
                     <p className="body">
                       {o.lead?.name ??
                         (o.lead ? "Name unavailable" : "Unconfigured")}
@@ -674,9 +667,7 @@ export function TaskComposer({
                       <p className="body muted">{lead.summary}</p>
                     )}
                     <p className="body muted">
-                      {o.routingEnabled
-                        ? "Routing chooses an assignee unless you pick one."
-                        : "The project lead is assigned unless you pick one."}
+                      The default agent is assigned unless you pick one.
                     </p>
                     <p className="body muted">
                       Capacity:{" "}

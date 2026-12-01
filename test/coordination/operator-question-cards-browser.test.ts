@@ -23,7 +23,7 @@ async function openQuestions(
   others: Array<typeof choiceForm> = [],
 ) {
   const f = await j.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, j.fixtureOptions),
+    createOperatorFixture(undefined, undefined, j.fixtureOptions),
   );
   let browser: Awaited<ReturnType<BrowserType["launch"]>> | undefined;
   j.cleanup(

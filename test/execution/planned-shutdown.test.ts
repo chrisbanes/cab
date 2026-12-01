@@ -182,7 +182,6 @@ function serviceFor(
     {
       runtimeHarnesses: ["codex", "claude"],
       power: { enabled: false },
-      routingClient: null,
       supervisor: { shutdownWaitMs: 2000 },
       ...options,
     },
@@ -238,11 +237,9 @@ async function seed(service: StandaloneService, harnesses: ExecutionHarness[]) {
     paused: false,
   });
   execute({
-    type: "routing.configure",
+    type: "permitted-agents.configure",
     projectId,
     expectedVersion: 1,
-    enabled: false,
-    guidance: "",
     candidateProfileIds: [workers.codex, workers.claude],
   });
   const tasks: { taskId: string; workId: string; harness: ExecutionHarness }[] =

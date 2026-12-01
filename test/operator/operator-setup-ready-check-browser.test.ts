@@ -82,7 +82,7 @@ test("Setup disables Resume with the reason and Add Claude for a Claude lead wit
   } as never);
   await stubReadiness(page, { "claude-token": "not-configured" });
   await page.reload();
-  await page.getByLabel("Lead agent", { exact: true }).waitFor();
+  await page.getByLabel("Default agent", { exact: true }).waitFor();
   const sent = sentCommands(page);
   const { ready, projectId, resume } = await createProject(
     page,
@@ -139,7 +139,7 @@ test("Setup shows a missing claude's fix for a Claude lead, without an Add Claud
   } as never);
   await stubReadiness(page, { "claude-executable": "fail" });
   await page.reload();
-  await page.getByLabel("Lead agent", { exact: true }).waitFor();
+  await page.getByLabel("Default agent", { exact: true }).waitFor();
   const { ready, resume } = await createProject(
     page,
     sentCommands(page),
@@ -202,7 +202,7 @@ test("Setup blocks Resume for a Claude lead whose model or effort the runtime re
   // The token is readable, so only the lead's own settings can block.
   await stubReadiness(page);
   await page.reload();
-  await page.getByLabel("Lead agent", { exact: true }).waitFor();
+  await page.getByLabel("Default agent", { exact: true }).waitFor();
   const sent = sentCommands(page);
   const { ready, resume } = await createProject(page, sent, "Claude lead");
   await ready
@@ -525,7 +525,7 @@ async function leadChangedElsewhere(
     });
   });
   await page.reload();
-  await page.getByLabel("Lead agent", { exact: true }).waitFor();
+  await page.getByLabel("Default agent", { exact: true }).waitFor();
   const sent = sentCommands(page);
   const created = await createProject(page, sent);
   await created.ready

@@ -573,11 +573,9 @@ export async function runQualification(options = {}) {
       leadProfileId: profileId,
     });
     run({
-      type: "routing.configure",
+      type: "permitted-agents.configure",
       projectId,
       expectedVersion: 1,
-      enabled: false,
-      guidance: "",
       candidateProfileIds: [],
     });
     run({

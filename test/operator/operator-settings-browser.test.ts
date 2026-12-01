@@ -22,7 +22,7 @@ const test = browserSuite("operator-settings-browser");
 
 test("Task source chooser supports both old aliases and locks all saved selections", async (_t, journey) => {
   const f = await journey.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, journey.fixtureOptions),
+    createOperatorFixture(undefined, undefined, journey.fixtureOptions),
   );
   let browser: Browser | undefined;
   journey.cleanup(
@@ -108,7 +108,7 @@ import {
 } from "../fixtures/operator-web.js";
 test("Settings guides empty workspace through profile and paused project creation", async (_t, journey) => {
   const f = await journey.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, journey.fixtureOptions),
+    createOperatorFixture(undefined, undefined, journey.fixtureOptions),
   );
   let browser: Browser | undefined;
   journey.cleanup(
@@ -149,7 +149,7 @@ test("Settings guides empty workspace through profile and paused project creatio
   await page.getByRole("link", { name: "Create project", exact: true }).click();
   await page.getByLabel("Project name", { exact: true }).fill("Setup project");
   await page
-    .getByLabel("Lead agent", { exact: true })
+    .getByLabel("Default agent", { exact: true })
     .selectOption({ label: "Setup lead" });
   await page
     .getByRole("button", { name: "Create paused project", exact: true })
@@ -287,7 +287,7 @@ function contrast(first: string, second: string) {
 }
 test("ordinary links stay distinct while styled actions and long controls fit small viewports", async (_t, journey) => {
   const f = await journey.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, journey.fixtureOptions),
+    createOperatorFixture(undefined, undefined, journey.fixtureOptions),
   );
   let browser: Browser | undefined;
   journey.cleanup(
@@ -408,7 +408,7 @@ test("ordinary links stay distinct while styled actions and long controls fit sm
 });
 test("unknown configuration survives scope navigation and exact reconciliation while auth expiry purges private drafts", async (_t, journey) => {
   const f = await journey.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, journey.fixtureOptions),
+    createOperatorFixture(undefined, undefined, journey.fixtureOptions),
   );
   let browser: Browser | undefined;
   journey.cleanup(
@@ -546,7 +546,7 @@ test("unknown configuration survives scope navigation and exact reconciliation w
 });
 test("configuration inline validation stale revision and revoked lead failures retain editable input", async (_t, journey) => {
   const f = await journey.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, journey.fixtureOptions),
+    createOperatorFixture(undefined, undefined, journey.fixtureOptions),
   );
   let browser: Browser | undefined;
   journey.cleanup(
@@ -603,7 +603,7 @@ test("configuration inline validation stale revision and revoked lead failures r
   await page
     .getByRole("navigation", { name: "Project configuration sections" })
     .waitFor();
-  await page.getByLabel("Lead agent", { exact: true }).selectOption(other);
+  await page.getByLabel("Default agent", { exact: true }).selectOption(other);
   await page
     .getByLabel("Project name", { exact: true })
     .fill("Permission denied input");
@@ -666,12 +666,7 @@ test("source replacement verifies repositories without diagnostic echo and obser
     },
   };
   const f = await journey.start("fixture.create", () =>
-    createOperatorFixture(
-      null,
-      () => reader,
-      undefined,
-      journey.fixtureOptions,
-    ),
+    createOperatorFixture(() => reader, undefined, journey.fixtureOptions),
   );
   let browser: Browser | undefined;
   journey.cleanup(
@@ -897,7 +892,7 @@ for (const layout of [
 ])
   test(`settings and omitted recovery ownership remain readable at ${layout.name}`, async (_t, journey) => {
     const f = await journey.start("fixture.create", () =>
-      createOperatorFixture(null, undefined, undefined, journey.fixtureOptions),
+      createOperatorFixture(undefined, undefined, journey.fixtureOptions),
     );
     let browser: Browser | undefined;
     journey.cleanup(
@@ -944,7 +939,7 @@ for (const layout of [
     await page.keyboard.press("Tab");
     assert.equal(
       await page
-        .getByLabel("Lead agent", { exact: true })
+        .getByLabel("Default agent", { exact: true })
         .evaluate((e) => e === document.activeElement),
       true,
     );
@@ -1041,7 +1036,7 @@ for (const layout of [
 
 test("Runtime Settings records lowered capacity separately from usage and retains ownership evidence", async (_t, journey) => {
   const f = await journey.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, journey.fixtureOptions),
+    createOperatorFixture(undefined, undefined, journey.fixtureOptions),
   );
   let browser: Browser | undefined;
   journey.cleanup(
@@ -1222,7 +1217,7 @@ function seedPlacement(f: Awaited<ReturnType<typeof createOperatorFixture>>) {
 }
 test("actual source placement retains its original receipt after transfer removes the conflict", async (_t, journey) => {
   const f = await journey.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, journey.fixtureOptions),
+    createOperatorFixture(undefined, undefined, journey.fixtureOptions),
   );
   let browser: Browser | undefined;
   journey.cleanup(
@@ -1285,7 +1280,7 @@ test("actual source placement retains its original receipt after transfer remove
 
 test("unknown committed placement stays reachable after conflict disappearance and navigation", async (_t, journey) => {
   const f = await journey.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, journey.fixtureOptions),
+    createOperatorFixture(undefined, undefined, journey.fixtureOptions),
   );
   let browser: Browser | undefined;
   journey.cleanup(
@@ -1391,7 +1386,7 @@ test("unknown committed placement stays reachable after conflict disappearance a
 });
 test("mounted reference and placement fields have unique associated controls", async (_t, journey) => {
   const f = await journey.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, journey.fixtureOptions),
+    createOperatorFixture(undefined, undefined, journey.fixtureOptions),
   );
   let browser: Browser | undefined;
   journey.cleanup(
@@ -1483,41 +1478,25 @@ test("mounted reference and placement fields have unique associated controls", a
     assert.equal(associated, true);
   };
   await unique();
-  // Each tab mounts its own reference control; routing and source never share one.
+  // The source tab mounts one reference control, with its own label.
   const sections = page.getByRole("navigation", {
     name: "Project configuration sections",
   });
-  for (const [tab, value] of [
-    ["Routing", "env:ROUTING_NEW"],
-    ["Task source", "env:SOURCE_NEW"],
-  ] as const) {
-    await sections.getByRole("link", { name: tab, exact: true }).click();
-    if (tab === "Task source")
-      await page
-        .getByRole("button", { name: /(?:Set|Change) source credential/ })
-        .click();
-    const reference = page.getByLabel(
-      tab === "Task source"
-        ? "Source credential choice"
-        : "Credential reference change",
-      {
-        exact: true,
-      },
-    );
-    assert.equal(await reference.count(), 1);
-    await reference.selectOption("set");
-    await page
-      .getByLabel("New environment reference", { exact: true })
-      .fill(value);
-    await unique();
-  }
-  await sections.getByRole("link", { name: "Routing", exact: true }).click();
-  assert.equal(
-    await page
-      .getByLabel("New environment reference", { exact: true })
-      .inputValue(),
-    "env:ROUTING_NEW",
-  );
+  await sections
+    .getByRole("link", { name: "Task source", exact: true })
+    .click();
+  await page
+    .getByRole("button", { name: /(?:Set|Change) source credential/ })
+    .click();
+  const reference = page.getByLabel("Source credential choice", {
+    exact: true,
+  });
+  assert.equal(await reference.count(), 1);
+  await reference.selectOption("set");
+  await page
+    .getByLabel("New environment reference", { exact: true })
+    .fill("env:SOURCE_NEW");
+  await unique();
   await sections.getByRole("link", { name: "Sync & placement" }).click();
   assert.equal(await placements.count(), 2);
   await placements.nth(0).selectOption(target);
@@ -1550,7 +1529,7 @@ test("mounted reference and placement fields have unique associated controls", a
 
 test("readiness validation focuses the exact invalid row with a real description", async (_t, journey) => {
   const f = await journey.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, journey.fixtureOptions),
+    createOperatorFixture(undefined, undefined, journey.fixtureOptions),
   );
   let browser: Browser | undefined;
   journey.cleanup(
@@ -1675,7 +1654,6 @@ test("Settings retains exact delivery authority and bound-PR detail without prov
   });
   const f = await journey.start("fixture.create", () =>
     createOperatorFixture(
-      null,
       undefined,
       {
         providerFactories: { github: unexpectedProvider },
@@ -1802,7 +1780,7 @@ test("Settings retains exact delivery authority and bound-PR detail without prov
 
 test("non-owner project keeps one unknown placement and its original receipt after navigation", async (_t, journey) => {
   const f = await journey.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, journey.fixtureOptions),
+    createOperatorFixture(undefined, undefined, journey.fixtureOptions),
   );
   let browser: Browser | undefined;
   journey.cleanup(
@@ -2009,7 +1987,7 @@ test("non-owner project keeps one unknown placement and its original receipt aft
 
 test("initial placement conflict requires explicit loaded revision adoption while preserving choice", async (_t, journey) => {
   const f = await journey.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, journey.fixtureOptions),
+    createOperatorFixture(undefined, undefined, journey.fixtureOptions),
   );
   let browser: Browser | undefined;
   journey.cleanup(
@@ -2130,7 +2108,7 @@ test("initial placement conflict requires explicit loaded revision adoption whil
 
 test("agent configuration reload observes its current revision without replacing dirty input", async (_t, journey) => {
   const f = await journey.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, journey.fixtureOptions),
+    createOperatorFixture(undefined, undefined, journey.fixtureOptions),
   );
   let browser: Browser | undefined;
   journey.cleanup(
@@ -2209,7 +2187,7 @@ test("new private input survives a detached receipt and old-session 401 after sa
   for (const mode of ["receipt-expiry", "401-logout"] as const) {
     journey.restart();
     const f = await journey.start("fixture.create", () =>
-      createOperatorFixture(null, undefined, undefined, journey.fixtureOptions),
+      createOperatorFixture(undefined, undefined, journey.fixtureOptions),
     );
     let browser: Browser | undefined;
     journey.cleanup(
@@ -2390,7 +2368,7 @@ test("new private input survives a detached receipt and old-session 401 after sa
 });
 test("aborted old configuration read preserves new input and a current logout 401 releases its pending control", async (_t, journey) => {
   const f = await journey.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, journey.fixtureOptions),
+    createOperatorFixture(undefined, undefined, journey.fixtureOptions),
   );
   let browser: Browser | undefined;
   journey.cleanup(

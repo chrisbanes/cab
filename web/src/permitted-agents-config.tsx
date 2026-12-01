@@ -21,7 +21,7 @@ export function PermittedAgentsTab(p: TabProps) {
   const { data, projectId } = p,
     d = useDraft(p.drafts, `permitted-agents:${projectId}`, p.readOnly),
     initial: Values = {
-      expectedVersion: String(data.routing.version),
+      expectedVersion: String(data.permittedAgents.version),
       candidateProfileIds: savedCandidates(data),
     };
   useLoadedDraft(d, initial, p.loadedAt);
@@ -32,7 +32,7 @@ export function PermittedAgentsTab(p: TabProps) {
   return (
     <Panel
       title="Permitted agents"
-      description="These are the agents the project lead may delegate to, whether routing is on or off. Routing chooses only from this list."
+      description="These are the agents a task in this project may be given, besides its default agent."
     >
       <form
         onSubmit={(e) =>
@@ -42,11 +42,10 @@ export function PermittedAgentsTab(p: TabProps) {
             p.client,
             p.session,
             {
-              type: "routing.configure",
+              type: "permitted-agents.configure",
               key: d.values.key,
               projectId,
               expectedVersion: Number(d.values.expectedVersion),
-              enabled: data.routing.enabled,
               candidateProfileIds: selectableCandidates(data, permitted),
             },
             p.refreshConfiguration,
@@ -92,7 +91,7 @@ export function PermittedAgentsTab(p: TabProps) {
           saveDisabled={lines.length === 0}
           discard={() => reloadDraft(d, initial)}
           refresh={p.refreshConfiguration}
-          review={() => d.adoptLatest(data.routing.version, initial)}
+          review={() => d.adoptLatest(data.permittedAgents.version, initial)}
         />
       </form>
     </Panel>

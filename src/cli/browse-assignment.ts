@@ -139,11 +139,11 @@ const revisions = (area: "project" | "profile"): BrowseCommand => ({
 
 /** Who withdrew the assignment, when and why. */
 function withdrawalLine(record: {
-  actor: "operator" | "lead";
+  actor: "operator" | "lead" | "cab";
   reason: string | null;
   withdrawnAt: number;
 }): string {
-  return `Withdrawn by ${record.actor === "lead" ? "its lead" : "the operator"} at ${isoTime(record.withdrawnAt)}: ${record.reason === null ? "[reason withheld]" : oneLine(record.reason, 400)}. Final.`;
+  return `Withdrawn by ${{ lead: "its lead", operator: "the operator", cab: "cab, once delegation was removed," }[record.actor]} at ${isoTime(record.withdrawnAt)}: ${record.reason === null ? "[reason withheld]" : oneLine(record.reason, 400)}. Final.`;
 }
 
 const assignmentGet: BrowseCommand = {
@@ -227,12 +227,7 @@ const assignmentGet: BrowseCommand = {
         ...(a.brief ? ["", oneLine(a.brief, 400)] : []),
         ...(a.withdrawal?.record
           ? ["", withdrawalLine(a.withdrawal.record)]
-          : a.withdrawal?.available
-            ? [
-                "",
-                `Withdrawable: it holds back its lead and has no live work. cab assignment withdraw ${a.assignmentId} --reason TEXT (final).`,
-              ]
-            : []),
+          : []),
         ...(a.state === "held" || Object.values(a.execution.holds).some(Boolean)
           ? ["", `Recovery: cab recovery get ${a.assignmentId}`]
           : []),

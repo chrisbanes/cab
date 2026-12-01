@@ -47,9 +47,8 @@ function commands(
     },
     {
       ...base,
-      type: "routing.configure",
+      type: "permitted-agents.configure",
       expectedVersion: 1,
-      enabled: false,
       candidateProfileIds: [],
     },
     {

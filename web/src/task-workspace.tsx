@@ -163,7 +163,6 @@ import {
   assignmentRow,
   resultLabel,
   criterionRows,
-  blockedLeadDelegates,
   briefParts,
   deliveryApplies,
   taskNextActor,
@@ -174,7 +173,6 @@ import type { ConfigurationDrafts } from "./settings-state.js";
 import {
   ApplyInstructions,
   TaskExecution,
-  WithdrawDelegate,
   WithdrawalRecord,
 } from "./task-execution.js";
 import { stackSummary } from "../../src/operator/stacking-copy.js";
@@ -1928,14 +1926,6 @@ export function TaskWorkspace({
         {a.withdrawal?.record && (
           <WithdrawalRecord record={a.withdrawal.record} />
         )}
-        <WithdrawDelegate
-          readOnly={projectReadOnly}
-          assignment={a}
-          taskId={taskId}
-          client={client}
-          session={session}
-          onChanged={refreshAll}
-        />
         {data.results
           .filter((r) => r.assignmentId === a.assignmentId)
           .map((r) => (
@@ -2247,7 +2237,6 @@ export function TaskWorkspace({
     state.askTargetNotice =
       "The selected criterion is no longer current. Ask lead now targets this result.";
   }
-  const blockedDelegates = blockedLeadDelegates(data);
   const assignmentsSummary = data.assignments.length
     ? data.assignments
         .map((a) => {
@@ -3430,32 +3419,6 @@ export function TaskWorkspace({
                   </section>
                 )}
                 <section id="assignments">
-                  {blockedDelegates.length > 0 && (
-                    <div data-blocked-lead className="body">
-                      <p role="status">
-                        The lead is waiting on delegates that will not finish.
-                      </p>
-                      <ul>
-                        {blockedDelegates.map((a) => {
-                          const row = assignmentRow(a, data.assignments);
-                          return (
-                            <li key={a.assignmentId}>
-                              {row.title} ({row.id} · {row.state}; no live
-                              execution){" "}
-                              <WithdrawDelegate
-                                readOnly={projectReadOnly}
-                                assignment={a}
-                                taskId={taskId}
-                                client={client}
-                                session={session}
-                                onChanged={refreshAll}
-                              />
-                            </li>
-                          );
-                        })}
-                      </ul>
-                    </div>
-                  )}
                   <details
                     className="overview-disclosure"
                     {...overviewCard("assignments")}

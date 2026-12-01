@@ -268,7 +268,6 @@ export async function host(config, offline = false) {
     {
       runtimeHarnesses: [harness],
       power: { enabled: false },
-      routingClient: null,
     },
   );
   const rawSdk =
@@ -382,11 +381,9 @@ export async function host(config, offline = false) {
       paused: false,
     });
     command({
-      type: "routing.configure",
+      type: "permitted-agents.configure",
       projectId: ids.projectId,
       expectedVersion: 1,
-      enabled: false,
-      guidance: "",
       candidateProfileIds: [ids.profileId],
     });
     for (const [taskId, assignmentId, inbox] of [

@@ -10,7 +10,7 @@ import { openTaskTab } from "../fixtures/task-tabs.js";
 const test = browserSuite("operator-observation-browser");
 test("bounded retained provider lists disclose partial coverage on desktop and phone without inferring complete success", async (_t, j) => {
   const f = await j.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, j.fixtureOptions),
+    createOperatorFixture(undefined, undefined, j.fixtureOptions),
   );
   let browser: Browser | undefined;
   j.cleanup(

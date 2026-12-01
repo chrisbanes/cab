@@ -1062,7 +1062,7 @@ test("project and profile lists show the lead by name and the runtime only when 
   const rows = tableCells(projects.out, 3);
   assert.deepEqual(rows[0], [
     "Name",
-    "Lead",
+    "Default agent",
     "Paused",
     "Version",
     "Project id",
@@ -1089,7 +1089,7 @@ test("project and profile lists show the lead by name and the runtime only when 
   assert.doesNotMatch(profiles.out, /Runtime:/);
 
   const got = await h.run(["project", "get", seed.alphaId]);
-  assert.match(got.out, /^Lead: +Alpha lead$/m);
+  assert.match(got.out, /^Default agent: +Alpha lead$/m);
   assert.doesNotMatch(got.out, /Lead profile/);
   assert.ok(
     got.out.split("\n").some((l) => /^Alpha lead +[0-9a-f-]{36}$/.test(l)),

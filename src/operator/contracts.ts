@@ -13,7 +13,6 @@ import {
   sandboxOverruleOutcomes,
   sandboxReviewOutcomes,
 } from "./sandbox-escalation-copy.js";
-import { delegateWithdrawalRefusalCodes } from "../core/delegate-withdrawal.js";
 import {
   maxToolPathChars,
   maxToolPaths,
@@ -1230,7 +1229,6 @@ export const composerOptionsSchema = envelope(
           projectLimit: revision.nullable(),
         })
         .strict(),
-      routingEnabled: z.boolean(),
       /** Project-level waits a new task would have; the composer adds selected dependencies. */
       waits: z.array(waitSchema).max(waitCodes.length),
       /** Runtime waits per permitted profile, used in place of the lead's when it is the explicit assignee. */
@@ -1423,10 +1421,13 @@ export const requestRefusalSchema = z
   })
   .strict();
 export type RequestRefusal = z.infer<typeof requestRefusalSchema>;
-/** A delegate withdrawal: who ended it, when and why. Final; nothing restores it. */
+/**
+ * A delegate withdrawal, kept as history: who ended it, when and why. `cab` withdrew the
+ * delegates still open when delegation was removed.
+ */
 export const assignmentWithdrawalSchema = z
   .object({
-    actor: z.enum(["operator", "lead"]),
+    actor: z.enum(["operator", "lead", "cab"]),
     leadAssignmentId: uuid,
     priorState: z.enum(["pending", "running"]),
     reason: safeText,
@@ -1455,19 +1456,9 @@ export const assignmentSchema = z
       "cancelled",
       "withdrawn",
     ]),
-    /** Absent from older services. `available` says whether the operator can withdraw it now. */
+    /** Absent from older services. */
     withdrawal: z
-      .object({
-        record: assignmentWithdrawalSchema.nullable(),
-        available: z.boolean(),
-        refusal: z
-          .object({
-            code: z.enum(delegateWithdrawalRefusalCodes),
-            text: z.string(),
-          })
-          .strict()
-          .optional(),
-      })
+      .object({ record: assignmentWithdrawalSchema.nullable() })
       .strict()
       .optional(),
     profileRevision: revision,
@@ -2395,16 +2386,6 @@ export const taskSchema = envelope(
                 requestId: uuid,
                 status: z.enum(["pending", "rejected", "finalized"]),
                 revision,
-              })
-              .strict(),
-          ),
-          routingFallbacks: z.array(
-            z
-              .object({
-                eventId: uuid,
-                operationId: uuid,
-                reasonCode: z.literal("routing-fallback"),
-                createdAt: time,
               })
               .strict(),
           ),
@@ -3507,15 +3488,8 @@ export const operatorCommandSchema = z.discriminatedUnion("type", [
   z
     .object({
       ...domainBase,
-      type: z.literal("routing.configure"),
+      type: z.literal("permitted-agents.configure"),
       expectedVersion: revision,
-      enabled: z.boolean(),
-      guidance: text.optional(),
-      credentialRef: z
-        .string()
-        .regex(/^env:[A-Z][A-Z0-9_]*$/)
-        .nullable()
-        .optional(),
       candidateProfileIds: z
         .array(uuid)
         .refine((ids) => new Set(ids).size === ids.length),
@@ -3949,17 +3923,6 @@ export const operatorCommandSchema = z.discriminatedUnion("type", [
       workId: z.string().min(1).max(512),
     })
     .strict(),
-  // Ends an idle delegate for good: no result, no restore.
-  z
-    .object({
-      ...base,
-      type: z.literal("assignment.withdraw"),
-      taskId: uuid,
-      assignmentId: uuid,
-      expectedVersion: revision,
-      reason: z.string().trim().min(1).max(2000),
-    })
-    .strict(),
   // Replaces every assignment's conversation and queues a fresh first turn for the lead.
   z
     .object({
@@ -4164,11 +4127,9 @@ export const configurationReceiptSchema = z
         .strict(),
       z
         .object({
-          commandType: z.literal("routing.configure"),
+          commandType: z.literal("permitted-agents.configure"),
           resourceId: uuid,
           version: revision,
-          enabled: z.boolean(),
-          credentialConfigured: z.boolean(),
         })
         .strict(),
       z
@@ -4637,18 +4598,11 @@ export const projectConfigurationSchema = envelope(
       localListening: z.boolean().optional(),
       sandbox: sandboxLevelSchema.optional(),
       stacking: z.boolean().optional(),
-      routing: z
+      /** The agents a task in the project may be given, besides its default agent. */
+      permittedAgents: z
         .object({
           version: revision,
-          enabled: z.boolean(),
           candidateProfileIds: z.array(uuid),
-          credentialConfigured: z.boolean(),
-          availability: z.enum([
-            "available",
-            "disabled",
-            "missing-client-credentials",
-            "no-eligible-candidates",
-          ]),
         })
         .strict(),
       delivery: deliveryConfigurationSchema.optional(),
@@ -4736,7 +4690,6 @@ export const projectPrivateValuesSchema = envelope(
           instructions: text,
         })
         .strict(),
-      routing: z.object({ version: revision, guidance: text }).strict(),
       source: z
         .object({
           version: revision,
@@ -5214,17 +5167,6 @@ export const commandReceiptSchema = z.discriminatedUnion("kind", [
       charged: z.number().int().nonnegative().safe(),
       remaining: z.number().int().nonnegative().safe().nullable(),
       overBy: z.number().int().nonnegative().safe().nullable(),
-    })
-    .strict(),
-  z
-    .object({
-      kind: z.literal("assignment-withdraw"),
-      key: uuid,
-      recorded: z.literal(true),
-      taskId: uuid,
-      assignmentId: uuid,
-      leadAssignmentId: uuid,
-      withdrawnAt: time,
     })
     .strict(),
   z
@@ -5970,7 +5912,7 @@ export const operationTypeSchema = z.enum([
   "project.archive",
   "project.restore",
   "project.delete",
-  "routing.configure",
+  "permitted-agents.configure",
   "delivery.configure",
   "capacity.configure",
   "runtime.configure",

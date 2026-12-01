@@ -1160,22 +1160,6 @@ test("schema rejections name each field's fix and keep project override keys", a
     profile.notice,
     "Fix the 2 highlighted fields. Your changes are still here.",
   );
-  const routing = await rejected({
-    type: "routing.configure",
-    projectId: randomUUID(),
-    expectedVersion: 1,
-    enabled: true,
-    credentialRef: "env:typesafe-key",
-    candidateProfileIds: [],
-  });
-  assert.deepEqual(routing.errors, {
-    credentialRef:
-      "Use env: followed by a capital letter, then capital letters, digits or underscores, such as env:TYPESAFE_API_KEY.",
-  });
-  assert.equal(
-    routing.notice,
-    "Fix the highlighted field. Your changes are still here.",
-  );
   const projectId = randomUUID();
   const capacity = await rejected({
     type: "capacity.configure",

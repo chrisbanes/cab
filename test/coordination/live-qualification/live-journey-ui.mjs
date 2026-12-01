@@ -776,12 +776,10 @@ async function configureRoutingCandidates(
   const result = await postOperatorCommand(
     { origin, browserContext: page.context() },
     {
-      type: "routing.configure",
+      type: "permitted-agents.configure",
       key: randomUUID(),
       projectId,
       expectedVersion: data.routing.version,
-      enabled: false,
-      credentialRef: null,
       candidateProfileIds,
     },
   );
@@ -1176,7 +1174,6 @@ async function serviceReady(
   const runtime = new ObservedCodexRuntime();
   const service = new StandaloneService(dataDir, () => runtime, undefined, {
     power: { enabled: false },
-    routingClient: null,
     supervisor: { observationMs: 500 },
     conversationHistoryExclusions: () => privateValues,
   });

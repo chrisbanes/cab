@@ -46,12 +46,9 @@ async function seed() {
       leadProfileId: leadId,
     });
   run({
-    type: "routing.configure",
+    type: "permitted-agents.configure",
     projectId,
     expectedVersion: 1,
-    enabled: false,
-    guidance: "None.",
-    credentialRef: null,
     candidateProfileIds: [workerId],
   });
   for (const [id, project, title] of [

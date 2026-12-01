@@ -37,7 +37,6 @@ import {
   OperatorWebBoundary,
   OperatorWebBundle,
 } from "../../src/standalone/operator-web.js";
-import type { RoutingChoiceClient } from "../../src/standalone/routing.js";
 import {
   type RuntimeSpawnContext,
   StandaloneService,
@@ -212,7 +211,6 @@ export class ClaudeShapedFixtureRuntime extends OperatorFixtureRuntime {
 }
 
 export function createOperatorFixture<R extends Runtime>(
-  routingClient: RoutingChoiceClient | null,
   readerFactory: GitHubReaderFactory | undefined,
   delivery: StandaloneServiceOptions["delivery"] | undefined,
   lifecycleOptions: FixtureLifecycleOptions,
@@ -223,7 +221,6 @@ export function createOperatorFixture<R extends Runtime>(
   serviceOptions?: StandaloneServiceOptions,
 ): Promise<OperatorFixture<R>>;
 export function createOperatorFixture(
-  routingClient?: RoutingChoiceClient | null,
   readerFactory?: GitHubReaderFactory,
   delivery?: StandaloneServiceOptions["delivery"],
   lifecycleOptions?: FixtureLifecycleOptions,
@@ -233,7 +230,6 @@ export function createOperatorFixture(
 export async function createOperatorFixture<
   R extends Runtime = OperatorFixtureRuntime,
 >(
-  routingClient: RoutingChoiceClient | null = null,
   readerFactory?: GitHubReaderFactory,
   delivery?: StandaloneServiceOptions["delivery"],
   lifecycleOptions: FixtureLifecycleOptions = {},
@@ -318,7 +314,6 @@ export async function createOperatorFixture<
         glabExecutable:
           serviceOptions.glabExecutable ?? join(directory, "no-glab", "glab"),
         power: serviceOptions.power ?? { enabled: false },
-        routingClient,
         ...(delivery ? { delivery } : {}),
         ...(readerFactory
           ? {

@@ -15,7 +15,7 @@ export const changeKinds = [
   "profile.configure",
   "project.create",
   "project.configure",
-  "routing.configure",
+  "permitted-agents.configure",
   "delivery.configure",
   "capacity.configure",
   "github.configure",

@@ -24,12 +24,7 @@ for (const engine of ["chromium", "webkit"] as const) {
     { browserEngine: engine },
     async (_t, journey) => {
       const f = await journey.start("fixture.create", () =>
-        createOperatorFixture(
-          null,
-          undefined,
-          undefined,
-          journey.fixtureOptions,
-        ),
+        createOperatorFixture(undefined, undefined, journey.fixtureOptions),
       );
       let browser: Browser | undefined;
       journey.cleanup(

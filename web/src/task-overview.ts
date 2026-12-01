@@ -424,22 +424,6 @@ const assignmentStates = {
   withdrawn: "Withdrawn",
 } satisfies Record<TaskRead["data"]["assignments"][number]["state"], string>;
 
-/**
- * The lead's own delegates that hold it back and that the operator can withdraw now:
- * unfinished, with no live, held or open work of their own.
- */
-export function blockedLeadDelegates(
-  data: Pick<Data, "leadAssignmentId" | "assignments">,
-): Assignment[] {
-  return data.assignments.filter(
-    (a) =>
-      a.assignmentId !== data.leadAssignmentId &&
-      a.requesterAssignmentId === data.leadAssignmentId &&
-      (a.state === "pending" || a.state === "running") &&
-      a.withdrawal?.available === true,
-  );
-}
-
 /** A compact delegation row: responsibility, short id, requester → result destination, wait. */
 export function assignmentRow(a: Assignment, all: readonly Assignment[]) {
   const name = (id: string) =>

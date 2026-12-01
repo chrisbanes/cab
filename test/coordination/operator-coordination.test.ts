@@ -15,27 +15,8 @@ import {
   OperatorApi,
   OperatorApiError,
 } from "../../src/standalone/operator-api.js";
-import type { RoutingChoiceClient } from "../../src/standalone/routing.js";
 import { StandaloneService } from "../../src/standalone/service.js";
 import { until } from "../fixtures/until.js";
-
-const runtime: Runtime = {
-  async start() {},
-  async stop() {},
-  async startThread() {
-    return "thread";
-  },
-  async resumeThread() {},
-  async startTurn() {
-    return "turn";
-  },
-  async interruptTurn() {},
-  async waitForTurn() {
-    return "completed";
-  },
-  onUnexpectedRequest() {},
-  onToolCall() {},
-};
 
 test("operator status follows a newer queued continuation over completed history", async (t) => {
   const directory = mkdtempSync(join(tmpdir(), "cab-operator-current-status-"));
@@ -44,7 +25,7 @@ test("operator status follows a newer queued continuation over completed history
     join(directory, "data"),
     () => runtime,
     undefined,
-    { power: { enabled: false }, routingClient: null },
+    { power: { enabled: false } },
   );
   t.after(async () => {
     await service.stop();
@@ -177,7 +158,7 @@ test("operator reads retain an active worker turn after applying next-turn revis
     join(directory, "data"),
     () => runtime,
     undefined,
-    { power: { enabled: false }, routingClient: null },
+    { power: { enabled: false } },
   );
   t.after(async () => {
     await service.stop();
@@ -218,11 +199,9 @@ test("operator reads retain an active worker turn after applying next-turn revis
     instructions: "Initial project instructions.",
   });
   command(service, {
-    type: "routing.configure",
+    type: "permitted-agents.configure",
     projectId,
     expectedVersion: 1,
-    enabled: false,
-    guidance: "Routing is not enabled.",
     candidateProfileIds: [workerProfileId],
   });
   command(service, {
@@ -409,189 +388,6 @@ function command(service: StandaloneService, body: object): unknown {
   } as never);
 }
 
-test("routing availability distinguishes credentials, clients, and project scope", async (t) => {
-  const directory = mkdtempSync(join(tmpdir(), "cab-routing-availability-"));
-  const missingService = new StandaloneService(
-    join(directory, "missing"),
-    () => runtime,
-    undefined,
-    { power: { enabled: false } },
-  );
-  let injectedRequests = 0;
-  const injectedClient: RoutingChoiceClient = {
-    async choose() {
-      injectedRequests += 1;
-      throw new Error("availability inspection must not call the provider");
-    },
-  };
-  const injectedService = new StandaloneService(
-    join(directory, "injected"),
-    () => runtime,
-    undefined,
-    { power: { enabled: false }, routingClient: injectedClient },
-  );
-  t.after(async () => {
-    await missingService.stop();
-    await injectedService.stop();
-    rmSync(directory, { recursive: true, force: true });
-  });
-  await missingService.start();
-  await injectedService.start();
-
-  const leadProfileId = randomUUID();
-  const candidateProfileId = randomUUID();
-  const enabledProjectId = randomUUID();
-  const unrelatedProjectId = randomUUID();
-  const injectedProjectId = randomUUID();
-  const unreferencedProjectId = randomUUID();
-  const noCandidateProjectId = randomUUID();
-  const revokedCandidateProfileId = randomUUID();
-  command(missingService, {
-    type: "profile.create",
-    profileId: leadProfileId,
-    name: "Availability lead",
-    instructions: "Coordinate the project.",
-    capabilities: "coordinate",
-  });
-  command(missingService, {
-    type: "profile.create",
-    profileId: candidateProfileId,
-    name: "Available candidate",
-    instructions: "Review the supplied task.",
-    capabilities: "review; TypeScript",
-  });
-  command(injectedService, {
-    type: "profile.create",
-    profileId: leadProfileId,
-    name: "Availability lead",
-    instructions: "Coordinate the project.",
-    capabilities: "coordinate",
-  });
-  command(injectedService, {
-    type: "profile.create",
-    profileId: candidateProfileId,
-    name: "Available candidate",
-    instructions: "Review the supplied task.",
-    capabilities: "review; TypeScript",
-  });
-  command(injectedService, {
-    type: "profile.create",
-    profileId: revokedCandidateProfileId,
-    name: "Revoked candidate",
-    instructions: "No longer available for routing.",
-    capabilities: "historical review",
-  });
-  for (const [service, projectId, name] of [
-    [missingService, enabledProjectId, "Credential-missing project"],
-    [missingService, unrelatedProjectId, "Unrelated project"],
-    [injectedService, injectedProjectId, "Injected-client project"],
-    [injectedService, unreferencedProjectId, "Unreferenced project"],
-  ] as const) {
-    command(service, {
-      type: "project.create",
-      projectId,
-      name,
-      leadProfileId,
-    });
-  }
-  const missingEnvironmentName = `CAB_TEST_ROUTING_${randomUUID()
-    .replaceAll("-", "")
-    .toUpperCase()}`;
-  assert.equal(process.env[missingEnvironmentName], undefined);
-  command(missingService, {
-    type: "routing.configure",
-    projectId: enabledProjectId,
-    expectedVersion: 1,
-    enabled: true,
-    guidance: "Prefer the configured candidate capabilities.",
-    credentialRef: `env:${missingEnvironmentName}`,
-    candidateProfileIds: [candidateProfileId],
-  });
-  command(injectedService, {
-    type: "routing.configure",
-    projectId: injectedProjectId,
-    expectedVersion: 1,
-    enabled: true,
-    guidance: "Use the injected client with a configured reference.",
-    credentialRef: "env:CAB_TEST_INJECTED_ROUTING",
-    candidateProfileIds: [candidateProfileId],
-  });
-  command(injectedService, {
-    type: "routing.configure",
-    projectId: unreferencedProjectId,
-    expectedVersion: 1,
-    enabled: true,
-    guidance: "A client alone is insufficient without a stored reference.",
-    credentialRef: null,
-    candidateProfileIds: [candidateProfileId],
-  });
-  command(injectedService, {
-    type: "project.create",
-    projectId: noCandidateProjectId,
-    name: "No-candidate project",
-    leadProfileId,
-  });
-  command(injectedService, {
-    type: "routing.configure",
-    projectId: noCandidateProjectId,
-    expectedVersion: 1,
-    enabled: true,
-    guidance: "No eligible profiles are configured.",
-    credentialRef: "env:CAB_TEST_NO_CANDIDATE_ROUTING",
-    candidateProfileIds: [revokedCandidateProfileId],
-  });
-  command(injectedService, {
-    type: "profile.configure",
-    profileId: revokedCandidateProfileId,
-    expectedVersion: 1,
-    revoked: true,
-  });
-
-  const missing = missingService.routingAvailability(enabledProjectId);
-  assert.deepEqual(missing, {
-    enabled: true,
-    credentialReferenceConfigured: true,
-    routingClientAvailable: false,
-    eligibleCandidateCount: 1,
-    available: false,
-    reason: "missing-client-credentials",
-  });
-  assert.doesNotMatch(JSON.stringify(missing), /CAB_TEST_ROUTING/);
-  assert.deepEqual(missingService.routingAvailability(unrelatedProjectId), {
-    enabled: false,
-    credentialReferenceConfigured: false,
-    routingClientAvailable: false,
-    eligibleCandidateCount: 0,
-    available: false,
-    reason: "disabled",
-  });
-  assert.deepEqual(injectedService.routingAvailability(injectedProjectId), {
-    enabled: true,
-    credentialReferenceConfigured: true,
-    routingClientAvailable: true,
-    eligibleCandidateCount: 1,
-    available: true,
-    reason: null,
-  });
-  assert.deepEqual(injectedService.routingAvailability(unreferencedProjectId), {
-    enabled: true,
-    credentialReferenceConfigured: false,
-    routingClientAvailable: true,
-    eligibleCandidateCount: 1,
-    available: false,
-    reason: "missing-client-credentials",
-  });
-  assert.deepEqual(injectedService.routingAvailability(noCandidateProjectId), {
-    enabled: true,
-    credentialReferenceConfigured: true,
-    routingClientAvailable: true,
-    eligibleCandidateCount: 0,
-    available: false,
-    reason: "no-eligible-candidates",
-  });
-  assert.equal(injectedRequests, 0);
-});
-
 test("coordination reads and keyed commands stay scoped and durable", async (t) => {
   const directory = mkdtempSync(
     join(tmpdir(), "cab-operator-coordination-flow-"),
@@ -600,7 +396,6 @@ test("coordination reads and keyed commands stay scoped and durable", async (t) 
   const runtime = new OperatorRuntime();
   let service = new StandaloneService(filename, () => runtime, undefined, {
     power: { enabled: false },
-    routingClient: null,
   });
   t.after(async () => {
     await service.stop();
@@ -657,13 +452,9 @@ test("coordination reads and keyed commands stay scoped and durable", async (t) 
     paused: false,
   });
   command(service, {
-    type: "routing.configure",
+    type: "permitted-agents.configure",
     projectId,
     expectedVersion: 1,
-    enabled: true,
-    guidance:
-      "PROJECT_ROUTING_GUIDANCE_SENTINEL: prefer implementation skills.",
-    credentialRef: "env:PRIVATE_ROUTING_CREDENTIAL_SENTINEL",
     candidateProfileIds: [workerProfileId, revokedProfileId],
   });
   command(service, {
@@ -695,12 +486,9 @@ test("coordination reads and keyed commands stay scoped and durable", async (t) 
     ready: false,
   });
   command(service, {
-    type: "routing.configure",
+    type: "permitted-agents.configure",
     projectId: otherProjectId,
     expectedVersion: 1,
-    enabled: false,
-    guidance: "OTHER_PROJECT_ROUTING_GUIDANCE_SENTINEL",
-    credentialRef: null,
     candidateProfileIds: [workerProfileId, otherWorkerProfileId],
   });
   const messageAssignmentId = randomUUID();
@@ -938,7 +726,6 @@ test("coordination reads and keyed commands stay scoped and durable", async (t) 
   await service.stop();
   service = new StandaloneService(filename, () => runtime, undefined, {
     power: { enabled: false },
-    routingClient: null,
   });
   await service.start();
   api = new OperatorApi(service, [directory]);

@@ -214,7 +214,7 @@ async function startService(root, dataDir, password) {
       return runtime;
     },
     undefined,
-    { power: { enabled: false }, routingClient: null },
+    { power: { enabled: false } },
   );
   await service.start();
   const auth = await OperatorAuth.open({ authFile, origin: authOrigin });

@@ -358,7 +358,6 @@ function world(t: { after: (fn: () => Promise<void> | void) => void }) {
       {
         runtimeHarnesses: ["codex", "claude"],
         power: { enabled: false },
-        routingClient: null,
         terminationVerifier: verifier,
         ...(options.draftingTimeLimitMs
           ? { draftingTimeLimitMs: options.draftingTimeLimitMs }

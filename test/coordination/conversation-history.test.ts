@@ -1059,15 +1059,15 @@ test("a file-sourced Claude token value and path are redacted when history is ca
   }
 });
 
-test("history capture and reads exclude every project's source and routing references and generic secret values", async (t) => {
+test("history capture and reads exclude every project's source and delivery references and generic secret values", async (t) => {
   const runtime = new HistoryRuntime(),
     f = await fixture(runtime),
     otherProjectId = randomUUID(),
     keys = [
       "FIXTURE_HISTORY_SOURCE_A",
-      "FIXTURE_HISTORY_ROUTE_A",
+      "FIXTURE_HISTORY_DELIVERY_A",
       "FIXTURE_HISTORY_SOURCE_B",
-      "FIXTURE_HISTORY_ROUTE_B",
+      "FIXTURE_HISTORY_DELIVERY_B",
       "FIXTURE_HISTORY_SECRET",
     ],
     previous = keys.map((key) => process.env[key]);
@@ -1100,14 +1100,13 @@ test("history capture and reads exclude every project's source and routing refer
       },
     });
     command(f.service, {
-      type: "routing.configure",
+      type: "delivery.configure",
       actor: "operator",
       projectId,
-      expectedVersion: 1,
+      expectedVersion: f.service.delivery().configuration(projectId).version,
+      mode: "reviewable-pr",
       credentialRef: `env:${keys[index * 2 + 1]}`,
-      enabled: false,
-      guidance: "",
-      candidateProfileIds: [],
+      grants: [],
     });
   }
   for (const [index, key] of keys.entries())

@@ -673,7 +673,9 @@ export function ProjectSetup(
         </div>
         <div className="settings-column">
           <section className="settings-panel">
-            <h2 className="settings-panel-title">1 · Project and lead</h2>
+            <h2 className="settings-panel-title">
+              1 · Project and default agent
+            </h2>
             <div className="settings-fields">
               <DraftField draft={d} field="name" label="Project name" />
               <DraftField draft={d} field="tracker" label="Task source">
@@ -688,7 +690,11 @@ export function ProjectSetup(
                 </p>
               )}
               {!inlineProfile && (
-                <DraftField draft={d} field="leadProfileId" label="Lead agent">
+                <DraftField
+                  draft={d}
+                  field="leadProfileId"
+                  label="Default agent"
+                >
                   <option value="">Unconfigured</option>
                   {profiles.map((r) => (
                     <option key={r.id} value={r.id}>
@@ -700,8 +706,8 @@ export function ProjectSetup(
                     !profiles.some((r) => r.id === values.leadProfileId) && (
                       <option value={values.leadProfileId}>
                         {p.workspace
-                          ? "Lead agent unavailable"
-                          : "Chosen lead (loading agents)"}
+                          ? "Default agent unavailable"
+                          : "Chosen agent (loading agents)"}
                       </option>
                     )}
                 </DraftField>
@@ -712,8 +718,8 @@ export function ProjectSetup(
               <fieldset className="settings-candidates" disabled={disabled}>
                 <legend className="small-heading">Permitted agents</legend>
                 <p className="metadata muted">
-                  The lead may delegate to these agents whether routing is on or
-                  off.
+                  Agents a task in this project may be given, besides its
+                  default agent.
                 </p>
                 {profiles.map((r) => {
                   const candidates = values.candidateProfileIds ?? [];
@@ -774,7 +780,7 @@ export function ProjectSetup(
               <fieldset
                 ref={profileBox}
                 className="setup-profile"
-                aria-label="New lead agent"
+                aria-label="New default agent"
                 disabled={disabled}
                 onKeyDown={(e) => {
                   if (
@@ -788,8 +794,8 @@ export function ProjectSetup(
                 }}
               >
                 <p className="metadata muted">
-                  No lead agents yet. Create one here, or leave this blank and
-                  choose a lead later; tasks wait for a lead before starting.
+                  No agents yet. Create one here, or leave this blank and choose
+                  a default agent later; tasks wait for one before starting.
                 </p>
                 <div className="settings-fields">
                   <DraftField draft={inline} field="name" label="Agent name" />

@@ -132,7 +132,6 @@ async function startChangesJourney(
 ) {
   const fixture = await j.start("fixture.create", () =>
     createOperatorFixture(
-      null,
       undefined,
       undefined,
       j.fixtureOptions,

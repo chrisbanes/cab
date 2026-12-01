@@ -79,7 +79,6 @@ async function fixture(
     {
       runtimeHarnesses: ["codex"],
       power: { enabled: false },
-      routingClient: null,
       issueTrackers: { jiraFetcher: fetcher, intervalMs: 3_600_000 },
     },
   );

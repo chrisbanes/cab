@@ -17,7 +17,7 @@ const viewports = {
 for (const [name, viewport] of Object.entries(viewports)) {
   test(`the Reply area starts a draft turn on an open Draft task and explains why it cannot (${name})`, async (_t, j) => {
     const f = await j.start("fixture.create", () =>
-      createOperatorFixture(null, undefined, undefined, j.fixtureOptions),
+      createOperatorFixture(undefined, undefined, j.fixtureOptions),
     );
     let browser: Browser | undefined;
     j.cleanup(

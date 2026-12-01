@@ -505,7 +505,6 @@ async function serviceFixture(t: {
     undefined,
     {
       power: { enabled: false },
-      routingClient: null,
       supervisor: { observationMs: 5 },
     },
   );
@@ -541,11 +540,9 @@ async function serviceFixture(t: {
     paused: true,
   });
   execute({
-    type: "routing.configure",
+    type: "permitted-agents.configure",
     projectId,
     expectedVersion: 1,
-    enabled: false,
-    guidance: "",
     candidateProfileIds: [],
   });
   execute({
@@ -750,7 +747,7 @@ test("releasing a held generation that never bound a thread keeps its charge", a
     join(root, "data"),
     () => runtime,
     undefined,
-    { power: { enabled: false }, routingClient: null },
+    { power: { enabled: false } },
   );
   t.after(async () => {
     await service.stop().catch(() => {});

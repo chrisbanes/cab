@@ -14,7 +14,7 @@ type Fixture = Awaited<ReturnType<typeof createOperatorFixture>>;
 
 async function open(j: BrowserJourney) {
   const f: Fixture = await j.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, j.fixtureOptions),
+    createOperatorFixture(undefined, undefined, j.fixtureOptions),
   );
   let browser: Browser | undefined;
   j.cleanup(

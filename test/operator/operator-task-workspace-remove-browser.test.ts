@@ -49,7 +49,7 @@ const focused = (page: Page) =>
 
 test("Remove workspace confirms what goes and stays, survives a lost reply and never removes a newer workspace", async (_t, j) => {
   const f = await j.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, j.fixtureOptions),
+    createOperatorFixture(undefined, undefined, j.fixtureOptions),
   );
   let browser: Browser | undefined;
   j.cleanup(
