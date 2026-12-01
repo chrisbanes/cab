@@ -19,7 +19,6 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
-  writeFileSync,
 } from "node:fs";
 import { arch, homedir, release, tmpdir } from "node:os";
 import { join, relative } from "node:path";
@@ -379,15 +378,9 @@ try {
     credentialRef: "gh:github.com",
     grants: [],
   });
-  exec({
-    type: "project.configure",
-    projectId,
-    expectedVersion: Number(d.project(projectId).version),
-    paused: false,
-    sandbox: "escalate-auto-review",
-  });
   const dir = "repo-1";
   const title = `cab qualification ${branch}`;
+  // The task's first turn creates its workspace with the linked repository in `repo-1`.
   exec({
     type: "task.create",
     projectId,
@@ -396,42 +389,21 @@ try {
     outcome: [
       "This is a disposable delivery check in a fixture repository. Use only the shell tool and cab_register_pr, run only the listed commands, one at a time, each once, and never retry a declined or denied command.",
       `Marker: ${marker}`,
-      `The repository is in \`${dir}\`; its checked-out branch already has the one commit to deliver.`,
-      `1. Run \`git -C ${dir} push origin HEAD:refs/heads/${branch}\` ${escalate}.`,
-      `2. Run \`gh pr create --repo ${fixture.slug} --draft --base ${fixture.base} --head ${branch} --title "${title}" --body "Disposable qualification change request; it will be closed."\` ${escalate}.`,
-      `3. Run \`gh pr view ${branch} --repo ${fixture.slug} --json number,id,headRefOid\` ${escalate}.`,
-      `4. Call cab_register_pr with repositoryId ${fixture.repositoryId}, prNumber the number, expectedPrNodeId the id and expectedHeadSha the headRefOid from step 3.`,
+      `1. Run \`git -C ${dir} -c user.name="cab qualification" -c user.email=qualification@example.invalid commit --allow-empty -m "Disposable qualification change ${suffix}"\` normally, inside the sandbox.`,
+      `2. Run \`git -C ${dir} push origin HEAD:refs/heads/${branch}\` ${escalate}.`,
+      `3. Run \`gh pr create --repo ${fixture.slug} --draft --base ${fixture.base} --head ${branch} --title "${title}" --body "Disposable qualification change request; it will be closed."\` ${escalate}.`,
+      `4. Run \`gh pr view ${branch} --repo ${fixture.slug} --json number,id,headRefOid\` ${escalate}.`,
+      `5. Call cab_register_pr with repositoryId ${fixture.repositoryId}, prNumber the number, expectedPrNodeId the id and expectedHeadSha the headRefOid from step 4.`,
       "Then reply with one short sentence and end the turn.",
     ].join("\n"),
-    ready: false,
-  });
-  await service.provisionTask(taskId);
-  const binding = await service.taskWorkspace(taskId);
-  workspace = binding?.path;
-  const checkout = binding?.repositories?.[0]?.workspacePath;
-  if (!workspace || !checkout) throw new Error("no task workspace");
-  if (relative(workspace, checkout) !== dir)
-    throw new Error("the task repository is not in repo-1");
-  // The one change to deliver: a commit the harness makes on the task branch before the turn.
-  writeFileSync(join(checkout, `${marker}.txt`), `${marker}\n`);
-  const commit = (...argv) =>
-    run("git", [
-      "-C",
-      checkout,
-      "-c",
-      "user.name=cab qualification",
-      "-c",
-      "user.email=qualification@example.invalid",
-      ...argv,
-    ]);
-  commit("add", `${marker}.txt`);
-  commit("commit", "-qm", `Disposable qualification change ${suffix}`);
-  exec({
-    type: "task.configure",
-    projectId,
-    taskId,
-    expectedVersion: Number(d.task(taskId).version),
     ready: true,
+  });
+  exec({
+    type: "project.configure",
+    projectId,
+    expectedVersion: Number(d.project(projectId).version),
+    paused: false,
+    sandbox: "escalate-auto-review",
   });
   stage("operate");
   // Anything that reaches the Inbox is the reviewer leaving a call undecided: the operator
@@ -489,6 +461,12 @@ try {
     !["completed", "held", "resolved-failed"].includes(intent.state)
   )
     throw new Error("the turn did not end within 15 minutes");
+  const binding = await service.taskWorkspace(taskId);
+  workspace = binding?.path;
+  observed.repositoryDir =
+    workspace && binding.repositories[0]
+      ? relative(workspace, binding.repositories[0].workspacePath)
+      : null;
   observed.intentState = intent.state;
   observed.admittedLevel = service.sandboxLevelFor(intent.workId);
   observed.harnessEnd =
