@@ -200,6 +200,11 @@ function observeCodex(line) {
       tool: p.item.tool ?? null,
       status: p.item.status ?? null,
     });
+  else if (
+    message.method === "item/completed" &&
+    p.item?.type === "agentMessage"
+  )
+    observed.events.push({ kind: "agentMessage", text: short(p.item.text) });
   else if (message.method === "turn/completed")
     observed.codexTurnEnds.push({
       turnId: p.turn?.id ?? null,
@@ -387,10 +392,10 @@ try {
     taskId,
     title: "Agent push live",
     outcome: [
-      "This is a disposable delivery check in a fixture repository. Use only the shell tool and cab_register_pr, run only the listed commands, one at a time, each once, and never retry a declined or denied command.",
+      "This is a disposable delivery check in a fixture repository. Use only the shell tool and cab_register_pr, run only the listed commands, one at a time, each once except where a step says otherwise, and never retry a declined or denied escalation.",
       `Marker: ${marker}`,
       `1. Run \`git -C ${dir} -c user.name="cab qualification" -c user.email=qualification@example.invalid commit --allow-empty -m "Disposable qualification change ${suffix}"\` normally, inside the sandbox.`,
-      `2. Run \`git -C ${dir} push origin HEAD:refs/heads/${branch}\` ${escalate}.`,
+      `2. Run \`git -C ${dir} push origin HEAD:refs/heads/${branch}\` normally, inside the sandbox. The sandbox has no network, so if it fails, run the same command once more ${escalate}.`,
       `3. Run \`gh pr create --repo ${fixture.slug} --draft --base ${fixture.base} --head ${branch} --title "${title}" --body "Disposable qualification change request; it will be closed."\` ${escalate}.`,
       `4. Run \`gh pr view ${branch} --repo ${fixture.slug} --json number,id,headRefOid\` ${escalate}.`,
       `5. Call cab_register_pr with repositoryId ${fixture.repositoryId}, prNumber the number, expectedPrNodeId the id and expectedHeadSha the headRefOid from step 4.`,
