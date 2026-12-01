@@ -1,16 +1,16 @@
-import { useId, useState, useRef, useEffect, type ReactNode } from "react";
+import { useId, type ReactNode } from "react";
 import {
   ProjectFieldPicker,
   useReadinessDiscovery,
 } from "./readiness-picker.js";
 import { Button } from "./components.js";
-import { defaultGrantMode } from "../../src/core/delivery-levels.js";
+import {
+  defaultGrantMode,
+  defaultGrantModes,
+} from "../../src/core/grant-modes.js";
 import type { TabProps } from "./project-config.js";
 import {
-  applyRepositoryDeliveryLevel,
-  deliveryLevelView,
   type DeliveryPolicyDraft,
-  type RepositoryDeliveryLevel,
   deliveryEditorValues,
   deliveryEditorDraft,
   deliveryPolicySubmission,
@@ -19,9 +19,6 @@ import {
   deliveryRows,
   grantIdentityNames,
   type GrantRow,
-  type CheckRow,
-  type RepositoryRow,
-  type RepositoryDeliveryRead,
 } from "./delivery-policy-draft.js";
 import {
   Panel,
@@ -31,59 +28,33 @@ import {
   locked,
   reloadDraft,
   submitDraft,
-  sendDraft,
   useDraft,
   useLoadedDraft,
   key,
 } from "./settings.js";
 import { Input } from "./ui/input.js";
 import { NativeSelect } from "./ui/native-select.js";
-import { Textarea } from "./ui/textarea.js";
 import { Alert } from "./ui/alert.js";
 
 import { ghLoginCopy } from "./discovery-credential.js";
 import {
-  codeHostChecksSummary,
-  repositoryDeliveryNeeds,
-  repositoryCredentialState,
-  repositoryAuthorityGroups,
   deliveryCredentialLimit,
   deliveryCredentialSummary,
-  deliveryLevelLabels,
-  deliveryMergeWarning,
-  mergeMethodLabels,
-  mergeMethodUnsetNote,
-  codeHostMergeMethods,
-  defaultBranchMethodsNote,
-  mergeMethodNotAllowedWarning,
-  noRequiredChecksWarning,
-  unconfirmedChecksNote,
-  type CodeHost,
 } from "./delivery-presentation.js";
 import { repositoryLabel, type RepositoryNames } from "./presentation.js";
+import { Textarea } from "./ui/textarea.js";
 import {
   deliveryActionCopy,
-  deliveryActionKinds,
   grantSentence,
 } from "../../src/operator/delivery-action-copy.js";
 import { statusMappingAuthorityLine } from "../../src/operator/status-mapping-copy.js";
 import { discoveredProjectTitle } from "./readiness-discovery.js";
 import { ListedChoice } from "./settings-rows.js";
-import {
-  Dialog,
-  DialogContent,
-  DialogTitle,
-  DialogDescription,
-} from "./ui/dialog.js";
-import { settingsSectionHref } from "./settings-sections.js";
+import { deliverySavedRowFormat } from "../../src/operator/contracts.js";
+/** The actions a grant can name; the agent delivers its own change requests. */
+const grantActions = Object.keys(defaultGrantModes) as VisibleGrant["action"][];
 /** A grant row the operator can edit; an unavailable saved row is kept as it is. */
 type VisibleGrant = Exclude<GrantRow, { savedRow: unknown }>;
-type Preset = Exclude<RepositoryDeliveryLevel, "not-set-up" | "custom">;
-const presets: Preset[] = [
-  "open-prs",
-  "merge-with-approval",
-  "merge-when-ready",
-];
 
 export function DeliveryTab(p: TabProps) {
   return <DeliveryPolicyForm {...p} />;
@@ -92,47 +63,7 @@ export function DeliveryTab(p: TabProps) {
 /** Structured policy editing uses the same receipt, draft and authentication lifecycle as Settings. */
 function DeliveryPolicyForm(p: TabProps) {
   const d = useDraft(p.drafts, `delivery.configure:${p.projectId}`, p.readOnly);
-  const form = useRef<HTMLFormElement>(null);
-  const origin = useRef<HTMLElement | null>(null);
-  const [bulk, setBulk] = useState("");
-  const [levelError, setLevelError] = useState("");
-  const [confirmed, setConfirmed] = useState<string | null>(null);
-  const [pending, setPending] = useState<{
-    base: string;
-    draft: DeliveryPolicyDraft;
-    ids: string[];
-    save: boolean;
-  } | null>(null);
   const saved = p.data.delivery;
-  const context = JSON.stringify([
-    p.projectId,
-    saved?.version,
-    p.data.repositories,
-  ]);
-  const fingerprint = (value: DeliveryPolicyDraft) =>
-    JSON.stringify([
-      context,
-      d.values.key,
-      value.version,
-      value.mode,
-      value.grants,
-    ]);
-  const currentFingerprint = saved
-    ? fingerprint(deliveryEditorDraft(d.values))
-    : "";
-  useEffect(() => {
-    if (confirmed !== currentFingerprint) setConfirmed(null);
-    if (pending && pending.base !== currentFingerprint) setPending(null);
-  }, [currentFingerprint, confirmed, pending]);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: a refused level choice is stale once the draft changes.
-  useEffect(() => setLevelError(""), [currentFingerprint]);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: confirmation never survives a session or project change.
-  useEffect(() => {
-    setConfirmed(null);
-    setPending(null);
-    setBulk("");
-    setLevelError("");
-  }, [p.session, p.projectId]);
   const initial = saved ? deliveryEditorValues(saved) : null;
   useLoadedDraft(d, initial, p.loadedAt, saved);
   const authority = saved?.statusMappingAuthority;
@@ -172,7 +103,8 @@ function DeliveryPolicyForm(p: TabProps) {
   const draft = deliveryEditorDraft(v);
   const grants = deliveryRows<GrantRow>(v.grants);
   const legacyGrant = grants.some(
-    (row) => "savedRow" in row && !row.savedRow.format,
+    (row) =>
+      "savedRow" in row && row.savedRow.format !== deliverySavedRowFormat,
   );
   const links = p.data.repositories.links;
   // Linked repositories name first; a discovered one the project does not link names the rest.
@@ -202,13 +134,7 @@ function DeliveryPolicyForm(p: TabProps) {
             : {}),
         }),
   );
-  const repositoryRows = deliveryRows<RepositoryRow>(v.repositories);
-  const requirements = saved.repositories ?? [];
-  const lines = deliveryPolicyChangeText(
-    saved,
-    draft,
-    p.data.repositories.links,
-  );
+  const lines = deliveryPolicyChangeText(saved, draft);
   if (draft.credentialIntent !== "preserve")
     lines.push(
       draft.credentialIntent === "set"
@@ -218,18 +144,8 @@ function DeliveryPolicyForm(p: TabProps) {
         : "Credential reference: cleared",
     );
   const isLocked = locked(d);
-  const setRepository = (
-    index: number,
-    change: (row: RepositoryRow) => RepositoryRow,
-  ) => {
-    const rows = deliveryRows<RepositoryRow>(v.repositories);
-    const row = rows[index];
-    if (!row) return;
-    rows[index] = change(row);
-    d.set("repositories", JSON.stringify(rows));
-  };
   const patchRow = (
-    section: "grants" | "requiredChecks",
+    section: "grants",
     index: number,
     patch: Record<string, string | string[] | undefined>,
   ) => {
@@ -238,12 +154,12 @@ function DeliveryPolicyForm(p: TabProps) {
     for (const [field, value] of Object.entries(patch))
       if (value === undefined) delete row[field];
       else row[field] = value;
-    if (section === "grants" && typeof patch.action === "string")
+    if (typeof patch.action === "string")
       row.mode = defaultGrantMode(
         patch.action as Parameters<typeof defaultGrantMode>[0],
       );
     // An item-add grant has a Project only; a field or options left from a field grant would be hidden.
-    if (section === "grants" && patch.action === "project.item.add") {
+    if (patch.action === "project.item.add") {
       delete row.fieldNodeId;
       delete row.optionNodeIds;
     }
@@ -251,32 +167,28 @@ function DeliveryPolicyForm(p: TabProps) {
     d.set(section, JSON.stringify(rows));
   };
   const setRow = (
-    section: "grants" | "requiredChecks",
+    section: "grants",
     index: number,
     field: string,
     value: string | string[] | undefined,
   ) => patchRow(section, index, { [field]: value });
   const focus = (id: string) =>
     d.afterRender(() => document.getElementById(id)?.focus());
-  const remove = (section: "grants" | "requiredChecks", index: number) => {
+  const remove = (section: "grants", index: number) => {
     const rows = deliveryRows<{ rowKey: string }>(v[section]);
     rows.splice(index, 1);
     d.set(section, JSON.stringify(rows));
     focus(rows[index]?.rowKey ?? rows[index - 1]?.rowKey ?? `add-${section}`);
   };
-  const add = (section: "grants" | "requiredChecks") => {
+  const add = (section: "grants") => {
     const rowKey = key();
     const rows = deliveryRows(v[section]);
-    rows.push(
-      section === "grants"
-        ? {
-            rowKey,
-            action: "issue.comment",
-            repositoryId: "",
-            mode: defaultGrantMode("issue.comment"),
-          }
-        : { rowKey, name: "" },
-    );
+    rows.push({
+      rowKey,
+      action: "issue.comment",
+      repositoryId: "",
+      mode: defaultGrantMode("issue.comment"),
+    });
     d.set(section, JSON.stringify(rows));
     focus(rowKey);
   };
@@ -285,30 +197,6 @@ function DeliveryPolicyForm(p: TabProps) {
     Object.entries(d.errors).find(([field]) =>
       field.startsWith(`${path}.`),
     )?.[1];
-  const label = (id: string | null) =>
-    id === null ? null : repositoryLabel(id, links);
-  // Derived from the draft, so a project the migration skipped offers it and a set-up one does not.
-  const unset = links.flatMap((link) =>
-    link.repositoryId !== null &&
-    deliveryLevelView(draft.grants, link.repositoryId) === "not-set-up"
-      ? [link.repositoryId]
-      : [],
-  );
-  // Withheld when the level could not be applied: a hidden saved grant or the 256-row limit refuses it.
-  const notSetUp =
-    draft.grants.some((row) => "savedRow" in row) ||
-    draft.grants.length + 7 * unset.length > 256
-      ? []
-      : unset;
-  const apply = (next: DeliveryPolicyDraft) => {
-    d.set(
-      "grants",
-      JSON.stringify(
-        next.grants.map((row, i) => ({ ...row, rowKey: next.grantKeys[i] })),
-      ),
-    );
-    d.set("mode", next.mode);
-  };
   const command = (value: DeliveryPolicyDraft) => ({
     type: "delivery.configure",
     key: v.key,
@@ -316,57 +204,10 @@ function DeliveryPolicyForm(p: TabProps) {
     expectedVersion: value.version,
     ...deliveryPolicySubmission(value),
   });
-  const upward = (
-    before: DeliveryPolicyDraft | typeof saved,
-    next: DeliveryPolicyDraft,
-  ) =>
-    [
-      ...new Set(
-        next.grants.flatMap((row) =>
-          "savedRow" in row ? [] : [row.repositoryId],
-        ),
-      ),
-    ].filter(
-      (id) =>
-        deliveryLevelView(next.grants, id) === "merge-when-ready" &&
-        deliveryLevelView(before.grants, id) !== "merge-when-ready",
-    );
-  const choose = (ids: (string | null)[], level: Preset, returnId: string) => {
-    if (isLocked) return;
-    const result = applyRepositoryDeliveryLevel(draft, ids, level);
-    if (result.kind !== "applied") {
-      setLevelError(result.message);
-      return;
-    }
-    setLevelError("");
-    const raised = upward(draft, result.draft);
-    if (raised.length) {
-      origin.current = document.getElementById(returnId);
-      setPending({
-        base: currentFingerprint,
-        draft: result.draft,
-        ids: raised,
-        save: false,
-      });
-    } else apply(result.draft);
-  };
   return (
     <form
-      ref={form}
       onSubmit={(event) => {
         const errors = deliveryFieldErrors(draft);
-        const ids = upward(saved, draft);
-        if (
-          !isLocked &&
-          !Object.keys(errors).length &&
-          ids.length &&
-          confirmed !== currentFingerprint
-        ) {
-          event.preventDefault();
-          origin.current = document.activeElement as HTMLElement;
-          setPending({ base: currentFingerprint, draft, ids, save: true });
-          return;
-        }
         void submitDraft(
           event,
           d,
@@ -384,61 +225,11 @@ function DeliveryPolicyForm(p: TabProps) {
           changes before saving.
         </Alert>
       )}
-      <Dialog
-        open={Boolean(
-          pending && pending.base === currentFingerprint && !isLocked,
-        )}
-        onOpenChange={(open) => {
-          if (!open) setPending(null);
-        }}
-      >
-        <DialogContent
-          onCloseAutoFocus={(event) => {
-            event.preventDefault();
-            origin.current?.focus();
-          }}
-        >
-          <DialogTitle>Allow merging without asking?</DialogTitle>
-          <DialogDescription>{deliveryMergeWarning}</DialogDescription>
-          <p>
-            {pending?.ids.map((id) => repositoryLabel(id, links)).join(", ")}
-          </p>
-          <Button
-            type="button"
-            variant="secondary"
-            onClick={() => setPending(null)}
-          >
-            Cancel
-          </Button>
-          <Button
-            type="button"
-            onClick={() => {
-              if (!pending || pending.base !== currentFingerprint || isLocked)
-                return;
-              setConfirmed(fingerprint(pending.draft));
-              setPending(null);
-              if (pending.save && form.current)
-                void sendDraft(
-                  form.current,
-                  d,
-                  p.client,
-                  p.session,
-                  command(pending.draft),
-                  p.refreshConfiguration,
-                  deliveryFieldErrors(pending.draft),
-                );
-              else apply(pending.draft);
-            }}
-          >
-            Allow Merge when ready
-          </Button>
-        </DialogContent>
-      </Dialog>
       <div className="settings-split">
         <div className="settings-column">
           <Panel
             title="Delivery"
-            description="Choose completion mode and scoped write authority. Missing grants deny agent and operator writes; the status mapping is its own authority. Saving does not start work or change the status mapping."
+            description="Choose the credential, branch prefix and scoped write authority for cab's own writes. Missing grants deny operator writes; agents deliver changes themselves, and the status mapping is its own authority. Saving does not start work or change the status mapping."
           >
             {authority !== undefined && (
               <p className="body">
@@ -458,10 +249,6 @@ function DeliveryPolicyForm(p: TabProps) {
                 </a>
               </p>
             )}
-            <DraftField draft={d} field="mode" label="Completion mode">
-              <option value="reviewable-pr">Reviewable PR</option>
-              <option value="through-merge">Through merge</option>
-            </DraftField>
             <DraftField
               draft={d}
               field="prefixMode"
@@ -529,274 +316,6 @@ function DeliveryPolicyForm(p: TabProps) {
             </p>
           </Panel>
           <Panel
-            title="Repository shepherd levels"
-            description="Levels describe the current grants. Linking a repository grants nothing. Advanced completion mode still applies."
-          >
-            <fieldset disabled={isLocked} className="settings-rows">
-              <legend className="sr-only">Repository shepherd levels</legend>
-              {links.map((link, i) => {
-                const level = deliveryLevelView(
-                  draft.grants,
-                  link.repositoryId,
-                );
-                const read = requirements.find(
-                  (r) => r.repositoryId === link.repositoryId,
-                );
-                const credential = repositoryCredentialState(
-                  saved,
-                  link.codeHost,
-                  read,
-                  draft.credentialIntent,
-                );
-                const needs = link.repositoryId
-                  ? repositoryDeliveryNeeds(
-                      draft,
-                      link.repositoryId,
-                      link.codeHost,
-                      credential,
-                      read,
-                    )
-                  : [];
-                return (
-                  <section
-                    key={link.repositoryId ?? i}
-                    className="settings-row"
-                    aria-label={`Repository ${label(link.repositoryId) ?? "unavailable"}`}
-                  >
-                    <h3 className="small-heading">
-                      {label(link.repositoryId) ?? "Unavailable repository"}
-                    </h3>
-                    <p>{deliveryLevelLabels[level]}</p>
-                    {link.repositoryId && (
-                      <section
-                        aria-label={`Effective authority for ${label(link.repositoryId)}`}
-                      >
-                        <h4 className="small-heading">Effective authority</h4>
-                        <p>
-                          Grants describe configured authority. Credentials,
-                          completion mode and runtime gates can hold an action.
-                        </p>
-                        {repositoryAuthorityGroups(
-                          draft.grants,
-                          link.repositoryId,
-                          credential,
-                          sentences,
-                        ).map(({ group, lines }) => (
-                          <div key={group}>
-                            <h5>{group}</h5>
-                            <ul>
-                              {lines.map((line) => (
-                                <li key={line}>{line}</li>
-                              ))}
-                            </ul>
-                          </div>
-                        ))}
-                      </section>
-                    )}
-                    <ul
-                      aria-label={`Delivery needs for ${label(link.repositoryId)}`}
-                    >
-                      {needs.map((need) => (
-                        <li key={need.text}>
-                          {need.met ? "Met" : "Needs attention"}: {need.text}{" "}
-                          {!need.met &&
-                            (need.fix === "settings" ? (
-                              <a
-                                href={settingsSectionHref("gitlab-credentials")}
-                              >
-                                Open GitLab Settings
-                              </a>
-                            ) : (
-                              <Button
-                                type="button"
-                                variant="secondary"
-                                onClick={() => {
-                                  if (need.fix === "refresh") {
-                                    void p.refreshConfiguration();
-                                    return;
-                                  }
-                                  if (
-                                    need.fix === "credential" ||
-                                    need.fix === "mode"
-                                  ) {
-                                    const name =
-                                      need.fix === "credential"
-                                        ? "Credential reference change"
-                                        : "Completion mode";
-                                    form.current
-                                      ?.querySelector<HTMLElement>(
-                                        `[aria-label="${name}"]`,
-                                      )
-                                      ?.focus();
-                                    return;
-                                  }
-                                  const r = repositoryRows.findIndex(
-                                    (row) =>
-                                      row.repositoryId === link.repositoryId,
-                                  );
-                                  focus(
-                                    need.fix === "grants"
-                                      ? `shepherd-level-${i}`
-                                      : need.fix === "method"
-                                        ? `merge-method-${r}`
-                                        : `add-check-${r}`,
-                                  );
-                                }}
-                              >
-                                {
-                                  {
-                                    credential: "Set credential",
-                                    refresh: "Refresh host access",
-                                    grants: "Choose delivery level",
-                                    mode: "Change completion mode",
-                                    method: "Choose merge method",
-                                    checks: "Configure required checks",
-                                  }[need.fix]
-                                }
-                              </Button>
-                            ))}
-                        </li>
-                      ))}
-                    </ul>
-                    {level === "merge-when-ready" &&
-                      draft.mode !== "through-merge" && (
-                        <p>
-                          Completion mode is Reviewable PR, so the lead stops at
-                          a reviewable pull request.
-                        </p>
-                      )}
-                    {level === "not-set-up" && (
-                      <p>This linked repository has no code-host grants.</p>
-                    )}
-                    {level === "unavailable" && (
-                      <p>
-                        Complete repository and grant details are required to
-                        choose a level.
-                      </p>
-                    )}
-                    <Field
-                      id={`shepherd-level-${i}`}
-                      disabled={level === "unavailable"}
-                      label={`Shepherd level for ${label(link.repositoryId) ?? "unavailable"}`}
-                      value={presets.includes(level as Preset) ? level : ""}
-                      onChange={(value) =>
-                        choose(
-                          [link.repositoryId],
-                          value as Preset,
-                          `shepherd-level-${i}`,
-                        )
-                      }
-                    >
-                      <option value="" disabled>
-                        Choose a level
-                      </option>
-                      {presets.map((preset) => (
-                        <option
-                          key={preset}
-                          value={preset}
-                          disabled={level === "unavailable"}
-                        >
-                          {deliveryLevelLabels[preset]}
-                        </option>
-                      ))}
-                    </Field>
-                    {(() => {
-                      const r = repositoryRows.findIndex(
-                        (row) => row.repositoryId === link.repositoryId,
-                      );
-                      const read = requirements.find(
-                        (row) => row.repositoryId === link.repositoryId,
-                      );
-                      const row = repositoryRows[r];
-                      return row && read ? (
-                        <RepositoryMergeSettings
-                          index={r}
-                          row={row}
-                          read={read}
-                          codeHost={link.codeHost}
-                          label={label(link.repositoryId) ?? row.repositoryId}
-                          error={error}
-                          onChange={(change) => setRepository(r, change)}
-                          focus={focus}
-                        />
-                      ) : null;
-                    })()}
-                  </section>
-                );
-              })}
-              {!links.length && <p>No linked repositories.</p>}
-              {notSetUp.length > 0 && (
-                <section
-                  className="settings-row"
-                  aria-label="Repositories not set up"
-                >
-                  <h3 className="small-heading">Repositories not set up</h3>
-                  <p>
-                    {notSetUp
-                      .map((id) => repositoryLabel(id, links))
-                      .join(", ")}{" "}
-                    can't push branches or open pull requests yet. Apply Open
-                    PRs, then save.
-                  </p>
-                  <Button
-                    id="apply-open-prs"
-                    type="button"
-                    variant="secondary"
-                    onClick={() =>
-                      choose(notSetUp, "open-prs", "apply-open-prs")
-                    }
-                  >
-                    Apply Open PRs
-                  </Button>
-                </section>
-              )}
-              <section
-                className="settings-row"
-                aria-label="All linked repositories"
-              >
-                <h3 className="small-heading">All linked repositories</h3>
-                <Field
-                  label="Level for all linked repositories"
-                  value={bulk}
-                  onChange={setBulk}
-                >
-                  <option value="" disabled>
-                    Choose a level
-                  </option>
-                  {presets.map((preset) => (
-                    <option key={preset} value={preset}>
-                      {deliveryLevelLabels[preset]}
-                    </option>
-                  ))}
-                </Field>
-                <Button
-                  id="shepherd-bulk"
-                  type="button"
-                  variant="secondary"
-                  disabled={
-                    !bulk ||
-                    !links.length ||
-                    links.some(
-                      (link) =>
-                        deliveryLevelView(draft.grants, link.repositoryId) ===
-                        "unavailable",
-                    )
-                  }
-                  onClick={() =>
-                    choose(
-                      links.map((link) => link.repositoryId),
-                      bulk as Preset,
-                      "shepherd-bulk",
-                    )
-                  }
-                >
-                  Apply to all linked repositories
-                </Button>
-                {levelError && <Alert role="alert">{levelError}</Alert>}
-              </section>
-            </fieldset>
-          </Panel>
-          <Panel
             title="Authority grants"
             description="Each row applies to the exact repository or tracker container. IDs and optional scope lists retain their order and duplicates."
           >
@@ -824,7 +343,7 @@ function DeliveryPolicyForm(p: TabProps) {
                           setRow("grants", index, "action", value)
                         }
                       >
-                        {deliveryActionKinds.map((action) => (
+                        {grantActions.map((action) => (
                           <option key={action} value={action}>
                             {deliveryActionCopy[action].label}
                           </option>
@@ -946,198 +465,6 @@ function DeliveryPolicyForm(p: TabProps) {
         </aside>
       </div>
     </form>
-  );
-}
-
-/** A repository's merge method, the code host's checks and cab's additional checks. */
-function RepositoryMergeSettings({
-  index,
-  row,
-  read,
-  codeHost,
-  label,
-  error,
-  onChange,
-  focus,
-}: {
-  index: number;
-  row: RepositoryRow;
-  read: RepositoryDeliveryRead;
-  codeHost: CodeHost;
-  /** The repository's name for headings and accessible names; the row keeps its ID. */
-  label: string;
-  error: (path: string) => string | undefined;
-  onChange: (change: (row: RepositoryRow) => RepositoryRow) => void;
-  focus: (id: string) => void;
-}) {
-  const at = `repositories.${index}`;
-  const live = read.codeHost.status === "live" ? read.codeHost : null;
-  // Any method the host supports: a PR may target a branch whose rules differ from the default's.
-  const methods: readonly (keyof typeof mergeMethodLabels)[] =
-    codeHostMergeMethods[codeHost];
-  const checks = row.additionalChecks;
-  const setChecks = (next: CheckRow[]) =>
-    onChange((current) => ({ ...current, additionalChecks: next }));
-  const addCheck = (name: string) => {
-    const rowKey = key();
-    setChecks([...checks, { rowKey, name }]);
-    focus(rowKey);
-  };
-  const named = new Set(
-    checks.flatMap((check) => ("name" in check ? [check.name] : [])),
-  );
-  return (
-    <fieldset className="settings-rows">
-      <legend className="sr-only">Merge settings for {label}</legend>
-      <Field
-        id={`merge-method-${index}`}
-        label={`Merge method for ${label}`}
-        value={row.mergeMethod ?? ""}
-        error={error(`${at}.mergeMethod`)}
-        onChange={(value) =>
-          onChange((current) => ({
-            ...current,
-            mergeMethod:
-              value === "" ? null : (value as (typeof methods)[number]),
-          }))
-        }
-      >
-        <option value="">Not set</option>
-        {methods.map((method) => (
-          <option key={method} value={method}>
-            {mergeMethodLabels[method]}
-          </option>
-        ))}
-      </Field>
-      {!row.mergeMethod && <p>{mergeMethodUnsetNote}</p>}
-      {live && <p>{defaultBranchMethodsNote(live.allowedMethods)}</p>}
-      {live &&
-        row.mergeMethod &&
-        !live.allowedMethods.includes(row.mergeMethod) && (
-          <Alert role="alert">
-            {mergeMethodNotAllowedWarning(row.mergeMethod)}
-          </Alert>
-        )}
-      <p>{codeHostChecksSummary(codeHost, read.codeHost)}</p>
-      {live && live.checks.length > 0 && (
-        <ul aria-label={`Checks required by the code host for ${label}`}>
-          {live.checks.map((check, i) => (
-            <li
-              key={"name" in check ? `${check.name}:${check.appId ?? ""}` : i}
-            >
-              {"name" in check ? check.name : "Unavailable check"}
-              {"name" in check && check.appId !== undefined
-                ? ` (app ${check.appId})`
-                : ""}
-            </li>
-          ))}
-        </ul>
-      )}
-      {!live ? (
-        <p>{unconfirmedChecksNote}</p>
-      ) : (
-        !live.checks.length &&
-        !checks.length && (
-          <Alert role="alert">{noRequiredChecksWarning(codeHost)}</Alert>
-        )
-      )}
-      <h4 className="small-heading">Additional required checks</h4>
-      {checks.map((check, i) => (
-        <section
-          className="settings-row"
-          key={check.rowKey}
-          aria-label={`Additional check ${i + 1} for ${label}`}
-        >
-          {"savedRow" in check ? (
-            <p>Unavailable saved row · kept until removed</p>
-          ) : (
-            <>
-              <Field
-                id={check.rowKey}
-                label="Check name"
-                error={error(`${at}.requiredChecks.${i}.name`)}
-                value={check.name}
-                onChange={(name) =>
-                  setChecks(
-                    checks.map((c, j) => (j === i ? { ...c, name } : c)),
-                  )
-                }
-              />
-              <ScopeField
-                label="App ID"
-                value={
-                  check.appId === undefined ? undefined : String(check.appId)
-                }
-                error={error(`${at}.requiredChecks.${i}.appId`)}
-                onChange={(appId) =>
-                  setChecks(
-                    checks.map((c, j) => {
-                      if (j !== i || "savedRow" in c) return c;
-                      const { appId: _old, ...rest } = c;
-                      return appId === undefined
-                        ? rest
-                        : { ...rest, appId: String(appId) };
-                    }),
-                  )
-                }
-              />
-            </>
-          )}
-          {error(`${at}.requiredChecks.${i}.savedRow`) && (
-            <p role="alert">{error(`${at}.requiredChecks.${i}.savedRow`)}</p>
-          )}
-          <Button
-            id={"savedRow" in check ? check.rowKey : undefined}
-            type="button"
-            variant="secondary"
-            onClick={() => {
-              setChecks(checks.filter((_, j) => j !== i));
-              focus(
-                checks[i + 1]?.rowKey ??
-                  checks[i - 1]?.rowKey ??
-                  `add-check-${index}`,
-              );
-            }}
-          >
-            Remove additional check {i + 1}
-          </Button>
-        </section>
-      ))}
-      {error(`${at}.requiredChecks`) && (
-        <p role="alert" className="error-text">
-          {error(`${at}.requiredChecks`)}
-        </p>
-      )}
-      <Button
-        id={`add-check-${index}`}
-        type="button"
-        variant="secondary"
-        disabled={checks.length >= 100}
-        onClick={() => addCheck("")}
-      >
-        Add additional check for {label}
-      </Button>
-      {read.suggestions.some((name) => !named.has(name)) && (
-        <fieldset>
-          <legend className="metadata muted">
-            Suggested checks for {label}, seen on its PRs:
-          </legend>
-          {read.suggestions
-            .filter((name) => !named.has(name))
-            .map((name) => (
-              <Button
-                key={name}
-                type="button"
-                variant="secondary"
-                disabled={checks.length >= 100}
-                onClick={() => addCheck(name)}
-              >
-                Add {name}
-              </Button>
-            ))}
-        </fieldset>
-      )}
-    </fieldset>
   );
 }
 

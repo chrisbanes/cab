@@ -1104,7 +1104,6 @@ test("history capture and reads exclude every project's source and delivery refe
       actor: "operator",
       projectId,
       expectedVersion: f.service.delivery().configuration(projectId).version,
-      mode: "reviewable-pr",
       credentialRef: `env:${keys[index * 2 + 1]}`,
       grants: [],
     });

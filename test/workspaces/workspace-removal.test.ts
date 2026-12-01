@@ -218,10 +218,8 @@ async function world(
       key: randomUUID(),
       projectId,
       expectedVersion: f.service.delivery().configuration(projectId).version,
-      mode: "reviewable-pr",
       credentialRef: null,
       grants: grants.map((g) => ({ action: "branch.push", ...g })),
-      requiredChecks: [],
     } as never);
   grant(repositories.map((r) => ({ repositoryId: r.id, mode: "allow" })));
   const finish = (taskId: string, state: "done" | "cancelled" = "done") =>

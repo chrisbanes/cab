@@ -11,37 +11,25 @@ import {
   gitlabCompareUrl,
   OperatorApi,
 } from "../../src/standalone/operator-api.js";
-import { DatabaseSync } from "node:sqlite";
-import { absentBranchHead, DeliveryStore } from "../../src/core/delivery.js";
+import { absentBranchHead } from "../../src/core/delivery.js";
 import {
   DeliveryArgumentsError,
-  DeliveryCoordinator,
   deliveryInternalFailureText,
   deliveryToolFailureText,
 } from "../../src/standalone/delivery.js";
 import { DeliveryHoldError } from "../../src/core/domain-errors.js";
 import { z } from "zod";
-import { gitlabWorld } from "../fixtures/gitlab-delivery.js";
 
 test("scripted provider refuses unknown endpoints instead of forwarding fetch", async () => {
   const f = scriptedDeliveryProvider();
   await assert.rejects(
     () =>
-      f.provider.inspectPr(
-        {
-          repositoryId: "R1",
-          prNumber: 99,
-          expectedPrNodeId: "P99",
-          expectedHeadSha: f.state.head,
-        },
-        {
-          version: 1,
-          mode: "reviewable-pr",
-          credentialRef: null,
-          grants: [],
-          requiredChecks: [],
-        },
-      ),
+      f.provider.inspectPr({
+        repositoryId: "R1",
+        prNumber: 99,
+        expectedPrNodeId: "P99",
+        expectedHeadSha: f.state.head,
+      }),
     /Unhandled scripted endpoint/,
   );
   assert.equal(f.state.writes, 0);
@@ -363,10 +351,8 @@ for (const fault of [
           key: randomUUID(),
           projectId: f.projectId,
           expectedVersion: 2,
-          mode: "reviewable-pr",
           credentialRef: null,
           grants: [],
-          requiredChecks: [],
         });
       if (fault === "absent anchor")
         f.seedPersistedState((db) =>
@@ -543,56 +529,6 @@ test("a GitLab compare link names the link's verified project path and the outsi
     gitlabCompareUrl("group/app", last, absentBranchHead, host),
     null,
   );
-});
-
-test("a repository whose code host has no usable credential reads as credential-missing", async (t) => {
-  const w = await gitlabWorld(t, "allow", { credential: false });
-  try {
-    const read = (
-      await new OperatorApi(w.f.service, [
-        w.f.directory,
-      ]).readProjectConfiguration(w.f.projectId)
-    ).data.delivery!;
-    assert.deepEqual(read.repositories?.[0]?.codeHost, {
-      status: "unavailable",
-      reason: "credential-missing",
-    });
-    assert.equal(read.repositories?.[0]?.noRequiredChecks, null);
-  } finally {
-    await w.f.close();
-  }
-});
-
-test("a code-host requirements read that does not answer in time is unavailable with a timeout", async () => {
-  const db = new DatabaseSync(":memory:");
-  try {
-    const store = new DeliveryStore(db);
-    store.migrate();
-    const projectId = randomUUID();
-    const coordinator = new DeliveryCoordinator(store, {
-      providerFactories: {
-        github: () =>
-          ({
-            repositoryRequirements: () => new Promise(() => {}),
-          }) as never,
-        gitlab: () => ({}) as never,
-      },
-      codeHostOf: (_project: string, repositoryId: string) =>
-        repositoryId === "42"
-          ? { codeHost: "gitlab", host: "gitlab.example.com" }
-          : { codeHost: "github", host: "github.com" },
-    } as never);
-    assert.deepEqual(
-      await coordinator.repositoryRequirements(projectId, "R1", 10),
-      { status: "unavailable", reason: "timeout" },
-    );
-    assert.deepEqual(
-      await coordinator.repositoryRequirements(projectId, "42", 10),
-      { status: "unavailable", reason: "unsupported" },
-    );
-  } finally {
-    db.close();
-  }
 });
 
 test("delivery failure text caps validation and never echoes values or untyped messages", () => {

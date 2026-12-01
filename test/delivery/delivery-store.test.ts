@@ -2,14 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
-import {
-  DeliveryStore,
-  externalActionArgumentsSchema,
-  materialDigest,
-  repositoryDeliverySettings,
-  type PrDeliveryObservation,
-} from "../../src/core/delivery.js";
-import { DeliveryCoordinator } from "../../src/standalone/delivery.js";
+import { DeliveryStore, materialDigest } from "../../src/core/delivery.js";
 import { DomainStore } from "../../src/core/domain.js";
 import { Store } from "../../src/core/store.js";
 
@@ -70,11 +63,9 @@ test("immutable intents precede effects and reject denied, readiness, and change
       key: randomUUID(),
       projectId,
       expectedVersion: 1,
-      mode: "reviewable-pr",
       credentialRef: null,
       grants: [
         { action: "issue.comment", repositoryId: "R1", mode: "allow" },
-        { action: "issue.labels", repositoryId: "R1", mode: "allow" },
         {
           action: "project.field",
           repositoryId: "R1",
@@ -84,7 +75,6 @@ test("immutable intents precede effects and reject denied, readiness, and change
           optionNodeIds: ["O1", "O2"],
         },
       ],
-      requiredChecks: [],
     });
     const intent = delivery.prepareAction(
       { operationId, action },
@@ -208,345 +198,6 @@ test("immutable intents precede effects and reject denied, readiness, and change
   }
 });
 
-test("agents cannot change readiness labels or fields, and no readiness rule protects none", () => {
-  const db = new DatabaseSync(":memory:");
-  try {
-    new Store(db).ensureHost("test");
-    const domain = new DomainStore(db);
-    domain.migrate();
-    const projectId = randomUUID();
-    domain.execute({
-      type: "project.create",
-      actor: "operator",
-      key: randomUUID(),
-      projectId,
-      name: "A",
-      leadProfileId: null,
-    });
-    domain.execute({
-      type: "delivery.configure",
-      actor: "operator",
-      key: randomUUID(),
-      projectId,
-      expectedVersion: 1,
-      mode: "reviewable-pr",
-      credentialRef: null,
-      grants: [
-        { action: "issue.labels", repositoryId: "R1", mode: "allow" },
-        {
-          action: "project.field",
-          repositoryId: "R1",
-          mode: "allow",
-          projectNodeId: "P1",
-          fieldNodeId: "F1",
-          optionNodeIds: ["O1"],
-        },
-      ],
-      requiredChecks: [],
-    });
-    const delivery = new DeliveryStore(db);
-    delivery.migrate();
-    const binding = {
-      projectId,
-      taskId: randomUUID(),
-      taskVersion: 1,
-      assignmentId: randomUUID(),
-      assignmentVersion: 1,
-      workId: "work",
-      workRevision: 1,
-      conversationRevision: 1,
-    };
-    const target = { repositoryId: "R1", number: 1, nodeId: "I1" };
-    const labels = (add = ["ready"], remove: string[] = []) =>
-      delivery.authorize(
-        {
-          operationId: randomUUID(),
-          action: { kind: "issue.labels", target, add, remove },
-        },
-        binding,
-        false,
-      );
-    const field = () =>
-      delivery.authorize(
-        {
-          operationId: randomUUID(),
-          action: {
-            kind: "project.field",
-            target,
-            projectNodeId: "P1",
-            itemNodeId: "ITEM1",
-            fieldNodeId: "F1",
-            optionNodeId: "O1",
-          },
-        },
-        binding,
-        false,
-      );
-    assert.equal(domain.githubConfiguration(projectId).readiness, null);
-    labels();
-    field();
-    domain.execute({
-      type: "github.configure",
-      actor: "operator",
-      key: randomUUID(),
-      projectId,
-      expectedVersion: 1,
-      credentialRef: null,
-      selections: [],
-      readiness: {
-        mode: "any",
-        conditions: [
-          { kind: "label", operator: "has", name: "ready" },
-          {
-            kind: "project-field",
-            projectNodeId: "P1",
-            fieldNodeId: "F1",
-            operator: "in",
-            optionNodeIds: ["O2"],
-          },
-        ],
-      },
-    });
-    assert.throws(labels, /readiness labels/);
-    // GitHub matches label names case-insensitively, so a case variant is the same label.
-    assert.throws(() => labels(["Ready"]), /readiness labels/);
-    assert.throws(() => labels([], ["READY"]), /readiness labels/);
-    labels(["other"]);
-    assert.throws(field, /readiness fields/);
-    // Negated conditions protect their label and field the same way.
-    domain.execute({
-      type: "github.configure",
-      actor: "operator",
-      key: randomUUID(),
-      projectId,
-      expectedVersion: 2,
-      credentialRef: null,
-      selections: [],
-      readiness: {
-        mode: "all",
-        conditions: [
-          { kind: "label", operator: "lacks", name: "blocked" },
-          {
-            kind: "project-field",
-            projectNodeId: "P1",
-            fieldNodeId: "F1",
-            operator: "not-in",
-            optionNodeIds: ["O9"],
-          },
-        ],
-      },
-    });
-    labels(["ready"]);
-    assert.throws(() => labels([], ["blocked"]), /readiness labels/);
-    assert.throws(() => labels(["Blocked"]), /readiness labels/);
-    assert.throws(field, /readiness fields/);
-  } finally {
-    db.close();
-  }
-});
-
-test("review thread actions are granted per repository and bound to the task's observed PR thread", () => {
-  const db = new DatabaseSync(":memory:");
-  try {
-    new Store(db).ensureHost("test");
-    const domain = new DomainStore(db);
-    domain.migrate();
-    const projectId = randomUUID(),
-      taskId = randomUUID();
-    domain.execute({
-      type: "project.create",
-      actor: "operator",
-      key: randomUUID(),
-      projectId,
-      name: "A",
-      leadProfileId: null,
-    });
-    domain.execute({
-      type: "task.create",
-      actor: "operator",
-      key: randomUUID(),
-      projectId,
-      taskId,
-      title: "T",
-      outcome: "O",
-    });
-    const delivery = new DeliveryStore(db);
-    delivery.migrate();
-    const caller = {
-      projectId,
-      taskId,
-      taskVersion: 1,
-      assignmentId: randomUUID(),
-      assignmentVersion: 1,
-      workId: "work",
-      workRevision: 1,
-      conversationRevision: 1,
-    };
-    const target = {
-      repositoryId: "R1",
-      number: 7,
-      nodeId: "P7",
-      threadNodeId: "T1",
-    };
-    const reply = { kind: "pr.thread.reply" as const, target, body: "Fixed" };
-    const resolve = {
-      kind: "pr.thread.resolve" as const,
-      target,
-      expectedLatestCommentNodeId: "C1",
-    };
-    // Settles each prepared action so the next is not blocked by an unresolved one.
-    const prepare = (action: unknown, approved = false) => {
-      const record = delivery.prepareAction(
-        { operationId: randomUUID(), action },
-        caller,
-        approved,
-      );
-      if (record.state === "prepared")
-        delivery.recordObservation(record.operationId, {
-          state: "confirmed-failure",
-          reason: "test",
-          receipt: null,
-        });
-      return record;
-    };
-    const grants = (mode: "allow" | "approval", version: number) =>
-      domain.execute({
-        type: "delivery.configure",
-        actor: "operator",
-        key: randomUUID(),
-        projectId,
-        expectedVersion: version,
-        mode: "reviewable-pr",
-        credentialRef: null,
-        grants: (["pr.thread.reply", "pr.thread.resolve"] as const).map(
-          (action) => ({ action, repositoryId: "R1", mode }),
-        ),
-        requiredChecks: [],
-      });
-    const observation = {
-      repositoryId: "R1",
-      nodeId: "P7",
-      number: 7,
-      baseRef: "main",
-      headRef: "work",
-      headSha: "a".repeat(40),
-      baseSha: "b".repeat(40),
-      state: "OPEN",
-      draft: false,
-      merged: false,
-      reviewDecision: null,
-      checks: [],
-      mergeBlockers: [],
-      closedIssueNodeIds: [],
-      allowedMethods: ["squash"],
-      reviewThreads: [
-        {
-          nodeId: "T1",
-          isResolved: false,
-          firstCommentNodeId: "C1",
-          latestCommentNodeId: "C1",
-        },
-      ],
-    } satisfies PrDeliveryObservation;
-    for (const action of [reply, resolve])
-      assert.equal(prepare(action).state, "denied", "no grant");
-    grants("allow", 1);
-    for (const action of [reply, resolve])
-      assert.equal(prepare(action).state, "denied", "no PR binding");
-    delivery.registerPrWithinTransaction(
-      caller,
-      observation,
-      caller.assignmentId,
-    );
-    for (const action of [reply, resolve])
-      assert.equal(prepare(action).state, "prepared", "allow");
-    const operationId = randomUUID();
-    const prepared = delivery.prepareAction(
-      { operationId, action: reply },
-      caller,
-      false,
-    );
-    assert.throws(
-      () =>
-        delivery.prepareAction(
-          { operationId, action: { ...reply, body: "Other" } },
-          caller,
-          false,
-        ),
-      /different/,
-    );
-    assert.equal(
-      delivery.prepareAction({ operationId, action: reply }, caller, false)
-        .operationId,
-      prepared.operationId,
-    );
-    delivery.recordObservation(operationId, {
-      state: "confirmed-failure",
-      reason: "test",
-      receipt: null,
-    });
-    for (const other of [
-      { ...target, threadNodeId: "T_OTHER" },
-      { ...target, nodeId: "P8" },
-      { ...target, number: 8 },
-      { ...target, repositoryId: "R2" },
-    ])
-      for (const action of [reply, resolve])
-        assert.equal(
-          prepare({ ...action, target: other }).state,
-          "denied",
-          JSON.stringify(other),
-        );
-    grants("approval", 2);
-    for (const action of [reply, resolve]) {
-      assert.equal(prepare(action, false).state, "denied", "approval pending");
-      assert.equal(prepare(action, true).state, "prepared", "approved");
-    }
-    // Observations persisted before thread actions existed still parse and grant no thread.
-    const { reviewThreads: _omitted, ...legacy } = observation;
-    delivery.observePrWithinTransaction(taskId, legacy);
-    for (const action of [reply, resolve])
-      assert.equal(prepare(action, true).state, "denied", "legacy observation");
-    assert.throws(() =>
-      externalActionArgumentsSchema.parse({
-        operationId: randomUUID(),
-        action: { ...reply, body: "" },
-      }),
-    );
-    assert.throws(() =>
-      externalActionArgumentsSchema.parse({
-        operationId: randomUUID(),
-        action: { kind: resolve.kind, target },
-      }),
-    );
-    const coordinator = new DeliveryCoordinator(delivery, {
-      authorize: () => {},
-      approved: () => true,
-    });
-    const operator = {
-      actor: "operator" as const,
-      principal: "installation-operator" as const,
-      projectId,
-      taskId,
-      taskVersion: 1,
-      sourceId: randomUUID(),
-      sourceRevision: 1,
-      sourceDigest: "c".repeat(64),
-      sourceNodeId: "I7",
-      sourceRepositoryId: "R1",
-      policyVersion: 2,
-    };
-    for (const action of [reply, resolve])
-      assert.throws(
-        () =>
-          coordinator.submit({ operationId: randomUUID(), action }, operator),
-        /only permits issue\.comment/,
-      );
-  } finally {
-    db.close();
-  }
-});
-
 const PUB_P = "P_1",
   PUB_F = "F_1",
   PUB_READY = "O_READY",
@@ -635,11 +286,6 @@ function publicationWorld(options: { ready: boolean; grants?: boolean }) {
             fieldNodeId: PUB_F,
             optionNodeIds: [PUB_READY, PUB_OTHER],
           },
-          {
-            action: "issue.labels" as const,
-            repositoryId: "R_1",
-            mode: "allow" as const,
-          },
         ];
   domain.execute({
     type: "delivery.configure",
@@ -647,10 +293,8 @@ function publicationWorld(options: { ready: boolean; grants?: boolean }) {
     key: randomUUID(),
     projectId,
     expectedVersion: 1,
-    mode: "reviewable-pr",
     credentialRef: null,
     grants,
-    requiredChecks: [],
   });
   const sourceId = String(
     (
@@ -923,24 +567,7 @@ test("only the publication of a Ready task may write exactly the readiness label
       () => draft.delivery.authorize(field(PUB_READY), draft.caller, true),
       /readiness fields/,
     );
-    // The agent and bound-issue refusals are unchanged.
-    assert.throws(
-      () =>
-        draft.delivery.authorize(
-          {
-            operationId: randomUUID(),
-            action: {
-              kind: "issue.labels",
-              target: { repositoryId: "R_1", number: 7, nodeId: "I_7" },
-              add: ["ready"],
-              remove: [],
-            },
-          },
-          draft.runtime,
-          false,
-        ),
-      /readiness labels/,
-    );
+    // The agent refusal is unchanged.
     assert.throws(
       () => draft.delivery.authorize(field(PUB_READY), draft.runtime, false),
       /readiness fields/,
@@ -1111,99 +738,6 @@ test("a stored refused operation reads with or without its refusal reasons, and 
     w.db.close();
   }
 });
-test("a policy stored with a project-wide check list reads with no repository entries and applies it to every repository", () => {
-  const db = new DatabaseSync(":memory:");
-  try {
-    new Store(db).ensureHost("test");
-    const domain = new DomainStore(db);
-    domain.migrate();
-    const projectId = randomUUID();
-    domain.execute({
-      type: "project.create",
-      actor: "operator",
-      key: randomUUID(),
-      projectId,
-      name: "A",
-      leadProfileId: null,
-    });
-    const delivery = new DeliveryStore(db);
-    delivery.migrate();
-    db.prepare("INSERT INTO delivery_policies VALUES (?, ?, ?)").run(
-      projectId,
-      3,
-      JSON.stringify({
-        mode: "through-merge",
-        credentialRef: null,
-        grants: [],
-        requiredChecks: [{ name: "build" }],
-      }),
-    );
-    const policy = delivery.configuration(projectId);
-    assert.deepEqual(policy.repositories, []);
-    for (const repositoryId of ["R1", "42"])
-      assert.deepEqual(repositoryDeliverySettings(policy, repositoryId), {
-        mergeMethod: undefined,
-        cabChecks: [{ name: "build" }],
-      });
-    const configure = (repositories: unknown) =>
-      domain.execute({
-        type: "delivery.configure",
-        actor: "operator",
-        key: randomUUID(),
-        projectId,
-        expectedVersion: 3,
-        mode: "through-merge",
-        credentialRef: null,
-        grants: [],
-        requiredChecks: [],
-        repositories,
-      } as never);
-    assert.throws(
-      () =>
-        configure([
-          { repositoryId: "R1", requiredChecks: [] },
-          { repositoryId: "R1", mergeMethod: "squash", requiredChecks: [] },
-        ]),
-      /Each repository appears once/,
-    );
-    configure([
-      {
-        repositoryId: "R1",
-        mergeMethod: "squash",
-        requiredChecks: [{ name: "build" }],
-      },
-    ]);
-    const saved = delivery.configuration(projectId);
-    assert.deepEqual([saved.version, saved.requiredChecks], [4, []]);
-    assert.deepEqual(repositoryDeliverySettings(saved, "R1"), {
-      mergeMethod: "squash",
-      cabChecks: [{ name: "build" }],
-    });
-    assert.deepEqual(repositoryDeliverySettings(saved, "R2").cabChecks, []);
-    // A command that omits per-repository settings keeps the saved entries.
-    domain.execute({
-      type: "delivery.configure",
-      actor: "operator",
-      key: randomUUID(),
-      projectId,
-      expectedVersion: 4,
-      mode: "through-merge",
-      credentialRef: null,
-      grants: [],
-      requiredChecks: [{ name: "lint" }],
-    });
-    assert.deepEqual(
-      delivery.configuration(projectId).repositories,
-      saved.repositories,
-    );
-    assert.deepEqual(delivery.configuration(projectId).requiredChecks, [
-      { name: "lint" },
-    ]);
-  } finally {
-    db.close();
-  }
-});
-
 test("the store migration removes issue.status grants and keeps every other grant and the policy version", () => {
   const db = new DatabaseSync(":memory:");
   try {
@@ -1237,12 +771,9 @@ test("the store migration removes issue.status grants and keeps every other gran
       optionNodeIds: ["O"],
     };
     const policy = (grants: unknown[]) => ({
-      mode: "through-merge",
       credentialRef: "env:FIXTURE_DELIVERY",
       branchPrefix: "cab/",
       grants,
-      requiredChecks: [],
-      repositories: [],
     });
     const seed = (projectId: string, version: number, json: string) =>
       db

@@ -2166,15 +2166,15 @@ test("replacement composer owns recovery before a detached committed receipt or 
       // The composer is locked while it saves, so leaving it finds the expired session.
       const expired = page.waitForResponse(
         (r) =>
-          new URL(r.url()).pathname ===
-            `/api/operator/projects/${projectId}/configuration` &&
+          new URL(r.url()).pathname.startsWith("/api/operator/") &&
           r.status() === 401,
       );
       await page.getByRole("link", { name: /^Back to /, exact: false }).click();
+      // The replacement composer's first read finds the expired session.
+      await page.getByRole("link", { name: "New item", exact: true }).click();
       await expired;
       await page.getByLabel("Password", { exact: true }).fill(web.password);
       await page.getByRole("button", { name: "Sign in", exact: true }).click();
-      await page.getByRole("link", { name: "New item", exact: true }).click();
     }
     await page
       .getByRole("button", { name: "Check whether it saved", exact: true })

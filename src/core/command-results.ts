@@ -1,9 +1,8 @@
 import { z } from "zod";
 import {
   canonicalMaterial,
-  deliveryPolicySchema,
-  policyGrantSchema,
-  repositorySettingsSchema,
+  recordedGrantSchema,
+  recordedPolicySchema,
   retiredIssueStatusGrantSchema,
 } from "./delivery.js";
 import type { DomainCommand } from "./domain.js";
@@ -132,14 +131,13 @@ export const scheduleCommandResultSchema = z
   })
   .strict();
 
-export const deliveryCommandResultSchema = deliveryPolicySchema
+/** A `delivery.configure` result, as recorded now or by an earlier build (with a mode, checks and agents' grants). */
+export const deliveryCommandResultSchema = recordedPolicySchema
   .omit({ credentialRef: true })
   .extend({
     grants: z
-      .array(z.union([policyGrantSchema, retiredIssueStatusGrantSchema]))
+      .array(z.union([recordedGrantSchema, retiredIssueStatusGrantSchema]))
       .max(256),
-    // Results recorded before per-repository settings have none.
-    repositories: repositorySettingsSchema.optional(),
     /** The digest of the operator request a per-repository save recorded; never part of a receipt. */
     requestDigest: z
       .string()

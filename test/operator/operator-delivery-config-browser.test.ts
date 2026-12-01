@@ -42,171 +42,12 @@ const body = (page: Page) =>
     .then((r) => r.postDataJSON() as Record<string, unknown>);
 const grant = (page: Page, index = 1) =>
   page.getByRole("region", { name: `Grant ${index}`, exact: true });
-const check = (page: Page, index = 1) =>
-  page.getByRole("region", {
-    name: `Additional check ${index} for acme/atlas`,
-    exact: true,
-  });
-const addCheck = (page: Page) =>
-  page.getByRole("button", {
-    name: "Add additional check for acme/atlas",
-    exact: true,
-  });
 
-test("project warning clears after fixing delivery needs and returns when the host is unavailable", async (_t, journey) => {
-  const gh = createFakeGh();
-  journey.cleanup(async () => gh.close(), "fake-gh.close");
-  let hostAvailable = true;
-  const { page, ids } = await startSettings(
-    journey,
-    path,
-    undefined,
-    undefined,
-    {
-      serviceOptions: {
-        ghExecutable: gh.executable,
-        delivery: {
-          providerFactories: {
-            github: () =>
-              ({
-                repositoryRequirements: async () => {
-                  if (!hostAvailable) throw new Error("offline");
-                  return { hostChecks: [], allowedMethods: ["squash"] };
-                },
-              }) as never,
-          },
-        },
-      },
-    },
-  );
-  const projectUrl = new URL(`/projects/${ids.atlas}`, page.url()).href;
-  await page.goto(projectUrl);
-  await page
-    .getByText("The delivery agent has no confirmed usable repository.", {
-      exact: true,
-    })
-    .waitFor();
-  await page
-    .getByRole("link", { name: "Fix delivery setup", exact: true })
-    .click();
-  const needs = page.getByRole("list", {
-    name: "Delivery needs for acme/atlas",
-  });
-  await needs.getByText(/Cannot push branches/).waitFor();
-  await needs
-    .getByRole("button", { name: "Choose delivery level" })
-    .first()
-    .click();
-  assert.equal(
-    await levelControl(page).evaluate((el) => el === document.activeElement),
-    true,
-  );
-  await levelControl(page).selectOption("merge-with-approval");
-  await needs.getByText(/Choose a merge method below/).waitFor();
-  await needs.getByText(/No required checks/).waitFor();
-  const authority = page.getByRole("region", {
-    name: "Effective authority for acme/atlas",
-  });
-  await authority
-    .getByText(/Unavailable until credential is fixed.*Require approval: merge/)
-    .waitFor();
-  await grant(page, 1)
-    .getByLabel("Authority", { exact: true })
-    .selectOption("approval");
-  assert.equal(await levelControl(page).inputValue(), "");
-  await authority.getByText(/Require approval: push branches/).waitFor();
-  await levelControl(page).selectOption("merge-with-approval");
-  await page.getByLabel("Completion mode").selectOption("reviewable-pr");
-  await needs.getByRole("button", { name: "Change completion mode" }).click();
-  assert.equal(
-    await page
-      .getByLabel("Completion mode")
-      .evaluate((el) => el === document.activeElement),
-    true,
-  );
-  await page.getByLabel("Completion mode").selectOption("through-merge");
-  await needs.getByRole("button", { name: "Choose merge method" }).click();
-  assert.equal(
-    await page
-      .getByLabel("Merge method for acme/atlas", { exact: true })
-      .evaluate((el) => el === document.activeElement),
-    true,
-  );
-  await page
-    .getByLabel("Merge method for acme/atlas", { exact: true })
-    .selectOption("squash");
-  await needs
-    .getByRole("button", { name: "Configure required checks" })
-    .click();
-  assert.equal(
-    await addCheck(page).evaluate((el) => el === document.activeElement),
-    true,
-  );
-  await addCheck(page).click();
-  await check(page).getByLabel("Check name").fill("build");
-  await needs.getByRole("button", { name: "Set credential" }).click();
-  assert.equal(
-    await page
-      .getByLabel("Credential reference change")
-      .evaluate((el) => el === document.activeElement),
-    true,
-  );
-  await page.getByLabel("Credential reference change").selectOption("gh");
-  await authority
-    .getByText(/Credential unconfirmed.*Require approval: merge/)
-    .waitFor();
-  await save(page).click();
-  await savedOutcome(page);
-  await read(page);
-  assert.doesNotMatch(await needs.innerText(), /Needs attention/);
-  await authority.getByText(/^Require approval: merge pull requests/).waitFor();
-  await captureBrowserEvidence(page, "delivery-needs-fixed");
-  const reloaded = page.waitForResponse((r) => /configuration$/.test(r.url()));
-  await page.goto(projectUrl);
-  await page
-    .getByRole("link", { name: "Project settings", exact: true })
-    .waitFor();
-  await reloaded;
-  await page
-    .getByText("Loading delivery readiness…", { exact: true })
-    .waitFor({ state: "detached" });
-  assert.equal(
-    await page
-      .getByRole("link", { name: "Fix delivery setup", exact: true })
-      .count(),
-    0,
-  );
-  hostAvailable = false;
-  await read(page, "Refresh items");
-  await page
-    .getByRole("link", { name: "Fix delivery setup", exact: true })
-    .waitFor();
-  await page
-    .getByText(/GitHub requirements are unavailable.*Check the credential/)
-    .waitFor();
-  await page
-    .getByRole("link", { name: "Fix delivery setup", exact: true })
-    .click();
-  await needs.getByText(/GitHub requirements are unavailable/).waitFor();
-  hostAvailable = true;
-  const refreshed = page.waitForResponse((r) => /configuration$/.test(r.url()));
-  await needs
-    .getByRole("button", { name: "Refresh host access" })
-    .first()
-    .click();
-  await refreshed;
-  await needs.getByText(/GitHub requirements were read/).waitFor();
-  assert.equal(
-    await needs.getByRole("button", { name: "Refresh host access" }).count(),
-    0,
-  );
-});
-
-test("Delivery edits exact scopes and checks with keyboard focus, discard, credential intents and readback", async (_t, journey) => {
+test("Delivery edits exact scopes with keyboard focus, discard, credential intents and readback", async (_t, journey) => {
   const { page, f, ids } = await startSettings(journey, path);
   await page.getByRole("heading", { name: "Delivery", exact: true }).waitFor();
   assert.equal(await save(page).isDisabled(), true);
-  await page.getByLabel("Completion mode").selectOption("through-merge");
+  assert.equal(await page.getByLabel("Completion mode").count(), 0);
   await page.getByLabel("Branch prefix choice").selectOption("set");
   await page.getByLabel("Branch prefix", { exact: true }).fill("");
   await page.getByRole("button", { name: "Add grant", exact: true }).focus();
@@ -222,7 +63,14 @@ test("Delivery edits exact scopes and checks with keyboard focus, discard, crede
       .getByLabel("Action", { exact: true })
       .locator("option")
       .count(),
-    17,
+    8,
+  );
+  assert.equal(
+    await grant(page)
+      .getByLabel("Action", { exact: true })
+      .locator("option", { hasText: "pull request" })
+      .count(),
+    0,
   );
   assert.equal(
     await grant(page)
@@ -250,16 +98,6 @@ test("Delivery edits exact scopes and checks with keyboard focus, discard, crede
   await grant(page)
     .getByLabel("Option node IDs (fallback)", { exact: true })
     .fill("Ready, Ready");
-  await addCheck(page).click();
-  assert.equal(
-    await check(page)
-      .getByLabel("Check name")
-      .evaluate((el) => el === document.activeElement),
-    true,
-  );
-  await check(page).getByLabel("Check name").fill("Build");
-  await check(page).getByLabel("Include App ID").check();
-  await check(page).getByLabel("App ID", { exact: true }).fill("42");
   await captureBrowserEvidence(page, "delivery-desktop");
   const command = body(page);
   await save(page).click();
@@ -276,21 +114,17 @@ test("Delivery edits exact scopes and checks with keyboard focus, discard, crede
       optionNodeIds: ["Ready", "Ready"],
     },
   ]);
-  assert.deepEqual(sent.requiredChecks, []);
-  assert.deepEqual(sent.repositories, [
-    {
-      repositoryId: "R_atlas",
-      requiredChecks: [{ name: "Build", appId: 42 }],
-    },
+  assert.deepEqual(Object.keys(sent).sort(), [
+    "branchPrefix",
+    "expectedVersion",
+    "grants",
+    "key",
+    "projectId",
+    "type",
   ]);
-  assert.doesNotMatch(JSON.stringify(sent), /rowKey|grant-0|check-0/);
+  assert.doesNotMatch(JSON.stringify(sent), /rowKey|grant-0/);
   await savedOutcome(page);
-  assert.deepEqual(f.service.delivery().configuration(ids.atlas).repositories, [
-    {
-      repositoryId: "R_atlas",
-      requiredChecks: [{ name: "Build", appId: 42 }],
-    },
-  ]);
+  assert.equal(f.service.delivery().configuration(ids.atlas).grants.length, 1);
   await page.getByLabel("Credential reference change").selectOption("set");
   await page
     .getByLabel("New environment reference")
@@ -313,25 +147,27 @@ test("Delivery edits exact scopes and checks with keyboard focus, discard, crede
     f.service.delivery().configuration(ids.atlas).credentialRef,
     null,
   );
-  await page.getByRole("button", { name: "Remove additional check 1" }).click();
+  await page.getByRole("button", { name: "Remove grant 1" }).click();
   assert.equal(
-    await addCheck(page).evaluate((el) => el === document.activeElement),
+    await page
+      .getByRole("button", { name: "Add grant", exact: true })
+      .evaluate((el) => el === document.activeElement),
     true,
   );
-  await page.getByRole("button", { name: "Remove grant 1" }).click();
   await page.getByRole("button", { name: "Discard changes" }).click();
   await grant(page).waitFor();
-  await check(page).waitFor();
-  // Undo an exact app ID edit and refresh: equivalent reads retain stable row identity.
-  await check(page).getByLabel("App ID", { exact: true }).fill("43");
-  const fieldId = await check(page).getByLabel("Check name").getAttribute("id");
+  // An unsaved edit survives a refresh whose read is equivalent, and the row keeps its identity.
+  const options = grant(page).getByLabel("Option node IDs (fallback)", {
+    exact: true,
+  });
+  await options.fill("Ready, Done");
+  const fieldId = await grant(page)
+    .getByLabel("Action", { exact: true })
+    .getAttribute("id");
   await read(page);
+  assert.equal(await options.inputValue(), "Ready, Done");
   assert.equal(
-    await check(page).getByLabel("App ID", { exact: true }).inputValue(),
-    "43",
-  );
-  assert.equal(
-    await check(page).getByLabel("Check name").getAttribute("id"),
+    await grant(page).getByLabel("Action", { exact: true }).getAttribute("id"),
     fieldId,
   );
   await page.getByRole("button", { name: "Discard changes" }).click();
@@ -383,16 +219,20 @@ test("a new grant starts in its kind's default mode and can be set to Require ap
   const row = grant(page);
   const authority = row.getByLabel("Authority", { exact: true });
   assert.equal(await authority.inputValue(), "allow");
-  await row.getByLabel("Action", { exact: true }).selectOption("pr.merge");
+  await row.getByLabel("Action", { exact: true }).selectOption("issue.edit");
   assert.equal(await authority.inputValue(), "approval");
-  await row.getByLabel("Action", { exact: true }).selectOption("issue.labels");
+  await row
+    .getByLabel("Action", { exact: true })
+    .selectOption("project.item.add");
+  assert.equal(await authority.inputValue(), "allow");
+  await row.getByLabel("Action", { exact: true }).selectOption("branch.push");
   assert.equal(await authority.inputValue(), "allow");
   await row.getByLabel("Repository", { exact: true }).selectOption("R_atlas");
   await authority.selectOption("approval");
   const sent = body(page);
   await save(page).click();
   assert.deepEqual(((await sent).grants as unknown[]).at(-1), {
-    action: "issue.labels",
+    action: "branch.push",
     repositoryId: "R_atlas",
     mode: "approval",
   });
@@ -408,25 +248,22 @@ test("Delivery opaque rows and prefix are kept by default, removable and restore
     key: randomUUID(),
     projectId: ids.atlas,
     expectedVersion: f.service.delivery().configuration(ids.atlas).version,
-    mode: "reviewable-pr",
     credentialRef: `env:${hidden}`,
     branchPrefix: hidden,
     grants: [
       { action: "issue.comment", repositoryId: hidden, mode: "approval" },
       {
-        action: "issue.labels",
+        action: "issue.edit",
         repositoryId: "R_atlas",
-        mode: "allow",
+        mode: "approval",
         optionNodeIds: [],
       },
     ],
-    requiredChecks: [{ name: hidden }, { name: "Build" }],
   });
   await read(page);
   await grant(page)
     .getByText("Unavailable saved row · kept until removed")
     .waitFor();
-  assert.equal(await levelControl(page).isDisabled(), true);
   assert.equal(
     await page.getByLabel("Branch prefix choice").inputValue(),
     "preserve",
@@ -435,7 +272,11 @@ test("Delivery opaque rows and prefix are kept by default, removable and restore
     await page.locator("body").innerText(),
     new RegExp(hidden),
   );
-  await page.getByLabel("Completion mode").selectOption("through-merge");
+  // An edit beside the kept rows: a new grant, which leaves the credential and its exclusions alone.
+  await page.getByRole("button", { name: "Add grant", exact: true }).click();
+  await grant(page, 3)
+    .getByLabel("Repository", { exact: true })
+    .selectOption("R_atlas");
   const sent = body(page);
   await save(page).click();
   const command = await sent;
@@ -457,9 +298,6 @@ test("Delivery opaque rows and prefix are kept by default, removable and restore
       .evaluate((el) => el === document.activeElement),
     true,
   );
-  await page
-    .getByRole("button", { name: "Remove additional check 1", exact: true })
-    .click();
   await page.getByRole("button", { name: "Discard changes" }).click();
   await grant(page)
     .getByText("Unavailable saved row · kept until removed")
@@ -467,27 +305,14 @@ test("Delivery opaque rows and prefix are kept by default, removable and restore
   await page
     .getByRole("button", { name: "Remove grant 1", exact: true })
     .click();
-  await page
-    .getByRole("button", { name: "Remove additional check 1", exact: true })
-    .click();
   await save(page).click();
   await savedOutcome(page);
-  assert.equal(f.service.delivery().configuration(ids.atlas).grants.length, 1);
-  // The first save moved the legacy list, the withheld check included, into the repository's entry.
-  assert.deepEqual(
-    f.service.delivery().configuration(ids.atlas).requiredChecks,
-    [],
-  );
-  assert.deepEqual(
-    f.service.delivery().configuration(ids.atlas).repositories?.[0]
-      ?.requiredChecks,
-    [{ name: "Build" }],
-  );
+  assert.equal(f.service.delivery().configuration(ids.atlas).grants.length, 2);
 });
 
 test("Delivery rejection and conflict retain edits until deliberate review or discard", async (_t, journey) => {
   const { page, f, ids } = await startSettings(journey, path);
-  await page.getByLabel("Completion mode").selectOption("through-merge");
+  await page.getByLabel("Credential reference change").selectOption("clear");
   await page.route("**/api/operator/commands", (r) =>
     r.fulfill({
       status: 400,
@@ -495,7 +320,7 @@ test("Delivery rejection and conflict retain edits until deliberate review or di
         error: {
           code: "invalid-input",
           message: "Check delivery fields.",
-          fieldPaths: ["mode"],
+          fieldPaths: ["credentialRef"],
         },
       },
     }),
@@ -507,8 +332,8 @@ test("Delivery rejection and conflict retain edits until deliberate review or di
     .filter({ hasText: "Check delivery fields. Your changes are still here." })
     .waitFor();
   assert.equal(
-    await page.getByLabel("Completion mode").inputValue(),
-    "through-merge",
+    await page.getByLabel("Credential reference change").inputValue(),
+    "clear",
   );
   await page.unroute("**/api/operator/commands");
   f.service.domain().execute({
@@ -517,24 +342,22 @@ test("Delivery rejection and conflict retain edits until deliberate review or di
     key: randomUUID(),
     projectId: ids.atlas,
     expectedVersion: f.service.delivery().configuration(ids.atlas).version,
-    mode: "reviewable-pr",
     credentialRef: null,
     branchPrefix: "elsewhere/",
     grants: [],
-    requiredChecks: [],
   });
   await save(page).click();
   await page.getByText("A newer version was saved elsewhere.").waitFor();
   assert.equal(
-    await page.getByLabel("Completion mode").inputValue(),
-    "through-merge",
+    await page.getByLabel("Credential reference change").inputValue(),
+    "clear",
   );
   await page
     .getByRole("button", { name: "Review changes", exact: true })
     .click();
   assert.equal(
-    await page.getByLabel("Completion mode").inputValue(),
-    "through-merge",
+    await page.getByLabel("Credential reference change").inputValue(),
+    "clear",
   );
   assert.equal(
     await page.getByLabel("Branch prefix", { exact: true }).inputValue(),
@@ -553,12 +376,10 @@ test("Delivery requires refresh and discard for a legacy kept grant draft", asyn
     key: randomUUID(),
     projectId: ids.atlas,
     expectedVersion: f.service.delivery().configuration(ids.atlas).version,
-    mode: "reviewable-pr",
     credentialRef: `env:${hidden}`,
     grants: [
       { action: "issue.comment", repositoryId: hidden, mode: "approval" },
     ],
-    requiredChecks: [],
   });
   await page.route("**/projects/*/configuration", async (route) => {
     const response = await route.fetch();
@@ -567,7 +388,7 @@ test("Delivery requires refresh and discard for a legacy kept grant draft", asyn
     await route.fulfill({ response, json });
   });
   await read(page);
-  await page.getByLabel("Completion mode").selectOption("through-merge");
+  await page.getByLabel("Branch prefix choice").selectOption("set");
   await page
     .getByText(
       "This delivery draft is out of date. Refresh the policy, then discard changes before saving.",
@@ -577,22 +398,22 @@ test("Delivery requires refresh and discard for a legacy kept grant draft", asyn
   await page.unroute("**/projects/*/configuration");
   await read(page);
   assert.equal(
-    await page.getByLabel("Completion mode").inputValue(),
-    "through-merge",
+    await page.getByLabel("Branch prefix choice").inputValue(),
+    "set",
   );
   await page.getByRole("button", { name: "Discard changes" }).click();
   assert.equal(
-    await page.getByLabel("Completion mode").inputValue(),
-    "reviewable-pr",
+    await page.getByLabel("Branch prefix choice").inputValue(),
+    "default",
   );
-  await page.getByLabel("Completion mode").selectOption("through-merge");
+  await page.getByLabel("Branch prefix choice").selectOption("set");
   const sent = body(page);
   await save(page).click();
   const command = await sent;
   assert.equal(
     (command.grants as Array<{ savedRow: { format: string } }>)[0]!.savedRow
       .format,
-    "post-status-strip-v1",
+    "post-policy-removal-v1",
   );
   await savedOutcome(page);
   assert.doesNotMatch(
@@ -624,7 +445,7 @@ test("a refused grant shows the service's sentence in the save outcome and Go to
     hasText: "Grant text is unavailable. Your changes are still here.",
   });
   await outcome.waitFor();
-  await page.getByLabel("Completion mode").focus();
+  await page.getByLabel("Branch prefix choice").focus();
   await outcome
     .getByRole("button", { name: "Go to field", exact: true })
     .click();
@@ -638,7 +459,7 @@ test("a refused grant shows the service's sentence in the save outcome and Go to
 
 test("Delivery lost response checks the original receipt before POST after a later credential change", async (_t, journey) => {
   const { page, f, ids } = await startSettings(journey, path);
-  await page.getByLabel("Completion mode").selectOption("through-merge");
+  await page.getByLabel("Credential reference change").selectOption("clear");
   let posts = 0,
     gets = 0;
   page.on("request", (r) => {
@@ -651,7 +472,10 @@ test("Delivery lost response checks the original receipt before POST after a lat
   });
   await save(page).click();
   await page.getByText("We couldn't confirm the save.").waitFor();
-  assert.equal(await page.getByLabel("Completion mode").isDisabled(), true);
+  assert.equal(
+    await page.getByLabel("Credential reference change").isDisabled(),
+    true,
+  );
   await page.unroute("**/api/operator/commands");
   f.service.domain().execute({
     type: "delivery.configure",
@@ -659,10 +483,8 @@ test("Delivery lost response checks the original receipt before POST after a lat
     key: randomUUID(),
     projectId: ids.atlas,
     expectedVersion: f.service.delivery().configuration(ids.atlas).version,
-    mode: "reviewable-pr",
     credentialRef: "env:LATER_DELIVERY",
     grants: [],
-    requiredChecks: [],
   });
   await page.getByRole("button", { name: "Check whether it saved" }).click();
   await page
@@ -672,21 +494,21 @@ test("Delivery lost response checks the original receipt before POST after a lat
     () =>
       (
         document.querySelector(
-          'select[aria-label="Completion mode"]',
+          'select[aria-label="Credential reference change"]',
         ) as HTMLSelectElement | null
-      )?.value === "reviewable-pr",
+      )?.value === "preserve",
   );
   assert.equal(posts, 1);
   assert.equal(gets, 1);
   assert.equal(
-    await page.getByLabel("Completion mode").inputValue(),
-    "reviewable-pr",
+    await page.getByLabel("Credential reference change").inputValue(),
+    "preserve",
   );
 });
 
 test("Delivery not-recorded Check deliberately retries identical frozen bytes; read failure stays unknown", async (_t, journey) => {
   const { page } = await startSettings(journey, path);
-  await page.getByLabel("Completion mode").selectOption("through-merge");
+  await page.getByLabel("Credential reference change").selectOption("clear");
   await page.route("**/api/operator/commands", (r) => r.abort());
   const original = body(page);
   await save(page).click();
@@ -695,7 +517,10 @@ test("Delivery not-recorded Check deliberately retries identical frozen bytes; r
   await page.route("**/api/operator/operations?*", (r) => r.abort());
   await page.getByRole("button", { name: "Check whether it saved" }).click();
   await page.getByText("We couldn't confirm the save.").waitFor();
-  assert.equal(await page.getByLabel("Completion mode").isDisabled(), true);
+  assert.equal(
+    await page.getByLabel("Credential reference change").isDisabled(),
+    true,
+  );
   await page.unroute("**/api/operator/commands");
   await page.unroute("**/api/operator/operations?*");
   const retry = body(page);
@@ -706,8 +531,6 @@ test("Delivery not-recorded Check deliberately retries identical frozen bytes; r
 
 test("Delivery session expiry purges newly entered references and drafts", async (_t, journey) => {
   const { page, web, f } = await startSettings(journey, path, phone);
-  await levelControl(page).selectOption("merge-when-ready");
-  await acceptMerge(page).click();
   await page.getByLabel("Credential reference change").selectOption("set");
   await page
     .getByLabel("New environment reference")
@@ -728,10 +551,6 @@ test("Delivery session expiry purges newly entered references and drafts", async
     "preserve",
   );
   assert.equal(await page.getByLabel("New environment reference").count(), 0);
-  assert.equal(await levelControl(page).inputValue(), "");
-  await levelControl(page).selectOption("merge-when-ready");
-  await dialog(page).waitFor();
-  await page.getByRole("button", { name: "Cancel", exact: true }).click();
 });
 
 test("Delivery names what the saved mapping allows, links to its editor and claims no lost authority", async (_t, journey) => {
@@ -751,7 +570,6 @@ test("Delivery names what the saved mapping allows, links to its editor and clai
     key: randomUUID(),
     projectId: ids.atlas,
     expectedVersion: f.service.delivery().configuration(ids.atlas).version,
-    mode: "reviewable-pr",
     credentialRef: null,
     grants: [
       {
@@ -763,7 +581,6 @@ test("Delivery names what the saved mapping allows, links to its editor and clai
         optionNodeIds: ["PVTSSO_ready"],
       },
     ],
-    requiredChecks: [],
   });
   domain.execute({
     type: "status-mapping.configure",
@@ -832,7 +649,6 @@ test("Delivery shows no mapping line, warning or hidden value while the mapping 
     key: randomUUID(),
     projectId: ids.atlas,
     expectedVersion: f.service.delivery().configuration(ids.atlas).version,
-    mode: "reviewable-pr",
     credentialRef: `env:${hiddenSelection}`,
     grants: [
       {
@@ -844,7 +660,6 @@ test("Delivery shows no mapping line, warning or hidden value while the mapping 
         optionNodeIds: ["O"],
       },
     ],
-    requiredChecks: [],
   });
   domain.execute({
     type: "status-mapping.configure",
@@ -872,84 +687,6 @@ test("Delivery shows no mapping line, warning or hidden value while the mapping 
   assert.equal(await page.getByRole("alert").count(), 0);
 });
 
-const levelControl = (page: Page) =>
-  page.getByLabel("Shepherd level for acme/atlas", { exact: true });
-const dialog = (page: Page) => page.getByRole("dialog");
-const acceptMerge = (page: Page) =>
-  page.getByRole("button", { name: "Allow Merge when ready", exact: true });
-
-test("shepherd levels share the advanced draft and confirm upward changes with keyboard focus", async (_t, journey) => {
-  const { page } = await startSettings(journey, path);
-  await page
-    .getByText("This linked repository has no code-host grants.", {
-      exact: true,
-    })
-    .waitFor();
-  const tabs = page.getByRole("navigation", {
-    name: "Project configuration sections",
-  });
-  await tabs.getByRole("link", { name: "General", exact: true }).click();
-  await tabs.getByRole("link", { name: "Delivery", exact: true }).click();
-  await levelControl(page).selectOption("open-prs");
-  await levelControl(page).selectOption("merge-when-ready");
-  await dialog(page).waitFor();
-  await page.getByRole("button", { name: "Cancel", exact: true }).focus();
-  await page.keyboard.press("Enter");
-  await dialog(page).waitFor({ state: "hidden" });
-  assert.equal(await levelControl(page).inputValue(), "open-prs");
-  // onCloseAutoFocus runs in a timer after the dialog unmounts.
-  const control = await levelControl(page).elementHandle();
-  await page.waitForFunction((el) => el === document.activeElement, control);
-  await levelControl(page).selectOption("merge-when-ready");
-  await captureBrowserEvidence(page, "shepherd-confirmation", {
-    fullPage: false,
-  });
-  await acceptMerge(page).click();
-  assert.equal(await levelControl(page).inputValue(), "merge-when-ready");
-  await captureBrowserEvidence(page, "shepherd-desktop");
-  await page.setViewportSize(phone);
-  await noPageOverflow(page);
-  await captureBrowserEvidence(page, "shepherd-phone");
-  await page
-    .getByRole("heading", { name: "Repository shepherd levels", exact: true })
-    .scrollIntoViewIfNeeded();
-  await captureBrowserEvidence(page, "shepherd-phone-controls", {
-    fullPage: false,
-  });
-  const request = body(page);
-  await save(page).click();
-  await request;
-  await savedOutcome(page);
-  assert.equal(await dialog(page).count(), 0);
-  await levelControl(page).selectOption("merge-with-approval");
-  assert.equal(await dialog(page).count(), 0);
-  await levelControl(page).selectOption("open-prs");
-  assert.equal(await dialog(page).count(), 0);
-  await grant(page)
-    .getByLabel("Authority", { exact: true })
-    .selectOption("approval");
-  await page
-    .getByRole("region", { name: "Repository acme/atlas", exact: true })
-    .getByText("Custom", { exact: true })
-    .waitFor();
-  assert.equal(
-    await grant(page).getByLabel("Authority", { exact: true }).inputValue(),
-    "approval",
-  );
-  await levelControl(page).selectOption("open-prs");
-  await page
-    .getByRole("button", { name: "Discard changes", exact: true })
-    .click();
-  assert.equal(await levelControl(page).inputValue(), "merge-when-ready");
-  await page.getByLabel("Completion mode").selectOption("reviewable-pr");
-  await page
-    .getByText(
-      "Completion mode is Reviewable PR, so the lead stops at a reviewable pull request.",
-      { exact: true },
-    )
-    .waitFor();
-});
-
 test("Delivery labels a repository by its name and falls back to its ID without one", async (_t, journey) => {
   const { page, f, ids } = await startSettings(journey, path);
   const d = f.service.domain(),
@@ -971,35 +708,18 @@ test("Delivery labels a repository by its name and falls back to its ID without 
     ],
   });
   await page.reload();
-  const named = page.getByRole("region", {
-    name: "Repository acme/atlas",
-    exact: true,
-  });
-  await named.waitFor();
-  await named
-    .getByRole("heading", { name: "acme/atlas", exact: true })
-    .waitFor();
-  for (const label of [
-    "Shepherd level for acme/atlas",
-    "Merge method for acme/atlas",
-  ])
-    await page.getByLabel(label, { exact: true }).first().waitFor();
-  await addCheck(page).waitFor();
-  // The name replaces the ID in every label.
+  await page.getByRole("button", { name: "Add grant", exact: true }).click();
+  const labels = await grant(page)
+    .getByLabel("Repository", { exact: true })
+    .locator("option")
+    .allInnerTexts();
+  // The name replaces the ID, and a link no issue has named keeps its ID.
+  assert.ok(labels.includes("acme/atlas"), labels.join());
+  assert.ok(labels.includes("R_plain"), labels.join());
+  assert.equal(labels.includes("R_atlas"), false, labels.join());
   assert.equal(await page.getByText("R_atlas").count(), 0);
-  assert.equal(await page.locator('[aria-label*="R_atlas"]').count(), 0);
-  // A link no issue has named keeps its ID.
-  await page
-    .getByRole("region", { name: "Repository R_plain", exact: true })
-    .getByRole("heading", { name: "R_plain", exact: true })
-    .waitFor();
-  await page
-    .getByLabel("Shepherd level for R_plain", { exact: true })
-    .waitFor();
-  await page.getByLabel("Merge method for R_plain", { exact: true }).waitFor();
 });
 
-/** Atlas with fake GitHub discovery configured, at the Delivery tab. */
 async function startDiscovery(journey: Parameters<typeof startSettings>[0]) {
   const started = await startSettings(journey, path, undefined, undefined, {
     setup: { discovery: fakeDiscovery({}) },
@@ -1219,7 +939,6 @@ test("typed option IDs follow a Discard back to the saved IDs and the next save 
     key: randomUUID(),
     projectId: ids.atlas,
     expectedVersion: f.service.delivery().configuration(ids.atlas).version,
-    mode: "reviewable-pr",
     credentialRef: null,
     grants: [
       {
@@ -1231,7 +950,6 @@ test("typed option IDs follow a Discard back to the saved IDs and the next save 
         optionNodeIds: ["PVTSSO_ready"],
       },
     ],
-    requiredChecks: [],
   });
   await read(page);
   const options = grant(page).getByLabel("Option node IDs (fallback)", {
@@ -1277,7 +995,6 @@ test("a saved grant whose Project discovery does not list shows its ID with a no
     key: randomUUID(),
     projectId: ids.atlas,
     expectedVersion: f.service.delivery().configuration(ids.atlas).version,
-    mode: "reviewable-pr",
     credentialRef: null,
     grants: [
       {
@@ -1289,7 +1006,6 @@ test("a saved grant whose Project discovery does not list shows its ID with a no
         optionNodeIds: ["PVTSSO_ready"],
       },
     ],
-    requiredChecks: [],
   });
   await read(page);
   const row = grant(page);
@@ -1306,316 +1022,6 @@ test("a saved grant whose Project discovery does not list shows its ID with a no
       .inputValue(),
     "PVT_gone",
   );
-});
-
-test("advanced edits use the same upward warning and refresh invalidates a pending proposal", async (_t, journey) => {
-  const { page, f, ids } = await startSettings(journey, path);
-  await levelControl(page).selectOption("merge-with-approval");
-  await grant(page, 9)
-    .getByLabel("Authority", { exact: true })
-    .selectOption("allow");
-  await save(page).click();
-  await dialog(page).waitFor();
-  await page.getByRole("button", { name: "Cancel", exact: true }).click();
-  assert.equal(await levelControl(page).inputValue(), "merge-when-ready");
-  await save(page).click();
-  await acceptMerge(page).click();
-  await savedOutcome(page);
-  await levelControl(page).selectOption("open-prs");
-  await levelControl(page).selectOption("merge-when-ready");
-  await dialog(page).waitFor();
-  f.service.domain().execute({
-    type: "delivery.configure",
-    actor: "operator",
-    key: randomUUID(),
-    projectId: ids.atlas,
-    expectedVersion: f.service.delivery().configuration(ids.atlas).version,
-    mode: "reviewable-pr",
-    credentialRef: null,
-    grants: [],
-    requiredChecks: [],
-  });
-  const refreshed = page.waitForResponse(
-    (response) =>
-      response.request().method() === "GET" &&
-      /configuration$/.test(response.url()),
-  );
-  await page
-    .getByRole("button", { name: "Refresh", exact: true, includeHidden: true })
-    .evaluate((button) => (button as HTMLButtonElement).click());
-  await refreshed;
-  await dialog(page).waitFor({ state: "hidden" });
-  await levelControl(page).selectOption("merge-when-ready");
-  await dialog(page).waitFor();
-  await page.keyboard.press("Escape");
-  assert.equal(await levelControl(page).inputValue(), "open-prs");
-});
-
-test("bulk targets the complete saved link snapshot and cancels without editing", async (_t, journey) => {
-  const { page } = await startSettings(journey, path, phone);
-  let linkVersion = 0;
-  await page.route("**/projects/*/configuration", async (route) => {
-    const response = await route.fetch();
-    const json = await response.json();
-    json.data.repositories.version += linkVersion;
-    json.data.repositories.links.push({
-      repositoryId: "42",
-      codeHost: "gitlab",
-      host: "gitlab.example",
-      ref: "main",
-    });
-    await route.fulfill({ response, json });
-  });
-  await read(page);
-  assert.equal(
-    await page
-      .getByRole("link", { name: "Open GitLab Settings", exact: true })
-      .getAttribute("href"),
-    "/settings/gitlab-credentials",
-  );
-  await page
-    .getByRole("region", { name: "Repository 42", exact: true })
-    .getByText("Not set up", { exact: true })
-    .waitFor();
-  const bulk = page.getByRole("button", {
-    name: "Apply to all linked repositories",
-    exact: true,
-  });
-  assert.equal(await bulk.isDisabled(), true);
-  await page
-    .getByLabel("Level for all linked repositories", { exact: true })
-    .selectOption("merge-when-ready");
-  await bulk.click();
-  await dialog(page).getByText("acme/atlas, 42", { exact: true }).waitFor();
-  await page.getByRole("button", { name: "Cancel", exact: true }).click();
-  assert.equal(await levelControl(page).inputValue(), "");
-  await bulk.click();
-  await dialog(page).waitFor();
-  linkVersion++;
-  const refreshed = page.waitForResponse(
-    (response) =>
-      response.request().method() === "GET" &&
-      /configuration$/.test(response.url()),
-  );
-  await page
-    .getByRole("button", { name: "Refresh", exact: true, includeHidden: true })
-    .evaluate((button) => (button as HTMLButtonElement).click());
-  await refreshed;
-  await dialog(page).waitFor({ state: "hidden" });
-  assert.equal(await levelControl(page).inputValue(), "");
-  await bulk.click();
-  await acceptMerge(page).click();
-  assert.equal(
-    await page
-      .getByLabel("Shepherd level for 42", { exact: true })
-      .inputValue(),
-    "merge-when-ready",
-  );
-  assert.equal(await levelControl(page).inputValue(), "merge-when-ready");
-  await noPageOverflow(page);
-  const sent = body(page);
-  await save(page).click();
-  assert.equal((await sent).type, "delivery.configure");
-  await savedOutcome(page);
-});
-
-test("preset unknown saves retain frozen bytes and reconcile without confirmation", async (_t, journey) => {
-  const { page } = await startSettings(journey, path);
-  await levelControl(page).selectOption("merge-when-ready");
-  await acceptMerge(page).click();
-  await page.route("**/api/operator/commands", (route) => route.abort());
-  const original = body(page);
-  await save(page).click();
-  const frozen = await original;
-  await page.getByText("We couldn't confirm the save.").waitFor();
-  assert.equal(await levelControl(page).isDisabled(), true);
-  assert.equal(await dialog(page).count(), 0);
-  await page.unroute("**/api/operator/commands");
-  const retry = body(page);
-  await page.getByRole("button", { name: "Check whether it saved" }).click();
-  assert.deepEqual(await retry, frozen);
-  await savedOutcome(page);
-  assert.equal(await dialog(page).count(), 0);
-});
-
-test("bulk refuses overflow atomically and withheld links cannot be silently skipped", async (_t, journey) => {
-  const { page, f, ids } = await startSettings(journey, path);
-  f.service.domain().execute({
-    type: "delivery.configure",
-    actor: "operator",
-    key: randomUUID(),
-    projectId: ids.atlas,
-    expectedVersion: f.service.delivery().configuration(ids.atlas).version,
-    mode: "reviewable-pr",
-    credentialRef: null,
-    grants: Array.from({ length: 250 }, () => ({
-      action: "issue.comment" as const,
-      repositoryId: "tracker",
-      mode: "allow" as const,
-    })),
-    requiredChecks: [],
-  });
-  await read(page);
-  await page
-    .getByLabel("Level for all linked repositories", { exact: true })
-    .selectOption("open-prs");
-  const bulk = page.getByRole("button", {
-    name: "Apply to all linked repositories",
-    exact: true,
-  });
-  await bulk.click();
-  await page
-    .getByText(
-      "This level would exceed 256 grants. Remove grants or select fewer repositories.",
-      { exact: true },
-    )
-    .waitFor();
-  assert.equal(await levelControl(page).inputValue(), "");
-  assert.equal(await save(page).isDisabled(), true);
-  await page.route("**/projects/*/configuration", async (route) => {
-    const response = await route.fetch();
-    const json = await response.json();
-    json.data.repositories.links[0] = {
-      repositoryId: null,
-      codeHost: "github",
-      host: null,
-      ref: null,
-      savedRow: {
-        projectId: ids.atlas,
-        section: "repositories",
-        version: json.data.repositories.version,
-        index: 0,
-      },
-    };
-    await route.fulfill({ response, json });
-  });
-  await read(page);
-  await page.getByText("Unavailable repository", { exact: true }).waitFor();
-  assert.equal(await bulk.isDisabled(), true);
-  assert.equal(
-    await page
-      .getByLabel("Shepherd level for unavailable", { exact: true })
-      .isDisabled(),
-    true,
-  );
-});
-
-test("each repository edits its merge method and additional checks, with suggestions and a no-checks warning", async (_t, journey) => {
-  const { page, f, ids } = await startSettings(
-    journey,
-    path,
-    undefined,
-    undefined,
-    {
-      serviceOptions: {
-        delivery: {
-          providerFactories: {
-            github: () =>
-              ({
-                repositoryRequirements: async () => ({
-                  hostChecks: [],
-                  allowedMethods: ["merge", "squash"],
-                }),
-              }) as never,
-          },
-        },
-      },
-    },
-  );
-  // A PR observation on the repository names a check cab doesn't require yet.
-  const taskId = randomUUID();
-  f.service.domain().execute({
-    type: "task.create",
-    actor: "operator",
-    key: randomUUID(),
-    projectId: ids.atlas,
-    taskId,
-    title: "Observed",
-    outcome: "O",
-  });
-  f.seedPersistedState((db) =>
-    db.prepare("INSERT INTO delivery_observations VALUES (?, ?, ?, ?)").run(
-      taskId,
-      "d".repeat(64),
-      JSON.stringify({
-        repositoryId: "R_atlas",
-        checks: [{ name: "lint" }, { name: "build" }],
-      }),
-      1,
-    ),
-  );
-  await read(page);
-  const settings = page.getByRole("group", {
-    name: "Merge settings for acme/atlas",
-  });
-  const warning = settings
-    .getByRole("alert")
-    .filter({ hasText: "No required checks" });
-  await warning.waitFor();
-  assert.match(
-    await warning.innerText(),
-    /^No required checks: neither GitHub nor cab/,
-  );
-  await settings
-    .getByText("GitHub requires no checks before merging.", { exact: true })
-    .waitFor();
-  const method = page.getByLabel("Merge method for acme/atlas", {
-    exact: true,
-  });
-  assert.deepEqual(await method.locator("option").allTextContents(), [
-    "Not set",
-    "Merge commit",
-    "Squash",
-    "Rebase",
-  ]);
-  await settings
-    .getByText(
-      "The default branch allows: merge commit, squash. Merges into other branches follow their own rules.",
-      { exact: true },
-    )
-    .waitFor();
-  await settings
-    .getByText(
-      "No merge method is set, so cab holds every merge for this repository.",
-    )
-    .waitFor();
-  // A method the default branch doesn't allow is a warning, not a refusal: a PR may target another branch.
-  await method.selectOption("rebase");
-  await settings
-    .getByRole("alert")
-    .filter({ hasText: "The default branch doesn't allow rebase" })
-    .waitFor();
-  await page.getByRole("button", { name: "Add lint", exact: true }).click();
-  assert.equal(await check(page).getByLabel("Check name").inputValue(), "lint");
-  assert.equal(await warning.count(), 0);
-  assert.equal(await page.getByRole("button", { name: "Add lint" }).count(), 0);
-  const command = body(page);
-  await save(page).click();
-  const sent = await command;
-  assert.deepEqual(sent.repositories, [
-    {
-      repositoryId: "R_atlas",
-      mergeMethod: "rebase",
-      requiredChecks: [{ name: "lint" }],
-    },
-  ]);
-  await savedOutcome(page);
-  const saved = f.service.delivery().configuration(ids.atlas);
-  assert.deepEqual(saved.requiredChecks, []);
-  assert.deepEqual(saved.repositories, [
-    {
-      repositoryId: "R_atlas",
-      mergeMethod: "rebase",
-      requiredChecks: [{ name: "lint" }],
-    },
-  ]);
-  for (const other of [ids.relay, ids.fieldnotes])
-    assert.deepEqual(
-      f.service.delivery().configuration(other).repositories,
-      [],
-    );
-  await page.evaluate(() => window.scrollTo(0, 0));
-  await captureBrowserEvidence(page, "delivery-repository-checks");
 });
 
 test("Delivery offers the detected GitHub CLI login, saves it, and states that it is usable and who can reach it", async (_t, journey) => {
@@ -1671,36 +1077,4 @@ test("Delivery offers the detected GitHub CLI login, saves it, and states that i
     )
     .waitFor();
   await captureBrowserEvidence(page, "delivery-gh-credential");
-});
-
-test("Delivery offers Apply Open PRs for repositories that are Not set up, until they are set up", async (_t, journey) => {
-  const { page, f, ids } = await startSettings(journey, path);
-  const region = page.getByRole("region", {
-    name: "Repositories not set up",
-    exact: true,
-  });
-  await region.waitFor();
-  await region
-    .getByText("acme/atlas can't push branches or open pull requests yet.", {
-      exact: false,
-    })
-    .waitFor();
-  const apply = page.getByRole("button", {
-    name: "Apply Open PRs",
-    exact: true,
-  });
-  await apply.click();
-  assert.equal(await levelControl(page).inputValue(), "open-prs");
-  // It is a draft until saved, and it takes no merge confirmation.
-  assert.equal(f.service.delivery().configuration(ids.atlas).grants.length, 0);
-  assert.equal(await region.count(), 0);
-  const command = body(page);
-  await save(page).click();
-  assert.equal(((await command).grants as unknown[]).length, 8);
-  await savedOutcome(page);
-  assert.equal(f.service.delivery().configuration(ids.atlas).grants.length, 8);
-  assert.equal(await apply.count(), 0);
-  await read(page);
-  assert.equal(await apply.count(), 0);
-  await captureBrowserEvidence(page, "delivery-apply-open-prs");
 });

@@ -52,7 +52,6 @@ export async function seedInstructionHistory(
     type: "delivery.configure",
     projectId: projectA,
     expectedVersion: f.service.delivery().configuration(projectA).version,
-    mode: "reviewable-pr",
     credentialRef: `env:${credentialEnv}`,
     grants: [],
   });

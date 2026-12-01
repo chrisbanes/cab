@@ -167,13 +167,11 @@ async function launch(
     key: randomUUID(),
     projectId,
     expectedVersion: 1,
-    mode: "reviewable-pr",
     credentialRef: `env:${credentialName}`,
     grants:
       options.grant === false
         ? []
         : [{ action: "issue.edit", repositoryId: "R_1", mode: "allow" }],
-    requiredChecks: [],
   });
   const web = await j.start("fixture.web", () => f.startWeb());
   const engine = options.engine === "webkit" ? webkit : chromium;

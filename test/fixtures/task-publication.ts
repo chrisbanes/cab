@@ -456,7 +456,6 @@ export async function seedPublication(
       key: randomUUID(),
       projectId,
       expectedVersion: service().delivery().configuration(projectId).version,
-      mode: "reviewable-pr",
       credentialRef: "env:FIXTURE_DELIVERY",
       grants: [
         ...(grants.includes("create")
@@ -488,7 +487,6 @@ export async function seedPublication(
             ]
           : []),
       ],
-      requiredChecks: [],
     });
   configureGrants(allowed);
   const task = (ready: boolean, title = "Publish me", outcome = "Do it") => {

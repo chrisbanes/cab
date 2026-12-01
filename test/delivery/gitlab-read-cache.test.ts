@@ -76,7 +76,12 @@ test("the cache reuses a read for its lifetime, shares one in flight, and forget
 
 function world(now: () => number) {
   const remote = scriptedGitLabRemote({ repositoryId: "42" });
-  remote.state.project = { id: 42, path_with_namespace: "group/sub/app" };
+  // "Pipelines must succeed": the passing head pipeline is the check the merge needs.
+  remote.state.project = {
+    id: 42,
+    path_with_namespace: "group/sub/app",
+    only_allow_merge_if_pipeline_succeeds: true,
+  };
   remote.state.head = "2".repeat(40);
   remote.state.mergeRequests.push(
     gitLabMergeRequest({
@@ -106,13 +111,13 @@ test("a project is read once for its lifetime across observations, but a merge r
   let now = 0;
   const w = world(() => now);
   const project = /\/projects\/42$/;
-  await w.provider.inspectPr(identity, policy);
-  await w.provider.inspectPr(identity, policy);
+  await w.provider.inspectPr(identity);
+  await w.provider.inspectPr(identity);
   assert.equal(w.reads(project), 1);
   // The merge request itself is read every time: it gates decisions.
   assert.equal(w.reads(/\/merge_requests\/12$/), 2);
   now += cacheTtlMs.project;
-  await w.provider.inspectPr(identity, policy);
+  await w.provider.inspectPr(identity);
   assert.equal(w.reads(project), 2);
   const merge = {
     kind: "pr.merge",
@@ -133,7 +138,7 @@ test("a project is read once for its lifetime across observations, but a merge r
     3,
     "a merge's preflight reads the project fresh",
   );
-  await w.provider.inspectPr(identity, policy);
+  await w.provider.inspectPr(identity);
   assert.equal(w.reads(project), 3, "and the read it made is kept");
   // A link that names another project is still refused, whatever was kept.
   const other = new GitLabHttpDeliveryProvider({
@@ -144,7 +149,7 @@ test("a project is read once for its lifetime across observations, but a merge r
     cache: new TtlCache(() => now),
   });
   await assert.rejects(
-    other.inspectPr(identity, policy),
+    other.inspectPr(identity),
     /provider-repository-mismatch/,
   );
 });
@@ -246,14 +251,14 @@ test("a glab login is resolved once for a while across actions, and again after 
   let now = 0;
   const w = factoryWorld(() => now);
   try {
-    await w.provider().inspectPr(identity, policy);
-    await w.provider().inspectPr(identity, policy);
+    await w.provider().inspectPr(identity);
+    await w.provider().inspectPr(identity);
     assert.equal(w.glab.commands().length, 1, "glab ran once for two actions");
     // The login is replaced and the old token revoked: the first 401 resolves it again and the request succeeds.
     w.glab.setToken("glpat-second-login");
     w.revoke("glpat-first-login");
     const before = w.used.length;
-    const observed = await w.provider().inspectPr(identity, policy);
+    const observed = await w.provider().inspectPr(identity);
     assert.equal(observed.number, 12);
     assert.equal(w.glab.commands().length, 2);
     // The 401 request, then the project and merge request reads with the new token: no more than one retry.
@@ -267,17 +272,17 @@ test("a glab login is resolved once for a while across actions, and again after 
     );
     // Kept tokens expire: after the lifetime glab is asked again.
     now += cacheTtlMs.token;
-    await w.provider().inspectPr(identity, policy);
+    await w.provider().inspectPr(identity);
     assert.equal(w.glab.commands().length, 3);
     // A login that cannot be resolved is not kept.
     w.glab.set("not-signed-in");
     now += cacheTtlMs.token;
     await assert.rejects(
-      w.provider().inspectPr(identity, policy),
+      w.provider().inspectPr(identity),
       /credential-unavailable/,
     );
     w.glab.set("signed-in");
-    await w.provider().inspectPr(identity, policy);
+    await w.provider().inspectPr(identity);
   } finally {
     w.glab.close();
   }
@@ -289,19 +294,16 @@ test("an env credential is read as it is every time, and a 401 is not retried fo
   try {
     w.credentialRef.value = `env:${variable}`;
     process.env[variable] = "glpat-env-one";
-    await w.provider().inspectPr(identity, policy);
+    await w.provider().inspectPr(identity);
     process.env[variable] = "glpat-env-two";
-    await w.provider().inspectPr(identity, policy);
+    await w.provider().inspectPr(identity);
     assert.equal(w.glab.commands().length, 0);
     assert.ok(
       w.used.includes("glpat-env-one") && w.used.includes("glpat-env-two"),
     );
     w.revoke("glpat-env-two");
     const before = w.used.length;
-    await assert.rejects(
-      w.provider().inspectPr(identity, policy),
-      /provider-http-401/,
-    );
+    await assert.rejects(w.provider().inspectPr(identity), /provider-http-401/);
     assert.equal(
       w.used.length - before,
       1,
@@ -316,11 +318,11 @@ test("an env credential is read as it is every time, and a 401 is not retried fo
 test("configuring the credential again resolves the glab login again, even to the same reference", async () => {
   const w = factoryWorld(() => 0);
   try {
-    await w.provider().inspectPr(identity, policy);
-    await w.provider().inspectPr(identity, policy);
+    await w.provider().inspectPr(identity);
+    await w.provider().inspectPr(identity);
     assert.equal(w.glab.commands().length, 1);
     w.epoch.value++;
-    await w.provider().inspectPr(identity, policy);
+    await w.provider().inspectPr(identity);
     assert.equal(w.glab.commands().length, 2);
   } finally {
     w.glab.close();

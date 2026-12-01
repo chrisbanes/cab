@@ -75,17 +75,8 @@ export async function gitlabWorld(
     key: randomUUID(),
     projectId: world.f.projectId,
     expectedVersion: delivery.configuration(world.f.projectId).version,
-    mode: "reviewable-pr",
     credentialRef: null,
     grants: delivery.configuration(world.f.projectId).grants,
-    requiredChecks: [],
-    repositories: [
-      {
-        repositoryId,
-        mergeMethod: "squash",
-        requiredChecks: [{ name: "pipeline" }],
-      },
-    ],
   });
   return { ...world, remote, pushes, adopts, script };
 }

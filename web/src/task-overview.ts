@@ -334,11 +334,6 @@ export function sourceFacts(source: NonNullable<Data["source"]>) {
   return { state: source.state, synced, problem };
 }
 
-const deliveryModes = {
-  "reviewable-pr": "Reviewable PR",
-  "through-merge": "Through merge",
-} as const;
-
 /**
  * Delivery belongs to a task with a GitHub source, a linked repository or a bound pull request.
  * A read without `repositoryLinked` counts as unlinked, so these controls need proof to appear.
@@ -369,9 +364,8 @@ export function executionFacts(
     delivery: !delivery
       ? "Delivery not recorded"
       : binding
-        ? `${deliveryModes[delivery.mode]} · ${pullRequestReference(binding)} · ${binding.state.toLowerCase()}${delivery.unregisteredPr ? ` · ${delivery.unregisteredPr}` : ""}`
-        : (delivery.unregisteredPr ??
-          `${deliveryModes[delivery.mode]} · no PR yet`),
+        ? `${pullRequestReference(binding)} · ${binding.state.toLowerCase()}${delivery.unregisteredPr ? ` · ${delivery.unregisteredPr}` : ""}`
+        : (delivery.unregisteredPr ?? "No PR yet"),
   };
 }
 

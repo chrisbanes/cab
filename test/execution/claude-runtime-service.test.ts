@@ -134,10 +134,8 @@ test("historical token references still scrub cab credentials while native start
     key: randomUUID(),
     projectId,
     expectedVersion: 1,
-    mode: "reviewable-pr",
     credentialRef: `env:${DELIVERY}`,
     grants: [],
-    requiredChecks: [],
   });
   await f.service.stop();
   await f.service.start();

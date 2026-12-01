@@ -49,10 +49,8 @@ test("persisted intent is visible before write and uncertain create is never rep
     actor: "operator",
     projectId,
     expectedVersion: 1,
-    mode: "reviewable-pr",
     credentialRef: null,
     grants: [{ action: "issue.comment", repositoryId: "R1", mode: "allow" }],
-    requiredChecks: [],
   });
   let store = new DeliveryStore(db);
   store.migrate();
@@ -184,10 +182,8 @@ function coordinatorFixture() {
     key: randomUUID(),
     projectId,
     expectedVersion: 1,
-    mode: "reviewable-pr",
     credentialRef: null,
     grants: [{ action: "issue.comment", repositoryId: "R1", mode: "allow" }],
-    requiredChecks: [],
   });
   let store = new DeliveryStore(db);
   store.migrate();
@@ -426,10 +422,8 @@ test("newly configured delivery credentials inherited by the current runtime hol
       key: randomUUID(),
       projectId: f.projectId,
       expectedVersion: 2,
-      mode: "reviewable-pr",
       credentialRef: `env:${key}`,
       grants: [{ action: "issue.comment", repositoryId: "R1", mode: "allow" }],
-      requiredChecks: [],
     });
     const response = await f.call("cab_external_action", {
       operationId: randomUUID(),
@@ -529,14 +523,12 @@ test("delivery resolves the code-host factory from the target's repository link"
     actor: "operator",
     projectId,
     expectedVersion: 1,
-    mode: "reviewable-pr",
     credentialRef: null,
     grants: ["R1", "R2"].map((repositoryId) => ({
       action: "branch.push" as const,
       repositoryId,
       mode: "allow" as const,
     })),
-    requiredChecks: [],
   });
   const store = new DeliveryStore(db);
   store.migrate();
@@ -653,16 +645,14 @@ test("a delivery action naming a GitLab link is refused and nothing is pushed", 
     actor: "operator",
     projectId,
     expectedVersion: 1,
-    mode: "reviewable-pr",
     credentialRef: null,
     grants: ["R1", "4242"].flatMap((repositoryId) =>
-      (["issue.comment", "branch.push", "pr.ready"] as const).map((action) => ({
+      (["issue.comment", "branch.push"] as const).map((action) => ({
         action,
         repositoryId,
         mode: "allow" as const,
       })),
     ),
-    requiredChecks: [],
   });
   const store = new DeliveryStore(db);
   store.migrate();
@@ -757,7 +747,7 @@ test("a delivery action naming a GitLab link is refused and nothing is pushed", 
     ]);
     await coordinator.stop();
 
-    // A GitLab provider that implements only branch actions refuses the rest before preflight.
+    // A GitLab provider that implements branch actions takes a branch push on to its checks.
     const seen: string[] = [];
     const branchOnly = new DeliveryCoordinator(store, {
       providerFactories: {
@@ -774,28 +764,6 @@ test("a delivery action naming a GitLab link is refused and nothing is pushed", 
       authorize: () => {},
       approved: () => true,
     });
-    const refusedPr = await branchOnly.submit(
-      {
-        operationId: randomUUID(),
-        action: {
-          kind: "pr.ready",
-          target: {
-            repositoryId: "4242",
-            nodeId: "P1",
-            number: 7,
-            baseRef: "main",
-            headRef: "cab/branch",
-            expectedHeadSha: "a".repeat(40),
-          },
-        },
-      },
-      caller,
-    );
-    assert.equal(
-      refusedPr.observation?.reason,
-      "code-host-delivery-unavailable",
-    );
-    assert.deepEqual(seen, []);
     const branch = await branchOnly.submit(
       {
         operationId: randomUUID(),
@@ -852,10 +820,8 @@ function routingFixture(
     actor: "operator",
     projectId,
     expectedVersion: 1,
-    mode: "reviewable-pr",
     credentialRef: null,
     grants,
-    requiredChecks: [],
   });
   const store = new DeliveryStore(db);
   store.migrate();
@@ -937,7 +903,6 @@ test("delivery routes issue actions to the project's issue-tracker writer and co
   const f = routingFixture(
     [
       { action: "issue.comment", repositoryId: "R1", mode: "allow" },
-      { action: "issue.labels", repositoryId: "R1", mode: "allow" },
       { action: "issue.edit", repositoryId: "R1", mode: "allow" },
       { action: "branch.push", repositoryId: "R1", mode: "allow" },
       {
@@ -970,7 +935,6 @@ test("delivery routes issue actions to the project's issue-tracker writer and co
     const target = { repositoryId: "R1", number: 1, nodeId: "I1" };
     const actions: ExternalAction[] = [
       { kind: "issue.comment", target, body: "B" },
-      { kind: "issue.labels", target, add: ["a"], remove: [] },
       { kind: "issue.edit", target, fields: { title: "New" } },
       {
         kind: "project.field",
@@ -990,12 +954,11 @@ test("delivery routes issue actions to the project's issue-tracker writer and co
       assert.equal((await f.submit(action)).state, "confirmed-success");
     assert.deepEqual(calls, [
       "issue-tracker:preflight:issue.comment",
-      "issue-tracker:preflight:issue.labels",
       "issue-tracker:preflight:issue.edit",
       "issue-tracker:preflight:project.field",
       "code-host:preflight:branch.push",
     ]);
-    assert.deepEqual(instances, Array(4).fill("github.com"));
+    assert.deepEqual(instances, Array(3).fill("github.com"));
   } finally {
     await f.close();
   }
@@ -1097,35 +1060,6 @@ test("reconciliation reads an issue action back through the issue-tracker writer
       "issue-tracker:preflight:issue.comment",
       "issue-tracker:inspectAction",
     ]);
-  } finally {
-    await f.close();
-  }
-});
-
-test("closure inspection reads the issue back through the issue-tracker writer", async () => {
-  const calls: string[] = [];
-  const f = routingFixture(
-    [{ action: "issue.close", repositoryId: "R1", mode: "allow" }],
-    {
-      providerFactories: {
-        github: () => recordingFake("code-host", calls),
-      },
-      issueTrackerFactories: {
-        github: () => recordingFake("issue-tracker", calls),
-      },
-    },
-  );
-  try {
-    const target = { repositoryId: "R1", number: 1, nodeId: "I1" };
-    const close = await f.submit({
-      kind: "issue.close",
-      target,
-      reviewedResultIds: [],
-    });
-    assert.equal(close.state, "confirmed-success");
-    calls.length = 0;
-    await f.inspectOwnClosure(f.taskId, target);
-    assert.deepEqual(calls, ["issue-tracker:inspectClosedIssue"]);
   } finally {
     await f.close();
   }

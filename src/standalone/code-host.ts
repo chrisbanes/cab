@@ -40,14 +40,7 @@ export interface CodeHostDeliveryProvider {
   performAction(
     record: DeliveryActionRecord,
   ): Promise<ProviderActionObservation>;
-  inspectPr(
-    identity: PrIdentity,
-    policy: DeliveryPolicy,
-  ): Promise<PrDeliveryObservation>;
-  /** A fresh read of what the code host requires before merging into the repository's default branch. */
-  repositoryRequirements?(
-    repositoryId: string,
-  ): Promise<RepositoryRequirements>;
+  inspectPr(identity: PrIdentity): Promise<PrDeliveryObservation>;
 }
 export interface RepositoryRequirements {
   hostChecks: RequiredCheck[];

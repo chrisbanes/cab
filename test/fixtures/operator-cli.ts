@@ -304,10 +304,8 @@ export async function deliveryWorld(
       key: randomUUID(),
       projectId: f.projectId,
       expectedVersion: f.service.delivery().configuration(f.projectId).version,
-      mode: "reviewable-pr",
       credentialRef: null,
       grants: [
-        { action: "pr.merge", repositoryId: "R1", mode: "allow" },
         ...(next
           ? [
               {
@@ -318,7 +316,6 @@ export async function deliveryWorld(
             ]
           : []),
       ],
-      requiredChecks: [{ name: "build", appId: 17 }],
     });
   grant(mode);
   f.linkRepository();

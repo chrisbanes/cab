@@ -43,7 +43,6 @@ import {
   type ClosureCompletionWait,
   DeliveryStore,
   deliveryPolicySchema,
-  repositorySettingsSchema,
   withdrawChangeRequestsOnReopen,
 } from "./delivery.js";
 import { agentAvatarSchema } from "./agent-avatar.js";
@@ -152,7 +151,6 @@ const commandSchema = z.discriminatedUnion("type", [
       projectId: id,
       expectedVersion: z.number().int().positive(),
       ...deliveryPolicySchema.shape,
-      repositories: repositorySettingsSchema.optional(),
       /** The operator request's digest, recorded so a retry of a per-repository save can be matched. */
       requestDigest: z
         .string()
@@ -192,7 +190,7 @@ const commandSchema = z.discriminatedUnion("type", [
       githubProject: z.object({ projectNodeId: label }).strict().optional(),
       // Guided setup's default: the detected GitHub CLI login, stated before creation.
       sourceCredentialRef: z.literal("gh:github.com").optional(),
-      // Guided setup's delivery default: Open PRs on each repository, and the same login for delivery.
+      // Guided setup's delivery default: the same login for cab's own writes, and no grants.
       deliveryDefault: z
         .object({ credentialRef: z.literal("gh:github.com").optional() })
         .strict()
@@ -2993,7 +2991,6 @@ export class DomainStore {
         if (command.deliveryDefault)
           new DeliveryStore(this.db).recordDefaultWithinTransaction(
             command.projectId,
-            repositories.map((repository) => repository.repositoryId),
             command.deliveryDefault.credentialRef ?? null,
           );
         return this.project(command.projectId);

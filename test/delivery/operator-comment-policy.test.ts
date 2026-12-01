@@ -33,10 +33,8 @@ function configure(
     projectId: w.f.projectId,
     expectedVersion: w.f.service.delivery().configuration(w.f.projectId)
       .version,
-    mode: "reviewable-pr",
     credentialRef,
     grants: [
-      { action: "pr.merge", repositoryId: "R1", mode: "allow" },
       ...(comment
         ? [
             {
@@ -47,7 +45,6 @@ function configure(
           ]
         : []),
     ],
-    requiredChecks: [{ name: "build", appId: 17 }],
   });
 }
 const policy = async (w: World) => (await w.task()).commentPolicy;

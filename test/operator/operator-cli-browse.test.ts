@@ -1274,10 +1274,8 @@ test("project get preserves withheld repository JSON nulls and reports the unava
     key: randomUUID(),
     projectId: s.projectId,
     expectedVersion: 1,
-    mode: "reviewable-pr",
     credentialRef: `env:${envKey}`,
     grants: [],
-    requiredChecks: [],
   });
   s.f.seedPersistedState((db) =>
     db

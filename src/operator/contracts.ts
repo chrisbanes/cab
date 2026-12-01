@@ -1927,7 +1927,6 @@ export const statusMappingAuthoritySchema = z
   .nullable();
 export const deliveryReadSchema = z
   .object({
-    mode: z.enum(["reviewable-pr", "through-merge"]),
     policyVersion: revision,
     blockers: z.array(text).max(128),
     omittedBlockerCount: z.number().int().nonnegative(),
@@ -2822,19 +2821,10 @@ const deliveryGrantSchema = z
   .object({
     action: z.enum([
       "issue.comment",
-      "issue.labels",
       "issue.edit",
       "issue.create",
       "project.item.add",
       "project.field",
-      "pr.create",
-      "pr.edit",
-      "pr.ready",
-      "pr.merge",
-      "pr.update-branch",
-      "issue.close",
-      "pr.thread.reply",
-      "pr.thread.resolve",
       "branch.push",
       "branch.force-push",
       "branch.adopt",
@@ -2850,34 +2840,25 @@ const deliveryGrantSchema = z
     (grant) => grant.action !== "branch.adopt" || grant.mode === "approval",
     { path: ["mode"], message: "Branch adoption requires approval." },
   );
-const deliveryCheckSchema = z
-  .object({
-    name: deliveryIdentity,
-    appId: z.number().int().positive().optional(),
-  })
-  .strict();
 const savedRowSchema = z
   .object({
     projectId: uuid,
-    section: z.enum(["delivery-grants", "delivery-checks"]),
+    section: z.literal("delivery-grants"),
     version: revision,
     index: z.number().int().nonnegative().safe(),
   })
   .strict();
+/**
+ * A grant reference's format: references made before `issue.status` grants were stripped carry
+ * none, and those made before agents' grants were dropped carry `post-status-strip-v1`. Either
+ * may index a different grant now, so only the current format is accepted for a save.
+ */
+export const deliverySavedRowFormat = "post-policy-removal-v1";
 const deliverySavedRowSchema = savedRowSchema
   .extend({
-    /** A repository's additional check: `index` is into that repository's effective cab checks. */
-    repositoryId: deliveryIdentity.optional(),
-    format: z.literal("post-status-strip-v1").optional(),
+    format: z.enum(["post-status-strip-v1", deliverySavedRowFormat]).optional(),
   })
-  .strict()
-  .refine(
-    (row) => row.section === "delivery-grants" || row.format === undefined,
-    {
-      path: ["format"],
-      message: "Only grant references have a format marker.",
-    },
-  );
+  .strict();
 export const savedConfigurationRowSchema = savedRowSchema
   .extend({
     section: z.enum(["source", "repositories"]),
@@ -2951,7 +2932,6 @@ export const sourceCredentialStatusSchema = z
 export const deliveryConfigurationSchema = z
   .object({
     version: revision,
-    mode: z.enum(["reviewable-pr", "through-merge"]),
     credentialConfigured: z.boolean(),
     /** How the delivery credential resolves now; never the token. Absent from older servers. */
     credential: sourceCredentialStatusSchema.optional(),
@@ -2962,61 +2942,6 @@ export const deliveryConfigurationSchema = z
     grants: z
       .array(z.union([deliveryGrantSchema, unavailableDeliveryRowSchema]))
       .max(256),
-    /** The legacy project-wide list; it applies to every repository until the next save. */
-    requiredChecks: z
-      .array(z.union([deliveryCheckSchema, unavailableDeliveryRowSchema]))
-      .max(100),
-    /** One entry per visible linked repository; absent from older servers. */
-    repositories: z
-      .array(
-        z
-          .object({
-            repositoryId: deliveryIdentity,
-            mergeMethod: z.enum(["merge", "squash", "rebase"]).nullable(),
-            /** cab's checks for this repository, including the legacy project-wide list. */
-            additionalChecks: z
-              .array(
-                z.union([deliveryCheckSchema, unavailableDeliveryRowSchema]),
-              )
-              .max(200),
-            codeHost: z.discriminatedUnion("status", [
-              z
-                .object({
-                  status: z.literal("live"),
-                  checks: z
-                    .array(
-                      z.union([
-                        deliveryCheckSchema,
-                        z.object({ kind: z.literal("unavailable") }).strict(),
-                      ]),
-                    )
-                    .max(200),
-                  allowedMethods: z
-                    .array(z.enum(["merge", "squash", "rebase"]))
-                    .max(3),
-                })
-                .strict(),
-              z
-                .object({
-                  status: z.literal("unavailable"),
-                  reason: z.enum([
-                    "credential-missing",
-                    "provider-error",
-                    "timeout",
-                    "unsupported",
-                  ]),
-                })
-                .strict(),
-            ]),
-            /** Check names seen on this repository's PRs and not yet required. */
-            suggestions: z.array(deliveryIdentity).max(50),
-            /** Whether neither the code host nor cab requires a check; null when the code host is unavailable. */
-            noRequiredChecks: z.boolean().nullable(),
-          })
-          .strict(),
-      )
-      .max(256)
-      .optional(),
   })
   .strict()
   .superRefine((value, context) => {
@@ -3582,49 +3507,15 @@ export const operatorCommandSchema = z.discriminatedUnion("type", [
       ...domainBase,
       type: z.literal("delivery.configure"),
       expectedVersion: revision,
-      mode: z.enum(["reviewable-pr", "through-merge"]),
       credentialRef: sourceCredentialReference.nullable().optional(),
       branchPrefix: z.string().max(64).optional(),
       preserveBranchPrefix: z.literal(true).optional(),
       grants: z
         .array(z.union([deliveryGrantSchema, keptDeliveryRowSchema]))
         .max(256),
-      requiredChecks: z
-        .array(z.union([deliveryCheckSchema, keptDeliveryRowSchema]))
-        .max(100),
-      /** Per-repository settings; when present they replace the project-wide check list. */
-      repositories: z
-        .array(
-          z
-            .object({
-              repositoryId: deliveryIdentity,
-              mergeMethod: z.enum(["merge", "squash", "rebase"]).optional(),
-              requiredChecks: z
-                .array(z.union([deliveryCheckSchema, keptDeliveryRowSchema]))
-                .max(100),
-            })
-            .strict(),
-        )
-        .max(256)
-        .optional(),
     })
     .strict()
     .superRefine((value, context) => {
-      if (value.repositories) {
-        const ids = value.repositories.map((r) => r.repositoryId);
-        if (new Set(ids).size !== ids.length)
-          context.addIssue({
-            code: "custom",
-            path: ["repositories"],
-            message: "Each repository appears once.",
-          });
-        if (value.requiredChecks.length)
-          context.addIssue({
-            code: "custom",
-            path: ["requiredChecks"],
-            message: "Per-repository settings replace the project-wide checks.",
-          });
-      }
       if (value.preserveBranchPrefix && value.branchPrefix !== undefined)
         context.addIssue({
           code: "custom",

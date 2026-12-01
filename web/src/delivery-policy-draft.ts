@@ -1,43 +1,16 @@
 import type { z } from "zod";
 import type { deliveryConfigurationSchema } from "../../src/operator/contracts.js";
-import { type RepositoryNames, repositoryLabel } from "./presentation.js";
+import type { RepositoryNames } from "./presentation.js";
 import type { FieldsRead, projectChoices } from "./readiness-discovery.js";
 import type { Values } from "./settings-changes.js";
-import {
-  repositoryDeliveryLevel,
-  repositoryLevelActions,
-  repositoryLevelGrants,
-  type RepositoryDeliveryLevel,
-} from "../../src/core/delivery-levels.js";
+import type { DeliveryPolicy } from "../../src/core/delivery.js";
 export type DeliveryAction = DeliveryPolicy["grants"][number]["action"];
 export type DeliveryGrant = DeliveryPolicy["grants"][number];
 type DeliveryConfiguration = z.infer<typeof deliveryConfigurationSchema>;
-/** A linked repository as the server reads it: settings plus live code-host requirements. */
-export type RepositoryDeliveryRead = NonNullable<
-  DeliveryConfiguration["repositories"]
->[number];
-/** The editable part of a repository's delivery settings. */
-export type RepositorySetting = Pick<
-  RepositoryDeliveryRead,
-  "repositoryId" | "mergeMethod" | "additionalChecks"
->;
 export type DeliveryPolicyValues = Omit<
   DeliveryConfiguration,
-  | "version"
-  | "credentialConfigured"
-  | "credential"
-  | "repositories"
-  | "statusMappingAuthority"
-> & { repositories?: RepositorySetting[] | undefined };
-const repositorySetting = ({
-  repositoryId,
-  mergeMethod,
-  additionalChecks,
-}: RepositorySetting): RepositorySetting => ({
-  repositoryId,
-  mergeMethod,
-  additionalChecks,
-});
+  "version" | "credentialConfigured" | "credential" | "statusMappingAuthority"
+>;
 export type DeliveryPolicySeed = DeliveryPolicyValues & {
   version: number;
   credentialConfigured: boolean;
@@ -49,90 +22,7 @@ export type DeliveryPolicyDraft = DeliveryPolicyValues & {
   credentialIntent: "preserve" | "clear" | "set";
   credentialInput?: string;
   grantKeys: string[];
-  requiredCheckKeys: string[];
 };
-
-export type { RepositoryDeliveryLevel };
-export type DeliveryLevelView = RepositoryDeliveryLevel | "unavailable";
-export function deliveryLevelView(
-  grants: DeliveryPolicyValues["grants"],
-  repositoryId: string | null,
-): DeliveryLevelView {
-  if (repositoryId === null || grants.some((row) => "savedRow" in row))
-    return "unavailable";
-  return repositoryDeliveryLevel(grants as DeliveryGrant[], repositoryId);
-}
-export type DeliveryLevelResult =
-  | { kind: "applied"; draft: DeliveryPolicyDraft }
-  | { kind: "unavailable"; message: string }
-  | { kind: "invalid"; message: string };
-
-export function applyRepositoryDeliveryLevel(
-  draft: DeliveryPolicyDraft,
-  repositoryIds: readonly (string | null)[],
-  level: Exclude<RepositoryDeliveryLevel, "not-set-up" | "custom">,
-): DeliveryLevelResult {
-  if (
-    repositoryIds.some((id) => id === null) ||
-    draft.grants.some((row) => "savedRow" in row)
-  )
-    return {
-      kind: "unavailable",
-      message:
-        "Complete repository and grant details are required to apply a level.",
-    };
-  const targets = new Set(repositoryIds as string[]);
-  if (!targets.size)
-    return {
-      kind: "invalid",
-      message: "Choose at least one linked repository.",
-    };
-  const changed = new Set(
-    [...targets].filter(
-      (id) =>
-        repositoryDeliveryLevel(draft.grants as DeliveryGrant[], id) !== level,
-    ),
-  );
-  const grants: DeliveryGrant[] = [];
-  const grantKeys: string[] = [];
-  draft.grants.forEach((row, index) => {
-    const grant = row as DeliveryGrant;
-    if (
-      changed.has(grant.repositoryId) &&
-      (repositoryLevelActions as readonly string[]).includes(grant.action)
-    )
-      return;
-    grants.push(grant);
-    grantKeys.push(draft.grantKeys[index]!);
-  });
-  for (const id of changed) grants.push(...repositoryLevelGrants(id, level));
-  if (grants.length > 256)
-    return {
-      kind: "invalid",
-      message:
-        "This level would exceed 256 grants. Remove grants or select fewer repositories.",
-    };
-  const used = new Set(draft.grantKeys);
-  for (let index = grantKeys.length; index < grants.length; index++) {
-    let key = `level-grant-${index}`;
-    while (used.has(key)) key += "-new";
-    used.add(key);
-    grantKeys.push(key);
-  }
-  const mode = [...new Set(grants.map((g) => g.repositoryId))].some((id) => {
-    const derived = repositoryDeliveryLevel(grants, id);
-    return derived === "merge-with-approval" || derived === "merge-when-ready";
-  })
-    ? "through-merge"
-    : "reviewable-pr";
-  return {
-    kind: "applied",
-    draft:
-      !changed.size && mode === draft.mode
-        ? draft
-        : { ...draft, grants, grantKeys, mode },
-  };
-}
 
 export function deliveryPolicyDraft(
   seed: DeliveryPolicySeed,
@@ -142,19 +32,12 @@ export function deliveryPolicyDraft(
     credential: _credential,
     // A read-only summary of the status mapping; never part of the policy.
     statusMappingAuthority: _authority,
-    repositories,
     ...values
   } = seed;
   return {
     ...structuredClone(values),
-    ...(repositories
-      ? { repositories: structuredClone(repositories.map(repositorySetting)) }
-      : {}),
     credentialIntent: "preserve",
     grantKeys: values.grants.map((_, index) => `grant-${index}`),
-    requiredCheckKeys: values.requiredChecks.map(
-      (_, index) => `check-${index}`,
-    ),
   };
 }
 
@@ -185,20 +68,6 @@ export function removeGrantRow(
   };
 }
 
-export function addRequiredCheckRow(
-  draft: DeliveryPolicyDraft,
-  check: DeliveryPolicy["requiredChecks"][number],
-  key: string,
-): DeliveryPolicyDraft {
-  if (!key || draft.requiredCheckKeys.includes(key))
-    throw new Error("Required check row key must be new and non-empty.");
-  return {
-    ...draft,
-    requiredChecks: [...draft.requiredChecks, structuredClone(check)],
-    requiredCheckKeys: [...draft.requiredCheckKeys, key],
-  };
-}
-
 const deliveryCredentialPattern = /^(?:env:[A-Z][A-Z0-9_]*|gh:github\.com)$/;
 
 /** Builds JSON input with opaque keep references; credential input exists only for an explicit Set. */
@@ -208,10 +77,8 @@ export function deliveryPolicySubmission(draft: DeliveryPolicyDraft) {
     credentialIntent,
     credentialInput,
     grantKeys: _grantKeys,
-    requiredCheckKeys: _requiredCheckKeys,
     branchPrefixUnavailable: _prefixUnavailable,
     branchPrefix,
-    repositories,
     ...policy
   } = draft;
   const keep = <T extends object>(row: T) =>
@@ -228,18 +95,6 @@ export function deliveryPolicySubmission(draft: DeliveryPolicyDraft) {
         ? { branchPrefix }
         : {}),
     grants: policy.grants.map(keep),
-    // Per-repository settings replace the project-wide list, which then saves empty. With no
-    // visible repository there is nothing to move it into, so it is kept as it is.
-    requiredChecks: repositories?.length ? [] : policy.requiredChecks.map(keep),
-    ...(repositories?.length
-      ? {
-          repositories: repositories.map((r) => ({
-            repositoryId: r.repositoryId,
-            ...(r.mergeMethod ? { mergeMethod: r.mergeMethod } : {}),
-            requiredChecks: r.additionalChecks.map(keep),
-          })),
-        }
-      : {}),
   };
   if (credentialIntent === "set") {
     if (!credentialInput || !deliveryCredentialPattern.test(credentialInput))
@@ -270,8 +125,6 @@ export function validateDeliveryPolicyDraft(
   const add = (path: string, message: string) => errors.push({ path, message });
   if (draft.grants.length > 256)
     add("grants", "At most 256 grants are allowed.");
-  if (draft.requiredChecks.length > 100)
-    add("requiredChecks", "At most 100 required checks are allowed.");
   if (
     draft.branchPrefix !== undefined &&
     draft.branchPrefix !== null &&
@@ -313,45 +166,6 @@ export function validateDeliveryPolicyDraft(
         add(`${at}.optionNodeIds.${optionIndex}`, "Enter a valid ID.");
     });
   });
-  draft.requiredChecks.forEach((check, index) => {
-    if ("savedRow" in check) {
-      if (check.savedRow.version !== draft.version)
-        add(
-          `requiredChecks.${draft.requiredCheckKeys[index] ?? index}.savedRow`,
-          "This unavailable row belongs to an older version. Remove it or discard changes to load the latest saved rows.",
-        );
-      return;
-    }
-    const at = `requiredChecks.${draft.requiredCheckKeys[index] ?? index}`;
-    if (!identityValid(check.name)) add(`${at}.name`, "Enter a check name.");
-    if (
-      check.appId !== undefined &&
-      (!Number.isSafeInteger(check.appId) || check.appId <= 0)
-    )
-      add(`${at}.appId`, "Enter a positive integer app ID.");
-  });
-  draft.repositories?.forEach((repository, r) => {
-    const at = `repositories.${r}`;
-    if (repository.additionalChecks.length > 100)
-      add(`${at}.requiredChecks`, "At most 100 additional checks are allowed.");
-    repository.additionalChecks.forEach((check, index) => {
-      const row = `${at}.requiredChecks.${index}`;
-      if ("savedRow" in check) {
-        if (check.savedRow.version !== draft.version)
-          add(
-            `${row}.savedRow`,
-            "This unavailable row belongs to an older version. Remove it or discard changes to load the latest saved rows.",
-          );
-        return;
-      }
-      if (!identityValid(check.name)) add(`${row}.name`, "Enter a check name.");
-      if (
-        check.appId !== undefined &&
-        (!Number.isSafeInteger(check.appId) || check.appId <= 0)
-      )
-        add(`${row}.appId`, "Enter a positive integer app ID.");
-    });
-  });
   if (
     draft.credentialIntent === "set" &&
     (!draft.credentialInput ||
@@ -360,57 +174,22 @@ export function validateDeliveryPolicyDraft(
     add("credentialInput", "Enter a valid delivery credential reference.");
   if (draft.grantKeys.length !== draft.grants.length)
     add("grants", "Grant row keys do not match the grant rows.");
-  if (draft.requiredCheckKeys.length !== draft.requiredChecks.length)
-    add(
-      "requiredChecks",
-      "Required check row keys do not match the check rows.",
-    );
   if (new Set(draft.grantKeys).size !== draft.grantKeys.length)
     add("grants", "Grant row keys must be unique.");
-  if (new Set(draft.requiredCheckKeys).size !== draft.requiredCheckKeys.length)
-    add("requiredChecks", "Required check row keys must be unique.");
   return errors;
 }
 
 export function deliveryPolicyChangeText(
   before: DeliveryPolicyValues,
   after: DeliveryPolicyValues,
-  links?: RepositoryNames,
 ): string[] {
   const changes: string[] = [];
-  if (before.mode !== after.mode) changes.push("Delivery mode changed");
   if (before.branchPrefix !== after.branchPrefix)
     changes.push("Branch prefix changed");
   if (JSON.stringify(before.grants) !== JSON.stringify(after.grants))
     changes.push("Delivery grants changed");
-  if (
-    JSON.stringify(before.requiredChecks) !==
-    JSON.stringify(after.requiredChecks)
-  )
-    changes.push("Required checks changed");
-  for (const next of after.repositories ?? []) {
-    const prior = before.repositories?.find(
-      (r) => r.repositoryId === next.repositoryId,
-    );
-    if ((prior?.mergeMethod ?? null) !== next.mergeMethod)
-      changes.push(
-        `Merge method changed for ${repositoryLabel(next.repositoryId, links)}`,
-      );
-    if (
-      JSON.stringify(prior?.additionalChecks ?? []) !==
-      JSON.stringify(next.additionalChecks)
-    )
-      changes.push(
-        `Additional required checks changed for ${repositoryLabel(next.repositoryId, links)}`,
-      );
-  }
-  if (after.repositories?.length && before.requiredChecks.length)
-    changes.push(
-      "Project-wide required checks move into each repository's additional checks",
-    );
   return changes;
 }
-import type { DeliveryPolicy } from "../../src/core/delivery.js";
 
 /** Stable UI keys never enter the submitted policy or indexed API paths. */
 export function deliveryFieldErrors(
@@ -425,12 +204,6 @@ export function deliveryFieldErrors(
         draft.grantKeys.includes(parts[1])
       )
         parts[1] = String(draft.grantKeys.indexOf(parts[1]));
-      if (
-        parts[0] === "requiredChecks" &&
-        parts[1] &&
-        draft.requiredCheckKeys.includes(parts[1])
-      )
-        parts[1] = String(draft.requiredCheckKeys.indexOf(parts[1]));
       if (path === "credentialInput") parts[0] = "credentialRef";
       return [parts.join("."), message];
     }),
@@ -440,7 +213,6 @@ export function deliveryEditorValues(seed: DeliveryPolicySeed): Values {
   const draft = deliveryPolicyDraft(seed);
   return {
     expectedVersion: String(seed.version),
-    mode: seed.mode,
     prefixMode:
       seed.branchPrefix === null
         ? "preserve"
@@ -456,68 +228,17 @@ export function deliveryEditorValues(seed: DeliveryPolicySeed): Values {
         rowKey: draft.grantKeys[index],
       })),
     ),
-    requiredChecks: JSON.stringify(
-      draft.requiredChecks.map((row, index) => ({
-        ...checkInput(row),
-        rowKey: draft.requiredCheckKeys[index],
-      })),
-    ),
-    ...(draft.repositories
-      ? {
-          repositories: JSON.stringify(
-            draft.repositories.map((r) => ({
-              ...r,
-              additionalChecks: r.additionalChecks.map((row, index) => ({
-                ...checkInput(row),
-                rowKey: `${r.repositoryId}-check-${index}`,
-              })),
-            })),
-          ),
-        }
-      : {}),
   };
 }
-type CheckValue = DeliveryPolicyValues["requiredChecks"][number];
-const checkInput = (row: CheckValue) =>
-  !("savedRow" in row) && row.appId !== undefined
-    ? { ...row, appId: String(row.appId) }
-    : row;
-const checkValue = ({ rowKey: _key, ...row }: CheckRow): CheckValue => {
-  if ("savedRow" in row) return row;
-  const { appId, ...check } = row;
-  return {
-    ...check,
-    ...(appId === undefined
-      ? {}
-      : { appId: String(appId).trim() === "" ? NaN : Number(appId) }),
-  };
-};
-/** A repository's settings as the editor holds them, with keyed check rows. */
-export type RepositoryRow = Omit<RepositorySetting, "additionalChecks"> & {
-  additionalChecks: CheckRow[];
-};
 type Keyed<T> = T & { rowKey: string };
 export type GrantRow = Keyed<DeliveryPolicyValues["grants"][number]>;
-type VisibleCheck = Extract<
-  DeliveryPolicyValues["requiredChecks"][number],
-  { name: string }
->;
-export type CheckRow = Keyed<
-  | Extract<
-      DeliveryPolicyValues["requiredChecks"][number],
-      { kind: "unavailable" }
-    >
-  | (Omit<VisibleCheck, "appId"> & { appId?: VisibleCheck["appId"] | string })
->;
 export function deliveryRows<T>(value: Values[string] | undefined): T[] {
   return typeof value === "string" ? JSON.parse(value) : [];
 }
 export function deliveryEditorDraft(values: Values): DeliveryPolicyDraft {
   const grants = deliveryRows<GrantRow>(values.grants);
-  const checks = deliveryRows<CheckRow>(values.requiredChecks);
   return {
     version: Number(values.expectedVersion),
-    mode: values.mode === "through-merge" ? "through-merge" : "reviewable-pr",
     ...(values.prefixMode === "preserve"
       ? { branchPrefix: null, branchPrefixUnavailable: true as const }
       : values.prefixMode === "set"
@@ -535,19 +256,7 @@ export function deliveryEditorDraft(values: Values): DeliveryPolicyDraft {
         ? { credentialInput: "gh:github.com" }
         : {}),
     grantKeys: grants.map((row) => row.rowKey),
-    requiredCheckKeys: checks.map((row) => row.rowKey),
     grants: grants.map(({ rowKey: _key, ...row }) => row),
-    requiredChecks: checks.map(checkValue),
-    ...(values.repositories === undefined
-      ? {}
-      : {
-          repositories: deliveryRows<RepositoryRow>(values.repositories).map(
-            (r) => ({
-              ...r,
-              additionalChecks: r.additionalChecks.map(checkValue),
-            }),
-          ),
-        }),
   };
 }
 

@@ -872,7 +872,7 @@ test("setup states the delivery default and its credential before Create", () =>
   const signedIn = { state: "signed-in" as const, login: "octo" };
   assert.match(
     setupDeliveryCopy(signedIn, true),
-    /^Delivery: Open PRs on each repository\..*can't merge.*Delivery credential: GitHub CLI · @octo\./,
+    /^Delivery: each task's agent pushes its branch and opens its own change request\..*Delivery credential: GitHub CLI · @octo\./,
   );
   assert.match(
     setupDeliveryCopy(undefined, true),
@@ -894,17 +894,12 @@ test("setup states the delivery default and its credential before Create", () =>
   assert.doesNotMatch(setupDeliveryCopy(signedIn, false), /@octo/);
 });
 
-test("the ready check reports missing delivery authority and credential with a Delivery link, and never blocks", () => {
+test("the ready check reports a missing delivery credential with a Delivery link, and never blocks", () => {
   const id = "p1";
   const link = {
     label: "Delivery settings",
     href: "/projects/p1/settings?tab=delivery",
   };
-  const grant = (repositoryId: string) => ({
-    action: "pr.create" as const,
-    repositoryId,
-    mode: "allow" as const,
-  });
   const credential = (usable = true) => ({
     configured: true,
     source: "gh" as const,
@@ -922,25 +917,15 @@ test("the ready check reports missing delivery authority and credential with a D
   });
   const policy = (
     over: Partial<{
-      grants: ReturnType<typeof grant>[];
       credentialConfigured: boolean;
       credential: ReturnType<typeof credential> | undefined;
     }> = {},
   ) => ({
     credentialConfigured: true,
     credential: credential(),
-    grants: [grant("R1")],
     ...over,
   });
-  // No grants.
-  assert.deepEqual(
-    deliveryReadyLine(id, policy({ grants: [] }), [github("R1")]),
-    {
-      text: "Delivery: 1 linked repository has no delivery authority, so cab can't push or open pull requests there.",
-      link,
-    },
-  );
-  // No credential, with authority granted.
+  // No credential.
   assert.deepEqual(
     deliveryReadyLine(
       id,
@@ -956,15 +941,6 @@ test("the ready check reports missing delivery authority and credential with a D
     ]),
     { text: "Delivery: The GitHub delivery credential isn't usable.", link },
   );
-  // Both, for two repositories.
-  assert.equal(
-    deliveryReadyLine(
-      id,
-      policy({ credentialConfigured: false, credential: undefined }),
-      [github("R1"), github("R2")],
-    )?.text,
-    "Delivery: 1 linked repository has no delivery authority, so cab can't push or open pull requests there. No GitHub delivery credential is set.",
-  );
   // GitLab uses the installation credential, so it has no credential line.
   assert.deepEqual(
     deliveryReadyLine(
@@ -972,11 +948,11 @@ test("the ready check reports missing delivery authority and credential with a D
       policy({ credentialConfigured: false, credential: undefined }),
       [gitlab("R1")],
     ),
-    { text: "Delivery: granted" },
+    { text: "Delivery: ready" },
   );
   // Complete.
   assert.deepEqual(deliveryReadyLine(id, policy(), [github("R1")]), {
-    text: "Delivery: granted · GitHub CLI · @octo",
+    text: "Delivery: credential set · GitHub CLI · @octo",
   });
   // Loading, failed, and a project with no repository.
   assert.deepEqual(deliveryReadyLine(id, undefined, []), {

@@ -1097,10 +1097,8 @@ test("candidate gh offers match selected identity across service/JSON with prece
     type: "delivery.configure",
     projectId: f.projectId,
     expectedVersion: 1,
-    mode: "reviewable-pr",
     credentialRef: "env:FIXTURE_SX_DELIVERY",
     grants: [],
-    requiredChecks: [],
   });
   const provider = globalThis.fetch;
   let providerReads = 0;

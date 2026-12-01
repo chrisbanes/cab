@@ -27,6 +27,7 @@ import {
   seedPreviousIssue,
 } from "../fixtures/previous-source-schema.js";
 import type { IssueSnapshot } from "../../src/standalone/github-source.js";
+import { recordLegacyAction } from "../fixtures/legacy-delivery-action.js";
 
 const issue: IssueSnapshot = {
   providerInstance: "github.com",
@@ -2141,29 +2142,10 @@ function confirmOwnClose(
   w: ReturnType<typeof closedIssueWorld>,
   taskId: string,
 ): string {
-  if (w.domain.deliveryConfiguration(w.projectId).version === 1)
-    w.domain.execute({
-      type: "delivery.configure",
-      actor: "operator",
-      key: randomUUID(),
-      projectId: w.projectId,
-      expectedVersion: 1,
-      mode: "reviewable-pr",
-      credentialRef: null,
-      grants: [{ action: "issue.close", repositoryId: "R_1", mode: "allow" }],
-      requiredChecks: [],
-    });
-  const delivery = new DeliveryStore(w.db),
-    operationId = randomUUID();
-  delivery.prepareAction(
-    {
-      operationId,
-      action: {
-        kind: "issue.close",
-        target: { repositoryId: "R_1", nodeId: "I_1", number: 1 },
-        reviewedResultIds: [],
-      },
-    },
+  const operationId = randomUUID();
+  recordLegacyAction(
+    w.db,
+    operationId,
     {
       projectId: w.projectId,
       taskId,
@@ -2174,14 +2156,14 @@ function confirmOwnClose(
       workRevision: 1,
       conversationRevision: 1,
     },
-    false,
+    {
+      kind: "issue.close",
+      target: { repositoryId: "R_1", nodeId: "I_1", number: 1 },
+      reviewedResultIds: [],
+    },
+    { state: "open" },
+    { nodeId: "I_1", issueClosed: true },
   );
-  delivery.beginAttempt(operationId, { state: "open" });
-  delivery.recordObservation(operationId, {
-    state: "confirmed-success",
-    reason: null,
-    receipt: { nodeId: "I_1", issueClosed: true },
-  });
   return operationId;
 }
 

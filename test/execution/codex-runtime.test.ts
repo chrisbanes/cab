@@ -2100,10 +2100,8 @@ test("delivery spawn snapshot excludes configured key and exact-value aliases wh
       deliveryRuntimeEnvironment(environment, [
         {
           version: 2,
-          mode: "reviewable-pr",
           credentialRef: "env:CAB_S07A_DELIVERY_SENTINEL",
           grants: [],
-          requiredChecks: [],
         },
       ]),
   });

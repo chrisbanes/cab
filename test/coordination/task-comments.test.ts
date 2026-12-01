@@ -16,10 +16,8 @@ const policy = (
     key: randomUUID(),
     projectId: f.projectId,
     expectedVersion: f.service.delivery().configuration(f.projectId).version,
-    mode: "reviewable-pr",
     credentialRef: null,
     grants: mode ? [{ action: "issue.comment", repositoryId: "R1", mode }] : [],
-    requiredChecks: [],
   });
 const send = (
   f: Awaited<ReturnType<typeof deliveryFixture>>,
@@ -226,10 +224,8 @@ test("a comment send rechecks the approved body against the exclusions as they a
     key: randomUUID(),
     projectId: f.projectId,
     expectedVersion: f.service.delivery().configuration(f.projectId).version,
-    mode: "reviewable-pr",
     credentialRef: `env:${credentialName}`,
     grants: [{ action: "issue.comment", repositoryId: "R1", mode: "approval" }],
-    requiredChecks: [],
   });
   const api = new OperatorApi(f.service, [f.root]),
     command = send(f, `A comment naming ${marker}`),

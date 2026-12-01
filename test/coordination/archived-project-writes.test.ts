@@ -100,10 +100,8 @@ function commands(
       ...base,
       type: "delivery.configure",
       expectedVersion: 1,
-      mode: "reviewable-pr",
       credentialRef: null,
       grants: [],
-      requiredChecks: [],
     },
     { ...base, type: "assignment.apply", assignmentId, expectedVersion: 1 },
     {

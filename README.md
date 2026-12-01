@@ -102,8 +102,8 @@ owns delivery scope and status.
   sandbox, and the operator CLI does not offer it.
 - **Draft turns.** On a task that is not Ready, the operator can start one read-only
   turn of the project lead from the task page or `cab task draft-turn`. The lead
-  can read, investigate, ask questions and, where granted, comment on or label the
-  issue; writes, pull request actions, results and completion are refused,
+  can read, investigate and ask questions; writes, pull request actions, results and
+  completion are refused,
   and the task stays not Ready. Codex runs it with a read-only sandbox policy and
   command network access off; cab claims no independent sandbox.
 - **Start again and Reset task.** A request refused before it ran, at admission or because

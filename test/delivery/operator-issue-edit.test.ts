@@ -21,12 +21,10 @@ const grants = (f: Fixture, edits: "allow" | null) =>
     key: randomUUID(),
     projectId: f.projectId,
     expectedVersion: f.service.delivery().configuration(f.projectId).version,
-    mode: "reviewable-pr",
     credentialRef: null,
     grants: edits
       ? [{ action: "issue.edit", repositoryId: "R1", mode: edits }]
       : [],
-    requiredChecks: [],
   });
 
 const review = (f: Fixture, text = edit, expected = observed) => {

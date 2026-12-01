@@ -19,7 +19,6 @@ import {
   DomainPolicyError,
   DomainStore,
 } from "../../src/core/domain.js";
-import { repositoryDeliveryLevel } from "../../src/core/delivery-levels.js";
 import {
   parseGitHubOrigin,
   type RepositoryVerifier,
@@ -484,32 +483,27 @@ test("guided create records the delivery default with the project, and only when
   const { f, home, api, counts } = await setupWorld(t);
   const delivery = (command: { projectId: unknown }) =>
     f.service.delivery().configuration(String(command.projectId));
-  const level = (command: { projectId: unknown }, id: string) =>
-    repositoryDeliveryLevel(delivery(command).grants, id);
 
-  // A signed-in login: Open PRs on each repository, and the login for delivery.
+  // A signed-in login: the login for cab's own writes, and no grants: the agent delivers its change.
   const signedIn = create({
     repositories: [atlas("~/src/atlas"), glRow("~/src/gitlab")],
     deliveryDefault: { credentialRef: "gh:github.com" },
   });
   const receipt = await api.execute(signedIn);
   assert.equal(delivery(signedIn).version, 1);
-  assert.equal(delivery(signedIn).mode, "reviewable-pr");
   assert.equal(delivery(signedIn).credentialRef, "gh:github.com");
-  assert.equal(level(signedIn, "R_atlas"), "open-prs");
-  assert.equal(level(signedIn, "42"), "open-prs");
-  assert.equal(delivery(signedIn).grants.length, 16);
+  assert.deepEqual(delivery(signedIn).grants, []);
   const read = await api.readProjectConfiguration(String(signedIn.projectId));
   assert.equal(read.data.delivery?.credentialConfigured, true);
 
-  // No login: Open PRs and no credential.
+  // No login: no credential.
   const noLogin = create({
     repositories: [atlas("~/src/atlas")],
     deliveryDefault: {},
   });
   await api.execute(noLogin);
   assert.equal(delivery(noLogin).credentialRef, null);
-  assert.equal(level(noLogin, "R_atlas"), "open-prs");
+  assert.deepEqual(delivery(noLogin).grants, []);
 
   // The fallback and CLI shape sends no default, so nothing is granted.
   const none = create({ repositories: [atlas("~/src/atlas")] });
@@ -552,7 +546,7 @@ test("guided create records the delivery default with the project, and only when
   await f.service.stop();
   await f.service.start();
   assert.equal(delivery(signedIn).version, 1);
-  assert.equal(level(signedIn, "R_atlas"), "open-prs");
+  assert.equal(delivery(signedIn).credentialRef, "gh:github.com");
   const reopened = new OperatorApi(
     f.service,
     [f.directory],

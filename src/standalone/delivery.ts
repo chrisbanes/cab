@@ -60,7 +60,6 @@ import type {
   CodeHost,
   CodeHostDeliveryProvider,
   CodeHostProviderFactories,
-  RepositoryRequirements,
 } from "./code-host.js";
 import {
   type IssueTracker,
@@ -537,58 +536,6 @@ export class DeliveryCoordinator {
       },
     );
   }
-  /**
-   * A fresh read of what the repository's code host requires, bounded so a settings read never waits
-   * long. Failures are fixed codes: no provider text is disclosed.
-   */
-  async repositoryRequirements(
-    projectId: string,
-    repositoryId: string,
-    timeoutMs = 5000,
-  ): Promise<
-    | ({ status: "live" } & RepositoryRequirements)
-    | {
-        status: "unavailable";
-        reason:
-          | "credential-missing"
-          | "provider-error"
-          | "timeout"
-          | "unsupported";
-      }
-  > {
-    let provider: CodeHostDeliveryProvider;
-    try {
-      provider = this.provider(projectId, repositoryId);
-    } catch {
-      return { status: "unavailable", reason: "unsupported" };
-    }
-    if (!provider.repositoryRequirements)
-      return { status: "unavailable", reason: "unsupported" };
-    let timer: NodeJS.Timeout | undefined;
-    const timeout = new Promise<"timeout">((resolve) => {
-      timer = setTimeout(() => resolve("timeout"), timeoutMs);
-    });
-    try {
-      const result = await Promise.race([
-        provider.repositoryRequirements(repositoryId),
-        timeout,
-      ]);
-      return result === "timeout"
-        ? { status: "unavailable", reason: "timeout" }
-        : { status: "live", ...result };
-    } catch (error) {
-      return {
-        status: "unavailable",
-        reason:
-          error instanceof Error &&
-          error.message === "provider-credential-unavailable"
-            ? "credential-missing"
-            : "provider-error",
-      };
-    } finally {
-      clearTimeout(timer);
-    }
-  }
   /** What GitHub shows for an issue named to Link a publication; the caller judges it. */
   inspectPublishedIssue(
     projectId: string,
@@ -682,16 +629,13 @@ export class DeliveryCoordinator {
           for (const candidate of candidates) {
             const observed = await this.bounded(
               caller,
-              this.provider(caller.projectId, target, policy).inspectPr(
-                {
-                  repositoryId: target,
-                  prNumber: candidate.number,
-                  expectedPrNodeId: candidate.nodeId,
-                  expectedHeadSha: action.target.expectedHeadSha,
-                  ...(bound ? { recordedBaseRef: bound.acceptedBaseRef } : {}),
-                },
-                policy,
-              ),
+              this.provider(caller.projectId, target, policy).inspectPr({
+                repositoryId: target,
+                prNumber: candidate.number,
+                expectedPrNodeId: candidate.nodeId,
+                expectedHeadSha: action.target.expectedHeadSha,
+                ...(bound ? { recordedBaseRef: bound.acceptedBaseRef } : {}),
+              }),
             );
             if (
               observed.repositoryId !== target ||
@@ -1144,7 +1088,7 @@ export class DeliveryCoordinator {
       caller.projectId,
       identity.repositoryId,
       policy,
-    ).inspectPr(identity, policy);
+    ).inspectPr(identity);
     return this.store.transaction(() => {
       lead();
       if (
@@ -1212,15 +1156,12 @@ export class DeliveryCoordinator {
             request.projectId,
             p.repositoryId,
             policy,
-          ).inspectPr(
-            {
-              repositoryId: p.repositoryId,
-              prNumber: p.number,
-              expectedPrNodeId: p.nodeId,
-              expectedHeadSha: p.headSha,
-            },
-            policy,
-          );
+          ).inspectPr({
+            repositoryId: p.repositoryId,
+            prNumber: p.number,
+            expectedPrNodeId: p.nodeId,
+            expectedHeadSha: p.headSha,
+          });
         } catch {
           // An unread request keeps its last observation, which still holds completion.
           this.store.transaction(() => {
@@ -1397,16 +1338,13 @@ export class DeliveryCoordinator {
     };
     let observation: PrDeliveryObservation;
     try {
-      observation = await provider.inspectPr(
-        {
-          repositoryId: p.repositoryId,
-          prNumber: p.number,
-          expectedPrNodeId: p.nodeId,
-          expectedHeadSha: p.headSha,
-          recordedBaseRef: binding.acceptedBaseRef,
-        },
-        policy,
-      );
+      observation = await provider.inspectPr({
+        repositoryId: p.repositoryId,
+        prNumber: p.number,
+        expectedPrNodeId: p.nodeId,
+        expectedHeadSha: p.headSha,
+        recordedBaseRef: binding.acceptedBaseRef,
+      });
     } catch {
       const failed = this.store.transaction(() => {
         if (!inspectionCurrent()) return false;

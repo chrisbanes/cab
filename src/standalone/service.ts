@@ -1416,18 +1416,6 @@ export class StandaloneService {
       });
       const deliveryStore = new DeliveryStore(db);
       deliveryStore.migrate();
-      // Once per store; coordination and domain tables exist by now, which its skip rules read.
-      deliveryStore.applyOpenPrsDefault(
-        domain
-          .projects()
-          .filter((project) => !project.archived)
-          .map((project) => ({
-            projectId: String(project.id),
-            repositoryIds: domain
-              .repositoryLinks(String(project.id))
-              .links.map((link) => link.repositoryId),
-          })),
-      );
       const statusMappings = new StatusMappingStore(db);
       const taskPublications = new TaskPublicationStore(db);
       // Read by activationAllowed and the Claude turn environment; set by spawnEnvironment.
@@ -4511,15 +4499,6 @@ export class StandaloneService {
     return this.jiraReader(() => this.domain(), instance).preview(jql);
   }
 
-  /** What a linked repository's code host requires, read fresh; unavailable before the service starts. */
-  async repositoryRequirements(projectId: string, repositoryId: string) {
-    if (!this.current)
-      return { status: "unavailable" as const, reason: "unsupported" as const };
-    return this.current.deliveryCoordinator.repositoryRequirements(
-      projectId,
-      repositoryId,
-    );
-  }
   async gitHubSourceCredentialStatus(projectId: string, scope?: GhLoginScope) {
     const config = this.domain().githubConfiguration(projectId);
     const reference = config.credentialRef;

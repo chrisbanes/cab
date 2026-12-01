@@ -1128,6 +1128,8 @@ function restoreRequestSchema21(db: DatabaseSync) {
 
 /** The schema digest each migration level created. Append an entry with every level bump. */
 const SCHEMA_PINS: Record<number, string> = {
+  // Data only: a delivery policy keeps its credential, branch prefix and the grants a project still configures.
+  48: "cd3f51440087e7645c650abdb355089c9e29c8f6fcb555a6a9a9093f9a72c81f",
   // Schedules and the root tasks their runs created.
   47: "cd3f51440087e7645c650abdb355089c9e29c8f6fcb555a6a9a9093f9a72c81f",
   // Each task's priority, who set it, and when its snooze ends.

@@ -221,23 +221,12 @@ A registered change request that no longer counts toward its task: it closed wit
 merge, its task closed while it was open, or its task was reopened. cab stops reading it and
 never closes it on the code host. Its agent registers it again to bring it back.
 
-**Merge method**:
-How a change request merges on a repository: a merge commit, a squash or a rebase.
-Each linked repository has its own, which must be one the code host allows; until
-the operator sets it, the merge gate holds merges as `merge-method-not-configured`.
-
 **Code-host required checks**:
 The checks a code host itself requires before merging into a repository's base:
 GitHub ruleset and classic branch protection status checks, or GitLab's `pipeline`
-when the project's "Pipelines must succeed" setting is on. cab reads them fresh and
-never copies them into its own list.
+when the project's "Pipelines must succeed" setting is on. cab reads them fresh; a
+project configures no checks, merge method or completion mode of its own.
 _Avoid_: Required checks when only one source is meant
-
-**Additional required checks**:
-The checks cab requires for a repository on top of the code host's, each a name and an
-optional GitHub App ID. A merge with no code-host required checks and no additional
-required checks is held as `no-required-checks`.
-_Avoid_: Project-wide checks; that list only survives in policies saved before per-repository settings
 
 **External reference**:
 The stable identity of a task's corresponding item in an external system, independent of which sources discover it.

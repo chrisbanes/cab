@@ -865,7 +865,6 @@ test("a delivery binding's link stays on github.com unless it is a GitLab merge 
   };
   const ok = (extra: Record<string, unknown>) =>
     deliveryReadSchema.safeParse({
-      mode: "reviewable-pr",
       policyVersion: 1,
       blockers: [],
       omittedBlockerCount: 0,
@@ -901,10 +900,8 @@ test("delivery policy read and keep-row contracts never accept partial unavailab
   };
   const policy = {
     version: 2,
-    mode: "reviewable-pr",
     credentialConfigured: true,
     grants: [hidden],
-    requiredChecks: [],
   };
   assert.deepEqual(deliveryConfigurationSchema.parse(policy), policy);
   assert.equal(
@@ -946,18 +943,21 @@ test("delivery policy read and keep-row contracts never accept partial unavailab
     key,
     projectId: key,
     expectedVersion: 2,
-    mode: "reviewable-pr",
     grants: [{ savedRow, keep: true }],
-    requiredChecks: [],
     preserveBranchPrefix: true,
   };
   assert.deepEqual(operatorCommandSchema.parse(command), command);
-  const current = { ...savedRow, format: "post-status-strip-v1" };
-  const currentCommand = {
-    ...command,
-    grants: [{ savedRow: current, keep: true }],
-  };
-  assert.deepEqual(operatorCommandSchema.parse(currentCommand), currentCommand);
+  // A reference read before the upgrade still parses; the service refuses it as out of date.
+  for (const format of ["post-status-strip-v1", "post-policy-removal-v1"]) {
+    const currentCommand = {
+      ...command,
+      grants: [{ savedRow: { ...savedRow, format }, keep: true }],
+    };
+    assert.deepEqual(
+      operatorCommandSchema.parse(currentCommand),
+      currentCommand,
+    );
+  }
   assert.equal(
     operatorCommandSchema.safeParse({
       ...command,

@@ -613,7 +613,7 @@ test("a merge request is observed as the same facts on every unchanged read", as
     ]),
     gitLabDiscussion("fed", [{ resolvable: false }], { individual_note: true }),
   );
-  const first = await w.provider.inspectPr(identity, policy);
+  const first = await w.provider.inspectPr(identity);
   assert.deepEqual(
     { ...first, feedback: undefined, reviewThreads: undefined },
     {
@@ -640,7 +640,7 @@ test("a merge request is observed as the same facts on every unchanged read", as
       ],
       feedback: undefined,
       reviewThreads: undefined,
-      mergeBlockers: ["no-required-checks", "merge-method-not-configured"],
+      mergeBlockers: ["no-required-checks"],
       requiredChecks: [],
       closedIssueNodeIds: [],
       allowedMethods: ["merge", "squash"],
@@ -665,7 +665,7 @@ test("a merge request is observed as the same facts on every unchanged read", as
     },
   ]);
   w.state.pageSize = 1;
-  const again = await w.provider.inspectPr(identity, policy);
+  const again = await w.provider.inspectPr(identity);
   assert.deepEqual(again, first);
   assert.ok(
     w.requests.some((r) => r.url.includes("page=3")),
@@ -691,7 +691,7 @@ test("a pipeline for another commit is not the head check, and statuses map to t
     finished_at: null,
   });
   const w = mergeRequestWorld({ head_pipeline: pipeline("running", old) });
-  assert.deepEqual((await w.provider.inspectPr(identity, policy)).checks, []);
+  assert.deepEqual((await w.provider.inspectPr(identity)).checks, []);
   for (const [status, expected] of [
     ["success", "success"],
     ["skipped", "success"],
@@ -703,7 +703,7 @@ test("a pipeline for another commit is not the head check, and statuses map to t
     w.state.mergeRequests[0] = gitLabMergeRequest({
       head_pipeline: pipeline(status),
     });
-    const [check] = (await w.provider.inspectPr(identity, policy)).checks;
+    const [check] = (await w.provider.inspectPr(identity)).checks;
     assert.equal(check?.status, expected, status);
     assert.equal(check?.updatedAt, "unproved");
   }
@@ -717,10 +717,10 @@ test("a merge request from a fork, another ID or without a base is never observe
     [{ diff_refs: { base_sha: null } }, identity],
   ] as const) {
     const w = mergeRequestWorld(mr);
-    await assert.rejects(w.provider.inspectPr(id, policy));
+    await assert.rejects(w.provider.inspectPr(id));
   }
   const merged = mergeRequestWorld({ state: "merged" });
-  const observed = await merged.provider.inspectPr(identity, policy);
+  const observed = await merged.provider.inspectPr(identity);
   assert.deepEqual([observed.state, observed.merged], ["MERGED", true]);
 });
 
@@ -976,7 +976,7 @@ test("a redirect on a merge request route is refused and nothing carries the tok
         })
       : undefined;
   await assert.rejects(
-    w.provider.inspectPr(identity, policy),
+    w.provider.inspectPr(identity),
     /provider-origin-mismatch/,
   );
   for (const { url } of w.requests)
@@ -984,7 +984,7 @@ test("a redirect on a merge request route is refused and nothing carries the tok
   const w2 = mergeRequestWorld();
   w2.credential.value = null;
   await assert.rejects(
-    w2.provider.inspectPr(identity, policy),
+    w2.provider.inspectPr(identity),
     /provider-credential-unavailable/,
   );
   assert.equal(w2.requests.length, 0);
@@ -1146,35 +1146,28 @@ const pipelineOf = (status: string) => ({
   started_at: null,
   finished_at: null,
 });
-// The legacy project-wide list still applies; the repository's entry sets the method.
-const checked = {
-  requiredChecks: [{ name: "pipeline" }],
-  repositories: [{ repositoryId, mergeMethod: "squash", requiredChecks: [] }],
-} as unknown as DeliveryPolicy;
-const ready = (mergeMethod: "merge" | "squash" = "squash") =>
-  ({
-    requiredChecks: [],
-    repositories: [
-      { repositoryId, mergeMethod, requiredChecks: [{ name: "pipeline" }] },
-    ],
-  }) as unknown as DeliveryPolicy;
-/** A merge request whose head pipeline passed, so `ready()` holds nothing. */
-const passing = () =>
-  mergeRequestWorld({ head_pipeline: pipelineOf("success") });
-const trainProject = {
+/** "Pipelines must succeed": the project requires the head pipeline before a merge. */
+const pipelineRequired = {
   id: 42,
   path_with_namespace: "Group/Sub/App",
+  only_allow_merge_if_pipeline_succeeds: true,
+};
+/** A merge request whose required head pipeline passed, so nothing holds its merge. */
+const passing = () => {
+  const w = mergeRequestWorld({ head_pipeline: pipelineOf("success") });
+  w.state.project = pipelineRequired;
+  return w;
+};
+const trainProject = {
+  ...pipelineRequired,
   merge_trains_enabled: true,
 };
 
-test("a merge request is mergeable only when GitLab says so and cab's required checks pass", async () => {
-  const w = mergeRequestWorld({ head_pipeline: pipelineOf("success") });
-  const blockers = async (
-    change: Partial<ScriptedMergeRequest>,
-    use: DeliveryPolicy = checked,
-  ) => {
+test("a merge request is mergeable only when GitLab says so and its required pipeline passed", async () => {
+  const w = passing();
+  const blockers = async (change: Partial<ScriptedMergeRequest>) => {
     Object.assign(w.state.mergeRequests[0]!, change);
-    return (await w.provider.inspectPr(identity, use)).mergeBlockers;
+    return (await w.provider.inspectPr(identity)).mergeBlockers;
   };
   assert.deepEqual(await blockers({}), []);
   for (const status of [
@@ -1197,7 +1190,7 @@ test("a merge request is mergeable only when GitLab says so and cab's required c
   assert.deepEqual(await blockers({ draft: false, state: "closed" }), [
     "pr-not-open",
   ]);
-  // GitLab may call a request mergeable while cab's own check has not passed.
+  // GitLab may call a request mergeable while the required pipeline has not passed.
   assert.deepEqual(
     await blockers({ state: "opened", head_pipeline: pipelineOf("running") }),
     ["check-pipeline-unproved"],
@@ -1205,9 +1198,9 @@ test("a merge request is mergeable only when GitLab says so and cab's required c
   assert.deepEqual(await blockers({ head_pipeline: pipelineOf("failed") }), [
     "check-pipeline-unproved",
   ]);
-  assert.deepEqual(await blockers({ head_pipeline: null }, policy), [
+  w.state.project = { id: 42, path_with_namespace: "Group/Sub/App" };
+  assert.deepEqual(await blockers({ head_pipeline: null }), [
     "no-required-checks",
-    "merge-method-not-configured",
   ]);
 });
 
@@ -1226,97 +1219,50 @@ test("the project's squash setting decides the allowed merge methods, and rebase
       squash_option: squash,
     };
     assert.deepEqual(
-      (await w.provider.inspectPr(identity, policy)).allowedMethods,
+      (await w.provider.inspectPr(identity)).allowedMethods,
       methods,
       String(squash),
     );
   }
 });
 
-test("a merge is held before any write while a gate or the method refuses it, or the head moved", async () => {
-  const w = mergeRequestWorld({
-    detailed_merge_status: "ci_still_running",
-    head_pipeline: pipelineOf("success"),
-  });
+test("a merge is held before any write while a gate refuses it, or the head moved", async () => {
+  const w = passing();
+  w.state.mergeRequests[0]!.detailed_merge_status = "ci_still_running";
   await assert.rejects(
-    w.provider.preflight(merge(), ready()),
+    w.provider.preflight(merge(), policy),
     /provider-merge-gates-held/,
   );
   w.state.mergeRequests[0]!.detailed_merge_status = "mergeable";
-  await assert.rejects(
-    w.provider.preflight(merge("rebase"), ready()),
-    /provider-merge-gates-held/,
-  );
-  w.state.project = {
-    id: 42,
-    path_with_namespace: "Group/Sub/App",
-    squash_option: "always",
-  };
-  await assert.rejects(
-    w.provider.preflight(merge("merge"), ready()),
-    /provider-merge-gates-held/,
-  );
   w.state.mergeRequests[0]!.sha = old;
   await assert.rejects(
-    w.provider.preflight(merge("squash"), ready()),
+    w.provider.preflight(merge("squash"), policy),
     /provider-head-changed/,
   );
   assert.equal(w.requests.filter((r) => r.init.method !== "GET").length, 0);
 });
 
-test('"Pipelines must succeed" makes the pipeline a code-host check; without it or a cab check the merge is held', async () => {
+test('"Pipelines must succeed" makes the pipeline a code-host check; without it the merge is held', async () => {
   const w = passing();
-  const methodOnly = {
-    requiredChecks: [],
-    repositories: [{ repositoryId, mergeMethod: "squash", requiredChecks: [] }],
-  } as unknown as DeliveryPolicy;
-  w.state.project = {
-    id: 42,
-    path_with_namespace: "Group/Sub/App",
-    only_allow_merge_if_pipeline_succeeds: true,
-  };
-  const required = await w.provider.inspectPr(identity, methodOnly);
+  const required = await w.provider.inspectPr(identity);
   assert.deepEqual(required.mergeBlockers, []);
   assert.deepEqual(required.requiredChecks, [
     { name: "pipeline", source: "code-host" },
   ]);
-  assert.deepEqual(await w.provider.repositoryRequirements(repositoryId), {
-    hostChecks: [{ name: "pipeline" }],
-    allowedMethods: ["merge", "squash"],
-  });
-  await w.provider.preflight(merge("squash"), methodOnly);
-  // The setting turned off between saves: the merge's fresh project read holds it.
+  await w.provider.preflight(merge("squash"), policy);
+  // The setting turned off between reads: the merge's fresh project read holds it.
   w.state.project = {
     id: 42,
     path_with_namespace: "Group/Sub/App",
     only_allow_merge_if_pipeline_succeeds: false,
   };
   await assert.rejects(
-    w.provider.preflight(merge("squash"), methodOnly),
+    w.provider.preflight(merge("squash"), policy),
     /provider-merge-gates-held/,
   );
-  assert.deepEqual(
-    (await w.provider.inspectPr(identity, methodOnly)).mergeBlockers,
-    ["no-required-checks"],
-  );
-  assert.deepEqual(
-    (await w.provider.inspectPr(identity, ready())).requiredChecks,
-    [{ name: "pipeline", source: "cab" }],
-  );
-  // A configured method the project no longer allows is not configured.
-  w.state.project = {
-    id: 42,
-    path_with_namespace: "Group/Sub/App",
-    squash_option: "always",
-  };
-  assert.deepEqual(
-    (await w.provider.inspectPr(identity, ready("merge"))).mergeBlockers,
-    ["merge-method-not-configured"],
-  );
-  await assert.rejects(
-    w.provider.preflight(merge("merge"), ready("merge")),
-    /provider-merge-gates-held/,
-  );
+  assert.deepEqual((await w.provider.inspectPr(identity)).mergeBlockers, [
+    "no-required-checks",
+  ]);
   assert.equal(w.merges.length, 0);
   assert.equal(w.requests.filter((r) => r.init.method !== "GET").length, 0);
 });
@@ -1324,7 +1270,7 @@ test('"Pipelines must succeed" makes the pipeline a code-host check; without it 
 test("a merge sends the expected head and never auto-merge, and settles only on a merged read", async () => {
   const w = passing();
   const action = merge("squash");
-  const before = await w.provider.preflight(action, ready());
+  const before = await w.provider.preflight(action, policy);
   assert.equal(before.mergeTrain, false);
   const done = await w.provider.performAction(record(action, before));
   assert.deepEqual(w.merges, [
@@ -1340,7 +1286,7 @@ test("a merge sends the expected head and never auto-merge, and settles only on 
   const direct = passing();
   const plain = merge("merge");
   await direct.provider.performAction(
-    record(plain, await direct.provider.preflight(plain, ready("merge"))),
+    record(plain, await direct.provider.preflight(plain, policy)),
   );
   assert.deepEqual(direct.merges[0]?.body, {
     sha: commit,
@@ -1353,7 +1299,7 @@ test("a merge sends the expected head and never auto-merge, and settles only on 
 test("a rejected merge is a definitive failure, and a lost response is settled by a read without a second write", async () => {
   const rejected = passing();
   const action = merge();
-  const before = await rejected.provider.preflight(action, ready());
+  const before = await rejected.provider.preflight(action, policy);
   // The request stopped being mergeable after preflight: GitLab answers 405.
   rejected.state.mergeRequests[0]!.detailed_merge_status = "conflict";
   const refused = await rejected.provider.performAction(record(action, before));
@@ -1369,7 +1315,7 @@ test("a rejected merge is a definitive failure, and a lost response is settled b
 
   const lost = passing();
   lost.state.loseMergeResponse = true;
-  const rec = record(action, await lost.provider.preflight(action, ready()));
+  const rec = record(action, await lost.provider.preflight(action, policy));
   const unknown = await lost.provider.performAction(rec);
   assert.deepEqual(
     [unknown.state, unknown.reason],
@@ -1390,7 +1336,7 @@ test("a rejected merge is a definitive failure, and a lost response is settled b
   };
   const unseenRec = record(
     action,
-    await unseen.provider.preflight(action, ready()),
+    await unseen.provider.preflight(action, policy),
   );
   const open = await unseen.provider.performAction(unseenRec);
   assert.deepEqual(
@@ -1408,7 +1354,7 @@ test("a rejected merge is a definitive failure, and a lost response is settled b
 test("a request GitLab holds for auto-merge stays unproved with the operator to recover", async () => {
   const w = passing();
   const action = merge();
-  const rec = record(action, await w.provider.preflight(action, ready()));
+  const rec = record(action, await w.provider.preflight(action, policy));
   w.state.mergeRequests[0]!.merge_when_pipeline_succeeds = true;
   const seen = await w.provider.inspectAction(rec);
   assert.deepEqual(
@@ -1421,7 +1367,7 @@ test("a merge train merge joins the train, stays pending, and ends merged or dro
   const w = passing();
   w.state.project = trainProject;
   const action = merge();
-  const before = await w.provider.preflight(action, ready());
+  const before = await w.provider.preflight(action, policy);
   assert.equal(before.mergeTrain, true);
   const first = await w.provider.performAction(record(action, before));
   assert.deepEqual(w.merges, [

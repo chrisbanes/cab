@@ -290,14 +290,12 @@ export async function seedImportedCommentTask(
       key: randomUUID(),
       projectId,
       expectedVersion: f.service.delivery().configuration(projectId).version,
-      mode: "reviewable-pr",
       credentialRef: credentialConfigured
         ? "env:FIXTURE_COMMENT_DELIVERY_CREDENTIAL"
         : null,
       grants: next
         ? [{ action: "issue.comment", repositoryId: "R-COMMENT", mode: next }]
         : [],
-      requiredChecks: [],
     });
   setGrant(mode);
   return { projectId, taskId, setGrant, restoreCredential };

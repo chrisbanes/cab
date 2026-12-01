@@ -23,11 +23,6 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import { sourceCredentialReference } from "./credential-reference.js";
 import { DeliveryReadinessStore, type OwnClose } from "./delivery-readiness.js";
-import {
-  applyRepositoryLevel,
-  isCodeHostGrant,
-  repositoryDeliveryLevel,
-} from "./delivery-levels.js";
 import { githubIssueTracker } from "./github-source-contracts.js";
 import {
   itemIs,
@@ -127,8 +122,8 @@ const requiredCheckSchema = z
     appId: z.number().int().positive().optional(),
   })
   .strict();
-/** Per-repository settings. Commands and their results leave it absent when it was absent, so recorded ones replay unchanged. */
-export const repositorySettingsSchema = z
+/** Per-repository settings as policies and receipts recorded them before a project stopped configuring them. */
+const repositorySettingsSchema = z
   .array(
     z
       .object({
@@ -145,15 +140,37 @@ export const repositorySettingsSchema = z
       new Set(entries.map((e) => e.repositoryId)).size === entries.length,
     "Each repository appears once",
   );
+/**
+ * The actions a project grants: the operator's comments and edits, task publication, the status
+ * mapping's Project field and cab's own branch pushes. Agents' change request and issue actions
+ * are no longer granted: agents act with the service user's own access.
+ */
+export const grantKinds = [
+  "issue.comment",
+  "issue.edit",
+  "issue.create",
+  "project.item.add",
+  "project.field",
+  "branch.push",
+  "branch.force-push",
+  "branch.adopt",
+] as const satisfies readonly (typeof actionKinds)[number][];
+const grantFields = {
+  // The issue-tracker container for an issue-tracker action (a GitHub repository node ID), else the repository.
+  repositoryId: identity,
+  mode: z.enum(["allow", "approval"]),
+  projectNodeId: identity.optional(),
+  fieldNodeId: identity.optional(),
+  optionNodeIds: z.array(identity).optional(),
+};
+/** A grant as an earlier policy recorded it, agent kinds included: history only. */
+export const recordedGrantSchema = z
+  .object({ action: z.enum(actionKinds), ...grantFields })
+  .strict();
 export const policyGrantSchema = z
   .object({
-    action: z.enum(actionKinds),
-    // The issue-tracker container for an issue-tracker action (a GitHub repository node ID), else the repository.
-    repositoryId: identity,
-    mode: z.enum(["allow", "approval"]),
-    projectNodeId: identity.optional(),
-    fieldNodeId: identity.optional(),
-    optionNodeIds: z.array(identity).optional(),
+    action: z.enum(grantKinds),
+    ...grantFields,
   })
   .strict()
   .refine(
@@ -178,44 +195,30 @@ export const retiredIssueStatusGrantSchema = z
   .strict();
 export const deliveryPolicySchema = z
   .object({
-    mode: z.enum(["reviewable-pr", "through-merge"]),
     credentialRef: sourceCredentialReference.nullable(),
     /** Absent on policies persisted before publication existed; `defaultBranchPrefix` then applies. */
     branchPrefix: z.string().refine(validBranchPrefix).optional(),
     grants: z.array(policyGrantSchema).max(256),
-    /** Project-wide checks from before per-repository settings: they apply to every repository until the next save. */
-    requiredChecks: z.array(requiredCheckSchema).max(100).default([]),
-    repositories: repositorySettingsSchema.default([]),
   })
   .strict();
-/** `repositories` is optional so policies built in code before it existed still type-check; parsing fills it. */
-export type DeliveryPolicy = Omit<
-  z.output<typeof deliveryPolicySchema>,
-  "repositories"
-> &
-  Partial<Pick<z.output<typeof deliveryPolicySchema>, "repositories">> & {
-    version: number;
-  };
+export type DeliveryPolicy = z.output<typeof deliveryPolicySchema> & {
+  version: number;
+};
+/**
+ * A policy as earlier builds saved it, with a completion mode, required checks, per-repository
+ * merge settings and agents' grants. Only the upgrade and recorded receipts read it.
+ */
+export const recordedPolicySchema = z
+  .object({
+    mode: z.enum(["reviewable-pr", "through-merge"]).optional(),
+    credentialRef: sourceCredentialReference.nullable(),
+    branchPrefix: z.string().refine(validBranchPrefix).optional(),
+    grants: z.array(recordedGrantSchema).max(256),
+    requiredChecks: z.array(requiredCheckSchema).max(100).optional(),
+    repositories: repositorySettingsSchema.optional(),
+  })
+  .strict();
 export type RequiredCheck = z.output<typeof requiredCheckSchema>;
-/** A repository's configured merge method and cab's checks: its own entry plus any legacy project-wide list. */
-export function repositoryDeliverySettings(
-  policy: Partial<Pick<DeliveryPolicy, "requiredChecks" | "repositories">>,
-  repositoryId: string,
-): {
-  mergeMethod: (typeof mergeMethods)[number] | undefined;
-  cabChecks: RequiredCheck[];
-} {
-  const entry = policy.repositories?.find(
-    (r) => r.repositoryId === repositoryId,
-  );
-  return {
-    mergeMethod: entry?.mergeMethod,
-    cabChecks: [
-      ...(entry?.requiredChecks ?? []),
-      ...(policy.requiredChecks ?? []),
-    ],
-  };
-}
 
 /**
  * The bases a bound change request may be retargeted to: the one named by the base ref the caller passes,
@@ -1053,10 +1056,10 @@ export class DeliveryStore {
       taskId TEXT PRIMARY KEY REFERENCES domain_tasks(id), unreadSelectFields TEXT NOT NULL);
     `);
     new UnstackStore(this.db).migrate();
-    // Before anything parses a policy, including applyOpenPrsDefault.
+    // Before anything parses a policy.
     this.stripIssueStatusGrants();
-    this.grantUpdateBranchAtPresetLevels();
     this.allowReversibleGrants();
+    this.settleRemovedPolicy();
     this.convertGuardedBindings();
   }
   /**
@@ -1198,12 +1201,14 @@ export class DeliveryStore {
     });
   }
   /**
-   * Once per store: a repository whose grants were a preset level before `pr.update-branch` joined
-   * the presets gets its `allow` row, so it still reads as that level. Data-only like
-   * `stripIssueStatusGrants`: the version stays, so settlements and approvals bound to it stay valid.
+   * Once per store: a policy keeps only what a project still configures, its credential, branch
+   * prefix and the grants of `grantKinds`. Its completion mode, required checks, per-repository
+   * merge settings and agents' grants (change request actions, issue labels and issue close) are
+   * dropped. Data only: the version stays. A policy that cannot be read is left as it is, and
+   * `configuration` keeps reporting it invalid.
    */
-  private grantUpdateBranchAtPresetLevels(): void {
-    const migrationId = "update-branch-preset-v1";
+  private settleRemovedPolicy(): void {
+    const migrationId = "agent-policy-removed-v1";
     this.transaction(() => {
       if (
         this.db
@@ -1214,50 +1219,26 @@ export class DeliveryStore {
       const rows = this.db
         .prepare("SELECT projectId, policyJson FROM delivery_policies")
         .all() as { projectId: string; policyJson: string }[];
+      const kinds: readonly string[] = grantKinds;
       for (const { projectId, policyJson } of rows) {
-        let raw: unknown;
+        let parsed: z.output<typeof recordedPolicySchema>;
         try {
-          raw = JSON.parse(policyJson);
+          parsed = recordedPolicySchema.parse(JSON.parse(policyJson));
         } catch {
           continue;
         }
-        const parsed = deliveryPolicySchema.safeParse(raw);
-        // An invalid policy is left as it is; `configuration` keeps reporting it.
-        if (!parsed.success) continue;
-        const { grants } = parsed.data;
-        const added: DeliveryPolicy["grants"] = [];
-        for (const repositoryId of new Set(grants.map((g) => g.repositoryId))) {
-          const row = {
-            action: "pr.update-branch" as const,
-            mode: "allow" as const,
-            repositoryId,
-          };
-          // Never truncate: a policy at the cap stays as it is.
-          if (
-            grants.length + added.length < 256 &&
-            !grants.some(
-              (g) => g.repositoryId === repositoryId && g.action === row.action,
-            ) &&
-            !["custom", "not-set-up"].includes(
-              repositoryDeliveryLevel([...grants, row], repositoryId),
-            )
-          )
-            added.push(row);
-        }
-        if (!added.length) continue;
-        // The stored rows are kept as written; only the missing ones are appended.
-        const stored = raw as { grants: unknown[] };
+        const policy = deliveryPolicySchema.parse({
+          credentialRef: parsed.credentialRef,
+          ...(parsed.branchPrefix !== undefined
+            ? { branchPrefix: parsed.branchPrefix }
+            : {}),
+          grants: parsed.grants.filter((grant) => kinds.includes(grant.action)),
+        });
         this.db
           .prepare(
             "UPDATE delivery_policies SET policyJson=? WHERE projectId=?",
           )
-          .run(
-            canonicalMaterial({
-              ...stored,
-              grants: [...stored.grants, ...added],
-            }),
-            projectId,
-          );
+          .run(canonicalMaterial(policy), projectId);
       }
       this.db
         .prepare("INSERT INTO delivery_migrations VALUES (?)")
@@ -1597,11 +1578,6 @@ export class DeliveryStore {
           "A deleted branch cannot be adopted",
         );
     }
-    if (action.kind === "pr.merge" && policy.mode !== "through-merge")
-      throw new DomainPolicyError(
-        "forbidden",
-        "Project delivery mode forbids merge",
-      );
     if ("headRef" in action.target) {
       const branch = this.taskBranch(
         binding.taskId,
@@ -3011,8 +2987,7 @@ export class DeliveryStore {
     linkRef?: string | null,
   ): PrDeliveryBinding {
     assertOwnedTaskWritable(this.db, caller.taskId);
-    const current = this.delivery(caller.taskId),
-      policy = this.configuration(caller.projectId);
+    const current = this.delivery(caller.taskId);
     // A delegate's work must not wait on the lead's delivery, or the delegate never completes.
     if (caller.assignmentId === leadAssignmentId)
       this.db
@@ -3036,7 +3011,8 @@ export class DeliveryStore {
       leadAssignmentId,
       registeredWorkId: caller.workId,
       revision: 1,
-      mode: policy.mode,
+      // A binding's recorded mode; projects no longer choose one.
+      mode: "reviewable-pr",
       observation,
       acceptedBaseRef: observation.baseRef,
       baseChange: null,
@@ -3345,7 +3321,6 @@ export class DeliveryStore {
         : null,
       projectFieldObservations: projectFields,
       policyVersion: configuration.version,
-      mode: configuration.mode,
       binding: this.withBaseHold(this.delivery(taskId, true)),
       unregisteredPr: this.unregisteredPr(taskId),
       changeRequests: this.changeRequests(taskId),
@@ -3543,20 +3518,6 @@ export class DeliveryStore {
       )
       .at(-1);
   }
-  /** Check names recorded on the project's PR observations for one repository, most recent first. */
-  checkSuggestions(projectId: string, repositoryId: string): string[] {
-    return (
-      this.db
-        .prepare(
-          `SELECT json_extract(c.value, '$.name') AS name, MAX(o.createdAt) AS at
-           FROM delivery_observations o JOIN domain_tasks t ON t.id = o.taskId,
-             json_each(o.observationJson, '$.checks') c
-           WHERE t.projectId = ? AND json_extract(o.observationJson, '$.repositoryId') = ?
-           GROUP BY name ORDER BY at DESC, name LIMIT 200`,
-        )
-        .all(projectId, repositoryId) as Array<{ name: unknown }>
-    ).flatMap((r) => (typeof r.name === "string" ? [r.name] : []));
-  }
   hasWaitingPr(workId: string): boolean {
     return Boolean(
       this.db
@@ -3572,15 +3533,7 @@ export class DeliveryStore {
       .get(z.string().uuid().parse(projectId)) as
       | { version: number; policyJson: string }
       | undefined;
-    if (!row)
-      return {
-        version: 1,
-        mode: "reviewable-pr",
-        credentialRef: null,
-        grants: [],
-        requiredChecks: [],
-        repositories: [],
-      };
+    if (!row) return { version: 1, credentialRef: null, grants: [] };
     try {
       return {
         ...deliveryPolicySchema.parse(JSON.parse(row.policyJson)),
@@ -3594,85 +3547,20 @@ export class DeliveryStore {
     const { credentialRef, ...policy } = this.configuration(projectId);
     return { ...policy, credentialConfigured: credentialRef !== null };
   }
-  /** Guided setup's default, written with the project it belongs to: Open PRs on each repository and the optional credential, at version 1. */
+  /** Guided setup's default, written with the project it belongs to: the optional credential, at version 1. */
   recordDefaultWithinTransaction(
     projectId: string,
-    repositoryIds: readonly string[],
     credentialRef: DeliveryPolicy["credentialRef"],
   ): void {
     assertProjectWritable(this.db, projectId);
-    const policy = deliveryPolicySchema.parse({
-      mode: "reviewable-pr",
-      credentialRef,
-      grants: repositoryIds.reduce<DeliveryPolicy["grants"]>(
-        (grants, id) => applyRepositoryLevel(grants, id, "open-prs"),
-        [],
-      ),
-      requiredChecks: [],
-      repositories: [],
-    });
     this.db
       .prepare("INSERT INTO delivery_policies VALUES (?, 1, ?)")
-      .run(projectId, canonicalMaterial(policy));
-  }
-  /**
-   * Once per store: gives each project's linked repositories without code-host grants the Open PRs
-   * level. Nothing is removed or downgraded and the mode, credential and prefix stay. A project with
-   * an open pull request, an open or approved-but-unused approval or an unresolved action is skipped, because the version
-   * bump would invalidate the settlements and approvals bound to its policy version.
-   */
-  applyOpenPrsDefault(
-    projects: readonly { projectId: string; repositoryIds: string[] }[],
-  ): void {
-    const migrationId = "open-prs-default-v1";
-    this.transaction(() => {
-      if (
-        this.db
-          .prepare("SELECT 1 FROM delivery_migrations WHERE migrationId=?")
-          .get(migrationId)
-      )
-        return;
-      for (const { projectId, repositoryIds } of projects) {
-        if (this.inFlight(projectId)) continue;
-        const { version, ...policy } = this.configuration(projectId);
-        const unset = [...new Set(repositoryIds)].filter(
-          (id) =>
-            !policy.grants.some(
-              (grant) => isCodeHostGrant(grant) && grant.repositoryId === id,
-            ),
-        );
-        if (!unset.length) continue;
-        const grants = unset.reduce(
-          (current, id) => applyRepositoryLevel(current, id, "open-prs"),
-          policy.grants,
-        );
-        // Never truncate: a project that would exceed the cap keeps its policy and can apply the level by hand.
-        if (grants.length > 256) continue;
-        this.db
-          .prepare(
-            "INSERT INTO delivery_policies VALUES (?, ?, ?) ON CONFLICT(projectId) DO UPDATE SET version=excluded.version, policyJson=excluded.policyJson",
-          )
-          .run(
-            projectId,
-            version + 1,
-            canonicalMaterial(
-              deliveryPolicySchema.parse({ ...policy, grants }),
-            ),
-          );
-      }
-      this.db
-        .prepare("INSERT INTO delivery_migrations VALUES (?)")
-        .run(migrationId);
-    });
-  }
-  private inFlight(projectId: string): boolean {
-    return [
-      "SELECT 1 FROM delivery_pr_bindings b JOIN domain_tasks t ON t.id=b.taskId WHERE t.projectId=? AND json_extract(b.recordJson,'$.converted') IS NULL AND json_extract(b.recordJson,'$.observation.state')='OPEN'",
-      "SELECT 1 FROM coordination_interactions i JOIN domain_tasks t ON t.id=i.taskId WHERE t.projectId=? AND i.kind='approval' AND i.status='open'",
-      // Approved but not yet used: the lead's retry needs the binding's policy version to be current.
-      "SELECT 1 FROM delivery_approval_bindings b JOIN domain_tasks t ON t.id=b.taskId JOIN coordination_interactions i ON i.interactionId=b.interactionId WHERE t.projectId=? AND b.operationId IS NULL AND i.status IN ('open','approved')",
-      "SELECT 1 FROM delivery_actions a JOIN domain_tasks t ON t.id=a.taskId WHERE t.projectId=? AND json_extract(a.recordJson,'$.state') IN ('prepared','attempting','uncertain')",
-    ].some((sql) => this.db.prepare(sql).get(projectId) !== undefined);
+      .run(
+        projectId,
+        canonicalMaterial(
+          deliveryPolicySchema.parse({ credentialRef, grants: [] }),
+        ),
+      );
   }
   configureWithinTransaction(
     projectId: string,
@@ -3685,14 +3573,7 @@ export class DeliveryStore {
       throw new DomainConflictError(
         "Version conflict: delivery policy changed",
       );
-    // A command without per-repository settings keeps the saved ones; parsing alone would empty them.
-    const policy = deliveryPolicySchema.parse(
-      input &&
-        typeof input === "object" &&
-        !Object.hasOwn(input, "repositories")
-        ? { ...input, repositories: current.repositories ?? [] }
-        : input,
-    );
+    const policy = deliveryPolicySchema.parse(input);
     for (const [index, grant] of policy.grants.entries()) {
       if (
         grant.action === "project.field" &&

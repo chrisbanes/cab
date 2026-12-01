@@ -123,10 +123,8 @@ function setup(
       key: randomUUID(),
       projectId,
       expectedVersion: delivery.configuration(projectId).version,
-      mode: "reviewable-pr",
       credentialRef: null,
       grants,
-      requiredChecks: [],
     });
   configureGrants([grant([TODO, PROGRESS, REVIEW, DONE])]);
   const save = (input: StatusMapping | null, expectedVersion?: number) =>

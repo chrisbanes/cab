@@ -827,28 +827,11 @@ test("blocker reads skip closed issues unless their still-open imported task own
       reason: null,
     });
     const taskId = String(sources.issue("I_owned")?.taskId);
-    domain.execute({
-      type: "delivery.configure",
-      actor: "operator",
-      key: randomUUID(),
-      projectId,
-      expectedVersion: 1,
-      mode: "reviewable-pr",
-      credentialRef: null,
-      grants: [{ action: "issue.close", repositoryId: "R_1", mode: "allow" }],
-      requiredChecks: [],
-    });
-    const delivery = new DeliveryStore(db);
+    new DeliveryStore(db).migrate();
     const operationId = randomUUID();
-    delivery.prepareAction(
-      {
-        operationId,
-        action: {
-          kind: "issue.close",
-          target: { repositoryId: "R_1", nodeId: "I_owned", number: 11 },
-          reviewedResultIds: [],
-        },
-      },
+    recordLegacyAction(
+      db,
+      operationId,
       {
         projectId,
         taskId,
@@ -859,14 +842,14 @@ test("blocker reads skip closed issues unless their still-open imported task own
         workRevision: 1,
         conversationRevision: 1,
       },
-      false,
+      {
+        kind: "issue.close",
+        target: { repositoryId: "R_1", nodeId: "I_owned", number: 11 },
+        reviewedResultIds: [],
+      },
+      { state: "open" },
+      { nodeId: "I_owned", issueClosed: true },
     );
-    delivery.beginAttempt(operationId, { state: "open" });
-    delivery.recordObservation(operationId, {
-      state: "confirmed-success",
-      reason: null,
-      receipt: { nodeId: "I_owned", issueClosed: true },
-    });
     const closedOwned = { ...owned, state: "closed" as const };
     sources.recordDeliveryClosure(
       projectId,
@@ -1231,6 +1214,7 @@ test("GitHub refresh defaults to five minutes", async () => {
 });
 
 import { CredentialGitHubSourceReader } from "../../src/standalone/github-source-credential.js";
+import { recordLegacyAction } from "../fixtures/legacy-delivery-action.js";
 
 test("synchronizer scopes concrete reader pauses across refreshes and projects but env rotation recovers", async () => {
   const db = new DatabaseSync(":memory:");
