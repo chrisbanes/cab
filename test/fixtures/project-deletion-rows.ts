@@ -1982,9 +1982,23 @@ export function deletionOwnedSeedRows(i: DeletionSeedIdentity) {
       table: "delivery_change_requests",
       values: {
         taskId: i.taskId,
-        repositoryId: "R1",
-        number: 1,
-        recordJson: "{}",
+        repositoryId: "R_shared",
+        number: 2,
+        recordJson: JSON.stringify({
+          taskId: i.taskId,
+          projectId: i.projectId,
+          revision: 1,
+          observation: {
+            ...receiptMaterials(i).pr.observation,
+            nodeId: i.uuid("agent-change-request"),
+            number: 2,
+            headRef: "agent/change",
+          },
+          observationDigest: "b".repeat(64),
+          registeredAt: 1,
+          observedAt: 1,
+          readError: null,
+        }),
       },
     },
     {

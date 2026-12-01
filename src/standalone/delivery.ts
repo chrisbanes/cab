@@ -74,12 +74,12 @@ import {
   StatusSkipRefusal,
 } from "./issue-tracker.js";
 
-/** The wake-up text for a changed agent-owned change request. */
-function changeRequestFeedback(o: PrDeliveryObservation): string {
+/** The wake-up text for a changed agent-owned change request; `open` counts the task's open ones. */
+function changeRequestFeedback(o: PrDeliveryObservation, open: number): string {
   const state = o.merged
-    ? "merged"
+    ? `merged. ${open} other registered change request${open === 1 ? " is" : "s are"} still open; cab completes the task once the last one merges`
     : o.state === "CLOSED"
-      ? "closed without a merge"
+      ? "closed without a merge, so it is withdrawn"
       : "open";
   return `Change request #${o.number} in repository ${o.repositoryId} changed: ${state}. Checks: ${o.checks.map((c) => `${c.name}: ${c.status}`).join("; ") || "none"}. ${(
     o.feedback ?? []
@@ -1524,6 +1524,14 @@ export class DeliveryCoordinator {
           );
         } catch {
           // An unread request keeps its last observation, which still holds completion.
+          this.store.transaction(() => {
+            if (current())
+              this.store.recordChangeRequestReadFailureWithinTransaction(
+                taskId,
+                p,
+                "provider-read-unavailable",
+              );
+          });
           continue;
         }
         this.store.transaction(() => {
@@ -1534,11 +1542,19 @@ export class DeliveryCoordinator {
               request.projectId,
               observation,
             );
-          if (changed && (!completing || observation.state === "OPEN"))
+          const open = this.store
+            .changeRequests(taskId)
+            .filter((r) => r.observation.state === "OPEN").length;
+          // The last merge completes the task instead, and the agent's own completion needs no wake.
+          if (
+            changed &&
+            !(observation.merged && open === 0) &&
+            (!completing || observation.state === "OPEN")
+          )
             this.options.feedback?.(
               taskId,
-              changeRequestFeedback(record.observation),
-              `change-request:${p.repositoryId}:${p.number}:${record.observationDigest}`,
+              changeRequestFeedback(record.observation, open),
+              `change-request:${p.repositoryId}:${p.number}:${record.revision}:${record.observationDigest}`,
             );
         });
       }

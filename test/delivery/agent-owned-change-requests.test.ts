@@ -133,7 +133,7 @@ test("on GitHub a close without a merge wakes the agent and withdraws the reques
   }
 });
 
-test("on GitLab an agent registers its own merge request, is woken by review feedback, and completes once it merged", async (t) => {
+test("on GitLab an agent registers its own merge requests, is woken by review feedback and a merge, and cab completes the task when the last one merges", async (t) => {
   const w = await gitlabWorld(t);
   const f = w.f;
   try {
@@ -182,17 +182,97 @@ test("on GitLab an agent registers its own merge request, is woken by review fee
       /Change request #30 in repository 42 changed: open\.[\s\S]*Please rename this/,
     );
 
-    mr.state = "merged";
-    const done = await f.call(
-      "cab_request_completion",
-      { reviewedResultIds: [] },
+    // A second merge request; merging the first wakes the agent with the one still open.
+    const second = gitLabMergeRequest({
+      id: 9301,
+      iid: 31,
+      source_branch: "agent/other",
+      sha,
+    });
+    w.remote.state.mergeRequests.push(second);
+    const again = await f.call(
+      "cab_register_pr",
+      { ...identity, prNumber: 31, expectedPrNodeId: "9301" },
       2,
     );
-    assert.equal(done.success, true, done.text);
+    assert.equal(again.success, true, again.text);
     await f.terminal(2);
-    await until(
-      () => f.service.domain().task(f.taskId).state === "done",
-      "Done after the merge",
+    mr.state = "merged";
+    await f.service.refreshGitHub();
+    await f.waitTurn(3);
+    assert.match(
+      f.runtime.prompts.join("\n"),
+      /Change request #30 in repository 42 changed: merged\. 1 other registered change request is still open/,
+    );
+    await f.terminal(3);
+    // The last merge completes the task without waking the agent.
+    second.state = "merged";
+    await f.service.refreshGitHub();
+    assert.equal(f.service.domain().task(f.taskId).state, "done");
+    assert.equal(f.runtime.turns, 3);
+  } finally {
+    await f.close();
+  }
+});
+
+test("on GitHub cab completes the task itself when its last registered pull request merges, but not while a result review is pending", async () => {
+  for (const pendingReview of [false, true]) {
+    const f = await githubAgentOwned();
+    try {
+      const registered = await f.call("cab_register_pr", githubIdentity(f));
+      assert.equal(registered.success, true, registered.text);
+      if (pendingReview) {
+        const reported = await f.call("cab_report_result", {
+          summary: "Opened the change",
+          operatorReview: {
+            decision: "Approve the rollout plan before release.",
+            recommendation: "Approve it.",
+          },
+        });
+        assert.equal(reported.success, true, reported.text);
+      }
+      await f.terminal(1);
+      f.scripted.state.merged = true;
+      await f.service.refreshGitHub();
+      assert.equal(
+        f.service.domain().task(f.taskId).state,
+        pendingReview ? "open" : "done",
+      );
+      assert.equal(f.runtime.turns, 1, "the last merge wakes nobody");
+    } finally {
+      await f.close();
+    }
+  }
+});
+
+test("on GitHub an unreadable request says why it holds completion, and each repeated state wakes the agent again", async () => {
+  const f = await githubAgentOwned();
+  try {
+    const registered = await f.call("cab_register_pr", githubIdentity(f));
+    assert.equal(registered.success, true, registered.text);
+    await f.terminal(1);
+    f.scripted.state.outage = true;
+    await f.service.refreshGitHub();
+    assert.equal(
+      f.service.delivery().changeRequests(f.taskId)[0]?.readError,
+      "provider-read-unavailable",
+    );
+    assert.deepEqual(f.service.delivery().completionBlockers(f.taskId), [
+      "change-request-open",
+      "delivery-provider-read-unavailable",
+    ]);
+    f.scripted.state.outage = false;
+    let turn = 1;
+    for (const check of ["failure", "success", "failure"]) {
+      f.scripted.state.check = check;
+      await f.service.refreshGitHub();
+      await f.waitTurn(++turn);
+      await f.terminal(turn);
+    }
+    assert.equal(f.runtime.turns, 4);
+    assert.equal(
+      f.service.delivery().changeRequests(f.taskId)[0]?.readError,
+      null,
     );
   } finally {
     await f.close();

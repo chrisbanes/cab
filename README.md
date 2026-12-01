@@ -186,7 +186,7 @@ owns delivery scope and status.
   retained PR feedback and operator settlement controls. On a repository with no
   delivery grants, the agent pushes through the managed repository's `origin` and
   opens the change request with the service user's own `gh` or `glab` login; cab
-  reads each one it registers and holds completion until it merges or is withdrawn
+  reads each one it registers and completes the task once they have merged
   ([agent-owned change requests](docs/SPEC.md#agent-owned-change-requests)).
 - **Network configuration.** `cab service configure` shows or changes an optional
   IPv4 LAN listener offline; restarting the service applies it. LAN HTTP carries

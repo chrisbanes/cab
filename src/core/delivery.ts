@@ -1,4 +1,5 @@
 import { initializedWorkspaceLifecycle } from "./workspace-lifecycle.js";
+import { LeadTextStore } from "./lead-text.js";
 import { UnstackStore, type UnstackRecord } from "./unstack.js";
 import { rebaseProofSchema, type RebaseProof } from "./rebase-proof.js";
 import {
@@ -908,10 +909,14 @@ export const changeRequestSchema = z
   .object({
     taskId: z.string().uuid(),
     projectId: z.string().uuid(),
+    /** Counts the observations that changed, so a state seen again is a new fact. */
+    revision: z.number().int().positive(),
     observation: prObservationSchema,
     observationDigest: z.string().length(64),
     registeredAt: z.number(),
     observedAt: z.number(),
+    /** Why the last read failed; the observation is the last successful one. */
+    readError: identity.nullable(),
   })
   .strict();
 export type AgentChangeRequest = z.output<typeof changeRequestSchema>;
@@ -3165,29 +3170,93 @@ export class DeliveryStore {
     if (prior && prior.observation.nodeId !== observation.nodeId)
       throw new DomainConflictError("Change request identity changed");
     const now = Date.now(),
-      digest = materialDigest(observation);
+      digest = materialDigest(observation),
+      changed = prior !== undefined && prior.observationDigest !== digest;
     const record = changeRequestSchema.parse({
       taskId,
       projectId,
+      revision: (prior?.revision ?? 0) + (prior && !changed ? 0 : 1),
       observation,
       observationDigest: digest,
       registeredAt: prior?.registeredAt ?? now,
       observedAt: now,
+      readError: null,
     });
+    this.saveChangeRequest(record);
+    return { record, changed };
+  }
+  /** Keeps the last observation of a request whose read failed, and records why. */
+  recordChangeRequestReadFailureWithinTransaction(
+    taskId: string,
+    observation: Pick<PrDeliveryObservation, "repositoryId" | "number">,
+    reason: string,
+  ): void {
+    assertOwnedTaskWritable(this.db, taskId);
+    const current = this.changeRequests(taskId).find(
+      (r) =>
+        r.observation.repositoryId === observation.repositoryId &&
+        r.observation.number === observation.number,
+    );
+    if (current) this.saveChangeRequest({ ...current, readError: reason });
+  }
+  private saveChangeRequest(record: AgentChangeRequest): void {
     this.db
       .prepare(
         "INSERT INTO delivery_change_requests VALUES (?,?,?,?) ON CONFLICT(taskId,repositoryId,number) DO UPDATE SET recordJson=excluded.recordJson",
       )
       .run(
-        taskId,
-        observation.repositoryId,
-        observation.number,
+        record.taskId,
+        record.observation.repositoryId,
+        record.observation.number,
         canonicalMaterial(record),
       );
-    return {
-      record,
-      changed: prior !== undefined && prior.observationDigest !== digest,
-    };
+  }
+  /** Open tasks whose registered change requests are all merged or withdrawn, one at least merged. */
+  mergedChangeRequestTasks(): string[] {
+    const merged = new Map<string, boolean>();
+    for (const r of this.changeRequests()) {
+      const state = r.observation.state;
+      if (state === "OPEN") merged.set(r.taskId, false);
+      else if (merged.get(r.taskId) !== false)
+        merged.set(
+          r.taskId,
+          merged.get(r.taskId) === true || state === "MERGED",
+        );
+    }
+    return [...merged].flatMap(([taskId, done]) => (done ? [taskId] : []));
+  }
+  /**
+   * Completes an open task once its registered change requests have merged (none open), as a
+   * provider closure does: only while nothing else holds its completion, no result review is
+   * pending and `settled` confirms its execution and operator requests are settled.
+   */
+  completeFromMergedChangeRequests(
+    taskId: string,
+    settled: () => boolean,
+  ): boolean {
+    return transaction(this.db, () => {
+      if (
+        !taskAcceptsWrites(this.db, taskId) ||
+        !this.mergedChangeRequestTasks().includes(taskId) ||
+        this.completionBlockers(taskId).length > 0 ||
+        this.db
+          .prepare(
+            "SELECT 1 FROM coordination_result_reviews WHERE taskId=? AND status='pending'",
+          )
+          .get(taskId) !== undefined ||
+        !settled()
+      )
+        return false;
+      const done = this.db
+        .prepare(
+          "UPDATE domain_tasks SET state = 'done', version = version + 1 WHERE id = ? AND state = 'open' RETURNING id",
+        )
+        .get(taskId);
+      if (!done) return false;
+      initializedWorkspaceLifecycle(this.db)?.taskStateChanged(taskId, "done");
+      new LeadTextStore(this.db).recordHandback(taskId, "done");
+      return true;
+    });
   }
   registerPrWithinTransaction(
     caller: RuntimeDeliveryCaller,
@@ -3614,8 +3683,12 @@ export class DeliveryStore {
     const reasons = this.actionBlockers(taskId, exceptOperationId),
       binding = this.delivery(taskId);
     // Merged and closed requests no longer hold: a request closed without a merge is withdrawn.
-    if (this.changeRequests(taskId).some((r) => r.observation.state === "OPEN"))
-      reasons.push("change-request-open");
+    for (const r of this.changeRequests(taskId))
+      if (r.observation.state === "OPEN")
+        reasons.push(
+          "change-request-open",
+          ...(r.readError ? ["delivery-provider-read-unavailable"] : []),
+        );
     if (!binding)
       return this.branchHold(taskId, null)
         ? [...reasons, "task-branch-outside-change"]

@@ -1191,6 +1191,27 @@ test("preview reports exact owned counts and retains recorded branch/PR identiti
       "INSERT INTO delivery_pr_bindings (taskId,recordJson) VALUES (?,?)",
     )
     .run(f.taskId, JSON.stringify(pr));
+  // A change request the agent opened itself, on its own branch.
+  const agentOwned = {
+    taskId: f.taskId,
+    projectId: f.projectId,
+    revision: 1,
+    observation: {
+      ...pr.observation,
+      nodeId: "PR_agent",
+      number: 2,
+      headRef: "agent/change",
+    },
+    observationDigest: "b".repeat(64),
+    registeredAt: 1,
+    observedAt: 1,
+    readError: null,
+  };
+  f.db
+    .prepare(
+      "INSERT INTO delivery_change_requests (taskId,repositoryId,number,recordJson) VALUES (?,'R_shared',2,?)",
+    )
+    .run(f.taskId, JSON.stringify(agentOwned));
   const preview = await f.service.projectDeletionPreview(f.projectId);
   assert.deepEqual(preview.counts, { tasks: 2, assignments: 1, worktrees: 0 });
   assert.deepEqual(preview.externalRemnants, [
@@ -1200,6 +1221,13 @@ test("preview reports exact owned counts and retains recorded branch/PR identiti
       repositoryId: "R_shared",
       branch,
       changeRequestId: pr.observation.nodeId,
+    },
+    {
+      codeHost: "github",
+      host: "github.com",
+      repositoryId: "R_shared",
+      branch: "agent/change",
+      changeRequestId: "PR_agent",
     },
   ]);
   assert.equal(f.fixture.runtime.turns, 0);

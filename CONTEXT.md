@@ -158,7 +158,7 @@ _Avoid_: PR or MR when not referring to a specific code host
 A change request a task's agent opened itself on one of its project's linked repositories
 that cab grants no code-host actions, and registered with `cab_register_pr`. cab reads it
 until it merges or closes, wakes the agent when it changes, and holds the task's completion
-while it is open. A task can have several.
+while it is open. A task can have several; when the last one merges, cab completes the task.
 _Avoid_: Bound PR, which is guarded delivery's one change request per task
 
 **Withdrawn change request**:

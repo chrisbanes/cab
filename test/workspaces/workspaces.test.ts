@@ -45,6 +45,7 @@ import {
   type WorkspaceBindingStore,
   type WorkspaceManagerOptions,
   taskGitWritableRoots,
+  withoutCredentials,
 } from "../../src/standalone/workspaces.js";
 import { processIdentityDenied } from "../fixtures/host-access.js";
 
@@ -1439,12 +1440,36 @@ test("a managed repository's origin is its source's, added to one made without i
     git(managed, "config", "--unset", "remote.origin.url");
     assert.equal((await provision()).state, "ready");
     assert.equal(git(managed, "config", "remote.origin.url"), linked);
+    assert.equal(git(managed, "config", "push.default"), "current");
+    // The agent's own branch, pushed with a bare `git push origin`: no upstream is recorded.
+    git(repo.workspacePath, "switch", "--quiet", "-c", "agent/change");
     const commit = commitIn(repo.workspacePath, "agent.txt", "agent work");
-    git(repo.workspacePath, "push", "origin", "HEAD:refs/heads/agent/change");
+    git(repo.workspacePath, "push", "--quiet", "origin");
     assert.equal(git(linked, "rev-parse", "refs/heads/agent/change"), commit);
   } finally {
     close();
   }
+});
+
+test("a managed repository's origin drops the credentials a source URL embeds", () => {
+  assert.equal(
+    withoutCredentials("https://user:token@github.com/o/r.git"),
+    "https://github.com/o/r.git",
+  );
+  assert.equal(
+    withoutCredentials("https://token@gitlab.com/o/r.git"),
+    "https://gitlab.com/o/r.git",
+  );
+  assert.equal(
+    withoutCredentials("ssh://git:secret@github.com/o/r.git"),
+    "ssh://git@github.com/o/r.git",
+  );
+  for (const unchanged of [
+    "git@github.com:o/r.git",
+    "https://github.com/o/r.git",
+    "/srv/r.git",
+  ])
+    assert.equal(withoutCredentials(unchanged), unchanged);
 });
 
 test("removal takes a managed worktree out of the managed repository's list and keeps the repository", async () => {

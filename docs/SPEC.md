@@ -1148,11 +1148,16 @@ pushes the worktree's commits as before.
 
 The managed repository's `origin` remote is the source checkout's `remote.origin.url`, so an
 agent can run `git push origin` and `gh pr create` or `glab mr create` from its worktree
-([agent-owned change requests](#agent-owned-change-requests)). cab sets it when it creates or
-validates the repository for a new workspace, and repairs it on each later provisioning of a
-ready workspace, so repositories made before it had one gain it at their task's next turn; a
+([agent-owned change requests](#agent-owned-change-requests)). cab drops credentials the URL
+embeds: an HTTP(S) URL loses its user and password, and any other URL its password, so an SSH
+user such as `git@` stays. cab also sets `push.default current`, so a bare `git push origin`
+pushes the checked-out branch to the same name. cab sets both when it creates or validates the
+repository for a new workspace, and repairs them on each later provisioning of a ready
+workspace, so repositories made before they existed gain them at their task's next turn; a
 failed repair is not a hold, and the push then fails with Git's own error. A source checkout
-without an `origin` adds none. cab holds no token for the push: Git, `gh` and `glab` use the
+without an `origin` adds none. `origin` has no fetch refspec, so a push records no
+`refs/remotes/origin/*` and `gh` can't tell the branch was pushed: open the change request with
+`gh pr create --head <branch>` (or `glab mr create --source-branch <branch>`). cab holds no token for the push: Git, `gh` and `glab` use the
 service user's own logins and credential helpers from its home directory and global Git
 configuration. The turn environment loses only variables cab configured as credentials, or that
 hold a credential value cab resolved, so a login that lives only in such a variable is not
@@ -1164,8 +1169,9 @@ available to the push. The limits:
   new workspaces of the project until the operator repairs it.
 - If the operator prunes objects a task's base needs, that task's repository loses them.
 - `git fetch`, `pull`, `gc` and `worktree add` fail in a task workspace, because they
-  write the repository root, and so does `git push -u` or `--set-upstream`, which writes the
-  repository's `config`; push with an explicit refspec such as `HEAD:refs/heads/<branch>`. Git LFS content is not available in a task worktree, and
+  write the repository root. `git push -u` (or `--set-upstream`) pushes and exits 0, but can't
+  record the upstream in the read-only `config`, so later commands don't know it. Git LFS
+  content is not available in a task worktree, and
   submodule metadata is not writable.
 - Workspaces created before managed repositories keep their worktree of the operator's
   checkout, with no Git write access. Drafting runs keep a disposable worktree of the
@@ -3985,20 +3991,30 @@ keeps registering on the guarded path.
   on GitHub and on GitLab, with the code host's credential that delivery reads use. A read that
   differs from the last one, such as new review feedback, a failed check, a merge or a close
   without a merge, wakes the agent with the request's state, checks, latest feedback and
-  unresolved threads. An unchanged read wakes nobody, and a failed read keeps the last one.
-- **Done rule.** A registered request that is open holds the agent's completion request as
-  `change-request-open`. A merged request no longer holds it. A request closed without a merge
-  is withdrawn and no longer holds it either; the close wakes the agent, which decides what to
-  do next. So a task with registered requests completes once each has merged or been withdrawn,
-  and a task with none completes on its agent's request as before. cab reads the task's open
-  requests again when its agent requests completion and when completion is finalized, so a
-  request the agent just merged doesn't hold it; that read doesn't wake the agent for a request
-  that merged or closed, because the wake would hold the completion it is making. cab doesn't
-  complete a task by itself when its last request merges: the merge wakes the agent, which
-  requests completion.
+  unresolved threads; a merge that leaves other registered requests open says how many. Each
+  changed read is a new revision of the request, so a state seen again (a check that fails,
+  passes and fails again) wakes the agent again. An unchanged read wakes nobody. A failed read
+  keeps the last observation and records why, and while the request is open its completion
+  blocker adds `delivery-provider-read-unavailable`.
+- **Done rule.** A task with registered requests is Done when they have merged: once none is
+  open and at least one has merged, cab completes the task itself, as it completes one whose
+  imported issue closed, and the last merge wakes nobody. It completes only while nothing else
+  holds the task: no turn is running or held, no publication is being sent, no question,
+  approval or result review request is open, and no delivery blocker applies. Otherwise it
+  completes at the first poll after they clear; it never answers or closes a pending request
+  to do so. A request closed without a merge is withdrawn and no longer counts; the close wakes
+  the agent, which decides what to do next. So a task whose registered requests were all
+  withdrawn, and a task with none, completes on its agent's request as before, which an open
+  registered request holds as `change-request-open`. cab reads the task's open requests again
+  when its agent requests completion and when completion is finalized, so a request the agent
+  just merged doesn't hold it; that read doesn't wake the agent for a request that merged or
+  closed, because the wake would hold the completion it is making.
 - **Withdrawal.** When a task closes some other way, such as its imported issue closing or
   the operator cancelling it, a request still open on it is withdrawn: cab stops reading it.
   cab never closes, merges or comments on a registered request.
+- **Project deletion.** A registered request still open on an open task holds archive and
+  deletion as an open change request, and deletion lists each registered request's branch and
+  change request among the external remnants it leaves on the code host.
 - cab doesn't record or approve the agent's own writes to the code host, and a change request
   the agent never registers isn't tracked. Registered requests don't drive the status mapping's
   review event or the task's Changes tab yet.

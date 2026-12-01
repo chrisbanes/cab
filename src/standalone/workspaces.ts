@@ -207,6 +207,23 @@ function managedRepositoryOf(
   return !!repository.sourceGitCommonDir && !!repository.gitCommonDir;
 }
 
+/**
+ * A remote URL without the secret it may embed: an HTTP(S) URL loses its user and password, and
+ * another URL its password, so an SSH user such as `git@` is kept. A scp-like path is unchanged.
+ */
+export function withoutCredentials(url: string): string {
+  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(url)) return url;
+  try {
+    const parsed = new URL(url);
+    if (!parsed.username && !parsed.password) return url;
+    parsed.password = "";
+    if (/^https?:$/i.test(parsed.protocol)) parsed.username = "";
+    return parsed.toString();
+  } catch {
+    return url;
+  }
+}
+
 /** The repository whose worktree list holds this binding's worktree. */
 function worktreeOwner(repository: TaskWorkspaceRepository): string {
   return managedRepositoryOf(repository)
@@ -2480,31 +2497,34 @@ export class WorkspaceManager implements TaskWorkspaceLifecycle {
   }
 
   /**
-   * Points the managed repository's `origin` at the source checkout's, so an agent pushes from its
-   * worktree with the service user's own Git login. A source without one adds none.
+   * Points the managed repository's `origin` at the source checkout's, without credentials, so an
+   * agent pushes from its worktree with the service user's own Git login. `push.default current`
+   * lets a bare `git push origin` push the checked-out branch, since the read-only config can't
+   * record an upstream. A source without an origin adds none.
    */
   private async ensureOrigin(
     path: string,
     sourceGitCommonDir: string,
   ): Promise<void> {
-    const url = (cwd: string) =>
+    const get = (cwd: string, name: string) =>
       this.git(
         cwd,
         "repository-identity",
         "config",
         "--get",
         "--default=",
-        "remote.origin.url",
+        name,
       );
-    const origin = await url(sourceGitCommonDir);
-    if (origin && (await url(path)) !== origin)
-      await this.git(
-        path,
-        "repository-create",
-        "config",
-        "remote.origin.url",
-        origin,
-      );
+    const set = async (name: string, value: string) => {
+      if ((await get(path, name)) !== value)
+        await this.git(path, "repository-create", "config", name, value);
+    };
+    const origin = withoutCredentials(
+      await get(sourceGitCommonDir, "remote.origin.url"),
+    );
+    if (!origin) return;
+    await set("remote.origin.url", origin);
+    await set("push.default", "current");
   }
 
   /** Binds a managed worktree to the admin directory Git chose for it. */
