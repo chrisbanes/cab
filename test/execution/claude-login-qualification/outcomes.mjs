@@ -102,6 +102,7 @@ export function classifyConnectors(run) {
 
 export const loginCells = [
   "no-subscription-token",
+  "job-reads-login",
   "installed-turn",
   "restart-turn",
   "refresh-turn",
@@ -115,6 +116,14 @@ export function classifyLogin(run) {
     p.results > 0 &&
     p.readiness === "pass" &&
     !p.waits?.includes("claude-token-unavailable");
+  // No result is a failure only when the login is the reason; any other hold leaves it untested.
+  const noTurn = (p, what) =>
+    p.waits?.includes("claude-token-unavailable") || p.readiness === "fail"
+      ? cell("failed", `${what} could not use the login`)
+      : cell(
+          "untested",
+          `${what} ran no turn: held by ${(p.waits ?? []).join(", ") || "nothing reported"}`,
+        );
   const out = {};
 
   const envTokens = tokenNames.filter((name) => run.jobEnvKeys?.includes(name));
@@ -128,11 +137,25 @@ export function classifyLogin(run) {
       : cell("proved", "no token in the job environment and none configured");
 
   const installed = phase("installed");
+  const restartedRead = phase("restarted");
+  // The job's own readiness check: `claude` under the token-free turn environment reads the
+  // stored login and must report a first-party subscription account.
+  out["job-reads-login"] =
+    installed?.readiness === "pass" &&
+    restartedRead?.readiness === "pass" &&
+    installed.pid !== restartedRead.pid
+      ? cell(
+          "proved",
+          "the job's native-login check passed before and after a restart",
+        )
+      : [installed, restartedRead].some((p) => p?.readiness === "fail")
+        ? cell("failed", "the job's native-login check failed")
+        : cell("untested", "the check did not pass in two job processes");
   out["installed-turn"] = !installed
     ? cell("untested", "no turn after install")
     : turned(installed)
       ? cell("proved", "the job's turn reported a result")
-      : cell("failed", "the job's turn reported no result");
+      : noTurn(installed, "the installed job");
 
   const restarted = phase("restarted");
   out["restart-turn"] = !restarted
@@ -141,7 +164,7 @@ export function classifyLogin(run) {
       ? cell("untested", "the job's process did not change")
       : turned(restarted)
         ? cell("proved", "a new job process's turn reported a result")
-        : cell("failed", "the restarted job's turn reported no result");
+        : noTurn(restarted, "the restarted job");
 
   const refreshed = phase("refreshed");
   const changed =
@@ -161,6 +184,6 @@ export function classifyLogin(run) {
             "proved",
             "after the stored login was rewritten, the running job's turn reported a result",
           )
-        : cell("failed", "the turn after the refresh reported no result");
+        : noTurn(refreshed, "the job after the refresh");
   return out;
 }

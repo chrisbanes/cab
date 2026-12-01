@@ -1,0 +1,360 @@
+{
+  "issue": "https://github.com/chrisbanes/cab/issues/1802",
+  "date": "2026-12-01",
+  "attempts": [
+    {
+      "attempt": 1,
+      "candidate": "dbc5638b795b9887c514b15e77f572bd25ca84d3",
+      "candidateClean": true,
+      "part": "connectors",
+      "host": {
+        "platform": "darwin",
+        "release": "27.0.0",
+        "arch": "arm64",
+        "node": "v26.13.1"
+      },
+      "versions": {
+        "sdk": "0.3.319",
+        "installed": "2.1.332 (Claude Code)"
+      },
+      "run": {
+        "allowedTool": "mcp__claude_ai_Google_Calendar__list_calendars",
+        "refusedTool": "mcp__claude_ai_Google_Calendar__list_events",
+        "connectorTools": ["mcp__claude_ai_Google_Calendar__list_calendars"],
+        "turnId": "e5312ff7-84bb-49a6-95da-89ebfce2a7b0",
+        "refusedTurns": 1,
+        "unexpected": [],
+        "events": [
+          {
+            "t": 2195,
+            "kind": "system",
+            "subtype": "hook_started"
+          },
+          {
+            "t": 2195,
+            "kind": "system",
+            "subtype": "hook_started"
+          },
+          {
+            "t": 2195,
+            "kind": "system",
+            "subtype": "hook_started"
+          },
+          {
+            "t": 2195,
+            "kind": "system",
+            "subtype": "hook_response"
+          },
+          {
+            "t": 2195,
+            "kind": "system",
+            "subtype": "hook_response"
+          },
+          {
+            "t": 2195,
+            "kind": "system",
+            "subtype": "hook_response"
+          },
+          {
+            "t": 3083,
+            "kind": "system",
+            "subtype": "commands_changed"
+          },
+          {
+            "t": 8588,
+            "kind": "toolUse",
+            "toolUseId": "toolu_01V6T2XXTTGeA1fRCPvVWZKM",
+            "tool": "mcp__claude_ai_Google_Calendar__list_calendars",
+            "command": null
+          },
+          {
+            "t": 8594,
+            "kind": "pre",
+            "toolUseId": "toolu_01V6T2XXTTGeA1fRCPvVWZKM",
+            "tool": "mcp__claude_ai_Google_Calendar__list_calendars",
+            "command": null,
+            "flagged": false,
+            "decision": "allow",
+            "returnedAt": 8596,
+            "reason": null,
+            "mcpSource": "claudeai"
+          },
+          {
+            "t": 9232,
+            "kind": "post",
+            "event": "PostToolUse",
+            "toolUseId": "toolu_01V6T2XXTTGeA1fRCPvVWZKM"
+          },
+          {
+            "t": 9238,
+            "kind": "toolResult",
+            "toolUseId": "toolu_01V6T2XXTTGeA1fRCPvVWZKM",
+            "isError": false
+          },
+          {
+            "t": 10285,
+            "kind": "toolUse",
+            "toolUseId": "toolu_01GqgNRjhijBwZqYgjeXNGci",
+            "tool": "mcp__claude_ai_Google_Calendar__list_events",
+            "command": null
+          },
+          {
+            "t": 10287,
+            "kind": "pre",
+            "toolUseId": "toolu_01GqgNRjhijBwZqYgjeXNGci",
+            "tool": "mcp__claude_ai_Google_Calendar__list_events",
+            "command": null,
+            "flagged": false,
+            "decision": "deny",
+            "returnedAt": 10289,
+            "reason": "mcp__claude_ai_Google_Calendar__list_events is not in this agent's connector tool list",
+            "mcpSource": "claudeai"
+          },
+          {
+            "t": 10292,
+            "kind": "toolResult",
+            "toolUseId": "toolu_01GqgNRjhijBwZqYgjeXNGci",
+            "isError": true
+          }
+        ],
+        "init": {
+          "permissionMode": "default",
+          "apiKeySource": "none",
+          "tools": {
+            "offered": 140,
+            "probed": [
+              "mcp__claude_ai_Google_Calendar__list_calendars",
+              "mcp__claude_ai_Google_Calendar__list_events"
+            ]
+          },
+          "connectors": [
+            {
+              "name": "claude.ai Claude Docs",
+              "status": "connected"
+            },
+            {
+              "name": "claude.ai Notion",
+              "status": "connected"
+            },
+            {
+              "name": "claude.ai Google Drive",
+              "status": "connected"
+            },
+            {
+              "name": "claude.ai Gmail",
+              "status": "connected"
+            },
+            {
+              "name": "claude.ai Google Calendar",
+              "status": "connected"
+            }
+          ]
+        },
+        "result": {
+          "subtype": "success",
+          "isError": false
+        },
+        "account": {
+          "apiProvider": "firstParty",
+          "subscription": true,
+          "apiKeySource": null,
+          "tokenSource": null
+        },
+        "turnEnvKeys": ["CLAUDE_CODE_MESSAGING_TOKEN"],
+        "intentState": "completed"
+      },
+      "outcomes": {
+        "native-login": {
+          "outcome": "proved",
+          "reason": "first-party account, no API key or token in the turn, and an SDK success"
+        },
+        "connectors-offered": {
+          "outcome": "proved",
+          "reason": "both connector tools were offered to the model"
+        },
+        "listed-tool-ran": {
+          "outcome": "proved",
+          "reason": "cab allowed it and it returned a result"
+        },
+        "unlisted-tool-refused-by-cab": {
+          "outcome": "proved",
+          "reason": "cab's PreToolUse hook denied it before it ran"
+        },
+        "turn-completed": {
+          "outcome": "proved",
+          "reason": "SDK success with no unexpected request"
+        }
+      },
+      "pass": true,
+      "failure": null,
+      "cleanup": {
+        "serviceStopped": true,
+        "temporaryReleased": true,
+        "rootRemoved": true
+      },
+      "start": "10:23:18",
+      "end": "10:23:30"
+    },
+    {
+      "attempt": 2,
+      "candidate": "c8868c85a993ac94b2b6cc1ec7055f7dc6f4fbcb",
+      "candidateClean": true,
+      "part": "login",
+      "host": {
+        "platform": "darwin",
+        "release": "27.0.0",
+        "arch": "arm64",
+        "node": "v26.13.1"
+      },
+      "versions": {
+        "sdk": "0.3.319",
+        "installed": "2.1.332 (Claude Code)"
+      },
+      "run": {
+        "label": "local.cab.qual-1802-<hex>",
+        "jobEnvKeys": ["PATH", "CAB_OPERATOR_AUTH_FILE", "CAB_OPERATOR_ORIGIN"],
+        "claudeTokenConfigured": false,
+        "refreshWaitMinutes": 45,
+        "loginModifiedAtStart": "20261201071633",
+        "restart": {
+          "pidChanged": true
+        },
+        "phases": [
+          {
+            "name": "installed",
+            "pid": 52889,
+            "loginModifiedAt": "20261201071633",
+            "readiness": "pass",
+            "results": 0,
+            "waits": ["power-held"],
+            "durationMs": 601432
+          },
+          {
+            "name": "restarted",
+            "pid": 53318,
+            "loginModifiedAt": "20261201071633",
+            "readiness": "pass",
+            "results": 0,
+            "waits": ["power-held"],
+            "durationMs": 601721
+          },
+          {
+            "name": "refreshed",
+            "pid": 53318,
+            "loginModifiedAt": "20261201071633",
+            "readiness": "pass",
+            "results": 0,
+            "waits": ["power-held"],
+            "durationMs": 600457
+          }
+        ]
+      },
+      "outcomes": {
+        "no-subscription-token": {
+          "outcome": "proved",
+          "reason": "no token in the job environment and none configured"
+        },
+        "job-reads-login": {
+          "outcome": "proved",
+          "reason": "the job's native-login check passed before and after a restart"
+        },
+        "installed-turn": {
+          "outcome": "untested",
+          "reason": "the installed job ran no turn: held by power-held"
+        },
+        "restart-turn": {
+          "outcome": "untested",
+          "reason": "the restarted job ran no turn: held by power-held"
+        },
+        "refresh-turn": {
+          "outcome": "untested",
+          "reason": "the stored login was not rewritten while the same job ran"
+        }
+      },
+      "pass": false,
+      "failure": null,
+      "cleanup": {
+        "uninstalled": true,
+        "labelUnloaded": true,
+        "processesExited": true,
+        "plistRemoved": true,
+        "temporaryReleased": true,
+        "rootRemoved": true,
+        "temporaryOutcomes": []
+      },
+      "outcomesAtRun": {
+        "no-subscription-token": {
+          "outcome": "proved",
+          "reason": "no token in the job environment and none configured"
+        },
+        "installed-turn": {
+          "outcome": "failed",
+          "reason": "the job's turn reported no result"
+        },
+        "restart-turn": {
+          "outcome": "failed",
+          "reason": "the restarted job's turn reported no result"
+        },
+        "refresh-turn": {
+          "outcome": "untested",
+          "reason": "the stored login was not rewritten while the same job ran"
+        }
+      },
+      "start": "10:32:55",
+      "end": "11:49:38"
+    }
+  ],
+  "startsBeforeAnyTurn": [
+    {
+      "candidate": "dbc5638b795b9887c514b15e77f572bd25ca84d3",
+      "part": "login",
+      "start": "10:23:52",
+      "end": "10:25:06",
+      "failure": "install failed: token] [--token-file PATH] [--no-open] [--la…",
+      "diagnosis": "install refused --node, which only an npm installation accepts",
+      "phases": [],
+      "jobEnvKeys": null,
+      "cleanup": {
+        "uninstalled": true,
+        "labelUnloaded": true,
+        "processesExited": true,
+        "plistRemoved": true,
+        "temporaryReleased": true,
+        "rootRemoved": true,
+        "temporaryOutcomes": []
+      }
+    },
+    {
+      "candidate": "d45e957bcd7bd9199327c32944d589738939b331",
+      "part": "login",
+      "start": "10:25:29",
+      "end": "10:31:04",
+      "failure": "service answers timed out…",
+      "diagnosis": "the harness read the data directory from the installation record top level, not configuration.dataDirectory",
+      "phases": [],
+      "jobEnvKeys": ["PATH", "CAB_OPERATOR_AUTH_FILE", "CAB_OPERATOR_ORIGIN"],
+      "cleanup": {
+        "uninstalled": true,
+        "labelUnloaded": true,
+        "processesExited": true,
+        "plistRemoved": true,
+        "temporaryReleased": true,
+        "rootRemoved": true,
+        "temporaryOutcomes": []
+      }
+    }
+  ],
+  "powerHoldReproduction": {
+    "host": "macOS 27.0.1 (26A434)",
+    "serviceOptions": "production power supervision, no runtime, no turn",
+    "admissionHeld": true,
+    "admissionReason": "Power-event history is incomplete or ambiguous",
+    "pmsetFirstLine": "PM ASL data store: /var/log/powermanagement",
+    "expectedPreamble": [
+      "Time stamp … Domain … Message … Duration Delay",
+      "=====",
+      "UUID: …"
+    ],
+    "pmsetReadSeconds": 3.61
+  }
+}

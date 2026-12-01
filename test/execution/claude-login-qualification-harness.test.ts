@@ -108,7 +108,7 @@ const loginRun = () => ({
       loginModifiedAt: "20261201100000",
       readiness: "pass",
       results: 1,
-      waits: [],
+      waits: [] as string[],
     },
     {
       name: "restarted",
@@ -116,7 +116,7 @@ const loginRun = () => ({
       loginModifiedAt: "20261201100000",
       readiness: "pass",
       results: 1,
-      waits: [],
+      waits: [] as string[],
     },
     {
       name: "refreshed",
@@ -124,7 +124,7 @@ const loginRun = () => ({
       loginModifiedAt: "20261201120000",
       readiness: "pass",
       results: 1,
-      waits: [],
+      waits: [] as string[],
     },
   ],
 });
@@ -132,6 +132,7 @@ const loginRun = () => ({
 test("a login run proves turns after install, restart and a stored-login rewrite", () => {
   assert.deepEqual(outcomes(classifyLogin(loginRun())), {
     "no-subscription-token": "proved",
+    "job-reads-login": "proved",
     "installed-turn": "proved",
     "restart-turn": "proved",
     "refresh-turn": "proved",
@@ -147,9 +148,21 @@ test("a login run without a rewrite, a new process or a result does not prove it
   sameProcess.phases[1]!.pid = 1;
   assert.equal(classifyLogin(sameProcess)["restart-turn"].outcome, "untested");
 
-  const noResult = loginRun();
-  noResult.phases[0]!.results = 0;
-  assert.equal(classifyLogin(noResult)["installed-turn"].outcome, "failed");
+  const loginRefused = loginRun();
+  loginRefused.phases[0]!.results = 0;
+  loginRefused.phases[0]!.waits = ["claude-token-unavailable"];
+  assert.equal(classifyLogin(loginRefused)["installed-turn"].outcome, "failed");
+
+  // A turn another hold kept from running says nothing about the login.
+  const held = loginRun();
+  held.phases[0]!.results = 0;
+  held.phases[0]!.waits = ["power-held"];
+  assert.equal(classifyLogin(held)["installed-turn"].outcome, "untested");
+  assert.equal(classifyLogin(held)["job-reads-login"].outcome, "proved");
+
+  const checkFailed = loginRun();
+  checkFailed.phases[1]!.readiness = "fail";
+  assert.equal(classifyLogin(checkFailed)["job-reads-login"].outcome, "failed");
 
   const token = loginRun();
   token.jobEnvKeys.push("CLAUDE_CODE_OAUTH_TOKEN");
