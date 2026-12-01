@@ -2160,8 +2160,10 @@ their external effects through its shell policy.
 
 Claude turns run under the service user's own Claude Code login, so the claude.ai
 connectors that login has connected load in every Claude turn
-([live record](evidence/2026-12-01-claude-login-connectors-live.md)). cab sets no Claude
-token: the subscription token stays retired, including for installations that use no
+([live record](evidence/2026-12-01-claude-login-connectors-live.md)). The installed
+service reads that login across a restart and a login refresh
+([live record](evidence/2026-12-01-claude-login-installed-repeat-live.md)). That login is
+the only one: the subscription token is retired, including for installations that use no
 connectors. Each agent has a connector tool list, empty by default. A Claude turn can
 call only the MCP tools its agent's list names; cab's `PreToolUse` hook refuses every
 other MCP tool before it runs, with the reason "`<tool>` is not in this agent's connector
