@@ -47,7 +47,6 @@ export interface SettingsHeader {
 export const projectTabs = [
   { id: "general", label: "General" },
   { id: "permitted-agents", label: "Permitted agents" },
-  { id: "routing", label: "Routing" },
   { id: "repositories", label: "Repositories" },
   { id: "source", label: "Task source" },
   { id: "delivery", label: "Delivery" },
@@ -82,10 +81,6 @@ const sectionPages: Record<
     subtitle: "Execution runtimes, capacity and recorded holds.",
   },
   profiles: { subtitle: "Reusable agents and the runtime each one uses." },
-  routing: {
-    subtitle:
-      "Routing for each project; its controls are in the project's Routing tab.",
-  },
   "github-discovery": {
     subtitle: "The read-only credential for listing GitHub repositories.",
   },
@@ -308,13 +303,6 @@ export function observationSymbol(o: Observation | undefined): LucideIcon {
   return Circle;
 }
 
-export function routingLine(r: ProjectConfigurationData["routing"]) {
-  const n = r.candidateProfileIds.length;
-  return r.enabled
-    ? `Enabled · ${plural(n, "candidate")} · reference ${r.credentialConfigured ? "configured" : "unconfigured"}`
-    : `Disabled · ${n ? plural(n, "candidate") : "no candidates"}`;
-}
-
 export function repositoryLines(c: ProjectConfigurationData) {
   return c.repositories.links.length
     ? c.repositories.links.map(
@@ -395,7 +383,7 @@ export function projectStateSummary(
         )
       : null;
   const state = [
-    `Lead: ${lead} · repository access: ${access}`,
+    `Default agent: ${lead} · repository access: ${access}`,
     ...(c.source.selections.length
       ? c.source.selections.map((s) => {
           const o = observed?.selections.find((o) => o.selectionId === s.id);

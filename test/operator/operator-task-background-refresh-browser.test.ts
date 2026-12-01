@@ -15,7 +15,7 @@ const test = browserSuite("task-background-refresh-browser");
 
 test("a task workspace timer poll keeps the conversation, position and status quiet; a task-change reread still shows progress", async (_t, j) => {
   const f = await j.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, j.fixtureOptions),
+    createOperatorFixture(undefined, undefined, j.fixtureOptions),
   );
   let browser: Browser | undefined;
   j.cleanup(

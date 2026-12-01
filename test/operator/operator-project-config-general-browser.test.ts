@@ -147,7 +147,7 @@ test("General tab edits in place with Kept · Reveal instructions, a change list
   const tabs = page.getByRole("navigation", {
     name: "Project configuration sections",
   });
-  assert.equal(await tabs.getByRole("link").count(), 8);
+  assert.equal(await tabs.getByRole("link").count(), 7);
   assert.equal(
     await tabs
       .getByRole("link", { name: "General" })
@@ -193,12 +193,6 @@ test("General tab edits in place with Kept · Reveal instructions, a change list
   });
   assert.equal(
     await references
-      .getByRole("link", { name: "Change in Routing" })
-      .getAttribute("href"),
-    `/projects/${ids.atlas}/settings?tab=routing`,
-  );
-  assert.equal(
-    await references
       .getByRole("link", { name: "Change in Task source" })
       .getAttribute("href"),
     `/projects/${ids.atlas}/settings?tab=source`,
@@ -219,8 +213,8 @@ test("General tab edits in place with Kept · Reveal instructions, a change list
   await captureBrowserEvidence(page, "1366-project-general");
   await page.getByLabel("Project name", { exact: true }).fill("Atlas II");
   await changes(page).getByText("Project name: Atlas → Atlas II").waitFor();
-  await tabs.getByRole("link", { name: "Routing" }).click();
-  await page.getByRole("switch", { name: "Enable routing" }).waitFor();
+  await tabs.getByRole("link", { name: "Permitted agents" }).click();
+  await page.getByRole("button", { name: "Save permitted agents" }).waitFor();
   await tabs.getByRole("link", { name: "General" }).click();
   assert.equal(
     await page.getByLabel("Project name", { exact: true }).inputValue(),
@@ -388,8 +382,8 @@ test("revealed instructions clear on navigation, sign-out and project switch", a
   // Unedited reveal: another tab and back, then another project and back.
   await revealButton(page, "instructions").click();
   await instructionsField(page).waitFor();
-  await tabs.getByRole("link", { name: "Routing" }).click();
-  await page.getByRole("switch", { name: "Enable routing" }).waitFor();
+  await tabs.getByRole("link", { name: "Permitted agents" }).click();
+  await page.getByRole("button", { name: "Save permitted agents" }).waitFor();
   assert.equal(await showsText(page, SENTINEL), false);
   await tabs.getByRole("link", { name: "General" }).click();
   await revealButton(page, "instructions").waitFor();
@@ -411,8 +405,8 @@ test("revealed instructions clear on navigation, sign-out and project switch", a
   // An edit stays, like any unsaved input, across in-app navigation.
   await revealButton(page, "instructions").click();
   await instructionsField(page).fill("UNSAVED EDIT");
-  await tabs.getByRole("link", { name: "Routing" }).click();
-  await page.getByRole("switch", { name: "Enable routing" }).waitFor();
+  await tabs.getByRole("link", { name: "Permitted agents" }).click();
+  await page.getByRole("button", { name: "Save permitted agents" }).waitFor();
   await tabs.getByRole("link", { name: "General" }).click();
   assert.equal(await instructionsField(page).inputValue(), "UNSAVED EDIT");
 
@@ -428,8 +422,8 @@ test("revealed instructions clear on navigation, sign-out and project switch", a
   );
   await revealButton(page, "instructions").click();
   await requested;
-  await tabs.getByRole("link", { name: "Routing" }).click();
-  await page.getByRole("switch", { name: "Enable routing" }).waitFor();
+  await tabs.getByRole("link", { name: "Permitted agents" }).click();
+  await page.getByRole("button", { name: "Save permitted agents" }).waitFor();
   gate.release();
   await settled(page);
   assert.equal(await showsText(page, SENTINEL), false);
@@ -570,7 +564,7 @@ test("a form whose edits were all reverted is clean and picks up a later read", 
   assert.equal(await name.inputValue(), "Typed again");
   await discard.waitFor();
   // The edit survives leaving the tab; Discard then reloads the newer values and leaves it clean.
-  await leaveAndReturn(page, "General", "Routing");
+  await leaveAndReturn(page, "General", "Permitted agents");
   assert.equal(await name.inputValue(), "Typed again");
   await discard.click();
   assert.equal(await name.inputValue(), "Atlas external three");
@@ -987,7 +981,9 @@ test("a Reveal that settles older than the form is read again by itself, and lea
     stale,
   );
   await revealButton(page, "instructions").click();
-  await projectTabs(page).getByRole("link", { name: "Routing" }).click();
+  await projectTabs(page)
+    .getByRole("link", { name: "Permitted agents" })
+    .click();
   second.release();
   await settled(page);
   assert.equal(second.reads.count, 1);
@@ -1024,43 +1020,13 @@ test("a failed Reveal is not remembered: a later save leaves the field kept", as
   assert.equal(f.service.domain().project(ids.atlas).name, "Renamed");
 });
 
-test("routing and profile Reveal wait for a current read, and a newer read reloads the profile", async (_t, journey) => {
+test("a profile Reveal after a newer read reloads the profile, then opens", async (_t, journey) => {
   const { f, ids, page, web } = await startSettings(
     journey,
-    "/projects/:relay/settings?tab=routing",
+    "/projects/:relay/settings",
   );
   const d = f.service.domain();
-  const stale = await privateBody(
-    page,
-    `/api/operator/projects/${ids.relay}/private-values`,
-  );
-  const { reads, release } = await scriptReads(
-    page,
-    (n) => (n === 1 ? "hold-stale" : "real"),
-    stale,
-  );
-  await revealButton(page, "routing guidance").click();
-  d.execute({
-    type: "routing.configure",
-    actor: "operator",
-    key: randomUUID(),
-    projectId: ids.relay,
-    expectedVersion: Number(d.routing(ids.relay).version),
-    enabled: true,
-    candidateProfileIds: [ids.profiles.Eli as string],
-  });
-  await refresh(page);
-  release();
-  const field = page.getByRole("textbox", {
-    name: "Routing guidance",
-    exact: true,
-  });
-  await field.waitFor();
-  assert.equal(await field.inputValue(), "PRIVATE ROUTING GUIDANCE");
-  assert.equal(reads.count, 2);
-
-  // The profile page: a read newer than the loaded form reloads the configuration, then opens.
-  await page.unrouteAll({ behavior: "ignoreErrors" });
+  // A read newer than the loaded form reloads the configuration, then opens.
   const reviewer = ids.profiles.Reviewer as string;
   await page.goto(`${web.origin}/profiles/${reviewer}/settings`);
   await page.getByLabel("Summary", { exact: true }).waitFor();
@@ -1378,46 +1344,12 @@ test("Save stays on hold with a way out when the comparison read fails", async (
   assert.equal(d.project(ids.atlas).instructions, "THEIR TEXT");
 });
 
-test("routing and profile saves wait for the comparison read after Review changes", async (_t, journey) => {
+test("profile saves wait for the comparison read after Review changes", async (_t, journey) => {
   const { f, ids, page, web } = await startSettings(
     journey,
-    "/projects/:relay/settings?tab=routing",
+    "/projects/:relay/settings",
   );
   const d = f.service.domain();
-  const field = page.getByRole("textbox", {
-    name: "Routing guidance",
-    exact: true,
-  });
-  await revealButton(page, "routing guidance").click();
-  await field.fill("MY GUIDANCE");
-  d.execute({
-    type: "routing.configure",
-    actor: "operator",
-    key: randomUUID(),
-    projectId: ids.relay,
-    expectedVersion: Number(d.routing(ids.relay).version),
-    enabled: true,
-    guidance: "THEIR GUIDANCE",
-    candidateProfileIds: [ids.profiles.Eli as string],
-  });
-  const posts = watchPosts(page);
-  const release = await holdReads(page);
-  await page.getByRole("button", { name: "Save routing", exact: true }).click();
-  await page.getByText("A newer version was saved elsewhere.").waitFor();
-  await outcomeMessages(page)
-    .getByRole("button", { name: "Review changes" })
-    .click();
-  await assertOnHold(page, "Save routing", posts);
-  assert.equal(d.routing(ids.relay).guidance, "THEIR GUIDANCE");
-  release();
-  await assertOffHold(page, "Save routing");
-  await page
-    .getByText(
-      "This was changed elsewhere since you started editing. Saving replaces it.",
-    )
-    .waitFor();
-
-  // The same on the profile page.
   const reviewer = ids.profiles.Reviewer as string;
   await page.goto(`${web.origin}/profiles/${reviewer}/settings`);
   await page.getByRole("button", { name: "Reveal instructions" }).click();
@@ -1475,12 +1407,11 @@ test("a reverted permitted-agents edit leaves the form clean and picks up a late
     );
   }
   d.execute({
-    type: "routing.configure",
+    type: "permitted-agents.configure",
     actor: "operator",
     key: randomUUID(),
     projectId: ids.relay,
-    expectedVersion: Number(d.routing(ids.relay).version),
-    enabled: true,
+    expectedVersion: Number(d.permittedAgents(ids.relay).version),
     candidateProfileIds: [ids.profiles.Mira as string],
   });
   await refresh(page);
@@ -1557,7 +1488,7 @@ test("a reverted private edit is no edit after leaving the page or adopting a ne
   await noChanges(page);
   assert.equal(await saveProject(page).isDisabled(), true);
   // Leaving and returning keeps no edit: the field is kept again and nothing can be sent.
-  await leaveAndReturn(page, "General", "Routing");
+  await leaveAndReturn(page, "General", "Permitted agents");
   await revealButton(page, "instructions").waitFor();
   await noChanges(page);
   assert.equal(await saveProject(page).isDisabled(), true);
@@ -1602,7 +1533,7 @@ test("an edited private text stays edited after leaving the page and can still b
   const d = f.service.domain();
   await revealButton(page, "instructions").click();
   await instructionsField(page).fill("EDIT ONE");
-  await leaveAndReturn(page, "General", "Routing");
+  await leaveAndReturn(page, "General", "Permitted agents");
   // Still dirty after the remount: the edit shows, Save is on, and the line names the field.
   assert.equal(await instructionsField(page).inputValue(), "EDIT ONE");
   await changes(page)
@@ -2017,7 +1948,7 @@ test("General tab validation, conflict and revoked-lead failures keep input", as
     revoked: true,
   });
   await page
-    .getByLabel("Lead agent", { exact: true })
+    .getByLabel("Default agent", { exact: true })
     .selectOption({ label: "Jonas" });
   await page.getByRole("button", { name: "Save project", exact: true }).click();
   await page.getByText("Couldn't save. Your changes are still here.").waitFor();
@@ -2071,7 +2002,9 @@ test("phone project settings lead with state and next step and keep the form usa
   );
   await page.getByRole("link", { name: "Back to Projects" }).waitFor();
   const state = page.getByRole("region", { name: "Current state" });
-  await state.getByText("Lead: Mira · repository access: acme/atlas").waitFor();
+  await state
+    .getByText("Default agent: Mira · repository access: acme/atlas")
+    .waitFor();
   await page
     .getByRole("region", { name: "Next step" })
     .getByText(

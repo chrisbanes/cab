@@ -12,7 +12,6 @@ import type {
   RuntimeToolResult,
   UnexpectedRequest,
 } from "../../src/standalone/codex.js";
-import { RoutingFailure } from "../../src/standalone/routing.js";
 import {
   StandaloneService,
   type StandaloneServiceOptions,
@@ -95,9 +94,7 @@ function command(service: StandaloneService, body: Record<string, unknown>) {
   return service.domain().execute({ key: randomUUID(), ...body } as never);
 }
 
-async function fixture(
-  routingClient: StandaloneServiceOptions["routingClient"] = null,
-) {
+async function fixture() {
   const root = mkdtempSync(join(tmpdir(), "cab-coordination-view-"));
   const runtime = new ViewRuntime();
   const service = new StandaloneService(
@@ -106,7 +103,6 @@ async function fixture(
     undefined,
     {
       power: { enabled: false },
-      routingClient,
     } satisfies StandaloneServiceOptions,
   );
   const leadProfileId = randomUUID();
@@ -147,13 +143,10 @@ async function fixture(
     paused: false,
   });
   command(service, {
-    type: "routing.configure",
+    type: "permitted-agents.configure",
     actor: "operator",
     projectId,
     expectedVersion: 1,
-    enabled: true,
-    guidance: "Pick a suitable profile.",
-    credentialRef: "env:S04B_VIEW_ROUTING_SECRET",
     candidateProfileIds: [workerProfileId],
   });
   command(service, {
@@ -251,37 +244,6 @@ async function fixture(
   };
 }
 
-test("coordination routing view exposes only the bounded provider failure code", async () => {
-  const f = await fixture({
-    choose: async () => {
-      throw new RoutingFailure(
-        "PRIVATE_PROVIDER_ERROR_BODY_SENTINEL",
-        "permanent",
-        "http-401",
-      );
-    },
-  });
-  try {
-    await until(() => {
-      const attempts = f.service.coordinationView().readTask(f.taskId)
-        .routing.attempts;
-      return attempts.some((operation) => operation.attempts.length > 0);
-    });
-    const dto = f.service.coordinationView().readTask(f.taskId);
-    const attempts = dto.routing.attempts.flatMap(
-      (operation) => operation.attempts,
-    );
-    assert.equal(attempts[0]?.failureCode, "http-401");
-    assert.doesNotMatch(
-      JSON.stringify(dto),
-      /PRIVATE_PROVIDER_ERROR_BODY_SENTINEL|S04B_VIEW_ROUTING_SECRET|env:S04B_VIEW_ROUTING_SECRET/,
-    );
-  } finally {
-    await f.service.stop();
-    rmSync(f.root, { recursive: true, force: true });
-  }
-});
-
 test("task coordination view is scoped, durable, and excludes runtime internals", async () => {
   const f = await fixture();
   try {
@@ -373,22 +335,10 @@ test("task coordination view is scoped, durable, and excludes runtime internals"
     );
     assert.equal(dto.results.length, 1);
     assert.equal(dto.unresolvedResults.length, 1);
-    assert.equal(
-      dto.messages.some((message) => message.eventType === "routing-fallback"),
-      true,
-    );
-    assert.equal(
-      dto.messages.find((message) => message.eventType === "routing-fallback")
-        ?.deliveryState,
-      "delivered",
-    );
     assert.equal(dto.questions.length, 1);
     assert.equal(dto.approvals.length, 1);
     assert.equal(dto.approvals[0]?.materialJson, '{"version":"next"}');
     assert.equal(dto.attention.interactions.length, 2);
-    assert.equal(dto.attention.routingFallbacks.length, 1);
-    assert.equal(dto.routing.dispositions.length, 1);
-    assert.equal(dto.routing.attempts.length, 1);
     assert.equal(
       view
         .readTask(f.otherTaskId)
@@ -401,8 +351,6 @@ test("task coordination view is scoped, durable, and excludes runtime internals"
     assert.equal(serialized.includes("Other task secret title"), false);
     assert.equal(serialized.includes("OTHER_PROJECT_RAW_SENTINEL"), false);
     assert.equal(serialized.includes("APP_SERVER_RAW_SENTINEL"), false);
-    assert.equal(serialized.includes("S04B_VIEW_ROUTING_SECRET"), false);
-    assert.equal(serialized.includes("env:S04B_VIEW_ROUTING_SECRET"), false);
     assert.equal(Object.hasOwn(dto.history[0] ?? {}, "prompt"), false);
     assert.equal(serialized.includes('"workspace"'), false);
     assert.equal(serialized.includes('"payload"'), false);
@@ -415,7 +363,6 @@ test("task coordination view is scoped, durable, and excludes runtime internals"
       undefined,
       {
         power: { enabled: false },
-        routingClient: null,
       } satisfies StandaloneServiceOptions,
     );
     f.service = service;
@@ -428,12 +375,6 @@ test("task coordination view is scoped, durable, and excludes runtime internals"
     assert.equal(reopened.questions[0]?.status, "open");
     assert.equal(reopened.approvals[0]?.status, "open");
     assert.equal(reopened.history.length, 2);
-    assert.equal(
-      reopened.messages.find(
-        (message) => message.eventType === "routing-fallback",
-      )?.deliveryState,
-      "delivered",
-    );
 
     const question = reopened.questions[0];
     const approval = reopened.approvals[0];
@@ -623,7 +564,7 @@ test("task coordination view is scoped, durable, and excludes runtime internals"
         )
         .all(f.taskId) as Array<{ eventId: string }>
     ).map((row) => row.eventId);
-    assert.ok(inserted.length > 4);
+    assert.ok(inserted.length > 3);
     assert.deepEqual(
       view.readTask(f.taskId).messages.map((message) => message.eventId),
       inserted,

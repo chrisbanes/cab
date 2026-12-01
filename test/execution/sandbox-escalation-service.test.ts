@@ -152,7 +152,6 @@ async function escalationTask(
 ) {
   const runtime = new EscalationRuntime();
   const f = await createOperatorFixture(
-    null,
     undefined,
     undefined,
     {},

@@ -89,7 +89,6 @@ async function fixture(t: TestContext) {
     {
       runtimeHarnesses: ["codex", "claude"],
       power: { enabled: false },
-      routingClient: null,
       ghExecutable: gh.executable,
       issueTrackers: { intervalMs: 60_000 },
     },
@@ -226,13 +225,10 @@ for (const source of ["gh:github.com", "env:FIXTURE_SX_SOURCE"])
         ready: false,
       });
       f.execute({
-        type: "routing.configure",
+        type: "permitted-agents.configure",
         projectId: f.projectId,
         expectedVersion: 1,
-        enabled: false,
         candidateProfileIds: [profileId],
-        guidance: "",
-        credentialRef: null,
       });
       f.execute({
         type: "assignment.create",
@@ -570,7 +566,6 @@ test("JSON exposes actionable source credential refusals", async (t) => {
   const s = await startCliService(t, {
     service: {
       power: { enabled: false },
-      routingClient: null,
       ghExecutable: gh.executable,
     },
   });

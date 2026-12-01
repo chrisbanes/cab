@@ -136,7 +136,6 @@ export async function createRealStackAdapter(
     undefined,
     {
       runtimeHarnesses: ["codex"],
-      routingClient: null,
       power: { enabled: false },
       workspaceManager: { gitExecutable: m.authority.host.gitExecutable.path },
       resolveExecutable: async () => {

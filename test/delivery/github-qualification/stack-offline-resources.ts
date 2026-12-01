@@ -459,7 +459,6 @@ export async function offlineStackResources(
     undefined,
     {
       runtimeHarnesses: [],
-      routingClient: null,
       power: { enabled: false },
       delivery: {
         providerFactories: { github: preparationProvider },

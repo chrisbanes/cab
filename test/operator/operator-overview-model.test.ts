@@ -151,10 +151,10 @@ test("intervention evidence is the lead, recorded reasons and the ownership hold
     held.reasons.some((r) => r.text === "Execution ownership is uncertain"),
   );
   assert.equal(held.ownershipHeld, true);
-  const calm = interventionEvidence(summary({ codes: ["lead-review"] }));
+  const calm = interventionEvidence(summary({ codes: ["question-delivery"] }));
   assert.equal(calm.lead, "No lead configured");
   assert.deepEqual(calm.reasons, [
-    { text: "Routing fell back to the project lead" },
+    { text: "Answer recorded; delivery to the agent is pending" },
   ]);
   assert.equal(calm.ownershipHeld, false);
 });

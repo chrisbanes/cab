@@ -189,7 +189,6 @@ async function world(
     },
   );
   const f = await createOperatorFixture(
-    null,
     undefined,
     { providerFactories: { github: () => provider } },
     {},

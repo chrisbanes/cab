@@ -121,7 +121,6 @@ async function fixture(
     {
       runtimeHarnesses: ["codex", "claude"],
       power: { enabled: false },
-      routingClient: null,
       supervisor: { observationMs: 5 },
     },
   );
@@ -157,11 +156,9 @@ async function fixture(
     paused: true,
   });
   execute(service, {
-    type: "routing.configure",
+    type: "permitted-agents.configure",
     projectId,
     expectedVersion: 1,
-    enabled: false,
-    guidance: "",
     candidateProfileIds: [],
   });
   execute(service, {

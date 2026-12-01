@@ -243,8 +243,8 @@ export function ProfileCreate(p: SettingsProps) {
             />
             <RuntimeFields draft={d} workspace={p.workspace} />
             <p className="metadata muted">
-              The summary appears in Settings and routing. Capabilities describe
-              suitability for routing and leads; neither is a permission grant.
+              The summary appears in Settings. Capabilities describe what the
+              agent suits; neither is a permission grant.
             </p>
             <DraftOutcome
               draft={d}
@@ -457,7 +457,7 @@ export function ProfileConfiguration(p: SettingsProps & { profileId: string }) {
                     <p className="metadata muted">
                       {data.profile.revoked
                         ? `Restoring makes ${name} selectable again for new assignments. It does not replay actions that were denied while revoked.`
-                        : `Revoking stops routing and leads from selecting ${name}. It does not stop, cancel or recover running work.`}
+                        : `Revoking stops ${name} from being given new tasks. It does not stop, cancel or recover running work.`}
                     </p>
                   </div>
                   <PrivateTextField
@@ -520,7 +520,7 @@ export function ProfileConfiguration(p: SettingsProps & { profileId: string }) {
               <Aside
                 title="Effect of revocation"
                 items={[
-                  `Routing and leads cannot select ${name} for new assignments.`,
+                  `${name} cannot be given new tasks.`,
                   "Permission revocation applies to subsequent actions regardless of captured snapshots.",
                   "Revoking does not stop, cancel or recover running work.",
                 ]}

@@ -365,15 +365,6 @@ test("legacy projects migrate active and historical command receipts retain thei
 
 for (const [kind, seed] of [
   [
-    "routing",
-    (w: Awaited<ReturnType<typeof world>>) =>
-      w.db
-        .prepare(
-          "INSERT INTO routing_attempt_operations (operationId,projectId,taskId,taskVersion,snapshotHash,snapshotJson,status,attemptsUsed,createdAt,updatedAt) VALUES (?,?,?,1,'hash','{}','routing',0,1,1)",
-        )
-        .run(randomUUID(), w.projectId, w.taskId),
-  ],
-  [
     "drafting",
     (w: Awaited<ReturnType<typeof world>>) =>
       w.db
@@ -429,12 +420,11 @@ test("unresolved assignment, queued request, pending effect and reserved capacit
     capabilities: "Coordination",
   });
   w.domain.execute({
-    type: "routing.configure",
+    type: "permitted-agents.configure",
     actor: "operator",
     key: randomUUID(),
     projectId: w.projectId,
     expectedVersion: 1,
-    enabled: false,
     candidateProfileIds: [profileId],
   });
   w.domain.execute({

@@ -6,7 +6,6 @@ import { test } from "node:test";
 import { CoordinationStore } from "../../src/core/coordination.js";
 import { DomainStore } from "../../src/core/domain.js";
 import { type Database, Store } from "../../src/core/store.js";
-import { RoutingAttemptStore } from "../../src/standalone/routing.js";
 import { SchedulerStore } from "../../src/standalone/scheduler.js";
 import { SchedulerWakeQueries } from "../../src/standalone/scheduler-wake-queries.js";
 import { ExecutionState } from "../../src/standalone/state.js";
@@ -16,7 +15,6 @@ const uuid = (kind: number, n: number) =>
   `${String(kind).padStart(8, "0")}-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const assignmentA = uuid(1, 1);
 const assignmentB = uuid(1, 2);
-const project = uuid(2, 1);
 const task = uuid(3, 1);
 
 type Sql = string | number | null;
@@ -30,7 +28,6 @@ function open(filename: string) {
   new SchedulerStore(db);
   new ExecutionState(db);
   new CoordinationStore(db).migrate();
-  new RoutingAttemptStore(db).migrate();
   // The queries read persisted rows only; seeding raw rows needs no parents.
   db.exec("PRAGMA foreign_keys = OFF");
   return db;
@@ -77,52 +74,6 @@ const completion = (
     createdAt,
   });
 
-const operation = (id: string, disposition: string, judgment = "{}") =>
-  insert(db(), "routing_operations", {
-    id,
-    projectId: project,
-    taskId: task,
-    taskVersion: Number(id.slice(-6)),
-    candidateRevisions: "{}",
-    guidanceRevision: 1,
-    model: "m",
-    question: "q",
-    judgment,
-    disposition,
-    resultDestination: "lead:task",
-    brief: "brief",
-    payloadHash: id,
-  });
-
-const fallbackEvent = (routingOperationId: string, n: number) =>
-  insert(db(), "coordination_inbox_events", {
-    eventId: uuid(4, n),
-    taskId: task,
-    recipientAssignmentId: assignmentA,
-    eventType: "routing-fallback",
-    routingOperationId,
-    payload: "{}",
-  });
-
-const attempt = (
-  operationId: string,
-  status: string,
-  createdAt: number,
-  taskVersion = 1,
-  snapshotJson = "{}",
-) =>
-  insert(db(), "routing_attempt_operations", {
-    operationId,
-    projectId: project,
-    taskId: task,
-    taskVersion,
-    snapshotHash: operationId,
-    snapshotJson,
-    status,
-    createdAt,
-    updatedAt: createdAt,
-  });
-
 // Each test installs its own database; helpers above address the current one.
 let current: DatabaseSync | undefined;
 function db(): DatabaseSync {
@@ -149,8 +100,6 @@ function withDatabase(
     }
   });
 }
-
-const op = (n: number) => uuid(5, n);
 
 withDatabase(
   "work identity and unsettled requests read current rows",
@@ -230,94 +179,11 @@ withDatabase(
   },
 );
 
-withDatabase(
-  "missing fallbacks use exact identity and case-sensitive prefix",
-  (_filename, queries) => {
-    assert.deepEqual(queries.missingRoutingFallbackOperationIds(), []);
-    operation(op(1), "assigned");
-    operation(op(2), "lead-review:no-candidates", "{broken");
-    operation(op(3), "Lead-Review:no-candidates");
-    operation(op(4), "lead-review:missing-context");
-    operation(op(5), "xlead-review:no-candidates");
-    operation(op(6), "lead-review:missing-credentials");
-    fallbackEvent(op(4), 1);
-    // An event for a similar but different identity does not count.
-    fallbackEvent(`${op(6)}x`, 2);
-    insert(db(), "coordination_inbox_events", {
-      eventId: uuid(4, 3),
-      taskId: task,
-      recipientAssignmentId: assignmentA,
-      eventType: "assignment-result",
-      payload: "{}",
-    });
-
-    // Rowid order, regardless of identity order.
-    assert.deepEqual(queries.missingRoutingFallbackOperationIds(), [
-      op(2),
-      op(6),
-    ]);
-
-    fallbackEvent(op(2), 4);
-    operation(op(7), "lead-review:no-candidates");
-    assert.deepEqual(queries.missingRoutingFallbackOperationIds(), [
-      op(6),
-      op(7),
-    ]);
-    db()
-      .prepare("DELETE FROM coordination_inbox_events WHERE eventId = ?")
-      .run(uuid(4, 4));
-    assert.deepEqual(queries.missingRoutingFallbackOperationIds(), [
-      op(2),
-      op(6),
-      op(7),
-    ]);
-  },
-);
-
-withDatabase(
-  "uncommitted attempts exclude stale and committed operations",
-  (_filename, queries) => {
-    assert.deepEqual(queries.uncommittedRoutingAttemptIdentities(), []);
-    attempt(op(1), "stale", 1, 1);
-    attempt(op(2), "pending", 5, 2, "{broken");
-    attempt(op(3), "routing", 5, 3);
-    attempt(op(4), "assigned", 2, 4);
-    attempt(op(5), "lead-review", 3, 5);
-    attempt(op(6), "assigned", 4, 6);
-    operation(op(6), "assigned");
-    attempt(op(7), "lead-review", 4, 7);
-    operation(op(7), "lead-review:no-candidates");
-
-    assert.deepEqual(queries.uncommittedRoutingAttemptIdentities(), [
-      { operationId: op(4), projectId: project, taskId: task, taskVersion: 4 },
-      { operationId: op(5), projectId: project, taskId: task, taskVersion: 5 },
-      { operationId: op(2), projectId: project, taskId: task, taskVersion: 2 },
-      { operationId: op(3), projectId: project, taskId: task, taskVersion: 3 },
-    ]);
-
-    operation(op(4), "assigned");
-    db()
-      .prepare(
-        "UPDATE routing_attempt_operations SET status = 'stale' WHERE operationId = ?",
-      )
-      .run(op(2));
-    assert.deepEqual(
-      queries
-        .uncommittedRoutingAttemptIdentities()
-        .map((item) => item.operationId),
-      [op(5), op(3)],
-    );
-  },
-);
-
 function snapshot(db: DatabaseSync) {
   const rows = (sql: string) => JSON.stringify(db.prepare(sql).all());
   return [
     rows("SELECT * FROM turn_requests ORDER BY sequence"),
     rows("SELECT * FROM coordination_completion_requests ORDER BY requestId"),
-    rows("SELECT * FROM routing_operations ORDER BY rowid"),
-    rows("SELECT * FROM coordination_inbox_events ORDER BY sequence"),
-    rows("SELECT * FROM routing_attempt_operations ORDER BY operationId"),
   ];
 }
 
@@ -326,8 +192,6 @@ withDatabase(
   (filename, queries) => {
     request("w1", assignmentA, "queued");
     completion("c1", "pending", 1);
-    operation(op(1), "lead-review:no-candidates");
-    attempt(op(2), "pending", 1);
     const rows = snapshot(db());
     const schema = () =>
       JSON.stringify(
@@ -348,9 +212,7 @@ withDatabase(
 
     // A database that holds history before the indexes exist gains only indexes.
     db().exec(`
-    DROP INDEX scheduler_wake_pending_completions;
-    DROP INDEX scheduler_wake_routing_fallbacks;
-    DROP INDEX scheduler_wake_open_routing_attempts;`);
+    DROP INDEX scheduler_wake_pending_completions;`);
     db().close();
     current = open(filename);
     const reopened = new SchedulerWakeQueries(current);
@@ -362,13 +224,6 @@ withDatabase(
     assert.deepEqual(
       reopened.pendingCompletionIdentities().map((item) => item.requestId),
       ["c1"],
-    );
-    assert.deepEqual(reopened.missingRoutingFallbackOperationIds(), [op(1)]);
-    assert.deepEqual(
-      reopened
-        .uncommittedRoutingAttemptIdentities()
-        .map((item) => item.operationId),
-      [op(2)],
     );
   },
 );
@@ -425,8 +280,6 @@ function exerciseAll(queries: SchedulerWakeQueries) {
     oldest: queries.oldestAssignmentWorkId(assignmentA),
     unsettled: queries.unsettledAssignmentWorkIds(assignmentA),
     completions: queries.pendingCompletionIdentities(),
-    fallbacks: queries.missingRoutingFallbackOperationIds(),
-    attempts: queries.uncommittedRoutingAttemptIdentities(),
   };
 }
 
@@ -434,8 +287,6 @@ function seedLive() {
   request("live-0", assignmentA, "completed");
   request("live-1", assignmentA, "queued");
   completion("live-c", "pending", 500_000);
-  operation(op(900_001), "lead-review:no-candidates");
-  attempt(op(900_002), "pending", 500_000, 900_002);
 }
 
 const forbidden = [
@@ -443,9 +294,6 @@ const forbidden = [
   "prompt",
   "reviewedResultIds",
   "rejectionReasons",
-  "judgment",
-  "snapshotJson",
-  "outcomeJson",
   "payload",
 ];
 
@@ -455,8 +303,6 @@ withDatabase(
     seedLive();
     const small = recording(db());
     const expected = exerciseAll(new SchedulerWakeQueries(small.database));
-    assert.equal(expected.fallbacks.length, 1);
-    assert.equal(expected.attempts.length, 1);
 
     const bulk = "x".repeat(2048);
     db().exec("BEGIN");
@@ -465,15 +311,6 @@ withDatabase(
     );
     const completions = db().prepare(
       "INSERT INTO coordination_completion_requests (requestId, taskId, leadAssignmentId, leadWorkId, leadWorkRevision, taskVersion, reviewedResultIds, status, revision, createdAt) VALUES (?, ?, ?, ?, 1, 1, ?, ?, 1, ?)",
-    );
-    const operations = db().prepare(
-      "INSERT INTO routing_operations (id, projectId, taskId, taskVersion, candidateRevisions, guidanceRevision, model, question, judgment, disposition, resultDestination, brief, payloadHash) VALUES (?, ?, ?, ?, '{}', 1, 'm', 'q', ?, ?, 'lead:task', 'b', ?)",
-    );
-    const events = db().prepare(
-      "INSERT INTO coordination_inbox_events (eventId, taskId, recipientAssignmentId, eventType, routingOperationId, payload) VALUES (?, ?, ?, 'routing-fallback', ?, '{}')",
-    );
-    const attempts = db().prepare(
-      "INSERT INTO routing_attempt_operations (operationId, projectId, taskId, taskVersion, snapshotHash, snapshotJson, status, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, 1, 1)",
     );
     for (let n = 1; n <= 10_000; n++) {
       requests.run(`old-${n}`, `old-${n}`, assignmentA, bulk, "completed");
@@ -487,26 +324,6 @@ withDatabase(
         n % 2 ? "finalized" : "rejected",
         n,
       );
-      const committed = op(n);
-      operations.run(
-        committed,
-        project,
-        task,
-        n,
-        `{broken ${bulk}`,
-        n % 2 ? "assigned" : "lead-review:no-candidates",
-        committed,
-      );
-      if (n % 2 === 0) events.run(uuid(6, n), task, assignmentA, committed);
-      attempts.run(
-        committed,
-        project,
-        task,
-        n,
-        committed,
-        `{broken ${bulk}`,
-        n % 3 ? "assigned" : "stale",
-      );
     }
     db().exec("COMMIT");
 
@@ -518,8 +335,6 @@ withDatabase(
     assert.equal(actual.oldest, "live-0");
     assert.deepEqual(actual.unsettled, ["live-1"]);
     assert.deepEqual(actual.completions, expected.completions);
-    assert.deepEqual(actual.fallbacks, expected.fallbacks);
-    assert.deepEqual(actual.attempts, expected.attempts);
     assert.deepEqual(actual, { ...expected, unsettled: ["live-1"] });
 
     for (const [index, call] of large.calls.entries()) {
@@ -545,7 +360,7 @@ withDatabase(
     seedLive();
     const { database, calls } = recording(db());
     exerciseAll(new SchedulerWakeQueries(database));
-    assert.equal(calls.length, 6);
+    assert.equal(calls.length, 4);
     const plans = calls.map((call) => ({
       sql: call.sql,
       details: (
@@ -571,9 +386,5 @@ withDatabase(
       /SEARCH turn_requests USING INDEX turn_requests_assignmentId_sequence/,
     );
     assert.match(text(3), /INDEX scheduler_wake_pending_completions/);
-    assert.match(text(4), /INDEX scheduler_wake_routing_fallbacks/);
-    assert.match(text(4), /coordination_one_routing_fallback/);
-    assert.match(text(5), /INDEX scheduler_wake_open_routing_attempts/);
-    assert.match(text(5), /SEARCH routing_operations USING .*\(id=\?\)/);
   },
 );

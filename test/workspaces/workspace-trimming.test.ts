@@ -780,7 +780,7 @@ test("the service trims only settled execution and the next turn's context repor
       return runtime;
     },
     undefined,
-    { power: { enabled: false }, routingClient: null },
+    { power: { enabled: false } },
   );
   t.after(async () => {
     runtime.release?.();
@@ -896,21 +896,14 @@ test("the service releases the trim lease after a refusal or a certain hold and 
   skip: processIdentityDenied(),
 }, async (t) => {
   const controlled = controlledGit();
-  const f = await createOperatorFixture(
-    null,
-    undefined,
-    undefined,
-    {},
-    undefined,
-    {
-      workspaceManager: {
-        gitExecutable: controlled.executable,
-        gitTimeoutMs: { "trim-scan": 300 },
-        gitTerminationGraceMs: 50,
-        gitTerminationObservationMs: 40,
-      },
+  const f = await createOperatorFixture(undefined, undefined, {}, undefined, {
+    workspaceManager: {
+      gitExecutable: controlled.executable,
+      gitTimeoutMs: { "trim-scan": 300 },
+      gitTerminationGraceMs: 50,
+      gitTerminationObservationMs: 40,
     },
-  );
+  });
   t.after(async () => {
     try {
       await f.close();

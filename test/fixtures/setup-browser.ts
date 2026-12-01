@@ -55,7 +55,6 @@ export async function setupJourney(
   const f = await journey.start("fixture.create", () =>
     options.claude
       ? createOperatorFixture(
-          null,
           options.readerFactory,
           undefined,
           journey.fixtureOptions,
@@ -66,7 +65,6 @@ export async function setupJourney(
           { runtimeHarnesses: ["codex", "claude"], ...gh, ...glab, ...jira },
         )
       : createOperatorFixture(
-          null,
           options.readerFactory,
           undefined,
           journey.fixtureOptions,
@@ -271,7 +269,7 @@ export async function createProject(
 ) {
   await page.getByLabel("Project name", { exact: true }).fill("Atlas");
   await page
-    .getByLabel("Lead agent", { exact: true })
+    .getByLabel("Default agent", { exact: true })
     .selectOption({ label: lead });
   await page
     .getByRole("button", { name: "Create paused project", exact: true })

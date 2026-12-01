@@ -18,19 +18,12 @@ import { checkout } from "../fixtures/setup-home.js";
 /** A paused, drained project whose task workspace inspection stalls in its identity read. */
 async function stalledInspection(t: test.TestContext) {
   const controlled = controlledGit();
-  const f = await createOperatorFixture(
-    null,
-    undefined,
-    undefined,
-    {},
-    undefined,
-    {
-      workspaceManager: {
-        gitExecutable: controlled.executable,
-        gitTimeoutMs: { "repository-identity": 1500 },
-      },
+  const f = await createOperatorFixture(undefined, undefined, {}, undefined, {
+    workspaceManager: {
+      gitExecutable: controlled.executable,
+      gitTimeoutMs: { "repository-identity": 1500 },
     },
-  );
+  });
   t.after(async () => {
     try {
       await f.close();

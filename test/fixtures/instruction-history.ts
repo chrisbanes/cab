@@ -3,7 +3,7 @@ import { ConversationHistoryStore } from "../../src/standalone/conversation-hist
 import type { createOperatorFixture } from "./operator-web.js";
 
 export const instructionSecret = "routing-synthetic-value-895";
-const credentialEnv = "CLI2_SYNTHETIC_ROUTING";
+const credentialEnv = "CLI2_SYNTHETIC_REFERENCE";
 
 /**
  * One shared profile P (revisions 1→3) and projects A (1→2) and B (1). A's lead is bound
@@ -47,13 +47,14 @@ export async function seedInstructionHistory(
     leadProfileId: profileId,
     instructions: text.project[0],
   });
+  // A project credential reference whose value every read must redact.
   run({
-    type: "routing.configure",
+    type: "delivery.configure",
     projectId: projectA,
-    expectedVersion: Number(d.routing(projectA).version),
-    enabled: false,
+    expectedVersion: f.service.delivery().configuration(projectA).version,
+    mode: "reviewable-pr",
     credentialRef: `env:${credentialEnv}`,
-    candidateProfileIds: [],
+    grants: [],
   });
   run({
     type: "task.create",

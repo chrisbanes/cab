@@ -104,7 +104,6 @@ async function fixture() {
       runtime,
       new StandaloneService(join(directory, "data"), () => runtime, undefined, {
         power: { enabled: false },
-        routingClient: null,
         terminationVerifier: {
           async verify(identity) {
             return {
@@ -142,11 +141,9 @@ async function fixture() {
     paused: true,
   });
   command(service, {
-    type: "routing.configure",
+    type: "permitted-agents.configure",
     projectId,
     expectedVersion: 1,
-    enabled: false,
-    guidance: "",
     candidateProfileIds: [],
   });
   command(service, {

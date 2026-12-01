@@ -5,7 +5,6 @@ import {
   OperatorApi,
   OperatorApiError,
 } from "../../src/standalone/operator-api.js";
-import type { RoutingChoiceClient } from "../../src/standalone/routing.js";
 import { configure, until } from "../fixtures/completed-lead.js";
 import { createOperatorFixture } from "../fixtures/operator-web.js";
 import { seedReviewTask } from "../fixtures/task-review.js";
@@ -715,7 +714,6 @@ test("a draft turn allows questions and refuses every other tool without recordi
     action: { kind },
   });
   const refused: Array<[string, Record<string, unknown>]> = [
-    ["cab_delegate", { profileId: randomUUID(), brief: "Do it" }],
     [
       "cab_register_pr",
       {
@@ -881,9 +879,9 @@ test("making the task Ready runs the lead's initial turn in the draft conversati
   assert.equal(domain.assignment(task.assignmentId).state, "running");
   // Ordinary tools are available again: the refusal is no longer the draft-turn one.
   const delegated = await f.runtime.callTool(
-    call(initial, "cab_delegate", {
-      profileId: randomUUID(),
-      brief: "Do it",
+    call(initial, "cab_request_follow_up", {
+      resultId: randomUUID(),
+      instructions: "Do it",
     }),
   );
   assert.doesNotMatch(delegated.text, /^Draft turn: /);
@@ -943,260 +941,6 @@ for (const phase of ["queued", "running"] as const)
     assert.ok(initial?.threadId);
   });
 
-test("making the task Ready with routing enabled routes it without a preliminary lead turn", async (t) => {
-  const previous = process.env.TEST_TYPESAFE_KEY;
-  process.env.TEST_TYPESAFE_KEY = "fixture-key";
-  t.after(() => {
-    if (previous === undefined) delete process.env.TEST_TYPESAFE_KEY;
-    else process.env.TEST_TYPESAFE_KEY = previous;
-  });
-  let workerId = "";
-  let routed = 0;
-  const client: RoutingChoiceClient = {
-    choose: async (request) => {
-      routed++;
-      return {
-        choice: workerId,
-        model: request.requestedModel,
-        confidence: 0.9,
-        probabilities: { [workerId]: 0.9, lead_review: 0.1 },
-        usage: { inputTokens: 1, outputTokens: 1 },
-      };
-    },
-  };
-  const f = await createOperatorFixture(client);
-  t.after(() => f.close());
-  const task = await draftTask(f, "Draft turn then route");
-  const domain = f.service.domain();
-  workerId = randomUUID();
-  domain.execute({
-    type: "profile.create",
-    actor: "operator",
-    key: randomUUID(),
-    profileId: workerId,
-    name: "Worker",
-    instructions: "Build",
-    capabilities: "code",
-  });
-  domain.execute({
-    type: "routing.configure",
-    actor: "operator",
-    key: randomUUID(),
-    projectId: task.projectId,
-    expectedVersion: Number(domain.routing(task.projectId).version),
-    enabled: true,
-    guidance: "Route everything to the worker.",
-    credentialRef: "env:TEST_TYPESAFE_KEY",
-    candidateProfileIds: [workerId],
-  });
-  await runDraftTurn(f, task);
-  f.runtime.complete(1);
-  await until(
-    () => !f.service.list().some((work) => work.state === "running"),
-    "turn end",
-  );
-
-  domain.execute({
-    type: "task.configure",
-    actor: "operator",
-    key: randomUUID(),
-    projectId: task.projectId,
-    taskId: task.taskId,
-    expectedVersion: version(f, task.taskId),
-    ready: true,
-  });
-  await until(
-    () =>
-      domain
-        .assignments(task.taskId)
-        .some((assignment) => assignment.profileId === workerId),
-    "routed assignment",
-  );
-  await until(() => f.runtime.hasPending(2), "routed turn");
-  assert.equal(routed, 1);
-  // The routed worker runs; the lead has had no ordinary turn.
-  assert.equal(domain.assignment(task.assignmentId).state, "pending");
-  assert.equal(
-    count(
-      f,
-      "SELECT COUNT(*) AS n FROM turn_requests WHERE assignmentId=? AND draftTurn=0",
-      task.assignmentId,
-    ),
-    0,
-  );
-});
-
-/** A routing project with one worker candidate, whose routing answer waits for `release`. */
-async function routedDraftTask(
-  t: { after(fn: () => unknown): void },
-  choose: "worker" | "lead_review" = "worker",
-) {
-  const previous = process.env.TEST_TYPESAFE_KEY;
-  process.env.TEST_TYPESAFE_KEY = "fixture-key";
-  t.after(() => {
-    if (previous === undefined) delete process.env.TEST_TYPESAFE_KEY;
-    else process.env.TEST_TYPESAFE_KEY = previous;
-  });
-  let workerId = "";
-  let release!: () => void;
-  const gate = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  const calls = { routed: 0 };
-  const client: RoutingChoiceClient = {
-    choose: async (request) => {
-      calls.routed++;
-      await gate;
-      return {
-        choice: choose === "worker" ? workerId : "lead_review",
-        model: request.requestedModel,
-        confidence: 0.9,
-        probabilities:
-          choose === "worker"
-            ? { [workerId]: 0.9, lead_review: 0.1 }
-            : { [workerId]: 0.1, lead_review: 0.9 },
-        usage: { inputTokens: 1, outputTokens: 1 },
-      };
-    },
-  };
-  const f = await createOperatorFixture(client);
-  t.after(() => f.close());
-  const task = await draftTask(f, "Routed draft turn");
-  const domain = f.service.domain();
-  workerId = randomUUID();
-  domain.execute({
-    type: "profile.create",
-    actor: "operator",
-    key: randomUUID(),
-    profileId: workerId,
-    name: "Worker",
-    instructions: "Build",
-    capabilities: "code",
-  });
-  domain.execute({
-    type: "routing.configure",
-    actor: "operator",
-    key: randomUUID(),
-    projectId: task.projectId,
-    expectedVersion: Number(domain.routing(task.projectId).version),
-    enabled: true,
-    guidance: "Route everything to the worker.",
-    credentialRef: "env:TEST_TYPESAFE_KEY",
-    candidateProfileIds: [workerId],
-  });
-  return { f, task, domain, calls, release, workerId };
-}
-
-test("with routing on, a draft-only lead with a pending answer waits for the routing record", async (t) => {
-  const { f, task, domain, calls, release, workerId } =
-    await routedDraftTask(t);
-  const { running } = await runDraftTurn(f, task);
-  const asked = await f.runtime.callTool(
-    call(running, "cab_ask_question", { question: "Which repository?" }),
-  );
-  assert.equal(asked.success, true, asked.text);
-  const question = (await task.api.readTask(task.taskId)).data.questions[0];
-  assert.ok(question);
-  await task.api.execute({
-    type: "question.answer",
-    key: randomUUID(),
-    taskId: task.taskId,
-    interactionId: question.interactionId,
-    expectedRevision: question.revision,
-    answer: "The api repository.",
-  });
-  f.runtime.complete(1);
-  await until(
-    () => !f.service.list().some((work) => work.state === "running"),
-    "turn end",
-  );
-  assert.equal(pendingEventCount(f, task.assignmentId), 1);
-
-  // Paused at Ready: routing and the lead both wait.
-  configure(f, task.projectId, true);
-  domain.execute({
-    type: "task.configure",
-    actor: "operator",
-    key: randomUUID(),
-    projectId: task.projectId,
-    taskId: task.taskId,
-    expectedVersion: version(f, task.taskId),
-    ready: true,
-  });
-  await new Promise<void>((resolve) => setTimeout(resolve, 150));
-  assert.equal(f.runtime.turns, 1);
-  assert.equal(calls.routed, 0);
-
-  // Resumed: routing is asked, and the lead still has no turn while it is undecided.
-  configure(f, task.projectId, false);
-  await new Promise<void>((resolve) => setTimeout(resolve, 300));
-  assert.equal(f.runtime.turns, 1, "no preliminary lead turn");
-  await until(() => calls.routed === 1, "routing asked");
-  release();
-  await until(
-    () =>
-      domain
-        .assignments(task.taskId)
-        .some((assignment) => assignment.profileId === workerId),
-    "routed assignment",
-  );
-  // The routed worker runs first; the lead has no turn until the result arrives.
-  await until(() => f.runtime.hasPending(2), "worker turn");
-  assert.doesNotMatch(f.runtime.prompts[1] ?? "", /The api repository\./);
-  const worker = f.service.list().find((work) => work.state === "running");
-  assert.ok(worker?.threadId && worker.turnId);
-  const reported = await f.runtime.callTool(
-    call(worker, "cab_report_result", {
-      summary: "Worker found the cause",
-    }),
-  );
-  assert.equal(reported.success, true, reported.text);
-  f.runtime.complete(2);
-  await until(() => f.runtime.hasPending(3), "lead turn");
-  assert.match(f.runtime.prompts[2] ?? "", /The api repository\./);
-  assert.match(f.runtime.prompts[2] ?? "", /Worker found the cause/);
-});
-
-test("with routing on and a fallback, the draft-only lead runs with its pending answer", async (t) => {
-  const { f, task, domain, release } = await routedDraftTask(t, "lead_review");
-  const { running } = await runDraftTurn(f, task);
-  const asked = await f.runtime.callTool(
-    call(running, "cab_ask_question", { question: "Which repository?" }),
-  );
-  assert.equal(asked.success, true, asked.text);
-  const question = (await task.api.readTask(task.taskId)).data.questions[0];
-  assert.ok(question);
-  await task.api.execute({
-    type: "question.answer",
-    key: randomUUID(),
-    taskId: task.taskId,
-    interactionId: question.interactionId,
-    expectedRevision: question.revision,
-    answer: "The api repository.",
-  });
-  f.runtime.complete(1);
-  await until(
-    () => !f.service.list().some((work) => work.state === "running"),
-    "turn end",
-  );
-  domain.execute({
-    type: "task.configure",
-    actor: "operator",
-    key: randomUUID(),
-    projectId: task.projectId,
-    taskId: task.taskId,
-    expectedVersion: version(f, task.taskId),
-    ready: true,
-  });
-  await new Promise<void>((resolve) => setTimeout(resolve, 200));
-  assert.equal(f.runtime.turns, 1, "no preliminary lead turn");
-  release();
-  await until(() => f.runtime.hasPending(2), "lead turn");
-  assert.match(f.runtime.prompts[1] ?? "", /The api repository\./);
-  assert.match(f.runtime.prompts[1] ?? "", /routing-fallback/);
-  assert.equal(f.runtime.policies[1], undefined);
-});
-
 test("a queued draft turn survives a restart and still runs read-only", async (t) => {
   const f = await createOperatorFixture();
   t.after(() => f.close());
@@ -1215,9 +959,9 @@ test("a queued draft turn survives a restart and still runs read-only", async (t
   const running = f.service.list().find((work) => work.state === "running");
   assert.ok(running);
   const refused = await f.runtime.callTool(
-    call(running, "cab_delegate", {
-      profileId: randomUUID(),
-      brief: "Do it",
+    call(running, "cab_request_follow_up", {
+      resultId: randomUUID(),
+      instructions: "Do it",
     }),
   );
   assert.match(refused.text, /^Draft turn: /);

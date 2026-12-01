@@ -33,7 +33,6 @@ test("Source settings choose gh explicitly, cancel, retain an unknown Clear and 
   journey.cleanup(async () => gh.close(), "fake-gh.close");
   const f = await journey.start("fixture.create", () =>
     createOperatorFixture(
-      null,
       undefined,
       undefined,
       journey.fixtureOptions,
@@ -257,7 +256,6 @@ test("Source and sync recover from an explicitly missing GitHub CLI executable",
   journey.cleanup(async () => gh.close(), "fake-gh.close");
   const f = await journey.start("fixture.create", () =>
     createOperatorFixture(
-      null,
       undefined,
       undefined,
       journey.fixtureOptions,
@@ -371,7 +369,6 @@ test("A setup-defaulted GitHub CLI source credential can be cancelled, cleared w
   journey.cleanup(async () => gh.close(), "fake-gh.close");
   const f = await journey.start("fixture.create", () =>
     createOperatorFixture(
-      null,
       undefined,
       undefined,
       journey.fixtureOptions,

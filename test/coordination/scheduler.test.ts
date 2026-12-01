@@ -319,14 +319,11 @@ test("eligible pending assignments dispatch once and retain request identity aft
       paused: false,
     });
     execute({
-      type: "routing.configure",
+      type: "permitted-agents.configure",
       actor: "operator",
       projectId,
       expectedVersion: 1,
-      enabled: true,
-      guidance: "use deterministic assignments",
       candidateProfileIds: [profileId],
-      credentialRef: "env:ROUTER",
     });
     execute({
       type: "task.create",
@@ -636,14 +633,11 @@ test("lead bindings are task-scoped and enabled routing waits for an assignment"
         paused: false,
       });
     execute({
-      type: "routing.configure",
+      type: "permitted-agents.configure",
       actor: "operator",
       projectId: routedProjectId,
       expectedVersion: 1,
-      enabled: true,
-      guidance: "route work",
       candidateProfileIds: [workerProfileId],
-      credentialRef: "env:ROUTER",
     });
     execute({
       type: "task.create",
@@ -773,14 +767,11 @@ test("direct and managed turns share one atomic provisional reservation ledger",
       paused: false,
     });
     execute({
-      type: "routing.configure",
+      type: "permitted-agents.configure",
       actor: "operator",
       projectId,
       expectedVersion: 1,
-      enabled: true,
-      guidance: "use the pending assignment",
       candidateProfileIds: [profileId],
-      credentialRef: "env:ROUTER",
     });
     execute({
       type: "task.create",
@@ -894,14 +885,11 @@ test("failed writer admission rolls back the entire reservation transition", asy
       paused: false,
     });
     execute({
-      type: "routing.configure",
+      type: "permitted-agents.configure",
       actor: "operator",
       projectId,
       expectedVersion: 1,
-      enabled: true,
-      guidance: "route",
       candidateProfileIds: [profileId],
-      credentialRef: "env:ROUTER",
     });
     execute({
       type: "task.create",

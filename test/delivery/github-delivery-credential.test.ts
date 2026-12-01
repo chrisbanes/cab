@@ -76,7 +76,6 @@ async function fixture(t: TestContext, credentialRef: string | null) {
       {
         runtimeHarnesses: ["codex", "claude"],
         power: { enabled: false },
-        routingClient: null,
         ghExecutable: gh.executable,
         issueTrackers: { intervalMs: 60_000 },
         delivery,

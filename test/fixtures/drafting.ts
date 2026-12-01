@@ -182,10 +182,9 @@ export function seedOperatorFeedback(
     capabilities: "review",
   });
   run({
-    type: "routing.configure",
+    type: "permitted-agents.configure",
     projectId,
-    expectedVersion: Number(domain.routing(projectId).version),
-    enabled: false,
+    expectedVersion: Number(domain.permittedAgents(projectId).version),
     candidateProfileIds: [agentId],
   });
   run({

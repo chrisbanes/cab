@@ -96,7 +96,7 @@ async function removedTask(t: TestContext) {
       return runtime;
     },
     undefined,
-    { power: { enabled: false }, routingClient: null },
+    { power: { enabled: false } },
   );
   t.after(async () => {
     await service.stop().catch(() => {});

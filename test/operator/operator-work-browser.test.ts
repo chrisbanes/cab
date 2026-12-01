@@ -48,19 +48,13 @@ async function open(
   const f = await journey.start("fixture.create", () =>
     runtimes
       ? (createOperatorFixture(
-          null,
           undefined,
           undefined,
           journey.fixtureOptions,
           runtimes.factory,
           runtimes.serviceOptions,
         ) as unknown as ReturnType<typeof createOperatorFixture>)
-      : createOperatorFixture(
-          null,
-          undefined,
-          undefined,
-          journey.fixtureOptions,
-        ),
+      : createOperatorFixture(undefined, undefined, journey.fixtureOptions),
   );
   let browser: Browser | undefined;
   journey.cleanup(
@@ -133,7 +127,7 @@ async function startBare<T>(
   seed: (f: Awaited<ReturnType<typeof createOperatorFixture>>) => Promise<T>,
 ) {
   const fixture = await journey.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, journey.fixtureOptions),
+    createOperatorFixture(undefined, undefined, journey.fixtureOptions),
   );
   let browser: Browser | undefined;
   journey.cleanup(
@@ -1086,14 +1080,14 @@ test("a Resume conflict reviewed while the project is still paused resumes with 
   assert.equal(d.project(ids.pausedProject).paused, 0);
 });
 
-test("a routing fallback row names cab as the next actor without the operator tone", async (_t, journey) => {
+test("a row cab acts on next names cab without the operator tone", async (_t, journey) => {
   const { ids, page } = await start(journey, "/tasks?state=all");
   await page.route("**/api/operator/task-list*", async (route) => {
     const response = await route.fetch(),
       json = await response.json();
     for (const task of json.data.tasks)
       if (task.id === ids.running.id)
-        task.attention = { codes: ["lead-review"], count: 1 };
+        task.attention = { codes: ["question-delivery"], count: 1 };
     await route.fulfill({ response, json });
   });
   await page.reload();
@@ -1898,7 +1892,7 @@ test("overview work sits in a panel beside Projects and Completed work and stack
 
 test("overview without requests or completed work says so and omits the completed line", async (_t, journey) => {
   const f = await journey.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, journey.fixtureOptions),
+    createOperatorFixture(undefined, undefined, journey.fixtureOptions),
   );
   let browser: Browser | undefined;
   journey.cleanup(
@@ -2296,20 +2290,20 @@ test("board cards follow the frame's anatomy", async (_t, journey) => {
     0,
   );
   // A Next line naming another actor stays on a card without the operator's response link.
-  const leadReview = (route: Route) =>
+  const cabNext = (route: Route) =>
     route.fetch().then(async (response) => {
       const json = await response.json();
       for (const task of json.data.tasks)
         if (task.id === ids.running.id)
-          task.attention = { codes: ["lead-review"], count: 1 };
+          task.attention = { codes: ["question-delivery"], count: 1 };
       await route.fulfill({ response, json });
     });
-  await page.route("**/api/operator/task-list**", leadReview);
+  await page.route("**/api/operator/task-list**", cabNext);
   await page.reload();
   const kept = page.locator(`${card(ids.running.id)} .task-next`);
   await kept.waitFor();
   assert.equal(await kept.getAttribute("data-operator"), null);
-  await page.unroute("**/api/operator/task-list**", leadReview);
+  await page.unroute("**/api/operator/task-list**", cabNext);
   await page.reload();
   await page.locator(card(ids.question.id)).waitFor();
   const border = (id: string) =>

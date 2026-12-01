@@ -34,7 +34,7 @@ async function start<A extends Awaited<ReturnType<typeof seedReviewTask>>>(
   record: "lead" | "delegated" | "none" = "lead",
 ) {
   const f = await journey.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, journey.fixtureOptions),
+    createOperatorFixture(undefined, undefined, journey.fixtureOptions),
   );
   let browser: Browser | undefined;
   journey.cleanup(

@@ -66,7 +66,6 @@ async function approvalModeJourney(_t: TestContext, j: BrowserJourney) {
     sourceComplete = true;
   const f = await j.start("fixture.create", () =>
     createOperatorFixture(
-      null,
       () => ({
         async readSelection() {
           return sourceComplete

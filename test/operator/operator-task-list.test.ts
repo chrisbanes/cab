@@ -416,13 +416,11 @@ test("composer options expose only active permitted profiles and same-project de
       capabilities: "execute",
     });
   d.execute({
-    type: "routing.configure",
+    type: "permitted-agents.configure",
     key: randomUUID(),
     actor: "operator",
     projectId: ids.projectId,
     expectedVersion: 1,
-    enabled: false,
-    guidance: "private routing",
     candidateProfileIds: [worker, worker, revoked],
   });
   d.execute({
@@ -689,7 +687,6 @@ test("shared task reasons retain all current interventions and deduplicate uncer
     "approval",
     "unresolved-result",
     "completion-rejected",
-    "lead-review",
     "execution-uncertain",
   ];
   assert.equal(reasonLabels["admission-blocked"], "Waiting to start");

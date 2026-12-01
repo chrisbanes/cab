@@ -8,7 +8,7 @@ const test = browserSuite("ui-task-stop");
 
 test("the task header offers Stop… only on an open task and Resume… on a stopped one", async (_t, j) => {
   const f = await j.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, j.fixtureOptions),
+    createOperatorFixture(undefined, undefined, j.fixtureOptions),
   );
   let browser: Browser | undefined;
   j.cleanup(

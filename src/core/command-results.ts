@@ -110,33 +110,11 @@ const legacyAssignmentCommandResultSchema = assignmentCommandResultSchema
       });
   });
 
-const candidateProfileIdsJson = z.string().superRefine((value, context) => {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(value);
-  } catch {
-    context.addIssue({
-      code: "custom",
-      message: "Invalid candidate profile JSON",
-    });
-    return;
-  }
-  const result = z.array(id).safeParse(parsed);
-  if (!result.success)
-    context.addIssue({
-      code: "custom",
-      message: "Invalid candidate profile IDs",
-    });
-});
-
-export const routingCommandResultSchema = z
+export const permittedAgentsCommandResultSchema = z
   .object({
     projectId: id,
     version: positiveInteger,
-    enabled: sqliteFlag,
-    guidance: z.string(),
-    credentialAvailable: sqliteFlag,
-    candidateProfileIds: candidateProfileIdsJson,
+    candidateProfileIds: z.array(id),
   })
   .strict();
 
@@ -273,7 +251,9 @@ export interface DomainCommandResultMap {
   "task.configure": z.output<typeof taskCommandResultSchema>;
   "profile.create": z.output<typeof legacyProfileCommandResultSchema>;
   "profile.configure": z.output<typeof legacyProfileCommandResultSchema>;
-  "routing.configure": z.output<typeof routingCommandResultSchema>;
+  "permitted-agents.configure": z.output<
+    typeof permittedAgentsCommandResultSchema
+  >;
   "repositories.configure": z.output<
     typeof repositoriesConfigurationCommandResultSchema
   >;
@@ -428,10 +408,10 @@ function parseCommandOutcome(
           value,
         ),
       };
-    case "routing.configure":
+    case "permitted-agents.configure":
       return {
         type,
-        result: parseUnchanged(routingCommandResultSchema, value),
+        result: parseUnchanged(permittedAgentsCommandResultSchema, value),
       };
     case "repositories.configure":
       return {

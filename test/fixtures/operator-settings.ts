@@ -150,12 +150,9 @@ export async function seedSettingsWorld(f: Fixture) {
     ],
   });
   await run({
-    type: "routing.configure",
+    type: "permitted-agents.configure",
     projectId: relay,
     expectedVersion: 1,
-    enabled: true,
-    guidance: "PRIVATE ROUTING GUIDANCE",
-    credentialRef: "env:FIXTURE_TYPESAFE",
     candidateProfileIds: [profiles.Eli, profiles.Builder, profiles.Worker],
   });
   const taskId = randomUUID(),
@@ -278,7 +275,6 @@ export async function startSettings(
   const f = await journey.start("fixture.create", () =>
     options.runtimeFactory
       ? createOperatorFixture(
-          null,
           options.readerFactory,
           undefined,
           journey.fixtureOptions,
@@ -286,7 +282,6 @@ export async function startSettings(
           options.serviceOptions,
         )
       : createOperatorFixture(
-          null,
           options.readerFactory,
           undefined,
           journey.fixtureOptions,

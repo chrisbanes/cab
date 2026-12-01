@@ -53,7 +53,6 @@ test("Permitted agents have a dedicated reviewed CLI command", async (t) => {
     instructions: "work",
     capabilities: "build",
   });
-  const before = d.routing(seed.projectA);
   const file = out();
   const prepared = await cli("ro", [
     "project",
@@ -73,7 +72,7 @@ test("Permitted agents have a dedicated reviewed CLI command", async (t) => {
   const applied = await cli("rw", ["project", "apply", "--file", file]);
   assert.equal(applied.code, 0, applied.err + applied.out);
   const receipt = applied.json().data.receipt;
-  assert.equal(Boolean(receipt.result.enabled), Boolean(before.enabled));
+  assert.equal(receipt.result.commandType, "permitted-agents.configure");
   const journal = await cli("ro", [
     "operation",
     "get",
@@ -81,17 +80,16 @@ test("Permitted agents have a dedicated reviewed CLI command", async (t) => {
     "--scope",
     `project:${seed.projectA}`,
     "--type",
-    "routing.configure",
+    "permitted-agents.configure",
   ]);
   assert.deepEqual(journal.json().data, { state: "recorded", receipt });
   assert.deepEqual(
-    d.routingCandidates(seed.projectA).map((r) => String(r.profileId)),
+    d.permittedProfiles(seed.projectA).map((r) => String(r.profileId)),
     [other],
   );
-  assert.equal(d.routing(seed.projectA).guidance, before.guidance);
 });
 
-test("routing changes through reviewed documents", async (t) => {
+test("Permitted agents drop revoked agents and stop on a concurrent edit", async (t) => {
   const { s, seed, h, cli, out, d } = await setup(t);
   const other = randomUUID();
   d.execute({
@@ -103,77 +101,19 @@ test("routing changes through reviewed documents", async (t) => {
     instructions: "o",
     capabilities: "c",
   });
-  const guidance = join(h.dir, "guidance.md");
-  writeFileSync(guidance, "Route reviews to Other", { mode: 0o600 });
   let doc = out();
-  const fetched = h.fetches.length;
   let r = await cli("ro", [
     "project",
-    "prepare-routing",
+    "prepare-permitted-agents",
     seed.projectA,
-    "--enabled",
-    "true",
-    "--candidates",
+    "--permitted-agents",
     `${seed.profileId},${other}`,
-    "--guidance-file",
-    guidance,
     "--out",
     doc,
   ]);
   assert.equal(r.code, 0, r.err + r.out);
-  const document = r.json().data.document;
-  assert.deepEqual(
-    document.preview.changes.map((c: Json) => c.field),
-    ["enabled", "candidateProfileIds", "guidance"],
-  );
-  assert.ok(document.preview.diff.lines.includes("+ Route reviews to Other"));
-  assert.match(
-    document.preview.notes.join(" "),
-    /current guidance is not readable/,
-  );
-  assert.ok(
-    h.fetches
-      .slice(fetched)
-      .every((f) =>
-        /\/api\/operator\/(cli|projects\/[^/]+\/configuration)$/.test(f),
-      ),
-  );
   r = await cli("rw", ["project", "apply", "--file", doc]);
   assert.equal(r.code, 0, r.err + r.out);
-  const receipt = r.json().data.receipt;
-  assert.equal(receipt.result.enabled, true);
-  assert.equal(receipt.result.credentialConfigured, true);
-  const readBack = await cli("ro", [
-    "operation",
-    "get",
-    receipt.key,
-    "--scope",
-    `project:${seed.projectA}`,
-    "--type",
-    "routing.configure",
-  ]);
-  assert.deepEqual(readBack.json().data, { state: "recorded", receipt });
-  assert.equal(d.routing(seed.projectA).guidance, "Route reviews to Other");
-
-  for (const [ref, configured] of [
-    ["none", false],
-    ["env:CLI3_ROUTING", true],
-  ] as const) {
-    doc = out();
-    r = await cli("ro", [
-      "project",
-      "prepare-routing",
-      seed.projectA,
-      "--credential-ref",
-      ref,
-      "--out",
-      doc,
-    ]);
-    assert.equal(r.code, 0, r.err + r.out);
-    r = await cli("rw", ["project", "apply", "--file", doc]);
-    assert.equal(r.code, 0, r.err + r.out);
-    assert.equal(r.json().data.receipt.result.credentialConfigured, configured);
-  }
 
   // Revoked saved candidates are dropped and listed; naming one is rejected.
   d.execute({
@@ -187,9 +127,9 @@ test("routing changes through reviewed documents", async (t) => {
   for (const candidates of [other, randomUUID()]) {
     r = await cli("ro", [
       "project",
-      "prepare-routing",
+      "prepare-permitted-agents",
       seed.projectA,
-      "--candidates",
+      "--permitted-agents",
       candidates,
       "--out",
       out(),
@@ -199,7 +139,7 @@ test("routing changes through reviewed documents", async (t) => {
   doc = out();
   r = await cli("ro", [
     "project",
-    "prepare-routing",
+    "prepare-permitted-agents",
     seed.projectA,
     "--out",
     doc,
@@ -210,14 +150,13 @@ test("routing changes through reviewed documents", async (t) => {
     new RegExp(other),
   );
 
-  // A concurrent routing edit stops the apply.
-  const routing = d.routing(seed.projectA);
+  // A concurrent edit stops the apply.
+  const permitted = d.permittedAgents(seed.projectA);
   const bumped = await s.sessionPost("/api/operator/commands", {
-    type: "routing.configure",
+    type: "permitted-agents.configure",
     key: randomUUID(),
     projectId: seed.projectA,
-    expectedVersion: Number(routing.version),
-    enabled: false,
+    expectedVersion: permitted.version,
     candidateProfileIds: [seed.profileId],
   });
   assert.equal(bumped.status, 200);
@@ -225,7 +164,7 @@ test("routing changes through reviewed documents", async (t) => {
   r = await cli("rw", ["project", "apply", "--file", doc]);
   assert.equal(r.code, 4, r.out);
   assert.equal(databaseDigest(s.f), before);
-  // A routing document is prepared again with prepare-routing, not project prepare.
+  // A Permitted agents document is prepared again with its own command, not project prepare.
   const human = await h.run([
     "project",
     "apply",
@@ -238,7 +177,7 @@ test("routing changes through reviewed documents", async (t) => {
   assert.match(
     human.err,
     new RegExp(
-      `^Fix: Review project:${seed.projectA} with 'cab project get ${seed.projectA}', then run 'cab project prepare-routing' again\\.$`,
+      `^Fix: Review project:${seed.projectA} with 'cab project get ${seed.projectA}', then run 'cab project prepare-permitted-agents' again\\.$`,
       "m",
     ),
   );

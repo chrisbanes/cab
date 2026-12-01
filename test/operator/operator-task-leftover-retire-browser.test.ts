@@ -15,7 +15,7 @@ const trigger = (page: Page) =>
 
 test("Retire leftover execution lists a closed task's holds, keeps the reason through a changed listing and retires it", async (_t, j) => {
   const f = await j.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, j.fixtureOptions),
+    createOperatorFixture(undefined, undefined, j.fixtureOptions),
   );
   let browser: Browser | undefined;
   j.cleanup(

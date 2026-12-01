@@ -153,6 +153,6 @@ test("project list returns duplicates by id and its table and JSON keep their sh
   const table = await h.run(["project", "list", "--connection", "ro"]);
   assert.match(
     table.out.split("\n")[0] ?? "",
-    /^Name\s+Lead\s+Paused\s+Version\s+Project id$/,
+    /^Name\s+Default agent\s+Paused\s+Version\s+Project id$/,
   );
 });

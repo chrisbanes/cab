@@ -48,7 +48,6 @@ export async function startCliService(
 ) {
   const f = options.runtimeFactory
     ? ((await createOperatorFixture(
-        null,
         undefined,
         undefined,
         {},
@@ -56,7 +55,6 @@ export async function startCliService(
         options.service,
       )) as unknown as Fixture)
     : await createOperatorFixture(
-        null,
         undefined,
         undefined,
         undefined,

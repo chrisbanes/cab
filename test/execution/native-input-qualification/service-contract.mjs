@@ -269,11 +269,9 @@ export async function runService(options = {}) {
       leadProfileId: profileId,
     });
     command({
-      type: "routing.configure",
+      type: "permitted-agents.configure",
       projectId,
       expectedVersion: 1,
-      enabled: false,
-      guidance: "",
       candidateProfileIds: [],
     });
     command({

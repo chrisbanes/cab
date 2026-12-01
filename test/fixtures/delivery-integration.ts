@@ -17,7 +17,6 @@ import type {
 } from "../../src/standalone/service.js";
 import { git as runGit } from "./publication.js";
 import { GitHubHttpDeliveryProvider } from "../../src/standalone/github-delivery.js";
-import type { RoutingChoiceClient } from "../../src/standalone/routing.js";
 import type { RuntimeConversationEvent } from "../../src/standalone/codex.js";
 import type { GitHubReaderFactory } from "../../src/standalone/github-sync.js";
 import type { FixtureLifecycleOptions } from "./fixture-lifecycle.js";
@@ -654,7 +653,6 @@ export async function createReleaseDeliveryFixture(
   mode: "reviewable-pr" | "through-merge" = "reviewable-pr",
   lifecycleOptions: FixtureLifecycleOptions = {},
   localTask = false,
-  routingClient: RoutingChoiceClient | null = null,
   /** A local Git repository to provision as repository R1 (local tasks only). */
   repositoryPath?: string,
   /** Links `repositoryPath` as this GitLab project instead of R1, with these delivery seams. */
@@ -697,7 +695,6 @@ export async function createReleaseDeliveryFixture(
     },
   });
   const f = await createOperatorFixture(
-    routingClient,
     readerFactory,
     {
       providerFactories: { github: () => scripted.provider },
@@ -1064,7 +1061,6 @@ export async function publicationWorld(
     options.deliveryMode ?? "reviewable-pr",
     {},
     true,
-    null,
     source,
     gitlab,
     options.jira,

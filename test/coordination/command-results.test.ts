@@ -109,13 +109,10 @@ const cases = {
   "task.configure": task,
   "profile.create": profile,
   "profile.configure": profile,
-  "routing.configure": {
+  "permitted-agents.configure": {
     projectId,
     version: 1,
-    enabled: 0,
-    guidance: "",
-    credentialAvailable: 0,
-    candidateProfileIds: "[]",
+    candidateProfileIds: [],
   },
   "github.configure": github,
   "repositories.configure": repositories,
@@ -377,19 +374,17 @@ test("rejects malformed result fields rather than coercing them", () => {
     ["project.create", { ...project, paused: Number.POSITIVE_INFINITY }],
     ["task.create", { ...task, ready: 0.5 }],
     ["task.create", { ...task, state: "pending" }],
-    ["routing.configure", { ...cases["routing.configure"], version: -1 }],
-    ["routing.configure", { ...cases["routing.configure"], enabled: 2 }],
     [
-      "routing.configure",
-      { ...cases["routing.configure"], credentialAvailable: "1" },
+      "permitted-agents.configure",
+      { ...cases["permitted-agents.configure"], version: -1 },
     ],
     [
-      "routing.configure",
-      { ...cases["routing.configure"], candidateProfileIds: "{}" },
+      "permitted-agents.configure",
+      { ...cases["permitted-agents.configure"], candidateProfileIds: "[]" },
     ],
     [
-      "routing.configure",
-      { ...cases["routing.configure"], candidateProfileIds: '["bad"]' },
+      "permitted-agents.configure",
+      { ...cases["permitted-agents.configure"], candidateProfileIds: ["bad"] },
     ],
     [
       "github.configure",

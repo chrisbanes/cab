@@ -409,7 +409,6 @@ test("facet turns that follow their brief need no repair turn, and the crash fol
     {
       runtimeHarnesses: ["codex", "claude"],
       power: { enabled: false },
-      routingClient: null,
     },
   );
   try {

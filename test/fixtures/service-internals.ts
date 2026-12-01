@@ -61,3 +61,14 @@ export function runtimesOf(service: StandaloneService) {
   // biome-ignore lint/complexity/useLiteralKeys: private member access for tests
   return service["runtimes"];
 }
+
+/**
+ * Runs a scheduler pass that settles open delegates, as the first pass after an upgrade does.
+ * Later passes skip settlement once none remain, so a test that creates a delegate asks again.
+ */
+export function settleDelegates(service: StandaloneService): Promise<void> {
+  // biome-ignore lint/complexity/useLiteralKeys: private member access for tests
+  service["openDelegates"] = true;
+  // biome-ignore lint/complexity/useLiteralKeys: private member access for tests
+  return service["wakeScheduler"]();
+}

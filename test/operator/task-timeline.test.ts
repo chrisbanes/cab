@@ -777,7 +777,7 @@ test("summary reads fence late instruction and credential changes and include de
     /CURRENT_LATE_CANARY|DELETED_LATE_CANARY/,
   );
   assert.match(JSON.stringify(read), /ROTATED_LATE_CANARY/);
-  const env = "CLI2_SYNTHETIC_ROUTING";
+  const env = "CLI2_SYNTHETIC_REFERENCE";
   const old = process.env[env];
   changed = false;
   seam.exclusions = async (...args) => {

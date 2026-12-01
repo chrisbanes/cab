@@ -35,7 +35,7 @@ async function historyUntil(
 }
 test("shared Search preserves exact historical target, dates, selected focus and both navigation origins across Back/Forward, failures and phone entry", async (_t, j) => {
   const f = await j.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, j.fixtureOptions),
+    createOperatorFixture(undefined, undefined, j.fixtureOptions),
   );
   let browser: Browser | undefined;
   j.cleanup(
@@ -391,7 +391,7 @@ test("shared Search preserves exact historical target, dates, selected focus and
 
 test("same-task historical Search entries preserve manual origin selections and shared replies while fresh task links use latest", async (_t, j) => {
   const f = await j.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, j.fixtureOptions),
+    createOperatorFixture(undefined, undefined, j.fixtureOptions),
   );
   let browser: Browser | undefined;
   j.cleanup(
@@ -591,7 +591,7 @@ test("same-task historical Search entries preserve manual origin selections and 
 
 test("in-flight exact reply becomes original-key reconciliation across same-task entry disposal", async (_t, j) => {
   const f = await j.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, j.fixtureOptions),
+    createOperatorFixture(undefined, undefined, j.fixtureOptions),
   );
   let browser: Browser | undefined;
   j.cleanup(
@@ -706,7 +706,7 @@ test("in-flight exact reply becomes original-key reconciliation across same-task
 
 test("Search shows Back only after arriving from a task or Inbox item", async (_t, j) => {
   const f = await j.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, j.fixtureOptions),
+    createOperatorFixture(undefined, undefined, j.fixtureOptions),
   );
   let browser: Browser | undefined;
   j.cleanup(
@@ -829,7 +829,7 @@ test("Search shows Back only after arriving from a task or Inbox item", async (_
 
 test("Search leads with the field and shows filters beside the result count once there is a query", async (_t, j) => {
   const f = await j.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, j.fixtureOptions),
+    createOperatorFixture(undefined, undefined, j.fixtureOptions),
   );
   let browser: Browser | undefined;
   j.cleanup(
@@ -1211,7 +1211,7 @@ test("Search leads with the field and shows filters beside the result count once
 
 test("Search keeps keyboard focus through every filter commit and reads in DOM order", async (_t, j) => {
   const f = await j.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, j.fixtureOptions),
+    createOperatorFixture(undefined, undefined, j.fixtureOptions),
   );
   let browser: Browser | undefined;
   j.cleanup(
@@ -1419,7 +1419,7 @@ test("Search keeps keyboard focus through every filter commit and reads in DOM o
 
 test("Search applies the whole header form in one navigation, whichever control commits it", async (_t, j) => {
   const f = await j.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, j.fixtureOptions),
+    createOperatorFixture(undefined, undefined, j.fixtureOptions),
   );
   let browser: Browser | undefined;
   j.cleanup(

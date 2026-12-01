@@ -9,8 +9,8 @@ Scenario IDs A01–A30 retain the product obligations of the BB plan (kept in gi
 history), with execution, UI and workspace ownership moved to cab by
 [ADR-1004](adr/1004-standalone-service.md). Scenarios are requirements, not passing
 results, and no BB test qualifies the standalone service.
-[ADR-1005](adr/1005-service-assignment-routing.md) adds routing and accountability
-(R07–R10).
+[ADR-1039](adr/1039-one-agent-per-task-behind-one-inbox.md) gives each task one
+accountable agent, its project's default agent (R07–R10).
 
 Each area records one of three states:
 
@@ -79,13 +79,13 @@ The optional tarball and deferred desktop/Homebrew channel do not gate it.
 | A01 | Install standalone service; restart | Service, migrations, tools and UI operate; failed initialization does not release pending work | Service + UI |
 | A02 | Operator configures two projects and agents | Shared agent can be selected by both projects with distinct project instructions; configuration is validated and retained; both initially paused | UI + runtime |
 | A03 | Create/edit a local task in the UI; restart | Content and stable identity survive; unready by default; Create and start marks Ready without bypassing pause; no external issue is created | UI + SQLite |
-| A04 | Enable a project with eligible tasks | Routing-enabled project starts a selected assignee without a preliminary lead turn; disabled routing uses explicit lead allocation; no chat setup ritual | Service + UI |
-| A05 | Lead requests two bounded assignments | Independent conversations use selected agents; project lead retains accountability with separate task conversation histories | Service + runtime |
-| A06 | Worker reports while parent is idle | Result persists; one logical inbox event wakes parent; acknowledgement survives restart | Service + runtime |
-| A07 | Repeat claim/delegate/report/response commands | Same operation returns same outcome; changed payload conflicts; no second worker/effect | SQLite + runtime |
+| A04 | Enable a project with eligible tasks | Each task starts with the project's default agent as its lead, or with the permitted agent its creator named; no chat setup ritual | Service + UI |
+| A05 | Two tasks share the project's default agent | Each task has its own conversation with that agent, which stays accountable for each outcome | Service + runtime |
+| A06 | A task's named agent reports while the lead is idle | Result persists; one logical inbox event wakes parent; acknowledgement survives restart | Service + runtime |
+| A07 | Repeat claim/report/response commands | Same operation returns same outcome; changed payload conflicts; no second worker/effect | SQLite + runtime |
 | A08 | Lose spawn response after the runtime creates a worker | Restart reattaches only if the same live execution is uniquely identified; otherwise visible uncertainty and operator recovery retain holds; no blind retry or inference from historical resume | Runtime fault injection |
 | A09 | Crash before/after result commit, send acceptance or acknowledgement | Durable result/inbox retained; accepted sends reconciled; no duplicate work | Runtime fault injection |
-| A10 | Lead delegates implementation and review; review finds a defect | Lead chooses revision and follow-up from instructions; findings refer to artifact revision | Service scripted journey |
+| A10 | A task holds delegated assignments from before delegation was removed when cab is upgraded | cab withdraws each open one once it is idle, deepest first, recording that delegation was removed and telling its requester, or the lead when the requester completed; one with live, held or uncertain work, an ownership hold or an open request stays until that clears; every delegated assignment's conversation, results and withdrawal record stay readable | SQLite migration + service |
 | A11 | Edit instructions/agent during existing work, then explicitly apply | Existing assignments retain recorded revisions until explicit apply for their next turn; new assignments use current revisions; process changes need no new stages or schema; permission revocations still apply | Service + UI |
 | A12 | Agent asks a plain-text or structured question; operator answers during restart | Question appears in inbox and task detail beside a link to the requesting conversation; response is durable and bound to the originating task, assignment and runtime request; one eligible continuation receives it, respecting pause, Stop, dependency and ownership holds; see UI01–UI02 | UI + runtime |
 | A13 | Approval denied or reviewed material changes | Action cannot execute using denied/stale approval; reason visible | Service + access integration |
@@ -98,32 +98,32 @@ The optional tarball and deferred desktop/Homebrew channel do not gate it.
 | A20 | Pagination, missed observation, duplicate event or partial outage | Full selection converges; no false withdrawal from partial data; no duplicate task execution; per-selection observed/open/matching counts and the zero-match warning come from stored observations, and a partial read never implies a complete total | Adapter |
 | A21 | Source includes PR, draft, or issue from disallowed repository | PR/draft excluded; discovered issue grants no repository execution access | Adapter + runtime |
 | A22 | Same issue appears in two cab projects | Operator chooses placement; existing project placement and execution retained; newly conflicted work cannot start; no transfer of tasks with established assignments; no permission union | UI + SQLite |
-| A23 | Lose all memberships/readiness, close issue, or edit scope during execution | Hold new delegation and notify lead and active assignees to stop safely; operator resolves resumption except confirmed own-delivery closure; a title or body edit, or a change to the issue brief (a new, edited or deleted counted brief comment or later note), at any stage updates the task without a hold, invalidates no queued turn, routing choice or settlement, wakes nothing and reaches the lead's next turn as a capped diff against its last confirmed turn, and after handback or Done flags the issue as changed since handback without reopening; under either Closed issues at import setting, closure after import holds the task and completes it only once its execution and delivery have settled, naming any open change request or unresolved delivery action it waits on; the setting decides only whether a first-observed closed issue is skipped or imported as Done, and reopening or a setting switch never deletes tasks or history | Service + adapter |
+| A23 | Lose all memberships/readiness, close issue, or edit scope during execution | Hold new work and notify lead and active assignees to stop safely; operator resolves resumption except confirmed own-delivery closure; a title or body edit, or a change to the issue brief (a new, edited or deleted counted brief comment or later note), at any stage updates the task without a hold, invalidates no queued turn or settlement, wakes nothing and reaches the lead's next turn as a capped diff against its last confirmed turn, and after handback or Done flags the issue as changed since handback without reopening; under either Closed issues at import setting, closure after import holds the task and completes it only once its execution and delivery have settled, naming any open change request or unresolved delivery action it waits on; the setting decides only whether a first-observed closed issue is skipped or imported as Done, and reopening or a setting switch never deletes tasks or history | Service + adapter |
 | A24 | External edit or PR write times out after success | Confirm remote identity/state before retry; UI never reports unconfirmed success | Adapter fault injection |
 | A25 | Configure permissions; attempt denied cab action | cab action is rejected; runtime/deployment controls are passed correctly and their shell/API limits are disclosed | Service + UI |
 | A26 | Hand back PR, receive feedback, restart, then merge or explicitly accept/close | Task-scoped lead resumes on CI/review feedback; task remains waiting until settled; only through-merge projects merge autonomously; history persists | UI + Service + adapter |
 | A27 | Capacity exhausted or repeatedly failing worker | Ordinary dispatch honors cab capacity; capacity one does not deadlock parent/child work; confirmed transient failures retry at most twice; uncertainty holds; prolonged inactivity flags attention without automatic termination/restart | Service + runtime |
 | A28 | Ready local task depends on another local or imported task in its project | Blocked task stays Ready and visible but starts no task execution or new turn through cab; local blocker Done or confirmed imported issue closure releases it automatically; cancellation does not; only operator can edit edges, with retries/version conflicts handled; self/cyclic and cross-project authored edges are rejected | UI + SQLite + runtime |
 | A29 | Ready imported issue has native GitHub blocker outside selection or project | Full native dependency read holds cab dispatch while blocker is open; no task import or repository access is inferred; closure or edge removal releases it, and reopening re-applies the gate | Adapter + Service + UI |
-| A30 | Initial or later native dependency read or an imported blocker of a local task is incomplete, or a blocker appears during active work | Unknown state holds dispatch even before the first successful read and after a previously clear read; current turn may finish, but queued/new turns and delegation wait; ownership/results persist across restart; complete confirmed refresh resumes only when other controls permit | Adapter fault injection + runtime |
+| A30 | Initial or later native dependency read or an imported blocker of a local task is incomplete, or a blocker appears during active work | Unknown state holds dispatch even before the first successful read and after a previously clear read; current turn may finish, but queued/new turns wait; ownership/results persist across restart; complete confirmed refresh resumes only when other controls permit | Adapter fault injection + runtime |
 
 ### Standalone-specific scenarios
 
-These extend A01–A30 and are required alongside them. R07–R10 cover assignment
-routing and accountability.
+These extend A01–A30 and are required alongside them. R07–R10 cover the default
+agent and accountability.
 
 | ID | Required observable result |
 | --- | --- |
-| R01 | Codex App Server uses the existing operator login on macOS, including restart. Expired/unavailable login visibly holds affected work; no silent switch of agent execution to API credentials or billing. TypeSafe routing credentials are a separate opt-in integration. |
+| R01 | Codex App Server uses the existing operator login on macOS, including restart. Expired/unavailable login visibly holds affected work; no silent switch of agent execution to API credentials or billing. |
 | R02 | New installations default to six active turns globally with one slot held for lead turns, and no project or agent cap; concurrent admission respects the global cap, held lead slots, agent caps and project caps (non-lead turns only), trying resumed work before unstarted work. Waiting assignments yield slots. Lowering a limit holds new admissions until usage fits without silently killing active work. |
 | R03 | Sleep assertion exists only during active execution and releases when idle or supervision ends. Forced sleep/wake reconciles execution before more dispatch, without duplicates. |
 | R04 | Web UI is privately reachable over Tailscale and independently requires a cab login. Unauthenticated requests cannot read private data or mutate controls; authenticated browser actions have session and origin/CSRF protection. Explicit LAN HTTP access retains those checks and sends credentials without TLS. |
 | R05 | Conversation history and durable operator messages survive restart. Duplicate submission does not duplicate delivery; the next eligible turn receives the message without bypassing holds. No live steering is exposed. |
 | R06 | Fresh standalone startup never reads or mutates the prototype database. Backup/restore preserves standalone records. Cutover records old active-work disposition before enabling competing work. |
-| R07 | Routing-enabled eligible task supplies its initial brief without a lead turn. Explicit permitted assignee bypasses TypeSafe; disabled projects allocate through the lead without API calls. Agent capabilities and project routing guidance are used; ineligible agents cannot be selected and full transcripts/credentials are excluded. |
-| R08 | Uncertain/no-fit/missing-context/API-failure outcomes wake the lead once with the brief and evidence. Lead can allocate without TypeSafe. Busy selected agent waits for capacity; repairs retain assignee. All dispatch rechecks current permissions and holds. |
-| R09 | Nested results resume their delegator, initial results resume the task-scoped lead, including restart and capacity-one cases. Two tasks using the lead agent keep separate histories. Worker success alone cannot complete a task; lead completion requests satisfy service gates. |
-| R10 | Duplicate requests, delayed responses, timeout, restart, task/brief/agent changes, opt-out and permission revocation cannot cause duplicate or stale dispatch. Persist routing provenance and disposition; rejected stale recommendations do not grant authority. Representative routing evidence records mistakes, fallback, latency and cost without assuming calibrated thresholds or savings. |
+| R07 | An eligible task starts with its project's default agent as lead, or with the permitted agent its creator named; an agent outside the default agent and Permitted agents cannot be given the task. No agent tool, CLI command, API route or settings screen delegates, withdraws a delegate or routes. |
+| R08 | A busy named agent waits for capacity; repairs retain the assignee. All dispatch rechecks current permissions and holds. |
+| R09 | Results of older delegated assignments resume their delegator, initial results resume the task-scoped lead, including restart and capacity-one cases. Two tasks using the lead agent keep separate histories. Worker success alone cannot complete a task; lead completion requests satisfy service gates. |
+| R10 | Duplicate requests, delayed responses, timeout, restart, task/brief/agent changes, opt-out and permission revocation cannot cause duplicate or stale dispatch. |
 
 ### Operator UI scenarios
 
@@ -361,7 +361,7 @@ Quiet-mode records and capture-note timing retain their existing coverage.
 | Area | Operations requiring evidence | Scenarios |
 | --- | --- | --- |
 | `auth`, `connection` | Login, status and local logout; select, list and remove named connections; local logout/removal does not revoke a server credential | CLI01, CLI02 |
-| `project` | List/get/create; inspect and prepare/apply supported configuration, instructions, routing and source settings | CLI01, CLI03 |
+| `project` | List/get/create; inspect and prepare/apply supported configuration, instructions, Permitted agents and source settings | CLI01, CLI03 |
 | `profile` | List/get/create; inspect revisions; prepare/apply supported fields and restore earlier content as a new revision | CLI01, CLI03 |
 | `task` | List/search/get/create/configure; add/remove dependencies; existing task controls, addressed messages and follow-up | CLI01, CLI03, CLI04 |
 | `assignment` | Get/history; compare bound/current instructions; explicitly adopt current instructions with version checks | CLI01, CLI03 |
@@ -396,8 +396,8 @@ denial.
 
 | ID | Given / when | Required observable result | Layer |
 | --- | --- | --- | --- |
-| C5-1 | Claude lead and Claude worker on a disposable repository | The lead delegates; the worker asks a question through `cab_ask_question`, receives the operator's answer and reports a result; the lead requests completion and the task finalizes | Service + Claude runtime |
-| C5-2 | Codex lead delegates to a Claude worker | The Claude worker's result reaches the Codex lead, which requests completion; each assignment keeps its runtime | Service + Codex + Claude runtime |
+| C5-1 | Claude lead on a disposable repository | The lead asks a question through `cab_ask_question`, receives the operator's answer, reports a result and requests completion, and the task finalizes | Service + Claude runtime |
+| C5-2 | A Codex lead and a task's named Claude agent | The Claude agent's result reaches the Codex lead, which requests completion; each assignment keeps its runtime | Service + Codex + Claude runtime |
 | C5-3 | Stop a running Claude turn; separately, kill the service mid-turn and restart | Stop is observed or the hold stays visible with the writer hold. After the crash and restart, no turn starts on its own: until held-turn release ([ADR-1032](adr/1032-cab-proves-operator-confirms.md)) the task reads `uncertain` with `turn-release-pending` and the crashed turn keeps its writer and capacity holds, which are released only when the runtime reports the turn ended, cab verifies the exit of the turn's own Claude CLI process (process ID, start time and boot ID) or 30 minutes pass with no runtime event or callback for it; a restart alone releases nothing. The crashed turn's request stays held until an explicit Start again, which resumes the latest completed turn's session and delivers the crashed batch exactly once; nothing retries automatically | Service + Claude runtime |
 | C5-4 | Sandboxed Bash in a Claude turn reads its environment | The subprocess token scrub is qualified, or any residual exposure is recorded as a disclosed limit | Claude runtime |
 
@@ -445,8 +445,12 @@ evidence. Per-scenario dispositions for A01–A30 and R01–R10 are in the
   Evidence: [live runtime](evidence/s03b-live-runtime-2026-09-29.md),
   [sleep/wake listener](evidence/power-wake-listener-2026-10-16.md).
 - **Domain commands and coordination** (R05, R07–R10) — **Bounded.** Deterministic
-  domain, coordination, routing, inbox, interaction and completion tests pass with
+  domain, coordination, inbox, interaction and completion tests pass with
   real SQLite and local HTTP fixtures, and one bounded live runtime journey passed.
+  Settling delegated assignments at upgrade (A10) is covered by
+  `delegation-settlement.test.ts`, `delegation-settlement-recovery.test.ts` and
+  `delegation-removal-upgrade.test.ts`, which migrates a level-39 database holding open
+  delegates.
   Evidence: [domain commands](evidence/s04a-domain-2026-09-28.md),
   [live runtime](evidence/s04b-live-runtime-2026-09-29.md); designs:
   [command boundary](design/s04a-command-boundary.md),
@@ -575,7 +579,7 @@ evidence. Per-scenario dispositions for A01–A30 and R01–R10 are in the
   (`operator-setup-browser`, `operator-setup-picker-browser`,
   `operator-discovery-credential-browser`), including the atomic inline lead and optional
   starter agents, runtime selection/readiness, frozen unknown-outcome receipt readback,
-  disabled-routing candidate permissions, ordinary revocation and later-project defaults, the
+  starter Permitted agents, ordinary revocation and later-project defaults, the
   leave prompt and the ready check's Resume, Keep paused, blocked, full-capacity and
   unknown-outcome journeys and its Import issues recovery for a linked GitHub Project, with
   the seven/eight-interaction first-run journeys with starters on and off at desktop,
@@ -676,8 +680,8 @@ scenarios.
   hold cases, and disclose accepted unobserved-effect/detached-child overlap. Never
   infer physical exclusion from acknowledgement, timeout, lease expiry or normal
   handoff.
-- **Capacity and results:** at capacity one, lead or parent delegation yields and worker
-  results resume the recorded recipient. Duplicate/reordered results and restart produce one
+- **Capacity and results:** at capacity one, a waiting lead yields and results resume
+  the recorded recipient. Duplicate/reordered results and restart produce one
   logical continuation; paused/stopped recipients remain held.
 - **Workspace preservation:** crash during creation, retention and cleanup; verify
   task binding, uncommitted files, independent conversation lifecycle and safe
@@ -717,8 +721,8 @@ expose the behaviour:
 - **Brief provenance:** local and imported examples show the desired outcome,
   acceptance criteria and recorded decisions without inventing missing content.
   GitHub requirements stay source-owned; agent plans and decisions are distinct.
-- **Delegation:** parallel assignments, including two using the same agent,
-  have distinguishable responsibilities, requesters and result destinations.
+- **Assignments:** assignments of one task, including older delegated ones and two
+  using the same agent, have distinguishable responsibilities, requesters and result destinations.
   The project lead remains identifiable; known waits and unknown state are clear.
 - **Results and evidence:** name current and earlier results with redacted reporter
   names and supplied summaries or recorded time. Local Details retains reporting
@@ -1016,13 +1020,12 @@ per-turn read-only policy is proved by the
 | --- | --- |
 | A draft turn runs on an open Draft task with the operator message and the draft-turn instruction, read-only, network off whatever the project sets, leaves the lead pending and records no reporting repair; replay returns the receipt | `draft-turn.test.ts` |
 | Ready, Done, Cancelled, no lead, revoked or held lead, a lead with queued ordinary work, a queued draft turn and a stale version refuse with a reason and record nothing | `draft-turn.test.ts` |
-| Delegation, pull request registration and actions, issue close, results, follow-up and completion are refused without recording rows; question and `issue.comment`/`issue.labels` pass the filter; the filter and instruction are unit tested | `draft-turn.test.ts`, `draft-turn-rules.test.ts` |
+| Pull request registration and actions, issue close, results, follow-up and completion are refused without recording rows; question and `issue.comment`/`issue.labels` pass the filter; the filter and instruction are unit tested | `draft-turn.test.ts`, `draft-turn-rules.test.ts` |
 | An answer waits for the next draft turn; pause, Stop and capacity hold a queued turn; a restart keeps it queued as a draft turn | `draft-turn.test.ts` |
-| Making the task Ready runs the lead's initial turn in the draft conversation, or routes without a lead turn when routing is on | `draft-turn.test.ts` |
+| Making the task Ready runs the lead's initial turn in the draft conversation | `draft-turn.test.ts` |
 | Callbacks bind to a pending lead only for a draft turn; the migration marks existing turn requests ordinary | `draft-turn-store.test.ts`, `drafting-runs.test.ts` |
 | A queued draft turn is refused once the task title or outcome is edited (a Ready-only change keeps it), and its message is released for the next draft turn or the Ready initial turn; a refused draft is history and no longer the task's draft turn | `draft-turn.test.ts`, `draft-turn-store.test.ts` |
 | Draft prompts and the first ordinary turn after draft turns carry the current title and outcome; a task without draft turns keeps exactly its brief | `draft-turn.test.ts` |
-| With routing on, a draft-only lead waits for the routing record even with a pending answer, and a paused task routes nothing | `draft-turn.test.ts` |
 | A retry of a draft turn keeps the draft marker and the task digest | `retry.test.ts` |
 | Codex sends the read-only policy for a draft turn and workspace-write again on the next turn; Claude lists only its temporary base as writable | `codex-runtime.test.ts`, `claude-runtime.test.ts` |
 | The task page starts one draft turn, explains each unavailable reason without sending, shows the queued pause, and keeps typed text after a confirmed refusal (1366 px, 390 px) | `operator-task-draft-turn-browser.test.ts` |
@@ -1063,12 +1066,12 @@ Define exact receipt formats and transactions in the dependent contract.
 | A07 | Matching command retry replays the receipt despite an old expected version; changed payload conflicts; in-flight duplicate returns the original pending operation |
 | A09 | Wake-up acknowledgement precedes a delayed send response; no state regression. Crash after a recorded action but before inbox acknowledgement; redelivery returns the recorded event disposition and caused-operation identities, rather than creating fresh commands |
 | A14 | Pause after cab records a pending turn but before it starts; restart; queued first turns and follow-ups remain held until resume |
-| A15 | Stop races with delegation, result reporting and a delayed spawn response; hold survives restart, late conversations are reconciled/stopped, and resume clears only the operator stop |
+| A15 | Stop races with result reporting and a delayed spawn response; hold survives restart, late conversations are reconciled/stopped, and resume clears only the operator stop |
 | A16 | A writer queued behind cab capacity does not retain a reservation; lead or parent yields writing to child and later resumes; an early result does not release a still-active writer. Unknown execution or a known surviving background writer keeps workspace held; untracked-child overlap after qualified normal success remains accepted |
 | A18 | Replacement conversation receives pending events; stale destination messages/results cannot mutate current work; assignment instruction revision remains unchanged without explicit apply |
 | A26 | PR handback preserves the task-scoped lead continuation for feedback; task completion cannot silently leave active children or unresolved effects; child follow-up reopens the same assignment with a new work revision, preserving prior results and rejecting stale revision reports |
 | A27 | Retry counter survives restart; Codex and cab retries cannot multiply the two-retry allowance; unknown effects and permanent failures do not retry automatically |
-| A28 | A scoped agent task edit cannot add/remove an edge. Matching operator command retry creates one edge and receipt; changed payload or stale dependent-task version conflicts. Adding a local edge while its dependent has an active or queued turn advances the control revision, lets an admitted turn stop safely, and holds queued/new turns and delegation across restart; removal re-evaluates other gates. |
+| A28 | A scoped agent task edit cannot add/remove an edge. Matching operator command retry creates one edge and receipt; changed payload or stale dependent-task version conflicts. Adding a local edge while its dependent has an active or queued turn advances the control revision, lets an admitted turn stop safely, and holds queued/new turns across restart; removal re-evaluates other gates. |
 | A30 | A newly discovered Ready issue's first dependency-list read fails or returns a partial page: no task execution starts. A complete refresh with no blockers releases it; one with an open blocker keeps it held. Repeat after a previously confirmed clear read and for an unreadable imported blocker of a local task. |
 
 A06/A09 cover several results arriving while the recorded recipient is active: no

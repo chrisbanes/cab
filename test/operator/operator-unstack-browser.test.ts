@@ -13,7 +13,7 @@ for (const engine of ["chromium", "webkit"] as const) {
       { browserEngine: engine },
       async (_t, j) => {
         const f = await j.start("fixture.create", () =>
-          createOperatorFixture(null, undefined, undefined, j.fixtureOptions),
+          createOperatorFixture(undefined, undefined, j.fixtureOptions),
         );
         let browser: Browser | undefined;
         j.cleanup(
@@ -220,7 +220,7 @@ for (const engine of ["chromium", "webkit"] as const) {
     { browserEngine: engine },
     async (_t, j) => {
       const f = await j.start("fixture.create", () =>
-        createOperatorFixture(null, undefined, undefined, j.fixtureOptions),
+        createOperatorFixture(undefined, undefined, j.fixtureOptions),
       );
       let browser: Browser | undefined;
       j.cleanup(
@@ -327,7 +327,7 @@ for (const engine of ["chromium", "webkit"] as const) {
     { browserEngine: engine },
     async (_t, j) => {
       const f = await j.start("fixture.create", () =>
-        createOperatorFixture(null, undefined, undefined, j.fixtureOptions),
+        createOperatorFixture(undefined, undefined, j.fixtureOptions),
       );
       let browser: Browser | undefined;
       j.cleanup(

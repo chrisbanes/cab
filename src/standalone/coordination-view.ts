@@ -40,11 +40,6 @@ import {
 } from "../core/domain.js";
 import type { ConversationHistoryAssignmentRead } from "./conversation-history.js";
 import type {
-  RoutingAttempt,
-  RoutingAttemptStore,
-  RoutingOperation,
-} from "./routing.js";
-import type {
   ExecutionIntent,
   ExecutionState,
   TaskTurnRequest,
@@ -148,49 +143,6 @@ export interface CoordinationInteractionAttention {
   resolvedAt: number | null;
 }
 
-export interface CoordinationRoutingAttemptView {
-  operationId: string;
-  taskVersion: number;
-  status: RoutingOperation["status"];
-  attemptsUsed: number;
-  currentAttempt: number | null;
-  snapshotHash: string;
-  outcome: RoutingOperation["outcome"];
-  staleReason: RoutingOperation["staleReason"];
-  attempts: Array<
-    Pick<
-      RoutingAttempt,
-      | "attempt"
-      | "status"
-      | "failureClass"
-      | "failureCode"
-      | "requestedModel"
-      | "returnedModel"
-      | "confidence"
-      | "probabilities"
-      | "usage"
-      | "startedAt"
-      | "finishedAt"
-    >
-  >;
-}
-
-export interface CoordinationRoutingDispositionView {
-  operationId: string;
-  taskVersion: number;
-  assignmentId: string | null;
-  model: string;
-  disposition: string;
-  resultDestination: string;
-}
-
-export interface CoordinationRoutingFallbackAttention {
-  eventId: string;
-  operationId: string;
-  reason: string;
-  createdAt: number;
-}
-
 export interface CoordinationTaskView {
   delivery?: TaskDeliveryView;
   task: CoordinationTaskIdentity;
@@ -228,14 +180,9 @@ export interface CoordinationTaskView {
   sandboxReviews: Array<SandboxReviewRecord & { running: boolean }>;
   resultReviews: ResultReview[];
   completionRequests: TaskCompletionRequest[];
-  routing: {
-    dispositions: CoordinationRoutingDispositionView[];
-    attempts: CoordinationRoutingAttemptView[];
-  };
   attention: {
     interactions: CoordinationInteractionAttention[];
     completions: TaskCompletionRequest[];
-    routingFallbacks: CoordinationRoutingFallbackAttention[];
   };
 }
 
@@ -340,7 +287,6 @@ export class CoordinationView {
     private readonly domain: DomainStore,
     private readonly coordination: CoordinationStore,
     private readonly state: ExecutionState,
-    private readonly routingAttempts: RoutingAttemptStore,
     private readonly onCommand: () => Promise<void>,
     private readonly readConversationHistory?: (
       taskId: string,
@@ -470,65 +416,6 @@ export class CoordinationView {
     const interactions = this.coordination.interactions(id);
     const operatorAttention = this.coordination.operatorAttention(id);
     const completionRequests = this.coordination.completionRequests(id);
-    const fallbackAttention = messages.flatMap((message) =>
-      message.eventType === "routing-fallback" && message.routingOperationId
-        ? [
-            {
-              eventId: message.eventId,
-              operationId: message.routingOperationId,
-              reason: message.routingReason ?? "",
-              createdAt: message.createdAt,
-            },
-          ]
-        : [],
-    );
-    const dispositions = this.domain.routingOperations(id).map((row) => ({
-      operationId: String(row.id),
-      taskVersion: Number(row.taskVersion),
-      assignmentId: row.assignmentId === null ? null : String(row.assignmentId),
-      model: String(row.model),
-      disposition: String(row.disposition),
-      resultDestination: String(row.resultDestination),
-    }));
-    const attempts = this.routingAttempts.operations(id).map((operation) => ({
-      operationId: operation.operationId,
-      taskVersion: operation.taskVersion,
-      status: operation.status,
-      attemptsUsed: operation.attemptsUsed,
-      currentAttempt: operation.currentAttempt,
-      snapshotHash: operation.snapshotHash,
-      outcome: operation.outcome,
-      staleReason: operation.staleReason,
-      attempts: this.routingAttempts
-        .attempts(operation.operationId)
-        .map(
-          ({
-            attempt,
-            status,
-            failureClass,
-            failureCode,
-            requestedModel,
-            returnedModel,
-            confidence,
-            probabilities,
-            usage,
-            startedAt,
-            finishedAt,
-          }) => ({
-            attempt,
-            status,
-            failureClass,
-            failureCode,
-            requestedModel,
-            returnedModel,
-            confidence,
-            probabilities,
-            usage,
-            startedAt,
-            finishedAt,
-          }),
-        ),
-    }));
     return {
       task: {
         id,
@@ -587,7 +474,6 @@ export class CoordinationView {
       })),
       resultReviews: this.coordination.resultReviews(id),
       completionRequests,
-      routing: { dispositions, attempts },
       attention: {
         interactions: operatorAttention.map((attention) => ({
           attentionId: attention.attentionId,
@@ -598,7 +484,6 @@ export class CoordinationView {
           resolvedAt: attention.resolvedAt,
         })),
         completions: completionRequests,
-        routingFallbacks: fallbackAttention,
       },
     };
   }

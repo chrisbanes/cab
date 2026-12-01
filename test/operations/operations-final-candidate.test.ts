@@ -16,7 +16,6 @@ import {
   fixtureStepCompleted,
   throwFixtureCleanup,
 } from "../fixtures/fixture-lifecycle.js";
-import type { RoutingChoiceClient } from "../../src/standalone/routing.js";
 
 const hash = (bytes: Buffer | string) =>
   createHash("sha256").update(bytes).digest("hex");
@@ -83,28 +82,7 @@ function operation(command: string, ...args: string[]) {
 }
 
 test("final candidate CLI snapshot preserves whole schema and immutable history while restored startup reconciles before one separate admission", async () => {
-  const routing: RoutingChoiceClient = {
-    async choose(request) {
-      return {
-        choice: "lead_review",
-        model: request.requestedModel,
-        confidence: 1,
-        probabilities: Object.fromEntries(
-          request.choices.map((choice) => [
-            choice,
-            choice === "lead_review" ? 1 : 0,
-          ]),
-        ),
-        usage: { inputTokens: 0, outputTokens: 0 },
-      };
-    },
-  };
-  const f = await createReleaseDeliveryFixture(
-    "reviewable-pr",
-    {},
-    false,
-    routing,
-  );
+  const f = await createReleaseDeliveryFixture("reviewable-pr", {}, false);
   let restored: StandaloneService | undefined;
   let releaseStartup: (() => void) | undefined;
   let starting: Promise<void> | undefined;
@@ -278,14 +256,11 @@ test("final candidate CLI snapshot preserves whole schema and immutable history 
       capabilities: "fixture",
     });
     domain.execute({
-      type: "routing.configure",
+      type: "permitted-agents.configure",
       actor: "operator",
       key: randomUUID(),
       projectId: f.projectId,
       expectedVersion: 1,
-      enabled: true,
-      guidance: "Lead review fixture",
-      credentialRef: "env:SYNTHETIC_ROUTING",
       candidateProfileIds: [candidate],
     });
     domain.execute({
@@ -477,7 +452,6 @@ test("final candidate CLI snapshot preserves whole schema and immutable history 
         sourceRows.rows[table]?.length,
         `${table} has real public-seam records`,
       );
-    assert.ok(sourceRows.rows.routing_operations?.length);
     const interactions = f.service.coordinationView().readTask(f.taskId);
     assert.ok(
       interactions.questions.some(
@@ -561,7 +535,6 @@ test("final candidate CLI snapshot preserves whole schema and immutable history 
     // Source reconciliation is delayed and later unavailable; scheduler must remain absent.
     restored = new StandaloneService(restoredData, () => runtime, undefined, {
       power: { enabled: false },
-      routingClient: routing,
       delivery: {
         providerFactories: { github: () => f.scripted.provider },
         issueTrackerFactories: { github: () => f.scripted.provider },
@@ -615,10 +588,6 @@ test("final candidate CLI snapshot preserves whole schema and immutable history 
     for (const table of protectedTables)
       assert.deepEqual(after.rows[table], before.rows[table]);
     assert.equal(runtime.turns, 0);
-    assert.deepEqual(
-      after.rows.routing_operations,
-      before.rows.routing_operations,
-    );
     f.scripted.state.comments.push({
       node_id: "EXACT_RECONCILED_COMMENT",
       user: { node_id: "U1" },
@@ -640,13 +609,11 @@ test("final candidate CLI snapshot preserves whole schema and immutable history 
     // A new repository-free task has no old-root binding; current independent controls still apply.
     await restored.provisionTask(admissionTask);
     restored.domain().execute({
-      type: "routing.configure",
+      type: "permitted-agents.configure",
       actor: "operator",
       key: randomUUID(),
       projectId: f.projectId,
       expectedVersion: 2,
-      enabled: false,
-      guidance: "Disabled after restore",
       candidateProfileIds: [],
     });
     restored.domain().execute({
@@ -679,7 +646,6 @@ test("final candidate CLI snapshot preserves whole schema and immutable history 
     const runtime2 = new OperatorFixtureRuntime();
     restored = new StandaloneService(restoredData, () => runtime2, undefined, {
       power: { enabled: false },
-      routingClient: null,
       delivery: {
         providerFactories: { github: () => f.scripted.provider },
         issueTrackerFactories: { github: () => f.scripted.provider },

@@ -878,32 +878,22 @@ async function serviceWorld(
   const clock = { offset: 0 };
   const sizes = new Map<string, number | null>();
   let measures = 0;
-  const f = await createOperatorFixture(
-    null,
-    undefined,
-    undefined,
-    {},
-    undefined,
-    {
-      ...options.service,
-      workspaceMaintenance: { idleHours: "off", ...options.settings },
-      maintenancePass: {
-        now: () => Date.now() + clock.offset,
-        every: () => () => {},
-        measure:
-          options.measure ??
-          (async (roots) => {
-            measures++;
-            return new Map(
-              roots.map((r) => [
-                r.key,
-                sizes.has(r.key) ? sizes.get(r.key)! : 0,
-              ]),
-            );
-          }),
-      },
+  const f = await createOperatorFixture(undefined, undefined, {}, undefined, {
+    ...options.service,
+    workspaceMaintenance: { idleHours: "off", ...options.settings },
+    maintenancePass: {
+      now: () => Date.now() + clock.offset,
+      every: () => () => {},
+      measure:
+        options.measure ??
+        (async (roots) => {
+          measures++;
+          return new Map(
+            roots.map((r) => [r.key, sizes.has(r.key) ? sizes.get(r.key)! : 0]),
+          );
+        }),
     },
-  );
+  });
   t.after(() => f.close());
   const domain = f.service.domain();
   const projectId = randomUUID();

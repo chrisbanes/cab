@@ -37,7 +37,7 @@ const viewports = {
 for (const [name, viewport] of Object.entries(viewports)) {
   test(`Start again and Reset task are offered from the task page, the Inbox and Home (${name})`, async (_t, j) => {
     const f = await j.start("fixture.create", () =>
-      createOperatorFixture(null, undefined, undefined, j.fixtureOptions),
+      createOperatorFixture(undefined, undefined, j.fixtureOptions),
     );
     let browser: Browser | undefined;
     j.cleanup(
@@ -393,7 +393,7 @@ async function openRestartPage(
   first: string,
 ) {
   const f = await j.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, j.fixtureOptions),
+    createOperatorFixture(undefined, undefined, j.fixtureOptions),
   );
   j.cleanup(
     (primary) => f.close(hold.browser, primary),

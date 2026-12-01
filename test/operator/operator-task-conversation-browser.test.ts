@@ -302,7 +302,7 @@ for (const [label, viewport] of [
 ] as const) {
   test(`the Overview is the task's conversation, pinned attention and one answer per request (${label})`, async (_t, j) => {
     const f = await j.start("fixture.create", () =>
-      createOperatorFixture(null, undefined, undefined, j.fixtureOptions),
+      createOperatorFixture(undefined, undefined, j.fixtureOptions),
     );
     let browser: Browser | undefined;
     j.cleanup(
@@ -855,7 +855,7 @@ async function openFixture(
   viewport: typeof desktop = desktop,
 ) {
   const f = await j.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, j.fixtureOptions),
+    createOperatorFixture(undefined, undefined, j.fixtureOptions),
   );
   let browser: Browser | undefined;
   j.cleanup(
@@ -1212,7 +1212,7 @@ test("a delegate is replied to from its sub-conversation header through the shar
 for (const colorScheme of ["light", "dark"] as const)
   test(`tool durations, targets and changed paths are legible in the ${colorScheme} theme`, async (_t, j) => {
     const f = await j.start("fixture.create", () =>
-      createOperatorFixture(null, undefined, undefined, j.fixtureOptions),
+      createOperatorFixture(undefined, undefined, j.fixtureOptions),
     );
     let browser: Browser | undefined;
     j.cleanup(
@@ -1257,7 +1257,7 @@ for (const colorScheme of ["light", "dark"] as const)
 for (const colorScheme of ["light", "dark"] as const)
   test(`the lead's plan card appears only with a plan, works from the keyboard and a plan line shows the current plan (${colorScheme})`, async (_t, j) => {
     const f = await j.start("fixture.create", () =>
-      createOperatorFixture(null, undefined, undefined, j.fixtureOptions),
+      createOperatorFixture(undefined, undefined, j.fixtureOptions),
     );
     let browser: Browser | undefined;
     j.cleanup(
@@ -1377,7 +1377,7 @@ async function openWith<S extends { taskId: string }>(
   }: { engine?: "chromium" | "webkit"; initScript?: () => void } = {},
 ) {
   const f = await j.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, j.fixtureOptions),
+    createOperatorFixture(undefined, undefined, j.fixtureOptions),
   );
   let browser: Browser | undefined;
   j.cleanup(
@@ -1904,7 +1904,7 @@ async function assertReplyUsable(page: Page) {
 
 test("conversation-first viewport evidence", async (_t, j) => {
   const f = await j.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, j.fixtureOptions),
+    createOperatorFixture(undefined, undefined, j.fixtureOptions),
   );
   let browser: Browser | undefined;
   j.cleanup(
@@ -1953,7 +1953,7 @@ test("conversation-first viewport evidence", async (_t, j) => {
 for (const mode of ["running", "ready"] as const)
   test(`conversation-first viewport evidence for a normal ${mode} task`, async (_t, j) => {
     const f = await j.start("fixture.create", () =>
-      createOperatorFixture(null, undefined, undefined, j.fixtureOptions),
+      createOperatorFixture(undefined, undefined, j.fixtureOptions),
     );
     let browser: Browser | undefined;
     j.cleanup(
@@ -2144,7 +2144,7 @@ for (const colorScheme of ["light", "dark"] as const)
   ] as const)
     test(`reasoning summaries stay plain, independently controlled and readable (${colorScheme}, ${size})`, async (_t, j) => {
       const f = await j.start("fixture.create", () =>
-        createOperatorFixture(null, undefined, undefined, j.fixtureOptions),
+        createOperatorFixture(undefined, undefined, j.fixtureOptions),
       );
       let browser: Browser | undefined;
       j.cleanup(
@@ -2356,7 +2356,7 @@ for (const colorScheme of ["light", "dark"] as const)
 
 test("successful privacy reads erase older loaded summaries after a stale read", async (_t, j) => {
   const f = await j.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, j.fixtureOptions),
+    createOperatorFixture(undefined, undefined, j.fixtureOptions),
   );
   let browser: Browser | undefined;
   j.cleanup(
@@ -2417,7 +2417,7 @@ test("successful privacy reads erase older loaded summaries after a stale read",
 
 test("sign-out fences a real delayed summary response before the next session", async (_t, j) => {
   const f = await j.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, j.fixtureOptions),
+    createOperatorFixture(undefined, undefined, j.fixtureOptions),
   );
   let browser: Browser | undefined;
   j.cleanup(
@@ -2541,7 +2541,6 @@ for (const laterCount of [325, 575])
     let runtime: RetainedSummaryRuntime | undefined;
     const f = await j.start("fixture.create", () =>
       createOperatorFixture(
-        null,
         undefined,
         undefined,
         j.fixtureOptions,
@@ -2853,7 +2852,7 @@ for (const laterCount of [325, 575])
 
 test("conditional summary reads keep newest ownership through ignored aborts, mixed older pages and Retry", async (_t, j) => {
   const f = await j.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, j.fixtureOptions),
+    createOperatorFixture(undefined, undefined, j.fixtureOptions),
   );
   let browser: Browser | undefined;
   j.cleanup(

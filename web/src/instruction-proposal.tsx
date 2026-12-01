@@ -238,7 +238,7 @@ export function InstructionProposalsTab(p: TabProps) {
   }, [readRun, runId, polling, reviewing]);
 
   const selection = selectionSummary(stored.refs.map((r) => r.text));
-  const permitted = data.routing?.candidateProfileIds ?? [];
+  const permitted = data.permittedAgents?.candidateProfileIds ?? [];
   const targets = data.profiles.filter(
     (profile) =>
       !profile.revoked &&

@@ -43,7 +43,6 @@ test("assignment history reads stay bounded, sanitized and scoped, with omission
   const createService = () =>
     new StandaloneService(dataDir, () => runtime, undefined, {
       power: { enabled: false },
-      routingClient: null,
       conversationHistoryExclusions: () =>
         currentSecret ? [currentSecret] : [],
     });

@@ -142,7 +142,7 @@ const settle = (page: Page) =>
 
 test("Task detail shows the designed header, two columns and C1/C2 criteria", async (_t, j) => {
   const f = await j.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, j.fixtureOptions),
+    createOperatorFixture(undefined, undefined, j.fixtureOptions),
   );
   let browser: Browser | undefined;
   j.cleanup(
@@ -467,7 +467,7 @@ test("Task detail shows the designed header, two columns and C1/C2 criteria", as
 
 test("Task detail Back returns to the originating Board entry", async (_t, j) => {
   const f = await j.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, j.fixtureOptions),
+    createOperatorFixture(undefined, undefined, j.fixtureOptions),
   );
   let browser: Browser | undefined;
   j.cleanup(
@@ -598,7 +598,7 @@ test("Task detail Back returns to the originating Board entry", async (_t, j) =>
 
 test("An empty local task says so honestly", async (_t, j) => {
   const f = await j.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, j.fixtureOptions),
+    createOperatorFixture(undefined, undefined, j.fixtureOptions),
   );
   let browser: Browser | undefined;
   j.cleanup(
@@ -674,7 +674,7 @@ test("An empty local task says so honestly", async (_t, j) => {
 
 test("A question opened on the task page names its requester", async (_t, j) => {
   const f = await j.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, j.fixtureOptions),
+    createOperatorFixture(undefined, undefined, j.fixtureOptions),
   );
   let browser: Browser | undefined;
   j.cleanup(
@@ -872,8 +872,8 @@ test("The strip and decision card follow the server's attention codes, not a cli
       .getAttribute("href"),
     `/tasks/${a.taskId}?section=execution`,
   );
-  // cab records a routing fallback itself: plain text, never an operator button.
-  codes = ["lead-review"];
+  // cab delivers a recorded answer itself: plain text, never an operator button.
+  codes = ["question-delivery"];
   await page.reload();
   await strip.waitFor();
   await strip.locator("[data-task-reason]").waitFor();
@@ -913,14 +913,6 @@ test("The strip and decision card follow the server's attention codes, not a cli
       [true, true, "clip"],
       fact,
     );
-  assert.equal(
-    await strip.locator("span.task-next").innerText(),
-    "Next: cab · recording routing fallback",
-  );
-  assert.equal(await strip.locator("a.task-next").count(), 0);
-  codes = ["question-delivery"];
-  await page.reload();
-  await strip.waitFor();
   assert.equal(
     await strip.locator("span.task-next").innerText(),
     "Next: cab · delivering answer",
@@ -1146,7 +1138,7 @@ for (const engine of [
     engine.name,
     async (_t, j) => {
       const f = await j.start("fixture.create", () =>
-        createOperatorFixture(null, undefined, undefined, j.fixtureOptions),
+        createOperatorFixture(undefined, undefined, j.fixtureOptions),
       );
       let browser: Browser | undefined;
       j.cleanup(
@@ -1275,7 +1267,7 @@ for (const engine of [
 
 test("Task detail lists waits in order: Resume project confirms and sends one command, holds only link", async (_t, j) => {
   const f = await j.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, j.fixtureOptions),
+    createOperatorFixture(undefined, undefined, j.fixtureOptions),
   );
   let browser: Browser | undefined;
   j.cleanup(
@@ -1377,13 +1369,11 @@ test("Task detail lists waits in order: Resume project confirms and sends one co
     leadProfileId: codexLead,
   });
   d.execute({
-    type: "routing.configure",
+    type: "permitted-agents.configure",
     actor: "operator",
     key: randomUUID(),
     projectId: delegateProject,
     expectedVersion: 1,
-    enabled: false,
-    guidance: "",
     candidateProfileIds: [revokedWorker],
   });
   d.execute({
@@ -1566,7 +1556,7 @@ test("Task detail lists waits in order: Resume project confirms and sends one co
 
 test("Holds stay listed beneath Fix: Resume project with what clears them and Execution details", async (_t, j) => {
   const f = await j.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, j.fixtureOptions),
+    createOperatorFixture(undefined, undefined, j.fixtureOptions),
   );
   let browser: Browser | undefined;
   j.cleanup(
@@ -1711,7 +1701,7 @@ test("Holds stay listed beneath Fix: Resume project with what clears them and Ex
 
 test("Task detail explains a held assignment, revoked repository access and unresolved recovery without sending anything", async (_t, j) => {
   const f = await j.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, j.fixtureOptions),
+    createOperatorFixture(undefined, undefined, j.fixtureOptions),
   );
   let browser: Browser | undefined;
   j.cleanup(
@@ -1747,13 +1737,11 @@ test("Task detail explains a held assignment, revoked repository access and unre
     leadProfileId: lead,
   });
   d.execute({
-    type: "routing.configure",
+    type: "permitted-agents.configure",
     actor: "operator",
     key: randomUUID(),
     projectId,
     expectedVersion: 1,
-    enabled: false,
-    guidance: "",
     candidateProfileIds: [worker],
   });
   d.execute({
@@ -1872,7 +1860,7 @@ test("Task detail explains a held assignment, revoked repository access and unre
 
 test("An approval request opens the approval review, not the question form", async (_t, j) => {
   const f = await j.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, j.fixtureOptions),
+    createOperatorFixture(undefined, undefined, j.fixtureOptions),
   );
   let browser: Browser | undefined;
   j.cleanup(
@@ -1928,7 +1916,7 @@ for (const width of [1366, 390])
   for (const entry of ["task", "inbox"])
     test(`${width}/${entry}: An issue edit approval shows its current and proposed text as a diff before its version and hash`, async (_t, j) => {
       const f = await j.start("fixture.create", () =>
-        createOperatorFixture(null, undefined, undefined, j.fixtureOptions),
+        createOperatorFixture(undefined, undefined, j.fixtureOptions),
       );
       let browser: Browser | undefined;
       j.cleanup(
@@ -2083,7 +2071,7 @@ for (const width of [1366, 390])
 
 test("A recovery approval shows its exact material and a compare link on its code host, and never a foreign link", async (_t, j) => {
   const f = await j.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, j.fixtureOptions),
+    createOperatorFixture(undefined, undefined, j.fixtureOptions),
   );
   let browser: Browser | undefined;
   j.cleanup(
@@ -2175,7 +2163,7 @@ async function openFixture(
   engine: "chromium" | "webkit" = "chromium",
 ) {
   const f = await j.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, j.fixtureOptions),
+    createOperatorFixture(undefined, undefined, j.fixtureOptions),
   );
   let browser: Browser | undefined;
   j.cleanup(

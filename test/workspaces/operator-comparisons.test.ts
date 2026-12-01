@@ -1278,7 +1278,6 @@ test("stored comparison reads recheck privacy and session after awaited path val
 
 test("last-turn HTTP reads distinguish pending and finished captures and never retarget old IDs", async (t) => {
   const f = await createOperatorFixture(
-    null,
     undefined,
     undefined,
     {},
@@ -1528,7 +1527,6 @@ test("last-turn HTTP reads distinguish pending and finished captures and never r
 
 test("last-turn reads reject a finished slot replaced during stored projection", async (t) => {
   const f = await createOperatorFixture(
-    null,
     undefined,
     undefined,
     {},
@@ -1586,7 +1584,6 @@ test("last-turn reads reject a finished slot replaced during stored projection",
 
 test("unsettled terminal comparisons hide old entries when the current policy excludes them", async (t) => {
   const f = await createOperatorFixture(
-    null,
     undefined,
     undefined,
     {},

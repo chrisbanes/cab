@@ -520,7 +520,6 @@ async function recordingService(t: TestContext) {
     {
       runtimeHarnesses: ["codex", "claude"],
       power: { enabled: false },
-      routingClient: null,
     },
   );
   t.after(async () => {

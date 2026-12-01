@@ -323,7 +323,6 @@ async function start() {
     },
     undefined,
     {
-      routingClient: null,
       delivery: { fetcher: recordMergeAsync(guard.fetcher()) },
       issueTrackers: {
         readerFactories: { github: sourceReader },

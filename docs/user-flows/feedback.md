@@ -1,7 +1,7 @@
 # Action feedback
 
 **Status:** implemented for configuration saves in Settings (projects, agents,
-routing, task source, sync preview and placement, discovery credential, Claude
+permitted agents, task source, sync preview and placement, discovery credential, Claude
 token, capacity and project setup) and for the task-side writes: the task composer,
 question answers, replies, comment review, local review, sign-out, CLI credentials
 and the Stop confirmation, plus the read-only status copy of the task screens. They
@@ -17,7 +17,7 @@ that says what happened and what, if anything, to do next.
 
 ## Applies to
 
-Every write in the operator UI: configuration saves (projects, agents, routing,
+Every write in the operator UI: configuration saves (projects, agents, permitted agents,
 sources, sync preview and placement, discovery credential, runtime settings, CLI
 credentials, capacity, recovery), project setup, the task composer, task Stop and
 Resume, question answers, approvals, result review responses, replies, comment review, local review and
@@ -41,7 +41,7 @@ The operator CLI keeps its receipt output.
 | Outcome                | Shown as                                                                | Example                                                                                  |
 | ---------------------- | ----------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
 | In progress            | The action's label only                                                 | "Saving…"                                                                                |
-| Succeeded              | One quiet inline line by the action, then the panel's saved time        | "Saved. Routing now uses Ada and Eli."                                                   |
+| Succeeded              | One quiet inline line by the action, then the panel's saved time        | "Saved. Permitted agents now include Ada and Eli."                                                   |
 | Rejected               | One error alert naming the cause; field errors name the fix             | "Couldn't save: ref mian doesn't exist in fixture-org/app. Your changes are still here." |
 | Changed elsewhere      | One warning alert with one action                                       | "A newer version was saved elsewhere. **Review changes**"                                |
 | Blocked by active work | One error alert; the project status above refreshes with its blockers   | "Couldn't archive: work is still active. Check the status above and try again."          |

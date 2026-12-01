@@ -250,7 +250,7 @@
         "test/operator/operator-cli-inventory.test.ts",
         "docs/evidence/issue-895-cli2-2026-10-11.md"
       ],
-      "effect": "Shows one project's name, version, paused state, lead, instructions revision, diagnostic-capture mode, routing availability and source counts.",
+      "effect": "Shows one project's name, version, paused state, default agent, instructions revision, diagnostic-capture mode, Permitted agents and source counts.",
       "denial": "n/a: read-only; an unknown id exits 2 and the read leaves the database digest unchanged.",
       "revision": "n/a: read; no version or revision check",
       "retry": "n/a: idempotent read; no receipt",
@@ -319,7 +319,7 @@
       "area": "project",
       "scenarios": ["CLI01", "CLI03"],
       "evidence": [
-        "test/coordination/operator-cli-routing-capacity.test.ts",
+        "test/coordination/operator-cli-permitted-agents-capacity.test.ts",
         "test/operator/operator-cli-inventory.test.ts",
         "docs/evidence/issue-896-cli3-2026-10-11.md"
       ],
@@ -377,7 +377,7 @@
       "evidence": [
         "test/workspaces/operator-cli-change.test.ts",
         "test/operator/operator-cli-config-journey.test.ts",
-        "test/coordination/operator-cli-routing-capacity.test.ts",
+        "test/coordination/operator-cli-permitted-agents-capacity.test.ts",
         "test/sources/operator-cli-source.test.ts",
         "test/delivery/operator-cli-source-delivery-journey.test.ts",
         "docs/evidence/issue-896-cli3-2026-10-11.md",
@@ -399,31 +399,16 @@
       "kind": "command",
       "area": "project",
       "scenarios": ["CLI01", "CLI03"],
-      "evidence": ["test/coordination/operator-cli-routing-capacity.test.ts"],
-      "effect": "Writes a routing change document for the single Permitted agents list (candidateProfileIds), preserving routing enabled state and guidance; sends no write.",
+      "evidence": [
+        "test/coordination/operator-cli-permitted-agents-capacity.test.ts"
+      ],
+      "effect": "Writes a Permitted agents change document (candidateProfileIds), the agents a task in the project may be given besides its default agent; sends no write.",
       "denial": "n/a: prepare sends no write; naming a revoked or unknown profile exits 2; revoked saved agents are dropped and listed.",
       "revision": "A Permitted agents edit in the session between prepare and apply exits 4 with no change.",
       "retry": "n/a: prepare is local; apply replay is covered by project apply.",
       "observation": "synthetic",
       "state": "bounded",
       "gap": "The command is exercised through the in-process CLI against a loopback service with fixture runtimes, not through an installed binary or a second machine/private HTTPS (prerequisite unavailable: no second trusted machine was granted)."
-    },
-    {
-      "id": "project prepare-routing",
-      "kind": "command",
-      "area": "project",
-      "scenarios": ["CLI01", "CLI03"],
-      "evidence": [
-        "test/coordination/operator-cli-routing-capacity.test.ts",
-        "docs/evidence/issue-896-cli3-2026-10-11.md"
-      ],
-      "effect": "Writes a routing change document (enabled, candidates, replace-only guidance, --credential-ref env:NAME or none) whose diff shows only proposed text; sends no write.",
-      "denial": "n/a: prepare sends no write; naming a revoked or unknown candidate exits 2; revoked saved candidates are dropped and listed.",
-      "revision": "A routing edit in the session between prepare and apply exits 4 with no change.",
-      "retry": "n/a: prepare is local; apply replay is covered by project apply.",
-      "observation": "synthetic",
-      "state": "bounded",
-      "gap": "Apply of a routing document is covered through project apply with a read-write credential only. Exercised only through the in-process CLI against a real loopback service with fixture runtimes: not through the installed binary in the live journey, and no second machine or private HTTPS (prerequisite unavailable: no second trusted machine was granted)."
     },
     {
       "id": "project prepare-source",
@@ -499,7 +484,7 @@
       "area": "project",
       "scenarios": ["CLI01", "CLI03"],
       "evidence": [
-        "test/coordination/operator-cli-routing-capacity.test.ts",
+        "test/coordination/operator-cli-permitted-agents-capacity.test.ts",
         "test/operator/operator-cli-config-journey.test.ts",
         "test/operations/operator-cli-packed.test.ts",
         "docs/evidence/issue-896-cli3-2026-10-11.md"
@@ -518,7 +503,7 @@
       "area": "project",
       "scenarios": ["CLI02", "CLI03"],
       "evidence": [
-        "test/coordination/operator-cli-routing-capacity.test.ts",
+        "test/coordination/operator-cli-permitted-agents-capacity.test.ts",
         "test/operations/operator-cli-packed.test.ts",
         "docs/evidence/issue-896-cli3-2026-10-11.md"
       ],
@@ -1098,24 +1083,6 @@
       "observation": "real",
       "state": "bounded",
       "gap": "Ran live before turn 2, after a follow-up under Stop. Adoption followed by a follow-up on a completed lead is covered by a deterministic test (#935, test/operator/operator-cli-adopt.test.ts), not the live journey. The task inspector offers Apply on stale started assignments; recovery links to the exact row."
-    },
-    {
-      "id": "assignment withdraw",
-      "kind": "command",
-      "area": "assignment",
-      "scenarios": ["CLI02", "CLI03"],
-      "evidence": [
-        "test/operator/operator-cli-adopt.test.ts",
-        "test/coordination/delegate-withdrawal-service.test.ts",
-        "test/coordination/delegate-withdrawal.test.ts"
-      ],
-      "effect": "Ends an idle delegate for good (effect saved): it becomes withdrawn, produces no result, stops holding back its lead, and the lead gets an Inbox event. Nothing restores it.",
-      "denial": "A missing or empty --reason exits 2 with no request; a lead, a non-delegated assignment, or a delegate with live, held or uncertain execution, an ownership hold, an open request or unfinished delegates exits 4 with the condition and its way out, and nothing is sent; a read-only credential exits 3.",
-      "revision": "No --expected-version: the CLI sends the version it read; a change between read and send exits 4.",
-      "retry": "The journal key and --request-id replay the stored receipt once, even after the version moved.",
-      "observation": "synthetic",
-      "state": "bounded",
-      "gap": "Exercised through the in-process CLI and the operator API against a real loopback service; no live journey."
     },
     {
       "id": "inbox list",
@@ -1745,7 +1712,7 @@
         "test/operator/operator-cli-config-journey.test.ts",
         "test/operator/operator-cli-adopt.test.ts",
         "test/execution/operator-cli-recovery-write.test.ts",
-        "test/coordination/operator-cli-routing-capacity.test.ts",
+        "test/coordination/operator-cli-permitted-agents-capacity.test.ts",
         "test/sources/operator-cli-source.test.ts",
         "test/sources/operator-cli-source-activation.test.ts",
         "test/operations/operator-cli-packed.test.ts",

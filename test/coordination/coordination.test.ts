@@ -93,12 +93,10 @@ function fixture() {
     domain.ensureLeadAssignment(id);
   }
   run({
-    type: "routing.configure",
+    type: "permitted-agents.configure",
     actor: "operator",
     projectId,
     expectedVersion: 1,
-    enabled: false,
-    guidance: "",
     candidateProfileIds: [workerProfile],
   });
   run({
@@ -764,219 +762,19 @@ test("high-water delivery batches survive reopen and leave later events pending"
   }
 });
 
-test("delegation derives same-task requester identity and replays exactly once", () => {
-  const f = fixture();
-  try {
-    const call = {
-      threadId: "thread-child-a",
-      turnId: "turn-child-a",
-      callId: "call-delegate",
-      tool: "cab_delegate",
-      arguments: { profileId: workerProfile, brief: "Focused child work" },
-    };
-    const first = f.coordination.delegate(call);
-    const duplicate = f.coordination.delegate(call);
-    assert.deepEqual(duplicate, first);
-    const assignmentId = first.text.split(" ").at(-1) ?? "";
-    const assignment = f.domain.assignment(assignmentId);
-    assert.equal(assignment.taskId, taskA);
-    assert.equal(assignment.requesterAssignmentId, childA);
-    assert.equal(assignment.resultRecipientAssignmentId, childA);
-    assert.equal(assignment.state, "pending");
-    assert.equal(
-      f.domain
-        .assignments(taskA)
-        .filter((row) => row.requesterAssignmentId === childA).length,
-      2,
-    );
-    assert.throws(
-      () =>
-        f.coordination.delegate({
-          ...call,
-          arguments: { profileId: workerProfile, brief: "Changed work" },
-        }),
-      /different content/,
-    );
-  } finally {
-    f.close();
-  }
-});
-
-test("cab_delegate names Permitted agents when the requested profile is denied", () => {
-  const f = fixture();
-  try {
-    const routing = f.domain.routing(projectId);
-    const before = f.domain.assignments(taskA).length;
-    f.domain.execute({
-      type: "routing.configure",
-      actor: "operator",
-      key: nextCommand(),
-      projectId,
-      expectedVersion: Number(routing.version),
-      enabled: false,
-      candidateProfileIds: [],
-    });
-    const call = {
-      threadId: "thread-child-a",
-      turnId: "turn-child-a",
-      callId: "call-denied-agent",
-      tool: "cab_delegate",
-      arguments: { profileId: workerProfile, brief: "Must be refused." },
-    };
-    assert.throws(
-      () => f.coordination.delegate(call),
-      /Permitted agents in project Settings/,
-    );
-    assert.equal(f.domain.assignments(taskA).length, before);
-  } finally {
-    f.close();
-  }
-});
-
-test("delegation records its millisecond time once and legacy delegations anchor to their work", () => {
-  const f = fixture();
-  try {
-    const call = {
-      threadId: "thread-child-a",
-      turnId: "turn-child-a",
-      callId: "call-delegate-time",
-      tool: "cab_delegate",
-      arguments: { profileId: workerProfile, brief: "Timed child work" },
-    };
-    const before = Date.now();
-    const assignmentId =
-      f.coordination.delegate(call).text.split(" ").at(-1) ?? "";
-    f.coordination.delegate(call);
-    f.coordination.migrate();
-    const rows = f.db
-      .prepare("SELECT * FROM coordination_delegations")
-      .all() as { assignmentId: string; delegatedAt: number }[];
-    assert.equal(rows.length, 1);
-    assert.equal(rows[0]?.assignmentId, assignmentId);
-    assert.ok((rows[0]?.delegatedAt ?? 0) >= before);
-    const times = f.coordination.delegationTimes(taskA);
-    // The nested assignment was made by a domain command, before the table existed.
-    assert.deepEqual(
-      times.map((t) => [
-        t.assignmentId === assignmentId,
-        t.delegatedAt !== null,
-      ]),
-      [
-        [false, false],
-        [true, true],
-      ],
-    );
-    f.db.exec("DELETE FROM coordination_delegations");
-    assert.deepEqual(
-      f.coordination
-        .delegationTimes(taskA)
-        .find((t) => t.assignmentId === assignmentId),
-      { assignmentId, delegatedAt: null, workId: "work-child-a" },
-    );
-  } finally {
-    f.close();
-  }
-});
-
-test("delegation rejects withdrawn domain admission without a child or receipt", () => {
-  for (const withdrawal of ["pause", "unready", "dependency"] as const) {
-    const f = fixture();
-    try {
-      if (withdrawal === "pause") {
-        const project = f.domain.project(projectId);
-        f.domain.execute({
-          key: nextCommand(),
-          type: "project.configure",
-          actor: "operator",
-          projectId,
-          expectedVersion: Number(project.version),
-          paused: true,
-        });
-      } else if (withdrawal === "unready") {
-        const task = f.domain.task(taskA);
-        f.domain.execute({
-          key: nextCommand(),
-          type: "task.configure",
-          actor: "operator",
-          projectId,
-          taskId: taskA,
-          expectedVersion: Number(task.version),
-          ready: false,
-        });
-      } else {
-        const task = f.domain.task(taskA);
-        f.domain.execute({
-          key: nextCommand(),
-          type: "dependency.add",
-          actor: "operator",
-          projectId,
-          taskId: taskA,
-          blockerTaskId: taskB,
-          expectedVersion: Number(task.version),
-        });
-      }
-
-      const call = {
-        threadId: "thread-child-a",
-        turnId: "turn-child-a",
-        callId: `call-withdrawn-${withdrawal}`,
-        tool: "cab_delegate",
-        arguments: { profileId: workerProfile, brief: "Must not start." },
-      };
-      assert.throws(() => f.coordination.delegate(call), /admission/i);
-      assert.equal(
-        f.domain
-          .assignments(taskA)
-          .filter((assignment) => assignment.requesterAssignmentId === childA)
-          .length,
-        1,
-      );
-      assert.equal(
-        f.db
-          .prepare(
-            "SELECT COUNT(*) AS count FROM coordination_receipts WHERE threadId = ? AND turnId = ? AND callId = ?",
-          )
-          .get(call.threadId, call.turnId, call.callId)?.count,
-        0,
-      );
-    } finally {
-      f.close();
-    }
-  }
-});
-
-test("delegation checks the external task hold inside its write transaction", () => {
+test("recorded delegation times stay readable", () => {
   const f = fixture();
   try {
     f.db
-      .prepare("INSERT INTO task_writer_holds (taskId, reason) VALUES (?, ?)")
-      .run(taskA, "Task stopped");
-    const call = {
-      threadId: "thread-child-a",
-      turnId: "turn-child-a",
-      callId: "call-external-hold",
-      tool: "cab_delegate",
-      arguments: { profileId: workerProfile, brief: "Must not start." },
-    };
-    assert.throws(
-      () => f.coordination.delegate(call, () => !f.state.taskHold(taskA)),
-      /external task hold/i,
-    );
-    assert.equal(f.state.taskHold(taskA), "Task stopped");
-    assert.equal(
-      f.domain
-        .assignments(taskA)
-        .filter((assignment) => assignment.requesterAssignmentId === childA)
-        .length,
-      1,
-    );
-    assert.equal(
-      f.db
-        .prepare(
-          "SELECT COUNT(*) AS count FROM coordination_receipts WHERE callId = ?",
-        )
-        .get(call.callId)?.count,
-      0,
+      .prepare(
+        "INSERT INTO coordination_delegations (assignmentId, delegatedAt) VALUES (?, ?)",
+      )
+      .run(nestedA, 1_700_000_000_000);
+    assert.deepEqual(
+      f.coordination
+        .delegationTimes(taskA)
+        .map((t) => [t.assignmentId, t.delegatedAt]),
+      [[nestedA, 1_700_000_000_000]],
     );
   } finally {
     f.close();
@@ -2130,12 +1928,12 @@ test("a stored-result retry records the selected result's receipt identity", () 
 test("binding-sourced tool receipts record the caller's binding identity", () => {
   const f = fixture();
   try {
-    f.coordination.delegate({
+    f.coordination.requestQuestion({
       threadId: "thread-child-a",
       turnId: "turn-child-a",
       callId: "call-del",
-      tool: "cab_delegate",
-      arguments: { profileId: workerProfile, brief: "Sub" },
+      tool: "cab_ask_question",
+      arguments: { question: "Which first?" },
     });
     f.coordination.requestQuestion({
       threadId: "thread-nested-a",
@@ -2992,59 +2790,6 @@ test("failed lead terminal rejection leaves its exact result effect pending", ()
           .get("work-failed-lead") as { state: string }
       ).state,
       "pending",
-    );
-  } finally {
-    f.close();
-  }
-});
-
-test("a successful durable delegation settles only that work effect without completing its assignment", () => {
-  const f = fixture();
-  try {
-    const leadId = String(f.leadAssignment(taskA)?.id);
-    f.addWork(
-      leadId,
-      "work-lead-delegate",
-      "thread-lead-delegate",
-      "turn-lead-delegate",
-    );
-    const delegation = f.coordination.delegate({
-      threadId: "thread-lead-delegate",
-      turnId: "turn-lead-delegate",
-      callId: "call-durable-delegation",
-      tool: "cab_delegate",
-      arguments: { profileId: workerProfile, brief: "Check the parser." },
-    });
-    assert.equal(delegation.success, true);
-    assert.equal(
-      f.finishSuccessfulWork(
-        "work-lead-delegate",
-        "thread-lead-delegate",
-        "turn-lead-delegate",
-      ),
-      undefined,
-    );
-    assert.equal(
-      (
-        f.db
-          .prepare(
-            "SELECT state, reason FROM execution_pending_effects WHERE workId = ? AND effectKey = 'assignment-result'",
-          )
-          .get("work-lead-delegate") as { state: string; reason: string }
-      ).state,
-      "settled",
-    );
-    assert.equal(f.domain.assignment(leadId).state, "running");
-    assert.equal(
-      (
-        f.db
-          .prepare(
-            "SELECT state FROM execution_pending_effects WHERE workId = ? AND effectKey = 'assignment-result'",
-          )
-          .get("work-child-a") as { state: string }
-      ).state,
-      "pending",
-      "settling the lead delegation effect must not settle a worker work effect",
     );
   } finally {
     f.close();

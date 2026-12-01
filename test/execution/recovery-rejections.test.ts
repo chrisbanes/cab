@@ -36,7 +36,6 @@ async function world(t: T, mode: GenerationMode) {
     undefined,
     {
       power: { enabled: false },
-      routingClient: null,
       terminationVerifier: verifier.verifier,
     },
   );

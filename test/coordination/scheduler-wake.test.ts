@@ -7,14 +7,12 @@ import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { CoordinationStore } from "../../src/core/coordination.js";
-import { DomainStore } from "../../src/core/domain.js";
 import type {
   Runtime,
   RuntimeToolCall,
   RuntimeToolResult,
   UnexpectedRequest,
 } from "../../src/standalone/codex.js";
-import { RoutingAttemptStore } from "../../src/standalone/routing.js";
 import { SchedulerStore } from "../../src/standalone/scheduler.js";
 import { StandaloneService } from "../../src/standalone/service.js";
 import { ExecutionState } from "../../src/standalone/state.js";
@@ -111,8 +109,6 @@ function forbidFullHistoryReads() {
   };
   guard(SchedulerStore.prototype, "list");
   guard(CoordinationStore.prototype, "completionRequests", ([id]) => !id);
-  guard(DomainStore.prototype, "routingOperations", ([id]) => !id);
-  guard(RoutingAttemptStore.prototype, "operations", ([id]) => !id);
   return {
     violations,
     restore: () => {
@@ -270,29 +266,6 @@ async function withFixture(
   }
 }
 
-function insertFallbackOperation(
-  fixture: Fixture,
-  taskId: string,
-  taskVersion: number,
-  reason = "no-candidates",
-) {
-  const id = randomUUID();
-  access(fixture.service)
-    .db.prepare(
-      `INSERT INTO routing_operations (id, projectId, taskId, taskVersion, assignmentId, candidateRevisions, guidanceRevision, model, question, judgment, disposition, resultDestination, brief, payloadHash)
-      VALUES (?, ?, ?, ?, NULL, '{}', 1, 'model', 'question', '{"kind":"lead-review"}', ?, 'lead:task', 'Review this', ?)`,
-    )
-    .run(
-      id,
-      fixture.projectId,
-      taskId,
-      taskVersion,
-      `lead-review:${reason}`,
-      id,
-    );
-  return id;
-}
-
 test("repeated and concurrent wakes admit each assignment once without full-history reads", async () => {
   await withFixture(async (fixture) => {
     const gate = deferred();
@@ -413,169 +386,6 @@ test("a failed initial request holds the assignment's oldest request, not a newe
   });
 });
 
-test("routing fallback events are created once, survive restart and wait for a lead", async () => {
-  const root = mkdtempSync(join(tmpdir(), "cab-wake-fallback-"));
-  const dataDir = join(root, "data");
-  const guard = forbidFullHistoryReads();
-  const ensured: string[] = [];
-  const original = CoordinationStore.prototype.ensureRoutingFallbackEvent;
-  CoordinationStore.prototype.ensureRoutingFallbackEvent = function (
-    this: CoordinationStore,
-    input: Parameters<CoordinationStore["ensureRoutingFallbackEvent"]>[0],
-  ) {
-    ensured.push(input.routingOperationId);
-    return original.call(this, input);
-  };
-  let service = new StandaloneService(dataDir, () => new FakeRuntime());
-  try {
-    await service.start();
-    observeWakes(service);
-    const profileId = randomUUID();
-    const projectId = randomUUID();
-    const taskId = randomUUID();
-    execute(service, {
-      type: "profile.create",
-      actor: "operator",
-      profileId,
-      name: "Lead",
-      instructions: "lead",
-      capabilities: "code",
-    });
-    execute(service, {
-      type: "project.create",
-      actor: "operator",
-      projectId,
-      name: "No lead yet",
-      leadProfileId: null,
-    });
-    execute(service, {
-      type: "task.create",
-      actor: "operator",
-      projectId,
-      taskId,
-      title: "Task",
-      outcome: "Deliver",
-      ready: false,
-    });
-    const db = () => access(service).db;
-    const events = (operationId: string) =>
-      Number(
-        (
-          db()
-            .prepare(
-              "SELECT COUNT(*) AS count FROM coordination_inbox_events WHERE routingOperationId = ?",
-            )
-            .get(operationId) as { count: number }
-        ).count,
-      );
-    const operationId = randomUUID();
-    db()
-      .prepare(
-        `INSERT INTO routing_operations (id, projectId, taskId, taskVersion, assignmentId, candidateRevisions, guidanceRevision, model, question, judgment, disposition, resultDestination, brief, payloadHash)
-        VALUES (?, ?, ?, 99, NULL, '{}', 1, 'model', 'question', '{"kind":"lead-review"}', 'lead-review:no-candidates', 'lead:task', 'Review this', ?)`,
-      )
-      .run(operationId, projectId, taskId, operationId);
-    // A case-different disposition is not a fallback.
-    db()
-      .prepare(
-        `INSERT INTO routing_operations (id, projectId, taskId, taskVersion, assignmentId, candidateRevisions, guidanceRevision, model, question, judgment, disposition, resultDestination, brief, payloadHash)
-        VALUES (?, ?, ?, 100, NULL, '{}', 1, 'model', 'question', '{}', 'Lead-Review:no-candidates', 'lead:task', 'Review this', ?)`,
-      )
-      .run(randomUUID(), projectId, taskId, randomUUID());
-
-    await access(service).wakeScheduler();
-    assert.equal(events(operationId), 0, "no lead, so no recipient yet");
-    assert.deepEqual(ensured, []);
-
-    execute(service, {
-      type: "project.configure",
-      actor: "operator",
-      projectId,
-      expectedVersion: 1,
-      leadProfileId: profileId,
-    });
-    await access(service).wakeScheduler();
-    await access(service).wakeScheduler();
-    assert.equal(events(operationId), 1);
-    assert.deepEqual(
-      ensured,
-      [operationId],
-      "existing events are not revisited",
-    );
-
-    await service.stop();
-    service = new StandaloneService(dataDir, () => new FakeRuntime());
-    await service.start();
-    observeWakes(service);
-    await access(service).wakeScheduler();
-    assert.equal(events(operationId), 1);
-    assert.deepEqual(ensured, [operationId]);
-    assert.deepEqual(guard.violations, []);
-  } finally {
-    CoordinationStore.prototype.ensureRoutingFallbackEvent = original;
-    guard.restore();
-    await service.stop().catch(() => {});
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test("stale routing reconciles only uncommitted attempts, in order, from fresh state", async () => {
-  await withFixture(async (fixture) => {
-    const { taskId } = await fixture.addTask({ ready: false });
-    const attemptStore = new RoutingAttemptStore(access(fixture.service).db);
-    const snapshot = (taskVersion: number) => ({
-      projectId: fixture.projectId,
-      taskId,
-      taskVersion,
-      guidanceRevision: 1,
-      brief: "Route this",
-      findings: "",
-      guidance: "route",
-      candidates: [],
-    });
-    const stale = attemptStore.ensureOperation(snapshot(41));
-    const committed = attemptStore.ensureOperation(snapshot(42));
-    const alreadyStale = attemptStore.ensureOperation(snapshot(43));
-    attemptStore.markStale(alreadyStale.operationId, "task-held");
-    access(fixture.service)
-      .db.prepare(
-        `INSERT INTO routing_operations (id, projectId, taskId, taskVersion, assignmentId, candidateRevisions, guidanceRevision, model, question, judgment, disposition, resultDestination, brief, payloadHash)
-        VALUES (?, ?, ?, 42, NULL, '{}', 1, 'model', 'question', '{}', 'assigned', 'lead:task', 'b', ?)`,
-      )
-      .run(
-        committed.operationId,
-        fixture.projectId,
-        taskId,
-        committed.operationId,
-      );
-
-    await fixture.wake();
-    const status = (operationId: string) => ({
-      ...(fixture.sql(
-        "SELECT status, staleReason FROM routing_attempt_operations WHERE operationId = ?",
-        operationId,
-      )[0] as { status: string; staleReason: string | null }),
-    });
-    assert.deepEqual(status(stale.operationId), {
-      status: "stale",
-      staleReason: "task-revision-changed",
-    });
-    assert.deepEqual(status(committed.operationId), {
-      status: "pending",
-      staleReason: null,
-    });
-    assert.deepEqual(status(alreadyStale.operationId), {
-      status: "stale",
-      staleReason: "task-held",
-    });
-    // A later attempt created after the first wake is seen by the next one.
-    const later = attemptStore.ensureOperation(snapshot(44));
-    await fixture.wake();
-    assert.equal(status(later.operationId).status, "stale");
-  });
-});
-
-/** Completion requests whose lead work the wake sees as completed or not. */
 function seedCompletionRequests(
   fixture: Fixture,
   rows: Array<{
@@ -787,7 +597,18 @@ test("inbox delivery waits on unresolved held work and sees holds added while a 
         .leadBindings()
         .find((binding) => binding.taskId === taskId)?.assignmentId,
     );
-    const operationId = insertFallbackOperation(fixture, taskId, 99);
+    const message = (text: string) =>
+      startedOf(fixture.service).coordination.postOperatorMessage({
+        actor: "operator",
+        key: randomUUID(),
+        taskId,
+        recipientAssignmentId: lead,
+        expectedAssignmentVersion: Number(
+          fixture.service.domain().assignment(lead).version,
+        ),
+        message: text,
+      });
+    message("First message for the lead");
     const turns = fixture.runtime.turns;
 
     // A completion finalization yields; a hold lands before the wake resumes.
@@ -812,10 +633,7 @@ test("inbox delivery waits on unresolved held work and sees holds added while a 
     proceed.resolve();
     await wake;
     assert.equal(
-      fixture.count(
-        "SELECT COUNT(*) AS count FROM coordination_inbox_events WHERE routingOperationId = ?",
-        operationId,
-      ),
+      startedOf(fixture.service).coordination.pendingEvents(lead).length,
       1,
     );
     assert.equal(
@@ -836,7 +654,7 @@ test("inbox delivery waits on unresolved held work and sees holds added while a 
     assert.equal(deliveries(fixture), 1);
 
     // Historical resolution is still decided by the coordination store.
-    insertFallbackOperation(fixture, taskId, 100, "missing-context");
+    message("Second message for the lead");
     fixture.insertRequest("blocker-2", lead, "held", { taskId });
     const { coordination } = startedOf(fixture.service);
     const resolve = coordination.isHistoricalWorkResolved.bind(coordination);
@@ -896,13 +714,12 @@ test("holding a settled execution leaves its request settled", async () => {
   });
 });
 
-test("a failed wake after a committed delegation still reports success", async () => {
+test("a failed wake after a committed coordination call still reports success", async () => {
   await withFixture(async (fixture) => {
     const gate = deferred();
     fixture.runtime.release = gate.promise;
     const { taskId } = await fixture.addTask({ assignment: "Parent" });
     assert.equal(await waitUntil(() => fixture.runtime.turns === 1), true);
-    const before = fixture.service.domain().assignments(taskId).length;
     access(fixture.service).wakeScheduler = async () => {
       throw new Error("Synthetic wake failure");
     };
@@ -914,14 +731,14 @@ test("a failed wake after a committed delegation still reports success", async (
     const result = await toolCall({
       threadId: "thread-1",
       turnId: "turn-1",
-      callId: "delegate-after-commit",
-      tool: "cab_delegate",
-      arguments: { profileId: fixture.profileId, brief: "Child work" },
+      callId: "question-after-commit",
+      tool: "cab_ask_question",
+      arguments: { question: "Which approach should I take?" },
     });
     assert.equal(result.success, true, result.text);
     assert.equal(
-      fixture.service.domain().assignments(taskId).length,
-      before + 1,
+      fixture.service.coordinationView().readTask(taskId).questions.length,
+      1,
     );
     gate.resolve();
   });

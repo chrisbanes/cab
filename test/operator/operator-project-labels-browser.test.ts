@@ -52,7 +52,7 @@ async function options(page: Page, label: string) {
 
 test("same-named projects stay distinguishable in the sidebar, selects and Inbox, and selections stay by id", async (_t, j) => {
   const f = await j.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, j.fixtureOptions),
+    createOperatorFixture(undefined, undefined, j.fixtureOptions),
   );
   let browser: Browser | undefined;
   j.cleanup(
@@ -292,7 +292,7 @@ test("same-named projects stay distinguishable in the sidebar, selects and Inbox
 
 test("same-named projects whose ids share their first eight characters stay distinct in selects and the sidebar", async (_t, j) => {
   const f = await j.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, j.fixtureOptions),
+    createOperatorFixture(undefined, undefined, j.fixtureOptions),
   );
   let browser: Browser | undefined;
   j.cleanup(
@@ -355,7 +355,7 @@ test("same-named projects whose ids share their first eight characters stay dist
 
 test("same-named projects whose ids differ only by letter case are numbered in the sidebar and selects", async (_t, j) => {
   const f = await j.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, j.fixtureOptions),
+    createOperatorFixture(undefined, undefined, j.fixtureOptions),
   );
   let browser: Browser | undefined;
   j.cleanup(

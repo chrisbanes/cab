@@ -100,7 +100,6 @@ export async function refusedInitial(initialBatch = false) {
   const makeService = () =>
     new StandaloneService(join(root, "data"), () => runtime, undefined, {
       power: { enabled: false },
-      routingClient: null,
       supervisor: { observationMs: 5 },
     });
   const service = makeService();
@@ -126,11 +125,9 @@ export async function refusedInitial(initialBatch = false) {
     paused: true,
   });
   command(service, {
-    type: "routing.configure",
+    type: "permitted-agents.configure",
     projectId,
     expectedVersion: 1,
-    enabled: false,
-    guidance: "",
     candidateProfileIds: [],
   });
   command(service, {

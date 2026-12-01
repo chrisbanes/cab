@@ -7,11 +7,6 @@ import { tmpdir } from "../fixtures/temp.js";
 import { checkout } from "../fixtures/setup-home.js";
 import { repositoryLevelGrants } from "../../src/core/delivery-levels.js";
 import type {
-  RoutingChoiceClient,
-  RoutingChoiceRequest,
-  RoutingChoiceResponse,
-} from "../../src/standalone/routing.js";
-import type {
   Runtime,
   RuntimeToolCall,
   RuntimeToolResult,
@@ -106,34 +101,6 @@ class JourneyRuntime implements Runtime {
   }
 }
 
-class FixedRoutingClient implements RoutingChoiceClient {
-  requests: RoutingChoiceRequest[] = [];
-
-  constructor(private readonly profileId: string) {}
-
-  async choose(
-    request: RoutingChoiceRequest,
-    _signal: AbortSignal,
-  ): Promise<RoutingChoiceResponse> {
-    this.requests.push(request);
-    const probability = 0.9;
-    return {
-      choice: this.profileId,
-      model: request.requestedModel,
-      confidence: probability,
-      probabilities: Object.fromEntries(
-        request.choices.map((choice) => [
-          choice,
-          choice === this.profileId
-            ? probability
-            : (1 - probability) / (request.choices.length - 1),
-        ]),
-      ),
-      usage: { inputTokens: 1, outputTokens: 1 },
-    };
-  }
-}
-
 function command(service: StandaloneService, body: Record<string, unknown>) {
   return service
     .domain()
@@ -178,7 +145,6 @@ test("task turns include their captured instructions and lead accountability con
       undefined,
       {
         power: { enabled: false },
-        routingClient: null,
       },
     );
     runtime.observe(service, workerTaskId);
@@ -214,11 +180,9 @@ test("task turns include their captured instructions and lead accountability con
       instructions: "S05_PROJECT_INSTRUCTIONS_REVISION_ONE",
     });
     command(service, {
-      type: "routing.configure",
+      type: "permitted-agents.configure",
       projectId,
       expectedVersion: 1,
-      enabled: false,
-      guidance: "",
       candidateProfileIds: [permittedProfileId],
     });
     const tasks: Array<[string, string, string]> = [
@@ -249,11 +213,9 @@ test("task turns include their captured instructions and lead accountability con
 
     runtime.mutateAfterInitialPrompts = () => {
       command(currentService(), {
-        type: "routing.configure",
+        type: "permitted-agents.configure",
         projectId,
         expectedVersion: 2,
-        enabled: false,
-        guidance: "",
         candidateProfileIds: [],
       });
       command(currentService(), {
@@ -376,13 +338,10 @@ test("task turns include their captured instructions and lead accountability con
     assert.equal(context.projectId, projectId);
     assert.equal(context.assignmentId, workerAssignmentId);
     assert.equal(context.leadProfileId, leadProfileId);
-    assert.deepEqual(
-      context.permittedProfiles.map((profile: { id: string }) => profile.id),
-      [leadProfileId, permittedProfileId],
-    );
     assert.equal(
-      context.permittedProfiles[1].summary,
-      "Review scoped implementation work",
+      "permittedProfiles" in context,
+      false,
+      "agents get no roster to delegate to",
     );
     assert.equal(context.deliveryPolicy.mode, "reviewable-pr");
     assert.equal("credentialRef" in context.deliveryPolicy, false);
@@ -451,13 +410,6 @@ test("task turns include their captured instructions and lead accountability con
         prompt.includes("S05_OPERATOR_ANSWER_REVISION_TWO"),
     );
     assert.ok(workerFollowUpPrompt);
-    assert.deepEqual(
-      contextFor(workerFollowUpPrompt).permittedProfiles.map(
-        (profile: { id: string }) => profile.id,
-      ),
-      [leadProfileId],
-      "continuations receive the current permitted roster",
-    );
     assert.match(
       workerFollowUpPrompt,
       /Updated project instructions\. These replace all project instructions given earlier in this conversation:\nS05_PROJECT_INSTRUCTIONS_REVISION_TWO/,
@@ -495,7 +447,7 @@ test("project lead prompt states each linked repository's delivery level and fol
       join(root, "data"),
       () => runtime,
       undefined,
-      { power: { enabled: false }, routingClient: null },
+      { power: { enabled: false } },
     );
     runtime.observe(service, leadTaskId);
     await service.start();
@@ -706,7 +658,7 @@ test("a resumed thread receives each instruction revision once", async () => {
       join(root, "data"),
       () => runtime,
       undefined,
-      { power: { enabled: false }, routingClient: null },
+      { power: { enabled: false } },
     );
     runtime.observe(service, taskId);
     await service.start();
@@ -731,11 +683,9 @@ test("a resumed thread receives each instruction revision once", async () => {
       instructions: "ONCE_PROJECT_ONE",
     });
     command(service, {
-      type: "routing.configure",
+      type: "permitted-agents.configure",
       projectId,
       expectedVersion: 1,
-      enabled: false,
-      guidance: "",
       candidateProfileIds: [],
     });
     command(service, {
@@ -885,199 +835,6 @@ test("a resumed thread receives each instruction revision once", async () => {
   }
 });
 
-test("routed candidate result materializes and wakes the task lead at capacity one", async () => {
-  const root = mkdtempSync(join(tmpdir(), "cab-s05-routed-lead-"));
-  const projectId = randomUUID();
-  const leadProfileId = randomUUID();
-  const candidateProfileId = randomUUID();
-  const taskId = randomUUID();
-  let service: StandaloneService | undefined;
-  const runtime = new JourneyRuntime();
-  const routingClient = new FixedRoutingClient(candidateProfileId);
-  const currentService = () => {
-    if (!service) throw new Error("Service is not started");
-    return service;
-  };
-
-  try {
-    service = new StandaloneService(
-      join(root, "data"),
-      () => runtime,
-      undefined,
-      {
-        power: { enabled: false },
-        routingClient,
-      },
-    );
-    runtime.observe(service, taskId);
-    runtime.handleTurn = async (threadId, turnId) => {
-      if (turnId === "turn-1") {
-        runtime.resultCalls.push(
-          await runtime.callTool({
-            threadId,
-            turnId,
-            callId: "s05-candidate-result",
-            tool: "cab_report_result",
-            arguments: { summary: "S05_ROUTED_CANDIDATE_RESULT" },
-          }),
-        );
-      } else if (turnId === "turn-2") {
-        const reviewedResultIds = currentService()
-          .coordinationView()
-          .readTask(taskId)
-          .results.map((result) => result.resultId);
-        runtime.completionCalls.push(
-          await runtime.callTool({
-            threadId,
-            turnId,
-            callId: "s05-lead-completion",
-            tool: "cab_request_completion",
-            arguments: { reviewedResultIds },
-          }),
-        );
-      }
-    };
-    await service.start();
-    command(service, {
-      type: "profile.create",
-      profileId: leadProfileId,
-      name: "S05 accountable lead",
-      instructions: "S05_ACCOUNTABLE_LEAD_INSTRUCTIONS",
-      capabilities: "task coordination",
-    });
-    command(service, {
-      type: "profile.create",
-      profileId: candidateProfileId,
-      name: "S05 routed candidate",
-      instructions: "S05_ROUTED_CANDIDATE_INSTRUCTIONS",
-      capabilities: "candidate work",
-    });
-    command(service, {
-      type: "project.create",
-      projectId,
-      name: "S05 routed lead project",
-      leadProfileId,
-    });
-    command(service, {
-      type: "project.configure",
-      projectId,
-      expectedVersion: 1,
-      paused: false,
-      instructions: "S05_ROUTED_PROJECT_INSTRUCTIONS",
-    });
-    command(service, {
-      type: "routing.configure",
-      projectId,
-      expectedVersion: 1,
-      enabled: true,
-      guidance: "Select the eligible implementation profile.",
-      candidateProfileIds: [candidateProfileId],
-      credentialRef: "env:S05_ROUTING_FIXTURE",
-    });
-    command(service, {
-      type: "task.create",
-      projectId,
-      taskId,
-      title: "S05 routed task lead result",
-      outcome: "S05_ROUTED_TASK_BRIEF",
-      ready: false,
-    });
-    await service.configureCapacity({
-      key: randomUUID(),
-      minimumLeadSlots: 0,
-      globalLimit: 1,
-      projectOverrides: { [projectId]: 1 },
-    });
-    await service.provisionTask(taskId);
-    command(service, {
-      type: "task.configure",
-      projectId,
-      taskId,
-      expectedVersion: 1,
-      ready: true,
-    });
-    await service.provisionTask(taskId);
-
-    await waitUntil(
-      () => currentService().domain().task(taskId).state === "done",
-      "routed result and lead completion",
-      () => ({
-        starts: runtime.starts,
-        turns: runtime.turns,
-        requestStates: currentService()
-          .turnRequests()
-          .map((request) => request.state),
-        taskState: currentService().domain().task(taskId).state,
-        admission: currentService().domain().admission(taskId).eligible,
-        assignments: currentService().domain().assignments(taskId).length,
-        routingRequests: routingClient.requests.length,
-        results: currentService().coordinationView().readTask(taskId).results
-          .length,
-      }),
-    );
-
-    assert.ok(
-      runtime.prompts.every(
-        (prompt) => !prompt.includes("Current task (revision"),
-      ),
-      "ordinary inbox prompts retain their existing material",
-    );
-    assert.equal(routingClient.requests.length, 1);
-    assert.equal(runtime.turns, 2);
-    assert.equal(runtime.maxActiveTurns, 1);
-    assert.deepEqual(runtime.profilesAtTurnStart[0], [candidateProfileId]);
-    assert.deepEqual(
-      runtime.profilesAtTurnStart[1]?.sort(),
-      [candidateProfileId, leadProfileId].sort(),
-    );
-    assert.match(runtime.prompts[0] ?? "", /S05_ROUTED_CANDIDATE_INSTRUCTIONS/);
-    assert.match(runtime.prompts[0] ?? "", /S05_ROUTED_PROJECT_INSTRUCTIONS/);
-    assert.match(runtime.prompts[0] ?? "", /project lead remains accountable/i);
-    assert.match(runtime.prompts[1] ?? "", /S05_ACCOUNTABLE_LEAD_INSTRUCTIONS/);
-    assert.match(runtime.prompts[1] ?? "", /S05_ROUTED_PROJECT_INSTRUCTIONS/);
-    assert.match(runtime.prompts[1] ?? "", /project lead/i);
-    assert.equal(runtime.resultCalls.length, 1);
-    assert.equal(runtime.resultCalls[0]?.success, true);
-    assert.equal(runtime.completionCalls.length, 1);
-    assert.equal(runtime.completionCalls[0]?.success, true);
-
-    const view = service.coordinationView().readTask(taskId);
-    const leadAssignment = service
-      .domain()
-      .assignments(taskId)
-      .find((assignment) => assignment.profileId === leadProfileId);
-    const candidateAssignment = service
-      .domain()
-      .assignments(taskId)
-      .find((assignment) => assignment.profileId === candidateProfileId);
-    assert.ok(leadAssignment);
-    assert.ok(candidateAssignment);
-    assert.equal(view.task.state, "done");
-    assert.equal(view.results.length, 1);
-    assert.ok(
-      view.messages.some(
-        (message) =>
-          message.eventType === "assignment-result" &&
-          message.recipientAssignmentId === leadAssignment.id &&
-          message.deliveryState === "delivered",
-      ),
-    );
-    const leadRequest = service
-      .turnRequests()
-      .find((request) => request.assignmentId === leadAssignment.id);
-    const candidateRequest = service
-      .turnRequests()
-      .find((request) => request.assignmentId === candidateAssignment.id);
-    assert.ok(leadRequest);
-    assert.ok(candidateRequest);
-    assert.equal(candidateRequest.state, "completed");
-    assert.equal(leadRequest.state, "completed");
-  } finally {
-    await service?.stop();
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
 test("instruction apply rebinds only a never-admitted stale inbox batch", async () => {
   const root = mkdtempSync(join(tmpdir(), "cab-s05-rebind-refused-inbox-"));
   const projectId = randomUUID();
@@ -1114,7 +871,6 @@ test("instruction apply rebinds only a never-admitted stale inbox batch", async 
   const makeService = () =>
     new StandaloneService(join(root, "data"), () => runtime, undefined, {
       power: { enabled: false },
-      routingClient: null,
       supervisor: { observationMs: 5 },
     });
   const createReadyTask = async (taskId: string, title: string) => {
@@ -1260,11 +1016,9 @@ test("instruction apply rebinds only a never-admitted stale inbox batch", async 
       instructions: "S05_STALE_INBOX_PROJECT_REVISION_ONE",
     });
     command(service, {
-      type: "routing.configure",
+      type: "permitted-agents.configure",
       projectId,
       expectedVersion: 1,
-      enabled: false,
-      guidance: "",
       candidateProfileIds: [],
     });
     await service.configureCapacity({
@@ -1588,7 +1342,6 @@ test("stale inbox withdrawal preserves independent stop and admission holds", as
   const makeService = () =>
     new StandaloneService(join(root, "data"), () => runtime, undefined, {
       power: { enabled: false },
-      routingClient: null,
       supervisor: { observationMs: 5 },
     });
   const createReadyTask = async (taskId: string, title: string) => {
@@ -1653,11 +1406,9 @@ test("stale inbox withdrawal preserves independent stop and admission holds", as
       instructions: "S05_HELD_STALE_INBOX_PROJECT_REVISION_ONE",
     });
     command(service, {
-      type: "routing.configure",
+      type: "permitted-agents.configure",
       projectId,
       expectedVersion: 1,
-      enabled: false,
-      guidance: "",
       candidateProfileIds: [],
     });
     await service.configureCapacity({

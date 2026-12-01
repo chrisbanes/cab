@@ -99,9 +99,8 @@ export type Values = {
   sandbox?: string | undefined;
   stacking?: string | undefined;
   id?: string | undefined;
-  enabled?: string | undefined;
-  "guidance-file"?: string | undefined;
   "credential-ref"?: string | undefined;
+  "permitted-agents"?: string | undefined;
   repository?: string[] | undefined;
   level?: string | undefined;
   "merge-method"?: string | undefined;
@@ -109,7 +108,6 @@ export type Values = {
   "required-checks"?: string | undefined;
   "branch-prefix"?: string | undefined;
   "branch-prefix-default"?: boolean | undefined;
-  candidates?: string | undefined;
   "global-limit"?: string | undefined;
   "project-limit"?: string[] | undefined;
   "min-lead-slots"?: string | undefined;

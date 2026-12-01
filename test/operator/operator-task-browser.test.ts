@@ -36,7 +36,7 @@ async function signIn(
 }
 test("hidden-draft controls preserve provider identities and source facts in List and Board", async (_t, journey) => {
   const f = await journey.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, journey.fixtureOptions),
+    createOperatorFixture(undefined, undefined, journey.fixtureOptions),
   );
   let browser: Browser | undefined;
   journey.cleanup(
@@ -122,7 +122,7 @@ test("hidden-draft controls preserve provider identities and source facts in Lis
 
 test("composer preselects its sole visible project", async (_t, journey) => {
   const f = await journey.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, journey.fixtureOptions),
+    createOperatorFixture(undefined, undefined, journey.fixtureOptions),
   );
   let browser: Browser | undefined;
   journey.cleanup(
@@ -250,7 +250,7 @@ test("composer preselects its sole visible project", async (_t, journey) => {
 });
 test("List and Board preserve identical filtered task IDs and never submit commands", async (_t, journey) => {
   const f = await journey.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, journey.fixtureOptions),
+    createOperatorFixture(undefined, undefined, journey.fixtureOptions),
   );
   let browser: Browser | undefined;
   journey.cleanup(
@@ -384,7 +384,7 @@ test("List and Board preserve identical filtered task IDs and never submit comma
 
 test("a closure-held task reads Held and a project-paused task reads Paused, side by side", async (_t, journey) => {
   const f = await journey.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, journey.fixtureOptions),
+    createOperatorFixture(undefined, undefined, journey.fixtureOptions),
   );
   let browser: Browser | undefined;
   journey.cleanup(
@@ -503,19 +503,8 @@ test("a closure-held task reads Held and a project-paused task reads Paused, sid
   assert.equal(await page.getByText("closed at source").count(), 0);
 });
 test("Save draft and Create and start record real task outcomes without claiming running", async (_t, journey) => {
-  let routeCalls = 0;
   const f = await journey.start("fixture.create", () =>
-    createOperatorFixture(
-      {
-        async choose() {
-          routeCalls++;
-          throw Error("Explicit assignment must bypass routing");
-        },
-      },
-      undefined,
-      undefined,
-      journey.fixtureOptions,
-    ),
+    createOperatorFixture(undefined, undefined, journey.fixtureOptions),
   );
   let browser: Browser | undefined;
   journey.cleanup(
@@ -555,15 +544,12 @@ test("Save draft and Create and start record real task outcomes without claiming
     capabilities: "code",
   });
   d.execute({
-    type: "routing.configure",
+    type: "permitted-agents.configure",
     key: randomUUID(),
     actor: "operator",
     projectId,
     expectedVersion: 1,
-    enabled: true,
-    guidance: "choose",
     candidateProfileIds: [workerId],
-    credentialRef: "env:FIXTURE_ROUTING_UNUSED",
   });
   d.execute({
     type: "task.create",
@@ -671,7 +657,6 @@ test("Save draft and Create and start record real task outcomes without claiming
       throw Error("Actual execution did not become running");
     await new Promise((r) => setTimeout(r, 5));
   }
-  assert.equal(routeCalls, 0);
   assert.equal(d.assignments(String(dependent.id))[0]?.profileId, workerId);
   await page
     .getByRole("button", { name: "Refresh execution", exact: true })
@@ -682,7 +667,7 @@ test("Save draft and Create and start record real task outcomes without claiming
 
 test("composer disclosures keep supplied values and open the section of each validation error", async (_t, journey) => {
   const f = await journey.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, journey.fixtureOptions),
+    createOperatorFixture(undefined, undefined, journey.fixtureOptions),
   );
   let browser: Browser | undefined;
   journey.cleanup(
@@ -848,7 +833,7 @@ test("composer disclosures keep supplied values and open the section of each val
 
 test("browser frozen storage failure sends zero commands and restores only last saved input", async (_t, journey) => {
   const f = await journey.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, journey.fixtureOptions),
+    createOperatorFixture(undefined, undefined, journey.fixtureOptions),
   );
   let browser: Browser | undefined;
   journey.cleanup(
@@ -928,7 +913,7 @@ test("browser frozen storage failure sends zero commands and restores only last 
 });
 test("committed lost-response creation survives reload expiry and exact reconciliation; failed read retains receipt", async (_t, journey) => {
   const f = await journey.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, journey.fixtureOptions),
+    createOperatorFixture(undefined, undefined, journey.fixtureOptions),
   );
   let browser: Browser | undefined;
   journey.cleanup(
@@ -1125,7 +1110,7 @@ async function visibleControl(page: Page, name: string) {
 }
 test("populated task List and Board keep the approved hierarchy at responsive widths", async (_t, journey) => {
   const f = await journey.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, journey.fixtureOptions),
+    createOperatorFixture(undefined, undefined, journey.fixtureOptions),
   );
   let browser: Browser | undefined;
   journey.cleanup(
@@ -1370,7 +1355,7 @@ for (const viewport of [
 ])
   test(`critical journeys remain usable at laptop phone and scaled layout ${viewport.width}`, async (_t, journey) => {
     const f = await journey.start("fixture.create", () =>
-      createOperatorFixture(null, undefined, undefined, journey.fixtureOptions),
+      createOperatorFixture(undefined, undefined, journey.fixtureOptions),
     );
     let browser: Browser | undefined;
     journey.cleanup(
@@ -1959,7 +1944,7 @@ for (const viewport of [
 
 test("composer switches scoped options despite delayed prior response and preserves input after revoked assignee", async (_t, journey) => {
   const f = await journey.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, journey.fixtureOptions),
+    createOperatorFixture(undefined, undefined, journey.fixtureOptions),
   );
   let browser: Browser | undefined;
   journey.cleanup(
@@ -2112,7 +2097,7 @@ test("replacement composer owns recovery before a detached committed receipt or 
   for (const mode of ["receipt-navigation", "401-expiry"] as const) {
     journey.restart();
     const f = await journey.start("fixture.create", () =>
-      createOperatorFixture(null, undefined, undefined, journey.fixtureOptions),
+      createOperatorFixture(undefined, undefined, journey.fixtureOptions),
     );
     let browser: Browser | undefined;
     journey.cleanup(
@@ -2281,7 +2266,7 @@ test("replacement composer owns recovery before a detached committed receipt or 
 
 test("List and Board name an imported Draft task's unmet readiness condition", async (_t, journey) => {
   const f = await journey.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, journey.fixtureOptions),
+    createOperatorFixture(undefined, undefined, journey.fixtureOptions),
   );
   let browser: Browser | undefined;
   journey.cleanup(

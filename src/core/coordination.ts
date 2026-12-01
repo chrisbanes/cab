@@ -63,15 +63,12 @@ import {
   sandboxReviewStatusSchema,
 } from "./sandbox-level.js";
 import {
-  DelegateWithdrawalRefusedError,
   DelegatesUnfinishedError,
   delegateBlockerCodes,
-  withdrawalReasonLimit,
+  delegationRemovedReason,
   type AssignmentWithdrawal,
   type DelegateBlocker,
   type DelegateStatus,
-  type DelegateWithdrawalRefusal,
-  withdrawalRefusalText,
 } from "./delegate-withdrawal.js";
 import { LeadTextStore } from "./lead-text.js";
 import { LocalReviewStore } from "./local-review.js";
@@ -230,13 +227,6 @@ const toolIdentity = {
   turnId: z.string().min(1).max(512),
   callId: z.string().min(1).max(512),
 };
-const delegateCallSchema = z
-  .object({
-    ...toolIdentity,
-    tool: z.literal("cab_delegate"),
-    arguments: z.object({ profileId: uuid, brief: summarySchema }).strict(),
-  })
-  .strict();
 const questionCallSchema = z
   .object({
     ...toolIdentity,
@@ -278,18 +268,6 @@ const completionCallSchema = z
       .strict(),
   })
   .strict();
-const withdrawCallSchema = z
-  .object({
-    ...toolIdentity,
-    tool: z.literal("cab_withdraw_delegate"),
-    arguments: z
-      .object({
-        assignmentId: uuid,
-        reason: z.string().trim().min(1).max(withdrawalReasonLimit),
-      })
-      .strict(),
-  })
-  .strict();
 const withdrawResultReviewCallSchema = z
   .object({
     ...toolIdentity,
@@ -300,15 +278,6 @@ const withdrawResultReviewCallSchema = z
         reason: z.string().trim().min(1).max(2000),
       })
       .strict(),
-  })
-  .strict();
-const withdrawalInputSchema = z
-  .object({
-    assignmentId: uuid,
-    reason: z.string().trim().min(1).max(withdrawalReasonLimit),
-    actor: z.enum(["operator", "lead"]),
-    requesterAssignmentId: uuid.optional(),
-    expectedVersion: z.number().int().positive().optional(),
   })
   .strict();
 const withdrawnRecipientRefusal =
@@ -521,16 +490,6 @@ const operatorMessageSchema = z
     expectedAssignmentVersion: z.number().int().positive(),
     message: summarySchema,
     reference: feedbackReferenceSchema.optional(),
-  })
-  .strict();
-const routingFallbackAttentionSchema = z
-  .object({
-    routingOperationId: uuid,
-    taskId: uuid,
-    recipientAssignmentId: uuid,
-    brief: z.string().max(16000),
-    reason: z.string().trim().min(1).max(128),
-    evidence: z.string().max(16000),
   })
   .strict();
 const completionFinalizeSchema = z
@@ -754,15 +713,6 @@ export interface InboxEvent {
   interactionId: string | null;
   payload: string;
   createdAt: number;
-}
-
-export interface RoutingFallbackAttention {
-  routingOperationId: string;
-  taskId: string;
-  recipientAssignmentId: string;
-  brief: string;
-  reason: string;
-  evidence: string;
 }
 
 export interface InboxDelivery {
@@ -1296,7 +1246,7 @@ export class CoordinationStore {
       CREATE TABLE IF NOT EXISTS assignment_withdrawals (
         assignmentId TEXT PRIMARY KEY REFERENCES domain_assignments(id),
         taskId TEXT NOT NULL REFERENCES domain_tasks(id),
-        actor TEXT NOT NULL CHECK(actor IN ('operator','lead')),
+        actor TEXT NOT NULL CHECK(actor IN ('operator','lead','cab')),
         leadAssignmentId TEXT NOT NULL REFERENCES domain_assignments(id),
         priorState TEXT NOT NULL CHECK(priorState IN ('pending','running')),
         reason TEXT NOT NULL,
@@ -1365,6 +1315,13 @@ export class CoordinationStore {
         updatedAt INTEGER NOT NULL DEFAULT (unixepoch())
       );
       CREATE INDEX IF NOT EXISTS coordination_result_reviews_task ON coordination_result_reviews(taskId,status);`);
+      // Level 40: cab withdraws delegates left open when delegation was removed.
+      widenCheck(
+        this.db,
+        "assignment_withdrawals",
+        "CHECK(actor IN ('operator','lead'))",
+        "CHECK(actor IN ('operator','lead','cab'))",
+      );
       // Levels 33/36: escalation decisions and results without a live recipient remain history.
       widenCheck(
         this.db,
@@ -1830,82 +1787,6 @@ export class CoordinationStore {
     });
   }
 
-  delegate(
-    input: CoordinationCall,
-    externalAdmission: () => boolean = () => true,
-  ): CoordinationToolResponse {
-    const call = delegateCallSchema.parse(input);
-    return transaction(this.db, () => {
-      const replay = this.cachedToolResponse(call);
-      if (replay) {
-        return replay;
-      }
-      const binding = this.currentBinding(call.threadId, call.turnId);
-      if (!binding) throw new Error("Delegation is not bound to current work");
-      const admission = this.domain.admission(String(binding.taskId));
-      if (!admission.eligible)
-        throw new Error(
-          `Task admission rejected delegation: ${admission.reasons.join(", ")}`,
-        );
-      if (!externalAdmission())
-        throw new Error("External task hold blocks delegation");
-      const profile = this.required(
-        "SELECT version, revoked FROM profiles WHERE id = ?",
-        call.arguments.profileId,
-      );
-      if (profile.revoked !== 0)
-        throw new Error("Delegated profile is revoked");
-      const project = this.required(
-        "SELECT leadProfileId, instructionsRevision FROM domain_projects WHERE id = ?",
-        String(binding.projectId),
-      );
-      const routing = this.required(
-        "SELECT candidateProfileIds FROM project_routing WHERE projectId = ?",
-        String(binding.projectId),
-      );
-      const permittedProfiles = JSON.parse(
-        String(routing.candidateProfileIds),
-      ) as string[];
-      if (
-        project.leadProfileId !== call.arguments.profileId &&
-        !permittedProfiles.includes(call.arguments.profileId)
-      )
-        throw new Error(
-          "Delegated profile is not permitted for this project. Add it in Permitted agents in project Settings.",
-        );
-      const assignmentId = randomUUID();
-      this.db
-        .prepare(`INSERT INTO domain_assignments
-        (id, taskId, projectId, version, profileId, profileRevision,
-          instructionsRevision, brief, resultDestination, requesterAssignmentId,
-          resultRecipientAssignmentId, resultRecipientDisposition, state)
-        VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, 'resolved', 'pending')`)
-        .run(
-          assignmentId,
-          String(binding.taskId),
-          String(binding.projectId),
-          call.arguments.profileId,
-          Number(profile.version),
-          Number(project.instructionsRevision),
-          call.arguments.brief,
-          String(binding.assignmentId),
-          String(binding.assignmentId),
-          String(binding.assignmentId),
-        );
-      this.db
-        .prepare(
-          "INSERT INTO coordination_delegations (assignmentId, delegatedAt) VALUES (?, ?)",
-        )
-        .run(assignmentId, Date.now());
-      const response = {
-        text: `Delegated assignment ${assignmentId}`,
-        success: true,
-      };
-      this.insertToolReceipt(call, binding, response);
-      return response;
-    });
-  }
-
   /**
    * What keeps an unfinished delegate from being withdrawn; empty when it is idle. The same
    * classification refuses a withdrawal and explains a lead's report refusal.
@@ -2284,41 +2165,46 @@ export class CoordinationStore {
     });
   }
 
-  /** The lead's `cab_withdraw_delegate`: only a delegate it requested. */
-  withdrawDelegate(input: CoordinationCall): CoordinationToolResponse {
-    const call = withdrawCallSchema.parse(input);
-    return transaction(this.db, () => {
-      const replay = this.cachedToolResponse(call);
-      if (replay) return replay;
-      const binding = this.currentBinding(call.threadId, call.turnId);
-      if (!binding)
-        throw new Error("Delegate withdrawal is not bound to current work");
-      this.withdrawDelegateWithinTransaction({
-        assignmentId: call.arguments.assignmentId,
-        reason: call.arguments.reason,
-        actor: "lead",
-        requesterAssignmentId: String(binding.assignmentId),
+  /**
+   * Settles delegation's removal. Each open delegated assignment is withdrawn once it is idle,
+   * deepest first, and its requester is told (the lead, when that requester completed). One
+   * with live, held or uncertain work, an ownership hold, an open question or approval, or
+   * unfinished delegates of its own stays until that clears, and a later pass withdraws it.
+   * Its conversation and results stay as history. Returns how many remain open; zero means
+   * nothing is left to settle, since no new delegate can be created.
+   */
+  settleOpenDelegates(writable: (taskId: string) => boolean): number {
+    const open = this.db
+      .prepare(`SELECT id, taskId FROM domain_assignments
+        WHERE requesterAssignmentId IS NOT NULL AND state IN ('pending','running','held')
+        ORDER BY rowid DESC`)
+      .all() as Row[];
+    let remaining = open.length;
+    for (const row of open) {
+      if (!writable(String(row.taskId))) continue;
+      const settled = transaction(this.db, () => {
+        const assignment = this.required(
+          "SELECT taskId, version, state, requesterAssignmentId FROM domain_assignments WHERE id = ?",
+          String(row.id),
+        );
+        if (
+          (assignment.state !== "pending" && assignment.state !== "running") ||
+          this.delegateStatus(String(row.id)).blockers.length > 0
+        )
+          return false;
+        this.withdrawDelegateWithinTransaction(String(row.id), assignment);
+        return true;
       });
-      const response = {
-        text: `Withdrew delegate ${call.arguments.assignmentId}. This is final; delegate again to redo the work.`,
-        success: true,
-      };
-      this.insertToolReceipt(call, binding, response);
-      return response;
-    });
+      if (settled) remaining--;
+    }
+    return remaining;
   }
 
-  /**
-   * Ends an idle delegate for good. Must run inside the caller's transaction, which
-   * re-checks eligibility with the write. Refusals throw `DelegateWithdrawalRefusedError`.
-   */
-  withdrawDelegateWithinTransaction(
-    input: z.input<typeof withdrawalInputSchema>,
+  private withdrawDelegateWithinTransaction(
+    assignmentId: string,
+    assignment: Row,
   ): AssignmentWithdrawal {
-    const value = withdrawalInputSchema.parse(input);
-    const { assignment, refusal } = this.withdrawalEligibility(value);
-    if (refusal)
-      throw new DelegateWithdrawalRefusedError(refusal, value.assignmentId);
+    const value = { assignmentId, reason: delegationRemovedReason };
     const taskId = String(assignment.taskId);
     assertOwnedTaskWritable(this.db, taskId);
     const requester = String(assignment.requesterAssignmentId);
@@ -2327,14 +2213,11 @@ export class CoordinationStore {
         WHERE id = ? AND version = ? AND state IN ('pending','running')`)
       .run(value.assignmentId, Number(assignment.version));
     if (Number((updated as { changes: number | bigint }).changes) !== 1)
-      throw new DelegateWithdrawalRefusedError(
-        "version-changed",
-        value.assignmentId,
-      );
+      throw new Error("Delegate changed while it was being withdrawn");
     const withdrawal: AssignmentWithdrawal = {
       assignmentId: value.assignmentId,
       taskId,
-      actor: value.actor,
+      actor: "cab",
       leadAssignmentId: requester,
       priorState: assignment.state === "running" ? "running" : "pending",
       reason: value.reason,
@@ -2380,40 +2263,38 @@ export class CoordinationStore {
         WHERE event.recipientAssignmentId IN (SELECT id FROM subtree)
           AND delivery.eventId IS NULL AND ${deliverable("event")}`)
       .run(value.assignmentId);
-    if (value.actor === "operator") {
-      // A completed requester is never revived by an event, so the lead is told instead;
-      // a completed lead keeps the record on the task view rather than a stranded event.
-      const requesterState = this.required(
-        "SELECT state FROM domain_assignments WHERE id = ?",
-        requester,
-      ).state;
-      const lead =
-        requesterState === "completed"
-          ? this.one(
-              `SELECT lead.assignmentId, assignment.state FROM task_lead_bindings lead
-              JOIN domain_assignments assignment ON assignment.id = lead.assignmentId
-              WHERE lead.taskId = ?`,
-              taskId,
-            )
-          : undefined;
-      const recipient = lead ? String(lead.assignmentId) : requester;
-      const event = this.newEvent(
-        taskId,
-        recipient,
-        "delegate-withdrawn",
-        null,
-        JSON.stringify({
-          message: `The operator withdrew delegate ${value.assignmentId}${recipient === requester ? "" : ` (requested by ${requester})`}: ${value.reason}`,
-          assignmentId: value.assignmentId,
-          reason: value.reason,
-        }),
-      );
-      if ((lead ? lead.state : requesterState) === "completed")
-        this.db
-          .prepare(`INSERT INTO coordination_undeliverable_inbox_events (eventId, assignmentId, reason)
-            VALUES (?, ?, 'delegate-withdrawn')`)
-          .run(event.eventId, recipient);
-    }
+    // A completed requester is never revived by an event, so the lead is told instead;
+    // a completed lead keeps the record on the task view rather than a stranded event.
+    const requesterState = this.required(
+      "SELECT state FROM domain_assignments WHERE id = ?",
+      requester,
+    ).state;
+    const lead =
+      requesterState === "completed"
+        ? this.one(
+            `SELECT lead.assignmentId, assignment.state FROM task_lead_bindings lead
+            JOIN domain_assignments assignment ON assignment.id = lead.assignmentId
+            WHERE lead.taskId = ?`,
+            taskId,
+          )
+        : undefined;
+    const recipient = lead ? String(lead.assignmentId) : requester;
+    const event = this.newEvent(
+      taskId,
+      recipient,
+      "delegate-withdrawn",
+      null,
+      JSON.stringify({
+        message: `cab withdrew delegate ${value.assignmentId}${recipient === requester ? "" : ` (requested by ${requester})`}: ${value.reason}`,
+        assignmentId: value.assignmentId,
+        reason: value.reason,
+      }),
+    );
+    if ((lead ? lead.state : requesterState) === "completed")
+      this.db
+        .prepare(`INSERT INTO coordination_undeliverable_inbox_events (eventId, assignmentId, reason)
+          VALUES (?, ?, 'delegate-withdrawn')`)
+        .run(event.eventId, recipient);
     return withdrawal;
   }
 
@@ -2439,62 +2320,6 @@ export class CoordinationStore {
     );
   }
 
-  /** Whether the operator could withdraw this assignment now, and if not, why. */
-  withdrawalAvailability(
-    assignmentId: string,
-  ):
-    | { available: true }
-    | { available: false; code: DelegateWithdrawalRefusal; text: string } {
-    const id = uuid.parse(assignmentId);
-    const { refusal } = this.withdrawalEligibility({ assignmentId: id });
-    return refusal
-      ? {
-          available: false,
-          code: refusal,
-          text: withdrawalRefusalText(refusal, id),
-        }
-      : { available: true };
-  }
-
-  private withdrawalEligibility(value: {
-    assignmentId: string;
-    requesterAssignmentId?: string | undefined;
-    expectedVersion?: number | undefined;
-  }): { assignment: Row; refusal?: DelegateWithdrawalRefusal } {
-    const assignment = this.required(
-      `SELECT assignment.taskId, assignment.version, assignment.state,
-        assignment.requesterAssignmentId, lead.assignmentId AS leadAssignmentId
-      FROM domain_assignments assignment
-      LEFT JOIN task_lead_bindings lead ON lead.taskId = assignment.taskId
-      WHERE assignment.id = ?`,
-      value.assignmentId,
-    );
-    const refusal = ((): DelegateWithdrawalRefusal | undefined => {
-      if (assignment.leadAssignmentId === value.assignmentId)
-        return "lead-assignment";
-      if (assignment.requesterAssignmentId === null) return "not-delegate";
-      if (
-        value.requesterAssignmentId !== undefined &&
-        value.requesterAssignmentId !== assignment.requesterAssignmentId
-      )
-        return "not-requester";
-      if (assignment.state === "completed" || assignment.state === "withdrawn")
-        return "already-final";
-      if (
-        value.expectedVersion !== undefined &&
-        value.expectedVersion !== Number(assignment.version)
-      )
-        return "version-changed";
-      return (
-        this.delegateStatus(value.assignmentId).blockers[0] ??
-        (assignment.state === "pending" || assignment.state === "running"
-          ? undefined
-          : "held-execution")
-      );
-    })();
-    return refusal ? { assignment, refusal } : { assignment };
-  }
-
   /** The withdrawal record, or undefined for an assignment never withdrawn. */
   assignmentWithdrawal(assignmentId: string): AssignmentWithdrawal | undefined {
     const row = this.one(
@@ -2506,7 +2331,10 @@ export class CoordinationStore {
       ? {
           assignmentId: String(row.assignmentId),
           taskId: String(row.taskId),
-          actor: row.actor === "lead" ? "lead" : "operator",
+          actor:
+            row.actor === "lead" || row.actor === "cab"
+              ? row.actor
+              : "operator",
           leadAssignmentId: String(row.leadAssignmentId),
           priorState: row.priorState === "running" ? "running" : "pending",
           reason: String(row.reason),
@@ -5253,43 +5081,6 @@ export class CoordinationStore {
       .map((row) => this.parseEvent(row as Row));
   }
 
-  ensureRoutingFallbackEvent(input: RoutingFallbackAttention): InboxEvent {
-    const command = routingFallbackAttentionSchema.parse(input);
-    const payload = JSON.stringify({
-      routingOperationId: command.routingOperationId,
-      brief: command.brief,
-      reason: command.reason,
-      evidence: command.evidence,
-    });
-    return transaction(this.db, () => {
-      const existing = this.one(
-        "SELECT sequence, eventId, taskId, recipientAssignmentId, eventType, resultId, interactionId, payload, createdAt FROM coordination_inbox_events WHERE routingOperationId = ?",
-        command.routingOperationId,
-      );
-      if (existing) {
-        if (
-          existing.taskId !== command.taskId ||
-          existing.recipientAssignmentId !== command.recipientAssignmentId ||
-          existing.eventType !== "routing-fallback" ||
-          existing.payload !== payload
-        )
-          throw new Error("Routing fallback event conflict");
-        const event = this.parseEvent(existing);
-        return event;
-      }
-      const event = this.newEvent(
-        command.taskId,
-        command.recipientAssignmentId,
-        "routing-fallback",
-        null,
-        payload,
-        null,
-        command.routingOperationId,
-      );
-      return event;
-    });
-  }
-
   ensureSourceHoldEvent(input: {
     nodeId: string;
     generation: number;
@@ -6580,15 +6371,14 @@ export class CoordinationStore {
     resultId: string | null,
     payload: string,
     interactionId: string | null = null,
-    routingOperationId: string | null = null,
   ): InboxEvent {
     assertOwnedTaskWritable(this.db, taskId);
     const eventId = randomUUID();
     this.db
       .prepare(`INSERT INTO coordination_inbox_events
       (eventId, taskId, recipientAssignmentId, eventType, resultId,
-        interactionId, routingOperationId, payload)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+        interactionId, payload)
+      VALUES (?, ?, ?, ?, ?, ?, ?)`)
       .run(
         eventId,
         taskId,
@@ -6596,7 +6386,6 @@ export class CoordinationStore {
         eventType,
         resultId,
         interactionId,
-        routingOperationId,
         payload,
       );
     // A withdrawn assignment takes no further deliveries; the event stays as history.

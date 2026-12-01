@@ -37,7 +37,7 @@ const registrationStub = (tags: {
 
 test("Inbox read closes notifications for resolved requests by tag and nothing else", async (_t, j) => {
   const f = await j.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, j.fixtureOptions),
+    createOperatorFixture(undefined, undefined, j.fixtureOptions),
   );
   let browser: Browser | undefined;
   j.cleanup(

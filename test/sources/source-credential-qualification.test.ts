@@ -146,7 +146,6 @@ async function fixture(t: TestContext, missing = false) {
     undefined,
     {
       power: { enabled: false },
-      routingClient: null,
       ghExecutable: missing ? gh.missing : gh.executable,
       issueTrackers: { intervalMs: 60_000 },
     },

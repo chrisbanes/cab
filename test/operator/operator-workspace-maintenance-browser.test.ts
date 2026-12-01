@@ -15,22 +15,15 @@ test("the installation maintenance item lists blocking workspaces, links to thei
   const sizes = new Map<string, number>();
   const clock = { offset: 0 };
   const f = await j.start("fixture.create", () =>
-    createOperatorFixture(
-      null,
-      undefined,
-      undefined,
-      j.fixtureOptions,
-      undefined,
-      {
-        workspaceMaintenance: { idleHours: "off", diskCapGb: 1 },
-        maintenancePass: {
-          now: () => Date.now() + clock.offset,
-          every: () => () => {},
-          measure: async (roots) =>
-            new Map(roots.map((r) => [r.key, sizes.get(r.key) ?? 0])),
-        },
+    createOperatorFixture(undefined, undefined, j.fixtureOptions, undefined, {
+      workspaceMaintenance: { idleHours: "off", diskCapGb: 1 },
+      maintenancePass: {
+        now: () => Date.now() + clock.offset,
+        every: () => () => {},
+        measure: async (roots) =>
+          new Map(roots.map((r) => [r.key, sizes.get(r.key) ?? 0])),
       },
-    ),
+    }),
   );
   let browser: Browser | undefined;
   j.cleanup(

@@ -74,11 +74,9 @@ test("operation readback returns the POST receipt for every configuration type",
     paused: false,
   });
   await add(`project:${projectId}`, {
-    type: "routing.configure",
+    type: "permitted-agents.configure",
     projectId,
     expectedVersion: 1,
-    enabled: true,
-    guidance: `Route ${instructionSecret}`,
     candidateProfileIds: [profileId],
   });
   await add("system:capacity", {

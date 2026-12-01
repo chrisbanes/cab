@@ -187,7 +187,6 @@ async function runCell(skip) {
       {
         runtimeHarnesses: [harness],
         power: { enabled: false },
-        routingClient: null,
       },
     );
     stage(`${marker}: service-start`);

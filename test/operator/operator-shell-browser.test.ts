@@ -44,7 +44,7 @@ async function focusByTab(page: Page, target: import("playwright").Locator) {
 
 test("production shell keeps direct task links usable and the navigation drawer keyboard-safe", async (_t, journey) => {
   const f = await journey.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, journey.fixtureOptions),
+    createOperatorFixture(undefined, undefined, journey.fixtureOptions),
   );
   let browser: Browser | undefined;
   journey.cleanup(
@@ -276,7 +276,7 @@ test("production shell keeps direct task links usable and the navigation drawer 
 
 test("shared controls retain visible focus in forced colours and remove optional motion", async (_t, journey) => {
   const f = await journey.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, journey.fixtureOptions),
+    createOperatorFixture(undefined, undefined, journey.fixtureOptions),
   );
   let browser: Browser | undefined;
   journey.cleanup(
@@ -369,7 +369,7 @@ const inboxResponse = (response: import("playwright").Response) =>
 
 test("a paused project's sidebar row keeps its name on one line and shows Paused as metadata", async (_t, journey) => {
   const f = await journey.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, journey.fixtureOptions),
+    createOperatorFixture(undefined, undefined, journey.fixtureOptions),
   );
   let browser: Browser | undefined;
   journey.cleanup(
@@ -412,7 +412,7 @@ test("a paused project's sidebar row keeps its name on one line and shows Paused
 
 test("desktop shell lists the designed destinations, an honest Inbox count and a footer account group", async (_t, journey) => {
   const f = await journey.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, journey.fixtureOptions),
+    createOperatorFixture(undefined, undefined, journey.fixtureOptions),
   );
   let browser: Browser | undefined;
   journey.cleanup(
@@ -609,7 +609,7 @@ test("desktop shell lists the designed destinations, an honest Inbox count and a
 
 test("page-owned refresh replaces the shell Refresh and still re-reads the workspace", async (_t, journey) => {
   const f = await journey.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, journey.fixtureOptions),
+    createOperatorFixture(undefined, undefined, journey.fixtureOptions),
   );
   let browser: Browser | undefined;
   journey.cleanup(
@@ -691,7 +691,7 @@ test("page-owned refresh replaces the shell Refresh and still re-reads the works
 
 test("every route renders in the shell on desktop and phone without horizontal scroll", async (_t, journey) => {
   const f = await journey.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, journey.fixtureOptions),
+    createOperatorFixture(undefined, undefined, journey.fixtureOptions),
   );
   let browser: Browser | undefined;
   journey.cleanup(
@@ -859,7 +859,7 @@ async function startShell(
   viewport: { width: number; height: number },
 ) {
   const f = await journey.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, journey.fixtureOptions),
+    createOperatorFixture(undefined, undefined, journey.fixtureOptions),
   );
   let browser: Browser | undefined;
   journey.cleanup(
@@ -1029,12 +1029,7 @@ for (const engine of ["chromium", "webkit"] as const)
     { browserEngine: engine },
     async (_t, journey) => {
       const f = await journey.start("fixture.create", () =>
-        createOperatorFixture(
-          null,
-          undefined,
-          undefined,
-          journey.fixtureOptions,
-        ),
+        createOperatorFixture(undefined, undefined, journey.fixtureOptions),
       );
       let browser: Browser | undefined;
       journey.cleanup(

@@ -160,7 +160,7 @@ function guideMarkdown(version: string) {
 
 test("production Files reads service PDF bytes and bounds page, canvas and cancellation behavior on phone", async (_t, j) => {
   const fixture = await j.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, j.fixtureOptions),
+    createOperatorFixture(undefined, undefined, j.fixtureOptions),
   );
   let browser: Browser | undefined;
   j.cleanup(
@@ -362,7 +362,7 @@ test("production Files reads service PDF bytes and bounds page, canvas and cance
 
 test("production Files keeps scoped previews stable, inert and navigable across repositories on phone and desktop", async (_t, j) => {
   const fixture = await j.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, j.fixtureOptions),
+    createOperatorFixture(undefined, undefined, j.fixtureOptions),
   );
   let browser: Browser | undefined;
   j.cleanup(
@@ -1526,7 +1526,7 @@ async function startMarkedFiles(
   },
 ) {
   const fixture = await j.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, j.fixtureOptions),
+    createOperatorFixture(undefined, undefined, j.fixtureOptions),
   );
   let browser: Browser | undefined;
   j.cleanup(

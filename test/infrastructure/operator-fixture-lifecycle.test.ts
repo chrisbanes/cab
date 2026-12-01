@@ -74,7 +74,7 @@ test("initial service and web startup share one fixture deadline", async (t) => 
     probeBudgetMs = 500;
   const began = performance.now();
   let serviceStartMs: number | undefined;
-  const fixture = await createOperatorFixture(null, undefined, undefined, {
+  const fixture = await createOperatorFixture(undefined, undefined, {
     startupTimeoutMs,
     operation: async (name, operation) => {
       await operation();
@@ -141,7 +141,7 @@ test("a stalled service startup preserves backing state until startup settles", 
   let finish!: () => void;
   let failure: unknown;
   try {
-    await createOperatorFixture(null, undefined, undefined, {
+    await createOperatorFixture(undefined, undefined, {
       // Headroom for the real service start before the injected stall.
       startupTimeoutMs: 2000,
       operation: async (name, operation) => {
@@ -185,7 +185,7 @@ test("a stalled service startup preserves backing state until startup settles", 
 
 test("a stalled web startup retains its resources while an independent listener closes", async () => {
   let finish!: () => void;
-  const fixture = await createOperatorFixture(null, undefined, undefined, {
+  const fixture = await createOperatorFixture(undefined, undefined, {
     // Headroom for the service and first web startup on a loaded runner.
     startupTimeoutMs: 8000,
     operation: async (name, operation) => {
@@ -227,7 +227,7 @@ test("a stalled web startup retains its resources while an independent listener 
 
 test("clean fixture teardown is idempotent and closes clients before listeners and state", async () => {
   const attempts: string[] = [];
-  const fixture = await createOperatorFixture(null, undefined, undefined, {
+  const fixture = await createOperatorFixture(undefined, undefined, {
     operation: async (name, operation) => {
       attempts.push(name);
       await operation();
@@ -260,7 +260,7 @@ test("clean fixture teardown is idempotent and closes clients before listeners a
 
 test("a rejected service stop leaves its backing directory intact", async () => {
   let rejectStop = true;
-  const fixture = await createOperatorFixture(null, undefined, undefined, {
+  const fixture = await createOperatorFixture(undefined, undefined, {
     operation: async (name, operation) => {
       if (name === "service.stop" && rejectStop)
         throw Error("Injected service stop rejection");
@@ -284,7 +284,7 @@ test("a rejected service stop leaves its backing directory intact", async () => 
 test("a rejected partial service startup reports its completed cleanup", async () => {
   let failure: unknown;
   try {
-    await createOperatorFixture(null, undefined, undefined, {
+    await createOperatorFixture(undefined, undefined, {
       operation: async (name, operation) => {
         await operation();
         if (name === "service.start")
@@ -323,7 +323,7 @@ test("a timed-out directory allocation retains ownership for eventual cleanup", 
   try {
     let failure: unknown;
     try {
-      await createOperatorFixture(null, undefined, undefined, {
+      await createOperatorFixture(undefined, undefined, {
         // Headroom for the real allocation before the injected stall.
         startupTimeoutMs: 1000,
         operation: async (name, operation) => {
@@ -368,7 +368,7 @@ test("a timed-out directory allocation retains ownership for eventual cleanup", 
 });
 
 test("a rejected partial web startup still owns its listener and auth", async () => {
-  const fixture = await createOperatorFixture(null, undefined, undefined, {
+  const fixture = await createOperatorFixture(undefined, undefined, {
     operation: async (name, operation) => {
       await operation();
       if (name === "listener-1.start")
@@ -401,7 +401,7 @@ const addressInUse = () =>
   Object.assign(new Error("listen EADDRINUSE"), { code: "EADDRINUSE" });
 
 test("a web startup retries when its probed port was taken before the listener bound", async () => {
-  const fixture = await createOperatorFixture(null, undefined, undefined, {
+  const fixture = await createOperatorFixture(undefined, undefined, {
     operation: async (name, operation) => {
       if (name === "listener-1.start") throw addressInUse();
       await operation();
@@ -424,7 +424,7 @@ test("a web startup retries when its probed port was taken before the listener b
 
 test("a web startup gives up after three taken ports and other errors are not retried", async () => {
   const attempts: string[] = [];
-  const fixture = await createOperatorFixture(null, undefined, undefined, {
+  const fixture = await createOperatorFixture(undefined, undefined, {
     operation: async (name, operation) => {
       if (/^listener-\d+\.start$/.test(name)) {
         attempts.push(name);
@@ -454,7 +454,7 @@ test("stalled listener close bounds both entry points and retains a late rejecti
   let reject!: (error: Error) => void;
   let cleanupTimeoutMs = 25;
   const attempts: string[] = [];
-  const fixture = await createOperatorFixture(null, undefined, undefined, {
+  const fixture = await createOperatorFixture(undefined, undefined, {
     get cleanupTimeoutMs() {
       return cleanupTimeoutMs;
     },
@@ -504,7 +504,7 @@ test("stalled listener close bounds both entry points and retains a late rejecti
 
 test("a stalled browser close remains uncertain until its eventual completion", async () => {
   let cleanupTimeoutMs = 25;
-  const fixture = await createOperatorFixture(null, undefined, undefined, {
+  const fixture = await createOperatorFixture(undefined, undefined, {
     get cleanupTimeoutMs() {
       return cleanupTimeoutMs;
     },
@@ -563,7 +563,7 @@ test("a stalled browser close remains uncertain until its eventual completion", 
 browserTest(
   "a stalled browser close is killed before the fixture stops its listeners and service",
   async () => {
-    const fixture = await createOperatorFixture(null, undefined, undefined, {
+    const fixture = await createOperatorFixture(undefined, undefined, {
       cleanupTimeoutMs: 1000,
       operation: async (name, operation) => {
         if (name === "browser.close") await new Promise<void>(() => {});
@@ -608,7 +608,7 @@ browserTest(
 test("one rejected listener preserves the primary assertion and closes an independent listener", async () => {
   const attempts: string[] = [];
   let rejectClose = true;
-  const fixture = await createOperatorFixture(null, undefined, undefined, {
+  const fixture = await createOperatorFixture(undefined, undefined, {
     operation: async (name: string, operation: () => Promise<void>) => {
       attempts.push(name);
       if (name === "listener-1.close" && rejectClose)

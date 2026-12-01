@@ -276,7 +276,7 @@ test("Setup creates a paused project from discovered repositories and Projects",
   const { f, home, page } = await setupJourney(journey, { projects: true });
   await page.locator("main.page h1", { hasText: "Create project" }).waitFor();
   for (const heading of [
-    "1 · Project and lead",
+    "1 · Project and default agent",
     "2 · Instructions",
     "3 · Repository and GitHub · optional",
   ])
@@ -307,7 +307,7 @@ test("Setup creates a paused project from discovered repositories and Projects",
   );
   await page.getByLabel("Project name", { exact: true }).fill("Atlas");
   await page
-    .getByLabel("Lead agent", { exact: true })
+    .getByLabel("Default agent", { exact: true })
     .selectOption({ label: "Mira" });
   const permitted = page.getByRole("checkbox", { name: /^Nora(?: ·|$)/ });
   await permitted.check();
@@ -429,7 +429,7 @@ test("Setup creates a paused project from discovered repositories and Projects",
   // Repository-free: no repository and no Project.
   await page.getByLabel("Project name", { exact: true }).fill("Fieldnotes");
   await page
-    .getByLabel("Lead agent", { exact: true })
+    .getByLabel("Default agent", { exact: true })
     .selectOption({ label: "Nora" });
   await captureBrowserEvidence(page, "1366-setup-repository-free");
   const second = commandRequest(page);
@@ -447,7 +447,7 @@ test("Setup creates a paused project from discovered repositories and Projects",
 async function enterMismatchedCheckout(page: Page) {
   await page.getByLabel("Project name", { exact: true }).fill("Atlas");
   await page
-    .getByLabel("Lead agent", { exact: true })
+    .getByLabel("Default agent", { exact: true })
     .selectOption({ label: "Mira" });
   await page.getByLabel("Instructions", { exact: true }).fill("Keep me");
   await chooseRepository(page, "acme/atlas");
@@ -609,8 +609,11 @@ test("Setup falls back to typed entry without discovery and on first run", async
     "/settings/github-discovery",
   );
   // With no profiles the lead is chosen by creating one in place, never by leaving setup.
-  await page.getByRole("group", { name: "New lead agent" }).waitFor();
-  assert.equal(await page.getByLabel("Lead agent", { exact: true }).count(), 0);
+  await page.getByRole("group", { name: "New default agent" }).waitFor();
+  assert.equal(
+    await page.getByLabel("Default agent", { exact: true }).count(),
+    0,
+  );
   const repo = page.getByLabel("Repository (owner/name)");
   await repo.fill("Acme/Atlas");
   await page.getByText("Typed · not listed from GitHub").waitFor();
@@ -968,7 +971,7 @@ test("Setup lists GitHub Projects linked to every chosen repository once", async
 
 test("Setup keeps a revoked lead visible instead of sending a hidden one", async (_t, journey) => {
   const { f, page, profiles } = await setupJourney(journey);
-  const lead = page.getByLabel("Lead agent", { exact: true });
+  const lead = page.getByLabel("Default agent", { exact: true });
   await lead.selectOption({ label: "Mira" });
   f.service.domain().execute({
     type: "profile.configure",
@@ -990,7 +993,7 @@ test("Setup keeps a revoked lead visible instead of sending a hidden one", async
     .getByRole("link", { name: "New project", exact: true })
     .click();
   await lead
-    .locator("option:checked", { hasText: "Lead agent unavailable" })
+    .locator("option:checked", { hasText: "Default agent unavailable" })
     .waitFor({ state: "attached" });
   assert.equal(await lead.inputValue(), profiles.Mira);
 });
@@ -1041,7 +1044,7 @@ test("Setup validates a typed row holding only a ref instead of dropping it", as
   );
 });
 const profileGroup = (page: Page) =>
-  page.getByRole("group", { name: "New lead agent" });
+  page.getByRole("group", { name: "New default agent" });
 
 test("Setup creates the lead agent inline and keeps every other setup value", async (_t, journey) => {
   const { f, page } = await setupJourney(journey, {
@@ -1089,7 +1092,7 @@ test("Setup creates the lead agent inline and keeps every other setup value", as
   }[];
   assert.deepEqual(created?.runtime, { harness: "codex" });
   assert.equal(created?.capabilities, "");
-  const lead = page.getByLabel("Lead agent", { exact: true });
+  const lead = page.getByLabel("Default agent", { exact: true });
   await lead.waitFor();
   assert.equal(await lead.inputValue(), created?.profileId);
   await inline.waitFor({ state: "detached" });
@@ -1187,7 +1190,7 @@ test("Setup reads steps 1, 2 and 3 in one column with What creation does beside 
   const aside = page.getByRole("complementary", { name: "What creation does" });
   await aside.waitFor();
   assert.deepEqual(await startsWithH2(page), [
-    "1 · Project and lead",
+    "1 · Project and default agent",
     "2 · Instructions",
     "3 · Repository and GitHub · optional",
     "What creation does",
@@ -1348,7 +1351,7 @@ test("Setup's inline lead agent asks only for a name and runtime, and Settings �
   const sent = sentCommands(page);
   await inline.getByLabel("Agent name", { exact: true }).fill("Ada");
   await inline.getByRole("button", { name: "Create agent" }).click();
-  const lead = page.getByLabel("Lead agent", { exact: true });
+  const lead = page.getByLabel("Default agent", { exact: true });
   await lead.waitFor();
   assert.equal(
     await lead.evaluate(
@@ -1571,7 +1574,7 @@ test("Setup replaces the form with the ready check, focuses it and keeps the fir
   const sent = sentCommands(page);
   await page.getByLabel("Project name", { exact: true }).fill("Atlas");
   await page
-    .getByLabel("Lead agent", { exact: true })
+    .getByLabel("Default agent", { exact: true })
     .selectOption({ label: "Mira" });
   const create = page.getByRole("button", {
     name: "Create paused project",
@@ -1772,7 +1775,7 @@ test("Setup keeps Create focusable with its reason while the lead agent is being
   );
   assert.equal(sent.filter((c) => c.type === "project.create").length, 0);
   release();
-  await page.getByLabel("Lead agent", { exact: true }).waitFor();
+  await page.getByLabel("Default agent", { exact: true }).waitFor();
   await create.waitFor();
   assert.equal(await create.getAttribute("aria-disabled"), null);
   assert.equal(sent.filter((c) => c.type === "project.create").length, 0);
@@ -1819,7 +1822,7 @@ test("Setup keeps Create held after a refused lead agent is edited, until the pr
   );
   // Recording the profile releases Create, and the project then has that lead.
   await inline.getByRole("button", { name: "Create agent" }).click();
-  await page.getByLabel("Lead agent", { exact: true }).waitFor();
+  await page.getByLabel("Default agent", { exact: true }).waitFor();
   assert.equal(await create.getAttribute("aria-disabled"), null);
   await create.click();
   await page.getByRole("region", { name: "Ready check" }).waitFor();
@@ -1973,7 +1976,7 @@ test("Setup freezes starter identity through an unknown committed create and kee
   assert.equal(await option.isDisabled(), true);
   assert.equal(f.service.domain().profiles().length, 3);
   await check.click();
-  const lead = page.getByLabel("Lead agent", { exact: true });
+  const lead = page.getByLabel("Default agent", { exact: true });
   await lead.waitFor();
   assert.equal(sent.filter((c) => c.type === "profile.create").length, 1);
   assert.equal(
@@ -1988,7 +1991,7 @@ test("Setup freezes starter identity through an unknown committed create and kee
   assert.equal(
     f.service
       .domain()
-      .routingCandidates(String(f.service.domain().projects()[0]?.id)).length,
+      .permittedProfiles(String(f.service.domain().projects()[0]?.id)).length,
     2,
   );
 });
@@ -2006,7 +2009,7 @@ test("Setup exposes Permitted agents when profiles already exist", async (_t, jo
     .getByLabel("Project name", { exact: true })
     .fill("Permitted setup");
   await page
-    .getByLabel("Lead agent", { exact: true })
+    .getByLabel("Default agent", { exact: true })
     .selectOption({ label: "Nora" });
   const sent = sentCommands(page);
   await page
@@ -2065,7 +2068,7 @@ test("Setup holds checked creation for readiness, resolves both runtime labels, 
     "Ada",
   );
   await inline.getByRole("button", { name: "Create agent" }).click();
-  await page.getByLabel("Lead agent", { exact: true }).waitFor();
+  await page.getByLabel("Default agent", { exact: true }).waitFor();
   const attempts = sent.filter((c) => c.type === "profile.create");
   assert.equal(attempts.length, 2);
   assert.ok(attempts[1]);
@@ -2103,7 +2106,7 @@ test("Setup waits for a pending readiness read only while the starter option is 
   await option.uncheck();
   assert.equal(await create.isEnabled(), true);
   await create.click();
-  await page.getByLabel("Lead agent", { exact: true }).waitFor();
+  await page.getByLabel("Default agent", { exact: true }).waitFor();
   assert.equal(f.service.domain().profiles().length, 1);
   settle(JSON.parse(readinessBody()));
 });
@@ -2123,7 +2126,7 @@ test("Setup recovers explicitly from a revoked starter candidate while preservin
     .fill("Preserved instructions");
   await inline.getByLabel("Agent name", { exact: true }).fill("Ada");
   await inline.getByRole("button", { name: "Create agent" }).click();
-  const lead = page.getByLabel("Lead agent", { exact: true });
+  const lead = page.getByLabel("Default agent", { exact: true });
   await lead.waitFor();
   const created = sent.find((c) => c.type === "profile.create")!;
   const reviewerId = (created.starter as { reviewerId: string }).reviewerId;

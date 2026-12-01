@@ -121,10 +121,6 @@ export class AllowanceHistoryUnavailableError extends Error {
     );
   }
 }
-export type AssignmentWithdrawReceipt = Extract<
-  CommandReceipt,
-  { kind: "assignment-withdraw" }
->;
 
 const stopTargetColumns = `(
       taskId TEXT NOT NULL,
@@ -1774,38 +1770,6 @@ export class ExecutionState {
       corrected: counts.corrected,
       provable: !unprovable,
     };
-  }
-
-  /**
-   * `expectedVersion` is the assignment's and fences only the first application, which
-   * `record` re-checks; the key replays the same withdrawal whatever version a retry read.
-   */
-  recordAssignmentWithdrawal(
-    command: {
-      key: string;
-      taskId: string;
-      assignmentId: string;
-      expectedVersion: number;
-      reason: string;
-    },
-    record: () => { leadAssignmentId: string; withdrawnAt: number },
-  ): { receipt: AssignmentWithdrawReceipt; replayed: boolean } {
-    return this.recordReceipted(
-      {
-        type: "assignment.withdraw",
-        taskId: command.taskId,
-        assignmentId: command.assignmentId,
-        reason: command.reason,
-      },
-      command.key,
-      (base) => ({
-        kind: "assignment-withdraw" as const,
-        ...base,
-        assignmentId: command.assignmentId,
-        ...record(),
-      }),
-      false,
-    );
   }
 
   /** Links a refused request to the request that replaced it; the refusal itself stays. */

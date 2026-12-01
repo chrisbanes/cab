@@ -158,7 +158,6 @@ async function world(
       undefined,
       {
         power: { enabled: false },
-        routingClient: null,
         supervisor: { observationMs: 5, shutdownWaitMs: 2000 },
         retry: {
           fallbackBackoffMs: options.backoffMs ?? 0,
@@ -199,11 +198,9 @@ async function world(
     paused: true,
   });
   execute({
-    type: "routing.configure",
+    type: "permitted-agents.configure",
     projectId,
     expectedVersion: 1,
-    enabled: false,
-    guidance: "",
     candidateProfileIds: [],
   });
   execute({
@@ -305,10 +302,8 @@ async function world(
 const isAllowanceHeld = (reason: string | null | undefined) =>
   (reason ?? "").startsWith(allowanceWaitPrefix);
 
-test("delegation and callbacks charge nothing, each admission and a draft turn charge one, and unbound work never charges the task", async (t) => {
+test("callbacks charge nothing, each admission and a draft turn charge one, and unbound work never charges the task", async (t) => {
   const f = await world(t);
-  const depth = new Map<string, number>([[f.assignmentId, 0]]);
-  const delegated = new Set<string>();
   /** A cab callback, asserted to leave the task's consumption unchanged. */
   const callback = async (
     turn: Turn,
@@ -320,43 +315,26 @@ test("delegation and callbacks charge nothing, each admission and a draft turn c
     assert.equal(result.success, true, result.text);
     assert.equal(f.allowance().charged, before, `${tool} charges nothing`);
   };
-  // Lead → child → nested child; each result wakes its requester.
   f.runtime.onTurn = async (turn) => {
-    const assignment = String(turn.assignmentId);
-    const level = depth.get(assignment);
-    assert.notEqual(level, undefined, turn.workId);
-    if (level! < 2 && !delegated.has(assignment)) {
-      delegated.add(assignment);
-      await callback(turn, "cab_delegate", {
-        profileId: f.profileId,
-        brief: `Level ${level! + 1}`,
-      });
-      const child = f.service
-        .domain()
-        .assignments(f.taskId)
-        .find((a) => !depth.has(String(a.id)));
-      assert.ok(child);
-      depth.set(String(child.id), level! + 1);
-      // It reports once woken by its delegate's result.
-      return "completed";
-    }
-    await callback(turn, "cab_report_result", { summary: `Level ${level}` });
+    await callback(turn, "cab_report_result", { summary: turn.workId });
     return "completed";
   };
   f.set(20);
   f.paused(false);
-  await waitUntil(
-    () =>
-      depth.size === 3 &&
-      f.service
-        .domain()
-        .assignments(f.taskId)
-        .every((a) => a.state === "completed") &&
-      f.settled(),
-    f.describe,
-  );
-  // Lead, child and nested child first turns, then the child and lead woken by results.
-  assert.equal(f.runtime.startedTurns.length, 5);
+  const leadDone = () =>
+    f.service.domain().assignment(f.assignmentId).state === "completed" &&
+    f.settled();
+  await waitUntil(leadDone, f.describe);
+  // Two operator follow-ups resume the completed lead: each is one more admission.
+  for (const text of ["Once more", "And again"]) {
+    const started = f.runtime.startedTurns.length;
+    f.message(text);
+    await waitUntil(
+      () => f.runtime.startedTurns.length === started + 1 && leadDone(),
+      f.describe,
+    );
+  }
+  assert.equal(f.runtime.startedTurns.length, 3);
   const admitted = f.service
     .list()
     .map((i) => i.workId)
@@ -369,7 +347,7 @@ test("delegation and callbacks charge nothing, each admission and a draft turn c
     admitted,
   );
   assert.ok(f.charges().every((c) => c.corrected === 0));
-  assert.equal(f.allowance().charged, 5);
+  assert.equal(f.allowance().charged, 3);
   assert.equal(f.allowance().corrected, 0);
 
   // Direct work and a project drafting run are not task work.
@@ -407,14 +385,14 @@ test("delegation and callbacks charge nothing, each admission and a draft turn c
   });
   await waitUntil(
     () =>
-      f.runtime.startedTurns.length === 7 &&
+      f.runtime.startedTurns.length === 5 &&
       f.intent(`drafting:${runId}`)?.state !== "running",
     f.describe,
   );
-  assert.equal(f.allowance().charged, 5);
+  assert.equal(f.allowance().charged, 3);
   assert.equal(
     f.count("SELECT COUNT(*) AS n FROM task_execution_charges"),
-    5,
+    3,
     "neither direct nor drafting work has a charge",
   );
 
@@ -443,7 +421,7 @@ test("delegation and callbacks charge nothing, each admission and a draft turn c
     { workId: draft.workId, corrected: 0 },
   ]);
   assert.equal(f.allowance(draftTaskId).charged, 1);
-  assert.equal(f.allowance().charged, 5);
+  assert.equal(f.allowance().charged, 3);
 });
 
 test("a lost turn-start reply stays charged and is never dispatched again, also after a restart", async (t) => {
@@ -614,8 +592,6 @@ test("follow-up, Start again, Reset and conversation replacement keep the total 
 
 test("exhaustion lets the active turn finish and holds what it queues, without extending the allowance", async (t) => {
   const f = await world(t);
-  let child: string | undefined;
-  let second: string | undefined;
   let woken: string | undefined;
   const effect = (workId: string) =>
     (
@@ -637,49 +613,15 @@ test("exhaustion lets the active turn finish and holds what it queues, without e
     );
   };
   f.runtime.onTurn = async (turn) => {
-    if (turn.assignmentId !== f.assignmentId) return report(turn);
-    if (!child) {
-      const result = await turn.call("cab_delegate", {
-        profileId: f.profileId,
-        brief: "Child",
-      });
-      assert.equal(result.success, true, result.text);
-      child = String(
-        f.service
-          .domain()
-          .assignments(f.taskId)
-          .find((a) => String(a.id) !== f.assignmentId)!.id,
-      );
-      return "completed";
-    }
-    // The lead woken by the child's result: the allowance is used up under it.
+    if (woken) return report(turn);
+    // The allowance is used up under the lead's first turn.
     woken = turn.workId;
     const used = f.allowance().charged;
-    assert.equal(used, 3, "lead, child, then the lead woken by its result");
+    assert.equal(used, 1, "the lead's first turn");
     f.set(used);
     const { total, version } = f.allowance();
-    const delegated = await turn.call("cab_delegate", {
-      profileId: f.profileId,
-      brief: "Second child",
-    });
-    assert.equal(delegated.success, true, delegated.text);
-    second = String(
-      f.service
-        .domain()
-        .assignments(f.taskId)
-        .find((a) => ![f.assignmentId, child].includes(String(a.id)))!.id,
-    );
-    const { resultId } = f
-      .db()
-      .prepare(
-        "SELECT resultId FROM coordination_results WHERE assignmentId = ? ORDER BY createdAt DESC LIMIT 1",
-      )
-      .get(child) as { resultId: string };
-    const followUp = await turn.call("cab_request_follow_up", {
-      resultId,
-      instructions: "Again",
-    });
-    assert.equal(followUp.success, true, followUp.text);
+    // A message to the running lead queues its next turn.
+    f.message("Next step");
     await quiet();
     assert.equal(f.intent(turn.workId)?.state, "running");
     assert.equal(effect(turn.workId), "pending");
@@ -689,7 +631,7 @@ test("exhaustion lets the active turn finish and holds what it queues, without e
       [total, version],
     );
     assert.equal(f.allowance().charged, used);
-    // Its delegates are unfinished, so it reports once woken again.
+    // It cannot report while the message waits, so it reports on its next turn.
     return "completed";
   };
   f.paused(false);
@@ -697,20 +639,22 @@ test("exhaustion lets the active turn finish and holds what it queues, without e
     () =>
       woken !== undefined &&
       f.intent(woken)?.state === "completed" &&
-      f.allowance().heldWorkIds.length === 2,
+      f.allowance().heldWorkIds.length === 1,
     f.describe,
   );
   await quiet();
   assert.notEqual(effect(woken!), "pending", "settled at its terminal");
   noStopOrRelease();
   const held = f.allowance().heldWorkIds;
-  const assignmentOf = (workId: string) => f.request(workId)?.assignmentId;
-  assert.deepEqual(held.map(assignmentOf).sort(), [child, second].sort());
+  assert.deepEqual(
+    held.map((workId) => f.request(workId)?.assignmentId),
+    [f.assignmentId],
+  );
   for (const workId of held)
     assert.ok(isAllowanceHeld(f.request(workId)?.reason));
-  assert.equal(f.allowance().charged, 3);
-  assert.equal(f.allowance().total, 3);
-  assert.equal(f.runtime.startedTurns.length, 3);
+  assert.equal(f.allowance().charged, 1);
+  assert.equal(f.allowance().total, 1);
+  assert.equal(f.runtime.startedTurns.length, 1);
 });
 
 /** Copied from held-turn-release.test.ts: a bound turn whose observation is lost. */

@@ -12,7 +12,7 @@ Each semicolon-separated control has an individual disposition. Project controls
 | Agent creation | agent.create | create agent; name; instructions; capabilities | Settings | yes |
 | Project Settings | project.configure | name; lead; instructions; pause | `/projects/:id/settings` | yes |
 | Agent Settings | agent.configure | name; instructions; capabilities; revoke | Settings | yes |
-| Project Settings | routing.configure | enable; guidance; candidates; set/clear credential reference | `/projects/:id/settings?tab=routing` | yes |
+| Project Settings | permitted-agents.configure | permitted agents | `/projects/:id/settings?tab=permitted-agents` | yes |
 | Project Settings | github.configure | selections; readiness; closed-issue mode; set/clear credential reference | `/projects/:id/settings?tab=github` | yes |
 | Project Settings | repositories.configure | repositories | `/projects/:id/settings?tab=repositories` | yes |
 | Project Settings | github.preview | preview selections; activation via preview receipt | `/projects/:id/settings?tab=sync` | yes |

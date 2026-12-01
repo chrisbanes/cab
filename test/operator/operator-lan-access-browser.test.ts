@@ -8,7 +8,7 @@ const test = browserSuite("operator-lan-access-browser");
 
 test("direct LAN UI loads its sign-in screen", async (_t, journey) => {
   const f = await journey.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, journey.fixtureOptions),
+    createOperatorFixture(undefined, undefined, journey.fixtureOptions),
   );
   let browser: Browser | undefined;
   journey.cleanup(
@@ -49,12 +49,7 @@ for (const engine of ["chromium", "webkit"] as const) {
     { browserEngine: engine },
     async (_t, journey) => {
       const f = await journey.start("fixture.create", () =>
-        createOperatorFixture(
-          null,
-          undefined,
-          undefined,
-          journey.fixtureOptions,
-        ),
+        createOperatorFixture(undefined, undefined, journey.fixtureOptions),
       );
       let browser: Browser | undefined;
       journey.cleanup(
@@ -116,12 +111,7 @@ for (const engine of ["chromium", "webkit"] as const) {
         "../fixtures/operator-account.js"
       );
       const f = await journey.start("fixture.create", () =>
-        createOperatorFixture(
-          null,
-          undefined,
-          undefined,
-          journey.fixtureOptions,
-        ),
+        createOperatorFixture(undefined, undefined, journey.fixtureOptions),
       );
       let browser: Browser | undefined;
       journey.cleanup(
@@ -268,12 +258,7 @@ for (const engine of ["chromium", "webkit"] as const) {
         "../fixtures/operator-account.js"
       );
       const f = await journey.start("fixture.create", () =>
-        createOperatorFixture(
-          null,
-          undefined,
-          undefined,
-          journey.fixtureOptions,
-        ),
+        createOperatorFixture(undefined, undefined, journey.fixtureOptions),
       );
       let browser: Browser | undefined;
       journey.cleanup(
@@ -414,7 +399,7 @@ test("one browser signs in independently through IP and a resolved LAN hostname"
     "../fixtures/operator-account.js"
   );
   const f = await journey.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, journey.fixtureOptions),
+    createOperatorFixture(undefined, undefined, journey.fixtureOptions),
   );
   let browser: Browser | undefined;
   journey.cleanup(

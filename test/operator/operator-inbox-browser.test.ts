@@ -52,14 +52,13 @@ async function openInbox<T = undefined>(
   const f = await j.start("fixture.create", () =>
     runtimes
       ? (createOperatorFixture(
-          null,
           undefined,
           undefined,
           j.fixtureOptions,
           runtimes.factory,
           runtimes.serviceOptions,
         ) as unknown as Promise<Fixture>)
-      : createOperatorFixture(null, undefined, undefined, j.fixtureOptions),
+      : createOperatorFixture(undefined, undefined, j.fixtureOptions),
   );
   let browser: Browser | undefined;
   j.cleanup(
@@ -2595,7 +2594,7 @@ test("Inbox dismissal keeps the question draft and history restoration starts no
 test("a completion rejection links to dismissal of its exact withheld request without exposing its form", async (_t, j) => {
   const { seedInteractionRejection } = await import("../fixtures/questions.js");
   const f = await j.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, j.fixtureOptions),
+    createOperatorFixture(undefined, undefined, j.fixtureOptions),
   );
   let browser: Browser | undefined;
   j.cleanup(

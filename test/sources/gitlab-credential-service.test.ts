@@ -50,7 +50,6 @@ async function fixture(t: { after: (fn: () => void | Promise<void>) => void }) {
     {
       runtimeHarnesses: ["codex"],
       power: { enabled: false },
-      routingClient: null,
       glabExecutable: glab.executable,
     },
   );

@@ -25,14 +25,9 @@ async function heldTask(
   } = {},
 ) {
   const controlled = controlledGit();
-  const f = await createOperatorFixture(
-    null,
-    undefined,
-    undefined,
-    {},
-    undefined,
-    { workspaceManager: { gitExecutable: controlled.executable } },
-  );
+  const f = await createOperatorFixture(undefined, undefined, {}, undefined, {
+    workspaceManager: { gitExecutable: controlled.executable },
+  });
   t.after(async () => {
     try {
       await f.close();

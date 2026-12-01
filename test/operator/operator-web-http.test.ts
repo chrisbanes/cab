@@ -736,7 +736,6 @@ test("every app view is served at its root path", async (t) => {
     "/settings/projects",
     "/settings/runtime",
     "/settings/agents",
-    "/settings/routing",
     "/settings/github-discovery",
     "/settings/gitlab-credentials",
     "/settings/cli-credentials",

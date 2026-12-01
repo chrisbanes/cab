@@ -65,7 +65,6 @@ test("the Jira site, email and token reach no runtime, Claude turn, helper child
     {
       runtimeHarnesses: ["codex", "claude"],
       power: { enabled: false },
-      routingClient: null,
       issueTrackers: { jiraFetcher: (async () => new Response("{}")) as never },
     },
   );

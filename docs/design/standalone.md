@@ -1,8 +1,8 @@
 # Standalone service design
 
 The service ownership decision is [ADR-1004](../adr/1004-standalone-service.md);
-assignment routing and project-lead accountability follow
-[ADR-1005](../adr/1005-service-assignment-routing.md). Runtime-specific contracts
+one accountable agent per task follows
+[ADR-1039](../adr/1039-one-agent-per-task-behind-one-inbox.md). Runtime-specific contracts
 below require bounded evidence before dependent implementation. GitHub issues under
 [epic #649](https://github.com/chrisbanes/cab/issues/649) own delivery scope
 and status.
@@ -11,7 +11,7 @@ The service implements durable request admission, shared writer/capacity limits,
 bounded Stop, held-turn release, constrained retries and macOS
 power-event admission quarantine. It also implements durable task-scoped
 coordination, results/inboxes, operator-attention interactions, follow-up
-revisions, lead-gated completion, bounded routing provenance and a typed task
+revisions, lead-gated completion and a typed task
 coordination view; see the [coordination boundary](s04b-coordination-boundary.md).
 A [disposable Codex probe](../evidence/s04b-live-runtime-2026-09-29.md) qualifies
 resumed-thread coordination callbacks for its bounded tested journey only. Private
@@ -56,8 +56,7 @@ cab-server provenance pass. See [ADR-1021](../adr/1021-profile-skill-plugins-and
 - Use Codex first, with the existing operator login, and qualify Codex App Server
   as the integration surface. [ADR-1008](../adr/1008-claude-code-execution-harness.md)
   adds Claude Code as a second harness (qualified with limits by #827); API-key billing for agent
-  execution is deferred. Separately configured TypeSafe API access is permitted for
-  projects that explicitly enable assignment routing.
+  execution is deferred.
 - Do not silently switch authentication or add API billing if unattended use fails.
 - Deliver the first deployment on Chris's Mac; Linux qualification follows later.
 - Serve a web operator interface with private remote access from Chris's own devices
@@ -100,7 +99,6 @@ plugin system without a concrete need.
 | --- | --- |
 | Core | Projects, tasks, assignments, instructions, permissions, command receipts, results and human requests |
 | Scheduler | Durable pending turns, eligibility, capacity, retry allowances and wakeups |
-| Assignment routing | Direct TypeSafe calls for unspecified assignees, eligible agent candidates, revision-bound recommendations and lead fallback |
 | Execution supervisor | Runtime process/session identity, launch admission, observation, cancellation and restart reconciliation |
 | Workspace manager | Task worktrees, provisioning recovery, writer ownership, preservation and cleanup |
 | Runtime integration | Validated execution settings, agent tool calls, transcripts, provider events and conversation resume where supported |
@@ -112,23 +110,19 @@ independently draining queue. “Build ourselves” covers the coordination prod
 model interaction and agent tools use Codex. Qualify its App Server protocol in
 S01 rather than assuming documented operations satisfy cab's guarantees.
 
-## Accountability and assignment routing
+## Accountability
 
-The project lead is accountable for task outcomes, with separate per-task
-conversations using the same lead agent. Assignees perform assignments; there
-is no separate task-owner role. Lead task conversations need durable, task-scoped
+The project's default agent is each task's lead and is accountable for its outcome,
+with separate per-task conversations using the same agent. There is no separate
+task-owner role, no delegation and no routing. Lead task conversations need durable, task-scoped
 execution identities, recipients and control bindings without an operator-managed
 owner record. Lead turns must take part in normal stop, recovery and writer
 protocols, and in capacity as lead turns that may use the held lead slots.
 
-The service may create the initial assignment from an eligible task's requested
-outcome and route it without waking the lead. Explicit permitted assignees bypass
-routing. Disabled routing and unavailable/uncertain routing use lead allocation;
-worker results do not bypass the lead's task-completion decision. Nested results
-return to the delegator, initial results to the task-scoped lead conversation.
-The [assignment-routing design](assignment-routing.md) owns the detailed routing
-boundary. Keep this an ordinary service module, not another execution runtime or
-an agent-driven PA workflow.
+A task created with an explicit permitted agent starts with that agent; its results
+do not bypass the lead's task-completion decision. Delegated assignments from before
+delegation was removed keep their result destinations, and cab withdraws any still
+open once idle (see the [specification](../SPEC.md#delegated-assignments-from-before-removal)).
 
 ## Dispatch and failure boundary
 
@@ -172,7 +166,7 @@ conversation lifetime.
 
 Commit a result and its recipient's inbox event together. Deliver one logical
 continuation for pending events, preserving individual acknowledgement and work
-revision checks. Recipients include task-scoped lead conversations and delegating assignments;
+revision checks. Recipients include task-scoped lead conversations and, for older tasks, delegating assignments;
 record the destination explicitly rather than inferring it from transcript text.
 Human answers use the same durable mechanism; approval additionally
 binds exact reviewed action/material. Recheck permissions when executing an action.
@@ -470,8 +464,6 @@ reviewed cutover; never run competing writers against the same task workspace.
   Serve proof is not deployment or cutover authorization.
 - Stronger process/read isolation, only if separately selected.
 - Fairness under the selected caps, retry classification and inactivity thresholds.
-- Routing confidence criteria and separate API timeout/retry budgets, established
-  from representative evidence; see the routing design.
 - Final schema qualification and old-work retirement/cutover; backup/restore is
   bounded to the currently supported standalone database schema.
 - npm service staging, supported Node runtime binding and upgrade lifecycle

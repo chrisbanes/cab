@@ -602,14 +602,9 @@ test("polled reads keep the stored workspace binding and explicit inspection det
 }, async (t) => {
   const root = mkdtempSync(join(tmpdir(), "cab-passive-workspace-"));
   const controlled = controlledGit();
-  const f = await createOperatorFixture(
-    null,
-    undefined,
-    undefined,
-    {},
-    undefined,
-    { workspaceManager: { gitExecutable: controlled.executable } },
-  );
+  const f = await createOperatorFixture(undefined, undefined, {}, undefined, {
+    workspaceManager: { gitExecutable: controlled.executable },
+  });
   t.after(async () => {
     await f.close();
     await controlled.cleanup();

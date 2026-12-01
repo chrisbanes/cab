@@ -114,7 +114,6 @@ for (const c of cases)
       {
         runtimeHarnesses: ["codex", "claude"],
         power: { enabled: false },
-        routingClient: null,
         glabExecutable: glab.executable,
       },
     );
@@ -250,7 +249,6 @@ test("a GitLab credential configured after start is excluded at once and flags a
     {
       runtimeHarnesses: ["codex", "claude"],
       power: { enabled: false },
-      routingClient: null,
       glabExecutable: glab.executable,
     },
   );

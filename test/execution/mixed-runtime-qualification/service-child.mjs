@@ -156,7 +156,6 @@ export async function startJourneyService({
     {
       runtimeHarnesses: ["codex", "claude"],
       power: { enabled: false },
-      routingClient: null,
     },
   );
   await service.start();
@@ -332,11 +331,9 @@ export async function setupJourney(
     paused: false,
   });
   exec({
-    type: "routing.configure",
+    type: "permitted-agents.configure",
     projectId,
     expectedVersion: 1,
-    enabled: false,
-    guidance: "",
     candidateProfileIds: [workerProfileId],
   });
   exec({

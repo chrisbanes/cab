@@ -201,7 +201,6 @@ export const archiveBlockerSchema = z
       "pending-effect",
       "capacity",
       "drafting",
-      "routing",
       "delivery-action",
       "change-request",
       "interaction",
@@ -290,11 +289,6 @@ const drainQueries: readonly [ArchiveBlocker["kind"], string, string][] = [
     "drafting",
     "SELECT runId AS operationId, taskId FROM drafting_runs WHERE projectId = (SELECT id FROM owner) AND state IN ('queued','running','stopping')",
     "A drafting run remains active",
-  ],
-  [
-    "routing",
-    "SELECT operationId, taskId FROM routing_attempt_operations WHERE projectId = (SELECT id FROM owner) AND status IN ('pending','routing')",
-    "Assignment routing remains active",
   ],
   [
     "delivery-action",

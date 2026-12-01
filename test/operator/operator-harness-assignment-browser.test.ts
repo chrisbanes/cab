@@ -54,11 +54,9 @@ async function seed(f: Awaited<ReturnType<typeof createOperatorFixture>>) {
     paused: false,
   });
   run({
-    type: "routing.configure",
+    type: "permitted-agents.configure",
     projectId,
     expectedVersion: 1,
-    enabled: false,
-    guidance: "",
     candidateProfileIds: [claude, lead],
   });
   run({
@@ -120,7 +118,7 @@ for (const [name, viewport] of [
 ] as const)
   test(`task and recovery views show each assignment's harness and the unconfigured wait at ${name}`, async (_t, journey) => {
     const f = await journey.start("fixture.create", () =>
-      createOperatorFixture(null, undefined, undefined, journey.fixtureOptions),
+      createOperatorFixture(undefined, undefined, journey.fixtureOptions),
     );
     let browser: Browser | undefined;
     journey.cleanup(
@@ -223,7 +221,7 @@ for (const [name, viewport] of [
 
 test("assignment facts state the command network access or local listening each turn was admitted with", async (_t, journey) => {
   const f = await journey.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, journey.fixtureOptions),
+    createOperatorFixture(undefined, undefined, journey.fixtureOptions),
   );
   let browser: Browser | undefined;
   journey.cleanup(

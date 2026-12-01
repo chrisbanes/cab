@@ -193,8 +193,8 @@ test("a repository linked while a shared-base read is held is redacted in every 
 
   // The execution list has no workspace snapshot: its own reference fence rejects a
   // credential value rotated after the base was captured.
-  const envKey = d.routingCredentialReference(projectId)?.slice(4) ?? "",
-    rotated = "rotated-routing-value-877";
+  const envKey = d.deliveryCredentialReference(projectId)?.slice(4) ?? "",
+    rotated = "rotated-credential-value-877";
   assert.ok(process.env[envKey]);
   f.seedPersistedState((db) =>
     db

@@ -681,14 +681,11 @@ test("assembled active child and successful worker terminal cannot independently
       capabilities: "work",
     });
     d.execute({
-      type: "routing.configure",
+      type: "permitted-agents.configure",
       actor: "operator",
       key: randomUUID(),
       projectId: f.projectId,
       expectedVersion: 1,
-      enabled: false,
-      guidance: "",
-      credentialRef: null,
       candidateProfileIds: [worker],
     });
     d.execute({

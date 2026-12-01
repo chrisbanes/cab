@@ -107,7 +107,6 @@ let liveContext;
 let summary;
 try {
   fixture = await createOperatorFixture(
-    null,
     undefined,
     undefined,
     {},

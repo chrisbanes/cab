@@ -629,7 +629,6 @@ export async function createInspectionJourneyHarness(
   let fixture: InspectionJourneyFixture | undefined;
   try {
     fixture = await createOperatorFixture(
-      null,
       undefined,
       undefined,
       {

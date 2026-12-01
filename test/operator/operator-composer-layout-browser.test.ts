@@ -87,7 +87,7 @@ const box = async (page: Page, label: string) =>
 
 test("Composer shows the inherited panel, one Optional settings panel and the sticky bar", async (_t, j) => {
   const f = await j.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, j.fixtureOptions),
+    createOperatorFixture(undefined, undefined, j.fixtureOptions),
   );
   let browser: Browser | undefined;
   j.cleanup(
@@ -316,7 +316,7 @@ test("Composer shows the inherited panel, one Optional settings panel and the st
 
 test("phone composer header is Back and a centred New task with no Refresh or wrapped subtitle", async (_t, j) => {
   const f = await j.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, j.fixtureOptions),
+    createOperatorFixture(undefined, undefined, j.fixtureOptions),
   );
   let browser: Browser | undefined;
   j.cleanup(
@@ -404,7 +404,7 @@ test("phone composer header is Back and a centred New task with no Refresh or wr
 
 test("Composer never claims on-device saving when storage fails", async (_t, j) => {
   const f = await j.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, j.fixtureOptions),
+    createOperatorFixture(undefined, undefined, j.fixtureOptions),
   );
   let browser: Browser | undefined;
   j.cleanup(
@@ -438,7 +438,7 @@ test("Composer never claims on-device saving when storage fails", async (_t, j) 
 
 test("Composer predicts start or wait before submission from the same waits", async (_t, j) => {
   const f = await j.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, j.fixtureOptions),
+    createOperatorFixture(undefined, undefined, j.fixtureOptions),
   );
   let browser: Browser | undefined;
   j.cleanup(
@@ -471,13 +471,11 @@ test("Composer predicts start or wait before submission from the same waits", as
     runtime: { harness: "claude", model: null, reasoningEffort: null },
   });
   d.execute({
-    type: "routing.configure",
+    type: "permitted-agents.configure",
     actor: "operator",
     key: randomUUID(),
     projectId,
     expectedVersion: 1,
-    enabled: false,
-    guidance: "",
     candidateProfileIds: [claude],
   });
   const web = await j.start("fixture.web", () => f.startWeb());
@@ -604,14 +602,9 @@ test("Composer predicts start or wait before submission from the same waits", as
 test("Composer, post-create line and task detail show a power-supervision hold", async (_t, j) => {
   const events = new ControllablePowerEvents();
   const f = await j.start("fixture.create", () =>
-    createOperatorFixture(
-      null,
-      undefined,
-      undefined,
-      j.fixtureOptions,
-      undefined,
-      { power: supervisedPower(events) },
-    ),
+    createOperatorFixture(undefined, undefined, j.fixtureOptions, undefined, {
+      power: supervisedPower(events),
+    }),
   );
   let browser: Browser | undefined;
   j.cleanup(
@@ -641,13 +634,11 @@ test("Composer, post-create line and task detail show a power-supervision hold",
     capabilities: "code",
   });
   d.execute({
-    type: "routing.configure",
+    type: "permitted-agents.configure",
     actor: "operator",
     key: randomUUID(),
     projectId,
     expectedVersion: 1,
-    enabled: false,
-    guidance: "",
     candidateProfileIds: [worker],
   });
   await until(() => f.service.powerStatus()?.admissionHeld === true);
@@ -721,7 +712,7 @@ for (const [engineName, engine] of [
     { browserEngine: engineName },
     async (_t, j) => {
       const f = await j.start("fixture.create", () =>
-        createOperatorFixture(null, undefined, undefined, j.fixtureOptions),
+        createOperatorFixture(undefined, undefined, j.fixtureOptions),
       );
       let browser: Browser | undefined;
       j.cleanup(
@@ -792,7 +783,7 @@ for (const [engineName, engine] of [
 
 test("Composer bar keeps drafts, refused creation and admission distinct", async (_t, j) => {
   const f = await j.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, j.fixtureOptions),
+    createOperatorFixture(undefined, undefined, j.fixtureOptions),
   );
   let browser: Browser | undefined;
   j.cleanup(
@@ -902,7 +893,7 @@ test("Composer bar keeps drafts, refused creation and admission distinct", async
 
 test("Composer keeps the caveat and bar honest across project switches and failed options", async (_t, j) => {
   const f = await j.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, j.fixtureOptions),
+    createOperatorFixture(undefined, undefined, j.fixtureOptions),
   );
   let browser: Browser | undefined;
   j.cleanup(
@@ -984,7 +975,7 @@ test("Composer keeps the caveat and bar honest across project switches and faile
 
 test("Composer shows the brief-limit note only within 10% of the limit or over it", async (_t, j) => {
   const f = await j.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, j.fixtureOptions),
+    createOperatorFixture(undefined, undefined, j.fixtureOptions),
   );
   let browser: Browser | undefined;
   j.cleanup(

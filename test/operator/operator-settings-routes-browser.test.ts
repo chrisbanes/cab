@@ -21,7 +21,6 @@ const sections = [
   ["/settings/projects", "Projects", "Projects"],
   ["/settings/runtime", "Runtime & recovery", "Runtime capacity and recovery"],
   ["/settings/agents", "Agents", "Agents"],
-  ["/settings/routing", "Routing", "Routing"],
   ["/settings/github-discovery", "GitHub discovery", "GitHub discovery"],
   ["/settings/gitlab-credentials", "GitLab credentials", "GitLab credentials"],
   ["/settings/cli-credentials", "CLI credentials", "CLI credentials"],
@@ -122,7 +121,6 @@ test("a failed workspace read keeps Settings with Retry and the section links", 
   for (const [route, heading] of [
     ["/settings/projects", "Projects"],
     ["/settings/agents", "Agents"],
-    ["/settings/routing", "Routing"],
   ] as const) {
     await page.goto(`${web.origin}${route}`);
     await h1(page, heading);
@@ -132,12 +130,12 @@ test("a failed workspace read keeps Settings with Retry and the section links", 
   }
   await page.unroute("**/api/operator/workspace", fail);
   await page.getByRole("button", { name: "Try again" }).first().click();
-  await page.getByRole("link", { name: "Open routing for Relay" }).waitFor();
+  await page.locator(".settings-panel").first().waitFor();
 });
 
 test("Show archived waits for its own read instead of listing no projects", async (_t, journey) => {
   const { page } = await startSettings(journey, "/settings/projects");
-  await page.getByText("Lead: Mira").waitFor();
+  await page.getByText("Default agent: Mira").waitFor();
   await page.route("**/api/operator/workspace?includeArchived=true", (r) =>
     r.fulfill({
       status: 503,
@@ -254,7 +252,7 @@ test("Back to a section restores its saved position once its reads have grown th
     width: 1366,
     height: 400,
   });
-  await page.getByText("Lead: Mira").waitFor();
+  await page.getByText("Default agent: Mira").waitFor();
   await page.waitForLoadState("networkidle");
   // The bottom of the loaded page: unreachable while its rows are still loading.
   const saved = await page.evaluate(() => {
@@ -287,7 +285,7 @@ test("Back to a section restores its saved position once its reads have grown th
     await act?.();
     for (const r of held.splice(0)) await r.continue();
     await page.unroute("**/api/operator/projects/*/configuration", hold);
-    await page.getByText("Lead: Mira").waitFor();
+    await page.getByText("Default agent: Mira").waitFor();
   };
   await back();
   await page
@@ -427,16 +425,16 @@ test("the phone section list opens from a house button and its links navigate by
 });
 
 test("crossing 760px moves focus from a hidden control to its counterpart", async (_t, journey) => {
-  const { page } = await startSettings(journey, "/settings/routing", {
+  const { page } = await startSettings(journey, "/settings/projects", {
     width: 800,
     height: 844,
   });
-  await h1(page, "Routing");
+  await h1(page, "Projects");
   // From the persistent list to a phone: a focused link gives focus to the button.
   await nav(page).getByRole("link", { name: "Agents" }).focus();
   await page.setViewportSize({ width: 759, height: 844 });
   await page.waitForFunction(
-    () => document.activeElement?.textContent === "Sections · Routing",
+    () => document.activeElement?.textContent === "Sections · Projects",
   );
   assert.equal(await nav(page).locator("ul").isHidden(), true);
   // From the phone button to the persistent list: focus goes to the current link.
@@ -444,7 +442,7 @@ test("crossing 760px moves focus from a hidden control to its counterpart", asyn
   await page.waitForFunction(() =>
     document.activeElement?.matches('a[aria-current="page"]'),
   );
-  assert.equal(await focusedText(page), "Routing");
+  assert.equal(await focusedText(page), "Projects");
   assert.equal(
     await page.getByRole("button", { name: /^Sections/ }).count(),
     0,
@@ -483,7 +481,6 @@ test("each section page reads only what it shows", async (_t, journey) => {
     ],
     "/settings/runtime": ["/api/operator/runtime"],
     "/settings/agents": [],
-    "/settings/routing": [config, config, config],
     "/settings/github-discovery": ["/api/operator/discovery"],
     "/settings/gitlab-credentials": ["/api/operator/code-host-credentials"],
     "/settings/cli-credentials": ["/api/operator/credentials"],
@@ -504,7 +501,7 @@ test("each section page reads only what it shows", async (_t, journey) => {
   }
   // Show archived adds only the archived workspace read.
   await page.goto(`${web.origin}/settings/projects`);
-  await page.getByText("Lead: Mira").waitFor();
+  await page.getByText("Default agent: Mira").waitFor();
   await page.waitForLoadState("networkidle");
   const archived = recordReads(page);
   const workspace = page.waitForRequest((r) =>
@@ -553,7 +550,7 @@ test("leaving Projects mid-read aborts its configuration reads and late replies 
   for (const r of held) await r.continue().catch(() => {});
   await page.waitForTimeout(200);
   assert.ok(aborted.length > 0, "configuration reads were aborted");
-  assert.equal(await page.getByText("Lead: Mira").count(), 0);
+  assert.equal(await page.getByText("Default agent: Mira").count(), 0);
   assert.equal(await page.getByText("Repository access").count(), 0);
 });
 

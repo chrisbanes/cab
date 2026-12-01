@@ -50,7 +50,6 @@ test("a signed-in session reads exact private values with their versions", async
     atlas.project.instructionsRevision,
     Number(s.d.project(s.ids.atlas).instructionsRevision),
   );
-  assert.equal(atlas.routing.version, Number(s.d.routing(s.ids.atlas).version));
   assert.equal(
     atlas.source.version,
     s.d.githubConfiguration(s.ids.atlas).version,
@@ -65,11 +64,6 @@ test("a signed-in session reads exact private values with their versions", async
   assert.deepEqual(atlas.repositories.links, [
     { repositoryId: "R_atlas", path: s.ids.checkout },
   ]);
-  const relay = projectPrivateValuesSchema.parse(
-    await (await s.sessionGet(s.projectPath(s.ids.relay))).json(),
-  ).data;
-  assert.equal(relay.routing.guidance, "PRIVATE ROUTING GUIDANCE");
-  assert.equal(relay.routing.version, Number(s.d.routing(s.ids.relay).version));
   const profile = profilePrivateValuesSchema.parse(
     await (
       await s.sessionGet(s.profilePath(s.ids.profiles.Mira as string))
@@ -114,7 +108,6 @@ test("a signed-in session reads exact private values with their versions", async
     await (await s.sessionGet(s.projectPath(emptyId))).json(),
   ).data;
   assert.equal(empty.project.instructions, "");
-  assert.equal(empty.routing.guidance, "");
   assert.deepEqual(empty.source.searches, []);
 
   const withQuery = await s.sessionGet(`${s.projectPath(s.ids.atlas)}?x=1`);

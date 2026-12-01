@@ -288,12 +288,9 @@ test("the assignment recovery read retains scoped records and holds", async (t) 
     paused: false,
   });
   command(service, {
-    type: "routing.configure",
+    type: "permitted-agents.configure",
     projectId,
     expectedVersion: 1,
-    enabled: false,
-    guidance: "No routing calls are made by this view fixture.",
-    credentialRef: "env:PRIVATE_RECOVERY_CREDENTIAL_SENTINEL",
     candidateProfileIds: [workerProfileId],
   });
   command(service, {

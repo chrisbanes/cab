@@ -97,7 +97,6 @@ for (const c of cases)
       {
         runtimeHarnesses: ["codex", "claude"],
         power: { enabled: false },
-        routingClient: null,
         ghExecutable: gh.executable,
       },
     );

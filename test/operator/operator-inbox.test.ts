@@ -819,7 +819,6 @@ test("Inbox limit, kind and project filter before paging and bind their cursors"
 test("an exhausted runtime is one derived Inbox item, first, all-projects only, and gone on recovery", async () => {
   const exhaustion = exhaustibleRuntime();
   const f = await createOperatorFixture(
-    null,
     undefined,
     undefined,
     {},
@@ -1225,7 +1224,6 @@ test("runtime dismissal survives failed service restart and a fresh episode aler
     releaseResolve = () => {},
     releaseStart = () => {};
   const f = await createOperatorFixture(
-    null,
     undefined,
     undefined,
     {},

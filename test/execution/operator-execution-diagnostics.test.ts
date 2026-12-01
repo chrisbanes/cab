@@ -784,7 +784,7 @@ test("opted-in execution reads retry changed project exclusions and refuse crede
     /CURRENT_LATE_CANARY|DELETED_LATE_CANARY/,
   );
   assert.match(JSON.stringify(result), /ROTATED_LATE_CANARY/);
-  const env = "CLI2_SYNTHETIC_ROUTING",
+  const env = "CLI2_SYNTHETIC_REFERENCE",
     old = process.env[env];
   changed = false;
   seam.exclusions = async (...args) => {

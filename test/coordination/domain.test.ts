@@ -10,13 +10,11 @@ import {
   DomainCommands,
   DomainConflictError,
   DomainPolicyError,
-  DomainStaleDispositionError,
   DomainStore,
   migrateCapacityLimits,
 } from "../../src/core/domain.js";
 import { materialDigest } from "../../src/core/delivery.js";
 import { Store } from "../../src/core/store.js";
-import { ExecutionState } from "../../src/standalone/state.js";
 
 const p = "10000000-0000-4000-8000-000000000001";
 const q = "10000000-0000-4000-8000-000000000002";
@@ -59,24 +57,6 @@ function fixture() {
       rmSync(directory, { recursive: true, force: true });
     },
   };
-}
-
-function assertStale(
-  fn: () => unknown,
-  message: RegExp,
-  reason: "external-admission" | "stale",
-  label = "stale disposition",
-) {
-  assert.throws(
-    fn,
-    (error) => {
-      assert.ok(error instanceof DomainStaleDispositionError, label);
-      assert.match(error.message, message, label);
-      assert.equal(error.reason, reason, label);
-      return true;
-    },
-    label,
-  );
 }
 
 type WithoutKey<T> = T extends unknown ? Omit<T, "key"> : never;
@@ -796,7 +776,7 @@ test("corrupt stored results fail replay validation without reapplying", () => {
   }
 });
 
-test("routing settings, provenance and destinations persist without credential values in views", () => {
+test("Permitted agents persist, replace the set and refuse a stale version or an unknown agent", () => {
   const f = fixture();
   try {
     run(f.domain, {
@@ -814,644 +794,48 @@ test("routing settings, provenance and destinations persist without credential v
       name: "Alpha",
       leadProfileId: profile,
     });
-    run(f.domain, {
-      type: "task.create",
-      actor: "operator",
+    assert.deepEqual(f.domain.permittedAgents(p), {
       projectId: p,
-      taskId: a,
-      title: "Task",
-      outcome: "Ship",
-      ready: true,
+      version: 1,
+      candidateProfileIds: [],
     });
-    assert.equal(f.domain.routing(p).enabled, 0);
-    const routing = run(f.domain, {
-      type: "routing.configure",
+    const saved = run(f.domain, {
+      type: "permitted-agents.configure",
       actor: "operator",
       projectId: p,
       expectedVersion: 1,
-      enabled: true,
-      guidance: "Best fit",
-      credentialRef: "env:TYPESAFE_KEY",
+      candidateProfileIds: [profile, profile],
+    });
+    assert.deepEqual(saved, {
+      projectId: p,
+      version: 2,
       candidateProfileIds: [profile],
-    });
-    assert.equal(
-      (routing as { credentialAvailable: number }).credentialAvailable,
-      1,
-    );
-    assert.doesNotMatch(JSON.stringify(routing), /TYPESAFE_KEY/);
-    run(f.domain, {
-      type: "project.configure",
-      actor: "operator",
-      projectId: p,
-      expectedVersion: 1,
-      paused: false,
     });
     assert.throws(
       () =>
         run(f.domain, {
-          type: "routing.configure",
+          type: "permitted-agents.configure",
           actor: "operator",
           projectId: p,
-          expectedVersion: 2,
-          enabled: true,
-          guidance: "Bad",
-          credentialRef: "sk-secret",
-          candidateProfileIds: [profile],
+          expectedVersion: 1,
+          candidateProfileIds: [],
         }),
-      /invalid_string|regex/i,
+      DomainConflictError,
     );
-    const input = {
-      id: key(),
-      projectId: p,
-      taskId: a,
-      taskVersion: 1,
-      assignmentId: null,
-      candidateRevisions: { [profile]: 1 },
-      guidanceRevision: 2,
-      model: "deterministic",
-      question: "Who fits?",
-      judgment: "Builder",
-      disposition: "lead-fallback",
-      resultDestination: "lead:task",
-    };
-    const operation = f.domain.recordRouting(input);
-    assert.equal(operation.resultDestination, "lead:task");
-    assert.deepEqual(f.domain.recordRouting(input), operation);
-    assert.throws(
-      () => f.domain.recordRouting({ ...input, disposition: "assigned" }),
-      /conflict/,
-    );
-    assert.throws(
-      () => f.domain.recordRouting({ ...input, id: key() }),
-      /conflict/,
+    assert.throws(() =>
+      run(f.domain, {
+        type: "permitted-agents.configure",
+        actor: "operator",
+        projectId: p,
+        expectedVersion: 2,
+        candidateProfileIds: [key()],
+      }),
     );
     f.reopen();
-    assert.equal(f.domain.routing(p).enabled, 1);
-    assert.equal(
-      f.domain.routingOperation(String(operation.id)).disposition,
-      "lead-fallback",
+    assert.deepEqual(
+      f.domain.permittedProfiles(p).map((row) => row.profileId),
+      [profile],
     );
-  } finally {
-    f.close();
-  }
-});
-
-test("routing assignment and operation commit together after revision and admission checks", () => {
-  const f = fixture();
-  try {
-    run(f.domain, {
-      type: "profile.create",
-      actor: "operator",
-      profileId: profile,
-      name: "Builder",
-      instructions: "Code",
-      capabilities: "code",
-    });
-    run(f.domain, {
-      type: "project.create",
-      actor: "operator",
-      projectId: p,
-      name: "Alpha",
-      leadProfileId: profile,
-    });
-    run(f.domain, {
-      type: "task.create",
-      actor: "operator",
-      projectId: p,
-      taskId: a,
-      title: "Task",
-      outcome: "Ship",
-      ready: true,
-    });
-    run(f.domain, {
-      type: "routing.configure",
-      actor: "operator",
-      projectId: p,
-      expectedVersion: 1,
-      enabled: true,
-      guidance: "Fit",
-      credentialRef: "env:TYPESAFE_KEY",
-      candidateProfileIds: [profile],
-    });
-    const input = {
-      id: key(),
-      projectId: p,
-      taskId: a,
-      taskVersion: 1,
-      assignmentId: assignment,
-      candidateRevisions: { [profile]: 1 },
-      guidanceRevision: 2,
-      model: "deterministic",
-      question: "Choose",
-      judgment: "Builder",
-      disposition: "assigned",
-      resultDestination: "lead:task",
-      assignment: {
-        profileId: profile,
-        brief: "Ship",
-        requesterAssignmentId: null,
-      },
-    };
-    assertStale(() => f.domain.recordRouting(input), /held/, "stale");
-    assert.throws(() => f.domain.assignment(assignment), /Unknown/);
-    run(f.domain, {
-      type: "project.configure",
-      actor: "operator",
-      projectId: p,
-      expectedVersion: 1,
-      paused: false,
-    });
-    const operation = f.domain.recordRouting(input);
-    assert.equal(operation.assignmentId, assignment);
-    assert.equal(
-      f.domain.assignment(assignment).resultDestination,
-      "lead:task",
-    );
-    assert.deepEqual(f.domain.recordRouting(input), operation);
-    f.reopen();
-    assert.equal(f.domain.routingOperation(input.id).assignmentId, assignment);
-  } finally {
-    f.close();
-  }
-});
-
-test("routing checks a committed standalone hold before writing any disposition", () => {
-  const f = fixture();
-  try {
-    run(f.domain, {
-      type: "profile.create",
-      actor: "operator",
-      profileId: profile,
-      name: "Builder",
-      instructions: "Code",
-      capabilities: "code",
-    });
-    run(f.domain, {
-      type: "project.create",
-      actor: "operator",
-      projectId: p,
-      name: "Alpha",
-      leadProfileId: profile,
-    });
-    run(f.domain, {
-      type: "project.configure",
-      actor: "operator",
-      projectId: p,
-      expectedVersion: 1,
-      paused: false,
-    });
-    run(f.domain, {
-      type: "task.create",
-      actor: "operator",
-      projectId: p,
-      taskId: a,
-      title: "Task",
-      outcome: "Ship",
-      ready: true,
-    });
-    run(f.domain, {
-      type: "routing.configure",
-      actor: "operator",
-      projectId: p,
-      expectedVersion: 1,
-      enabled: true,
-      guidance: "Fit",
-      credentialRef: "env:TYPESAFE_KEY",
-      candidateProfileIds: [profile],
-    });
-    const state = new ExecutionState(f.db);
-    state.stopTask(a);
-    const input = {
-      id: key(),
-      projectId: p,
-      taskId: a,
-      taskVersion: 1,
-      assignmentId: key(),
-      candidateRevisions: { [profile]: 1 },
-      guidanceRevision: 2,
-      model: "jev-1.13.0",
-      question: "Choose",
-      judgment: "Builder",
-      disposition: "assigned",
-      resultDestination: "lead:task",
-      assignment: {
-        profileId: profile,
-        brief: "Ship",
-        requesterAssignmentId: null,
-      },
-    };
-
-    assertStale(
-      () => f.domain.recordRouting(input, () => !state.taskHold(a)),
-      /external admission/i,
-      "external-admission",
-    );
-    assert.deepEqual(f.domain.routingOperations(a), []);
-    assert.throws(() => f.domain.assignment(input.assignmentId), /Unknown/);
-  } finally {
-    f.close();
-  }
-});
-
-test("delayed fallback cannot become actionable after routing or admission changes", () => {
-  for (const change of [
-    "task",
-    "opt-out",
-    "pause",
-    "guidance",
-    "candidates",
-    "blocker",
-    "profile",
-  ] as const) {
-    const f = fixture();
-    try {
-      run(f.domain, {
-        type: "profile.create",
-        actor: "operator",
-        profileId: profile,
-        name: "Lead",
-        instructions: "Own",
-        capabilities: "coordinate",
-      });
-      run(f.domain, {
-        type: "project.create",
-        actor: "operator",
-        projectId: p,
-        name: "Alpha",
-        leadProfileId: profile,
-      });
-      run(f.domain, {
-        type: "task.create",
-        actor: "operator",
-        projectId: p,
-        taskId: a,
-        title: "Task",
-        outcome: "Ship",
-        ready: true,
-      });
-      run(f.domain, {
-        type: "project.configure",
-        actor: "operator",
-        projectId: p,
-        expectedVersion: 1,
-        paused: false,
-      });
-      run(f.domain, {
-        type: "routing.configure",
-        actor: "operator",
-        projectId: p,
-        expectedVersion: 1,
-        enabled: true,
-        guidance: "Fit",
-        credentialRef: null,
-        candidateProfileIds: [profile],
-      });
-      const input = {
-        id: key(),
-        projectId: p,
-        taskId: a,
-        taskVersion: 1,
-        assignmentId: null,
-        candidateRevisions: { [profile]: 1 },
-        guidanceRevision: 2,
-        model: "deterministic",
-        question: "Who fits?",
-        judgment: null,
-        disposition: "lead-fallback",
-        resultDestination: "lead:task",
-      };
-      switch (change) {
-        case "task":
-          run(f.domain, {
-            type: "task.configure",
-            actor: "operator",
-            projectId: p,
-            taskId: a,
-            expectedVersion: 1,
-            outcome: "Changed",
-          });
-          break;
-        case "opt-out":
-          run(f.domain, {
-            type: "routing.configure",
-            actor: "operator",
-            projectId: p,
-            expectedVersion: 2,
-            enabled: false,
-            guidance: "Fit",
-            credentialRef: null,
-            candidateProfileIds: [profile],
-          });
-          break;
-        case "pause":
-          run(f.domain, {
-            type: "project.configure",
-            actor: "operator",
-            projectId: p,
-            expectedVersion: 2,
-            paused: true,
-          });
-          break;
-        case "guidance":
-          run(f.domain, {
-            type: "routing.configure",
-            actor: "operator",
-            projectId: p,
-            expectedVersion: 2,
-            enabled: true,
-            guidance: "New fit",
-            credentialRef: null,
-            candidateProfileIds: [profile],
-          });
-          break;
-        case "candidates":
-          run(f.domain, {
-            type: "routing.configure",
-            actor: "operator",
-            projectId: p,
-            expectedVersion: 2,
-            enabled: true,
-            guidance: "Fit",
-            credentialRef: null,
-            candidateProfileIds: [],
-          });
-          break;
-        case "blocker":
-          run(f.domain, {
-            type: "imported-blockers.set",
-            actor: "operator",
-            projectId: p,
-            taskId: a,
-            expectedVersion: 1,
-            state: "unknown",
-          });
-          break;
-        case "profile":
-          run(f.domain, {
-            type: "profile.configure",
-            actor: "operator",
-            profileId: profile,
-            expectedVersion: 1,
-            capabilities: "new",
-          });
-          break;
-      }
-      assertStale(
-        () => f.domain.recordRouting(input),
-        /stale|changed|revision/,
-        "stale",
-        change,
-      );
-      assert.throws(() => f.domain.routingOperation(input.id), /Unknown/);
-      if (change === "opt-out") {
-        const explicit = run(f.domain, {
-          type: "assignment.create",
-          actor: "agent",
-          projectId: p,
-          taskId: a,
-          assignmentId: assignment,
-          profileId: profile,
-          brief: "Lead allocates",
-          resultDestination: "lead:task",
-          requesterAssignmentId: null,
-        }) as { state: string };
-        assert.equal(explicit.state, "pending");
-      }
-    } finally {
-      f.close();
-    }
-  }
-});
-
-function routedSetup(f: ReturnType<typeof fixture>) {
-  run(f.domain, {
-    type: "profile.create",
-    actor: "operator",
-    profileId: profile,
-    name: "Builder",
-    instructions: "Code",
-    capabilities: "code",
-  });
-  run(f.domain, {
-    type: "project.create",
-    actor: "operator",
-    projectId: p,
-    name: "Alpha",
-    leadProfileId: profile,
-  });
-  run(f.domain, {
-    type: "project.configure",
-    actor: "operator",
-    projectId: p,
-    expectedVersion: 1,
-    paused: false,
-  });
-  run(f.domain, {
-    type: "task.create",
-    actor: "operator",
-    projectId: p,
-    taskId: a,
-    title: "Task",
-    outcome: "Ship",
-    ready: true,
-  });
-  run(f.domain, {
-    type: "routing.configure",
-    actor: "operator",
-    projectId: p,
-    expectedVersion: 1,
-    enabled: true,
-    guidance: "Fit",
-    credentialRef: "env:TYPESAFE_KEY",
-    candidateProfileIds: [profile],
-  });
-  return {
-    id: key(),
-    projectId: p,
-    taskId: a,
-    taskVersion: 1,
-    assignmentId: assignment,
-    candidateRevisions: { [profile]: 1 },
-    guidanceRevision: 2,
-    model: "deterministic",
-    question: "Choose",
-    judgment: "Builder",
-    disposition: "assigned",
-    resultDestination: "lead:task",
-    assignment: {
-      profileId: profile,
-      brief: "Ship",
-      requesterAssignmentId: null,
-    },
-  };
-}
-
-test("routing rejects an already-assigned task with the typed stale error", () => {
-  const f = fixture();
-  try {
-    const input = routedSetup(f);
-    run(f.domain, {
-      type: "assignment.create",
-      actor: "agent",
-      projectId: p,
-      taskId: a,
-      assignmentId: nested,
-      profileId: profile,
-      brief: "Explicit",
-      resultDestination: "lead:task",
-      requesterAssignmentId: null,
-    });
-    assertStale(
-      () => f.domain.recordRouting(input),
-      /task already assigned/,
-      "stale",
-    );
-    assert.deepEqual(f.domain.routingOperations(a), []);
-  } finally {
-    f.close();
-  }
-});
-
-test("routing failures other than stale dispositions are not typed stale", () => {
-  const f = fixture();
-  try {
-    const input = routedSetup(f);
-    run(f.domain, {
-      type: "profile.create",
-      actor: "operator",
-      profileId: q,
-      name: "Outsider",
-      instructions: "Code",
-      capabilities: "code",
-    });
-    const notStale = (error: unknown, message: RegExp) => {
-      assert.ok(!(error instanceof DomainStaleDispositionError));
-      assert.match((error as Error).message, message);
-      return true;
-    };
-    assert.throws(
-      () =>
-        f.domain.recordRouting({
-          ...input,
-          assignment: { ...input.assignment, profileId: q },
-        }),
-      (error) => notStale(error, /not a candidate/),
-    );
-    assert.deepEqual(f.domain.routingOperations(a), []);
-    assert.throws(() => f.domain.assignment(assignment), /Unknown/);
-
-    const { assignment: _assignment, ...fallback } = input;
-    const first = f.domain.recordRouting({
-      ...fallback,
-      id: key(),
-      assignmentId: null,
-      disposition: "lead-fallback",
-    });
-    assert.throws(
-      () => f.domain.recordRouting({ ...input, id: String(first.id) }),
-      (error) => notStale(error, /Routing operation conflict/),
-    );
-  } finally {
-    f.close();
-  }
-});
-
-test("routing without credentials fails without the typed stale error", () => {
-  const f = fixture();
-  try {
-    const input = routedSetup(f);
-    run(f.domain, {
-      type: "routing.configure",
-      actor: "operator",
-      projectId: p,
-      expectedVersion: 2,
-      enabled: true,
-      guidance: "No credentials",
-      credentialRef: null,
-      candidateProfileIds: [profile],
-    });
-    assert.throws(
-      () => f.domain.recordRouting({ ...input, guidanceRevision: 3 }),
-      (error) => {
-        assert.ok(!(error instanceof DomainStaleDispositionError));
-        assert.match((error as Error).message, /credentials unavailable/);
-        return true;
-      },
-    );
-  } finally {
-    f.close();
-  }
-});
-
-test("matching fallback retry replays after later state changes", () => {
-  const f = fixture();
-  try {
-    run(f.domain, {
-      type: "profile.create",
-      actor: "operator",
-      profileId: profile,
-      name: "Lead",
-      instructions: "Own",
-      capabilities: "coordinate",
-    });
-    run(f.domain, {
-      type: "project.create",
-      actor: "operator",
-      projectId: p,
-      name: "Alpha",
-      leadProfileId: profile,
-    });
-    run(f.domain, {
-      type: "task.create",
-      actor: "operator",
-      projectId: p,
-      taskId: a,
-      title: "Task",
-      outcome: "Ship",
-      ready: true,
-    });
-    run(f.domain, {
-      type: "project.configure",
-      actor: "operator",
-      projectId: p,
-      expectedVersion: 1,
-      paused: false,
-    });
-    run(f.domain, {
-      type: "routing.configure",
-      actor: "operator",
-      projectId: p,
-      expectedVersion: 1,
-      enabled: true,
-      guidance: "Fit",
-      credentialRef: null,
-      candidateProfileIds: [profile],
-    });
-    const input = {
-      id: key(),
-      projectId: p,
-      taskId: a,
-      taskVersion: 1,
-      assignmentId: null,
-      candidateRevisions: { [profile]: 1 },
-      guidanceRevision: 2,
-      model: "deterministic",
-      question: "Who fits?",
-      judgment: null,
-      disposition: "lead-fallback",
-      resultDestination: "lead:task",
-    };
-    const first = f.domain.recordRouting(input);
-    run(f.domain, {
-      type: "task.configure",
-      actor: "operator",
-      projectId: p,
-      taskId: a,
-      expectedVersion: 1,
-      outcome: "Changed",
-    });
-    f.reopen();
-    assert.deepEqual(f.domain.recordRouting(input), first);
   } finally {
     f.close();
   }
@@ -2062,10 +1446,9 @@ test("configuration command hashes stay byte-identical", () => {
       {
         ...base,
         key: k(5),
-        type: "routing.configure",
+        type: "permitted-agents.configure",
         projectId: p,
         expectedVersion: 1,
-        enabled: false,
         candidateProfileIds: [profile],
       },
       {
@@ -2094,7 +1477,7 @@ test("configuration command hashes stay byte-identical", () => {
         "39f4b7e1c7691622fa2a10ba949264b6305d8466e1d8199de62958444e177f71",
         "5f3ea4462901b3bb3e0f06158bd9f94c3fae30fbce8faf170dd64b32eb600339",
         "d6fc29a1518156974b95dc694ff381d9667b3cbd09f2569d14f716c5f078a5a4",
-        "ee35f40a45a5fbf94c74a9e6647ffb27226bbcf277bc7a8fc0c29bf962d3acff",
+        "21bb9ae605937d37613ede4e5758c2014563777ca254da5302a5d8b923ed8f5c",
         "bb4b399b6d0e24ea914de574b2e2ce1343957bdab77bc497b83a138136a50969",
       ],
     );
@@ -2103,7 +1486,7 @@ test("configuration command hashes stay byte-identical", () => {
   }
 });
 
-// Persisted receipts and routing operations carry the legacy domain digest: explicit
+// Persisted receipts carry the legacy domain digest: explicit
 // `undefined` hashes as the bare text `undefined`, unlike the delivery contract's
 // `canonicalMaterial` (which emits `null`). These constants pin that, so stored keys keep replaying.
 const legacyHashes = {
@@ -2113,12 +1496,6 @@ const legacyHashes = {
     "2b2d87587cd80e63bb245c9f1880d7a8b04bd90944d0ca63b00527317848ebbf",
   projectNull:
     "5b532e57fca2ff17f1df1d8b38d89d8fcb54cd8cd268e2b7ad4948d21ee9fe1f",
-  routingOmitted:
-    "631977b5bef1de657f90920acad6516748660ea5c6eb39280745a0a6da5f5642",
-  routingUndefined:
-    "56fb21d3e7a16c060beef904cea0501b5bca948638fbfd7d2b48cff8878cf00e",
-  routingAssigned:
-    "cc20d9bfe10a4d1d5a3d0e7835e35c44e49c4487b35bfe0ac2ba1d02f74f1786",
 };
 const profileOmittedId = "20000000-0000-4000-8000-0000000000a1";
 const profileUndefinedId = "20000000-0000-4000-8000-0000000000a2";
@@ -2126,9 +1503,6 @@ const pinnedKeys = {
   profileOmitted: "50000000-0000-4000-8000-0000000000a1",
   profileUndefined: "50000000-0000-4000-8000-0000000000a2",
   projectNull: "50000000-0000-4000-8000-0000000000a3",
-  routingOmitted: "60000000-0000-4000-8000-0000000000a1",
-  routingUndefined: "60000000-0000-4000-8000-0000000000a2",
-  routingAssigned: "60000000-0000-4000-8000-0000000000a3",
 };
 
 test("command receipts pin legacy digests and replay after reopen", () => {
@@ -2199,124 +1573,6 @@ test("command receipts pin legacy digests and replay after reopen", () => {
     assert.throws(
       () => f.domain.execute({ ...omitted, name: "Renamed" } as DomainCommand),
       /different payload/,
-    );
-  } finally {
-    f.close();
-  }
-});
-
-test("routing operations pin legacy digests and replay after reopen", () => {
-  const f = fixture();
-  try {
-    const d = [a, b, c];
-    run(f.domain, {
-      type: "profile.create",
-      actor: "operator",
-      profileId: profile,
-      name: "Builder",
-      instructions: "Code",
-      capabilities: "code",
-    });
-    run(f.domain, {
-      type: "project.create",
-      actor: "operator",
-      projectId: p,
-      name: "Alpha",
-      leadProfileId: profile,
-    });
-    for (const taskId of d)
-      run(f.domain, {
-        type: "task.create",
-        actor: "operator",
-        projectId: p,
-        taskId,
-        title: "Task",
-        outcome: "Ship",
-        ready: true,
-      });
-    run(f.domain, {
-      type: "routing.configure",
-      actor: "operator",
-      projectId: p,
-      expectedVersion: 1,
-      enabled: true,
-      guidance: "Fit",
-      credentialRef: "env:TYPESAFE_KEY",
-      candidateProfileIds: [profile],
-    });
-    run(f.domain, {
-      type: "project.configure",
-      actor: "operator",
-      projectId: p,
-      expectedVersion: 1,
-      paused: false,
-    });
-    const common = {
-      projectId: p,
-      taskVersion: 1,
-      candidateRevisions: { [profile]: 1 },
-      guidanceRevision: 2,
-      model: "deterministic",
-      question: "Choose",
-      judgment: null,
-      resultDestination: "lead:task",
-    };
-    const fallback = {
-      ...common,
-      disposition: "lead-fallback",
-      assignmentId: null,
-    };
-    const omitted = { ...fallback, id: pinnedKeys.routingOmitted, taskId: a };
-    const undefinedBrief = {
-      ...fallback,
-      id: pinnedKeys.routingUndefined,
-      taskId: b,
-      brief: undefined,
-    };
-    const assigned = {
-      ...common,
-      id: pinnedKeys.routingAssigned,
-      taskId: c,
-      disposition: "assigned",
-      assignmentId: assignment,
-      judgment: "Builder",
-      assignment: {
-        profileId: profile,
-        brief: "Ship",
-        requesterAssignmentId: null,
-      },
-    };
-    const inputs = [omitted, undefinedBrief, assigned];
-    const first = inputs.map((input) => f.domain.recordRouting(input));
-    const hashes = () =>
-      f.db
-        .prepare("SELECT payloadHash FROM routing_operations ORDER BY id")
-        .all()
-        .map((row) => (row as { payloadHash: string }).payloadHash);
-    const expected = [
-      legacyHashes.routingOmitted,
-      legacyHashes.routingUndefined,
-      legacyHashes.routingAssigned,
-    ];
-    assert.deepEqual(hashes(), expected);
-    assert.notEqual(
-      legacyHashes.routingUndefined,
-      materialDigest(undefinedBrief),
-    );
-    f.reopen();
-    assert.deepEqual(
-      inputs.map((input) => f.domain.recordRouting(input)),
-      first,
-    );
-    assert.deepEqual(hashes(), expected);
-    const { brief: _brief, ...withoutBrief } = undefinedBrief;
-    assert.throws(
-      () => f.domain.recordRouting(withoutBrief),
-      /Routing operation conflict/,
-    );
-    assert.throws(
-      () => f.domain.recordRouting({ ...assigned, question: "Changed" }),
-      /Routing operation conflict/,
     );
   } finally {
     f.close();

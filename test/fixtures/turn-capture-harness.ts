@@ -786,7 +786,6 @@ export async function createTurnCaptureHarness(
   let fixture: TurnCaptureHarnessFixture | undefined;
   try {
     fixture = await createOperatorFixture(
-      null,
       undefined,
       undefined,
       {

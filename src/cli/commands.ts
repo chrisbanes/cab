@@ -16,7 +16,7 @@ import { capacityWriteCommands } from "./configure-capacity.js";
 import { profileWriteCommands } from "./configure-profile.js";
 import { projectWriteCommands } from "./configure-project.js";
 import { repositoryWriteCommands } from "./configure-repositories.js";
-import { routingWriteCommands } from "./configure-routing.js";
+import { permittedAgentsWriteCommands } from "./configure-permitted-agents.js";
 import { deliveryBrowseCommands, deliveryWriteCommands } from "./delivery.js";
 import { deliveryConfigureCommands } from "./delivery-configure.js";
 import { deliveryPublishCommands } from "./delivery-publish.js";
@@ -51,7 +51,7 @@ export const writeCommands = new Map<string, WriteCommand>([
   ...profileWriteCommands,
   ...projectWriteCommands,
   ...projectLifecycleCommands,
-  ...routingWriteCommands,
+  ...permittedAgentsWriteCommands,
   ...repositoryWriteCommands,
   ...capacityWriteCommands,
   ...adoptCommands,

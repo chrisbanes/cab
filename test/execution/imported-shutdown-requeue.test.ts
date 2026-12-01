@@ -220,7 +220,6 @@ async function importedFixture(
       new StandaloneService(join(box.root, "data"), () => runtime, undefined, {
         runtimeHarnesses: ["codex"],
         power: { enabled: false },
-        routingClient: null,
         supervisor: { shutdownWaitMs: 2000 },
         issueTrackers: {
           readerFactories: { github: () => githubReader },
@@ -611,7 +610,6 @@ async function localFixture(
       new StandaloneService(join(box.root, "data"), () => runtime, undefined, {
         runtimeHarnesses: ["codex"],
         power: { enabled: false },
-        routingClient: null,
         supervisor: { shutdownWaitMs: 2000 },
       }),
     );
@@ -655,11 +653,9 @@ async function localFixture(
     paused: false,
   });
   execute({
-    type: "routing.configure",
+    type: "permitted-agents.configure",
     projectId,
     expectedVersion: 1,
-    enabled: false,
-    guidance: "",
     candidateProfileIds: [worker],
   });
   execute({

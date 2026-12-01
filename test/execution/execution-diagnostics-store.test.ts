@@ -515,7 +515,7 @@ test("task tool queries page by key, pair completions and stay within the task",
     item("w1", "reasoning/completed", "r", 11);
     item("w1", "commandExecution/completed", "a", 12);
     item("w1", "fileChange/completed", "b", 12);
-    item("w1", "cab_delegate", "c", 13, "tool");
+    item("w1", "cab_ask_question", "c", 13, "tool");
     item("w2", "commandExecution/completed", "x", 14);
     item("w1", "commandExecution/completed", "d", 15);
     const names = [

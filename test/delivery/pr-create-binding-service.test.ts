@@ -50,7 +50,7 @@ async function world() {
       return observed;
     },
   };
-  const f = await createOperatorFixture(null, undefined, {
+  const f = await createOperatorFixture(undefined, {
     providerFactories: { github: () => provider },
   });
   const domain = f.service.domain(),
@@ -83,13 +83,11 @@ async function world() {
     leadProfileId: leadProfile,
   });
   domain.execute({
-    type: "routing.configure",
+    type: "permitted-agents.configure",
     key: randomUUID(),
     actor: "operator",
     projectId,
     expectedVersion: 1,
-    enabled: false,
-    guidance: "",
     candidateProfileIds: [creatorProfile, otherProfile],
   });
   domain.execute({
@@ -170,13 +168,20 @@ async function world() {
       arguments: args,
     });
   };
-  for (const profileId of [creatorProfile, otherProfile]) {
-    const delegated = await call(leadId, "cab_delegate", {
+  // Delegated assignments from before delegation was removed, as the lead created them.
+  for (const profileId of [creatorProfile, otherProfile])
+    domain.execute({
+      type: "assignment.create",
+      key: randomUUID(),
+      actor: "agent",
+      projectId,
+      taskId,
+      assignmentId: randomUUID(),
       profileId,
       brief: "Exercise PR tools in this task",
+      resultDestination: "requester",
+      requesterAssignmentId: leadId,
     });
-    assert.equal(delegated.success, true, delegated.text);
-  }
   const creatorId = String(
     assignments().find((a) => a.profileId === creatorProfile)!.id,
   );

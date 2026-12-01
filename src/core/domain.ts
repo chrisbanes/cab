@@ -50,7 +50,6 @@ import {
   DomainNotFoundError,
   DomainOperationError,
   DomainPolicyError,
-  DomainStaleDispositionError,
   GitHubRepositoryIdRefusedError,
   ProjectNameTakenError,
   RepositoryVerificationRefusedError,
@@ -125,7 +124,6 @@ export {
   DomainNotFoundError,
   DomainOperationError,
   DomainPolicyError,
-  DomainStaleDispositionError,
   GitHubRepositoryIdRefusedError,
   ProjectNameTakenError,
   RepositoryVerificationRefusedError,
@@ -334,16 +332,9 @@ const commandSchema = z.discriminatedUnion("type", [
   z
     .object({
       ...commandBase,
-      type: z.literal("routing.configure"),
+      type: z.literal("permitted-agents.configure"),
       projectId: id,
       expectedVersion: z.number().int().positive(),
-      enabled: z.boolean(),
-      guidance: prose.optional(),
-      credentialRef: z
-        .string()
-        .regex(/^env:[A-Z][A-Z0-9_]*$/)
-        .nullable()
-        .optional(),
       candidateProfileIds: z.array(id),
     })
     .strict(),
@@ -990,6 +981,43 @@ export class DomainStore {
           payloadHash TEXT NOT NULL,
           UNIQUE(projectId, taskId, taskVersion)
         );`);
+      // Routing history from before routing was removed; nothing writes these any more. The
+      // DDL keeps the spelling it was created with, so upgraded and fresh schemas match.
+      this.db.exec(`CREATE TABLE IF NOT EXISTS routing_attempt_operations (
+      operationId TEXT PRIMARY KEY,
+      projectId TEXT NOT NULL,
+      taskId TEXT NOT NULL,
+      taskVersion INTEGER NOT NULL CHECK(taskVersion > 0),
+      snapshotHash TEXT NOT NULL,
+      snapshotJson TEXT NOT NULL,
+      status TEXT NOT NULL CHECK(status IN ('pending','routing','assigned','lead-review','stale')),
+      attemptsUsed INTEGER NOT NULL DEFAULT 0 CHECK(attemptsUsed BETWEEN 0 AND 2),
+      currentAttempt INTEGER,
+      outcomeJson TEXT,
+      staleReason TEXT,
+      createdAt INTEGER NOT NULL,
+      updatedAt INTEGER NOT NULL,
+      UNIQUE(projectId, taskId, taskVersion)
+    );
+    CREATE TABLE IF NOT EXISTS routing_attempts (
+      operationId TEXT NOT NULL REFERENCES routing_attempt_operations(operationId) ON DELETE CASCADE,
+      attempt INTEGER NOT NULL CHECK(attempt > 0),
+      ownerId TEXT,
+      status TEXT NOT NULL CHECK(status IN ('running','succeeded','failed','timed-out')),
+      failureClass TEXT CHECK(failureClass IS NULL OR failureClass IN ('transient','permanent')),
+      failureCode TEXT,
+      requestedModel TEXT NOT NULL,
+      returnedModel TEXT,
+      confidence REAL,
+      probabilitiesJson TEXT,
+      inputTokens INTEGER,
+      outputTokens INTEGER,
+      startedAt INTEGER NOT NULL,
+      finishedAt INTEGER,
+      PRIMARY KEY(operationId, attempt)
+    );
+    CREATE INDEX IF NOT EXISTS routing_attempt_operations_by_task
+      ON routing_attempt_operations(projectId, taskId, taskVersion);`);
       // Level 32: the skip-sandbox boolean becomes the sandbox level, then its table goes.
       if (
         this.db
@@ -1993,46 +2021,6 @@ export class DomainStore {
       .all(id.parse(taskId)) as Row[];
   }
 
-  /** Routing's latest recorded disposition for this task (any task version), or null. */
-  routingDisposition(taskId: string): string | null {
-    const row = this.one(
-      "SELECT disposition FROM routing_operations WHERE taskId = ? ORDER BY rowid DESC LIMIT 1",
-      id.parse(taskId),
-    );
-    return row ? String(row.disposition) : null;
-  }
-
-  /** Whether routing has recorded its decision for this task (at any task version). */
-  hasRoutingRecord(taskId: string): boolean {
-    return this.routingDisposition(taskId) !== null;
-  }
-
-  /**
-   * The task's assignments as routing sees them. A pending lead that has only had draft
-   * turns, with nothing routed yet, has not started, so it does not count as assigned.
-   */
-  routingAssignments(taskId: string): Row[] {
-    const draftTurns = this.one(
-      "SELECT 1 AS present FROM sqlite_master WHERE type = 'table' AND name = 'turn_requests'",
-    );
-    if (!draftTurns || this.hasRoutingRecord(taskId))
-      return this.assignments(taskId);
-    const unstarted = (assignmentId: string) =>
-      this.one(
-        `SELECT 1 AS found FROM task_lead_bindings binding
-        JOIN domain_assignments assignment ON assignment.id = binding.assignmentId
-        WHERE binding.assignmentId = ? AND assignment.state = 'pending'
-          AND EXISTS (SELECT 1 FROM turn_requests r
-            WHERE r.assignmentId = binding.assignmentId AND r.draftTurn = 1)
-          AND NOT EXISTS (SELECT 1 FROM turn_requests r
-            WHERE r.assignmentId = binding.assignmentId AND r.draftTurn = 0)`,
-        assignmentId,
-      ) !== undefined;
-    return this.assignments(taskId).filter(
-      (assignment) => !unstarted(String(assignment.id)),
-    );
-  }
-
   pendingAssignments(): Row[] {
     return this.db
       .prepare(
@@ -2232,10 +2220,9 @@ export class DomainStore {
     const reasons = [...admission.reasons];
     const profile = this.profile(String(assignment.profileId));
     const project = this.project(String(assignment.projectId));
-    const routing = this.routing(String(assignment.projectId));
-    const permitted = z
-      .array(id)
-      .parse(JSON.parse(String(routing.candidateProfileIds))) as string[];
+    const permitted = this.permittedAgents(
+      String(assignment.projectId),
+    ).candidateProfileIds;
     if (profile.revoked) reasons.push("profile-revoked");
     if (Number(assignment.profileRevision) !== Number(profile.version))
       reasons.push("assignment-profile-revision-stale");
@@ -2316,18 +2303,25 @@ export class DomainStore {
     };
   }
 
-  routing(projectId: string): Row {
+  /**
+   * The agents a task in the project may be given, besides its default agent. Stored in
+   * `project_routing`, whose other columns are history from before routing was removed.
+   */
+  permittedAgents(projectId: string): {
+    projectId: string;
+    version: number;
+    candidateProfileIds: string[];
+  } {
     const row = this.required(
-      "SELECT projectId, version, enabled, guidance, credentialRef, candidateProfileIds FROM project_routing WHERE projectId = ?",
+      "SELECT projectId, version, candidateProfileIds FROM project_routing WHERE projectId = ?",
       id.parse(projectId),
     );
     return {
-      projectId: present(row, "projectId"),
-      version: present(row, "version"),
-      enabled: present(row, "enabled"),
-      guidance: present(row, "guidance"),
-      credentialAvailable: row.credentialRef === null ? 0 : 1,
-      candidateProfileIds: present(row, "candidateProfileIds"),
+      projectId: String(row.projectId),
+      version: Number(row.version),
+      candidateProfileIds: z
+        .array(id)
+        .parse(JSON.parse(String(row.candidateProfileIds))),
     };
   }
 
@@ -2380,23 +2374,10 @@ export class DomainStore {
     );
   }
 
-  /** Internal credential reference for the TypeSafe adapter; never part of routing(). */
-  routingCredentialReference(projectId: string): string | null {
-    const row = this.required(
-      "SELECT credentialRef FROM project_routing WHERE projectId = ?",
-      id.parse(projectId),
-    );
-    return row.credentialRef === null ? null : String(row.credentialRef);
-  }
-
-  routingCandidates(projectId: string): Row[] {
-    const configured = JSON.parse(
-      String(this.routing(projectId).candidateProfileIds),
-    ) as unknown;
-    return z
-      .array(id)
-      .parse(configured)
-      .map((profileId) => this.profile(profileId))
+  /** The project's permitted agents that are not revoked. */
+  permittedProfiles(projectId: string): Row[] {
+    return this.permittedAgents(projectId)
+      .candidateProfileIds.map((profileId) => this.profile(profileId))
       .filter((profile) => Number(profile.revoked) === 0)
       .map((profile) => ({
         profileId: present(profile, "id"),
@@ -2404,20 +2385,6 @@ export class DomainStore {
         capabilities: present(profile, "capabilities"),
         profileRevision: present(profile, "version"),
       }));
-  }
-
-  routingOperations(taskId?: string): Row[] {
-    const sql =
-      "SELECT id, projectId, taskId, taskVersion, assignmentId, candidateRevisions, " +
-      "guidanceRevision, model, question, judgment, disposition, resultDestination, brief " +
-      "FROM routing_operations" +
-      (taskId ? " WHERE taskId = ?" : "") +
-      " ORDER BY rowid";
-    return (
-      taskId
-        ? this.db.prepare(sql).all(id.parse(taskId))
-        : this.db.prepare(sql).all()
-    ) as Row[];
   }
 
   dependencies(taskId: string): string[] {
@@ -3130,171 +3097,6 @@ export class DomainStore {
     );
   }
 
-  recordRouting(
-    input: {
-      id: string;
-      projectId: string;
-      taskId: string;
-      taskVersion: number;
-      assignmentId: string | null;
-      candidateRevisions: Record<string, number>;
-      guidanceRevision: number;
-      model: string;
-      question: string;
-      judgment: string | null;
-      disposition: string;
-      resultDestination: string;
-      brief?: string;
-      assignment?: {
-        profileId: string;
-        brief: string;
-        requesterAssignmentId: string | null;
-      };
-    },
-    externallyAdmitted?: () => boolean,
-  ): Row {
-    const data = z
-      .object({
-        id,
-        projectId: id,
-        taskId: id,
-        taskVersion: z.number().int().positive(),
-        assignmentId: id.nullable(),
-        candidateRevisions: z.record(id, z.number().int().positive()),
-        guidanceRevision: z.number().int().positive(),
-        model: label,
-        question: prose,
-        judgment: prose.nullable(),
-        disposition: label,
-        resultDestination: label,
-        brief: prose.optional(),
-        assignment: z
-          .object({
-            profileId: id,
-            brief: prose,
-            requesterAssignmentId: id.nullable(),
-          })
-          .strict()
-          .optional(),
-      })
-      .strict()
-      .parse(input);
-    const hash = legacyDomainPayloadHash(data);
-    const created = transaction(this.db, () => {
-      const existing = this.one(
-        "SELECT id, payloadHash FROM routing_operations WHERE id = ? OR (projectId = ? AND taskId = ? AND taskVersion = ?)",
-        data.id,
-        data.projectId,
-        data.taskId,
-        data.taskVersion,
-      );
-      if (existing) {
-        if (existing.id !== data.id || existing.payloadHash !== hash)
-          throw new DomainConflictError("Routing operation conflict");
-        return false;
-      }
-      if (externallyAdmitted && !externallyAdmitted())
-        throw new DomainStaleDispositionError(
-          "External admission rejected routing disposition",
-          "external-admission",
-        );
-      const task = this.task(data.taskId);
-      if (task.projectId !== data.projectId)
-        throw new DomainPolicyError(
-          "forbidden",
-          "Task belongs to another project",
-        );
-      const routing = this.routing(data.projectId);
-      if (
-        task.version !== data.taskVersion ||
-        routing.version !== data.guidanceRevision ||
-        !routing.enabled ||
-        !this.admission(data.taskId).eligible
-      )
-        throw new DomainStaleDispositionError(
-          "Routing decision is stale or task is held",
-          "stale",
-        );
-      const candidateIds = this.routingCandidates(data.projectId).map(
-        (candidate) => String(candidate.profileId),
-      );
-      if (
-        canonical(candidateIds) !==
-        canonical(Object.keys(data.candidateRevisions).sort())
-      )
-        throw new DomainStaleDispositionError(
-          "Routing candidate set changed",
-          "stale",
-        );
-      for (const profileId of candidateIds)
-        if (
-          this.profile(profileId).version !== data.candidateRevisions[profileId]
-        )
-          throw new DomainStaleDispositionError(
-            "Candidate profile revision changed",
-            "stale",
-          );
-      if (this.routingAssignments(data.taskId).length > 0)
-        throw new DomainStaleDispositionError(
-          "Routing decision became stale: task already assigned",
-          "stale",
-        );
-      if (data.disposition === "assigned") {
-        if (!data.assignmentId || !data.assignment)
-          throw new Error("Assigned routing requires an assignment");
-        if (!routing.credentialAvailable)
-          throw new Error("Routing credentials unavailable");
-        if (!candidateIds.includes(data.assignment.profileId))
-          throw new Error("Selected profile is not a candidate");
-        this.apply({
-          type: "assignment.create",
-          key: data.id,
-          actor: "agent",
-          projectId: data.projectId,
-          taskId: data.taskId,
-          assignmentId: data.assignmentId,
-          profileId: data.assignment.profileId,
-          brief: data.assignment.brief,
-          resultDestination: data.resultDestination,
-          requesterAssignmentId: data.assignment.requesterAssignmentId,
-        });
-      } else if (data.assignmentId || data.assignment)
-        throw new Error("Non-assigned routing cannot create an assignment");
-      else if (!this.ensureLeadAssignmentWithinTransaction(data.taskId))
-        throw new Error("Routing fallback requires a configured task lead");
-      this.db
-        .prepare(
-          "INSERT INTO routing_operations (id, projectId, taskId, taskVersion, assignmentId, candidateRevisions, guidanceRevision, model, question, judgment, disposition, resultDestination, brief, payloadHash) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        )
-        .run(
-          data.id,
-          data.projectId,
-          data.taskId,
-          data.taskVersion,
-          data.assignmentId,
-          canonical(data.candidateRevisions),
-          data.guidanceRevision,
-          data.model,
-          data.question,
-          data.judgment,
-          data.disposition,
-          data.resultDestination,
-          data.brief ?? String(task.outcome),
-          hash,
-        );
-      return true;
-    });
-    if (created) this.onChange?.();
-    return this.routingOperation(data.id);
-  }
-
-  routingOperation(operationId: string): Row {
-    return this.required(
-      "SELECT id, projectId, taskId, taskVersion, assignmentId, candidateRevisions, guidanceRevision, model, question, judgment, disposition, resultDestination, brief FROM routing_operations WHERE id = ?",
-      id.parse(operationId),
-    );
-  }
-
   projectArchiveBlockersWithinTransaction(projectId: string) {
     const blockers = [
       ...archiveBlockers(this.db, projectId, this.lifecycleFacts),
@@ -3792,11 +3594,11 @@ export class DomainStore {
         this.snapshotProfile(command.profileId);
         return this.profile(command.profileId);
       }
-      case "routing.configure": {
+      case "permitted-agents.configure": {
         this.operator(command);
         this.project(command.projectId);
         const current = this.required(
-          "SELECT version, guidance, credentialRef FROM project_routing WHERE projectId = ?",
+          "SELECT version FROM project_routing WHERE projectId = ?",
           command.projectId,
         );
         this.version(current, command.expectedVersion);
@@ -3804,18 +3606,13 @@ export class DomainStore {
           this.activeProfile(profileId);
         this.db
           .prepare(
-            "UPDATE project_routing SET version = version + 1, enabled = ?, guidance = ?, credentialRef = ?, candidateProfileIds = ? WHERE projectId = ?",
+            "UPDATE project_routing SET version = version + 1, candidateProfileIds = ? WHERE projectId = ?",
           )
           .run(
-            Number(command.enabled),
-            command.guidance ?? present(current, "guidance"),
-            command.credentialRef === undefined
-              ? present(current, "credentialRef")
-              : command.credentialRef,
             canonical([...new Set(command.candidateProfileIds)].sort()),
             command.projectId,
           );
-        return this.routing(command.projectId);
+        return this.permittedAgents(command.projectId);
       }
       case "delivery.configure": {
         this.operator(command);
@@ -4209,10 +4006,9 @@ export class DomainStore {
         this.projectMatch(task, command.projectId);
         const profile = this.activeProfile(command.profileId);
         const project = this.project(command.projectId);
-        const routing = this.routing(command.projectId);
-        const permitted = JSON.parse(
-          String(routing.candidateProfileIds),
-        ) as string[];
+        const permitted = this.permittedAgents(
+          command.projectId,
+        ).candidateProfileIds;
         if (
           project.leadProfileId !== command.profileId &&
           !permitted.includes(command.profileId)

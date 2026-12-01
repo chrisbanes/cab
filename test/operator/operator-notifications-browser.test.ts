@@ -76,7 +76,6 @@ async function start(journey: BrowserJourney) {
   const exhaustion = exhaustibleRuntime();
   const f = await journey.start("fixture.create", () =>
     createOperatorFixture(
-      null,
       undefined,
       undefined,
       journey.fixtureOptions,

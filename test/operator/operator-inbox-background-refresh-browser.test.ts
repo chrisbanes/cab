@@ -14,7 +14,7 @@ const test = browserSuite("inbox-background-refresh-browser");
 
 test("Inbox and shell timer reads stay silent until they fail; header Refresh still shows progress", async (_t, j) => {
   const f = await j.start("fixture.create", () =>
-    createOperatorFixture(null, undefined, undefined, j.fixtureOptions),
+    createOperatorFixture(undefined, undefined, j.fixtureOptions),
   );
   let browser: Browser | undefined;
   j.cleanup(

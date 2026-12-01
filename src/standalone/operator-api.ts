@@ -263,7 +263,6 @@ import {
   ResetUnavailableError,
   StartAgainUnavailableError,
 } from "./task-restart.js";
-import { DelegateWithdrawalRefusedError } from "../core/delegate-withdrawal.js";
 import {
   boundDetail,
   DiagnosticCursorError,
@@ -739,7 +738,7 @@ export class OperatorApi {
               p.instructionsRevision,
               d.githubConfiguration(String(p.id)).version,
               d.repositoryLinks(String(p.id)).version,
-              d.routing(String(p.id)).version,
+              d.permittedAgents(String(p.id)).version,
               this.service.delivery().configuration(String(p.id)).version,
             ]),
           credentials: Object.entries(process.env).filter(([key]) =>
@@ -788,7 +787,6 @@ export class OperatorApi {
         ...d
           .projects()
           .flatMap((p) => [
-            d.routingCredentialReference(String(p.id)),
             d.githubConfiguration(String(p.id)).credentialRef,
             d.deliveryCredentialReference(String(p.id)),
           ]),
@@ -908,10 +906,7 @@ export class OperatorApi {
           covered.add(`project:${id}:${revision}`);
         }
         const links = d.repositoryLinks(id).links;
-        for (const ref of [
-          d.routingCredentialReference(id),
-          d.deliveryCredentialReference(id),
-        ])
+        for (const ref of [d.deliveryCredentialReference(id)])
           if (ref?.startsWith("env:")) {
             const envKey = ref.slice(4);
             add(ref, envKey);
@@ -3287,17 +3282,6 @@ export class OperatorApi {
         ? 1
         : 0,
     );
-    add(
-      "lead-review",
-      assignments.length === 0 &&
-        view.routing.attempts.some(
-          (a) =>
-            a.taskVersion === Number(task.version) &&
-            a.status === "lead-review",
-        )
-        ? 1
-        : 0,
-    );
     return { codes, count };
   }
   /** The summary plus the coordination view and exclusions it was derived from. */
@@ -3720,7 +3704,7 @@ export class OperatorApi {
     const base = this.exclusionBase(),
       excluded = await this.exclusions(projectId, undefined, [], [], base);
     const permitted = new Set(
-      d.routingCandidates(projectId).map((p) => String(p.profileId)),
+      d.permittedProfiles(projectId).map((p) => String(p.profileId)),
     );
     if (p.leadProfileId) permitted.add(String(p.leadProfileId));
     const profiles = this.profiles(excluded).filter(
@@ -3757,7 +3741,6 @@ export class OperatorApi {
         profiles,
         dependencies,
         capacity: this.capacity(projectId),
-        routingEnabled: Boolean(d.routing(projectId).enabled),
         waits: this.projectWaits(p),
         assigneeWaits: Object.fromEntries(
           profiles.map((profile) => [
@@ -4843,12 +4826,6 @@ export class OperatorApi {
           status: c.status,
           revision: c.revision,
         })),
-        routingFallbacks: view.attention.routingFallbacks.map((f) => ({
-          eventId: f.eventId,
-          operationId: f.operationId,
-          reasonCode: "routing-fallback",
-          createdAt: f.createdAt,
-        })),
         ...this.taskAttention(t, view, execution, assignments),
       },
       review: await this.reviewProjection(taskId, excluded, selection),
@@ -5094,10 +5071,8 @@ export class OperatorApi {
     assignmentId: string,
     excluded: readonly string[] | undefined,
   ) {
-    const { record, ...availability } =
-      this.service.assignmentWithdrawal(assignmentId);
+    const { record } = this.service.assignmentWithdrawal(assignmentId);
     return {
-      ...availability,
       record: record && {
         actor: record.actor,
         leadAssignmentId: record.leadAssignmentId,
@@ -7890,7 +7865,6 @@ export class OperatorApi {
     this.requireReviewSession(context);
     const p = this.requireProject(projectId),
       d = this.domain(),
-      r = d.routing(projectId),
       g = d.githubConfiguration(projectId),
       jira = d.jiraConfiguration(projectId),
       links = d.repositoryLinks(projectId);
@@ -7901,7 +7875,6 @@ export class OperatorApi {
           instructionsRevision: Number(p.instructionsRevision),
           instructions: String(p.instructions),
         },
-        routing: { version: Number(r.version), guidance: String(r.guidance) },
         source: {
           version: g.version,
           searches: g.selections.flatMap((s) =>
@@ -7974,7 +7947,7 @@ export class OperatorApi {
         ? undefined
         : await this.service.gitHubSourceCredentialStatus(projectId, scope),
       excluded = withhold ? undefined : await this.exclusions(projectId),
-      r = d.routing(projectId),
+      permitted = d.permittedAgents(projectId),
       active = d.githubActiveSelectionIds(projectId),
       names = this.linkNames(links.links, excluded);
     return projectConfigurationSchema.parse({
@@ -8010,14 +7983,9 @@ export class OperatorApi {
               ),
             };
           }),
-        routing: {
-          version: Number(r.version),
-          enabled: Boolean(r.enabled),
-          candidateProfileIds: JSON.parse(String(r.candidateProfileIds)),
-          credentialConfigured:
-            d.routingCredentialReference(projectId) !== null,
-          availability:
-            this.service.routingAvailability(projectId).reason ?? "available",
+        permittedAgents: {
+          version: permitted.version,
+          candidateProfileIds: permitted.candidateProfileIds,
         },
         delivery: {
           ...(await this.safeDeliveryConfiguration(
@@ -11019,7 +10987,7 @@ export class OperatorApi {
         c.type === "project.reasoning.delete" ||
         c.type === "profile.create" ||
         c.type === "profile.configure" ||
-        c.type === "routing.configure" ||
+        c.type === "permitted-agents.configure" ||
         c.type === "repositories.configure" ||
         c.type === "github.configure" ||
         c.type === "github.place"
@@ -11092,7 +11060,7 @@ export class OperatorApi {
         return commandReceipt(
           parseDomainCommandOutcome(c.type, raw),
           c.key,
-          c.type === "routing.configure" ||
+          c.type === "permitted-agents.configure" ||
             c.type === "repositories.configure" ||
             c.type === "github.configure"
             ? c.projectId
@@ -11266,23 +11234,6 @@ export class OperatorApi {
           );
         } catch (error) {
           if (error instanceof DraftTurnUnavailableError)
-            throw new OperatorApiError(
-              409,
-              "conflict",
-              undefined,
-              undefined,
-              error.message,
-            );
-          throw error;
-        }
-      }
-      if (c.type === "assignment.withdraw") {
-        if (this.requireAssignment(c.assignmentId).taskId !== c.taskId)
-          throw new OperatorApiError(404, "not-found");
-        try {
-          return commandReceiptSchema.parse(this.service.withdrawDelegate(c));
-        } catch (error) {
-          if (error instanceof DelegateWithdrawalRefusedError)
             throw new OperatorApiError(
               409,
               "conflict",

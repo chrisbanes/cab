@@ -176,7 +176,6 @@ function makeService(dataDir) {
     {
       runtimeHarnesses: ["codex"],
       power: { enabled: false },
-      routingClient: null,
     },
   );
 }

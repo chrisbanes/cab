@@ -1102,19 +1102,7 @@ test("a gh discovery reference reads with the gh login on every read and never r
   assert.equal(text.includes(fakeGhToken), false);
 });
 
-test("routing stays env-only while sources and delivery accept the exact gh login", () => {
-  const routing = operatorCommandSchema.options.find(
-    (o) => o.shape.type.value === "routing.configure",
-  ) as unknown as { shape: { credentialRef: z.ZodType } } | undefined;
-  assert.ok(routing);
-  assert.equal(
-    routing.shape.credentialRef.safeParse("env:FIXTURE_SOURCE").success,
-    true,
-  );
-  assert.equal(
-    routing.shape.credentialRef.safeParse("gh:github.com").success,
-    false,
-  );
+test("sources and delivery accept the exact gh login", () => {
   for (const field of [
     githubConfigurationSchema.shape.credentialRef,
     deliveryPolicySchema.shape.credentialRef,
@@ -1482,14 +1470,9 @@ const setupReadiness = (failed: readonly string[] = []): ReadinessResult => ({
 });
 
 test("starter bundle snapshots exact ordinary profiles and replays before changed readiness", async (t) => {
-  const f = await createOperatorFixture(
-    null,
-    undefined,
-    undefined,
-    {},
-    undefined,
-    { runtimeHarnesses: ["codex", "claude"] },
-  );
+  const f = await createOperatorFixture(undefined, undefined, {}, undefined, {
+    runtimeHarnesses: ["codex", "claude"],
+  });
   t.after(() => f.close());
   let reads = 0;
   let readiness = setupReadiness();
@@ -1566,14 +1549,9 @@ test("starter bundle snapshots exact ordinary profiles and replays before change
 
 for (const failed of ["claude-token", "claude-executable", "read-failed"])
   test(`starter alternate refuses ${failed}, while the lead runtime remains usable`, async (t) => {
-    const f = await createOperatorFixture(
-      null,
-      undefined,
-      undefined,
-      {},
-      undefined,
-      { runtimeHarnesses: ["codex", "claude"] },
-    );
+    const f = await createOperatorFixture(undefined, undefined, {}, undefined, {
+      runtimeHarnesses: ["codex", "claude"],
+    });
     t.after(() => f.close());
     const api = new OperatorApi(
       f.service,
@@ -1746,14 +1724,9 @@ test("starter commit survives notification failure with its original receipt and
 });
 
 test("a profile created during the asynchronous readiness check wins the empty-installation race", async (t) => {
-  const f = await createOperatorFixture(
-    null,
-    undefined,
-    undefined,
-    {},
-    undefined,
-    { runtimeHarnesses: ["codex", "claude"] },
-  );
+  const f = await createOperatorFixture(undefined, undefined, {}, undefined, {
+    runtimeHarnesses: ["codex", "claude"],
+  });
   t.after(() => f.close());
   const c = starterCommand();
   const ordinaryApi = new OperatorApi(f.service);
@@ -1787,17 +1760,10 @@ for (const mode of [
   "login-failed",
 ] as const)
   test(`Claude lead and Codex reviewer require enabled available authenticated Codex: ${mode}`, async (t) => {
-    const f = await createOperatorFixture(
-      null,
-      undefined,
-      undefined,
-      {},
-      undefined,
-      {
-        runtimeHarnesses:
-          mode === "unavailable" ? ["claude"] : ["codex", "claude"],
-      },
-    );
+    const f = await createOperatorFixture(undefined, undefined, {}, undefined, {
+      runtimeHarnesses:
+        mode === "unavailable" ? ["claude"] : ["codex", "claude"],
+    });
     t.after(() => f.close());
     const api = new OperatorApi(
       f.service,
@@ -1906,12 +1872,9 @@ test("setup candidates are atomic, permitted with routing off, revocable and abs
   await api.execute(project);
   const d = f.service.domain();
   assert.deepEqual(
-    JSON.parse(String(d.routing(project.projectId).candidateProfileIds)),
+    d.permittedAgents(project.projectId).candidateProfileIds,
     candidateProfileIds,
   );
-  assert.equal(d.routing(project.projectId).enabled, 0);
-  assert.equal(d.routing(project.projectId).guidance, "");
-  assert.equal(d.routingCredentialReference(project.projectId), null);
   const options = await api.readComposerOptions(project.projectId);
   assert.deepEqual(options.data.profiles.map((p) => p.name).sort(), [
     "Implementer",
@@ -1945,19 +1908,8 @@ test("setup candidates are atomic, permitted with routing off, revocable and abs
       "Current cab coordination context (JSON): ",
     )[1]!.split("\n")[0]!,
   );
-  assert.deepEqual(context.permittedProfiles, [
-    { id: c.profileId, name: "Lead", summary: "" },
-    {
-      id: c.starter.implementerId,
-      name: "Implementer",
-      summary: "Builds scoped changes",
-    },
-    {
-      id: c.starter.reviewerId,
-      name: "Reviewer",
-      summary: "Independent review",
-    },
-  ]);
+  assert.equal(context.leadProfileId, c.profileId);
+  assert.equal("permittedProfiles" in context, false);
   const later = {
     ...project,
     key: randomUUID(),
@@ -1966,7 +1918,7 @@ test("setup candidates are atomic, permitted with routing off, revocable and abs
   };
   const { candidateProfileIds: _candidates, ...ordinary } = later;
   await api.execute(ordinary);
-  assert.deepEqual(d.routingCandidates(ordinary.projectId), []);
+  assert.deepEqual(d.permittedProfiles(ordinary.projectId), []);
   await api.execute({
     type: "profile.configure",
     key: randomUUID(),
@@ -1975,7 +1927,7 @@ test("setup candidates are atomic, permitted with routing off, revocable and abs
     revoked: true,
   });
   assert.deepEqual(
-    d.routingCandidates(project.projectId).map((p) => p.profileId),
+    d.permittedProfiles(project.projectId).map((p) => p.profileId),
     [c.starter.implementerId],
   );
   assert.deepEqual(

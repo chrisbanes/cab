@@ -36,10 +36,15 @@ A container for tasks, optional linked repositories, agents, instructions, and p
 Its identity belongs to cab and is independent of the application hosting it.
 _Avoid_: Board or GitHub Project when referring to the cab container
 
+**Default agent**:
+A project's lead setting: the agent each of its tasks gets, which becomes the task's
+project lead. A task created with an explicit assignee still reports to it.
+_Avoid_: Routing, assignee chooser
+
 **Permitted agents**:
-The project-level list of agents the lead may delegate to. It applies whether
-automatic routing is on or off; Routing chooses only from this list.
-_Avoid_: Routing candidates as a separate permission list
+The project-level list of agents a task in the project may be given, besides its
+default agent.
+_Avoid_: Delegation targets, routing candidates
 
 **Task**:
 A piece of work belonging to one project, created locally or linked to an external item.
@@ -212,7 +217,7 @@ _Avoid_: Triage turn
 
 **Lead turn**:
 For capacity, a turn on a task's lead assignment, including a draft turn, or a
-project drafting run. Delegated assignments and direct work are not lead turns.
+project drafting run. Other assignments and direct work are not lead turns.
 _Avoid_: Coordination turn as a separate kind
 
 **Minimum lead slots**:
@@ -222,7 +227,7 @@ _Avoid_: Lead reserve per project
 
 **Task execution allowance**:
 An optional, operator-set total on net charged execution generations for one
-task, shared by its lead and cab delegates. At exhaustion only new admissions are held.
+task, shared by all of the task's assignments. At exhaustion only new admissions are held.
 It is not a time, spend, token or host-wide limit.
 _Avoid_: Budget, task cap
 
@@ -260,8 +265,9 @@ it is not undone.
 _Avoid_: Restart, which a runtime does to a process
 
 **Project lead**:
-The agent accountable for task outcomes across a project, including coordination,
-planning and allocation exceptions. Delegating work does not transfer that accountability.
+The agent accountable for a task's outcome: the project's default agent, bound to the
+task when its work starts. Questions, approvals, result review requests, follow-ups and
+task comments work with it.
 _Avoid_: Task owner as a separate accountability role
 
 **Agent**:
@@ -269,12 +275,10 @@ An operator-defined identity with reusable instructions and execution settings, 
 _Avoid_: Profile alone, bot identity or assignment when referring to the agent
 
 **Assignment**:
-A durable unit of work delegated to an agent within a task that can continue across agent conversations.
-_Avoid_: Step when referring to delegated work
-
-**Delegate withdrawal**:
-The final ending of an idle delegated assignment that will not finish, by its requesting lead or the operator. A withdrawn assignment produces no result and no longer holds back its lead. Work that is live, held, uncertain or waiting on an open request cannot be withdrawn.
-_Avoid_: Cancel, supersede or stop when referring to a withdrawal
+A durable unit of an agent's work within a task that can continue across agent conversations.
+Tasks from before delegation was removed can hold delegated assignments; their
+conversations and results stay readable, and cab withdrew any still open at upgrade.
+_Avoid_: Step, delegation
 
 **Assignment assignee**:
 The agent tasked with carrying out an assignment and returning its result.
@@ -295,8 +299,8 @@ is resumable, resumes as an operator follow-up.
 _Avoid_: Mention when referring to the selection, since text never selects a recipient
 
 **Comment recipient**:
-An existing assignment of the task, the lead or a delegate, chosen by identity and
-expected version for one task comment.
+An existing assignment of the task, chosen by identity and expected version for one
+task comment.
 _Avoid_: Mentioned agent
 
 **Agent conversation**:
@@ -321,7 +325,7 @@ token only); `gh:github.com` the GitHub CLI's login for github.com (discovery, a
 explicitly configured project source or a project's GitHub delivery), read per use
 without caching; `glab:<host>` the GitLab CLI's login for that host (an installation
 GitLab credential, which is also the identity GitLab branch delivery acts as), likewise
-read per use. Routing references remain env-only. Reads report whether a reference is configured
+read per use. Reads report whether a reference is configured
 and usable and its kind, never its variable name, path or value.
 _Avoid_: Token or secret when referring to the stored reference
 

@@ -66,7 +66,6 @@ test("a draft turn allows questions, approvals and only issue comments and label
   for (const [tool, args] of allowed)
     assert.deepEqual(draftTurnToolDecision(tool, args), { allowed: true });
   const refused: Array<[string, unknown]> = [
-    ["cab_delegate", {}],
     ["cab_register_pr", {}],
     ["cab_report_result", {}],
     ["cab_request_follow_up", {}],

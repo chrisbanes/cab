@@ -115,7 +115,6 @@ import {
   type CapacityLimits,
   DomainConflictError,
   DomainPolicyError,
-  DomainStaleDispositionError,
   DomainStore,
 } from "../core/domain.js";
 import type {
@@ -367,17 +366,6 @@ import {
   retainedReviewAnchorStageRequestSchema,
 } from "./retained-evidence.js";
 import { verifiedRepository } from "./repository-verification.js";
-import {
-  RoutingAttemptStore,
-  type RoutingChoiceClient,
-  RoutingCoordinator,
-  RoutingOperationStaleError,
-  type RoutingOutcome,
-  type RoutingSnapshot,
-  type RoutingStaleReason,
-  routingClientFromEnvironment,
-  routingModel,
-} from "./routing.js";
 import type { RuntimeSafetyPort } from "./runtime-retention.js";
 import {
   SchedulerStore,
@@ -409,7 +397,6 @@ import {
   type WorkspaceRemoveReceipt,
   type TaskResetReceipt,
   type TaskAllowanceReceipt,
-  type AssignmentWithdrawReceipt,
   type TaskExecutionBinding,
   type TaskExecutionBindingRecord,
   type TaskExecutionContext,
@@ -707,7 +694,6 @@ export interface StandaloneServiceOptions {
     jiraFetcher?: typeof fetch;
     intervalMs?: number;
   };
-  routingClient?: RoutingChoiceClient | null;
   /** The `gh` executable for a `gh:github.com` discovery reference; defaults to `gh`. */
   ghExecutable?: string;
   /** The `glab` executable for a `glab:<host>` credential; defaults to `glab`. */
@@ -817,7 +803,6 @@ interface Started {
   statusMappings: StatusMappingStore;
   taskPublications: TaskPublicationStore;
   publicationDriver: TaskPublicationDriver;
-  routingAttempts: RoutingAttemptStore;
   workspaces: WorkspaceManager;
   workspaceBindings: SqliteWorkspaceBindingStore;
   /** Disposable worktrees of drafting runs, apart from task workspaces. */
@@ -954,20 +939,6 @@ const backgroundDiagnosticTimeoutMs = 50;
 const backgroundDiagnosticFallback =
   '{"errorCode":"diagnostic-writer-failed"}\n';
 
-export type RoutingAvailabilityReason =
-  | "disabled"
-  | "missing-client-credentials"
-  | "no-eligible-candidates"
-  | null;
-
-export interface RoutingAvailability {
-  enabled: boolean;
-  credentialReferenceConfigured: boolean;
-  routingClientAvailable: boolean;
-  eligibleCandidateCount: number;
-  available: boolean;
-  reason: RoutingAvailabilityReason;
-}
 /** What a lead needs to act on a publication refused or held by its target check. */
 function publicationCheckText(
   observation: DeliveryActionRecord["observation"] | undefined,
@@ -1109,7 +1080,8 @@ export class StandaloneService {
       interrupts?: number;
     }
   >();
-  private readonly routingCoordinators = new Map<string, RoutingCoordinator>();
+  /** Whether delegates left open when delegation was removed may remain; see `settleOpenDelegates`. */
+  private openDelegates = true;
   private readonly retryNow: () => number;
   private readonly restartClock: SupervisorClock;
   private readonly wallNow: () => number;
@@ -1316,8 +1288,6 @@ export class StandaloneService {
           (instance) => this.jiraReader(() => domain, instance),
         ),
       );
-      const routingAttempts = new RoutingAttemptStore(db);
-      routingAttempts.migrate();
       const schedulerStore = new SchedulerStore(db);
       const workspaceBindings = new SqliteWorkspaceBindingStore(
         db,
@@ -2167,7 +2137,6 @@ export class StandaloneService {
         statusMappings,
         taskPublications,
         publicationDriver,
-        routingAttempts,
         workspaces,
         workspaceBindings,
         draftingWorkspaces,
@@ -2300,8 +2269,8 @@ export class StandaloneService {
         } finally {
           this.runtimes.clear();
           this.current = undefined;
+          this.openDelegates = true;
           this.acquired = undefined;
-          this.routingCoordinators.clear();
           this.clearConversationCaptures();
           try {
             this.closeDatabase();
@@ -3071,10 +3040,9 @@ export class StandaloneService {
         ...domain.projects().flatMap((project) => {
           const id = String(project.id);
           return [
-            ...[
-              domain.routingCredentialReference(id),
-              domain.deliveryCredentialReference(id),
-            ].flatMap((ref) => credentialReferenceValues(ref)),
+            ...[domain.deliveryCredentialReference(id)].flatMap((ref) =>
+              credentialReferenceValues(ref),
+            ),
             ...domain
               .repositoryLinks(id)
               .links.flatMap((repo) => [repo.path, repo.gitCommonDirectory]),
@@ -3321,9 +3289,9 @@ export class StandaloneService {
       }
 
       this.current = undefined;
+      this.openDelegates = true;
       this.acquired = undefined;
       this.runtimes.clear();
-      this.routingCoordinators.clear();
       this.activeByWorkId.clear();
       this.nativeWaiters.clear();
       this.callbacks.clear();
@@ -5560,34 +5528,6 @@ export class StandaloneService {
         coordination.ensureSourceHoldReleasedEvent(release);
   }
 
-  routingAvailability(projectId: string): RoutingAvailability {
-    const domain = this.domain();
-    const routing = domain.routing(projectId);
-    const credentialReference = domain.routingCredentialReference(projectId);
-    const credentialReferenceConfigured = credentialReference !== null;
-    const routingClientAvailable =
-      this.options.routingClient === undefined
-        ? routingClientFromEnvironment(credentialReference) !== undefined
-        : this.options.routingClient !== null;
-    const enabled = Number(routing.enabled) === 1;
-    const eligibleCandidateCount = domain.routingCandidates(projectId).length;
-    const reason: RoutingAvailabilityReason = !enabled
-      ? "disabled"
-      : !credentialReferenceConfigured || !routingClientAvailable
-        ? "missing-client-credentials"
-        : eligibleCandidateCount === 0
-          ? "no-eligible-candidates"
-          : null;
-    return {
-      enabled,
-      credentialReferenceConfigured,
-      routingClientAvailable,
-      eligibleCandidateCount,
-      available: reason === null,
-      reason,
-    };
-  }
-
   inboxLifecycle() {
     return this.started().coordination.inboxLifecycle();
   }
@@ -5817,12 +5757,11 @@ export class StandaloneService {
   }
 
   coordinationView(): CoordinationView {
-    const { domain, coordination, state, routingAttempts } = this.started();
+    const { domain, coordination, state } = this.started();
     return new CoordinationView(
       domain,
       coordination,
       state,
-      routingAttempts,
       () => this.wakeScheduler(),
       (taskId, assignmentId, beforeSequence, beforeOmissionSequence, limit) =>
         this.readConversationHistory(
@@ -7520,47 +7459,10 @@ export class StandaloneService {
 
   /** The withdrawal record and whether the operator could withdraw the assignment now. */
   assignmentWithdrawal(assignmentId: string) {
-    const { coordination } = this.started();
-    const record = coordination.assignmentWithdrawal(assignmentId) ?? null;
-    const availability = coordination.withdrawalAvailability(assignmentId);
     return {
-      record,
-      available: availability.available,
-      ...(availability.available
-        ? {}
-        : { refusal: { code: availability.code, text: availability.text } }),
+      record:
+        this.started().coordination.assignmentWithdrawal(assignmentId) ?? null,
     };
-  }
-
-  /**
-   * Ends an idle delegate for good and tells its lead. Not undone: to redo the work, the lead
-   * delegates again. Refusals throw `DelegateWithdrawalRefusedError` and record nothing.
-   */
-  withdrawDelegate(command: {
-    key: string;
-    taskId: string;
-    assignmentId: string;
-    expectedVersion: number;
-    reason: string;
-  }): AssignmentWithdrawReceipt {
-    const { state, coordination } = this.started();
-    const { receipt, replayed } = state.recordAssignmentWithdrawal(
-      command,
-      () => {
-        const withdrawal = coordination.withdrawDelegateWithinTransaction({
-          assignmentId: command.assignmentId,
-          actor: "operator",
-          expectedVersion: command.expectedVersion,
-          reason: command.reason,
-        });
-        return {
-          leadAssignmentId: withdrawal.leadAssignmentId,
-          withdrawnAt: withdrawal.withdrawnAt,
-        };
-      },
-    );
-    if (!replayed) this.wakeAfterCommit();
-    return receipt;
   }
 
   /**
@@ -8674,7 +8576,6 @@ export class StandaloneService {
           response = dispatchCoordinationTool(
             coordination,
             call as CoordinationCall,
-            () => !state.taskHold(binding.taskId),
           );
         }
         if (response.success) {
@@ -9051,14 +8952,9 @@ export class StandaloneService {
         };
       else {
         const { profileId } = value.target;
-        const permitted = z
-          .array(z.string())
-          .parse(
-            JSON.parse(
-              String(domain.routing(value.projectId).candidateProfileIds),
-            ),
-          )
-          .includes(profileId);
+        const permitted = domain
+          .permittedAgents(value.projectId)
+          .candidateProfileIds.includes(profileId);
         const profile =
           project.leadProfileId === profileId || permitted
             ? domain.profile(profileId)
@@ -9889,46 +9785,6 @@ export class StandaloneService {
     throw new Error("Turn request is queued until its task workspace is ready");
   }
 
-  private routingStaleReason(
-    domain: DomainStore,
-    state: ExecutionState,
-    snapshot: RoutingSnapshot,
-  ): RoutingStaleReason | undefined {
-    if (!this.writableTask(snapshot.taskId)) return "task-held";
-    if (state.taskHold(snapshot.taskId)) return "task-held";
-    const task = domain.task(snapshot.taskId);
-    if (Number(task.version) !== snapshot.taskVersion)
-      return "task-revision-changed";
-    const routing = domain.routing(snapshot.projectId);
-    if (
-      Number(routing.version) !== snapshot.guidanceRevision ||
-      Number(routing.enabled) !== 1
-    )
-      return "routing-revision-changed";
-    const candidates = domain.routingCandidates(snapshot.projectId);
-    const capturedIds = snapshot.candidates
-      .map((candidate) => candidate.profileId)
-      .sort();
-    const currentIds = candidates
-      .map((candidate) => String(candidate.profileId))
-      .sort();
-    if (JSON.stringify(currentIds) !== JSON.stringify(capturedIds))
-      return "candidate-set-changed";
-    if (
-      candidates.some((candidate) => {
-        const captured = snapshot.candidates.find(
-          (item) => item.profileId === candidate.profileId,
-        );
-        return Number(candidate.profileRevision) !== captured?.profileRevision;
-      })
-    )
-      return "candidate-profile-changed";
-    if (!domain.admission(snapshot.taskId).eligible) return "admission-held";
-    if (domain.routingAssignments(snapshot.taskId).length > 0)
-      return "assignment-already-exists";
-    return undefined;
-  }
-
   private sweepConversationArchives(generation: ServiceGeneration): void {
     if (
       this.generation !== generation ||
@@ -9970,7 +9826,6 @@ export class StandaloneService {
       domain,
       state,
       coordination,
-      routingAttempts,
       wakeQueries: queries,
       inboxStartup,
       workspaceBindings,
@@ -10071,245 +9926,18 @@ export class StandaloneService {
       .filter((workId) => this.writableWork(workId)))
       coordination.recordSuccessfulTerminal(workId);
     state.settleDraftTurnEffects();
-
-    for (const operationId of queries.missingRoutingFallbackOperationIds()) {
-      const operation = domain.routingOperation(operationId);
-      const disposition = String(operation.disposition);
-      const taskId = String(operation.taskId);
-      if (!this.writableTask(taskId)) continue;
-      const leadAssignment = domain.ensureLeadAssignment(taskId);
-      if (!leadAssignment) continue;
-      coordination.ensureRoutingFallbackEvent({
-        routingOperationId: String(operation.id),
-        taskId,
-        recipientAssignmentId: String(leadAssignment.id),
-        brief: String(operation.brief),
-        reason: disposition.slice("lead-review:".length),
-        evidence: String(operation.judgment ?? ""),
-      });
-    }
-
-    for (const identity of queries.uncommittedRoutingAttemptIdentities()) {
-      if (!this.writableTask(identity.taskId)) continue;
-      const operation = routingAttempts.operation(
-        identity.projectId,
-        identity.taskId,
-        identity.taskVersion,
-      );
-      if (
-        !operation ||
-        operation.operationId !== identity.operationId ||
-        operation.status === "stale"
-      )
-        continue;
-      const staleReason = this.routingStaleReason(
-        domain,
-        state,
-        operation.snapshot,
-      );
-      if (staleReason)
-        routingAttempts.markStale(operation.operationId, staleReason);
-    }
+    if (this.openDelegates)
+      this.openDelegates =
+        coordination.settleOpenDelegates((taskId) =>
+          this.writableTask(taskId),
+        ) > 0;
 
     for (const task of domain.readyTasksWithLead()) {
-      if (!this.writableTask(String(task.id))) continue;
       const taskId = String(task.id);
-      const route = domain.routing(String(task.projectId));
-      // A lead that has only had draft turns has not started: routing runs as for any task.
-      const taskAssignments = domain.routingAssignments(taskId);
-      if (taskAssignments.length > 0) continue;
-      if (Number(route.enabled) !== 1) {
+      if (!this.writableTask(taskId)) continue;
+      if (domain.assignments(taskId).length === 0)
         domain.ensureLeadAssignment(taskId);
-        continue;
-      }
-      if (!domain.admission(taskId).eligible || state.taskHold(taskId))
-        continue;
-      const leadBinding = domain.ensureLeadBinding(taskId);
-      if (!leadBinding) continue;
-
-      const projectId = String(task.projectId);
-      const currentTask = domain.task(taskId);
-      const candidates = domain
-        .routingCandidates(projectId)
-        .map((candidate) => ({
-          profileId: String(candidate.profileId),
-          name: String(candidate.name),
-          capabilities: String(candidate.capabilities),
-          profileRevision: Number(candidate.profileRevision),
-        }));
-      const snapshot: RoutingSnapshot = {
-        projectId,
-        taskId,
-        taskVersion: Number(currentTask.version),
-        guidanceRevision: Number(route.version),
-        brief: String(currentTask.outcome),
-        findings: "",
-        guidance: String(route.guidance),
-        candidates,
-      };
-      const existingAttempt = routingAttempts.operation(
-        projectId,
-        taskId,
-        snapshot.taskVersion,
-      );
-      if (existingAttempt?.status === "stale") continue;
-      if (
-        existingAttempt &&
-        JSON.stringify(existingAttempt.snapshot) !== JSON.stringify(snapshot)
-      ) {
-        routingAttempts.markStale(
-          existingAttempt.operationId,
-          this.routingStaleReason(domain, state, existingAttempt.snapshot) ??
-            "domain-disposition-rejected",
-        );
-        continue;
-      }
-      const attempt =
-        existingAttempt ?? routingAttempts.ensureOperation(snapshot);
-      if (attempt.status === "stale") continue;
-
-      let outcome: RoutingOutcome;
-      if (candidates.length === 0) {
-        outcome = routingAttempts.completeFallback(attempt.operationId, {
-          kind: "lead-review",
-          reason: "no-candidates",
-          requestedModel: routingModel,
-        });
-      } else if (!snapshot.brief.trim()) {
-        outcome = routingAttempts.completeFallback(attempt.operationId, {
-          kind: "lead-review",
-          reason: "missing-context",
-          requestedModel: routingModel,
-        });
-      } else {
-        const credentialReference =
-          domain.routingCredentialReference(projectId);
-        const client =
-          this.options.routingClient === undefined
-            ? routingClientFromEnvironment(credentialReference)
-            : (this.options.routingClient ?? undefined);
-        if (!route.credentialAvailable || !client) {
-          outcome = routingAttempts.completeFallback(attempt.operationId, {
-            kind: "lead-review",
-            reason: "missing-credentials",
-            requestedModel: routingModel,
-          });
-        } else {
-          const cacheKey =
-            this.options.routingClient === undefined
-              ? (credentialReference ?? "missing-credential-reference")
-              : "injected-routing-client";
-          let coordinator = this.routingCoordinators.get(cacheKey);
-          if (!coordinator) {
-            coordinator = new RoutingCoordinator(routingAttempts, client);
-            this.routingCoordinators.set(cacheKey, coordinator);
-          }
-          try {
-            const routingCoordinator = coordinator;
-            outcome = await this.withProjectWrite(projectId, "callback", () =>
-              routingCoordinator.route(snapshot),
-            );
-          } catch (error) {
-            if (error instanceof RoutingOperationStaleError) continue;
-            throw error;
-          }
-        }
-      }
-
-      const staleReason = this.routingStaleReason(domain, state, snapshot);
-      if (staleReason) {
-        routingAttempts.markStale(attempt.operationId, staleReason);
-        continue;
-      }
-      const disposition =
-        outcome.kind === "assigned"
-          ? "assigned"
-          : `lead-review:${outcome.reason}`;
-      let recorded: ReturnType<DomainStore["recordRouting"]>;
-      try {
-        recorded = domain.recordRouting(
-          {
-            id: attempt.operationId,
-            projectId,
-            taskId,
-            taskVersion: snapshot.taskVersion,
-            assignmentId:
-              outcome.kind === "assigned" ? attempt.operationId : null,
-            candidateRevisions: Object.fromEntries(
-              candidates.map((candidate) => [
-                candidate.profileId,
-                candidate.profileRevision,
-              ]),
-            ),
-            guidanceRevision: snapshot.guidanceRevision,
-            model: outcome.requestedModel,
-            question:
-              "Choose the best eligible initial assignee, or return for lead review.",
-            judgment: JSON.stringify(outcome),
-            disposition,
-            resultDestination: "lead:task",
-            brief: snapshot.brief,
-            ...(outcome.kind === "assigned"
-              ? {
-                  assignment: {
-                    profileId: outcome.profileId,
-                    brief: snapshot.brief,
-                    requesterAssignmentId: null,
-                  },
-                }
-              : {}),
-          },
-          () => !state.taskHold(taskId),
-        );
-      } catch (error) {
-        const staleReason =
-          this.routingStaleReason(domain, state, snapshot) ??
-          (error instanceof DomainStaleDispositionError
-            ? error.reason === "external-admission"
-              ? "task-held"
-              : "domain-disposition-rejected"
-            : undefined);
-        if (!staleReason) throw error;
-        routingAttempts.markStale(attempt.operationId, staleReason);
-        continue;
-      }
-      if (outcome.kind === "lead-review") {
-        const leadAssignment = domain.ensureLeadAssignment(taskId);
-        if (!leadAssignment)
-          throw new Error("Routing fallback requires a configured task lead");
-        coordination.ensureRoutingFallbackEvent({
-          routingOperationId: String(recorded.id),
-          taskId,
-          recipientAssignmentId: String(leadAssignment.id),
-          brief: snapshot.brief,
-          reason: outcome.reason,
-          evidence: JSON.stringify(outcome),
-        });
-      }
     }
-    /**
-     * With routing on, a lead that has only had draft turns waits for the routing decision.
-     * After a fallback it runs once an event is pending; after a routed assignment, only once
-     * the routed result arrives, so the worker runs first and the lead sees its answers with it.
-     */
-    const draftOnlyLeadWaits = (
-      assignment: ReturnType<DomainStore["assignment"]>,
-    ): boolean => {
-      if (
-        Number(domain.routing(String(assignment.projectId)).enabled) !== 1 ||
-        !domain
-          .leadBindings()
-          .some((lead) => lead.assignmentId === assignment.id) ||
-        !store.hasOnlyDraftTurns(String(assignment.id))
-      )
-        return false;
-      const disposition = domain.routingDisposition(String(assignment.taskId));
-      if (disposition === null) return true;
-      const pending = coordination.pendingEvents(String(assignment.id));
-      return disposition === "assigned"
-        ? !pending.some((event) => event.eventType === "assignment-result")
-        : pending.length === 0;
-    };
     for (const assignment of domain.pendingAssignments()) {
       if (!this.writableTask(String(assignment.taskId))) continue;
       const taskId = String(assignment.taskId);
@@ -10333,7 +9961,6 @@ export class StandaloneService {
           continue;
       }
       if (queries.hasWork(initialWorkId)) continue;
-      if (draftOnlyLeadWaits(assignment)) continue;
       const queued = coordination
         .queuedDeliveries()
         .find((item) => item.recipientAssignmentId === assignmentId);
@@ -10486,7 +10113,6 @@ export class StandaloneService {
       }
       const task = domain.task(String(assignment.taskId));
       if (!this.writableTask(String(task.id))) continue;
-      if (draftOnlyLeadWaits(assignment)) continue;
       if (
         (assignment.state !== "pending" && assignment.state !== "running") ||
         (Number(task.ready) !== 1 &&
@@ -10769,19 +10395,11 @@ export class StandaloneService {
       ? "Assignment role: project lead. You are accountable for coordinating this task, reviewing its results, and deciding whether to request completion."
       : "Assignment role: project assignee. The project lead remains accountable for coordinating this task and reviewing its results before completion. Report your result and durable next action through cab.";
     const project = domain.project(projectId);
-    const profileIds = new Set([
-      ...(project.leadProfileId ? [String(project.leadProfileId)] : []),
-      ...domain.routingCandidates(projectId).map((p) => String(p.profileId)),
-    ]);
     const coordinationContext = JSON.stringify({
       taskId: binding.taskId,
       projectId,
       assignmentId: binding.assignmentId,
       leadProfileId: project.leadProfileId,
-      permittedProfiles: [...profileIds]
-        .map((id) => domain.profile(id))
-        .filter((p) => !p.revoked)
-        .map((p) => ({ id: p.id, name: p.name, summary: p.summary })),
       deliveryPolicy,
     });
     const capture = (() => {
@@ -12819,10 +12437,9 @@ export class StandaloneService {
         ...fixtureValues,
         ...domain.projects().flatMap((p) => {
           const id = String(p.id);
-          return [
-            domain.routingCredentialReference(id),
+          return credentialReferenceValues(
             this.current?.deliveryStore.configuration(id).credentialRef,
-          ].flatMap((ref) => credentialReferenceValues(ref));
+          );
         }),
       ];
       return this.redactionExclusions(values);
