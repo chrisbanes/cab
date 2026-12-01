@@ -13,6 +13,22 @@ export const feedbackReferenceSchema = z
   })
   .strict()
   .refine((v) => Object.keys(v).length > 0);
+/**
+ * The types a result may name for a file it produced. Images show inline, text types as text,
+ * and PDF and `application/octet-stream` (anything else) as a download.
+ */
+export const artifactFileMimes = [
+  "image/png",
+  "image/jpeg",
+  "image/gif",
+  "image/webp",
+  "text/plain",
+  "text/markdown",
+  "text/csv",
+  "application/json",
+  "application/pdf",
+  "application/octet-stream",
+] as const;
 export const reviewMetadataSchema = z
   .object({
     sourceId: uuid.optional(),
@@ -66,7 +82,7 @@ export const reviewMetadataSchema = z
               .object({
                 relativePath: z.string().min(1).max(2000),
                 sha256: z.string().regex(/^[a-f0-9]{64}$/),
-                mime: z.enum(["image/png", "image/jpeg"]),
+                mime: z.enum(artifactFileMimes),
                 size: z.number().int().min(1).max(5000000),
               })
               .strict()

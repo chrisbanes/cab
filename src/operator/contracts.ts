@@ -95,6 +95,7 @@ import {
   questionPayloadLimit,
 } from "../core/question-forms.js";
 import {
+  artifactFileMimes,
   feedbackReferenceSchema,
   taskReviewReadSchema,
 } from "../core/task-review-contracts.js";
@@ -1551,6 +1552,21 @@ const result = z
           .strict(),
       )
       .max(20),
+    /** The workspace the result ran in was removed, so files it never committed are gone. */
+    workspaceRemoved: z.boolean().optional(),
+    /** The type and size of each file the result references, by artifact; its path is never read here. */
+    files: z
+      .array(
+        z
+          .object({
+            artifactId: uuid,
+            mime: z.enum(artifactFileMimes),
+            size: z.number().int().min(1).max(5000000),
+          })
+          .strict(),
+      )
+      .max(64)
+      .optional(),
   })
   .strict();
 const sandboxEscalationSchema = z

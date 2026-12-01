@@ -134,6 +134,12 @@ const API_HEADERS = {
   "content-security-policy":
     "default-src 'none'; script-src 'self'; worker-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; form-action 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'",
 };
+/** Workspace bytes never render as a page: images load through `<img>`, everything else downloads. */
+const artifactFileHeaders = {
+  "content-disposition": "attachment",
+  "content-security-policy":
+    "default-src 'none'; frame-ancestors 'none'; sandbox",
+};
 
 function writeJson(
   response: ServerResponse,
@@ -936,6 +942,7 @@ export class LocalOperatorHttp {
           ...headers,
           "content-type": data.type,
           "x-content-type-options": "nosniff",
+          ...artifactFileHeaders,
           "x-cab-evidence-source": data.source,
           "x-cab-sha256": data.sha256,
         });
@@ -1059,6 +1066,7 @@ export class LocalOperatorHttp {
             ...API_HEADERS,
             "content-type": file.type,
             "x-content-type-options": "nosniff",
+            ...artifactFileHeaders,
             "x-cab-evidence-source": file.source,
             "x-cab-sha256": file.sha256,
           });

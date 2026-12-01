@@ -1203,6 +1203,7 @@ export class OperatorApi {
     if (sourcePath) return sourcePath;
     if (
       (item.mime?.startsWith("text/") ||
+        item.mime === "application/json" ||
         item.mime === "application/json; charset=utf-8" ||
         item.mime === "application/sql; charset=utf-8") &&
       !isDisclosable(bytes.toString("utf8"), policy.excluded)
@@ -4677,6 +4678,17 @@ export class OperatorApi {
             dirty,
           }),
         ),
+        workspaceRemoved:
+          this.service.resultWorkspace(taskId, r.workId)?.state === "archived",
+        // Type and size only: a file's path stays behind the artifact read.
+        files: (
+          this.service.taskReview().result(taskId, r.resultId)?.metadata
+            .artifacts ?? []
+        ).flatMap(({ artifactId, label, file }) =>
+          file && excluded !== undefined && this.disclosable(label, excluded)
+            ? [{ artifactId, mime: file.mime, size: file.size }]
+            : [],
+        ),
       })),
       unresolvedResults: view.unresolvedResults.map((u) => {
         const a = assignments.find((a) => a.id === u.assignmentId);
@@ -7224,6 +7236,9 @@ export class OperatorApi {
         location.originRoot,
         policy,
       )) ||
+      // PDFs and other downloads carry text too; only images are exempt from the value check.
+      (!file.type.startsWith("image/") &&
+        !isDisclosable(file.body.toString("utf8"), policy.excluded)) ||
       !this.sameRetainedPolicy(
         await this.retainedEvidencePolicy(taskId),
         policy,
