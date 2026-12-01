@@ -1497,6 +1497,13 @@ export class DeliveryCoordinator {
     taskId: string,
     completing = false,
   ): Promise<void> {
+    // Most tasks have none open: they take no project-write lease.
+    if (
+      !this.store
+        .changeRequests(taskId)
+        .some((r) => r.observation.state === "OPEN")
+    )
+      return Promise.resolve();
     const run = async (current: () => boolean) => {
       for (const request of this.store.changeRequests(taskId)) {
         if (
