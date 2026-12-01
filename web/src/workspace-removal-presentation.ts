@@ -22,8 +22,7 @@ export const workspaceRemovalCopy = {
     "The workspace's Claude temporary directory",
   ],
   stays: [
-    "The item branch at its pushed commit in each repository",
-    "Change requests",
+    "The branches the agent pushed, and its change requests",
     "Results, readable from their commits",
     "Conversations and item records",
   ],
@@ -32,8 +31,13 @@ export const workspaceRemovalCopy = {
   confirm: "Remove workspace",
   sending: "Removing…",
   recorded:
-    "Workspace removed. The item branch, results and conversations remain.",
+    "Workspace removed. The pushed branches, results and conversations remain.",
   conflict: "Not removed: the item or its workspace changed since it was read.",
+  /** Offered only after cab refused for unpushed work it listed, each repository with a base to return to. */
+  discard: "Discard unpushed work and remove",
+  discardHeading: "Unpushed work a discard deletes",
+  discardNote:
+    "Discarding deletes these commits with the workspace; they cannot be recovered. Cancel keeps the workspace and its work.",
 } as const;
 
 /**

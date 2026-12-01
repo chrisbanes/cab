@@ -687,6 +687,7 @@ export function maintenanceReason(reason: string): WorkspaceMaintenanceReason {
   const table: Array<[RegExp, WorkspaceMaintenanceReason]> = [
     [/^Only a done or cancelled task/, "task-open"],
     [/^Pushing .* was refused/, "push-refused"],
+    [/[Cc]ommitted work no change request/, "unpushed"],
     [
       /unfinished maintenance|Workspace removal stopped|interrupted/i,
       "maintenance-held",

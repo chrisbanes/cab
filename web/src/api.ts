@@ -27,6 +27,8 @@ export class ClientError extends Error {
     readonly credentialReason?: z.infer<typeof sourceCredentialReasonSchema>,
     /** The service's public message; only a few refusals show it verbatim. */
     readonly publicMessage?: string,
+    /** A workspace removal refused for unpushed work the operator may discard. */
+    readonly unpushed?: readonly { repositoryId: string; head: string }[],
   ) {
     super(code);
   }
@@ -40,6 +42,7 @@ export type CommandState =
       fieldPaths?: readonly string[];
       credentialReason?: z.infer<typeof sourceCredentialReasonSchema>;
       message?: string;
+      unpushed?: readonly { repositoryId: string; head: string }[];
     };
 export class OperatorClient {
   private authenticationGeneration = 0;
@@ -102,6 +105,7 @@ export class OperatorClient {
         error.success ? (error.data.error.fieldPaths ?? []) : [],
         error.success ? error.data.error.credentialReason : undefined,
         error.success ? error.data.error.message : undefined,
+        error.success ? error.data.error.unpushed : undefined,
       );
     }
     const value = schema.safeParse(body);
@@ -323,6 +327,7 @@ export class OperatorClient {
         fieldPaths: e.fieldPaths,
         ...(e.credentialReason ? { credentialReason: e.credentialReason } : {}),
         ...(e.publicMessage ? { message: e.publicMessage } : {}),
+        ...(e.unpushed ? { unpushed: e.unpushed } : {}),
       };
     }
   }

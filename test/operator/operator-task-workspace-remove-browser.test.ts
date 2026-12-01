@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { chromium, type Browser, type Page } from "playwright";
 import { browserSuite } from "../fixtures/browser-diagnostics.js";
 import { completedLead } from "../fixtures/completed-lead.js";
@@ -33,8 +35,7 @@ const goes = [
   "The workspace's Claude temporary directory",
 ];
 const stays = [
-  "The item branch at its pushed commit in each repository",
-  "Change requests",
+  "The branches the agent pushed, and its change requests",
   "Results, readable from their commits",
   "Conversations and item records",
 ];
@@ -63,6 +64,53 @@ test("Remove workspace confirms what goes and stays, survives a lost reply and n
   const stale = await seedReviewTask(f, "Stale project", "Stale task");
   finish(f, stale.taskId);
   const held = await seedReviewTask(f, "Held project", "Held task");
+  // A task whose committed work no change request holds.
+  const git = (cwd: string, ...args: string[]) =>
+    execFileSync(
+      "git",
+      [
+        "-C",
+        cwd,
+        "-c",
+        "user.name=U",
+        "-c",
+        "user.email=u@example.invalid",
+        ...args,
+      ],
+      { env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null" } },
+    );
+  // Enough repositories with long IDs that the refusal's 256-character message is truncated.
+  const repositoryIds = Array.from({ length: 6 }, (_, index) =>
+    `R_kgDOLongRepositoryIdentifier${index + 1}`.padEnd(48, "x"),
+  );
+  const sources = repositoryIds.map((repositoryId) => {
+    const source = join(f.directory, `unpushed-${repositoryId}`);
+    mkdirSync(source);
+    git(source, "init", "--quiet", "--initial-branch=main");
+    writeFileSync(join(source, "README.md"), "base\n");
+    git(source, "add", ".");
+    git(source, "commit", "--quiet", "-m", "base");
+    return { repositoryId, path: source, ref: "main" };
+  });
+  const unpushed = await seedReviewTask(
+    f,
+    "Unpushed project",
+    "Unpushed task",
+    undefined,
+    sources,
+  );
+  const unpushedWorkspace = (await f.service.taskWorkspace(unpushed.taskId))!;
+  const heads = unpushedWorkspace.repositories.map((r) => {
+    writeFileSync(join(r.workspacePath, "work.txt"), "work\n");
+    git(r.workspacePath, "add", "work.txt");
+    git(r.workspacePath, "commit", "--quiet", "-m", "work");
+    return {
+      repositoryId: r.repositoryId,
+      head: git(r.workspacePath, "rev-parse", "HEAD").toString().trim(),
+    };
+  });
+  const worktree = unpushedWorkspace.repositories[0]!.workspacePath;
+  finish(f, unpushed.taskId);
   finish(f, held.taskId);
   f.seedPersistedState((db) =>
     db
@@ -147,7 +195,7 @@ test("Remove workspace confirms what goes and stays, survives a lost reply and n
     .click();
   await dialog(page)
     .getByText(
-      "Workspace removed. The item branch, results and conversations remain.",
+      "Workspace removed. The pushed branches, results and conversations remain.",
     )
     .waitFor();
   assert.equal(commands.length, 2);
@@ -213,6 +261,77 @@ test("Remove workspace confirms what goes and stays, survives a lost reply and n
   assert.equal(commands.at(-1)?.workspaceId, first.workspaceId);
   assert.equal(existsSync(next.path), true);
   assert.equal((await f.service.taskWorkspace(stale.taskId))?.state, "ready");
+
+  // Unpushed work: the dialog lists every repository and full HEAD the discard would send, even
+  // where the refusal message is truncated, and only an explicit choice sends it.
+  await page.goto(`${web.origin}/tasks/${unpushed.taskId}`);
+  const list = dialog(page).locator("[data-unpushed-list]");
+  const refuseUnpushed = async () => {
+    await trigger(page).click();
+    await dialog(page)
+      .getByRole("button", { name: "Remove workspace" })
+      .click();
+    await dialog(page)
+      .getByText(/^Workspace not removed: Committed work no change request/)
+      .waitFor();
+    await list.waitFor();
+  };
+  await refuseUnpushed();
+  assert.match(
+    await dialog(page)
+      .getByText(/^Workspace not removed: Committed work no change request/)
+      .innerText(),
+    /…$/,
+  );
+  assert.deepEqual(
+    await list.locator("li").allInnerTexts(),
+    heads.map((h) => `${h.repositoryId} at ${h.head}`),
+  );
+  const discard = dialog(page).getByRole("button", {
+    name: "Discard unpushed work and remove",
+  });
+  // The list and its warning describe the discard button.
+  assert.equal(
+    await discard.evaluate(
+      (b) =>
+        document
+          .getElementById(b.getAttribute("aria-describedby") ?? "")
+          ?.hasAttribute("data-unpushed-list") ?? false,
+    ),
+    true,
+  );
+  await list
+    .getByText(
+      "Discarding deletes these commits with the workspace; they cannot be recovered. Cancel keeps the workspace and its work.",
+    )
+    .waitFor();
+  assert.equal(commands.at(-1)?.discardUnpushed, undefined);
+  // Cancel keeps the workspace and its work, and sends nothing more.
+  const sentBeforeCancel = commands.length;
+  await dialog(page).getByRole("button", { name: "Cancel" }).click();
+  await dialog(page).waitFor({ state: "detached" });
+  assert.equal(commands.length, sentBeforeCancel);
+  assert.equal(existsSync(worktree), true);
+  assert.equal(
+    (await f.service.taskWorkspace(unpushed.taskId))?.state,
+    "ready",
+  );
+  await refuseUnpushed();
+  await discard.click();
+  await dialog(page)
+    .getByText(
+      "Workspace removed. The pushed branches, results and conversations remain.",
+    )
+    .waitFor();
+  assert.deepEqual(commands.at(-1), {
+    type: "task.workspace.remove",
+    key: commands.at(-1)?.key,
+    taskId: unpushed.taskId,
+    workspaceId: unpushedWorkspace.workspaceId,
+    discardUnpushed: heads,
+  });
+  assert.equal(existsSync(worktree), false);
+  await dialog(page).getByRole("button", { name: "Close" }).click();
 
   // Phone: the action is in Task actions, and a live refusal keeps the dialog with its reason.
   await page.setViewportSize({ width: 390, height: 844 });

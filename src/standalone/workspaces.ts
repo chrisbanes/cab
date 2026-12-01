@@ -268,10 +268,29 @@ export interface RemovalBranch {
   outsideHeadSha: string | null;
 }
 
+/** A branch head the task's agent pushed and registered as a change request. */
+export interface PushedHead {
+  branch: string;
+  commit: string;
+}
+
+/** A repository's HEAD holding committed work no registered change request holds. */
+export interface UnpushedHead {
+  repositoryId: string;
+  head: string;
+}
+
 /** Facts the service derived for removal; the manager proves the rest from Git and the disk. */
 export interface WorkspaceRemovalInput {
   workspaceId: string;
   branches: Readonly<Record<string, RemovalBranch | null>>;
+  /** Each repository's registered change request heads, which the agent pushed. */
+  pushedHeads: Readonly<Record<string, readonly PushedHead[]>>;
+  /**
+   * The unpushed HEADs the operator saw and chose to discard. A discard happens only when they are
+   * exactly the repositories that are unpushed now, at the same HEADs.
+   */
+  discardUnpushed?: readonly UnpushedHead[] | undefined;
   pendingResultWork: readonly PendingResultWork[];
   /** The caller's lease and settled facts, rechecked before and between destructive phases. */
   ownership: () => boolean;
@@ -280,8 +299,7 @@ export interface WorkspaceRemovalInput {
 type WorkspaceRemovalPlanRepository = {
   repositoryId: string;
   head: string;
-  /** Null: HEAD has committed work beyond its last push that must be pushed first. */
-  proof: WorkspaceRemovalProof | null;
+  proof: WorkspaceRemovalProof;
 };
 
 export type WorkspaceRemovalPlan =
@@ -290,7 +308,7 @@ export type WorkspaceRemovalPlan =
       binding: TaskWorkspaceBinding;
       repositories: WorkspaceRemovalPlanRepository[];
     }
-  | { outcome: "retained"; binding: TaskWorkspaceBinding; reason: string };
+  | Extract<WorkspaceCleanupResult, { outcome: "retained" }>;
 
 /** A result that recorded uncommitted changes; removal refuses until the work is committed or delivered. */
 export interface PendingResultWork {
@@ -313,6 +331,8 @@ export type WorkspaceCleanupResult =
       reason: string;
       /** cab's fixed code for the refusal, where the refusing site names one. */
       code?: MaintenanceRefusal;
+      /** Every unpushed repository and its HEAD, when the operator may discard them all. */
+      unpushed?: UnpushedHead[];
     };
 
 /** Trimmed: every effect settled after readback. Held: effects may have run; the journal says which. */
@@ -1114,8 +1134,9 @@ export class WorkspaceManager implements TaskWorkspaceLifecycle {
 
   /**
    * Proves, under the task lock, whether every repository can be removed: no tracked change or
-   * non-ignored untracked file, no outside head, and HEAD contained in its last push or provisioned
-   * base. A repository whose committed work descends from both still needs a push (`proof` null).
+   * non-ignored untracked file, and HEAD contained in a change request head its agent pushed and
+   * registered, or on its provisioned base. Committed work neither holds is retained as `unpushed`,
+   * unless the operator chose to discard it.
    */
   removalPlan(
     taskId: string,
@@ -1149,13 +1170,11 @@ export class WorkspaceManager implements TaskWorkspaceLifecycle {
         return this.retained(binding, reason);
       };
       const plan = await this.inspectRemoval(id, input);
-      if (plan.outcome === "retained") return refuse(plan.binding, plan.reason);
-      const unpushed = plan.repositories.find((r) => !r.proof);
-      if (unpushed)
-        return refuse(
-          plan.binding,
-          `${unpushed.repositoryId} has commits that are not on its task branch`,
-        );
+      // The check under the lock keeps its code and any unpushed list, so a discard stays offered.
+      if (plan.outcome === "retained") {
+        lifecycle.refuseOperation(owner, operationId, plan.reason);
+        return plan;
+      }
       const generation = lifecycle.current(id);
       const operation = lifecycle.operation(owner, operationId);
       if (
@@ -1303,6 +1322,8 @@ export class WorkspaceManager implements TaskWorkspaceLifecycle {
         checked.reason ?? "Workspace is not available for removal",
       );
     const repositories: WorkspaceRemovalPlanRepository[] = [];
+    const unpushed: (UnpushedHead & { base: string | null; branch: string })[] =
+      [];
     for (const repository of checked.repositories) {
       const { repositoryId } = repository;
       let scan: Awaited<ReturnType<WorkspaceManager["trimScan"]>>;
@@ -1357,12 +1378,33 @@ export class WorkspaceManager implements TaskWorkspaceLifecycle {
       const descends = async (older: string | null | undefined) =>
         !older || (await provedAncestor(git, older, head)) === true;
       const lastPushed = branch?.lastPushedSha ?? null;
-      // A head pushed outside cab, such as by the agent itself, that holds the work proves it kept.
+      // A change request head the agent pushed and registered, that holds the work, proves it kept.
+      let registered: PushedHead | undefined;
+      for (const pushed of input.pushedHeads[repositoryId] ?? [])
+        if (
+          /^[0-9a-f]{40}$/.test(pushed.commit) &&
+          (await contains(pushed.commit))
+        ) {
+          registered = pushed;
+          break;
+        }
+      // A head an earlier build saw pushed outside cab, that holds the work, also proves it kept.
       const outside =
         branch?.outsideHeadSha && /^[0-9a-f]{40}$/.test(branch.outsideHeadSha)
           ? branch.outsideHeadSha
           : null;
-      if (
+      if (registered)
+        repositories.push({
+          repositoryId,
+          head,
+          proof: {
+            kind: "pushed",
+            repositoryId,
+            branch: registered.branch,
+            commit: registered.commit,
+          },
+        });
+      else if (
         branch &&
         outside &&
         outside !== absentBranchHead &&
@@ -1405,18 +1447,67 @@ export class WorkspaceManager implements TaskWorkspaceLifecycle {
             noTaskCommits: true,
           },
         });
-      else if (
-        repository.commit &&
-        (await descends(repository.commit)) &&
-        (await descends(lastPushed))
-      )
-        repositories.push({ repositoryId, head, proof: null });
-      else
+      else if (repository.commit && !(await descends(repository.commit)))
         return this.retained(
           checked,
-          `The history of ${repositoryId} does not provably follow its last push or provisioned base`,
+          `The history of ${repositoryId} does not provably follow its provisioned base`,
           "history",
         );
+      // Committed work no pushed head holds: kept unless the operator discards exactly what is listed.
+      else
+        unpushed.push({
+          repositoryId,
+          head,
+          base: repository.commit ?? null,
+          branch: repository.baseBranch ?? repository.ref,
+        });
+    }
+    const baseless = unpushed.filter((u) => !u.base);
+    // A discard names exactly the unpushed repositories, each at its current HEAD, and nothing else.
+    const discarded =
+      unpushed.length > 0 &&
+      !baseless.length &&
+      input.discardUnpushed?.length === unpushed.length &&
+      unpushed.every((u) =>
+        input.discardUnpushed?.some(
+          (d) => d.repositoryId === u.repositoryId && d.head === u.head,
+        ),
+      );
+    if (discarded)
+      for (const u of unpushed)
+        repositories.push({
+          repositoryId: u.repositoryId,
+          head: u.head,
+          proof: {
+            kind: "discarded",
+            repositoryId: u.repositoryId,
+            branch: u.branch,
+            commit: u.base!,
+            discardedHead: u.head,
+          },
+        });
+    else if (unpushed.length) {
+      const named = unpushed
+        .map((u) => `${u.repositoryId} at ${u.head.slice(0, 12)}`)
+        .join(", ");
+      return {
+        ...this.retained(
+          checked,
+          baseless.length
+            ? `Committed work no change request its agent registered holds: ${named}. ${baseless.map((u) => u.repositoryId).join(", ")} recorded no base commit, so it cannot be discarded: push it and register the change request`
+            : `${input.discardUnpushed ? "The unpushed work changed since it was shown; nothing was discarded. " : ""}Committed work no change request its agent registered holds: ${named}. Push it and register the change request, or discard it`,
+          "unpushed",
+        ),
+        // Offered only when every unpushed repository has a base to return to.
+        ...(baseless.length
+          ? {}
+          : {
+              unpushed: unpushed.map(({ repositoryId, head }) => ({
+                repositoryId,
+                head,
+              })),
+            }),
+      };
     }
     for (const work of input.pendingResultWork) {
       const repository = checked.repositories.find(

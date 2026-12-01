@@ -43,8 +43,7 @@ test("the removal confirmation states exactly what goes, what stays and that it 
     "The workspace's Claude temporary directory",
   ]);
   assert.deepEqual(workspaceRemovalCopy.stays, [
-    "The item branch at its pushed commit in each repository",
-    "Change requests",
+    "The branches the agent pushed, and its change requests",
     "Results, readable from their commits",
     "Conversations and item records",
   ]);

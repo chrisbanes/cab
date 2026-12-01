@@ -27,6 +27,8 @@ export class CliError extends Error {
       fix?: string;
       /** True only when the failure proves the request never reached the service. */
       notSent?: boolean;
+      /** A workspace removal refused for unpushed work the operator may discard. */
+      unpushed?: readonly { repositoryId: string; head: string }[];
     } = {},
   ) {
     super(message);

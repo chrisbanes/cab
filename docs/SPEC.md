@@ -1294,8 +1294,8 @@ Removal is a service operation that takes only the task and a trigger (manual,
 delivered retention, merged retention or disk limit); callers assert no safety fact
 and there is no force override. The operator reaches it through
 `task workspace-remove TASK_ID` and the task page's Remove workspace… action, both the
-authenticated, receipted `task.workspace.remove {key, taskId, workspaceId}` command,
-whose trigger is always manual. `workspaceId` fences the command to the workspace
+authenticated, receipted `task.workspace.remove {key, taskId, workspaceId,
+discardUnpushed?}` command, whose trigger is always manual. `workspaceId` fences the command to the workspace
 generation the operator confirmed: once the task has another workspace, the command is
 refused and never removes the newer one. The request and its operation identity are
 stored before anything runs, same-key requests run one at a time, and the same key
@@ -1306,12 +1306,22 @@ refused request may be sent again. A removal held part way is reported to the sa
 key with its operation ID; a new key gets the general reason that execution is not
 settled or the workspace is held. Neither runs it again until it is reconciled. The task page's
 confirmation lists what goes (each worktree with its ignored files, scratch, other
-workspace-root files and the Claude temporary base) and what stays (the task branch at
-its pushed commit, change requests, results and conversations), and says removal
-cannot be undone. The task read, task page and `task show` (an alias of `task get`)
+workspace-root files and the Claude temporary base) and what stays (the branches the
+agent pushed, its change requests, results and conversations), and says removal
+cannot be undone. A refusal for unpushed work lists every unpushed repository with
+its HEAD, and the error carries them as `unpushed`. When each of them has a provisioned
+base to return to, the confirmation offers "Discard unpushed work and remove", which
+sends the command again with `discardUnpushed` naming exactly those repositories and
+HEADs and warns that the listed commits cannot be recovered; Cancel keeps the workspace
+and its work. The CLI refusal prints the exact command, with
+`--discard-unpushed REPOSITORY=HEAD` once per listed repository. The service discards
+only when the named HEADs are exactly the repositories unpushed now, at the same HEADs;
+a HEAD that moved, or another repository that became unpushed, refuses with the new
+list and nothing is deleted. A repository whose binding recorded no base commit (from an
+earlier build) cannot be discarded: its refusal says so and offers no discard. The task read, task page and `task show` (an alias of `task get`)
 show the latest removal as "Workspace removed TIME (manual / delivered retention /
-merged retention / disk limit)" with each repository's pushed branch and commit or
-untouched base, and the latest trim as "Trimmed TIME (manual / idle limit / disk
+merged retention / disk limit)" with each repository's pushed branch and commit,
+untouched base, or the base it reprovisions at and the discarded HEAD, and the latest trim as "Trimmed TIME (manual / idle limit / disk
 limit)"; both records survive re-provisioning. These reads carry no paths or sizes.
 Removal, manual or automatic, applies only to a done or cancelled
 task. It takes the archival lease under its own operation identity and refuses unless
@@ -1320,20 +1330,22 @@ unsettled and no result's uncommitted changes are left neither committed nor
 delivered (see [Result workspace identity](#result-workspace-identity)). Every
 repository is checked before any is deleted: a modified, staged or deleted tracked
 file or an untracked file Git does not ignore refuses, ignored files do not, and a
-nested repository, submodule or task branch changed outside cab refuses. HEAD must
-equal or be an ancestor of the task branch's last push, or have no commits beyond its
-provisioned base, proved from rehashed commit objects rather than refs or a commit
-graph. Committed work beyond the last push is pushed first through normal delivery, as
-a service caller bound to the task, workspace generation, removal operation and policy
-version that may request only `branch.push`; the repository's push grant, its approval
-mode, the target-conflict check and outside-change refusal apply as for an agent, and
-the service gives no approval. A refused push keeps the whole workspace and names the
-delivery's reason; a push that already succeeded in another repository stays recorded
-and is not repeated. A removal push is recorded without restarting the delivered
-retention clock. Every repository is then proved again. Each worktree removal (never
+nested repository or submodule refuses. cab never pushes: HEAD must equal or be an
+ancestor of the head of a change request the task's agent pushed and registered in that
+repository (open or merged, as last read; a closed one's branch may be gone), or have
+no commits beyond its provisioned base, proved from rehashed commit objects rather than
+refs or a commit graph. Until branch delivery is removed, a task branch's outside head
+or last push that an earlier build recorded, and that holds HEAD, also proves the work
+kept. The proof uses the last stored read of each change request, not a fresh one. A
+workspace that pulled its base after its change request merged has HEAD beyond the
+merged head, so it stays `unpushed`; discarding is the way out. Committed work no such head holds keeps the whole workspace
+with the reason that it is unpushed (code `unpushed` on the Workspace maintenance Inbox
+item), until the agent pushes and registers it, or the operator removes the workspace
+with `discardUnpushed`; an automatic removal never discards. A discard records the
+repository's provisioned base branch and commit and the discarded HEAD. Each worktree removal (never
 forced), the root deletion and the Claude temporary base release are journaled before
 they run and settled only after readback shows them gone; the completed record, with
-each repository's pushed commit or base, and the archived binding are written
+each repository's pushed head, base or discard, and the archived binding are written
 together, and asking again returns that record. A failure or uncertain Git outcome
 after an effect started holds the workspace and the journal, keeps the lease and is
 never reported as removal; after a restart it stays held with nothing more deleted.
@@ -1342,9 +1354,9 @@ when it is provisioned again or for a turn that admission would accept, as after
 task is reopened. Before provisioning, admission checks the turn's task and assignment
 revisions and state, draft text, recovery continuation, previous work and its harness
 home, and any workspace the request already recorded; a turn refused there provisions
-nothing. Capacity, writer and submission checks follow provisioning, as for any turn. Each repository starts at its removal record's commit: the task branch's last
-confirmed push, or the provisioned base when it had no task commits, never a branch's
-current tip. The task keeps its repositories, each source must still match its
+nothing. Capacity, writer and submission checks follow provisioning, as for any turn. Each repository starts at its removal record's commit: the registered change
+request head that held its work, or the provisioned base when it had no task commits or
+its work was discarded, never a branch's current tip. The task keeps its repositories, each source must still match its
 recorded Git identity, and the project must still link each repository exactly, verified
 as a first workspace's links are, for a local or imported task. A
 commit missing from the managed repository is fetched from the recorded branch through

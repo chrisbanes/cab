@@ -448,8 +448,10 @@ _Avoid_: Archive; Project archive is restorable
 
 **Workspace removal**:
 The irreversible deletion of a done or cancelled task's whole workspace and its owned
-Claude temporary base, once cab has proved every repository delivered or still at its
-provisioned base. Task branches, change requests, results and conversations remain.
+Claude temporary base, once cab has proved every repository's work held by a change
+request its agent pushed and registered, or still at its provisioned base; the operator
+may instead discard unpushed work. Pushed branches, change requests, results and
+conversations remain.
 The operator starts it with `task workspace-remove` or the task page's Remove workspace…
 action, and the automatic maintenance pass under the delivered, merged and disk limits;
 cab derives every check itself. Work admitted afterwards gets a new

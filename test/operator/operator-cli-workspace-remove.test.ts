@@ -81,7 +81,10 @@ test("task workspace-remove validates its arguments and accepts no override", as
     assert.equal(r.code, 2, `${args.join(" ")}: ${r.err}${r.out}`);
   }
   const help = await o.h.run(["--help", "--all"]);
-  assert.match(help.out, /task workspace-remove TASK_ID \[--request-id UUID\]/);
+  assert.match(
+    help.out,
+    /task workspace-remove TASK_ID \[--discard-unpushed REPOSITORY=HEAD \.\.\.\] \[--request-id UUID\]/,
+  );
   assert.match(help.out, /task show TASK_ID \[--connection NAME\]/);
   assert.match(
     help.out,
@@ -139,7 +142,7 @@ test("task workspace-remove sends only the task and its current workspace and pr
   );
   assert.match(
     r.out,
-    /The task branch, change requests, results and conversations remain\. A later turn gets a new workspace\./,
+    /Pushed branches, change requests, results and conversations remain\. A later turn gets a new workspace\./,
   );
   assert.doesNotMatch(r.out, /archiv/i);
   assert.equal(r.out.includes(binding.path), false);
@@ -190,6 +193,81 @@ test("task workspace-remove reports a refusal with its reason and records nothin
   assert.equal(
     startedOf(o.s.f.service).workspaceBindings.get(o.s.taskId)?.state,
     "ready",
+  );
+});
+
+test("task workspace-remove discards only the unpushed HEADs its refusal listed", async (t) => {
+  const o = await startCliOperator(t);
+  const { binding, base } = await workspace(o);
+  const worktree = binding.repositories[0]!.workspacePath;
+  writeFileSync(join(worktree, "work.txt"), "work\n");
+  git(worktree, "add", "work.txt");
+  git(worktree, "commit", "--quiet", "-m", "work");
+  const head = git(worktree, "rev-parse", "HEAD");
+  const kept = await o.h.run([
+    "task",
+    "workspace-remove",
+    o.s.taskId,
+    "--connection",
+    "rw",
+  ]);
+  assert.equal(kept.code, 4, kept.err + kept.out);
+  assert.match(
+    kept.err,
+    /Workspace not removed: Committed work no change request its agent registered holds: R1 at [0-9a-f]{12}/,
+  );
+  // The refusal prints the exact discard of what it listed.
+  assert.match(
+    kept.err,
+    new RegExp(
+      `cab task workspace-remove ${o.s.taskId} --discard-unpushed R1=${head}`,
+    ),
+  );
+  assert.equal(existsSync(worktree), true);
+  for (const value of ["R1", `R1=${head.slice(0, 12)}`, `=${head}`]) {
+    const usage = await o.cli("rw", [
+      "task",
+      "workspace-remove",
+      o.s.taskId,
+      "--discard-unpushed",
+      value,
+    ]);
+    assert.equal(usage.code, 2, value);
+  }
+  const sent = counting();
+  const r = await o.h.run(
+    [
+      "task",
+      "workspace-remove",
+      o.s.taskId,
+      "--discard-unpushed",
+      `R1=${head}`,
+      "--connection",
+      "rw",
+    ],
+    { fetch: sent.fetch },
+  );
+  assert.equal(r.code, 0, r.err + r.out);
+  assert.deepEqual(JSON.parse(sent.posts[0]!).discardUnpushed, [
+    { repositoryId: "R1", head },
+  ]);
+  assert.match(
+    r.out,
+    new RegExp(
+      `Evidence:\\n  R1: unpushed work at ${head} discarded by the operator; reprovisions at main ${base}`,
+    ),
+  );
+  assert.equal(existsSync(worktree), false);
+  const show = await o.h.run([
+    "task",
+    "show",
+    o.s.taskId,
+    "--connection",
+    "ro",
+  ]);
+  assert.match(
+    show.out,
+    new RegExp(`R1: unpushed work at ${head} discarded by the operator`),
   );
 });
 

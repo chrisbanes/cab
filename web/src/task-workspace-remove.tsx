@@ -1,5 +1,5 @@
 import { randomUUID } from "./browser-crypto.js";
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import {
   type OperatorCommand,
   operatorCommandSchema,
@@ -45,7 +45,12 @@ export function RemoveWorkspace({
 }) {
   const [open, setOpen] = useState(false),
     [confirmed, setConfirmed] = useState<string | null>(null),
-    [reason, setReason] = useState<string | null>(null);
+    [reason, setReason] = useState<string | null>(null),
+    // The unpushed HEADs the latest refusal listed: the only ones a discard may name.
+    [unpushed, setUnpushed] = useState<
+      readonly { repositoryId: string; head: string }[] | null
+    >(null);
+  const discardNoteId = useId();
   const safe = useRef<HTMLButtonElement>(null);
   const { entry, send, sending, outcome, uncertain, clear } = useCommandSend(
     client,
@@ -65,9 +70,12 @@ export function RemoveWorkspace({
   // The service's refusal reason, kept for this confirmation; a check of a lost reply reports it too.
   const submit = async (command?: OperatorCommand) => {
     setReason(null);
+    setUnpushed(null);
     const settled = await send(command);
     if (settled?.result.state === "conflict" && settled.result.message)
       setReason(settled.result.message);
+    if (settled?.result.state === "conflict" && settled.result.unpushed)
+      setUnpushed(settled.result.unpushed);
   };
   const close = () => {
     onOpenChange(false);
@@ -75,6 +83,7 @@ export function RemoveWorkspace({
     if (!uncertain) {
       clear();
       setReason(null);
+      setUnpushed(null);
     }
   };
   if (!offered && !open && !uncertain) return null;
@@ -139,7 +148,41 @@ export function RemoveWorkspace({
           // A refused confirmation is finished: reviewing closes it, so a new one names the current workspace.
           review={{ label: "Review current state", onClick: close }}
         />
+        {unpushed && !uncertain && confirmed && (
+          // The discard sends exactly these entries, so every one is shown in full.
+          <div role="note" id={discardNoteId} data-unpushed-list>
+            <h3 className="inspector-label">{copy.discardHeading}</h3>
+            <ul className="body">
+              {unpushed.map((u) => (
+                <li key={u.repositoryId}>
+                  {u.repositoryId} at <code>{u.head}</code>
+                </li>
+              ))}
+            </ul>
+            <p className="body">{copy.discardNote}</p>
+          </div>
+        )}
         <div className="stop-dialog-actions">
+          {unpushed && !uncertain && confirmed && (
+            <Button
+              variant="destructive"
+              disabled={Boolean(sending)}
+              aria-describedby={discardNoteId}
+              onClick={() =>
+                void submit(
+                  operatorCommandSchema.parse({
+                    type: "task.workspace.remove",
+                    key: randomUUID(),
+                    taskId,
+                    workspaceId: confirmed,
+                    discardUnpushed: unpushed,
+                  }),
+                )
+              }
+            >
+              {sending ? copy.sending : copy.discard}
+            </Button>
+          )}
           {outcome?.kind !== "recorded" &&
             outcome?.kind !== "conflict" &&
             !uncertain &&

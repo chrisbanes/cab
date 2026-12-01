@@ -10,6 +10,7 @@ import {
 } from "../operator/workspace-maintenance-copy.js";
 import { uuidArg } from "./browse.js";
 import { CliError } from "./connections.js";
+import { shellWord } from "./remedy.js";
 import { exactCommand } from "./configure.js";
 import {
   connectWrite,
@@ -100,9 +101,10 @@ export const taskWorkspaceCommands = new Map<string, WriteCommand>([
   [
     "task workspace-remove",
     {
-      usage: "task workspace-remove TASK_ID [--request-id UUID]",
+      usage:
+        "task workspace-remove TASK_ID [--discard-unpushed REPOSITORY=HEAD ...] [--request-id UUID]",
       positionals: 1,
-      flags: ["request-id"],
+      flags: ["request-id", "discard-unpushed"],
       async run(ctx) {
         const taskId = uuidArg(ctx.positionals[2] ?? "", "TASK_ID");
         const type = "task.workspace.remove";
@@ -116,7 +118,25 @@ export const taskWorkspaceCommands = new Map<string, WriteCommand>([
             "conflict",
             "This task has no workspace to remove; nothing was sent.",
           );
-        const command = { type, taskId, workspaceId };
+        // Only the HEADs a refusal listed: committed work no registered change request holds is
+        // lost for good, and the service refuses if any other is unpushed now.
+        const discard = (ctx.values["discard-unpushed"] ?? []).map((value) => {
+          const at = value.lastIndexOf("=");
+          const repositoryId = value.slice(0, at),
+            head = value.slice(at + 1);
+          if (at < 1 || !/^[0-9a-f]{40}$/.test(head))
+            throw new CliError(
+              "usage",
+              "--discard-unpushed takes REPOSITORY=HEAD, with the full HEAD a refusal listed.",
+            );
+          return { repositoryId, head };
+        });
+        const command = {
+          type,
+          taskId,
+          workspaceId,
+          ...(discard.length ? { discardUnpushed: discard } : {}),
+        };
         const scope = `task:${taskId}`;
         // Keyed by task and workspace: an unresolved attempt for this workspace is reused, and a
         // new workspace generation gets a new key.
@@ -168,6 +188,16 @@ export const taskWorkspaceCommands = new Map<string, WriteCommand>([
               command: exactCommand(command, key),
               freezeBody: true,
               match: isReceipt,
+            }).catch((error: unknown) => {
+              // A refusal for unpushed work names the exact discard of what it listed.
+              if (error instanceof CliError && error.extra.unpushed?.length)
+                error.extra.fix ??= `To discard the listed work for good, run: cab task workspace-remove ${taskId} ${error.extra.unpushed
+                  .map(
+                    (u) =>
+                      `--discard-unpushed ${shellWord(`${u.repositoryId}=${u.head}`)}`,
+                  )
+                  .join(" ")}`;
+              throw error;
             });
         const { request } = sent;
         // sendCommand accepted it only through `isReceipt`.
@@ -199,7 +229,7 @@ export const taskWorkspaceCommands = new Map<string, WriteCommand>([
           ],
           notes: [
             ...(evidence.length ? ["Evidence:", ...evidence] : []),
-            "The task branch, change requests, results and conversations remain. A later turn gets a new workspace.",
+            "Pushed branches, change requests, results and conversations remain. A later turn gets a new workspace.",
           ],
         });
       },

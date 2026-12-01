@@ -108,6 +108,14 @@ const removalProofSchema = z.discriminatedUnion("kind", [
     commit,
     noTaskCommits: z.literal(true),
   }),
+  /** The operator discarded committed work no pushed head held; `commit` is the provisioned base. */
+  z.strictObject({
+    kind: z.literal("discarded"),
+    repositoryId: identity,
+    branch: identity,
+    commit,
+    discardedHead: commit,
+  }),
 ]);
 const effectSchema = z.strictObject({
   effectId: z.uuid(),
@@ -558,8 +566,8 @@ export class WorkspaceLifecycleStore {
         .all()) {
         const { operationId } = z.object({ operationId: z.uuid() }).parse(raw);
         const operation = this.findOperation(operationId)!;
-        // Nothing was deleted yet: a push it made has its own delivery record, which blocks a
-        // later removal until reconciled, so the attempt need not hold the workspace.
+        // Nothing was deleted yet, so the attempt need not hold the workspace; a later removal
+        // proves every repository again.
         if (operation.state === "active" && !operation.effects.length)
           this.refuseOperation(
             operation,

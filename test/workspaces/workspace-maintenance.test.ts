@@ -737,7 +737,14 @@ test("service refusal text maps to fixed reason codes, never to its detail", () 
       "Pushing R1 to its task branch was refused: fatal: /private/path",
       "push-refused",
     ],
-    ["The history of R1 does not provably follow its last push", "history"],
+    [
+      "Committed work no change request its agent registered holds: R1 at 0123456789ab. Push it",
+      "unpushed",
+    ],
+    [
+      "The history of R1 does not provably follow its provisioned base",
+      "history",
+    ],
     [
       "The task has delivery actions whose outcome is not settled",
       "delivery-unsettled",
@@ -1837,7 +1844,7 @@ test("after a restart an unmeasurable root keeps the active item instead of reso
   );
 });
 
-test("a refused push is attempted once across passes on unchanged facts, with one operation row", async (t) => {
+test("unpushed work is kept across passes, with no removal operation and an `unpushed` Inbox blocker", async (t) => {
   const root = mkdtempSync(join(tmpdir(), "cab-maintenance-push-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const git = (cwd: string, ...args: string[]) =>
@@ -1893,12 +1900,13 @@ test("a refused push is attempted once across passes on unchanged facts, with on
     await w.pass();
     w.clock.offset += 60_000;
   }
-  assert.equal(operations().n, 1);
+  // Refused before any removal began: cab never pushes, so nothing is attempted.
+  assert.equal(operations().n, 0);
   const [item] = await w.maintenanceItems();
   assert.ok(item?.kind === "workspace-maintenance");
   assert.deepEqual(
     item.blockers.map((b) => [b.condition, b.reason]),
-    [["retention", "push-refused"]],
+    [["retention", "unpushed"]],
   );
   assert.equal(existsSync(worktree), true);
 });

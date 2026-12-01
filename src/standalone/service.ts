@@ -101,7 +101,6 @@ import {
   type OperatorDeliveryCaller,
   registerPrArgumentsSchema,
   type RuntimeDeliveryCaller,
-  type WorkspaceRemovalCaller,
 } from "../core/delivery.js";
 import { leadDeliveryGuidance } from "../core/delivery-guidance.js";
 import {
@@ -170,7 +169,6 @@ import type {
   WorkspaceMaintenanceAttention,
   WorkspaceMaintenanceReason,
 } from "../core/inbox-lifecycle.js";
-import { projectCleanupId } from "./project-cleanup-identities.js";
 import {
   type DraftingRun,
   DraftingRunStore,
@@ -438,6 +436,7 @@ import {
   type TaskWorkspaceBinding,
   type TaskWorkspaceRepository,
   type TaskWorkspaceRepositoryInput,
+  type UnpushedHead,
   type WorkspaceCleanupResult,
   type WorkspaceTrimResult,
   WorkspaceManager,
@@ -513,17 +512,6 @@ export function powerSupervisionEnabled(
     (power?.eventSource !== undefined || runtime.harness !== undefined)
   );
 }
-
-/** One removal attempt pushes an exact HEAD once: a replay names the same delivery operation. */
-const removalPushOperationId = (
-  removalOperationId: string,
-  repositoryId: string,
-  head: string,
-) =>
-  projectCleanupId(
-    "workspace-removal-push",
-    JSON.stringify([removalOperationId, repositoryId, head]),
-  );
 
 /** A synchronous throw from stop() becomes a rejection like any other. */
 const stopRuntime = (runtime: Runtime) =>
@@ -631,7 +619,11 @@ const draftingWorkspaceFailedReason = "The working copy could not be prepared";
 
 /** A workspace removal that recorded no receipt; its message names why, without paths redacted yet. */
 export class WorkspaceRemovalRefusedError extends Error {
-  constructor(message: string) {
+  constructor(
+    message: string,
+    /** Every unpushed repository and HEAD, when the operator may discard them all. */
+    readonly unpushed?: UnpushedHead[],
+  ) {
     super(message);
     this.name = "WorkspaceRemovalRefusedError";
   }
@@ -6161,9 +6153,10 @@ export class StandaloneService {
   /**
    * Removes a done or cancelled task's workspace once cab proves it safe: settled execution under
    * this operation's archival hold, no unsettled delivery or result work, clean repositories, and
-   * each HEAD on its task branch or provisioned base. Committed but unpushed work is pushed first
-   * through normal delivery. Callers name only the trigger; a replay after success returns the
-   * original record.
+   * each HEAD held by a change request head its agent pushed and registered, or on its provisioned
+   * base. Committed work no pushed head holds is kept, and the workspace with it, unless the operator
+   * chose to discard it. Callers name only the trigger; a replay after success returns the original
+   * record.
    */
   async removeTaskWorkspace(
     taskId: string,
@@ -6176,6 +6169,8 @@ export class StandaloneService {
       workspaceId: string;
       operationId: string;
       expected?: MaintenanceExpectation;
+      /** Manual only: the unpushed HEADs the operator saw and chose to discard. */
+      discardUnpushed?: readonly UnpushedHead[];
     },
   ): Promise<WorkspaceCleanupResult> {
     const cause = z
@@ -6201,7 +6196,6 @@ export class StandaloneService {
           workspaces,
           workspaceBindings,
           deliveryStore,
-          deliveryCoordinator,
           coordination,
         } = this.started();
         const lifecycle = new WorkspaceLifecycleStore(this.cache!);
@@ -6302,6 +6296,25 @@ export class StandaloneService {
                 deliveryStore.taskBranch(taskId, r.repositoryId) ?? null,
               ]),
             ),
+            pushedHeads: Object.fromEntries(
+              binding.repositories.map((r) => [
+                r.repositoryId,
+                // Open and merged requests: a closed one's branch may already be gone.
+                deliveryStore
+                  .changeRequests(taskId)
+                  .filter(
+                    (cr) =>
+                      cr.observation.repositoryId === r.repositoryId &&
+                      cr.observation.state !== "CLOSED",
+                  )
+                  .map((cr) => ({
+                    branch: cr.observation.headRef,
+                    commit: cr.observation.headSha,
+                  })),
+              ]),
+            ),
+            discardUnpushed:
+              cause === "manual" ? request?.discardUnpushed : undefined,
             pendingResultWork: coordination
               .pendingDirtyResultWork(taskId)
               .map((work) => ({
@@ -6336,66 +6349,6 @@ export class StandaloneService {
             trigger: cause,
             startedAt: Date.now(),
           });
-          // The archival hold, not the workspace lock, spans the push: delivery reads the workspace.
-          for (const repository of plan.repositories) {
-            if (repository.proof) continue;
-            if (!eligible()) {
-              lifecycle.refuseOperation(owner, operationId, changedReason);
-              return retained(binding, changedReason, "eligibility-changed");
-            }
-            const caller: WorkspaceRemovalCaller = {
-              actor: "service",
-              purpose: "workspace-removal",
-              projectId: String(domain.task(taskId).projectId),
-              taskId,
-              taskVersion,
-              workspaceId: binding.workspaceId,
-              removalOperationId: operationId,
-              policyVersion: deliveryStore.configuration(
-                String(domain.task(taskId).projectId),
-              ).version,
-            };
-            let refused: unknown;
-            const record = await deliveryCoordinator
-              .submit(
-                {
-                  operationId: removalPushOperationId(
-                    operationId,
-                    repository.repositoryId,
-                    repository.head,
-                  ),
-                  action: {
-                    kind: "branch.push",
-                    target: { repositoryId: repository.repositoryId },
-                    commitSha: repository.head,
-                  },
-                },
-                caller,
-                (error) => {
-                  refused = error;
-                },
-              )
-              .catch((error: unknown) => {
-                refused = error;
-                return undefined;
-              });
-            if (record?.state !== "confirmed-success") {
-              const why =
-                refused instanceof Error
-                  ? refused.message
-                  : (record?.observation?.reason ?? record?.state ?? "failed");
-              const reason =
-                record?.observation?.reason === "branch-outside-change"
-                  ? `Pushing ${repository.repositoryId} to its task branch was refused: the branch changed outside cab, which cab does not overwrite. Push the commits yourself, or reset the task to discard them.`
-                  : `Pushing ${repository.repositoryId} to its task branch was refused: ${why}`;
-              lifecycle.refuseOperation(owner, operationId, reason);
-              return retained(
-                workspaceBindings.get(taskId) ?? binding,
-                reason,
-                "push-refused",
-              );
-            }
-          }
           return stale(
             await workspaces.remove(taskId, {
               ...facts(),
@@ -6440,6 +6393,7 @@ export class StandaloneService {
     key: string;
     taskId: string;
     workspaceId: string;
+    discardUnpushed?: readonly UnpushedHead[] | undefined;
   }): Promise<WorkspaceRemoveReceipt> {
     this.domain().task(command.taskId);
     const id = `${command.taskId}:${command.key}`;
@@ -6462,6 +6416,7 @@ export class StandaloneService {
     key: string;
     taskId: string;
     workspaceId: string;
+    discardUnpushed?: readonly UnpushedHead[] | undefined;
   }): Promise<WorkspaceRemoveReceipt> {
     const { state, workspaceBindings } = this.started();
     const lifecycle = new WorkspaceLifecycleStore(this.cache!);
@@ -6495,6 +6450,9 @@ export class StandaloneService {
       result = await this.removeTaskWorkspace(command.taskId, "manual", {
         workspaceId: command.workspaceId,
         operationId,
+        ...(command.discardUnpushed
+          ? { discardUnpushed: command.discardUnpushed }
+          : {}),
       });
     } catch (error) {
       const ours = operation(operationId);
@@ -6514,6 +6472,7 @@ export class StandaloneService {
       result.outcome === "cleaned"
         ? "This workspace was already removed."
         : `Workspace not removed: ${result.reason}.`,
+      result.outcome === "retained" ? result.unpushed : undefined,
     );
   }
 
