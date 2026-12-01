@@ -229,12 +229,10 @@ Each of these is shown by a live run before the slices that depend on it:
    ([live record](../evidence/2026-12-01-claude-login-connectors-live.md)).
 3. A Codex turn calls a server from the service user's Codex configuration. This doesn't gate
    the first release.
-4. The background service reads the service user's Claude login reliably. Partly shown: the
-   installed service holds no token, and its own `claude` found a first-party login before and after a
-   restart. No turn under it is shown yet: power supervision held every turn
-   ([#1848](https://github.com/chrisbanes/cab/issues/1848)), and no login refresh happened
-   during the run. Sleep and wake is #1829
-   ([live record](../evidence/2026-12-01-claude-login-connectors-live.md)).
+4. The background service reads the service user's Claude login reliably. Shown: turns under
+   the installed service authenticated with that login after install, after a restart and after
+   the stored login was renewed, with no token in the service. Sleep and wake is #1829
+   ([live record](../evidence/2026-12-01-claude-login-installed-repeat-live.md)).
 
 ## Alternatives not chosen
 
