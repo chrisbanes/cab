@@ -68,9 +68,16 @@ export async function seedBrowseWorkspace(s: Service) {
       expectedVersion: Number(d.task(taskId).version),
       state,
     });
-  const alphaTaskIds = Array.from({ length: 119 }, (_, i) =>
-    create(alphaId, `Alpha work ${String(i).padStart(3, "0")}`),
-  );
+  // Yield between synchronous writes: an unbroken loop on a loaded machine outlasts the
+  // server's keep-alive window, and the next fetch reuses a socket the server then resets
+  // (ECONNRESET).
+  const alphaTaskIds: string[] = [];
+  for (let i = 0; i < 119; i++) {
+    alphaTaskIds.push(
+      create(alphaId, `Alpha work ${String(i).padStart(3, "0")}`),
+    );
+    await new Promise((resolve) => setImmediate(resolve));
+  }
   const alphaShared = create(alphaId, "Shared title");
   // Beta comes from the review seed: its own lead profile, a lead assignment and results.
   const beta = await seedReviewTask(s.f, "Beta", "Shared title");

@@ -41,8 +41,11 @@ export function CommentRecipients({
   }, [disabled]);
   const pickable = pickableRecipients(facts, selection);
   const lines = previewLines(facts, ids);
+  // The removed control held focus, so it falls to the body; a later move (typing in Reply) wins.
   const focusTrigger = () =>
-    requestAnimationFrame(() => trigger.current?.focus());
+    requestAnimationFrame(() => {
+      if (document.activeElement === document.body) trigger.current?.focus();
+    });
   // Escape closes the open picker and returns to its trigger, whichever control has focus.
   const onEscape = (event: KeyboardEvent<HTMLButtonElement>) => {
     if (event.key !== "Escape" || !open) return;

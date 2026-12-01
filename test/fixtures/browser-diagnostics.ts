@@ -126,6 +126,7 @@ export class BrowserJourney {
   private screenshotBytes = 0;
   private readonly screenshots = new Set<string>();
   private startupDeadline: number | undefined;
+  private lastStartEnd: number | undefined;
   private evidenceFailure(failure: Error) {
     if (this.evidenceFailures.length < browserEvidenceLimits.diagnostics)
       this.evidenceFailures.push(failure);
@@ -163,6 +164,9 @@ export class BrowserJourney {
   }
   async start<T>(name: string, operation: () => Promise<T>): Promise<T> {
     this.startupDeadline ??= performance.now() + this.startupMs;
+    // Time the test body spends between start steps (seeding) is not startup work.
+    if (this.lastStartEnd !== undefined)
+      this.startupDeadline += performance.now() - this.lastStartEnd;
     const remaining = this.startupDeadline - performance.now();
     if (remaining <= 0)
       throw new FixtureStartupError(this.lifecycle.skip(name, "startup"));
@@ -175,6 +179,7 @@ export class BrowserJourney {
       },
       remaining,
     );
+    this.lastStartEnd = performance.now();
     if (!fixtureStepCompleted(step)) {
       if (step.status === "timed-out") this.uncertainStartup = true;
       if (step.error instanceof Error) {
@@ -199,6 +204,7 @@ export class BrowserJourney {
   /** Tests deliberately restarting an owner begin another bounded startup sequence. */
   restart() {
     this.startupDeadline = undefined;
+    this.lastStartEnd = undefined;
   }
   async closeStep(
     name: string,

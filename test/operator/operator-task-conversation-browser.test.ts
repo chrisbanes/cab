@@ -1845,6 +1845,10 @@ async function assertReplyUsable(page: Page) {
   const remove = reply.getByRole("button", { name: /^Remove @/ });
   // A phone's docked Reply shows its recipients only once focus is inside it.
   await reply.getByLabel("Reply", { exact: true }).focus();
+  // Focus engages the dock from a focusin listener; settle that before acting on its controls.
+  await page.waitForFunction(() =>
+    document.getElementById("reply")?.hasAttribute("data-engaged"),
+  );
   while (await remove.count()) {
     await remove.first().click();
     // Removal returns focus to the trigger on the next frame; settle it before typing.

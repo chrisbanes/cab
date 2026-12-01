@@ -241,6 +241,9 @@ export async function createOperatorFixture<
 ): Promise<OperatorFixture<R>> {
   const lifecycle = new FixtureLifecycle(lifecycleOptions);
   const fixtureDeadline = performance.now() + lifecycle.startupTimeoutMs;
+  // Set once the service is up. The first web start excludes the caller's time since then
+  // (seeding), which is not startup work, so a heavy seed cannot leave its probe a sliver.
+  let startedAt: number | undefined;
   const startupSteps: FixtureStep[] = [];
   let directory = "";
   const directoryOwner = {
@@ -448,7 +451,7 @@ export async function createOperatorFixture<
       listeners.set(id, owned);
       const deadline =
         id === 1
-          ? fixtureDeadline
+          ? fixtureDeadline + (startedAt ? performance.now() - startedAt : 0)
           : performance.now() + lifecycle.startupTimeoutMs;
       const start = (name: string, operation: () => Promise<void>) =>
         lifecycle.start(name, operation, deadline, owned.startSteps);
@@ -693,6 +696,7 @@ export async function createOperatorFixture<
       fixtureDeadline,
       startupSteps,
     );
+    startedAt = performance.now();
   } catch (error) {
     try {
       await fixture.close(
