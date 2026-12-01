@@ -460,8 +460,6 @@ async function login() {
         "install",
         tarball,
         "--no-open",
-        "--node",
-        process.execPath,
         ...options,
         "--port",
         String(port),
