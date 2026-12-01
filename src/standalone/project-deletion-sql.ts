@@ -445,6 +445,27 @@ export const projectDeletionStatements = [
     sql: "DELETE FROM lead_text_confirmed WHERE assignmentId IN (SELECT value FROM json_each(:assignments)) OR workId IN (SELECT value FROM json_each(:work))",
   },
   {
+    table: "agent_created_tasks",
+    where:
+      "taskId IN (SELECT value FROM json_each(:tasks)) OR rootTaskId IN (SELECT value FROM json_each(:tasks)) OR creatorTaskId IN (SELECT value FROM json_each(:tasks))",
+    sql: "DELETE FROM agent_created_tasks WHERE taskId IN (SELECT value FROM json_each(:tasks)) OR rootTaskId IN (SELECT value FROM json_each(:tasks)) OR creatorTaskId IN (SELECT value FROM json_each(:tasks))",
+  },
+  {
+    table: "dependency_resumes",
+    where: "taskId IN (SELECT value FROM json_each(:tasks))",
+    sql: "DELETE FROM dependency_resumes WHERE taskId IN (SELECT value FROM json_each(:tasks))",
+  },
+  {
+    table: "dependency_edit_versions",
+    where: "taskId IN (SELECT value FROM json_each(:tasks))",
+    sql: "DELETE FROM dependency_edit_versions WHERE taskId IN (SELECT value FROM json_each(:tasks))",
+  },
+  {
+    table: "creation_cap_refusals",
+    where: "taskId IN (SELECT value FROM json_each(:tasks))",
+    sql: "DELETE FROM creation_cap_refusals WHERE taskId IN (SELECT value FROM json_each(:tasks))",
+  },
+  {
     table: "local_dependencies",
     where:
       "taskId IN (SELECT value FROM json_each(:tasks)) OR blockerTaskId IN (SELECT value FROM json_each(:tasks))",

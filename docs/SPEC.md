@@ -243,8 +243,52 @@ the service validates it. An avatar-only change saves no agent revision, so no
 assignment goes stale and running work continues; the last write wins.
 
 There is no delegation and no routing: an agent cannot assign work to another agent,
-and cab chooses no agent for a task. An agent that wants a review or a split asks
-the operator or, once agents can create tasks, creates another task.
+and cab chooses no agent for a task. An agent that wants a review or a split creates
+another task.
+
+### Tasks that agents create
+
+An agent creates a task in its own project with `cab_create_task`: a title, an outcome
+(its brief, at most 16,000 characters), optionally `blockedBy`, the tasks it waits for, and
+optionally `agent`, the name or ID of the default agent or one of the permitted agents.
+Without one the task gets the default agent. A name that matches no agent, or more than
+one, is refused with the agents it may use, each as `name (id)`; the service refuses an
+agent the project doesn't permit as it does for the operator. The task is Ready and is
+admitted like any other, under pause, capacity, dependencies and the execution allowance.
+
+An agent adds and removes local dependencies between its project's tasks with
+`cab_add_dependency` and `cab_remove_dependency`, under the same rules as the operator's
+edits. cab records whether the operator or an agent added each local dependency. An agent
+can remove only one an agent added, never one on its own task; the operator can remove any.
+An agent can't add a cancelled task as a blocker, since it will never be Done. An imported
+issue's dependencies stay with its tracker. These rules guard the agent's own task only: an
+agent can still be steered, by text it reads, into removing an agent-added blocker from
+another task ([ADR-1039](adr/1039-one-agent-per-task-behind-one-inbox.md#limits)).
+
+There is no parent or child state: an agent that splits its task creates the parts and makes
+its task depend on them. A dependency edit changes only the dependent's revision, so a
+never-started first turn queued before it waits while the task is blocked and then runs at
+the current revision; a change to the task's own text still refuses it. Adding a dependency
+records that the dependent resumes, and a turn that ends with its task waiting this way
+needs no result. Once none of its local blockers blocks (one was Done or removed), cab sends
+the dependent's agent an `unblocked` inbox event saying it is no longer blocked, with each
+blocker's title, state and latest result summary in the order the dependencies were added.
+Each summary is cut to 4,000 characters, and blockers that don't fit the event's
+15,000-character limit are counted as omitted. The event starts the agent's next turn under
+the usual admission. A dependent whose agent hasn't started a turn gets no event; instead
+its first turn, once it is unblocked, carries the same blocker results within the same
+limits. A closed dependent is not woken. If a blocker
+of a dependent waiting this way is cancelled, the dependent shows a **blocker-cancelled**
+intervention until the dependency is removed or the blocker reopens.
+
+A **root task** is one no agent created: one the operator created or an imported issue.
+Each task an agent creates records its root: the creating task's root, or the creating task
+itself when that is a root. At most 20 tasks are created beneath one root, directly or
+through tasks they created, and the cap is fixed for every project. Every created task
+counts, open or closed. At the cap the service refuses creation and creates nothing, and
+records a **creation-cap-reached** intervention on the root task while it is open, or
+otherwise on the task whose agent was refused; the refusal names that task. The operator
+can dismiss it, and a later refusal on the same task raises it again.
 
 ### Delegated assignments from before removal
 
@@ -400,8 +444,10 @@ whose only exemption is that the task is not Ready.) Material ambiguity,
 scope expansion or ungranted actions require operator input.
 
 Dependencies gate execution separately from Ready. A blocked task remains visible
-and Ready but starts no task execution or new turn. Only the operator edits
-local task edges, within the same project; reject cycles and self-dependencies.
+and Ready but starts no task execution or new turn. The operator and the project's
+agents edit local task edges, within the same project, and an agent cannot remove a
+blocker from its own task ([agent-created tasks](#tasks-that-agents-create)); reject
+cycles and self-dependencies.
 Local Done clears a blocker; cancellation does not. Imported GitHub tasks follow
 native dependency edges, including blockers outside the selection, without importing
 those blockers or granting repository access. No duplicate local edge or bypass is

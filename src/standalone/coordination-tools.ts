@@ -8,6 +8,7 @@ import {
   type CoordinationCall,
   type CoordinationToolResponse,
 } from "../core/coordination.js";
+import { rootTaskCap } from "../core/domain.js";
 import type { RuntimeToolDefinition } from "./codex.js";
 
 const uuid = { type: "string", format: "uuid" };
@@ -109,6 +110,40 @@ export const coordinationTools: readonly RuntimeToolDefinition[] = [
       ["reviewedResultIds"],
     ),
   },
+  {
+    type: "function",
+    name: "cab_create_task",
+    description: `Create a task in this task's project. It is Ready and starts like any other task, under pause, capacity, dependencies and execution limits. \`outcome\` is its brief: what done looks like. Name one of the project's permitted agents in \`agent\` (its name or ID), or omit it for the default agent. \`blockedBy\` lists tasks it waits for. To split this task, create the parts, then cab_add_dependency this task on each; when it is no longer blocked cab resumes you with their results. At most ${rootTaskCap} tasks are created beneath one root task (one the operator created or an imported issue); at the cap creation is refused and the operator is asked.`,
+    inputSchema: object(
+      {
+        title: { type: "string", minLength: 1, maxLength: 512 },
+        outcome: text,
+        agent: { type: "string", minLength: 1, maxLength: 512 },
+        blockedBy: { type: "array", items: uuid, maxItems: 128 },
+      },
+      ["title", "outcome"],
+    ),
+  },
+  {
+    type: "function",
+    name: "cab_add_dependency",
+    description:
+      "Make a task in this project wait for another (its blocker) until the blocker is done. A task waiting on a blocker doesn't start new turns. A cancelled task can't be a blocker, and an imported issue's dependencies come from its tracker and can't be changed here.",
+    inputSchema: object({ taskId: uuid, blockerTaskId: uuid }, [
+      "taskId",
+      "blockerTaskId",
+    ]),
+  },
+  {
+    type: "function",
+    name: "cab_remove_dependency",
+    description:
+      "Remove a blocker an agent added from a task in this project. You can't remove a blocker from your own task, or one the operator added; only the operator can.",
+    inputSchema: object({ taskId: uuid, blockerTaskId: uuid }, [
+      "taskId",
+      "blockerTaskId",
+    ]),
+  },
 ];
 
 export function isCoordinationTool(name: string): boolean {
@@ -130,6 +165,11 @@ export function dispatchCoordinationTool(
       return store.requestTaskCompletion(call);
     case "cab_withdraw_result_review":
       return store.withdrawResultReview(call);
+    case "cab_create_task":
+      return store.createTask(call);
+    case "cab_add_dependency":
+    case "cab_remove_dependency":
+      return store.changeDependency(call);
     default:
       return { text: "Unknown coordination tool", success: false };
   }

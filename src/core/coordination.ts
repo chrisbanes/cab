@@ -3,6 +3,7 @@ import { InboxLifecycle } from "./inbox-lifecycle.js";
 import {
   assertOwnedTaskWritable,
   assertOwnedWorkWritable,
+  taskAcceptsWrites,
   workAcceptsWrites,
 } from "./project-lifecycle.js";
 import {
@@ -21,7 +22,7 @@ import {
   reviewMetadataSchema,
   feedbackReferenceSchema,
 } from "./task-review.js";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import {
   validateStructuredAnswers,
@@ -41,6 +42,7 @@ import {
   DomainConflictError,
   DomainPolicyError,
   DomainStore,
+  rootTaskCap,
 } from "./domain.js";
 import { RetainedEvidenceStore } from "./retained-evidence.js";
 import {
@@ -280,6 +282,45 @@ const withdrawResultReviewCallSchema = z
       .strict(),
   })
   .strict();
+const createTaskCallSchema = z
+  .object({
+    ...toolIdentity,
+    tool: z.literal("cab_create_task"),
+    arguments: z
+      .object({
+        title: z.string().trim().min(1).max(512),
+        outcome: z.string().trim().min(1).max(16000),
+        agent: z.string().trim().min(1).max(512).optional(),
+        blockedBy: z
+          .array(uuid)
+          .max(128)
+          .refine(
+            (ids) => new Set(ids).size === ids.length,
+            "Duplicate blocker",
+          )
+          .optional(),
+      })
+      .strict(),
+  })
+  .strict();
+const dependencyCallSchema = z
+  .object({
+    ...toolIdentity,
+    tool: z.enum(["cab_add_dependency", "cab_remove_dependency"]),
+    arguments: z.object({ taskId: uuid, blockerTaskId: uuid }).strict(),
+  })
+  .strict();
+/** A command key or task ID fixed by the call, so a retry after a crash replays the same command. */
+function callUuid(call: CoordinationCall, purpose: string): string {
+  const b = createHash("sha256")
+    .update([call.threadId, call.turnId, call.callId, purpose].join("\n"))
+    .digest()
+    .subarray(0, 16);
+  b[6] = ((b[6] ?? 0) & 0x0f) | 0x40;
+  b[8] = ((b[8] ?? 0) & 0x3f) | 0x80;
+  const h = b.toString("hex");
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+}
 const withdrawnRecipientRefusal =
   "Follow-up unavailable: this assignment reports to a withdrawn delegate, so its next result would have nowhere to go. Delegate the work again.";
 /** Events addressed to a withdrawn delegate stay as history and no longer wait for delivery. */
@@ -4456,6 +4497,275 @@ export class CoordinationStore {
     });
   }
 
+  /**
+   * An agent's `cab_create_task`: a Ready task in its own project, held by a named permitted
+   * agent or the default agent. The domain counts it toward its root's cap.
+   */
+  createTask(input: CoordinationCall): CoordinationToolResponse {
+    const call = createTaskCallSchema.parse(input);
+    const replay = this.cachedToolResponse(call);
+    if (replay) return replay;
+    const binding = this.currentBinding(call.threadId, call.turnId);
+    if (!binding) throw new Error("Task creation is not bound to current work");
+    const creatorTaskId = String(binding.taskId);
+    const projectId = String(this.domain.task(creatorTaskId).projectId);
+    let profileId: string | undefined;
+    if (call.arguments.agent !== undefined) {
+      const wanted = call.arguments.agent.toLowerCase();
+      const agents = [
+        ...new Set(
+          [
+            this.domain.project(projectId).leadProfileId,
+            ...this.domain.permittedAgents(projectId).candidateProfileIds,
+          ].filter((id): id is string => typeof id === "string"),
+        ),
+      ]
+        .map((id) => this.domain.profile(id))
+        .filter((profile) => Number(profile.revoked) === 0);
+      const matches = agents.filter(
+        (profile) =>
+          profile.id === call.arguments.agent ||
+          String(profile.name).toLowerCase() === wanted,
+      );
+      const allowed =
+        agents
+          .map((profile) => `${String(profile.name)} (${String(profile.id)})`)
+          .join(", ") || "none";
+      if (matches.length !== 1)
+        return {
+          success: false,
+          text: `${matches.length ? `More than one permitted agent is named ${call.arguments.agent}; pass its ID` : `No permitted agent is named ${call.arguments.agent}`}. Name one of: ${allowed}, or omit agent for the default agent.`,
+        };
+      profileId = String(matches[0]!.id);
+    }
+    const root = this.domain.rootTaskOf(creatorTaskId);
+    if (this.domain.createdBeneath(root) >= rootTaskCap) {
+      // The request goes on the root while it is open, else on the task whose agent was refused.
+      const asked =
+        this.domain.task(root).state === "open" ? root : creatorTaskId;
+      let requested = false;
+      try {
+        transaction(this.db, () => {
+          assertOwnedTaskWritable(this.db, asked);
+          // A request the operator dismissed or that cleared is raised again as a new one.
+          const current = this.creationCapRequest(asked);
+          const episode =
+            current === undefined
+              ? undefined
+              : this.inboxLifecycle()
+                  .rows(asked)
+                  .find((row) => row.sourceKey === current);
+          this.db
+            .prepare(
+              `INSERT INTO creation_cap_refusals (taskId, generation) VALUES (?, 1)
+              ON CONFLICT(taskId) DO UPDATE SET generation = generation + 1
+              WHERE ?`,
+            )
+            .run(
+              asked,
+              Number(episode !== undefined && episode.status !== "actionable"),
+            );
+        });
+        requested = true;
+      } catch {
+        requested = false;
+      }
+      return {
+        success: false,
+        text: `Creation cap reached: ${rootTaskCap} tasks were already created beneath root task ${root}.${requested ? ` The operator was asked to review them on task ${asked}.` : ""}`,
+      };
+    }
+    const taskId = callUuid(call, "task");
+    let response: CoordinationToolResponse | undefined;
+    this.domain.execute(
+      {
+        type: "task.create",
+        key: callUuid(call, "command"),
+        actor: "agent",
+        agentTaskId: creatorTaskId,
+        projectId,
+        taskId,
+        title: call.arguments.title,
+        outcome: call.arguments.outcome,
+        ready: true,
+        ...(call.arguments.blockedBy?.length
+          ? { blockerTaskIds: call.arguments.blockedBy }
+          : {}),
+        ...(profileId
+          ? {
+              initialAssignment: {
+                assignmentId: callUuid(call, "assignment"),
+                profileId,
+              },
+            }
+          : {}),
+      },
+      () => {
+        response = {
+          success: true,
+          text: `Created task ${taskId}; it is Ready. ${this.domain.createdBeneath(root)} of ${rootTaskCap} tasks are created beneath root task ${root}.`,
+        };
+        this.insertToolReceipt(call, binding, response);
+      },
+    );
+    return response ?? this.requiredReplay(call);
+  }
+
+  /** An agent's `cab_add_dependency` or `cab_remove_dependency` between its project's tasks. */
+  changeDependency(input: CoordinationCall): CoordinationToolResponse {
+    const call = dependencyCallSchema.parse(input);
+    const replay = this.cachedToolResponse(call);
+    if (replay) return replay;
+    const binding = this.currentBinding(call.threadId, call.turnId);
+    if (!binding)
+      throw new Error("Dependency change is not bound to current work");
+    const agentTaskId = String(binding.taskId);
+    const { taskId, blockerTaskId } = call.arguments;
+    let response: CoordinationToolResponse | undefined;
+    this.domain.execute(
+      {
+        type:
+          call.tool === "cab_add_dependency"
+            ? "dependency.add"
+            : "dependency.remove",
+        key: callUuid(call, "command"),
+        actor: "agent",
+        agentTaskId,
+        projectId: String(this.domain.task(agentTaskId).projectId),
+        taskId,
+        blockerTaskId,
+        expectedVersion: Number(this.domain.task(taskId).version),
+      },
+      () => {
+        const blocking = this.domain.blockingDependencies(taskId).length;
+        response = {
+          success: true,
+          text: `${call.tool === "cab_add_dependency" ? "Added" : "Removed"} the dependency; ${blocking} blocker${blocking === 1 ? "" : "s"} of task ${taskId} not done.`,
+        };
+        this.insertToolReceipt(call, binding, response);
+      },
+    );
+    return response ?? this.requiredReplay(call);
+  }
+
+  /** A receipt the call's command wrote with it; a replayed command without one is an error. */
+  private requiredReplay(call: CoordinationCall): CoordinationToolResponse {
+    const replay = this.cachedToolResponse(call);
+    if (!replay)
+      throw new Error("The call's command was recorded without its receipt");
+    return replay;
+  }
+
+  /** The source key of the request a refused creation raised on this task, if any. */
+  creationCapRequest(taskId: string): string | undefined {
+    const row = this.one(
+      "SELECT generation FROM creation_cap_refusals WHERE taskId = ?",
+      uuid.parse(taskId),
+    );
+    return row ? `creation-cap:${taskId}:${Number(row.generation)}` : undefined;
+  }
+
+  /** The cancelled blockers of a task waiting to resume; it would otherwise wait for ever. */
+  cancelledBlockers(taskId: string): string[] {
+    return (
+      this.db
+        .prepare(
+          `SELECT d.blockerTaskId FROM local_dependencies d
+          JOIN dependency_resumes resume ON resume.taskId = d.taskId
+          JOIN domain_tasks b ON b.id = d.blockerTaskId
+          WHERE d.taskId = ? AND b.state = 'cancelled' ORDER BY d.rowid`,
+        )
+        .all(uuid.parse(taskId)) as Row[]
+    ).map((row) => String(row.blockerTaskId));
+  }
+
+  /**
+   * Wakes each dependent whose dependencies were added since it last resumed, once no blocker
+   * blocks (one was done or removed), with the blockers' latest results. A dependent whose agent
+   * hasn't started a turn starts on its own brief, and a closed one is not woken.
+   */
+  resumeUnblockedDependents(): InboxEvent[] {
+    const events: InboxEvent[] = [];
+    const armed = this.db
+      .prepare(
+        `SELECT resume.taskId, lead.assignmentId, task.state
+        FROM dependency_resumes resume
+        JOIN domain_tasks task ON task.id = resume.taskId
+        LEFT JOIN task_lead_bindings lead ON lead.taskId = resume.taskId
+        ORDER BY resume.rowid`,
+      )
+      .all() as Row[];
+    for (const row of armed) {
+      const taskId = String(row.taskId);
+      if (!taskAcceptsWrites(this.db, taskId)) continue;
+      if (
+        row.state === "open" &&
+        this.domain.blockingDependencies(taskId).length
+      )
+        continue;
+      transaction(this.db, () => {
+        this.db
+          .prepare("DELETE FROM dependency_resumes WHERE taskId = ?")
+          .run(taskId);
+        const assignmentId =
+          row.assignmentId === null ? null : String(row.assignmentId);
+        if (
+          row.state !== "open" ||
+          !assignmentId ||
+          // An agent that hasn't started starts on its brief once unblocked; an event now would
+          // reach it mid-turn and hold its report.
+          !this.one(
+            `SELECT 1 AS present FROM task_execution_bindings binding
+            JOIN execution_intents intent ON intent.workId = binding.workId
+            WHERE binding.assignmentId = ?
+              AND (intent.state NOT IN ('ready','capacity-waiting')
+                OR intent.threadId IS NOT NULL)`,
+            assignmentId,
+          )
+        )
+          return;
+        const message =
+          "This task is no longer blocked: none of the tasks it depends on blocks it now. Their latest results follow; continue this task.";
+        events.push(
+          this.newEvent(
+            taskId,
+            assignmentId,
+            "unblocked",
+            null,
+            JSON.stringify({ message, ...this.blockerResults(taskId) }),
+          ),
+        );
+      });
+    }
+    return events;
+  }
+
+  /**
+   * A task's local blockers with their latest results, in the order the dependencies were added.
+   * Each summary is cut to 4,000 characters; blockers past 14,000 characters are only counted.
+   */
+  blockerResults(taskId: string): { blockers: unknown[]; omitted: number } {
+    const blockers: unknown[] = [];
+    let omitted = 0;
+    for (const row of this.db
+      .prepare(
+        "SELECT blockerTaskId FROM local_dependencies WHERE taskId = ? ORDER BY rowid",
+      )
+      .all(uuid.parse(taskId)) as Row[]) {
+      const id = String(row.blockerTaskId);
+      const blocker = this.domain.task(id);
+      const entry = {
+        taskId: id,
+        title: String(blocker.title).slice(0, 200),
+        state: String(blocker.state),
+        result: this.results(id).at(-1)?.summary.slice(0, 4000) ?? null,
+      };
+      if (JSON.stringify([...blockers, entry]).length > 14_000) omitted++;
+      else blockers.push(entry);
+    }
+    return { blockers, omitted };
+  }
+
   completionRequests(taskId?: string): TaskCompletionRequest[] {
     const sql =
       "SELECT requestId, taskId, leadAssignmentId, leadWorkId, " +
@@ -5341,6 +5651,13 @@ export class CoordinationStore {
           `SELECT 1 AS found FROM coordination_receipts
         WHERE workId = ? AND tool IN
           ('cab_delegate','cab_request_follow_up') LIMIT 1`,
+          work,
+        ) ||
+        // Its task waits on blockers, and cab resumes it once none blocks.
+        this.one(
+          `SELECT 1 AS found FROM dependency_resumes resume
+        JOIN task_execution_bindings binding ON binding.taskId = resume.taskId
+        WHERE binding.workId = ? LIMIT 1`,
           work,
         ) ||
         this.one(

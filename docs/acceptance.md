@@ -125,6 +125,7 @@ agent and accountability.
 | R08 | A busy named agent waits for capacity; repairs retain the assignee. All dispatch rechecks current permissions and holds. |
 | R09 | Results of older delegated assignments resume their delegator, initial results resume the task-scoped lead, including restart and capacity-one cases. Two tasks using the lead agent keep separate histories. Worker success alone cannot complete a task; lead completion requests satisfy service gates. |
 | R10 | Duplicate requests, delayed responses, timeout, restart, task/brief/agent changes, opt-out and permission revocation cannot cause duplicate or stale dispatch. |
+| R11 | A task an agent creates in its own project is Ready, held by the agent it named unambiguously among the default agent and permitted agents or by the default agent, and admitted like any other; a part that depends on another part, named at creation or added while its first turn is queued, runs once that part is Done, and its first turn carries that part's result. Agents add local dependencies within their project, never on a cancelled task, and remove only agent-added ones, never one on their own task. At most 20 tasks are created beneath one root task; the next is refused and an intervention is raised on the root, or on the refused agent's task when the root is closed, and raised again by a refusal after the operator dismissed it. When a waiting dependent is no longer blocked, its agent resumes with the blockers' results; a cancelled blocker raises an intervention on it. |
 
 ### Operator UI scenarios
 
@@ -445,13 +446,15 @@ evidence. Per-scenario dispositions for A01–A30 and R01–R10 are in the
   never receives them leaves admission on the poll window without a visible reason.
   Evidence: [live runtime](evidence/s03b-live-runtime-2026-09-29.md),
   [sleep/wake listener](evidence/power-wake-listener-2026-10-16.md).
-- **Domain commands and coordination** (R05, R07–R10) — **Bounded.** Deterministic
+- **Domain commands and coordination** (R05, R07–R11) — **Bounded.** Deterministic
   domain, coordination, inbox, interaction and completion tests pass with
   real SQLite and local HTTP fixtures, and one bounded live runtime journey passed.
   Settling delegated assignments at upgrade (A10) is covered by
   `delegation-settlement.test.ts`, `delegation-settlement-recovery.test.ts` and
   `delegation-removal-upgrade.test.ts`, which migrates a level-39 database holding open
   delegates.
+  Agent-created tasks, dependencies, the cap and the resume (R11) are covered by
+  `agent-created-tasks.test.ts` with a fake runtime; no live run has exercised them.
   Evidence: [domain commands](evidence/s04a-domain-2026-09-28.md),
   [live runtime](evidence/s04b-live-runtime-2026-09-29.md); designs:
   [command boundary](design/s04a-command-boundary.md),

@@ -544,7 +544,8 @@ interface PromptPart {
     | "project-instructions"
     | "profile-instructions"
     | "drafting-instruction"
-    | "draft-turn";
+    | "draft-turn"
+    | "blocker-results";
   text: string;
   revision?: number;
   /** False: the resumed thread already holds this exact revision, so it is recorded but not submitted. */
@@ -5529,7 +5530,9 @@ export class StandaloneService {
         | "allowance-exhausted"
         | "external-action-uncertain"
         | "unresolved-result"
-        | "completion-rejected";
+        | "completion-rejected"
+        | "creation-cap-reached"
+        | "blocker-cancelled";
       key: string;
       reason: string;
     }> = [];
@@ -5631,6 +5634,21 @@ export class StandaloneService {
           key: `completion:${c.requestId}:${c.revision}`,
           reason: "Completion requires review",
         });
+    // Every created task counts for good, so the request stays until the operator dismisses it.
+    const capRequest = coordination.creationCapRequest(taskId);
+    if (capRequest)
+      conditions.push({
+        code: "creation-cap-reached",
+        key: capRequest,
+        reason: attentionNext["creation-cap-reached"].reason,
+      });
+    const cancelled = coordination.cancelledBlockers(taskId);
+    if (cancelled.length)
+      conditions.push({
+        code: "blocker-cancelled",
+        key: `blocker-cancelled:${taskId}:${cancelled.join(",")}`,
+        reason: attentionNext["blocker-cancelled"].reason,
+      });
     return conditions;
   }
 
@@ -9846,6 +9864,7 @@ export class StandaloneService {
       );
     }
 
+    coordination.resumeUnblockedDependents();
     for (const recipientAssignmentId of coordination.pendingEventRecipients()) {
       if (
         coordination
@@ -10214,6 +10233,19 @@ export class StandaloneService {
       ...(request.draftTurn
         ? [{ name: "draft-turn" as const, text: draftTurnInstruction }]
         : []),
+      // An agent's first turn after its blockers cleared gets no `unblocked` event, so it gets their results here.
+      ...(leadBinding &&
+      !request.draftTurn &&
+      state.latestCompletedAssignmentWork(binding.assignmentId) === undefined &&
+      domain.dependencies(binding.taskId).length > 0 &&
+      domain.blockingDependencies(binding.taskId).length === 0
+        ? [
+            {
+              name: "blocker-results" as const,
+              text: `None of the tasks this task depends on blocks it now. Their latest results (JSON): ${JSON.stringify(this.started().coordination.blockerResults(binding.taskId))}`,
+            },
+          ]
+        : []),
       {
         name: "role",
         text: `${roleContext}\nCurrent cab coordination context (JSON): ${coordinationContext}${
@@ -10387,7 +10419,7 @@ export class StandaloneService {
     const assignmentId = String(request.assignmentId),
       taskId = String(request.taskId);
     const assignment = this.domain().applyCurrentRevisions(assignmentId);
-    const taskVersion = this.domain().importedTask(taskId)
+    const taskVersion = this.firstTurnTakesTaskVersion(request)
       ? Number(this.domain().task(taskId).version)
       : request.taskVersion;
     if (
@@ -10428,8 +10460,23 @@ export class StandaloneService {
         (reason) =>
           immutableRevisionMismatches.has(reason) ||
           incompleteSourceRead.has(reason) ||
+          // A blocker added after it was queued: it waits, and runs once unblocked.
+          reason === "local-dependency" ||
           (request.draftTurn && reason === "task-unready"),
       );
+  }
+
+  /**
+   * Whether a re-captured first turn takes the task's current revision: source syncs revise an
+   * imported task, and a local task's revision moves without its text when its blockers change.
+   */
+  private firstTurnTakesTaskVersion(request: TurnRequest): boolean {
+    const taskId = String(request.taskId);
+    return (
+      this.domain().importedTask(taskId) !== undefined ||
+      (request.taskVersion !== null &&
+        this.domain().onlyDependencyEditsSince(taskId, request.taskVersion))
+    );
   }
 
   /** The domain's admission refusals for a task turn at its captured revisions. */
@@ -10601,7 +10648,7 @@ export class StandaloneService {
   private firstTurnResolves(request: TurnRequest, reason: string): boolean {
     if (!this.firstTurnRecapturable(request)) return false;
     return reason === "task-revision-changed"
-      ? this.domain().importedTask(String(request.taskId)) !== undefined &&
+      ? this.firstTurnTakesTaskVersion(request) &&
           !this.draftTextChanged(request)
       : reason.startsWith("assignment-");
   }
