@@ -22,7 +22,8 @@ import {
   type Workspace,
 } from "../../src/operator/contracts.js";
 import { InboxTabs, inboxTabCounts, PinnedProblems } from "./inbox-home.js";
-import { inboxTabHref } from "./inbox-tabs.js";
+import { inboxTabHref, priorityLabels } from "./inbox-tabs.js";
+import { ItemTriage } from "./item-triage.js";
 import {
   projectLabel,
   workspaceLabels,
@@ -520,6 +521,11 @@ export function Inbox({
           <span className="inbox-row-reason">{heading.reason}</span>
         )}
         <span className="inbox-row-action">{requestActionLabel(item)} →</span>
+        {isTaskInboxItem(item) && item.priority !== "normal" && (
+          <span className="inbox-row-priority" data-priority={item.priority}>
+            {priorityLabels[item.priority]} priority
+          </span>
+        )}
         {more > 0 && (
           <span className="inbox-row-more">
             {more} more request{more === 1 ? "" : "s"}
@@ -626,6 +632,16 @@ export function Inbox({
     <div className="inbox-detail-meta">
       {requestIdentity(selected) && (
         <p className="inbox-identity">{requestIdentity(selected)}</p>
+      )}
+      {status === "actionable" && !projectReadOnly && (
+        <ItemTriage
+          key={selected.taskId}
+          item={selected}
+          priority={selected.priority}
+          client={client}
+          session={session}
+          onChanged={changed}
+        />
       )}
       {!inspector && (selected.evidence || selected.conversation) && (
         <div className="inbox-detail-links">

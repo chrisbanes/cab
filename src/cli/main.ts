@@ -193,7 +193,9 @@ cannot be undone. task allowance sets a task's execution allowance total (it
 gates only new admissions); task allowance --remove turns it off. Reverse pairs: task stop/resume (Stop is
 best-effort cancellation of an open task; Resume clears only the operator
 Stop),
-add-dependency/remove-dependency and task configure --ready true/false.
+add-dependency/remove-dependency, task snooze/unsnooze and task configure
+--ready true/false. task priority orders Needs you; an agent can't change a
+priority the operator set.
 task workspace-remove deletes a done or cancelled task's workspace once the
 service proves its work is pushed; it cannot be undone. The task branch, change
 requests, results and conversations remain, and a later turn gets a new workspace.`;
@@ -395,6 +397,7 @@ export const OPTIONS = {
   "credential-ref": { type: "string" },
   repository: { type: "string", multiple: true },
   level: { type: "string" },
+  until: { type: "string" },
   "merge-method": { type: "string" },
   "required-check": { type: "string", multiple: true },
   "required-checks": { type: "string" },
@@ -926,6 +929,10 @@ async function run(
           ? ["Issue:   changed since handback; nothing reopened"]
           : []),
         `Version: ${task.version}`,
+        `Priority: ${task.priority}${task.prioritySetBy ? ` (set by ${task.prioritySetBy === "operator" ? "you" : "its agent"})` : ""}`,
+        ...(task.snoozedUntil === null
+          ? []
+          : [`Snoozed: until ${new Date(task.snoozedUntil).toISOString()}`]),
         ...(lead
           ? [
               `Agent:   ${unavailable(lead.name)}${leadAssignmentId ? ` (assignment ${leadAssignmentId})` : ""}`,

@@ -102,6 +102,7 @@ export type Values = {
   "permitted-agents"?: string | undefined;
   repository?: string[] | undefined;
   level?: string | undefined;
+  until?: string | undefined;
   "merge-method"?: string | undefined;
   "required-check"?: string[] | undefined;
   "required-checks"?: string | undefined;

@@ -45,6 +45,7 @@ import {
   rootTaskCap,
 } from "./domain.js";
 import { RetainedEvidenceStore } from "./retained-evidence.js";
+import { taskPrioritySchema } from "./task-priority.js";
 import {
   DeliveryStore,
   externalActionSchema,
@@ -291,6 +292,7 @@ const createTaskCallSchema = z
         title: z.string().trim().min(1).max(512),
         outcome: z.string().trim().min(1).max(16000),
         agent: z.string().trim().min(1).max(512).optional(),
+        priority: taskPrioritySchema.optional(),
         blockedBy: z
           .array(uuid)
           .max(128)
@@ -300,6 +302,15 @@ const createTaskCallSchema = z
           )
           .optional(),
       })
+      .strict(),
+  })
+  .strict();
+const setPriorityCallSchema = z
+  .object({
+    ...toolIdentity,
+    tool: z.literal("cab_set_priority"),
+    arguments: z
+      .object({ taskId: uuid.optional(), priority: taskPrioritySchema })
       .strict(),
   })
   .strict();
@@ -4587,6 +4598,9 @@ export class CoordinationStore {
         title: call.arguments.title,
         outcome: call.arguments.outcome,
         ready: true,
+        ...(call.arguments.priority
+          ? { priority: call.arguments.priority }
+          : {}),
         ...(call.arguments.blockedBy?.length
           ? { blockerTaskIds: call.arguments.blockedBy }
           : {}),
@@ -4603,6 +4617,38 @@ export class CoordinationStore {
         response = {
           success: true,
           text: `Created task ${taskId}; it is Ready. ${this.domain.createdBeneath(root)} of ${rootTaskCap} tasks are created beneath root task ${root}.`,
+        };
+        this.insertToolReceipt(call, binding, response);
+      },
+    );
+    return response ?? this.requiredReplay(call);
+  }
+
+  /** An agent's `cab_set_priority` on its own task or one it created; the domain refuses the operator's. */
+  setPriority(input: CoordinationCall): CoordinationToolResponse {
+    const call = setPriorityCallSchema.parse(input);
+    const replay = this.cachedToolResponse(call);
+    if (replay) return replay;
+    const binding = this.currentBinding(call.threadId, call.turnId);
+    if (!binding)
+      throw new Error("Priority change is not bound to current work");
+    const agentTaskId = String(binding.taskId);
+    const taskId = call.arguments.taskId ?? agentTaskId;
+    let response: CoordinationToolResponse | undefined;
+    this.domain.execute(
+      {
+        type: "task.priority.set",
+        key: callUuid(call, "command"),
+        actor: "agent",
+        agentTaskId,
+        projectId: String(this.domain.task(agentTaskId).projectId),
+        taskId,
+        priority: call.arguments.priority,
+      },
+      () => {
+        response = {
+          success: true,
+          text: `Task ${taskId} priority is ${call.arguments.priority}.`,
         };
         this.insertToolReceipt(call, binding, response);
       },

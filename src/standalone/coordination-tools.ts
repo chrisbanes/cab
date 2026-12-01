@@ -8,9 +8,11 @@ import {
   type CoordinationToolResponse,
 } from "../core/coordination.js";
 import { rootTaskCap } from "../core/domain.js";
+import { taskPriorities } from "../core/task-priority.js";
 import type { RuntimeToolDefinition } from "./codex.js";
 
 const uuid = { type: "string", format: "uuid" };
+const priority = { type: "string", enum: [...taskPriorities] };
 const text = { type: "string", minLength: 1, maxLength: 16000 };
 const object = (properties: Record<string, unknown>, required: string[]) => ({
   type: "object",
@@ -105,16 +107,24 @@ export const coordinationTools: readonly RuntimeToolDefinition[] = [
   {
     type: "function",
     name: "cab_create_task",
-    description: `Create a task in this task's project. It is Ready and starts like any other task, under pause, capacity, dependencies and execution limits. \`outcome\` is its brief: what done looks like. Name one of the project's permitted agents in \`agent\` (its name or ID), or omit it for the default agent. \`blockedBy\` lists tasks it waits for. To split this task, create the parts, then cab_add_dependency this task on each; when it is no longer blocked cab resumes you with their results. At most ${rootTaskCap} tasks are created beneath one root task (one the operator created or an imported issue); at the cap creation is refused and the operator is asked.`,
+    description: `Create a task in this task's project. It is Ready and starts like any other task, under pause, capacity, dependencies and execution limits. \`outcome\` is its brief: what done looks like. Name one of the project's permitted agents in \`agent\` (its name or ID), or omit it for the default agent. \`blockedBy\` lists tasks it waits for, and \`priority\` orders it in the operator's Inbox (default normal). To split this task, create the parts, then cab_add_dependency this task on each; when it is no longer blocked cab resumes you with their results. At most ${rootTaskCap} tasks are created beneath one root task (one the operator created or an imported issue); at the cap creation is refused and the operator is asked.`,
     inputSchema: object(
       {
         title: { type: "string", minLength: 1, maxLength: 512 },
         outcome: text,
         agent: { type: "string", minLength: 1, maxLength: 512 },
+        priority,
         blockedBy: { type: "array", items: uuid, maxItems: 128 },
       },
       ["title", "outcome"],
     ),
+  },
+  {
+    type: "function",
+    name: "cab_set_priority",
+    description:
+      "Set the priority of this task, or of a task you created (`taskId`), to order it in the operator's Inbox. It doesn't change which turn runs next. Once the operator sets a task's priority, only the operator can change it.",
+    inputSchema: object({ taskId: uuid, priority }, ["priority"]),
   },
   {
     type: "function",
@@ -159,6 +169,8 @@ export function dispatchCoordinationTool(
       return store.withdrawResultReview(call);
     case "cab_create_task":
       return store.createTask(call);
+    case "cab_set_priority":
+      return store.setPriority(call);
     case "cab_add_dependency":
     case "cab_remove_dependency":
       return store.changeDependency(call);

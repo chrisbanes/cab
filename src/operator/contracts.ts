@@ -24,6 +24,7 @@ import {
 } from "./project-lifecycle-contracts.js";
 import { z } from "zod";
 import { agentAvatarSchema } from "../core/agent-avatar.js";
+import { taskPrioritySchema } from "../core/task-priority.js";
 import {
   issueBodyLimit,
   issueCurrentBodyLimit,
@@ -1160,6 +1161,11 @@ export const taskListSummarySchema = z
       .strict(),
     /** The Inbox tab the task is listed under, by `inboxTab`. */
     inboxTab: z.enum(inboxTabs),
+    priority: taskPrioritySchema,
+    /** Who set the priority; null while it is the default. An agent can't change the operator's. */
+    prioritySetBy: z.enum(["agent", "operator"]).nullable(),
+    /** While snoozed, when the task returns to Needs you; null when not snoozed. */
+    snoozedUntil: time.nullable(),
   })
   .strict();
 export const taskListQuerySchema = z
@@ -2204,6 +2210,11 @@ export const taskSchema = envelope(
            * Informational: it gates and reopens nothing.
            */
           issueChangedSinceHandback: z.boolean(),
+          priority: taskPrioritySchema,
+          /** Who set the priority; null while it is the default. */
+          prioritySetBy: z.enum(["agent", "operator"]).nullable(),
+          /** While snoozed, when the task returns to Needs you. */
+          snoozedUntil: time.nullable(),
         })
         .strict(),
       lead: taskAgentSchema.nullable(),
@@ -3179,6 +3190,24 @@ export const operatorCommandSchema = z.discriminatedUnion("type", [
       expectedVersion: revision,
       expectedHoldRevision: revision.optional(),
       decision: z.literal("resume-source-hold"),
+    })
+    .strict(),
+  // Hides the task from Needs you until `until` (epoch ms); null ends the snooze.
+  z
+    .object({
+      ...domainBase,
+      type: z.literal("task.snooze"),
+      taskId: uuid,
+      until: time.nullable(),
+    })
+    .strict(),
+  // The operator's priority, which no agent can change back.
+  z
+    .object({
+      ...domainBase,
+      type: z.literal("task.priority.set"),
+      taskId: uuid,
+      priority: taskPrioritySchema,
     })
     .strict(),
   z
@@ -4710,6 +4739,8 @@ export const taskInboxItemSchema = z
     taskTitle: safeText,
     /** The agent the task holds. */
     agent: taskAgentSchema.nullable(),
+    /** The task's priority, which orders Needs you. */
+    priority: taskPrioritySchema,
     requestingAssignmentId: uuid.nullable(),
     requesterName: safeText,
     interactionId: uuid.nullable(),

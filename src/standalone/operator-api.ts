@@ -1,3 +1,4 @@
+import { taskPriorities } from "../core/task-priority.js";
 import { projectDeletePreviewSchema } from "../operator/project-lifecycle-contracts.js";
 import { builtInProject } from "../core/project-names.js";
 import {
@@ -3335,15 +3336,22 @@ export class OperatorApi {
       source: this.sourceSummary(taskId, excluded, readiness),
       attention: this.taskAttention(task, view, execution, assignments),
     };
-    // The Inbox lists a task's request while its episode is actionable, so the tab reads the same.
+    // The Inbox lists a task's request while its episode is actionable and the task isn't
+    // snoozed, so the tab reads the same.
+    const inbox = d.taskInbox(taskId);
     const inboxTabOf = inboxTab(
       String(task.state),
       this.service
         .inboxLifecycle()
         .rows(taskId)
         .some((r) => r.status === "actionable"),
+      inbox.snoozedUntil !== null,
     );
-    return { summary: { ...summary, inboxTab: inboxTabOf }, view, excluded };
+    return {
+      summary: { ...summary, inboxTab: inboxTabOf, ...inbox },
+      view,
+      excluded,
+    };
   }
   async readTaskListPage(params = new URLSearchParams()) {
     // The Inbox tab reads request episodes, so a list's first page makes them current as the
@@ -4026,8 +4034,11 @@ export class OperatorApi {
           projectName: summary.project.name,
           taskTitle: summary.title,
           agent: summary.lead,
+          priority: summary.priority,
           evidence: `/tasks/${taskId}#conversation`,
         };
+        // A snoozed task's requests leave the actionable Inbox, and so its pushes, until it returns.
+        if (status === "actionable" && summary.snoozedUntil !== null) continue;
         const episodes = this.service.inboxLifecycle().rows(taskId);
         const conditions = this.service.inboxConditions(taskId);
         for (const row of episodes.filter((r) => r.kind === "intervention")) {
@@ -4170,9 +4181,13 @@ export class OperatorApi {
         (!kind || item.kind === kind) &&
         (!project || (isTaskInboxItem(item) && item.projectId === project)),
     );
+    // Within each urgency, higher priority first; problems without a task count as normal.
+    const rank = (item: InboxItem) =>
+      taskPriorities.indexOf(isTaskInboxItem(item) ? item.priority : "normal");
     filtered.sort(
       (a, b) =>
         a.urgency - b.urgency ||
+        rank(b) - rank(a) ||
         (a.createdAt ?? Number.MAX_SAFE_INTEGER) -
           (b.createdAt ?? Number.MAX_SAFE_INTEGER) ||
         a.id.localeCompare(b.id),
@@ -4507,6 +4522,7 @@ export class OperatorApi {
         issueChangedSinceHandback: this.service
           .leadText()
           .changedSinceHandback(taskId),
+        ...d.taskInbox(taskId),
       },
       lead: this.taskLead(t, excluded),
       leadAssignmentId,

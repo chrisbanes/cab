@@ -89,8 +89,8 @@ owns delivery scope and status.
   questions, approvals and lead-gated completion. Each task has one accountable agent,
   its project's default agent; there is no delegation or routing.
 - **Operator UI.** An authenticated React interface whose home page is the Inbox: every
-  task, shown as an item, under Needs you, In progress or Closed, with problems that
-  belong to no task pinned above. Per-project List and Board views, a local task
+  task, shown as an item, under Needs you (ordered by priority), In progress or Closed,
+  with a Snoozed view beside them and problems that belong to no task pinned above. Per-project List and Board views, a local task
   composer, retained search and Settings complete it. The operator listener requires
   the built web bundle; legacy HTML pages/forms return not-found, and old `/app/*`
   addresses permanently redirect to the same path at the root.

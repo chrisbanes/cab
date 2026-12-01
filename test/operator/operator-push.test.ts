@@ -506,6 +506,7 @@ const intervention = (code: TaskInboxItem["attentionCode"]): TaskInboxItem => ({
   projectName: "Relay",
   taskTitle: "SECRET TASK TITLE",
   agent: null,
+  priority: "normal",
   requestingAssignmentId: null,
   requesterName: null,
   interactionId: null,

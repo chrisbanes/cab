@@ -279,6 +279,13 @@ one, is refused with the agents it may use, each as `name (id)`; the service ref
 agent the project doesn't permit as it does for the operator. The task is Ready and is
 admitted like any other, under pause, capacity, dependencies and the execution allowance.
 
+A task's priority is low, normal (the default), high or urgent. An agent sets it with an
+optional `priority` on `cab_create_task`, and with `cab_set_priority` on its own task or a
+task it created. cab records whether the operator or an agent set it; once the operator has,
+an agent's change is refused, so the operator's choice stands. Priority orders Needs you only:
+admission and the order turns run in ignore it. Text an agent reads can steer it into raising
+its own priority ([ADR-1039](adr/1039-one-agent-per-task-behind-one-inbox.md#limits)).
+
 An agent adds and removes local dependencies between its project's tasks with
 `cab_add_dependency` and `cab_remove_dependency`, under the same rules as the operator's
 edits. cab records whether the operator or an agent added each local dependency. An agent
@@ -1628,12 +1635,22 @@ tabs. **Needs you** holds the items for which the attention inbox described belo
 actionable request: an open question (or an answer cab is still delivering), approval or
 result review request, or an intervention for a hold only the operator can clear. It shows
 one row per item, led by its most urgent and then oldest request, and the request pane lists
-the item's other requests; Previous/Next and J and K move between items. Dismiss on an item
+the item's other requests. Within each urgency, items are ordered by priority (urgent, high,
+normal, low), then by age; a row names a priority other than normal; Previous/Next and J and K move between items. Dismiss on an item
 dismisses its dismissible actionable requests and Restore restores its dismissed ones, each
 through its own `inbox.dismiss` or `inbox.restore` command. **In progress** holds the other
 open items and **Closed** the done and cancelled ones. The service decides each task's tab
 once and returns it as `inboxTab` on the task list read, from the same actionable requests
 the Inbox lists, so dismissing or resolving an item's last one takes it out of Needs you.
+**Snoozed**, beside the tabs at `/inbox?tab=snoozed`, lists the items the operator snoozed and
+when each returns, with End snooze. The request pane snoozes its item until a chosen time
+(09:00 tomorrow is offered first; only a future time is sent) through `task.snooze`, and sets
+its priority through `task.priority.set`. A snoozed item leaves Needs you and the actionable
+attention inbox, and so sends no push notification, without anything being answered or
+dismissed; In progress and Closed are unchanged. The service compares the snooze end with the
+time of each read, so the item returns when that time passes, by the Inbox's poll and the push
+pass already running, and a push announces it again then. End snooze (`task.snooze` with no
+time) returns it early.
 Tab counts and the Inbox count are items, not requests; the Inbox count also includes the
 pinned problems, which no tab counts. Answering a question from the home
 page takes three interactions: the item, a choice and Submit. Each tab is an address (`/inbox`, `/inbox?tab=in-progress`,
@@ -1650,8 +1667,8 @@ The attention inbox contains unresolved questions, approvals, result review requ
 problems requiring operator intervention, including an execution runtime whose automatic
 restarts are exhausted. Routine progress, completions requiring no decision and
 normal dependency waiting do not create attention items. Order attention by
-urgency, then age: execution uncertainty and problems requiring intervention first,
-then questions, approvals and result reviews oldest first. Show project and task context on each
+urgency, then the task's priority, then age: execution uncertainty and problems requiring
+intervention first, then questions, approvals and result reviews oldest first. Show project and task context on each
 task item, or the runtime for a runtime problem. Unresolved questions, pending approvals and failures remain visible even
 when related history is collapsed.
 

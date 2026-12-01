@@ -703,6 +703,34 @@ a.inbox-row {
   font-size: var(--type-xs);
   color: var(--fg-2);
 }
+.inbox-row-priority {
+  font-size: var(--type-xs);
+  color: var(--fg-2);
+}
+.inbox-row-priority[data-priority="high"],
+.inbox-row-priority[data-priority="urgent"] {
+  font-weight: var(--weight-medium);
+  color: var(--attn);
+}
+/* Priority and snooze for the item whose request is open. */
+.item-triage {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-8);
+  margin: var(--space-12) 0;
+}
+.item-triage input {
+  width: auto;
+}
+.item-triage p {
+  flex-basis: 100%;
+  margin: 0;
+}
+.inbox-snoozed-row > p,
+.inbox-snoozed-row > button {
+  margin: 0 0 var(--space-8) var(--space-16);
+}
 /* An item's other requests, above the selected one in the pane. */
 .inbox-item-requests ul {
   display: flex;

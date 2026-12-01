@@ -1,33 +1,46 @@
 import { useEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
 import {
   inboxSelectionHref,
-  inboxTabs,
   isTaskInboxItem,
-  type InboxTab,
 } from "../../src/operator/attention.js";
 import type {
   InboxItem,
+  Session,
   TaskListSummary,
 } from "../../src/operator/contracts.js";
+import type { OperatorClient } from "./api.js";
 import { ResourceStatus } from "./components.js";
+import { EndSnooze } from "./item-triage.js";
 import { requestActionLabel, requestHeading } from "./inbox-presentation.js";
 import {
   emptyTabText,
   inboxTabHref,
   inboxTabLabels,
+  inboxViews,
+  type InboxView,
   itemCount,
+  snoozedUntilText,
 } from "./inbox-tabs.js";
 import { requestKindIcons, requestKindLabel } from "./request-presentation.js";
 import type { ResourceState } from "./resource.js";
 import { TaskRow } from "./task-views.js";
 import type { TaskAggregate } from "./tasks.js";
 
-/** Items per tab, by the server's `inboxTab`; null until the task list is read. */
+/** The items a view lists: by the server's `inboxTab`, or snoozed ones for Snoozed. */
+export const inboxViewTasks = (
+  tasks: readonly TaskListSummary[],
+  view: InboxView,
+) =>
+  tasks.filter((t) =>
+    view === "snoozed" ? t.snoozedUntil !== null : t.inboxTab === view,
+  );
+
+/** Items per view; null until the task list is read. */
 export function inboxTabCounts(tasks: readonly TaskListSummary[] | undefined) {
   if (!tasks) return null;
-  const counts = { "needs-you": 0, "in-progress": 0, closed: 0 };
-  for (const task of tasks) counts[task.inboxTab]++;
-  return counts;
+  return Object.fromEntries(
+    inboxViews.map((view) => [view, inboxViewTasks(tasks, view).length]),
+  ) as Record<InboxView, number>;
 }
 
 // A chosen tab may remount with its panel; this carries its focus across.
@@ -39,11 +52,11 @@ export function InboxTabs({
   counts,
   navigate,
 }: {
-  tab: InboxTab;
-  counts: Record<InboxTab, number> | null;
+  tab: InboxView;
+  counts: Record<InboxView, number> | null;
   navigate: (path: string) => void;
 }) {
-  const choose = (next: InboxTab) => {
+  const choose = (next: InboxView) => {
     if (next === tab) return;
     focusChosenTab = true;
     navigate(inboxTabHref(next));
@@ -58,8 +71,8 @@ export function InboxTabs({
       ?.focus();
   }, [tab]);
   const move = (event: KeyboardEvent<HTMLDivElement>) => {
-    const index = inboxTabs.indexOf(tab),
-      last = inboxTabs.length - 1;
+    const index = inboxViews.indexOf(tab),
+      last = inboxViews.length - 1;
     const next =
       event.key === "ArrowRight"
         ? index === last
@@ -76,7 +89,7 @@ export function InboxTabs({
               : null;
     if (next === null) return;
     event.preventDefault();
-    choose(inboxTabs[next]!);
+    choose(inboxViews[next]!);
   };
   return (
     <div
@@ -86,7 +99,7 @@ export function InboxTabs({
       ref={list}
       onKeyDown={move}
     >
-      {inboxTabs.map((id) => (
+      {inboxViews.map((id) => (
         <button
           key={id}
           type="button"
@@ -179,8 +192,9 @@ export function PinnedProblems({
 }
 
 /**
- * The In progress or Closed tab: the items the server lists under it. Until a task starts a
- * turn, Needs you is the getting-started card (`firstRun`) rather than the request queue.
+ * The In progress, Closed or Snoozed view: the items the server lists under it, and in
+ * Snoozed when each returns, with End snooze. Until a task starts a turn, Needs you is the
+ * getting-started card (`firstRun`) rather than the request queue.
  */
 export function InboxTaskTab({
   tab,
@@ -190,8 +204,12 @@ export function InboxTaskTab({
   refresh,
   firstRun,
   notices,
+  client,
+  session,
 }: {
-  tab: InboxTab;
+  tab: InboxView;
+  client: OperatorClient;
+  session: Session;
   tasks: ResourceState<TaskAggregate>;
   problems: readonly InboxItem[];
   navigate: (path: string) => void;
@@ -200,7 +218,7 @@ export function InboxTaskTab({
   /** Getting-started rows that need attention after the first turn. */
   notices?: ReactNode;
 }) {
-  const rows = tasks.data?.tasks.filter((t) => t.inboxTab === tab) ?? [];
+  const rows = inboxViewTasks(tasks.data?.tasks ?? [], tab);
   return (
     <section className="inbox-tasks" aria-label="Inbox">
       {notices}
@@ -226,9 +244,24 @@ export function InboxTaskTab({
               <p className="body empty-state">{emptyTabText[tab]}</p>
             )}
             <div className="task-list">
-              {rows.map((t) => (
-                <TaskRow key={t.id} task={t} />
-              ))}
+              {rows.map((t) =>
+                tab === "snoozed" && t.snoozedUntil !== null ? (
+                  <div key={t.id} className="inbox-snoozed-row">
+                    <TaskRow task={t} />
+                    <p className="metadata muted">
+                      {snoozedUntilText(t.snoozedUntil)}
+                    </p>
+                    <EndSnooze
+                      item={{ taskId: t.id, projectId: t.projectId }}
+                      client={client}
+                      session={session}
+                      onChanged={refresh}
+                    />
+                  </div>
+                ) : (
+                  <TaskRow key={t.id} task={t} />
+                ),
+              )}
             </div>
           </>
         )}

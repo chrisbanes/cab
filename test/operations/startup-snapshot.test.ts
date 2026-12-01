@@ -858,8 +858,16 @@ function restoreDraftingSchema25(db: DatabaseSync) {
     DROP TABLE drafting_runs_new;`);
 }
 
-/** Undo level 44, which added only the built-in project's rows. */
+/** Undo level 46, which added only each task's priority, who set it and its snooze end. */
+function undoSnoozePriority(db: DatabaseSync) {
+  db.exec(`ALTER TABLE domain_tasks DROP COLUMN priority;
+    ALTER TABLE domain_tasks DROP COLUMN prioritySetBy;
+    ALTER TABLE domain_tasks DROP COLUMN snoozedUntil;`);
+}
+
+/** Undo level 46; levels 45 and 44 changed only data, 44 adding the built-in project's rows. */
 function undoBuiltInProject(db: DatabaseSync) {
+  undoSnoozePriority(db);
   for (const table of [
     "project_repository_links",
     "project_task_sources",
@@ -878,6 +886,7 @@ function undoBuiltInProject(db: DatabaseSync) {
  * edit versions and cap refusals) and who added each local dependency.
  */
 function undoAgentCreatedTasks(db: DatabaseSync) {
+  undoSnoozePriority(db);
   db.exec(`DROP TABLE agent_created_tasks; DROP TABLE dependency_resumes;
     DROP TABLE dependency_edit_versions; DROP TABLE creation_cap_refusals;
     ALTER TABLE local_dependencies DROP COLUMN agentAdded;`);
@@ -1111,6 +1120,8 @@ function restoreRequestSchema21(db: DatabaseSync) {
 
 /** The schema digest each migration level created. Append an entry with every level bump. */
 const SCHEMA_PINS: Record<number, string> = {
+  // Each task's priority, who set it, and when its snooze ends.
+  46: "aa58e21cd7ca8ce2656bf491ab063d8c5f0cdc4049f215301c47bb10d8de48c9",
   // Data only: guarded PR bindings become agent-owned change requests.
   45: "c3d01e793de02f6c50c46b53778d6ba20b9a26965be30978e1e6c036bf9908d5",
   // Data only: the built-in project.
@@ -2366,6 +2377,61 @@ test("completed-recipient migration refuses an unknown CHECK atomically", async 
       assert.equal(schemaState(dirs.data), before);
     } finally {
       db.close();
+    }
+  } finally {
+    dirs.cleanup();
+  }
+});
+
+test("snooze and priority migration snapshots level 45 and leaves every task at normal priority, set by no one and not snoozed", async () => {
+  const dirs = layout();
+  const projectId = randomUUID(),
+    profileId = randomUUID(),
+    taskId = randomUUID();
+  try {
+    await run(dirs.data, 45);
+    const before = new DatabaseSync(join(dirs.data, "standalone.sqlite"));
+    const seed = new DomainStore(before);
+    const operator = (body: Record<string, unknown>) =>
+      seed.execute({ key: randomUUID(), actor: "operator", ...body } as never);
+    operator({
+      type: "profile.create",
+      profileId,
+      name: "Lead",
+      instructions: "Work",
+      capabilities: "work",
+    });
+    operator({
+      type: "project.create",
+      projectId,
+      name: "Retained tasks",
+      leadProfileId: profileId,
+    });
+    operator({
+      type: "task.create",
+      projectId,
+      taskId,
+      title: "Existing",
+      outcome: "Do it",
+    });
+    undoSnoozePriority(before);
+    before.close();
+    assert.equal(schemaDigest(dirs.data), SCHEMA_PINS[45]);
+    await run(dirs.data);
+    const snapshot = readStartupState(dirs.data)?.snapshot;
+    assert.equal(snapshot?.from, 45);
+    assert.ok(snapshot?.path);
+    assert.equal(schemaDigest(snapshot.path), SCHEMA_PINS[45]);
+    assert.equal(schemaDigest(dirs.data), SCHEMA_PINS[MIGRATION_LEVEL]);
+    const after = new DatabaseSync(join(dirs.data, "standalone.sqlite"));
+    try {
+      assert.deepEqual(new DomainStore(after).taskInbox(taskId), {
+        priority: "normal",
+        prioritySetBy: null,
+        snoozedUntil: null,
+      });
+    } finally {
+      after.close();
     }
   } finally {
     dirs.cleanup();
