@@ -730,6 +730,15 @@ execution ownership. Preserve files/history; time and acknowledgements cannot un
 Resume revalidates readiness, dependencies, permissions and execution ownership.
 Hold a macOS sleep assertion while execution is active, releasing it when idle.
 Forced sleep or wake requires execution reconciliation before admitting more work.
+cab reads sleep and wake from the timestamped `Sleep`, `Wake` and `DarkWake` rows of
+`pmset -g log`. It accepts that log with no column header, or with the macOS 27 header
+(`Time stamp … Domain … Message … Duration Delay`, a `=` rule, then `UUID:`) either
+before the first row or, as macOS 27.0.1 prints it, between the rows replayed after
+`PM ASL data store:` and the rest. Since the header marks a sleep/wake UUID, it may
+repeat between rows; any number may appear, each complete and in order, and a partial
+one fails the read wherever it appears. Any
+other unrecognised line, a timestamp out of order, or a row mentioning sleep or wake
+outside the known domains holds admission; cab never reads such output as no events.
 
 A planned restart (SIGINT or SIGTERM) stops admitting work, then interrupts each
 running task turn through the Stop interrupt lifecycle, lets an in-flight

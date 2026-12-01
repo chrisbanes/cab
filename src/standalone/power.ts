@@ -95,7 +95,8 @@ function knownPmsetSummary(line: string): boolean {
   );
 }
 
-// macOS 27 prints these three lines, in order, before the first timestamped row.
+// macOS 27 prints these three lines, in order, before the first timestamped row; 27.0.1
+// prints them between rows, after the rows `PM ASL data store:` replays and at UUID changes.
 const pmsetPreamble = [
   /^Time stamp\s+Domain\s+Message\b.*\bDuration\s+Delay$/,
   /^=+(?:\s+=+)*$/,
@@ -134,6 +135,8 @@ function createPmsetParser(requested: PowerEventCursor | null) {
   let inSummary = false;
   let preambleStage = 0;
 
+  const preambleIncomplete = () => preambleStage > 0;
+
   function line(text: string): void {
     if (unusable) return;
     const trimmed = text.trimEnd();
@@ -143,13 +146,10 @@ function createPmsetParser(requested: PowerEventCursor | null) {
     }
     if (inSummary || knownPmsetSummary(trimmed)) return;
     const normalized = trimmed.trim();
-    // Each preamble line is accepted once, in order, and only before the first
-    // row, so a header in the middle of the history still fails closed.
-    if (
-      earliestTimestamp === undefined &&
-      pmsetPreamble[preambleStage]?.test(normalized)
-    ) {
-      preambleStage++;
+    // A preamble carries no rows, so any number of complete ones may appear; each
+    // must be whole and in order, and a partial one fails closed wherever it appears.
+    if (pmsetPreamble[preambleStage]?.test(normalized)) {
+      preambleStage = (preambleStage + 1) % pmsetPreamble.length;
       return;
     }
     const match = timestampPrefix.exec(normalized);
@@ -162,12 +162,7 @@ function createPmsetParser(requested: PowerEventCursor | null) {
       malformed = true;
       return;
     }
-    // A started preamble must be complete before the first row.
-    if (
-      earliestTimestamp === undefined &&
-      preambleStage > 0 &&
-      preambleStage < pmsetPreamble.length
-    ) {
+    if (preambleIncomplete()) {
       malformed = true;
       return;
     }
@@ -199,7 +194,12 @@ function createPmsetParser(requested: PowerEventCursor | null) {
   }
 
   function finish(): PowerEventBatch {
-    if (unusable || malformed || earliestTimestamp === undefined)
+    if (
+      unusable ||
+      malformed ||
+      preambleIncomplete() ||
+      earliestTimestamp === undefined
+    )
       return rejected();
     let selected: typeof events = [];
     if (requestedEvent) {
