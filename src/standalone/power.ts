@@ -95,8 +95,8 @@ function knownPmsetSummary(line: string): boolean {
   );
 }
 
-// macOS 27 prints these three lines, in order, either before the first timestamped
-// row or, on 27.0.1, after the rows `PM ASL data store:` replays and before the rest.
+// macOS 27 prints these three lines, in order, before the first timestamped row; 27.0.1
+// prints them between rows, after the rows `PM ASL data store:` replays and at UUID changes.
 const pmsetPreamble = [
   /^Time stamp\s+Domain\s+Message\b.*\bDuration\s+Delay$/,
   /^=+(?:\s+=+)*$/,
@@ -135,8 +135,7 @@ function createPmsetParser(requested: PowerEventCursor | null) {
   let inSummary = false;
   let preambleStage = 0;
 
-  const preambleIncomplete = () =>
-    preambleStage > 0 && preambleStage < pmsetPreamble.length;
+  const preambleIncomplete = () => preambleStage > 0;
 
   function line(text: string): void {
     if (unusable) return;
@@ -147,10 +146,10 @@ function createPmsetParser(requested: PowerEventCursor | null) {
     }
     if (inSummary || knownPmsetSummary(trimmed)) return;
     const normalized = trimmed.trim();
-    // Each preamble line is accepted once, in order; a second or partial preamble
-    // fails closed wherever it appears.
+    // A preamble carries no rows, so any number of complete ones may appear; each
+    // must be whole and in order, and a partial one fails closed wherever it appears.
     if (pmsetPreamble[preambleStage]?.test(normalized)) {
-      preambleStage++;
+      preambleStage = (preambleStage + 1) % pmsetPreamble.length;
       return;
     }
     const match = timestampPrefix.exec(normalized);

@@ -1350,7 +1350,7 @@ test("only the exact Sleep, Wake and DarkWake domains are transitions; known non
     );
 });
 
-test("the macOS 27 preamble is accepted once, complete and in order; a partial, repeated or garbled preamble fails closed wherever it appears", () => {
+test("a macOS 27 preamble must be complete and in order; a partial, duplicated-line or garbled preamble fails closed wherever it appears", () => {
   const [asl, blank, header, separator, uuid] = macos27Preamble as [
     string,
     string,
@@ -1411,14 +1411,6 @@ test("the macOS 27 preamble is accepted once, complete and in order; a partial, 
     "unknown wake summary": [
       ...macos27Preamble,
       "2026-09-29 10:06:00 +0100 UnknownWakeSummary",
-      ...rest,
-    ],
-    "second preamble after a row": [
-      ...macos27Preamble,
-      first,
-      header,
-      separator,
-      uuid,
       ...rest,
     ],
     "header and separator after a row": [
@@ -1491,6 +1483,50 @@ test("macOS 27.0.1 output, with the preamble after the replayed rows, gives a co
     ),
     ["wake", "wake"],
   );
+  // 27.0.1 prints another preamble where the sleep/wake UUID changes; complete ones
+  // between rows leave events and cursors unchanged, and a partial one fails closed.
+  const block = ["", ...macos2701Capture.preamble];
+  const [sleep, darkWake, wake] = macos2701Transitions as [
+    string,
+    string,
+    string,
+  ];
+  for (const rows of [
+    [sleep, ...block, darkWake, wake],
+    [sleep, ...block, darkWake, ...block, wake],
+  ])
+    assert.deepEqual(
+      parsePmsetPowerLog(
+        macos2701Log([...macos2701Capture.later, ...rows]).join("\n"),
+        baseline,
+      ),
+      batch,
+    );
+  const [header, separator, uuid] = macos2701Capture.preamble as [
+    string,
+    string,
+    string,
+  ];
+  for (const stray of [
+    ["", header, separator],
+    ["", header, uuid],
+    [separator],
+    [uuid],
+  ])
+    assert.equal(
+      parsePmsetPowerLog(
+        macos2701Log([
+          ...macos2701Capture.later,
+          sleep,
+          ...stray,
+          darkWake,
+          wake,
+        ]).join("\n"),
+        baseline,
+      ).complete,
+      false,
+      stray.join(" | "),
+    );
   // A baseline before the oldest replayed row is not covered by the log.
   assert.equal(
     parsePmsetPowerLog(
@@ -1521,6 +1557,7 @@ test("power supervision establishes its baseline from both macOS 27 forms but ho
   const [first, ...rest] = macos27Rows as [string, ...string[]];
   for (const [lines, held] of [
     [macos27Log, false],
+    [macos2701Log(), false],
     [[asl, blank, first, header, separator, uuid, ...rest], false],
     [[asl, blank, first, header, separator, ...rest], true],
   ] as const) {
