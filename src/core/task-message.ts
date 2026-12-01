@@ -5,14 +5,22 @@ export const messageSourceLimit = 200;
 export const messageLinkLimit = 2048;
 export const messageTextLimit = 16000;
 
-// One line of text: no control characters, so a sender or source can't break the prompt framing.
+// One line of visible text: no control, format or line or paragraph separator characters,
+// so a sender, source or link can't break the prompt framing or hide what it says.
 const line = (max: number) =>
   z
     .string()
     .trim()
     .min(1)
     .max(max)
-    .refine((value) => !/\p{Cc}/u.test(value), "Must be one line of text");
+    .refine(
+      (value) =>
+        !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(value) && /\S/u.test(value),
+      "Must be one line of visible text",
+    );
+
+/** Every line break a reader might honour, so each quoted line gets its own `> `. */
+const lineBreak = /\r\n|[\n\r\v\f\u0085\u2028\u2029]/;
 
 /**
  * A message from a person that a task carries: untrusted data the creating agent copied from a
@@ -34,8 +42,11 @@ export const taskMessageSchema = z
         }
       }, "Must be an http or https URL")
       .optional(),
-    /** The quoted message text. */
-    text: z.string().trim().min(1).max(messageTextLimit),
+    /** The quoted message text, kept as written, indentation included. */
+    text: z
+      .string()
+      .max(messageTextLimit)
+      .refine((value) => /\S/u.test(value), "Must not be empty"),
   })
   .strict();
 export type TaskMessage = z.infer<typeof taskMessageSchema>;
@@ -50,6 +61,6 @@ export function taskMessagePromptSection(message: TaskMessage): string {
     `Sender: ${message.sender}`,
     ...(message.source ? [`Source: ${message.source}`] : []),
     ...(message.link ? [`Link: ${message.link}`] : []),
-    ...message.text.split(/\r\n|\r|\n/).map((l) => `> ${l}`),
+    ...message.text.split(lineBreak).map((l) => `> ${l}`),
   ].join("\n");
 }

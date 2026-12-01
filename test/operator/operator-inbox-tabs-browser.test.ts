@@ -424,6 +424,15 @@ test("a message item's row names its sender beside its agent, and its page shows
   const question = await seedOwnQuestion(f, undefined, "Pick a colour"),
     taskId = randomUUID(),
     quoted = '<img src=x onerror="window.injected=1"> **Pay** the invoice';
+  // The question's item carries a message too, so its Needs you row and pane name the sender.
+  f.seedPersistedState((db) =>
+    db
+      .prepare("UPDATE domain_tasks SET message = ? WHERE id = ?")
+      .run(
+        JSON.stringify({ sender: "Bo Chen", source: "Slack #ops", text: "Hi" }),
+        question.taskId,
+      ),
+  );
   f.service.domain().execute({
     type: "task.create",
     key: randomUUID(),
@@ -450,6 +459,21 @@ test("a message item's row names its sender beside its agent, and its page shows
   await page.getByLabel("Password").fill(web.password);
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await page.waitForURL(`${web.origin}/inbox`);
+  const needsYou = page.locator(
+    `.inbox-row[data-record-id="${question.interactionId}"]`,
+  );
+  await needsYou.waitFor();
+  assert.equal(
+    await needsYou.locator(".inbox-row-people .agent-chip-name").textContent(),
+    "Task lead",
+  );
+  assert.equal(
+    await needsYou.locator(".inbox-row-sender").textContent(),
+    "From Bo Chen · Slack #ops",
+  );
+  await needsYou.click();
+  const context = page.getByRole("complementary", { name: "Item context" });
+  await context.getByText("Bo Chen · Slack #ops", { exact: true }).waitFor();
   await page.getByRole("tab", { name: /^In progress/ }).click();
   const row = page.locator(`.task-row[data-task-id="${taskId}"]`);
   await row.waitFor();
@@ -464,7 +488,7 @@ test("a message item's row names its sender beside its agent, and its page shows
   );
 
   await row.getByRole("link", { name: "Reply to Ann" }).click();
-  await page.getByText("Item details", { exact: true }).click();
+  // A message item's details start open: the message is its main content.
   const message = page.getByRole("region", { name: "Message" });
   await message.waitFor();
   assert.equal(await message.locator("blockquote").textContent(), quoted);
@@ -474,7 +498,9 @@ test("a message item's row names its sender beside its agent, and its page shows
     false,
     "the quoted text runs nothing",
   );
-  const link = message.getByRole("link", { name: /Open message/ });
+  const link = message.getByRole("link", {
+    name: /Open message \(mail\.example\.com\)/,
+  });
   assert.equal(await link.getAttribute("href"), "https://mail.example.com/m/1");
   assert.equal(await link.getAttribute("target"), "_blank");
   assert.equal(await link.getAttribute("rel"), "noopener noreferrer");

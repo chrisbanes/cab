@@ -21,7 +21,7 @@ import {
   requestKindLabel,
   taskAttentionProjection,
   taskContext,
-  messageLinkHref,
+  messageLink,
   messageSenderText,
 } from "../../web/src/inbox-presentation.js";
 import {
@@ -1607,11 +1607,11 @@ test("a message item names its sender and source, and links only to an http(s) m
     messageSenderText({ sender: null, source: "Gmail" }),
     "From an unavailable sender · Gmail",
   );
-  assert.equal(
-    messageLinkHref("https://mail.example.com/m/1"),
-    "https://mail.example.com/m/1",
-  );
-  assert.equal(messageLinkHref("javascript:alert(1)"), null);
-  assert.equal(messageLinkHref("not a url"), null);
-  assert.equal(messageLinkHref(null), null);
+  assert.deepEqual(messageLink("https://mail.example.com/m/1"), {
+    href: "https://mail.example.com/m/1",
+    host: "mail.example.com",
+  });
+  assert.equal(messageLink("javascript:alert(1)"), null);
+  assert.equal(messageLink("not a url"), null);
+  assert.equal(messageLink(null), null);
 });

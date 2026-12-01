@@ -4519,7 +4519,8 @@ export class OperatorApi {
         message: message && {
           sender: this.safe(message.sender, excluded),
           source: this.safe(message.source, excluded),
-          link: this.safe(message.link, excluded),
+          // A link redaction changed is withheld, never opened.
+          link: this.exact(message.link, excluded),
           text: this.safe(message.text, excluded),
         },
         version: Number(t.version),

@@ -643,11 +643,14 @@ export const messageSenderText = (message: {
 }) =>
   `From ${message.sender ?? "an unavailable sender"}${message.source ? ` · ${message.source}` : ""}`;
 
-/** The message's link when it is http(s); anything else is shown as no link. */
-export function messageLinkHref(link: string | null): string | null {
+/** The message's link and the host it opens, when it is http(s); anything else is no link. */
+export function messageLink(
+  link: string | null,
+): { href: string; host: string } | null {
   try {
-    return link && ["http:", "https:"].includes(new URL(link).protocol)
-      ? link
+    const url = link ? new URL(link) : null;
+    return url && ["http:", "https:"].includes(url.protocol)
+      ? { href: link!, host: url.host }
       : null;
   } catch {
     return null;

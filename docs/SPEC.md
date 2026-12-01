@@ -293,22 +293,29 @@ service user's connectors creates one task for each message that needs the opera
 an optional `message` on `cab_create_task`. The task is then a **message item**. Its message
 holds:
 
-- `sender`, required: the name of the person who wrote it, one line of at most 200 characters.
-- `text`, required: the quoted message, at most 16,000 characters.
-- `source`, optional: where it came from, such as `Gmail` or `Slack #team`, one line of at
-  most 200 characters.
+- `sender`, required: the name of the person who wrote it, at most 200 characters.
+- `text`, required: the quoted message as written, indentation included, at most 16,000
+  characters and not only whitespace.
+- `source`, optional: where it came from, such as `Gmail` or `Slack #team`, at most 200
+  characters.
 - `link`, optional: an `http` or `https` URL of at most 2,048 characters.
 
-The service validates each field and refuses the call, creating nothing, when one doesn't fit
-or another field is passed. A message is set only at creation and never changes. Message text
-is data, as external task content already is: cab never parses it for commands, it grants no
-permission and selects no tool, priority or agent, and cab never fetches the link. Its
-Inbox row shows "From" the sender, with the source, beside the item's agent; the item page's
-Item details shows the sender, the quoted text as plain text (no Markdown or HTML) and the link,
-which opens in a new tab without a referrer. The task's agent receives the message on its
-first turn in a thread, after the task text, under a heading that labels it quoted data from
-outside cab and not an instruction, with every line of the text behind `> `. The message can
-still steer the agent that reads it
+The sender, source and link are each one line of visible text: no control characters, no
+format characters (such as zero-width or bidirectional marks) and no line or paragraph
+separators. The service validates each field and refuses the call, creating nothing, when one
+doesn't fit or another field is passed. A message is set only at creation and never changes.
+
+Message text is data, as external task content already is: cab never parses it for commands,
+it grants no permission and selects no tool, priority or agent, and cab never fetches the link.
+The item's Inbox rows show "From" the sender, with the source, beside its agent, and the Needs
+you request pane has a From row. On the item page, Item details starts open for a message item
+and shows the sender, the quoted text as plain text (no Markdown or HTML) and an "Open message
+(host)" link that opens in a new tab without a referrer. A link that redaction would change is
+withheld rather than shown. The task's agent receives the message on its first turn in a
+thread, after the task text, under a heading that labels it quoted data from outside cab and
+not an instruction. Every line of the text, split at each line break (including CR, vertical
+tab, form feed, NEL and the Unicode line and paragraph separators), is behind `> `, so nothing
+in it can end the quote. The message can still steer the agent that reads it
 ([ADR-1039](adr/1039-one-agent-per-task-behind-one-inbox.md#limits)). Startup migration level
 50 adds the message column; tasks from before it carry no message.
 

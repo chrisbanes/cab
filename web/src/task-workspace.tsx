@@ -143,7 +143,7 @@ import {
   type TimelineWindow,
 } from "./task-conversation-model.js";
 import {
-  messageLinkHref,
+  messageLink,
   messageSenderText,
   taskAttentionProjection,
 } from "./inbox-presentation.js";
@@ -3057,7 +3057,8 @@ export function TaskWorkspace({
                   changed();
                   requestAnimationFrame(() => reveal("review"));
                 }}
-                open={state.inspectorOpen ?? false}
+                // A message item's message is its main content, so its details start open.
+                open={state.inspectorOpen ?? data.task.message !== null}
                 onToggle={(open) => {
                   if (state.inspectorOpen === open) return;
                   state.inspectorOpen = open;
@@ -3388,16 +3389,16 @@ export function TaskWorkspace({
                       <Literal text={data.task.message.text} />
                     </blockquote>
                     {(() => {
-                      const href = messageLinkHref(data.task.message.link);
+                      const link = messageLink(data.task.message.link);
                       return (
-                        href && (
+                        link && (
                           <a
-                            href={href}
+                            href={link.href}
                             target="_blank"
                             rel="noopener noreferrer"
                             referrerPolicy="no-referrer"
                           >
-                            Open message
+                            Open message ({link.host})
                             <span className="sr-only">
                               {" "}
                               (opens in a new tab)

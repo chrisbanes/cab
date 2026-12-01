@@ -18,3 +18,19 @@ test("a message is framed as quoted data, every line of its text behind a quote 
     ].join("\n"),
   );
 });
+
+test("every line break a reader might honour starts a new quoted line, and indentation is kept", () => {
+  const section = taskMessagePromptSection({
+    sender: "Ann",
+    text: "  one two three\u0085four\vfive\fsix\rseven",
+  });
+  assert.deepEqual(section.split("\n").slice(2), [
+    ">   one",
+    "> two",
+    "> three",
+    "> four",
+    "> five",
+    "> six",
+    "> seven",
+  ]);
+});

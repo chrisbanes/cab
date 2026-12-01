@@ -2246,7 +2246,7 @@ export const taskSchema = envelope(
           issueBriefTruncated: z.boolean(),
           /**
            * The message from a person the task carries, untrusted text to show as written;
-           * null when it carries none. `link` is null when withheld or not http(s).
+           * null when it carries none. `link` is null when it has none or redaction would change it.
            */
           message: z
             .object({
