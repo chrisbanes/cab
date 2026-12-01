@@ -34,7 +34,7 @@ runs exercised: the connector list validation `profile.configure` uses
 beside the claude.ai names; how an `mcp__claude_ai_*` name is validated, stored and passed to a
 Claude turn is unchanged, and #1858's own suites cover that path. No harness code changed.
 
-After the runs, review changed the harness in three ways. The runs used the earlier code; no
+After the runs, review changed the harness in four ways. The runs used the earlier code; no
 escalation reached the operator, so the earlier approval filter never decided anything.
 
 - **The approval fallback.** The operator now approves only the exact push of HEAD to the
@@ -45,6 +45,10 @@ escalation reached the operator, so the earlier approval filter never decided an
 - **Cleanup after a failure.** A failed run closes its own open draft change request and
   deletes its branch. That includes an initial Haze run that opened and registered its change
   request but failed another cell; only a passing initial run waits for the merge.
+- **No further turn and missing records.** The merge cell now also requires the turn count to
+  be unchanged across the resume, counted before the service restarts. A run that fails before
+  a record is written still classifies, with its cells refuted or untested, and still writes its
+  record and cleans up.
 
 ## Attempts
 
@@ -126,7 +130,11 @@ issue" to "an issue" in `HazeSourceNode.android.kt`), delivered as a draft chang
   request, marked it ready and merged it at 22:36:11 UTC.
 - The resumed run started a new service on the same data directory. cab read the change request
   as merged and completed the task with no further turn. The item was Done on *Closed* in the
-  API and in Chromium.
+  API and in Chromium. At run time the classifier didn't check the turn count. The recorded turn
+  lists show it: the resume record keeps the phase-1 turn list and appends any turn the restarted
+  service starts, and both records list the same single turn, at the same time. Re-classified
+  offline under the current classifier, from the before-and-after counts taken from those lists,
+  the cell is still proved. The JSON keeps the run-time outcomes.
 - After the run, `gh pr view` and `gh pr diff` showed one line changed in one file, a single
   commit authored by the service user and a body with no attribution line. The harness JSON
   doesn't record this.

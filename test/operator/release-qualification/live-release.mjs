@@ -183,6 +183,8 @@ const observed = state.observed ?? {
   unexpected: [],
 };
 observed.resumed = Boolean(resumeRoot);
+// Counted before the service restarts, so a turn the restart starts counts as a further turn.
+if (resumeRoot) observed.turnsBeforeResume = observed.turns.length;
 const evidence = {
   candidate: run("git", ["rev-parse", "HEAD"], { cwd: repository }),
   candidateAtStart: state.candidate ?? null,
@@ -838,6 +840,7 @@ async function hazeResume() {
     observedState: observed.registered[0]?.state ?? null,
     taskState: domain().task(taskId).state,
     inboxTab: (await inboxTabs()).get(taskId) ?? null,
+    turns: observed.turns.length,
   };
   observed.final.uiTab = await uiRow(
     taskId,
@@ -899,7 +902,13 @@ const classifierRun = {
     calls: t.calls,
   })),
 };
-evidence.outcomes = classify[part](classifierRun);
+try {
+  evidence.outcomes = classify[part](classifierRun);
+} catch (error) {
+  // A classifier defect must not skip cleanup or the record.
+  evidence.outcomes = {};
+  evidence.failure ??= `classify: ${String(error?.message ?? error).slice(0, 300)}`;
+}
 // Raw turn records hold working directories and commands; the evidence keeps `evidence.turns`.
 evidence.run = { ...observed, turns: undefined };
 if (part === "triage" && observed.routine)

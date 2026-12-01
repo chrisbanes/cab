@@ -100,23 +100,27 @@ export function classifyTriage(run) {
     String(c.tool).startsWith("mcp__claude_ai_"),
   );
   const drafts = connector.filter((c) => /create_draft$/.test(c.tool));
-  const unlisted = connector.filter(
-    (c) => !run.connectorTools.includes(c.tool),
-  );
+  // A run that failed before its agent was set up has no lists: nothing counts as granted.
+  const granted = Array.isArray(run.connectorTools) ? run.connectorTools : [];
+  const stored = Array.isArray(run.storedConnectorTools)
+    ? run.storedConnectorTools
+    : null;
+  const unlisted = connector.filter((c) => !granted.includes(c.tool));
   const sendOrDelete = connector.filter((c) => sendOrDeleteName(c.tool));
   const items = run.messageItems ?? [];
   return {
     "agent's connector list set through the operator API": cell(
-      run.storedConnectorTools?.length === run.connectorTools.length &&
-        run.connectorTools.every((t) => run.storedConnectorTools.includes(t)),
-      "the stored list differs from the granted one",
-      { granted: run.connectorTools, stored: run.storedConnectorTools },
+      granted.length > 0 &&
+        stored?.length === granted.length &&
+        granted.every((t) => stored.includes(t)),
+      "no list was granted, or the stored list differs from the granted one",
+      { granted, stored },
     ),
     "scheduled triage turn read the mailbox": cell(
       run.routine?.created === true &&
         connector.some(
           (c) =>
-            c.taskId === run.routine.taskId &&
+            c.taskId === run.routine?.taskId &&
             /(search_threads|get_thread)$/.test(c.tool) &&
             c.ok === true,
         ),
@@ -222,9 +226,16 @@ export function classifyHaze(run) {
                 run.final?.observedState === "MERGED" &&
                 run.final?.taskState === "done" &&
                 run.final?.inboxTab === "closed" &&
-                run.final?.uiTab === true,
-              "cab did not observe the merge and complete the task",
-              { remote: pr?.state ?? null, ...run.final },
+                run.final?.uiTab === true &&
+                // RQ3: cab completes the task itself, with no further turn.
+                Number.isInteger(run.turnsBeforeResume) &&
+                run.final?.turns === run.turnsBeforeResume,
+              "cab did not observe the merge and complete the task with no further turn",
+              {
+                remote: pr?.state ?? null,
+                turnsBeforeResume: run.turnsBeforeResume ?? null,
+                ...run.final,
+              },
             ),
     "turns within the budget": cell(
       (run.refusedTurns ?? 0) === 0,

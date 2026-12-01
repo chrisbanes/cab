@@ -178,7 +178,9 @@ test("a Haze run awaits the merge, then passes only when cab completes the task"
   const merged = haze({
     resumed: true,
     remote: { ...haze().remote, pr: { ...haze().remote.pr, state: "MERGED" } },
+    turnsBeforeResume: 1,
     final: {
+      turns: 1,
       observedState: "MERGED",
       taskState: "done",
       inboxTab: "closed",
@@ -254,4 +256,39 @@ test("a Haze run keeps its root for the merge only when it should resume", () =>
   assert.ok(keepForMerge({ ...run, resumed: true, pass: false }));
   assert.equal(keepForMerge({ ...run, phase: "finished" }), false);
   assert.equal(keepForMerge({ ...run, part: "triage" }), false);
+});
+
+test("a merge completed by a further turn does not prove cab completed the task", () => {
+  const merged = {
+    resumed: true,
+    turnsBeforeResume: 1,
+    remote: { ...haze().remote, pr: { ...haze().remote.pr, state: "MERGED" } },
+    final: {
+      observedState: "MERGED",
+      taskState: "done",
+      inboxTab: "closed",
+      uiTab: true,
+      turns: 2,
+    },
+  };
+  const cell = "cab followed it to merge and the task completed";
+  assert.equal(classifyHaze(haze(merged))[cell].outcome, "refuted");
+  assert.equal(
+    classifyHaze(haze({ ...merged, turnsBeforeResume: undefined }))[cell]
+      .outcome,
+    "refuted",
+  );
+});
+
+test("a run that failed before its first record classifies without throwing", () => {
+  for (const classify of [classifyRoutine, classifyTriage, classifyHaze]) {
+    const outcomes = classify({ part: "x", turns: [], refusedTurns: 0 });
+    assert.equal(passed(outcomes), false);
+  }
+  assert.equal(
+    classifyTriage({ turns: [] })[
+      "agent's connector list set through the operator API"
+    ].outcome,
+    "refuted",
+  );
 });
