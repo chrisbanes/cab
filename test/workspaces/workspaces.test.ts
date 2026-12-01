@@ -1419,6 +1419,34 @@ for (const tamper of ["alternates", "files-backend"] as const) {
   });
 }
 
+test("a managed repository's origin is its source's, added to one made without it, so a worktree pushes with the service user's own Git", async () => {
+  const { f, close } = managedFixture();
+  try {
+    const source = repository(f.root, "source");
+    const linked = join(f.root, "linked.git");
+    execFileSync("git", ["init", "--quiet", "--bare", linked]);
+    git(source, "remote", "add", "origin", linked);
+    const provision = () =>
+      f.manager.provision("project-a:task-1", [
+        { repositoryId: "repo", path: source },
+      ]);
+    const binding = await provision();
+    assert.equal(binding.state, "ready", binding.reason ?? "");
+    const repo = binding.repositories[0]!;
+    const managed = repo.gitCommonDir!;
+    assert.equal(git(managed, "config", "remote.origin.url"), linked);
+    // A repository made before it had an origin gains it at its task's next provisioning.
+    git(managed, "config", "--unset", "remote.origin.url");
+    assert.equal((await provision()).state, "ready");
+    assert.equal(git(managed, "config", "remote.origin.url"), linked);
+    const commit = commitIn(repo.workspacePath, "agent.txt", "agent work");
+    git(repo.workspacePath, "push", "origin", "HEAD:refs/heads/agent/change");
+    assert.equal(git(linked, "rev-parse", "refs/heads/agent/change"), commit);
+  } finally {
+    close();
+  }
+});
+
 test("removal takes a managed worktree out of the managed repository's list and keeps the repository", async () => {
   const managedRoot = join(
     realpathSync(tmpdir()),

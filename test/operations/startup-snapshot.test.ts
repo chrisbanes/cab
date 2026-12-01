@@ -1075,7 +1075,7 @@ const SCHEMA_PINS: Record<number, string> = {
   // Routing and delegation removed: no routing wake indexes; cab records a withdrawal.
   40: "dd01ad5c3ca50de8ca9ee7ecfc8edb1ac3dc023e07c61a9072edf53e032a285d",
   // What settled a closed task's leftover execution.
-  39: "21085732faa0bfd27c31f4bc8248245b775a894c3e93b7ea50ad68e94915b5c0",
+  39: "91072a8a756cf16a2a674c846cafc826b93d11bc54b213dba5b1166ca3708e95",
   // The workspace generation, lifecycle event and maintenance operation tables, and the
   // archival hold's owner token.
   38: "b309bded2b802f5d286db17450407f99b2e11d800432b1671772d69549965464",

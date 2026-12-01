@@ -924,7 +924,21 @@ export class WorkspaceManager implements TaskWorkspaceLifecycle {
       if (binding.state === "archived")
         binding = (await this.replaceRemoved(binding)) ?? binding;
 
-      if (binding.state === "ready") return this.validateReady(binding);
+      if (binding.state === "ready") {
+        // Repairs repositories made before they had an origin; a failure leaves the push to fail.
+        for (const repository of binding.repositories)
+          if (managedRepositoryOf(repository))
+            await serialized(
+              this.repositoryLocks,
+              repository.gitCommonDir,
+              () =>
+                this.ensureOrigin(
+                  repository.gitCommonDir,
+                  repository.sourceGitCommonDir!,
+                ),
+            ).catch(() => {});
+        return this.validateReady(binding);
+      }
       if (binding.state !== "provisioning") return binding;
       return this.provisionBinding(binding);
     });
@@ -2460,8 +2474,37 @@ export class WorkspaceManager implements TaskWorkspaceLifecycle {
         throw new Error(
           "Managed repository does not match its source; inspect it before recovery",
         );
+      await this.ensureOrigin(path, sourceGitCommonDir);
       return path;
     });
+  }
+
+  /**
+   * Points the managed repository's `origin` at the source checkout's, so an agent pushes from its
+   * worktree with the service user's own Git login. A source without one adds none.
+   */
+  private async ensureOrigin(
+    path: string,
+    sourceGitCommonDir: string,
+  ): Promise<void> {
+    const url = (cwd: string) =>
+      this.git(
+        cwd,
+        "repository-identity",
+        "config",
+        "--get",
+        "--default=",
+        "remote.origin.url",
+      );
+    const origin = await url(sourceGitCommonDir);
+    if (origin && (await url(path)) !== origin)
+      await this.git(
+        path,
+        "repository-create",
+        "config",
+        "remote.origin.url",
+        origin,
+      );
   }
 
   /** Binds a managed worktree to the admin directory Git chose for it. */

@@ -1979,6 +1979,16 @@ export function deletionOwnedSeedRows(i: DeletionSeedIdentity) {
     },
     {
       shared: false,
+      table: "delivery_change_requests",
+      values: {
+        taskId: i.taskId,
+        repositoryId: "R1",
+        number: 1,
+        recordJson: "{}",
+      },
+    },
+    {
+      shared: false,
       table: "delivery_unstack_operations",
       values: unstackFixtureRow(
         unstackFixtureRecord({

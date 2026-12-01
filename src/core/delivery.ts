@@ -900,6 +900,21 @@ export const prBindingSchema = z
     acceptedBaseRef: b.acceptedBaseRef ?? b.observation.baseRef,
   }));
 export type PrDeliveryBinding = z.output<typeof prBindingSchema>;
+/**
+ * A change request its task's agent opened itself and registered (the agent-owned path). cab
+ * only reads it; it holds completion while open.
+ */
+export const changeRequestSchema = z
+  .object({
+    taskId: z.string().uuid(),
+    projectId: z.string().uuid(),
+    observation: prObservationSchema,
+    observationDigest: z.string().length(64),
+    registeredAt: z.number(),
+    observedAt: z.number(),
+  })
+  .strict();
+export type AgentChangeRequest = z.output<typeof changeRequestSchema>;
 export type TaskDeliveryView = ReturnType<DeliveryStore["publicTask"]>;
 /** Immutable identities for the second effect of one stacked PR create. */
 export const stackLinkIdentitySchema = z
@@ -1036,6 +1051,7 @@ export class DeliveryStore {
       materialHash TEXT NOT NULL, recordJson TEXT NOT NULL);
     CREATE INDEX IF NOT EXISTS delivery_actions_task ON delivery_actions(taskId);
     CREATE TABLE IF NOT EXISTS delivery_pr_bindings (taskId TEXT PRIMARY KEY REFERENCES domain_tasks(id), recordJson TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS delivery_change_requests (taskId TEXT NOT NULL REFERENCES domain_tasks(id), repositoryId TEXT NOT NULL, number INTEGER NOT NULL, recordJson TEXT NOT NULL, PRIMARY KEY(taskId,repositoryId,number));
     CREATE TABLE IF NOT EXISTS delivery_observations (taskId TEXT NOT NULL REFERENCES domain_tasks(id), digest TEXT NOT NULL, observationJson TEXT NOT NULL, createdAt INTEGER NOT NULL, PRIMARY KEY(taskId,digest));
     CREATE TABLE IF NOT EXISTS delivery_approval_bindings (interactionId TEXT PRIMARY KEY REFERENCES coordination_interactions(interactionId),taskId TEXT NOT NULL,assignmentId TEXT NOT NULL,taskVersion INTEGER NOT NULL,assignmentVersion INTEGER NOT NULL,conversationRevision INTEGER NOT NULL,workRevision INTEGER NOT NULL,policyVersion INTEGER NOT NULL,materialHash TEXT NOT NULL,operationId TEXT UNIQUE);
     CREATE TABLE IF NOT EXISTS delivery_waiting_work (workId TEXT PRIMARY KEY,taskId TEXT NOT NULL REFERENCES domain_tasks(id),assignmentId TEXT NOT NULL);
@@ -3106,6 +3122,73 @@ export class DeliveryStore {
       )
       .run(binding.taskId, canonicalMaterial(prBindingSchema.parse(binding)));
   }
+  /** The task's (or every open task's) agent-owned change requests, in registration order. */
+  changeRequests(taskId?: string): AgentChangeRequest[] {
+    const rows = (
+      taskId
+        ? this.db
+            .prepare(
+              "SELECT recordJson FROM delivery_change_requests WHERE taskId=? ORDER BY rowid",
+            )
+            .all(taskId)
+        : this.db
+            .prepare(
+              "SELECT c.recordJson FROM delivery_change_requests c JOIN domain_tasks t ON t.id=c.taskId WHERE t.state='open' ORDER BY c.rowid",
+            )
+            .all()
+    ) as { recordJson: string }[];
+    return rows.map((row) =>
+      changeRequestSchema.parse(JSON.parse(row.recordJson)),
+    );
+  }
+  /**
+   * Records a fresh read of an agent-owned change request, registering it when new. `changed`
+   * is true when an already registered request's observation differs from the last one. The
+   * registering agent's work waits on it, as it waits on a guarded delivery.
+   */
+  observeChangeRequestWithinTransaction(
+    taskId: string,
+    projectId: string,
+    observation: PrDeliveryObservation,
+    registrant?: RuntimeDeliveryCaller,
+  ): { record: AgentChangeRequest; changed: boolean } {
+    assertOwnedTaskWritable(this.db, taskId);
+    if (registrant)
+      this.db
+        .prepare("INSERT OR IGNORE INTO delivery_waiting_work VALUES (?,?,?)")
+        .run(registrant.workId, taskId, registrant.assignmentId);
+    const prior = this.changeRequests(taskId).find(
+      (r) =>
+        r.observation.repositoryId === observation.repositoryId &&
+        r.observation.number === observation.number,
+    );
+    if (prior && prior.observation.nodeId !== observation.nodeId)
+      throw new DomainConflictError("Change request identity changed");
+    const now = Date.now(),
+      digest = materialDigest(observation);
+    const record = changeRequestSchema.parse({
+      taskId,
+      projectId,
+      observation,
+      observationDigest: digest,
+      registeredAt: prior?.registeredAt ?? now,
+      observedAt: now,
+    });
+    this.db
+      .prepare(
+        "INSERT INTO delivery_change_requests VALUES (?,?,?,?) ON CONFLICT(taskId,repositoryId,number) DO UPDATE SET recordJson=excluded.recordJson",
+      )
+      .run(
+        taskId,
+        observation.repositoryId,
+        observation.number,
+        canonicalMaterial(record),
+      );
+    return {
+      record,
+      changed: prior !== undefined && prior.observationDigest !== digest,
+    };
+  }
   registerPrWithinTransaction(
     caller: RuntimeDeliveryCaller,
     observation: PrDeliveryObservation,
@@ -3530,6 +3613,9 @@ export class DeliveryStore {
   ): string[] {
     const reasons = this.actionBlockers(taskId, exceptOperationId),
       binding = this.delivery(taskId);
+    // Merged and closed requests no longer hold: a request closed without a merge is withdrawn.
+    if (this.changeRequests(taskId).some((r) => r.observation.state === "OPEN"))
+      reasons.push("change-request-open");
     if (!binding)
       return this.branchHold(taskId, null)
         ? [...reasons, "task-branch-outside-change"]

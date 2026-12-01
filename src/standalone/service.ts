@@ -8574,6 +8574,11 @@ export class StandaloneService {
           }
           response = coordination.recordResult(resultCall, workspaces).response;
         } else {
+          // A change request the agent just merged must not hold its completion until the next poll.
+          if (call.tool === "cab_request_completion")
+            await this.started()
+              .deliveryCoordinator.refreshChangeRequests(binding.taskId, true)
+              .catch(() => {});
           response = dispatchCoordinationTool(
             coordination,
             call as CoordinationCall,
