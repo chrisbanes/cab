@@ -197,3 +197,22 @@ test("a closed task's leftover holds give no uncertain-ownership reason", () => 
     );
   }
 });
+
+test("ownership uncertainty leads only for a closed task with live work, never for an open task's held state", () => {
+  const task = summary({ codes: ["approval", "execution-uncertain"] });
+  task.execution = {
+    state: "uncertain",
+    reasonCodes: ["task-held"],
+    holds: { ...task.execution.holds, task: true },
+  };
+  assert.deepEqual(
+    taskReasonItems(task).map((reason) => reason.text),
+    ["Approval needs a decision", "Execution ownership is uncertain"],
+  );
+  const live = summary({ state: "done", ready: false });
+  live.execution = { ...task.execution, reasonCodes: ["recovery-held"] };
+  assert.equal(
+    taskReasonItems(live)[0]?.text,
+    "Execution ownership is uncertain",
+  );
+});
