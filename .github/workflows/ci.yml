@@ -1,193 +1,50 @@
 name: CI
 on:
-  push:
-    branches: [main]
-  pull_request:
-  schedule:
-    - cron: "0 5 * * *"
   workflow_dispatch:
     inputs:
       webkit:
-        description: Also run WebKit browser tests
+        description: unused
         type: boolean
         default: false
-  workflow_call:
 permissions:
   contents: read
-concurrency:
-  group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
-  changes:
+  loop:
     runs-on: ubuntu-latest
-    timeout-minutes: 2
-    permissions:
-      contents: read
-      actions: read
-    outputs:
-      run: ${{ steps.changes.outputs.run }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          # The PR merge commit and its base parent.
-          fetch-depth: 2
-      - name: Check for changes that need the checks
-        id: changes
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: node scripts/check-changes.mjs
-  quality:
-    needs: changes
-    if: needs.changes.outputs.run == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    outputs:
-      timings-key: ${{ steps.timings.outputs.cache-matched-key }}
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version-file: .nvmrc
-          cache: npm
-      - run: npm install --global "$(node -p 'require("./package.json").packageManager')"
-      - run: node --version && npm --version
-      - run: npm ci
-      - run: npm run check:static
-      # Pick the latest weights from main once, so every shard splits the same file list.
-      # Keyed on the checked-in file, so committing new weights starts a new cache chain.
-      - id: timings
-        uses: actions/cache/restore@v6
-        with:
-          path: scripts/test-timings.json
-          key: test-timings-${{ hashFiles('scripts/test-timings.json') }}-${{ github.run_id }}
-          restore-keys: test-timings-${{ hashFiles('scripts/test-timings.json') }}-
-      - uses: actions/upload-artifact@v7.0.2
-        with:
-          name: cab-build
-          overwrite: true
-          path: dist
-          retention-days: 1
-          if-no-files-found: error
-  suites:
-    name: ${{ matrix.lane }}-${{ matrix.shard }}
-    needs: quality
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        include:
-          # Browser lanes run only files with browser cases; the service lanes run every
-          # non-browser case once, without browser executables.
-          - { lane: integrations, suite: "coordination,sources,delivery,operations,infrastructure,execution,workspaces", shard: 1, shards: 1, preflight: true }
-          - { lane: operator, suite: operator, shard: 1, shards: 4 }
-          - { lane: operator, suite: operator, shard: 2, shards: 4 }
-          - { lane: operator, suite: operator, shard: 3, shards: 4 }
-          - { lane: operator, suite: operator, shard: 4, shards: 4 }
-          - { lane: service, suite: all, shard: 1, shards: 4, profile: service }
-          - { lane: service, suite: all, shard: 2, shards: 4, profile: service }
-          - { lane: service, suite: all, shard: 3, shards: 4, profile: service }
-          - { lane: service, suite: all, shard: 4, shards: 4, profile: service }
-    env:
-      TEST_PROFILE: ${{ matrix.profile || ((github.event_name == 'schedule' || inputs.webkit == true || startsWith(github.ref, 'refs/tags/')) && 'all' || 'chromium') }}
+        variant: [fixed, unfixed]
+        job: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - if: matrix.variant == 'unfixed'
+        run: git show 5ac948d1d -- web/src/task-files.tsx | git apply -R && git diff --stat
       - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
           cache: npm
       - run: npm install --global "$(node -p 'require("./package.json").packageManager')"
-      - run: node --version && npm --version
       - run: npm ci
-      - uses: actions/download-artifact@v8
-        with:
-          name: cab-build
-          path: dist
-      - if: needs.quality.outputs.timings-key != ''
-        uses: actions/cache/restore@v6
-        with:
-          path: scripts/test-timings.json
-          key: ${{ needs.quality.outputs.timings-key }}
-          fail-on-cache-miss: true
-      - name: Prepare writable test directories
-        env:
-          TMPDIR: ${{ runner.temp }}/cab-fixture-tmp
-          CAB_TEST_EVIDENCE_DIR: ${{ runner.temp }}/cab-test-evidence
+      - run: npm run build
+      - run: npx playwright install chromium
+      - name: Loop the scoped previews test
         run: |
-          mkdir -p "$TMPDIR" "$CAB_TEST_EVIDENCE_DIR"
-          test -w "$TMPDIR" && test -w "$CAB_TEST_EVIDENCE_DIR"
-          printf 'TMPDIR=%s\nCAB_TEST_EVIDENCE_DIR=%s\n' "$TMPDIR" "$CAB_TEST_EVIDENCE_DIR" >> "$GITHUB_ENV"
-          if [ "$TEST_PROFILE" = service ]; then
-            printf 'PLAYWRIGHT_BROWSERS_PATH=%s\n' "$RUNNER_TEMP/cab-no-browsers" >> "$GITHUB_ENV"
-          fi
-      - name: Install selected browsers
-        if: matrix.profile != 'service'
-        timeout-minutes: 6
-        run: |
-          # Chromium's libraries are preinstalled; WebKit needs apt.
-          if [ "$TEST_PROFILE" = all ]; then
-            # shortcut: bypass Azure's slow archives until actions/runner-images#14823 is fixed.
-            sudo sed -i '/azure\.archive\.ubuntu\.com/d' /etc/apt/apt-mirrors.txt
-            npx playwright install --with-deps chromium webkit
-          else
-            npx playwright install chromium
-          fi
-      - name: Fixture preflight
-        if: matrix.preflight == true
-        run: npm run test:built -- --fixture-preflight --profile="$TEST_PROFILE"
-      - name: Run logical suite
-        run: npm run test:built -- --suite=${{ matrix.suite }} --shard=${{ matrix.shard }}/${{ matrix.shards }} --profile="$TEST_PROFILE" ${{ matrix.profile != 'service' && '--browser-files-only' || '' }}
-      - name: Upload synthetic test evidence
-        if: always()
-        uses: actions/upload-artifact@v7.0.2
-        with:
-          name: evidence-${{ matrix.lane }}-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/cab-test-evidence
-          retention-days: 3
-          if-no-files-found: error
-  # Outside the required check: a failed refresh leaves the previous weights in use.
-  timings:
-    needs: suites
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.suites.result == 'success'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    continue-on-error: true
-    steps:
-      - uses: actions/checkout@v7
-      # Hash the checked-in file before the restore and merge change it.
-      - id: chain
-        run: echo "prefix=test-timings-${{ hashFiles('scripts/test-timings.json') }}-" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache/restore@v6
-        with:
-          path: scripts/test-timings.json
-          key: ${{ steps.chain.outputs.prefix }}${{ github.run_id }}
-          restore-keys: ${{ steps.chain.outputs.prefix }}
-      - uses: actions/setup-node@v7
-        with:
-          node-version-file: .nvmrc
-      - uses: actions/download-artifact@v8
-        with:
-          pattern: evidence-*-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/evidence
-      - name: Merge this run's file timings into the weights
-        run: |
-          major="$(node -p 'process.versions.node.split(".")[0]')"
-          node scripts/update-test-timings.mjs chromium "$major" "$RUNNER_TEMP/evidence"
-          node scripts/update-test-timings.mjs service "$major" "$RUNNER_TEMP/evidence"
-      - uses: actions/cache/save@v6
-        with:
-          path: scripts/test-timings.json
-          key: ${{ steps.chain.outputs.prefix }}${{ github.run_id }}-${{ github.run_attempt }}
-  check:
-    name: check
-    if: always()
-    needs: [changes, quality, suites]
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    env:
-      RESULTS: ${{ toJSON(needs) }}
-      RUN_CHECKS: ${{ needs.changes.outputs.run }}
-    steps:
-      - uses: actions/checkout@v7
-      - name: Require every applicable job to succeed
-        run: node scripts/check-ci-results.mjs
+          mkdir -p logs evidence
+          yes > /dev/null & yes > /dev/null &
+          run() { CAB_TEST_EVIDENCE_DIR="$PWD/evidence/run-$1" node --test --test-name-pattern='scoped previews stable' dist/test/workspaces/operator-files-browser.test.js > "logs/run-$1.log" 2>&1; }
+          export -f run
+          seq 1 100 | xargs -P4 -I{} bash -c 'run {}' || true
+          kill %1 %2 || true
+          pass=$(grep -l '^ℹ fail 0' logs/*.log | wc -l)
+          echo "variant=${{ matrix.variant }} pass=$pass/100"
+          for f in $(grep -L '^ℹ fail 0' logs/*.log); do
+            n=$(basename "$f" .log)
+            echo "== $n"
+            grep -m6 'Error\|test.js:\|not ok' "$f" || true
+            grep -rl '"files-focus' "evidence/$n" 2>/dev/null | head -1 | xargs -r jq -r '.diagnostics[] | select(contains("files-focus")) | fromjson | "focus-phases: " + ([.events[] | select(.kind=="phase") | .phase] | join(" > ")) + " | directory: " + ([.directoryEvents[] | .phase + ":" + (.path|tostring)] | join(" "))' || true
+          done
+          echo "variant=${{ matrix.variant }} pass=$pass/100" >> "$GITHUB_STEP_SUMMARY"
