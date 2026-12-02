@@ -15,6 +15,8 @@ export const MEASURE_REUSE_MS = 15 * 60_000;
 /** A refused effect with unchanged facts waits this long, doubling up to an hour. */
 export const REFUSAL_RETRY_MS = 5 * 60_000;
 const REFUSAL_RETRY_MAX_MS = 3_600_000;
+/** How long the operator's disk-use read waits for a measurement before answering. */
+export const DISK_USE_WAIT_MS = 2_000;
 
 /**
  * One task workspace generation as stored facts: an advisory snapshot. It never authorizes an
@@ -98,6 +100,17 @@ export interface WorkspaceMaintenanceOptions {
   every?: (ms: number, wake: () => void) => () => void;
   /** Observes a pass failure; the next wake runs a new pass. */
   failed?: (error: unknown) => void;
+  /** Test-only: overrides `DISK_USE_WAIT_MS`. */
+  diskUseWaitMs?: number;
+}
+
+/** One workspace's size for the operator's disk-use read; no paths. */
+export interface WorkspaceDiskUseEntry {
+  taskId: string;
+  workspaceId: string;
+  lastTurnEndedAt: number | null;
+  /** null when it could not be measured; "measuring" when the read stopped waiting. */
+  bytes: number | null | "measuring";
 }
 
 /** What one pass did and found, for tests and the service log; no paths. */
@@ -225,6 +238,10 @@ export function retentionDue(
   return delivered !== null || merged !== null ? "unknown" : null;
 }
 
+/** A root whose last turn or trim changed since its measurement is walked again. */
+const measureStamp = (c: MaintenanceCandidate) =>
+  `${c.lastTurnEndedAt}:${c.trimmedSinceTurn}`;
+
 /** Oldest idle first; a workspace id breaks an exact tie. */
 const idleOrder = (a: MaintenanceCandidate, b: MaintenanceCandidate) =>
   a.lastTurnEndedAt! - b.lastTurnEndedAt! ||
@@ -254,6 +271,10 @@ export class WorkspaceMaintenance {
     { bytes: number; at: number; stamp: string }
   >();
   /** Refused effects, by `kind:workspaceId`; in memory, so a restart retries each once. */
+  /** The disk-use read's measurement in flight, joined by a concurrent read. */
+  private diskUseRun:
+    | Promise<Map<string, number | null> | undefined>
+    | undefined;
   private readonly refusals = new Map<
     string,
     {
@@ -318,6 +339,61 @@ export class WorkspaceMaintenance {
     await this.running?.catch(() => undefined);
   }
 
+  /**
+   * Sizes of every candidate on request, through the same measurer and reuse cache as the pass,
+   * cap or no cap. Waits at most `DISK_USE_WAIT_MS`; a workspace still being walked then reports
+   * "measuring" and the walk keeps filling the cache for the next read. Never reports or acts.
+   */
+  async diskUse(): Promise<{
+    capBytes: number | null;
+    workspaces: WorkspaceDiskUseEntry[];
+  }> {
+    this.live();
+    const now = this.now();
+    const candidates = this.options.host.candidates();
+    if (!this.diskUseRun) {
+      // A rejection means maintenance stopped; `live()` below reports that.
+      const run = this.measure(candidates, now).catch(() => undefined);
+      this.diskUseRun = run;
+      void run.finally(() => {
+        if (this.diskUseRun === run) this.diskUseRun = undefined;
+      });
+    }
+    let timer: NodeJS.Timeout | undefined;
+    const sizes = await Promise.race([
+      this.diskUseRun,
+      new Promise<undefined>((resolve) => {
+        timer = setTimeout(
+          () => resolve(undefined),
+          this.options.diskUseWaitMs ?? DISK_USE_WAIT_MS,
+        ).unref();
+      }),
+    ]);
+    clearTimeout(timer);
+    this.live();
+    return {
+      capBytes: capBytes(this.options.settings),
+      workspaces: candidates.map((c) => {
+        const cached = this.measured.get(c.workspaceId);
+        const bytes = sizes
+          ? sizes.has(c.workspaceId)
+            ? sizes.get(c.workspaceId)!
+            : "measuring"
+          : cached &&
+              cached.stamp === measureStamp(c) &&
+              now - cached.at < MEASURE_REUSE_MS
+            ? cached.bytes
+            : "measuring";
+        return {
+          taskId: c.taskId,
+          workspaceId: c.workspaceId,
+          lastTurnEndedAt: c.lastTurnEndedAt,
+          bytes,
+        };
+      }),
+    };
+  }
+
   private now(): number {
     this.lastNow = Math.max(this.lastNow, (this.options.now ?? Date.now)());
     return this.lastNow;
@@ -336,13 +412,11 @@ export class WorkspaceMaintenance {
     now: number,
   ): Promise<Map<string, number | null>> {
     this.live();
-    const stamp = (c: MaintenanceCandidate) =>
-      `${c.lastTurnEndedAt}:${c.trimmedSinceTurn}`;
     const stale = candidates.filter((c) => {
       const cached = this.measured.get(c.workspaceId);
       return (
         !cached ||
-        cached.stamp !== stamp(c) ||
+        cached.stamp !== measureStamp(c) ||
         now - cached.at >= MEASURE_REUSE_MS
       );
     });
@@ -364,7 +438,11 @@ export class WorkspaceMaintenance {
         ? (fresh.get(c.workspaceId) ?? null)
         : this.measured.get(c.workspaceId)!.bytes;
       if (isStale && bytes !== null)
-        this.measured.set(c.workspaceId, { bytes, at: now, stamp: stamp(c) });
+        this.measured.set(c.workspaceId, {
+          bytes,
+          at: now,
+          stamp: measureStamp(c),
+        });
       else if (isStale) this.measured.delete(c.workspaceId);
       sizes.set(c.workspaceId, bytes);
     }
