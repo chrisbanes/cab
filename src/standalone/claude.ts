@@ -675,13 +675,16 @@ interface ClaudeTurn {
   autoConfirmed: boolean;
   escalations: Map<string, ClaudeEscalation>;
   /**
-   * Flagged Bash calls an escalate-auto-review hook passed to the classifier, by tool_use_id.
-   * `routed` once the classifier left the call to `canUseTool`, so the operator decides it.
+   * Flagged Bash calls and listed connector calls an escalate-auto-review hook passed to the
+   * classifier, by tool_use_id. `routed` once the classifier left the call to `canUseTool`, so
+   * the operator decides it.
    */
   reviewed: Map<
     string,
     {
       fields: Record<string, unknown>;
+      /** The connector tool's full name; absent for a flagged Bash call. */
+      connectorTool?: string;
       cwd: string | undefined;
       routed: boolean;
       /** When the hook passed it on; an approval's duration starts here. */
@@ -1916,6 +1919,24 @@ export class ClaudeRuntime implements Runtime {
       // A project or user server can take a listed connector's name; only claude.ai's counts.
       if (input.data.mcp_server?.source !== "claudeai")
         return refuse(`${name} is not from a claude.ai connector`);
+      if (turn.escalation === "auto-review") {
+        // The list and provenance checks above have run; the classifier decides this call.
+        if (!turn.autoConfirmed)
+          return refuse("Claude Code has not confirmed auto permission mode");
+        if (
+          turn.reviewed.has(input.data.tool_use_id) ||
+          turn.escalations.has(input.data.tool_use_id)
+        )
+          return refuse(`${name} was already decided for this call`);
+        turn.reviewed.set(input.data.tool_use_id, {
+          fields: fields.success ? fields.data : {},
+          connectorTool: name,
+          cwd: turn.workspace[0],
+          routed: false,
+          passedAt: Date.now(),
+        });
+        return {};
+      }
       // Native deny/ask rules still apply after this hook's approval.
       return {
         hookSpecificOutput: {
@@ -2072,7 +2093,7 @@ export class ClaudeRuntime implements Runtime {
       this.sandboxReview?.({
         kind: "review",
         identity: { ...target, reviewId: toolUseId },
-        command: String(call.fields.command),
+        command: call.connectorTool ?? String(call.fields.command),
         cwd: call.cwd ?? turn.workspace[0] ?? "",
         status: decision.status,
         riskLevel: null,
@@ -2083,7 +2104,8 @@ export class ClaudeRuntime implements Runtime {
         this.sandboxReview?.({
           kind: "itemCompleted",
           target,
-          exitCode: decision.exitCode,
+          // A connector call has no exit code.
+          exitCode: call.connectorTool ? null : decision.exitCode,
           // The approval is inferred only after the command ran, so the service cannot time it
           // from the decision; this span from the hook also includes the classifier's decision.
           durationMs: Math.max(0, Date.now() - call.passedAt),
