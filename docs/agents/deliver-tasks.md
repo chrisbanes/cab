@@ -1,4 +1,4 @@
-# Run GitHub Project
+# Deliver tasks
 
 Verify this Project metadata and the merge requirements against live GitHub state
 before execution. The TypeScript implementation runs the `check` job in
@@ -10,6 +10,19 @@ scope, sequencing and slice completion criteria; native dependencies govern disp
 Do not maintain a parallel repo delivery plan. A stale ready label on a historical
 T01–T12 ticket does not authorize implementing the retired BB path: reconcile its
 live scope and capability dependencies with the delivery issues before dispatch.
+
+## Tracker
+
+- Provider: `github`
+
+## Code host
+
+- Provider: `github`
+
+## Scope
+
+- Type: `project`
+- URL: `https://github.com/users/chrisbanes/projects/6`
 
 ## Repository
 
@@ -30,12 +43,8 @@ live scope and capability dependencies with the delivery issues before dispatch.
 
 - Field name: `Status`
 - Field ID: `PVTSSF_lAHOAAN4ns4BatgHzhVjFtY`
-- Backlog name: `Backlog`
-- Backlog option ID: `f75ad846`
 - Todo name: `Todo`
 - Todo option ID: `cc2b7773`
-- Ready to implement name: `Ready to implement`
-- Ready to implement option ID: `0732c167`
 - In progress name: `In progress`
 - In progress option ID: `47fc9ee4`
 - Done name: `Done`
@@ -47,6 +56,8 @@ live scope and capability dependencies with the delivery issues before dispatch.
 
 ## Work Roles
 
+- Agent-work label: `ready-for-agent`
+- Agent-work label ID: `LA_kwDORzdwYM8AAAACuAxOjw`
 - Epic label: `epic`
 - Epic label ID: `LA_kwDORzdwYM8AAAACuWX7NA`
 - Human-work label: `ready-for-human`
