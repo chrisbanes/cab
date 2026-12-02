@@ -141,5 +141,5 @@ project isolation, autonomous scheduling, or result delivery is implemented.
 - [Issue tracker](docs/agents/issue-tracker.md): GitHub Issues and PRD conventions.
 - [Triage labels](docs/agents/triage-labels.md): canonical triage label mappings.
 - [Domain docs](docs/agents/domain.md): glossary and architecture decision conventions.
-- [GitHub Project](docs/agents/run-github-project.md): repository queue configuration
+- [Delivery binding](docs/agents/deliver-tasks.md): repository queue configuration
   and lifecycle contract.
