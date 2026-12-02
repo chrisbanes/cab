@@ -130,7 +130,7 @@ test("the installation maintenance item lists blocking workspaces, links to thei
     .waitFor();
   await detail
     .getByText(
-      "Item workspaces use 2.0 GB, over the 1.0 GB disk limit; a workspace past its retention was not removed; a finished workspace's retention time predates cab's records, so it is kept until it is removed by hand.",
+      "Item workspaces use 2.0 GB, over the 1.0 GB disk limit; a workspace past its retention was not removed; a finished workspace's retention time predates cab's records, so retention never removes it; remove it by hand.",
     )
     .waitFor();
   const overLimit = detail.getByRole("region", { name: "Over the disk limit" }),

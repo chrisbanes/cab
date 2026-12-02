@@ -308,17 +308,21 @@ test("a terminal workspace whose delivered time predates cab's records is listed
     quiet.clock.now = 1_000 * H;
     assert.equal((await quiet.make().wake())?.attention, null);
   }
+  // A read-only project's workspace cannot be removed by hand either.
+  const readOnly = fakeWorld([{ ...legacy(), writable: false }]);
+  readOnly.clock.now = 1_000 * H;
+  assert.equal((await readOnly.make().wake())?.attention, null);
   // Removed by hand, or its time becomes known: the next pass resolves the item.
   w.list.splice(0, 1);
   w.clock.now += 16 * 60_000;
   assert.equal((await m.wake())?.attention, null);
+  assert.equal(w.reports.at(-1), null);
   const known = fakeWorld([legacy()]);
   known.clock.now = 10 * H;
   const later = known.make();
   assert.equal((await later.wake())?.attention?.total, 1);
   known.list[0] = { ...known.list[0]!, terminalAt: 10 * H };
   assert.equal((await later.wake())?.attention, null);
-  assert.equal(w.reports.at(-1), null);
 });
 
 test("unknown-history entries follow refused retention and disk-cap blockers", async () => {
@@ -1442,7 +1446,7 @@ test("a finished workspace with legacy history is listed for manual removal and 
   );
   assert.match(
     item.reason,
-    /predates cab's records, so it is kept until it is removed by hand/,
+    /predates cab's records, so retention never removes it; remove it by hand/,
   );
   assert.doesNotMatch(item.reason, /past its retention/);
   assert.equal(w.f.service.taskWorkspaceRecords(taskId).removal, undefined);

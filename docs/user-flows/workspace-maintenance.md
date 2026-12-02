@@ -94,9 +94,9 @@ Inbox has one Workspace maintenance item:
    workspaces use 12.3 GB, over the 10.0 GB disk limit". A project filter hides it.
 2. Selecting it lists the blocking workspaces in up to three groups, Over the disk
    limit, Past retention, not removed, and Retention time unknown, kept, each by task and
-   project with cab's reason, such as uncommitted work or unsettled execution. cab never
-   removes a workspace of unknown retention time automatically; the group says to remove
-   each with Remove workspace… on its task page, and `cab inbox list` names
+   project with cab's reason, such as uncommitted work or unsettled execution. Retention
+   never removes a workspace of unknown retention time; the group says to remove each
+   with Remove workspace… on its task page, and `cab inbox list` names
    `cab task workspace-remove TASK_ID`.
 3. A task link opens that task's page only; Back returns to the item with the Inbox
    filter and other drafts as they were. After a refusal, cab waits before trying the

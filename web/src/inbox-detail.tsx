@@ -314,7 +314,7 @@ export function WorkspaceMaintenanceDetail({
     {
       heading: "Retention time unknown, kept",
       listed: unknown,
-      note: "cab never removes these automatically. Remove each with Remove workspace… on its item page.",
+      note: "Retention never removes these. Remove each with Remove workspace… on its item page.",
     },
   ];
   return (

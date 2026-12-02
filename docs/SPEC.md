@@ -1416,10 +1416,11 @@ In order, it:
   push of its own to the same change request, counts for it.
   A removed generation's clocks are history: no later observation marks it merged, and
   no fact about it moves its replacement's clocks. A workspace whose needed time fact
-  predates cab's records is never expired. While delivered retention is on, the
-  Workspace maintenance item lists a done or cancelled workspace with no delivered time
-  with the unknown-time reason and says it is kept until it is removed by hand (Remove
-  workspace… or `cab task workspace-remove`). With only merged retention on, a workspace
+  predates cab's records is never expired; only the disk cap or removal by hand removes
+  it. While delivered retention is on, the Workspace maintenance item lists a done or
+  cancelled workspace with no delivered time, in a writable project, with the
+  unknown-time reason and says to remove it by hand (Remove workspace… or
+  `cab task workspace-remove`). With only merged retention on, a workspace
   with no observed merge is not listed, because cab cannot tell missing history from an
   unmerged change request;
 - trims a workspace once its idle limit has passed since its last turn ended, once per
