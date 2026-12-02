@@ -14,7 +14,6 @@ import {
   captureBrowserEvidence,
   type BrowserJourney,
 } from "../fixtures/browser-diagnostics.js";
-import { commentReasonSentences } from "../../src/operator/github-reasons.js";
 import { orderWaits, type Wait } from "../../src/operator/wait-reasons.js";
 import { withoutChangeStream } from "../fixtures/background-refresh.js";
 import { createOperatorFixture } from "../fixtures/operator-web.js";
@@ -23,12 +22,11 @@ import { seedOwnApproval, seedOwnQuestion } from "../fixtures/questions.js";
 import { noPageOverflow } from "../fixtures/operator-settings.js";
 import { seedCatalog } from "../fixtures/operator-work.js";
 import {
-  seedImportedCommentTask,
+  seedImportedTask,
   seedReviewTask,
   setLinkedRepository,
 } from "../fixtures/task-review.js";
 import {
-  leadReceivesNotice,
   leadResumeNotice,
   leadUnavailableNotice,
 } from "../../web/src/lead-feedback.js";
@@ -2884,7 +2882,7 @@ test("An imported task separates read-only GitHub source from cab execution", as
   assert.match(source, /GitHub owns the issue\. cab coordinates the work\./);
   assert.match(source, /Dependencies · managed in GitHub/);
   assert.match(source, /outside\/repo#7\s*Open blocker/);
-  assert.match(source, /GitHub commenting (permitted|unavailable)/);
+  assert.doesNotMatch(source, /GitHub commenting/);
   // One Dependencies block, the GitHub-managed one: cab's own group is for local tasks.
   assert.deepEqual(
     await inspector
@@ -3324,161 +3322,17 @@ test("A project without a lead says so above the reply box", async (_t, j) => {
   );
 });
 
-test("The GitHub reply says what posting does in one sentence and keeps its draft when the policy changes", async (_t, j) => {
-  const fixture = await openFixture(j);
-  const a = await seedImportedCommentTask(fixture.f, "approval");
-  _t.after(a.restoreCredential);
-  const { web, page, commands } = await fixture.launch();
-  await signIn(page, web.origin, web.password, `/tasks/${a.taskId}`);
-  const group = page.getByRole("group", { name: "Send to" });
-  assert.equal(await group.getByRole("radio").count(), 2);
-  assert.equal(
-    await group.getByRole("radio", { name: "Comment on item" }).isChecked(),
-    true,
-  );
-  await group.getByRole("radio", { name: "Comment on item" }).focus();
-  await page.keyboard.press("ArrowRight");
-  assert.equal(
-    await group.getByRole("radio", { name: "Post GitHub comment" }).isChecked(),
-    true,
-  );
-  // Send is the only primary-styled button in Reply.
-  assert.equal(
-    await page
-      .locator("#reply button")
-      .evaluateAll(
-        (els) => els.filter((e) => e.className.includes("bg-primary")).length,
-      ),
-    1,
-  );
-  await page.getByLabel("Reply", { exact: true }).fill("Exact comment body");
-  assert.deepEqual(await sentencesAboveReply(page), [
-    "P:You review the exact comment before it posts to the GitHub issue.",
-  ]);
-
-  a.setGrant("allow");
-  await refreshTask(page, a.taskId);
-  await page
-    .getByText("Posts a comment on the GitHub issue.", { exact: true })
-    .waitFor();
-  assert.deepEqual(await sentencesAboveReply(page), [
-    "P:Posts a comment on the GitHub issue.",
-  ]);
-
-  // The grant goes away after GitHub was selected: the reason replaces the sentence.
-  const noGrant = "This project doesn't permit issue comments.";
-  a.setGrant(null);
-  await refreshTask(page, a.taskId);
-  await page.getByText(noGrant, { exact: true }).first().waitFor();
-  assert.deepEqual(await sentencesAboveReply(page), [`P:${noGrant}`]);
-  const tab = page.getByRole("radio", { name: "Post GitHub comment" });
-  assert.equal(
-    await page
-      .getByRole("button", { name: "Post comment", exact: true })
-      .isDisabled(),
-    true,
-  );
-  assert.equal(await tab.getAttribute("aria-disabled"), "true");
-  assert.equal(
-    await page.getByLabel("Reply", { exact: true }).inputValue(),
-    "Exact comment body",
-  );
-  assert.deepEqual(commands, []);
-
-  // Leaving GitHub without a grant hides the option; the grant's return brings it back.
-  await group.getByRole("radio", { name: "Comment on item" }).check();
-  await page.waitForFunction(
-    () =>
-      ![...document.querySelectorAll(".reply-destination-option")].some((e) =>
-        e.textContent?.includes("Post GitHub comment"),
-      ),
-  );
-  assert.equal(await tab.count(), 0);
-  a.setGrant("allow");
-  await refreshTask(page, a.taskId);
-  await tab.waitFor();
-  await tab.check();
-
-  // The grant returns: the tab works again, on GitHub, with the draft kept.
-  await page
-    .getByText("Posts a comment on the GitHub issue.", { exact: true })
-    .waitFor();
-  assert.equal(await tab.getAttribute("aria-disabled"), null);
-  assert.equal(
-    await page.getByLabel("Reply", { exact: true }).inputValue(),
-    "Exact comment body",
-  );
-  assert.equal(
-    await page
-      .getByRole("button", { name: "Post comment", exact: true })
-      .isEnabled(),
-    true,
-  );
-
-  // No delivery credential: `available` stays true on the server but the web offers no send,
-  // even in allow mode with GitHub selected.
-  const noCredential = "This project has no delivery credential set.";
-  a.setGrant("allow", false);
-  await refreshTask(page, a.taskId);
-  await page.getByText(noCredential, { exact: true }).first().waitFor();
-  assert.equal(
-    await page
-      .getByRole("button", { name: "Post comment", exact: true })
-      .isDisabled(),
-    true,
-  );
-  assert.equal(
-    await page.getByLabel("Reply", { exact: true }).inputValue(),
-    "Exact comment body",
-  );
-  a.setGrant("approval", false);
-  await refreshTask(page, a.taskId);
-  await page.getByText(noCredential, { exact: true }).first().waitFor();
-  assert.deepEqual(await sentencesAboveReply(page), [`P:${noCredential}`]);
-  assert.equal(
-    await page
-      .getByRole("button", { name: "Post comment", exact: true })
-      .isDisabled(),
-    true,
-  );
-  assert.equal(
-    await page
-      .getByRole("button", { name: "Review exact GitHub comment" })
-      .isDisabled(),
-    true,
-  );
-  assert.deepEqual(commands, []);
-});
-
-/** The inspector's GitHub group text and the tab's accessible reason, for one sentence. */
-const unavailableComment = async (page: Page, sentence: string) => {
-  const inspector = page.locator('aside[aria-label="Item context"]');
-  await openTaskDetails(page);
-  await inspector.getByText(sentence, { exact: true }).waitFor();
-  assert.match(
-    (await inspector.innerText()).replace(/\s+/g, " "),
-    /GitHub commenting unavailable/,
-  );
-  const tab = page.getByRole("radio", { name: "Post GitHub comment" });
-  assert.equal(await tab.getAttribute("aria-disabled"), "true");
-  assert.equal(await tab.getAttribute("title"), sentence);
-  const described = await tab.getAttribute("aria-describedby");
-  assert.ok(described);
-  assert.equal(
-    await page.locator(`[id="${described}"]`).textContent(),
-    sentence,
-  );
-  return tab;
-};
-
 test("Reply destinations are 44px touch targets on phones and mark the checked one in forced colours", async (_t, j) => {
   const fixture = await openFixture(j);
-  const a = await seedImportedCommentTask(fixture.f, "allow");
-  _t.after(a.restoreCredential);
+  const a = await seedImportedTask(fixture.f);
   const { web, page } = await fixture.launch();
   await signIn(page, web.origin, web.password, `/tasks/${a.taskId}`);
   const labels = page.locator(".reply-destination-option");
   await labels.first().waitFor();
+  // A question to the lead adds its destination beside the shared comment.
+  await openOverviewCard(page, "brief");
+  await page.getByRole("button", { name: "Ask lead about brief" }).click();
+  await labels.nth(1).waitFor();
   await page.setViewportSize({ width: 390, height: 844 });
   // The phone Reply is compact until focused; focusing the box shows the destinations.
   await page.getByLabel("Reply", { exact: true }).focus();
@@ -3505,71 +3359,6 @@ test("Reply destinations are 44px touch targets on phones and mark the checked o
   const checkedOutline = await outline(true);
   assert.notEqual(checkedOutline, await outline(false));
   assert.doesNotMatch(checkedOutline, /^none/);
-});
-
-test("An unavailable GitHub comment gives its reason in the inspector and on a focusable tab that does nothing", async (_t, j) => {
-  const fixture = await openFixture(j);
-  const a = await seedImportedCommentTask(fixture.f, "allow");
-  _t.after(a.restoreCredential);
-  const { web, page, commands } = await fixture.launch();
-  await signIn(page, web.origin, web.password, `/tasks/${a.taskId}`);
-  const lead = page.getByRole("radio", { name: "Comment on item" });
-  await lead.waitFor();
-  const inspector = page.locator('aside[aria-label="Item context"]');
-  await openTaskDetails(page);
-  await inspector.getByText("GitHub commenting permitted").waitFor();
-  assert.equal(
-    await page
-      .getByRole("radio", { name: "Post GitHub comment" })
-      .getAttribute("aria-disabled"),
-    null,
-  );
-  assert.equal(await page.locator("#github-comment-reason").count(), 0);
-
-  // A reason code's sentence is asserted against commentAvailability in the comment policy tests.
-  a.setGrant("allow", false);
-  await refreshTask(page, a.taskId);
-  const tab = await unavailableComment(
-    page,
-    commentReasonSentences["no-delivery-credential"],
-  );
-  // An arrow key from the sibling destination reaches it, so the reason is readable by keyboard.
-  await lead.focus();
-  await page.keyboard.press("ArrowRight");
-  assert.equal(
-    await page.evaluate(() =>
-      document.activeElement?.closest("label")?.textContent?.trim(),
-    ),
-    "Post GitHub comment",
-  );
-  assert.equal(await page.getByRole("group", { name: "Send to" }).count(), 1);
-  // Neither Enter, Space nor a click selects it: the lead's sentence stays above the box.
-  const before = await sentencesAboveReply(page);
-  await page.keyboard.press("Enter");
-  await page.keyboard.press("Space");
-  await tab.click({ force: true });
-  assert.deepEqual(await sentencesAboveReply(page), before);
-  assert.equal(await lead.isChecked(), true);
-  assert.equal(
-    await page
-      .getByRole("button", { name: "Post comment", exact: true })
-      .count(),
-    0,
-  );
-
-  // Without a comment grant the option is hidden; the inspector still says why.
-  a.setGrant(null);
-  await refreshTask(page, a.taskId);
-  await inspector
-    .getByText(commentReasonSentences["no-comment-grant"], { exact: true })
-    .waitFor();
-  assert.match(
-    (await inspector.innerText()).replace(/\s+/g, " "),
-    /GitHub commenting unavailable/,
-  );
-  assert.equal(await tab.count(), 0);
-  assert.equal(await page.locator("#github-comment-reason").count(), 0);
-  assert.deepEqual(commands, []);
 });
 
 test("The viewing reference appears only once a result exists", async (_t, j) => {
@@ -4347,92 +4136,6 @@ test("An unconfirmed delivery refresh stays checkable after delivery stops apply
   assert.equal(await changes.getByText(/Delivery status refreshed/).count(), 0);
   assert.equal(bodies.length, 2);
   assert.equal(bodies[0]!.key, bodies[1]!.key);
-});
-
-test("A task that loses its GitHub source mid-edit moves to the lead with the lead's own draft and keeps its GitHub approval apart", async (_t, j) => {
-  const fixture = await openFixture(j);
-  const a = await seedImportedCommentTask(fixture.f, "approval");
-  _t.after(a.restoreCredential);
-  const sourceId = fixture.f.service
-    .taskReview()
-    .sources(a.taskId)
-    .at(-1)!.sourceId;
-  const { web, page, commands } = await fixture.launch();
-  await signIn(page, web.origin, web.password, `/tasks/${a.taskId}`);
-  const box = page.getByLabel("Reply", { exact: true });
-  const post = page.getByRole("button", { name: "Post comment", exact: true });
-  // A contextual lead draft with its immutable reference, then an approved GitHub comment.
-  await openOverviewCard(page, "brief");
-  await page.getByRole("button", { name: "Ask lead about brief" }).click();
-  const leadText = await box.inputValue();
-  assert.notEqual(leadText, "");
-  await page.getByRole("radio", { name: "Post GitHub comment" }).click();
-  await box.fill("Original body");
-  await page
-    .getByRole("button", { name: "Review exact GitHub comment" })
-    .click();
-  await page.getByRole("button", { name: "Confirm exact comment" }).click();
-  await page.waitForFunction(() =>
-    [...document.querySelectorAll("button")].some(
-      (b) => b.textContent === "Post comment" && !b.disabled,
-    ),
-  );
-
-  // The source disappears from the read: one destination, the lead, with the lead's draft.
-  let hasSource = false;
-  await page.route(
-    (url) => url.pathname === `/api/operator/tasks/${a.taskId}`,
-    async (route) => {
-      const response = await route.fetch();
-      const json = await response.json();
-      if (!hasSource) json.data.source = null;
-      await route.fulfill({ response, json });
-    },
-  );
-  await refreshTask(page, a.taskId);
-  await page.getByRole("button", { name: "Send to item lead" }).waitFor();
-  assert.equal(
-    await page.getByRole("radio", { name: "Post GitHub comment" }).count(),
-    0,
-  );
-  assert.equal(await box.inputValue(), leadText);
-  assert.deepEqual(await sentencesAboveReply(page), [
-    `P:${leadReceivesNotice("Task lead")}`,
-  ]);
-  // Choosing the destination that is already selected changes nothing.
-  await page.getByRole("radio", { name: "Message item lead" }).click();
-  assert.equal(await box.inputValue(), leadText);
-
-  // The source returns: the GitHub draft is as it was, and editing it withdraws its approval.
-  hasSource = true;
-  await refreshTask(page, a.taskId);
-  await page.getByRole("radio", { name: "Post GitHub comment" }).click();
-  assert.equal(await box.inputValue(), "Original body");
-  assert.equal(await post.isEnabled(), true);
-  await box.fill("Original body, edited");
-  assert.equal(await post.isDisabled(), true);
-  assert.equal(
-    await page.getByRole("button", { name: "Confirm exact comment" }).count(),
-    0,
-  );
-
-  // Lost again: Send posts the lead message with the lead text and its own reference.
-  hasSource = false;
-  await refreshTask(page, a.taskId);
-  await page.getByRole("button", { name: "Send to item lead" }).click();
-  await page.getByText(/^Sent/).first().waitFor();
-  const sent = commands as {
-    type: string;
-    message?: string;
-    reference?: unknown;
-  }[];
-  assert.deepEqual(
-    sent
-      .filter((c) => c.type === "message" || c.type === "comment.send")
-      .map((c) => [c.type, c.message, c.reference]),
-    [["message", leadText, { sourceId }]],
-  );
-  await page.unrouteAll({ behavior: "wait" });
 });
 
 /** Selectors in the order Overview must show them: document order and top-to-bottom. */

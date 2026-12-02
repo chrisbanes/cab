@@ -185,6 +185,21 @@ test("a status-mapping write is named and a skipped one says why, while agent ac
     }),
     /Dropped from the GitLab merge train; nothing was merged\./,
   );
+  // An operator comment an earlier build sent, or discarded at upgrade, still reads as history.
+  assert.equal(
+    deliveryActionLine({ ...base, kind: "issue.comment", caller: "operator" }),
+    "Comment on issues: confirmed-success · receipt recorded · operation op-1",
+  );
+  assert.equal(
+    deliveryActionLine({
+      ...base,
+      kind: "issue.comment",
+      caller: "operator",
+      state: "confirmed-failure",
+      reason: "operator-comment-send-removed",
+    }),
+    "Comment on issues: confirmed-failure · operator-comment-send-removed · operation op-1",
+  );
   // The same code on an agent action keeps its raw reason.
   assert.match(
     deliveryActionLine({ ...base, reason: "provider-http-404" }),

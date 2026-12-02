@@ -7,7 +7,7 @@ import {
   type BrowserJourney,
 } from "../fixtures/browser-diagnostics.js";
 import { createOperatorFixture } from "../fixtures/operator-web.js";
-import { seedImportedCommentTask } from "../fixtures/task-review.js";
+import { seedImportedTask } from "../fixtures/task-review.js";
 
 const test = browserSuite("ui-source-hold");
 
@@ -24,7 +24,7 @@ async function start(
     "fixture.close",
     () => f.lifecycle.steps,
   );
-  const imported = await seedImportedCommentTask(f, null);
+  const imported = await seedImportedTask(f);
   // The fixture's issue, re-read: closing holds the task and reopening leaves the hold for the operator.
   const sync = (state: "open" | "closed") =>
     f.service.githubSources().reconcileSelection(imported.projectId, "repo", {

@@ -7,10 +7,7 @@ import {
   type BrowserJourney,
 } from "../fixtures/browser-diagnostics.js";
 import { createOperatorFixture } from "../fixtures/operator-web.js";
-import {
-  seedImportedCommentTask,
-  seedReviewTask,
-} from "../fixtures/task-review.js";
+import { seedImportedTask, seedReviewTask } from "../fixtures/task-review.js";
 
 const test = browserSuite("ui-task-edit");
 
@@ -184,7 +181,7 @@ test("Edit task… is keyboard operable and Escape closes it without saving", as
 
 test("an imported task has no Edit task… and a phone keeps it in Task actions", async (_t, j) => {
   const { f, open } = await start(j, { width: 390, height: 844 });
-  const imported = await seedImportedCommentTask(f, null);
+  const imported = await seedImportedTask(f);
   const local = await seedReviewTask(
     f,
     "Phone project",

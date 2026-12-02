@@ -34,7 +34,7 @@ test("delivery defaults deny and only the operator can configure versioned grant
       credentialRef: "env:TEST_DELIVERY",
       grants: [
         {
-          action: "issue.comment" as const,
+          action: "issue.edit" as const,
           repositoryId: "R1",
           mode: "allow" as const,
         },
@@ -107,7 +107,7 @@ test("a project item grant names its Project, like a project field grant", () =>
 });
 
 test("each grantable kind's new-grant default follows ADR-1032, and an agent's change request action is not grantable", () => {
-  const allow = ["issue.comment", "project.item.add", "project.field"];
+  const allow = ["project.item.add", "project.field"];
   assert.deepEqual(
     Object.keys(defaultGrantModes).sort(),
     [...grantKinds].sort(),
@@ -119,6 +119,7 @@ test("each grantable kind's new-grant default follows ADR-1032, and an agent's c
       kind,
     );
   for (const action of [
+    "issue.comment",
     "pr.create",
     "pr.merge",
     "issue.labels",

@@ -185,9 +185,9 @@ function DeliveryPolicyForm(p: TabProps) {
     const rows = deliveryRows(v[section]);
     rows.push({
       rowKey,
-      action: "issue.comment",
+      action: "issue.edit",
       repositoryId: "",
-      mode: defaultGrantMode("issue.comment"),
+      mode: defaultGrantMode("issue.edit"),
     });
     d.set(section, JSON.stringify(rows));
     focus(rowKey);

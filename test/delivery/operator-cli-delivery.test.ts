@@ -16,40 +16,71 @@ import { recordLegacyBinding } from "../fixtures/legacy-delivery-action.js";
 // biome-ignore lint/suspicious/noExplicitAny: parsed CLI envelopes are asserted structurally
 type Json = Record<string, any>;
 
-test("CLI comment receipts describe either tracker's source issue", async (t) => {
+test("the CLI has no comment send, and delivery get still lists a comment an earlier build posted", async (t) => {
   const w = await deliveryWorld(t);
-  for (const jira of [false, true]) {
-    const rewrite: typeof fetch = async (input, init) => {
-      const response = await fetch(input, init);
-      if (jira && String(input).endsWith(`/api/operator/tasks/${w.f.taskId}`)) {
-        const read = (await response.json()) as Json;
-        read.data.source.identity.tracker = "jira";
-        read.data.source.key = "ABC-1";
-        return new Response(JSON.stringify(read), {
-          status: response.status,
-          headers: response.headers,
-        });
-      }
-      return response;
-    };
-    const result = await w.h.run(
-      [
-        "delivery",
-        "send-comment",
-        w.f.taskId,
-        "--body-file",
-        w.file(`comment-${jira}.txt`, `Presentation receipt ${jira}`),
-        "--expected-task-version",
-        String((await w.task()).task.version),
-        "--connection",
-        "rw",
-      ],
-      { fetch: rewrite },
-    );
-    assert.equal(result.code, 0, result.err);
-    assert.match(result.out, /Posted the comment on the task's source issue/);
-    assert.doesNotMatch(result.out, /GitHub issue/);
-  }
+  const send = await w.cli("rw", ["delivery", "send-comment", w.f.taskId]);
+  assert.equal(send.code, 2, send.out);
+  assert.match(send.json().error.message, /Unknown command/);
+
+  const operationId = randomUUID();
+  w.f.seedPersistedState((db) =>
+    db.prepare("INSERT INTO delivery_actions VALUES (?,?,?,?)").run(
+      operationId,
+      w.f.taskId,
+      "0".repeat(64),
+      JSON.stringify({
+        operationId,
+        request: {
+          operationId,
+          action: {
+            kind: "issue.comment",
+            target: { repositoryId: "R1", number: 1, nodeId: "I1" },
+            body: "Posted before the send was removed",
+          },
+        },
+        binding: {
+          actor: "operator",
+          principal: "installation-operator",
+          projectId: w.f.projectId,
+          taskId: w.f.taskId,
+          taskVersion: 1,
+          sourceId: randomUUID(),
+          sourceRevision: 1,
+          sourceDigest: "d".repeat(64),
+          sourceNodeId: "I1",
+          sourceRepositoryId: "R1",
+          policyVersion: 1,
+        },
+        policyVersion: 1,
+        state: "confirmed-success",
+        attempts: 1,
+        beforeState: null,
+        observation: {
+          state: "confirmed-success",
+          reason: null,
+          receipt: { nodeId: "IC_1" },
+        },
+        createdAt: 1,
+        updatedAt: 1,
+      }),
+    ),
+  );
+  const get = await w.cli("ro", ["delivery", "get", w.f.taskId]);
+  assert.equal(get.code, 0, get.err);
+  const action = (get.json() as Json).data.delivery.actions.find(
+    (a: Json) => a.operationId === operationId,
+  );
+  assert.equal(action.kind, "issue.comment");
+  assert.equal(action.state, "confirmed-success");
+  const human = await w.h.run([
+    "delivery",
+    "get",
+    w.f.taskId,
+    "--connection",
+    "ro",
+  ]);
+  assert.match(human.out, new RegExp(`${operationId}.*confirmed-success`));
+  assert.doesNotMatch(human.out, /Comments/);
 });
 
 test("delivery get lists registered change requests with their state, and marks a converted binding", async (t) => {
@@ -183,24 +214,6 @@ test("delivery refresh is a receipted write that reports partial outcomes", asyn
     taskId: w.f.taskId,
     operation: "delivery.refresh",
   });
-
-  // An uncertain comment is read back once, without a second comment.
-  w.scripted.lostComment = true;
-  const sent = await w.cli("rw", [
-    "delivery",
-    "send-comment",
-    w.f.taskId,
-    "--body-file",
-    w.file("lost.txt", "Lost reply comment"),
-    "--expected-task-version",
-    String((await w.task()).task.version),
-  ]);
-  assert.equal(sent.code, 6, sent.out);
-  assert.match(
-    sent.json().error.message,
-    /Do not resend with a new --request-id/,
-  );
-  w.scripted.lostComment = false;
 
   // A lost reply is unknown; the identical rerun refreshes again.
   const lost = await w.cli("rw", ["delivery", "refresh", w.f.taskId], {
@@ -635,7 +648,7 @@ test("delivery configure keeps what it was not asked to change and reports no ch
     projectId: w.project,
     expectedVersion: 1,
     credentialRef: null,
-    grants: [{ action: "issue.comment", repositoryId: "R1", mode: "allow" }],
+    grants: [{ action: "issue.edit", repositoryId: "R1", mode: "allow" }],
   });
   const configure = (out: string, ...args: string[]) =>
     w.cli("ro", ["delivery", "configure", w.project, ...args, "--out", out]);
@@ -646,7 +659,7 @@ test("delivery configure keeps what it was not asked to change and reports no ch
   assert.equal(r.code, 0, r.err + r.out);
   const saved = w.delivery();
   assert.deepEqual(saved.grants, [
-    { action: "issue.comment", repositoryId: "R1", mode: "allow" },
+    { action: "issue.edit", repositoryId: "R1", mode: "allow" },
   ]);
 
   // Asking for what is already saved is no change, and writes no document.

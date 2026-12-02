@@ -16,14 +16,10 @@ import {
 import { createOperatorFixture } from "../fixtures/operator-web.js";
 import { signOutFromSidebar } from "../fixtures/operator-account.js";
 import { seedTaskResult } from "../fixtures/task-review.js";
-import { openOverviewCard, openTaskTab } from "../fixtures/task-tabs.js";
+import { openTaskTab } from "../fixtures/task-tabs.js";
 import { openSearchFromSidebar } from "../fixtures/shell-search.js";
-import { githubFake } from "../fixtures/delivery-fixture.js";
 
-const test = browserSuite("operator-comments-browser");
-/** Service vocabulary, digits and codes that never appear in a message (see the Settings wording test). */
-const serviceWords =
-  /recorded|receipt|observation|admission|reconcile|submission|revision|\d|project\.|conflict|invalid/i;
+const test = browserSuite("operator-changes-since-viewed-browser");
 /** Sets the viewing reference and waits for the service to answer it. */
 const setViewingReference = async (page: Page) => {
   await openTaskTab(page, "Review");
@@ -41,13 +37,12 @@ const setViewingReference = async (page: Page) => {
 };
 /** The journey's current phase, named in a failure so a recurrence says where it stopped. */
 let phase = "fixture and sign-in";
-async function approvalModeJourney(_t: TestContext, j: BrowserJourney) {
+async function changesSinceViewedJourney(_t: TestContext, j: BrowserJourney) {
   const previousSource = process.env.FIXTURE_SOURCE;
   process.env.FIXTURE_SOURCE = "offline-comment-source-value";
   _t.after(() => {
     if (previousSource === undefined) delete process.env.FIXTURE_SOURCE;
     else process.env.FIXTURE_SOURCE = previousSource;
-    delete process.env.FIXTURE_COMMENTS_DELIVERY_CREDENTIAL;
   });
   const issue = {
     providerInstance: "github.com" as const,
@@ -61,9 +56,7 @@ async function approvalModeJourney(_t: TestContext, j: BrowserJourney) {
     labels: ["ready"],
     projectFields: [],
   };
-  let effects = 0,
-    settled = false,
-    sourceComplete = true;
+  let sourceComplete = true;
   const f = await j.start("fixture.create", () =>
     createOperatorFixture(
       () => ({
@@ -83,33 +76,7 @@ async function approvalModeJourney(_t: TestContext, j: BrowserJourney) {
           return { status: "open" };
         },
       }),
-      {
-        ...githubFake(() => ({
-          async preflight() {
-            return { nodeId: "I1" };
-          },
-          async performAction() {
-            effects++;
-            return {
-              state: "uncertain",
-              reason: "response-lost",
-              receipt: null,
-            };
-          },
-          async inspectAction() {
-            return settled
-              ? {
-                  state: "confirmed-success",
-                  reason: null,
-                  receipt: { nodeId: "C1" },
-                }
-              : { state: "uncertain", reason: "unproved", receipt: null };
-          },
-          async inspectPr() {
-            throw Error("No PR in fixture");
-          },
-        })),
-      },
+      undefined,
       j.fixtureOptions,
     ),
   );
@@ -172,18 +139,6 @@ async function approvalModeJourney(_t: TestContext, j: BrowserJourney) {
   const taskId = String(f.service.githubSources().issue("I1")?.taskId);
   const lead = d.ensureLeadAssignment(taskId);
   await f.service.provisionTask(taskId);
-  // A unique non-empty delivery credential, set after provisioning so no runtime env snapshot
-  // holds its value (which would hold delivery).
-  process.env.FIXTURE_COMMENTS_DELIVERY_CREDENTIAL = `fixture-${randomUUID()}`;
-  d.execute({
-    type: "delivery.configure",
-    actor: "operator",
-    key: randomUUID(),
-    projectId,
-    expectedVersion: 1,
-    credentialRef: "env:FIXTURE_COMMENTS_DELIVERY_CREDENTIAL",
-    grants: [{ action: "issue.comment", repositoryId: "R1", mode: "approval" }],
-  });
   d.execute({
     type: "project.configure",
     actor: "operator",
@@ -245,368 +200,7 @@ async function approvalModeJourney(_t: TestContext, j: BrowserJourney) {
   await page.goto(`${web.origin}/tasks/${taskId}`);
   await page.getByLabel("Password").fill(web.password);
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
-  await page
-    .getByRole("radio", { name: "Post GitHub comment", exact: true })
-    .click();
-  await page
-    .getByLabel("Reply", { exact: true })
-    .fill("Exact operator comment body");
-  await page
-    .getByRole("radio", { name: "Comment on item", exact: true })
-    .click();
-  await page
-    .getByLabel("Reply", { exact: true })
-    .fill("Unfinished local message beside GitHub draft");
-  await page
-    .getByRole("radio", { name: "Post GitHub comment", exact: true })
-    .click();
-  await openOverviewCard(page, "brief");
-  await page
-    .getByRole("button", { name: "Ask lead about brief", exact: true })
-    .click();
-  // The contextual ask is the lead's own draft; the shared comment's text is untouched beside it.
-  assert.equal(
-    await page.getByLabel("Reply", { exact: true }).inputValue(),
-    "Please review source revision 1.",
-  );
-  assert.equal(await page.getByText(/^Immutable reference:/).count(), 1);
-  assert.equal(
-    await page
-      .getByLabel("Reply", { exact: true })
-      .evaluate((el) => el === document.activeElement),
-    true,
-  );
-  await page
-    .getByRole("radio", { name: "Post GitHub comment", exact: true })
-    .click();
-  assert.equal(
-    await page.getByLabel("Reply", { exact: true }).inputValue(),
-    "Exact operator comment body",
-  );
-  await page
-    .getByRole("radio", { name: "Comment on item", exact: true })
-    .click();
-  assert.equal(
-    await page.getByLabel("Reply", { exact: true }).inputValue(),
-    "Unfinished local message beside GitHub draft",
-  );
-  await page.getByLabel("Reply", { exact: true }).fill("");
-  await openOverviewCard(page, "brief");
-  await page
-    .getByRole("button", { name: "Ask lead about brief", exact: true })
-    .click();
-  // The lead draft and its reference were kept, so a second ask retargets nothing.
-  await page
-    .getByText(
-      "Existing lead draft and reference retained. Finish or clear it before starting a new contextual reply.",
-      { exact: true },
-    )
-    .waitFor();
-  assert.deepEqual(
-    JSON.parse(
-      (await page.getByText(/^Immutable reference:/).textContent())!.slice(
-        "Immutable reference: ".length,
-      ),
-    ),
-    { sourceId: f.service.taskReview().sources(taskId).at(-1)!.sourceId },
-  );
-  await page
-    .getByRole("radio", { name: "Post GitHub comment", exact: true })
-    .click();
-  assert.equal(
-    await page.getByLabel("Reply", { exact: true }).inputValue(),
-    "Exact operator comment body",
-  );
-  assert.equal(
-    await page
-      .getByRole("button", { name: "Post comment", exact: true })
-      .isEnabled(),
-    false,
-  );
-  phase = "draft refusal";
-  // An earlier viewing-reference outcome must not hide the refusal of a draft that cannot be sent.
-  await openTaskTab(page, "Review");
-  await page
-    .getByRole("button", { name: "Set viewing reference", exact: true })
-    .click();
-  await page.getByText("Viewing reference set.", { exact: true }).waitFor();
-  await openTaskTab(page, "Overview");
-  phase = "lost review and confirmation responses";
-  // Lose actual committed review and confirmation responses, retaining normalized
-  // immutable commands independently of the editable whitespace in the draft.
-  await page.getByLabel("Reply", { exact: true }).fill("x".repeat(16001));
-  await page
-    .getByRole("button", { name: "Review exact GitHub comment", exact: true })
-    .click();
-  const outcome = page.locator("[data-slot=action-outcome]");
-  await outcome
-    .getByText("That draft can't be sent as written. Your draft is kept.", {
-      exact: true,
-    })
-    .waitFor();
-  assert.equal(await outcome.count(), 1);
-  assert.doesNotMatch(await outcome.locator("p").innerText(), serviceWords);
-  await outcome.getByText("Details", { exact: true }).click();
-  assert.match(await outcome.locator("dl").innerText(), /Code\s+invalid-input/);
-  assert.equal(
-    await page.getByLabel("Reply", { exact: true }).isEnabled(),
-    true,
-  );
-  assert.equal(
-    await page.getByLabel("Reply", { exact: true }).inputValue(),
-    "x".repeat(16001),
-  );
-  assert.equal(effects, 0);
-  await page
-    .getByLabel("Reply", { exact: true })
-    .fill("  Exact operator comment body  ");
-  const reviewCommands: Record<string, unknown>[] = [];
-  const confirmCommands: Record<string, unknown>[] = [];
-  let holdReplay!: () => void,
-    replayEntered!: () => void,
-    replaySettled!: () => void;
-  const replayBarrier = new Promise<void>((r) => (holdReplay = r));
-  const replayEntry = new Promise<void>((r) => (replayEntered = r));
-  const replayDone = new Promise<void>((r) => (replaySettled = r));
-  j.cleanup(async () => holdReplay(), "review-barrier.release");
-  await page.route("**/api/operator/commands", async (route) => {
-    const command = route.request().postDataJSON() as Record<string, unknown>;
-    if (
-      command.type === "comment.review" ||
-      command.type === "comment.confirm"
-    ) {
-      const commands =
-        command.type === "comment.review" ? reviewCommands : confirmCommands;
-      commands.push(command);
-      const response = await route.fetch();
-      if (commands.length === 1) {
-        await route.abort("failed");
-        return;
-      }
-      if (command.type === "comment.review" && commands.length === 2) {
-        replayEntered();
-        await replayBarrier;
-      }
-      await route.fulfill({ response });
-      if (command.type === "comment.review" && commands.length === 2)
-        replaySettled();
-      return;
-    }
-    await route.continue();
-  });
-  await page
-    .getByRole("button", { name: "Review exact GitHub comment", exact: true })
-    .click();
-  await page
-    .getByRole("button", { name: "Check whether it saved", exact: true })
-    .waitFor();
-  phase = "frozen review warning";
-  // One warning with one action; the review stays frozen and the code stays in Details.
-  await outcome
-    .getByText(
-      "We couldn't confirm the review was saved. Your draft is kept.",
-      {
-        exact: true,
-      },
-    )
-    .waitFor();
-  assert.equal(await outcome.count(), 1);
-  assert.equal(await outcome.getByRole("button").count(), 1);
-  const originalReview = reviewCommands[0]!;
-  assert.equal(originalReview.body, "Exact operator comment body");
-  const storedReview = f.service
-    .delivery()
-    .operatorReview(String(originalReview.key));
-  assert.equal(storedReview?.action.kind, "issue.comment");
-  assert.equal(
-    storedReview?.action.kind === "issue.comment"
-      ? storedReview.action.body
-      : null,
-    "Exact operator comment body",
-  );
-  assert.equal(effects, 0);
-  assert.equal(
-    await page.getByLabel("Reply", { exact: true }).inputValue(),
-    "  Exact operator comment body  ",
-  );
-  assert.equal(
-    await page
-      .getByRole("button", { name: "Review exact GitHub comment", exact: true })
-      .isEnabled(),
-    false,
-  );
   await setViewingReference(page);
-  await page
-    .getByRole("button", { name: "Check whether it saved", exact: true })
-    .click();
-  await replayEntry;
-  await page.locator(".page-header-back").click();
-  await page.locator(`a[href="/tasks/${taskId}"]`).first().click();
-  await page
-    .getByRole("button", { name: "Check whether it saved", exact: true })
-    .waitFor();
-  assert.equal(
-    await page.getByLabel("Reply", { exact: true }).inputValue(),
-    "  Exact operator comment body  ",
-  );
-  holdReplay();
-  await replayDone;
-  await page.evaluate(
-    () =>
-      new Promise<void>((resolve) =>
-        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-      ),
-  );
-  assert.equal(
-    await page
-      .getByRole("button", {
-        name: "Check whether it saved",
-        exact: true,
-      })
-      .isEnabled(),
-    true,
-  );
-  await page
-    .getByRole("button", { name: "Check whether it saved", exact: true })
-    .click();
-  assert.deepEqual(reviewCommands[1], originalReview);
-  assert.deepEqual(reviewCommands[2], originalReview);
-  let reviewCount = 0;
-  f.seedPersistedState((db) => {
-    reviewCount = Number(
-      (
-        db
-          .prepare(
-            "SELECT COUNT(*) AS n FROM delivery_operator_comment_reviews",
-          )
-          .get() as { n: number }
-      ).n,
-    );
-  });
-  assert.equal(reviewCount, 1);
-  await page
-    .getByRole("heading", {
-      name: "Exact operator comment review",
-      exact: true,
-    })
-    .waitFor();
-  // The receipt names the repository, not its ID.
-  await page.getByText(/ · repository org\/repo$/).waitFor();
-  assert.equal(await page.getByText(/repository R1/).count(), 0);
-  assert.equal(effects, 0);
-  await captureBrowserEvidence(page, "1366-exact-comment-review");
-  await page
-    .getByRole("button", { name: "Confirm exact comment", exact: true })
-    .click();
-  await page
-    .getByRole("button", { name: "Check whether it saved", exact: true })
-    .waitFor();
-  await outcome
-    .getByText(
-      "We couldn't confirm your decision was saved. Your draft is kept.",
-      {
-        exact: true,
-      },
-    )
-    .waitFor();
-  assert.equal(await outcome.count(), 1);
-  const originalConfirm = confirmCommands[0]!;
-  const confirmed = f.service
-    .delivery()
-    .operatorReview(String(originalReview.key));
-  assert.equal(confirmed?.revision, 2);
-  assert.equal(confirmed?.decision, "approved");
-  assert.equal(effects, 0);
-  assert.equal(
-    await page
-      .getByRole("button", { name: "Confirm exact comment", exact: true })
-      .isEnabled(),
-    false,
-  );
-  await captureBrowserEvidence(page, "1366-unknown-comment-confirm");
-  await page.setViewportSize({ width: 390, height: 844 });
-  await captureBrowserEvidence(page, "390-unknown-comment-confirm");
-  await page.setViewportSize({ width: 1366, height: 900 });
-  await page
-    .getByRole("button", { name: "Check whether it saved", exact: true })
-    .click();
-  await page
-    .getByRole("button", { name: "Post comment", exact: true })
-    .waitFor({ state: "visible" });
-  assert.deepEqual(confirmCommands[1], originalConfirm);
-  assert.deepEqual(
-    f.service.delivery().operatorReview(String(originalReview.key)),
-    confirmed,
-  );
-  assert.equal(
-    await page.getByLabel("Reply", { exact: true }).inputValue(),
-    "  Exact operator comment body  ",
-  );
-  await page.unroute("**/api/operator/commands");
-  phase = "send with normalized material";
-  // Existing send journey uses the same exact normalized approved material.
-  await page.getByRole("button", { name: "Post comment", exact: true }).click();
-  await outcome
-    .getByText(
-      "We couldn't confirm the comment was posted. Your draft is kept.",
-      { exact: true },
-    )
-    .waitFor();
-  assert.equal(await outcome.count(), 1);
-  assert.doesNotMatch(await outcome.locator("p").innerText(), serviceWords);
-  await outcome.getByText("Details", { exact: true }).click();
-  assert.match(
-    await outcome.locator("dl").innerText(),
-    /Reason\s+response-lost/,
-  );
-  assert.equal(effects, 1);
-  const operation = f.service.delivery().actions()[0];
-  assert.ok(operation);
-  assert.ok("actor" in operation.binding);
-  assert.equal(operation.binding.actor, "operator");
-  await setViewingReference(page);
-  assert.ok(
-    await page
-      .getByRole("button", {
-        name: "Check whether it saved",
-        exact: true,
-      })
-      .isEnabled(),
-  );
-  settled = true;
-  phase = "delivery on Changes";
-  // Delivery is observed on Changes; the reply and its check stay on Overview.
-  await openTaskTab(page, "Changes");
-  await page
-    .getByRole("button", { name: "Refresh delivery status", exact: true })
-    .click();
-  await page.getByText(/Comment on issues: confirmed-success/).waitFor();
-  await openTaskTab(page, "Overview");
-  assert.equal(effects, 1);
-  assert.equal(
-    await page.getByLabel("Reply", { exact: true }).inputValue(),
-    "  Exact operator comment body  ",
-  );
-  await page
-    .getByRole("button", { name: "Check whether it saved", exact: true })
-    .click();
-  await outcome.getByText("Comment posted.", { exact: true }).waitFor();
-  assert.equal(await outcome.count(), 1);
-  assert.doesNotMatch(await outcome.locator("p").innerText(), serviceWords);
-  await outcome.getByText("Details", { exact: true }).click();
-  const posted = await outcome.locator("dl").innerText();
-  assert.match(posted, /Kind\s+delivery/);
-  assert.match(posted, /State\s+confirmed-success/);
-  assert.equal(effects, 1);
-  assert.equal(f.service.delivery().actions().length, 1);
-  assert.equal(
-    f.service.delivery().actions()[0]?.operationId,
-    operation.operationId,
-  );
-  assert.equal(
-    await page.getByLabel("Reply", { exact: true }).inputValue(),
-    "",
-  );
   await openTaskTab(page, "Review");
   await page
     .getByText(/source unchanged/)
@@ -1248,9 +842,9 @@ async function approvalModeJourney(_t: TestContext, j: BrowserJourney) {
   );
   assert.equal(await page.getByText(/source comparison pending/).count(), 0);
 }
-test("approval-mode exact operator review and unknown remote comment retain original intent through viewing and provider read reconciliation", async (t, j) => {
+test("changes since viewed track partial, unchanged and changed sources and the restored view source against the viewing reference", async (t, j) => {
   phase = "fixture and sign-in";
-  await approvalModeJourney(t, j).catch((error: unknown) => {
+  await changesSinceViewedJourney(t, j).catch((error: unknown) => {
     throw new Error(
       `Stopped in phase "${phase}": ${error instanceof Error ? error.message : String(error)}`,
       { cause: error },

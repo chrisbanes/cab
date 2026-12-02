@@ -8,9 +8,14 @@ import { Store } from "../../src/core/store.js";
 
 type Grant = DeliveryPolicy["grants"][number];
 const migrationId = "allow-default-kinds-v1";
-// The kinds a project can still grant; the migration's other kinds are dropped since.
-const switched = ["issue.comment"] as const;
+// The Project kinds are the migration's only kinds a project can still grant.
 const kept = ["issue.edit", "issue.create"] as const;
+const item = (mode: "allow" | "approval"): Grant => ({
+  action: "project.item.add",
+  repositoryId: "R",
+  mode,
+  projectNodeId: "PVT",
+});
 const projectGrants: Grant[] = [
   {
     action: "project.item.add",
@@ -28,18 +33,13 @@ const projectGrants: Grant[] = [
   },
 ];
 const approvalGrants: Grant[] = [
-  ...switched.map((action) => ({
-    action,
-    repositoryId: "R",
-    mode: "approval" as const,
-  })),
   ...projectGrants,
   ...kept.map((action) => ({
     action,
     repositoryId: "R",
     mode: "approval" as const,
   })),
-  { action: "issue.comment", repositoryId: "R2", mode: "allow" },
+  { ...item("allow"), repositoryId: "R2" },
 ];
 
 /** Real SQLite stores; policies are saved through `delivery.configure`, then the migration re-runs. */
@@ -116,18 +116,14 @@ test("the migration adds no grant and leaves policies with nothing to switch byt
   const w = world();
   try {
     const empty = w.project([]);
-    const allowed = w.project([
-      { action: "issue.comment", repositoryId: "R", mode: "allow" },
-    ]);
+    const allowed = w.project([item("allow")]);
     const before = [w.stored(empty), w.stored(allowed)];
     w.db.exec("PRAGMA foreign_keys = OFF");
     const malformed = randomUUID();
     w.db
       .prepare("INSERT INTO delivery_policies VALUES (?, 3, ?)")
       .run(malformed, "{not json");
-    const migrated = w.project([
-      { action: "issue.comment", repositoryId: "R", mode: "approval" },
-    ]);
+    const migrated = w.project([item("approval")]);
     w.remigrate();
     assert.deepEqual([w.stored(empty), w.stored(allowed)], before);
     assert.equal(w.stored(malformed).policyJson, "{not json");
@@ -140,9 +136,7 @@ test("the migration adds no grant and leaves policies with nothing to switch byt
 test("an in-flight approval keeps its binding while its grant switches to allow", () => {
   const w = world();
   try {
-    const projectId = w.project([
-      { action: "issue.comment", repositoryId: "R", mode: "approval" },
-    ]);
+    const projectId = w.project([item("approval")]);
     const { version } = w.stored(projectId);
     w.db.exec("PRAGMA foreign_keys = OFF");
     const interactionId = randomUUID();
@@ -170,9 +164,7 @@ test("an in-flight approval keeps its binding while its grant switches to allow"
 test("a grant the operator sets back to approval stays, and only the once-guard keeps it", () => {
   const w = world();
   try {
-    const projectId = w.project([
-      { action: "issue.comment", repositoryId: "R", mode: "approval" },
-    ]);
+    const projectId = w.project([item("approval")]);
     w.remigrate();
     const { version } = w.stored(projectId);
     w.domain.execute({
@@ -182,9 +174,7 @@ test("a grant the operator sets back to approval stays, and only the once-guard 
       projectId,
       expectedVersion: version,
       credentialRef: "env:TEST_DELIVERY",
-      grants: [
-        { action: "issue.comment", repositoryId: "R", mode: "approval" },
-      ],
+      grants: [item("approval")],
     });
     assert.equal(w.stored(projectId).version, version + 1);
     w.delivery.migrate();

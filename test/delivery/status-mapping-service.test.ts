@@ -328,7 +328,7 @@ test("a task that is not Ready, or has no Project item, gets no write", async ()
 const configureGrants = (
   f: Fixture,
   grants: {
-    action: "issue.comment";
+    action: "issue.edit";
     repositoryId: string;
     mode: "allow";
   }[],
@@ -361,7 +361,7 @@ test("removing every project.field grant leaves mapping writes working", async (
   try {
     await f.service.runStatusMapping();
     configureGrants(f, [
-      { action: "issue.comment", repositoryId: "R1", mode: "allow" },
+      { action: "issue.edit", repositoryId: "R1", mode: "allow" },
     ]);
     await registerPr(f);
     await f.service.runStatusMapping();

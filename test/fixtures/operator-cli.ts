@@ -289,35 +289,10 @@ export async function loginCli<S extends Awaited<ReturnType<typeof serveCli>>>(
   return { s, h, cli, lostReply, file };
 }
 
-/** The release fixture served to the CLI, with an issue.comment grant in `mode`. */
-export async function deliveryWorld(
-  t: After,
-  mode: "allow" | "approval" | null = "allow",
-  localTask = false,
-) {
-  const f = await createReleaseDeliveryFixture("reviewable-pr", {}, localTask);
+/** The release fixture served to the CLI. */
+export async function deliveryWorld(t: After) {
+  const f = await createReleaseDeliveryFixture("reviewable-pr");
   t.after(() => f.close());
-  const grant = (next: "allow" | "approval" | null) =>
-    f.service.domain().execute({
-      type: "delivery.configure",
-      actor: "operator",
-      key: randomUUID(),
-      projectId: f.projectId,
-      expectedVersion: f.service.delivery().configuration(f.projectId).version,
-      credentialRef: null,
-      grants: [
-        ...(next
-          ? [
-              {
-                action: "issue.comment" as const,
-                repositoryId: "R1",
-                mode: next,
-              },
-            ]
-          : []),
-      ],
-    });
-  grant(mode);
   f.linkRepository();
   // Activation reads a complete, empty selection; nothing reaches GitHub.
   const s = await serveCli(t, f, {
@@ -343,7 +318,7 @@ export async function deliveryWorld(
         // biome-ignore lint/suspicious/noExplicitAny: task reads are asserted structurally
         .json()) as { data: Record<string, any> }
     ).data;
-  return { ...o, f, scripted: f.scripted.state, grant, ok, task };
+  return { ...o, f, scripted: f.scripted.state, ok, task };
 }
 
 /** Fails the task read that follows the command POST, as a service going away would. */

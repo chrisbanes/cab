@@ -945,6 +945,7 @@ test("delivery policy read and keep-row contracts never accept partial unavailab
     "post-status-strip-v1",
     "post-policy-removal-v1",
     "post-branch-removal-v1",
+    "post-comment-removal-v1",
   ]) {
     const currentCommand = {
       ...command,
@@ -972,6 +973,36 @@ test("delivery policy read and keep-row contracts never accept partial unavailab
       operatorCommandSchema.safeParse({ ...command, grants: [row] }).success,
       false,
     );
+});
+
+test("the operator has no comment send to an external item, and cannot grant one", () => {
+  for (const type of ["comment.review", "comment.confirm", "comment.send"])
+    assert.equal(
+      operatorCommandSchema.safeParse({
+        type,
+        key,
+        taskId: key,
+        expectedTaskVersion: 1,
+        body: "Posted text",
+      }).success,
+      false,
+      type,
+    );
+  const grant = (action: string) => ({
+    type: "delivery.configure",
+    key,
+    projectId: key,
+    expectedVersion: 1,
+    grants: [{ action, repositoryId: "R1", mode: "allow" }],
+  });
+  assert.equal(
+    operatorCommandSchema.safeParse(grant("issue.edit")).success,
+    true,
+  );
+  assert.equal(
+    operatorCommandSchema.safeParse(grant("issue.comment")).success,
+    false,
+  );
 });
 
 test("shared task comments have a strict command, receipt, operation scope and task-scoped timeline entry", () => {

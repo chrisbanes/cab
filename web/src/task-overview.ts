@@ -263,11 +263,6 @@ export const sourceStateText = (source: {
   state: string | null;
 }) => `${trackerName(source)} source: ${source.state ?? "state unavailable"}`;
 
-export const issueCommentNote = (source: Data["source"], approval: boolean) =>
-  approval
-    ? `You review the exact comment before it posts to the ${trackerName(source)} issue.`
-    : `Posts a comment on the ${trackerName(source)} issue.`;
-
 /** The imported issue's Project field values as `field: option`, falling back to the option's ID. */
 export const projectFieldRows = (source: NonNullable<Data["source"]>) =>
   source.memberships.flatMap((m) =>

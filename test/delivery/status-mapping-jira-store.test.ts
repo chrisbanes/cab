@@ -397,9 +397,9 @@ test("only the service may write an issue status, and only the mapped one for a 
         {
           operationId: randomUUID(),
           action: {
-            kind: "issue.comment" as const,
+            kind: "issue.edit" as const,
             target: { repositoryId: "10001", number: 1, nodeId: "20001" },
-            body: "Hello",
+            fields: { title: "Hello" },
           },
         },
       ],

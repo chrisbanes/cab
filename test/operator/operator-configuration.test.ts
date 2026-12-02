@@ -1983,7 +1983,7 @@ test("delivery excluded rows expose only version-bound references and keep exact
     else process.env[envKey] = previous;
   });
   const hiddenGrant = {
-    action: "issue.comment" as const,
+    action: "issue.create" as const,
     mode: "allow" as const,
     repositoryId: "ordinary",
     projectNodeId: envKey,
@@ -2012,7 +2012,7 @@ test("delivery excluded rows expose only version-bound references and keep exact
       section: "delivery-grants",
       version: 2,
       index: 0,
-      format: "post-branch-removal-v1",
+      format: "post-comment-removal-v1",
     },
   });
   for (const secret of [envKey, `env:${envKey}`])
@@ -2061,14 +2061,14 @@ test("delivery excluded rows expose only version-bound references and keep exact
 
 test("delivery saved row references reject duplicates foreign projects indexes and revisions without recording", async (t) => {
   const { f, api, projectId } = await deliveryFixture(t);
-  const grant = { action: "issue.comment", repositoryId: "R", mode: "allow" };
+  const grant = { action: "issue.create", repositoryId: "R", mode: "allow" };
   await api.execute(deliveryInput(projectId, { grants: [grant] }));
   const savedRow = {
     projectId,
     section: "delivery-grants",
     version: 2,
     index: 0,
-    format: "post-branch-removal-v1",
+    format: "post-comment-removal-v1",
   };
   for (const [extra, status, paths] of [
     [
@@ -2127,7 +2127,7 @@ test("delivery saved row references reject duplicates foreign projects indexes a
 test("a pre-migration kept grant cannot select a different grant after restart", async (t) => {
   const { f, projectId } = await deliveryFixture(t);
   const a = {
-    action: "issue.comment",
+    action: "issue.create",
     repositoryId: "PRIVATE_A",
     mode: "allow",
   };
@@ -2149,6 +2149,8 @@ test("a pre-migration kept grant cannot select a different grant after restart",
           { action: "issue.status", repositoryId: "old", mode: "allow" },
           // A branch grant ahead of the withheld row: dropping it moves the row's index.
           { action: "branch.push", repositoryId: "old", mode: "allow" },
+          // So does a comment grant, dropped once cab stopped posting the operator's comments.
+          { action: "issue.comment", repositoryId: "old", mode: "allow" },
           a,
           b,
         ],
@@ -2156,7 +2158,7 @@ test("a pre-migration kept grant cannot select a different grant after restart",
     );
     // As a database from before branch delivery was removed: its grants and prefix are dropped at upgrade.
     db.prepare(
-      "DELETE FROM delivery_migrations WHERE migrationId='branch-delivery-removed-v1'",
+      "DELETE FROM delivery_migrations WHERE migrationId IN ('branch-delivery-removed-v1','comment-grants-removed-v1')",
     ).run();
   });
   await f.reopen();
@@ -2209,7 +2211,29 @@ test("a pre-migration kept grant cannot select a different grant after restart",
       },
     ],
   };
-  for (const command of [stale, beforeRemoval, beforeBranchRemoval])
+  // A tab open across the comment-grant upgrade saw the withheld row at index 1, where `b` is now.
+  const beforeCommentRemoval = {
+    ...stale,
+    key: randomUUID(),
+    grants: [
+      {
+        savedRow: {
+          projectId,
+          section: "delivery-grants",
+          version: 4,
+          index: 1,
+          format: "post-branch-removal-v1",
+        },
+        keep: true,
+      },
+    ],
+  };
+  for (const command of [
+    stale,
+    beforeRemoval,
+    beforeBranchRemoval,
+    beforeCommentRemoval,
+  ])
     await assert.rejects(api.execute(command), (error: unknown) => {
       assert.ok(error instanceof OperatorApiError);
       assert.equal(error.status, 409);
@@ -2234,7 +2258,7 @@ test("a pre-migration kept grant cannot select a different grant after restart",
   assert.doesNotMatch(JSON.stringify(read), /PRIVATE_A/);
   const first = read.grants[0]!;
   assert.ok("savedRow" in first);
-  assert.equal(first.savedRow.format, "post-branch-removal-v1");
+  assert.equal(first.savedRow.format, "post-comment-removal-v1");
   await api.execute(
     deliveryInput(projectId, {
       expectedVersion: 4,
@@ -2254,9 +2278,7 @@ test("CLI delivery preparation preserves the opaque grant reference", async (t) 
   s.f.service.domain().execute({
     ...deliveryInput(s.projectId, {
       credentialRef: `env:${hidden}`,
-      grants: [
-        { action: "issue.comment", repositoryId: hidden, mode: "allow" },
-      ],
+      grants: [{ action: "issue.create", repositoryId: hidden, mode: "allow" }],
     }),
     actor: "operator",
   } as never);
@@ -2272,7 +2294,7 @@ test("CLI delivery preparation preserves the opaque grant reference", async (t) 
   ]);
   assert.equal(result.code, 0, result.err);
   const command = result.json().data.document.command;
-  assert.equal(command.grants[0].savedRow.format, "post-branch-removal-v1");
+  assert.equal(command.grants[0].savedRow.format, "post-comment-removal-v1");
   assert.doesNotMatch(JSON.stringify(command), new RegExp(hidden));
 });
 
@@ -2282,7 +2304,7 @@ test("delivery missing exclusion evidence withholds policy text and refuses norm
     deliveryInput(projectId, {
       grants: [
         {
-          action: "issue.comment",
+          action: "issue.create",
           repositoryId: "private-repo",
           mode: "allow",
         },
@@ -2335,7 +2357,7 @@ test("an issue.status grant, or a grant with statusIds, is refused as invalid in
       statusIds: ["10003"],
     },
     {
-      action: "issue.comment",
+      action: "issue.create",
       repositoryId: "J1",
       mode: "allow",
       statusIds: [],
@@ -2441,7 +2463,7 @@ test("delivery exclusion collisions reject explicit policy text but permit opaqu
       {
         grants: [
           {
-            action: "issue.comment",
+            action: "issue.create",
             repositoryId: "DELIVERY_POLICY_COLLISION",
             mode: "allow",
           },
@@ -2586,7 +2608,7 @@ test("delivery final domain CAS rejects a policy changed between normalization a
 
 test("delivery accepts policy row limits and rejects malformed shapes without writes or receipts", async (t) => {
   const { f, api, projectId } = await deliveryFixture(t);
-  const grant = { action: "issue.comment", repositoryId: "R", mode: "allow" };
+  const grant = { action: "issue.create", repositoryId: "R", mode: "allow" };
   const failures: [object, string][] = [
     [{ grants: Array.from({ length: 257 }, () => grant) }, "grants"],
     [{ credentialRef: "gh:example.com" }, "credentialRef"],
@@ -2676,7 +2698,7 @@ test("delivery configuration read rebuilds when a credential exclusion changes a
     deliveryInput(projectId, {
       credentialRef: `env:${envKey}`,
       grants: [
-        { action: "issue.comment", repositoryId: "new-private", mode: "allow" },
+        { action: "issue.create", repositoryId: "new-private", mode: "allow" },
       ],
     }),
   );
@@ -4042,7 +4064,7 @@ test("advanced submission preserves opaque grants and prefix alongside public ed
   const hidden = "PRESET_PRIVATE_MATERIAL";
   const grants: import("../../src/core/delivery.js").DeliveryPolicy["grants"] =
     [
-      { action: "issue.comment", repositoryId: hidden, mode: "approval" },
+      { action: "issue.create", repositoryId: hidden, mode: "approval" },
       { action: "issue.edit", repositoryId: "public", mode: "approval" },
     ];
   f.service.domain().execute({
@@ -4055,7 +4077,7 @@ test("advanced submission preserves opaque grants and prefix alongside public ed
   assert.ok(saved.grants.some((row) => "savedRow" in row));
   const draft = deliveryPolicyDraft(saved);
   draft.grants.push({
-    action: "issue.comment",
+    action: "issue.create",
     repositoryId: "public",
     mode: "allow",
   });
@@ -4072,7 +4094,7 @@ test("advanced submission preserves opaque grants and prefix alongside public ed
   const persisted = f.service.delivery().configuration(projectId);
   assert.deepEqual(persisted.grants, [
     ...grants,
-    { action: "issue.comment", repositoryId: "public", mode: "allow" },
+    { action: "issue.create", repositoryId: "public", mode: "allow" },
   ]);
   assert.equal(persisted.credentialRef, `env:${hidden}`);
   assert.equal(persisted.version, saved.version + 1);

@@ -48,7 +48,7 @@ are part of its own turn.
 Local tasks are built in. GitHub.com repository issues and GitHub Projects are the
 first external sources. Import the selected backlog, excluding PRs and draft
 items; readiness is separate. Jira Cloud imports issues by JQL: a project uses one
-tracker. Comments, label changes, closing and status mapping on Jira issues are delivered (see the Jira
+tracker. The status mapping on Jira issues is delivered (see the Jira
 delivery paragraph and the status mapping below); Jira issue edit and publication are planned and
 not implemented.
 A project can link a GitLab checkout and deliver its branches, open, edit, ready,
@@ -121,8 +121,7 @@ sources (a `github.configure` change document applied with `project apply`), act
 a selection and place a conflicting imported task; `project prepare-repositories`
 changes the project's repository links (a `repositories.configure` change document
 applied the same way);
-`delivery get|refresh|review-comment|confirm-comment|send-comment` inspect delivery
-and drive the existing refresh and staged comment commands;
+`delivery get|refresh` inspect delivery and drive the existing refresh;
 `result deliver` delivers an undelivered result to its permitted recipient; and
 `delivery publish-review|publish-confirm|publish-send|publish-link|publish-abandon`
 publish a local task as a GitHub issue with the operator UI's own commands. `recovery
@@ -2596,9 +2595,8 @@ from local to imported; its title and description are source-owned from then on.
   task detail and by the CLI; the board, list and context menus do not offer it.
 
 Label native GitHub dependencies as source-owned and link to the source; do not
-offer local overrides. Distinguish Message lead from any permitted Post comment to
-GitHub action, including the destination before submission. Local messages do not
-implicitly publish comments or edit issues. Keep assignments, conversations,
+offer local overrides. Messages to the lead and task comments stay in cab: cab posts
+no comment to the external item, and a message never edits the issue. Keep assignments, conversations,
 execution controls and results distinct from provider-owned fields.
 
 Show remote writes as pending until their outcome is known, then as confirmed
@@ -3656,9 +3654,9 @@ conditions; observed PR auto-closure is reconciled, not assumed to complete all 
 Writes record confirmed success, confirmed failure or uncertainty; local edits
 cannot masquerade as confirmed remote updates.
 
-The additive Settings Delivery tab (`/projects/:id/settings?tab=delivery`) edits the credential reference and scoped grants for cab's own writes. A grant names one of `issue.comment`, `issue.edit`, `issue.create`, `project.item.add` and `project.field`: agents push their own branches and deliver their own change requests, so no branch action, change request action, `issue.labels` or `issue.close` is granted, there is no branch prefix, and a project chooses no completion mode, merge method or required checks. Credential Preserve omits the reference; Set and Clear are explicit. Saved reference names and values are never disclosed. Unavailable policy rows are kept with version-bound references; removing a row is explicit and Discard restores the loaded draft. Unavailable grant references also carry an opaque format marker, `post-branch-removal-v1`. A reference read before an upgrade that settled the policy (unmarked, from before `issue.status` grants were stripped; `post-status-strip-v1`, from before agents' grants were dropped; or `post-policy-removal-v1`, from before branch grants were dropped) may index another grant now, so a save with it at the current version is refused as out of date; refresh the policy and discard the draft. A Delivery tab opened before the upgrade still sends the removed fields, so its save is refused as invalid input (400) and writes nothing; a full page reload discards its unsaved draft and loads the current tab. A request recorded before the upgrade is not replayed: its outcome is recovered through its operation receipt, which stays readable. Indexed validation focuses the first invalid field. Unknown saves check the original operation receipt before any same-key retry. The curated configuration read omits the status-mapping view when any projected mapping or scope identity cannot be disclosed; the persisted mapping remains unchanged. The tab states what the saved status mapping lets cab write as a read-only line ("Status mapping: cab may set Status to Ready on Project Atlas roadmap" or "…move issues to In Progress, Done") with an Edit status mapping link to the mapping editor, and reads the Project's title from discovery where it lists it, else the node ID. The line is withheld with the mapping view, and a delivery save never warns about status-mapping authority, because the mapping needs no grant. The former `/project/:id` editor returns an authenticated 404 without redirection. Its eight exclusive form commands and four Settings links are removed; JSON commands and shared form capabilities remain available.
+The additive Settings Delivery tab (`/projects/:id/settings?tab=delivery`) edits the credential reference and scoped grants for cab's own writes. A grant names one of `issue.edit`, `issue.create`, `project.item.add` and `project.field`: agents push their own branches and deliver their own change requests, so no branch action, change request action, `issue.labels` or `issue.close` is granted, there is no branch prefix, and a project chooses no completion mode, merge method or required checks. Credential Preserve omits the reference; Set and Clear are explicit. Saved reference names and values are never disclosed. Unavailable policy rows are kept with version-bound references; removing a row is explicit and Discard restores the loaded draft. Unavailable grant references also carry an opaque format marker, `post-comment-removal-v1`. A reference read before an upgrade that settled the policy (unmarked, from before `issue.status` grants were stripped; `post-status-strip-v1`, from before agents' grants were dropped; `post-policy-removal-v1`, from before branch grants were dropped; or `post-branch-removal-v1`, from before comment grants were dropped) may index another grant now, so a save with it at the current version is refused as out of date; refresh the policy and discard the draft. A Delivery tab opened before the upgrade still sends the removed fields, so its save is refused as invalid input (400) and writes nothing; a full page reload discards its unsaved draft and loads the current tab. A request recorded before the upgrade is not replayed: its outcome is recovered through its operation receipt, which stays readable. Indexed validation focuses the first invalid field. Unknown saves check the original operation receipt before any same-key retry. The curated configuration read omits the status-mapping view when any projected mapping or scope identity cannot be disclosed; the persisted mapping remains unchanged. The tab states what the saved status mapping lets cab write as a read-only line ("Status mapping: cab may set Status to Ready on Project Atlas roadmap" or "…move issues to In Progress, Done") with an Edit status mapping link to the mapping editor, and reads the Project's title from discovery where it lists it, else the node ID. The line is withheld with the mapping view, and a delivery save never warns about status-mapping authority, because the mapping needs no grant. The former `/project/:id` editor returns an authenticated 404 without redirection. Its eight exclusive form commands and four Settings links are removed; JSON commands and shared form capabilities remain available.
 
-A grant row reads as a sentence of names ("Allow: set Status to Ready on Project Atlas roadmap for issues in acme/atlas"); an ID no read names shows as "<ID> (name not found)", and a row still being filled in shows "(not chosen)". Its Action select shows each kind's plain label and a one-line description, from the one wording the task's delivery actions and `cab delivery get` also use (a recorded action whose kind this version does not know keeps its recorded text). Its Repository is chosen from the project's linked repositories and, when GitHub discovery lists them, the others the credential can see; its Project, field and options are chosen from what discovery lists, the Project from the owner's Projects as well as those linked, with Other… to type a Project's node ID. Where discovery cannot list a value, or the saved value is not in the list, the control is a typed node-ID field labelled as the fallback and stays typed while it is shown. A Jira container is a typed Jira project ID, as no read lists them. Stored grants, the `delivery.configure` command and replay are unchanged: names are display only, and every value stays an ID. A new grant row, and a row whose Action changes, starts in its kind's default mode: Allow for the reversible, cab-owned actions (`issue.comment`, `project.item.add`, `project.field`) and Require approval for `issue.edit` and `issue.create`. The operator can set any row to the other mode; `issue.edit` still needs exact-material approval under an Allow row. A save the service refuses for a named field shows the service's fixed sentence for it in the save outcome, as a refused status mapping does, with a Go to field action that focuses the first highlighted control; the draft stays.
+A grant row reads as a sentence of names ("Allow: set Status to Ready on Project Atlas roadmap for issues in acme/atlas"); an ID no read names shows as "<ID> (name not found)", and a row still being filled in shows "(not chosen)". Its Action select shows each kind's plain label and a one-line description, from the one wording the task's delivery actions and `cab delivery get` also use (a recorded action whose kind this version does not know keeps its recorded text). Its Repository is chosen from the project's linked repositories and, when GitHub discovery lists them, the others the credential can see; its Project, field and options are chosen from what discovery lists, the Project from the owner's Projects as well as those linked, with Other… to type a Project's node ID. Where discovery cannot list a value, or the saved value is not in the list, the control is a typed node-ID field labelled as the fallback and stays typed while it is shown. A Jira container is a typed Jira project ID, as no read lists them. Stored grants, the `delivery.configure` command and replay are unchanged: names are display only, and every value stays an ID. A new grant row, and a row whose Action changes, starts in its kind's default mode: Allow for the reversible, cab-owned actions (`project.item.add`, `project.field`) and Require approval for `issue.edit` and `issue.create`. The operator can set any row to the other mode; `issue.edit` still needs exact-material approval under an Allow row. A save the service refuses for a named field shows the service's fixed sentence for it in the save outcome, as a refused status mapping does, with a Go to field action that focuses the first highlighted control; the draft stays.
 
 The project lead's context for each turn lists the project's linked repositories and tells the agent that it delivers itself: it pushes with `git push origin`, opens the change request with `gh` or `glab` and registers it with `cab_register_pr`, and cab completes the task once every change request it registered has merged. The lead is told to ask the operator through `cab_ask_question` after three unsuccessful repairs of the same failure or when reviewers give conflicting direction. This guidance is advisory and not enforced; project instructions apply in addition. Assignee prompts do not carry it.
 
@@ -3725,13 +3723,9 @@ requests, discussions, branches and pipelines are always read fresh, so no decis
 
 On a Jira issue the issue actions use the same lifecycle, granted per Jira project: the target is the
 Jira project ID as the repository, the key's number and the issue ID as the node ID. Only
-`issue.comment` and the service-only `issue.status` of the
-[status mapping](#github-and-completion), which needs no grant, are delivered; every other issue action on a Jira
-task is refused as `issue-tracker-delivery-unavailable`. A comment is sent as Atlassian Document Format
-converted from Markdown (paragraphs, hard breaks and code blocks; everything else, including `@name`
-and links, stays literal text, and no mention or media is ever emitted) with a hidden `cab-operation`
-comment property, and is confirmed only when exactly one comment by the credential account carries
-the operation's property and the same text. A closure an earlier build's `issue.close` made counts
+the service-only `issue.status` of the
+[status mapping](#github-and-completion), which needs no grant, is delivered; every other issue action on a Jira
+task is refused as `issue-tracker-delivery-unavailable`. A closure an earlier build's `issue.close` made counts
 as cab's own only when the issue is Done and exactly one status entry in its changelog since that
 action's preflight, made by the credential account, moved it to that status. A rejection of the single request (400, 401,
 403, 404 or 429) is a confirmed failure; any other failure after the request is sent is uncertain,
@@ -3761,8 +3755,20 @@ back from the issue's Project items. Link reads the named issue and requires the
 exact text and every label (names match case-insensitively). A Ready task's publication is the only non-service caller exempt from the readiness
 refusals, and only for the label or option the rule names.
 
-The operator can edit the bound issue's title and body through `issue.edit` on the same
-lifecycle as an operator comment. `issue.edit.review` records the exact material: the
+cab sends no comment of the operator's to an external item: there is no comment
+review, confirmation or send, and no `issue.comment` grant. A store migration, recorded once
+in `delivery_migrations` as `comment-grants-removed-v1`, drops each policy's `issue.comment`
+grants; it is data only and the policy version stays. A second one, recorded as
+`operator-comment-sends-discarded-v1`, discards every unsent comment: a pending send is settled
+as `operator-comment-send-removed` with its receipt kept, a review still pending or approved
+with no send is deleted, and neither is ever sent or read back. An open task with a lead, in a
+project that is not archived, gets a notice in its conversation for each one, delivered to its
+lead as delivery feedback is, so its lead may take one turn on it; another task gets no notice,
+and a settled send still shows in its delivery actions. Sent and finally failed comments stay
+readable as history, in the task's delivery actions and `cab delivery get`.
+
+The operator can edit the bound issue's title and body through `issue.edit` on the
+delivery action lifecycle. `issue.edit.review` records the exact material: the
 reviewed title and body and the title and body the draft started from. `issue.edit.confirm`
 approves it, and `issue.edit.send`, keyed by the review's operation id, makes one PATCH.
 The confirmed review is the approval and the repository's `issue.edit` grant is required in

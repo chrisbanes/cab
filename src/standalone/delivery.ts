@@ -339,7 +339,7 @@ export class DeliveryCoordinator {
     )
       throw new DomainPolicyError(
         "forbidden",
-        "Operator delivery only permits issue.comment",
+        "Operator delivery only permits issue.edit",
       );
     if (
       isOperatorPublicationCaller(caller) &&

@@ -33,7 +33,6 @@ import {
   issueTitleLimit,
 } from "../core/issue-text-limits.js";
 import {
-  commentReasonCodes,
   issueEditReasonCodes,
   publicationReasonCodes,
   publicationTargetReasonCodes,
@@ -2453,16 +2452,6 @@ export const taskSchema = envelope(
         .strict(),
       review: taskReviewReadSchema.optional(),
       delivery: deliveryReadSchema.optional(),
-      commentPolicy: z
-        .object({
-          available: z.boolean(),
-          mode: z.enum(["allow", "approval"]).nullable(),
-          reason: safeText,
-          /** Why a comment cannot be posted; absent from older servers. `available` and `reason` are unchanged. */
-          reasonCode: z.enum(commentReasonCodes).nullable().optional(),
-        })
-        .strict()
-        .optional(),
       /** Whether the operator can improve and edit the source issue, and the newest such edit. */
       issueEdit: z
         .object({
@@ -2847,7 +2836,6 @@ const deliveryIdentity = z.string().trim().min(1).max(512);
 const deliveryGrantSchema = z
   .object({
     action: z.enum([
-      "issue.comment",
       "issue.edit",
       "issue.create",
       "project.item.add",
@@ -2871,16 +2859,18 @@ const savedRowSchema = z
 /**
  * A grant reference's format: references made before `issue.status` grants were stripped carry
  * none, those made before agents' grants were dropped carry `post-status-strip-v1`, and those
- * made before branch grants were dropped carry `post-policy-removal-v1`. Each may index a
- * different grant now, so only the current format is accepted for a save.
+ * made before branch grants were dropped carry `post-policy-removal-v1`, and those made before
+ * comment grants were dropped carry `post-branch-removal-v1`. Each may index a different grant
+ * now, so only the current format is accepted for a save.
  */
-export const deliverySavedRowFormat = "post-branch-removal-v1";
+export const deliverySavedRowFormat = "post-comment-removal-v1";
 const deliverySavedRowSchema = savedRowSchema
   .extend({
     format: z
       .enum([
         "post-status-strip-v1",
         "post-policy-removal-v1",
+        "post-branch-removal-v1",
         deliverySavedRowFormat,
       ])
       .optional(),
@@ -3744,37 +3734,6 @@ export const operatorCommandSchema = z.discriminatedUnion("type", [
     .strict(),
   z
     .object({ ...base, type: z.literal("delivery.refresh"), taskId: uuid })
-    .strict(),
-  z
-    .object({
-      ...base,
-      type: z.literal("comment.review"),
-      taskId: uuid,
-      operationId: uuid,
-      expectedTaskVersion: revision,
-      body: z.string().trim().min(1).max(16000),
-    })
-    .strict(),
-  z
-    .object({
-      ...base,
-      type: z.literal("comment.confirm"),
-      taskId: uuid,
-      reviewId: uuid,
-      expectedRevision: revision,
-      materialHash: hash,
-      decision: z.enum(["approved", "denied"]),
-    })
-    .strict(),
-  z
-    .object({
-      ...base,
-      type: z.literal("comment.send"),
-      taskId: uuid,
-      expectedTaskVersion: revision,
-      body: z.string().trim().min(1).max(16000),
-      reviewId: uuid.optional(),
-    })
     .strict(),
   // An instruction proposal: a drafting run that proposes one target's instructions from selected feedback.
   z
@@ -5078,28 +5037,6 @@ export const commandReceiptSchema = z.discriminatedUnion("kind", [
             .strict(),
         )
         .max(24),
-    })
-    .strict(),
-  z
-    .object({
-      kind: z.literal("comment-review"),
-      key: uuid,
-      recorded: z.literal(true),
-      taskId: uuid,
-      reviewId: uuid,
-      operationId: uuid,
-      revision,
-      materialHash: hash,
-      decision: z.enum(["pending", "approved", "denied"]),
-      body: safeText,
-      target: z
-        .object({ repositoryId: text, nodeId: text, number: revision })
-        .strict(),
-      taskVersion: revision,
-      sourceId: uuid,
-      sourceRevision: revision,
-      sourceDigest: hash,
-      policyVersion: revision,
     })
     .strict(),
   z

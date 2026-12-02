@@ -49,7 +49,7 @@ const values = {
 /** A service on a scripted Jira site with ABC-7 imported into a project that grants issue actions. */
 async function fixture(
   t: { after: (fn: () => void | Promise<void>) => void },
-  grants: "issue.comment"[] = ["issue.comment"],
+  grants: "issue.edit"[] = ["issue.edit"],
   readiness: unknown = null,
 ) {
   for (const key of Object.keys(names) as (keyof typeof names)[]) {
@@ -137,7 +137,7 @@ async function fixture(
     .githubSources()
     .forTracker({ provider: "jira", instance: site });
   const taskId = String(store.issue(issueId)?.taskId);
-  const configureGrants = (next: "issue.comment"[], expectedVersion: number) =>
+  const configureGrants = (next: "issue.edit"[], expectedVersion: number) =>
     domain.execute({
       type: "delivery.configure",
       actor: "operator",
@@ -160,52 +160,8 @@ async function fixture(
     expectedVersion: 2,
     paused: false,
   });
-  const commentPolicy = async () =>
-    (await api.readTask(taskId)).data.commentPolicy;
-  return { api, service, jira, store, taskId, projectId, commentPolicy };
+  return { api, service, jira, store, taskId, projectId };
 }
-
-test("the operator's comment on a Jira task is posted by the Jira writer and read back", async (t) => {
-  const f = await fixture(t);
-  assert.deepEqual(await f.commentPolicy(), {
-    available: true,
-    mode: "allow",
-    reason: null,
-    reasonCode: null,
-  });
-  const record = await f.service.postOperatorComment({
-    key: randomUUID(),
-    taskId: f.taskId,
-    expectedTaskVersion: Number(f.service.domain().task(f.taskId).version),
-    body: "Looking good",
-  });
-  assert.equal(record.state, "confirmed-success");
-  assert.equal(f.jira.state.comments.length, 1);
-  assert.deepEqual(f.jira.writes(), ["POST comment"]);
-  assert.deepEqual(record.request.action, {
-    kind: "issue.comment",
-    target,
-    body: "Looking good",
-  });
-});
-
-test("the comment policy of a Jira task names its reason without GitHub wording", async (t) => {
-  const none = await fixture(t, []);
-  const noGrant = await none.commentPolicy();
-  assert.equal(noGrant?.reasonCode, "no-comment-grant");
-  assert.equal(noGrant?.available, false);
-  assert.doesNotMatch(noGrant?.reason ?? "", /GitHub/);
-
-  const f = await fixture(t);
-  await f.api.execute({
-    type: "issue-tracker-credential.configure",
-    key: randomUUID(),
-    issueTracker: "jira",
-    instance: site,
-    clear: true,
-  });
-  assert.equal((await f.commentPolicy())?.reasonCode, "no-delivery-credential");
-});
 
 /** Records a confirmed cab `issue.close` of ABC-7 and Jira's matching state, made by `who`. */
 function closeAs(f: Awaited<ReturnType<typeof fixture>>, who: string) {

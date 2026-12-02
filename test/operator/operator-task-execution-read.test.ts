@@ -6,7 +6,7 @@ import {
   createOperatorFixture,
   seedOperatorRecovery,
 } from "../fixtures/operator-web.js";
-import { seedImportedCommentTask } from "../fixtures/task-review.js";
+import { seedImportedTask } from "../fixtures/task-review.js";
 
 async function seed() {
   const f = await createOperatorFixture();
@@ -345,7 +345,7 @@ test("an imported task gets no local dependency candidates, and unstarted assign
     (await api.readTask(candidateId)).data.assignments.map((a) => a.started),
     [false],
   );
-  const imported = await seedImportedCommentTask(f, null);
+  const imported = await seedImportedTask(f);
   const read = (await api.readTask(imported.taskId)).data;
   assert.ok(read.source);
   assert.deepEqual(read.dependencyCandidates, []);

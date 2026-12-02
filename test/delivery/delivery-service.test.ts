@@ -17,6 +17,28 @@ import { DeliveryCoordinator } from "../../src/standalone/delivery.js";
 import type { CodeHostDeliveryProvider } from "../../src/standalone/code-host.js";
 import type { IssueTrackerWriter } from "../../src/standalone/issue-tracker.js";
 
+// A Project field write stands for any granted issue-tracker action; an allow grant needs no approval.
+const fieldGrant = (repositoryId: string) => ({
+  action: "project.field" as const,
+  repositoryId,
+  mode: "allow" as const,
+  projectNodeId: "PVT",
+  fieldNodeId: "F",
+  optionNodeIds: ["O"],
+});
+const fieldAction = (target: {
+  repositoryId: string;
+  number: number;
+  nodeId: string;
+}) => ({
+  kind: "project.field" as const,
+  target,
+  projectNodeId: "PVT",
+  itemNodeId: "PVTI",
+  fieldNodeId: "F",
+  optionNodeId: "O",
+});
+
 test("persisted intent is visible before write and uncertain create is never replayed after restart", async () => {
   const directory = mkdtempSync(join(tmpdir(), "cab-delivery-")),
     file = join(directory, "db.sqlite");
@@ -50,7 +72,7 @@ test("persisted intent is visible before write and uncertain create is never rep
     projectId,
     expectedVersion: 1,
     credentialRef: null,
-    grants: [{ action: "issue.comment", repositoryId: "R1", mode: "allow" }],
+    grants: [fieldGrant("R1")],
   });
   let store = new DeliveryStore(db);
   store.migrate();
@@ -101,9 +123,7 @@ test("persisted intent is visible before write and uncertain create is never rep
   const request = {
     operationId: randomUUID(),
     action: {
-      kind: "issue.comment" as const,
-      target: { repositoryId: "R1", number: 1, nodeId: "I1" },
-      body: "B",
+      ...fieldAction({ repositoryId: "R1", number: 1, nodeId: "I1" }),
     },
   };
   try {
@@ -183,7 +203,7 @@ function coordinatorFixture() {
     projectId,
     expectedVersion: 1,
     credentialRef: null,
-    grants: [{ action: "issue.comment", repositoryId: "R1", mode: "allow" }],
+    grants: [fieldGrant("R1")],
   });
   let store = new DeliveryStore(db);
   store.migrate();
@@ -200,9 +220,7 @@ function coordinatorFixture() {
   const request = (number = 1) => ({
     operationId: randomUUID(),
     action: {
-      kind: "issue.comment" as const,
-      target: { repositoryId: "R1", nodeId: `I${number}`, number },
-      body: "B",
+      ...fieldAction({ repositoryId: "R1", nodeId: `I${number}`, number }),
     },
   });
   return {
@@ -423,14 +441,12 @@ test("newly configured delivery credentials inherited by the current runtime hol
       projectId: f.projectId,
       expectedVersion: 2,
       credentialRef: `env:${key}`,
-      grants: [{ action: "issue.comment", repositoryId: "R1", mode: "allow" }],
+      grants: [fieldGrant("R1")],
     });
     const response = await f.call("cab_external_action", {
       operationId: randomUUID(),
       action: {
-        kind: "issue.comment",
-        target: { repositoryId: "R1", nodeId: "I1", number: 1 },
-        body: "B",
+        ...fieldAction({ repositoryId: "R1", nodeId: "I1", number: 1 }),
       },
     });
     assert.equal(response.success, false);
@@ -524,11 +540,7 @@ test("issue writes go to the issue-tracker writer whatever code host the reposit
     projectId,
     expectedVersion: 1,
     credentialRef: null,
-    grants: ["R1", "4242"].map((repositoryId) => ({
-      action: "issue.comment" as const,
-      repositoryId,
-      mode: "allow" as const,
-    })),
+    grants: ["R1", "4242"].map(fieldGrant),
   });
   const store = new DeliveryStore(db);
   store.migrate();
@@ -581,9 +593,7 @@ test("issue writes go to the issue-tracker writer whatever code host the reposit
     // Issue writes go to the issue-tracker writer, whatever code host the repository is linked to.
     for (const repositoryId of ["4242", "R1"]) {
       const delivered = await submit({
-        kind: "issue.comment",
-        target: { repositoryId, number: 1, nodeId: "I1" },
-        body: "B",
+        ...fieldAction({ repositoryId, number: 1, nodeId: "I1" }),
       });
       assert.equal(delivered.state, "confirmed-success");
     }
@@ -719,7 +729,7 @@ test("delivery routes every action to the project's issue-tracker writer and non
   const instances: string[] = [];
   const f = routingFixture(
     [
-      { action: "issue.comment", repositoryId: "R1", mode: "allow" },
+      fieldGrant("R1"),
       { action: "issue.edit", repositoryId: "R1", mode: "allow" },
       {
         action: "project.field",
@@ -745,7 +755,7 @@ test("delivery routes every action to the project's issue-tracker writer and non
   try {
     const target = { repositoryId: "R1", number: 1, nodeId: "I1" };
     const actions: ExternalAction[] = [
-      { kind: "issue.comment", target, body: "B" },
+      fieldAction(target),
       { kind: "issue.edit", target, fields: { title: "New" } },
       {
         kind: "project.field",
@@ -759,7 +769,7 @@ test("delivery routes every action to the project's issue-tracker writer and non
     for (const action of actions)
       assert.equal((await f.submit(action)).state, "confirmed-success");
     assert.deepEqual(calls, [
-      "issue-tracker:preflight:issue.comment",
+      "issue-tracker:preflight:project.field",
       "issue-tracker:preflight:issue.edit",
       "issue-tracker:preflight:project.field",
     ]);
@@ -771,23 +781,18 @@ test("delivery routes every action to the project's issue-tracker writer and non
 
 test("an issue tracker without a writer is refused before any provider call", async () => {
   const calls: string[] = [];
-  const f = routingFixture(
-    [{ action: "issue.comment", repositoryId: "R1", mode: "allow" }],
-    {
-      providerFactories: {
-        github: () => recordingFake("code-host", calls),
-      },
-      issueTrackerOf: () => ({
-        issueTracker: "jira" as never,
-        instance: "example.atlassian.net",
-      }),
+  const f = routingFixture([fieldGrant("R1")], {
+    providerFactories: {
+      github: () => recordingFake("code-host", calls),
     },
-  );
+    issueTrackerOf: () => ({
+      issueTracker: "jira" as never,
+      instance: "example.atlassian.net",
+    }),
+  });
   try {
     const refused = await f.submit({
-      kind: "issue.comment",
-      target: { repositoryId: "R1", number: 1, nodeId: "I1" },
-      body: "B",
+      ...fieldAction({ repositoryId: "R1", number: 1, nodeId: "I1" }),
     });
     assert.equal(refused.state, "confirmed-failure");
     assert.equal(
@@ -818,9 +823,7 @@ test("a recorded issue grant keeps its meaning without a repository link", async
       )
       .get(f.projectId) as { version: number; policyJson: string };
     const policy = JSON.parse(recorded.policyJson);
-    policy.grants = [
-      { action: "issue.comment", repositoryId: "4242", mode: "allow" },
-    ];
+    policy.grants = [fieldGrant("4242")];
     f.db
       .prepare(
         "UPDATE delivery_policies SET policyJson = ? WHERE projectId = ?",
@@ -828,13 +831,11 @@ test("a recorded issue grant keeps its meaning without a repository link", async
       .run(JSON.stringify(policy), f.projectId);
     const comment = (repositoryId: string) =>
       f.submit({
-        kind: "issue.comment",
-        target: { repositoryId, number: 1, nodeId: "I1" },
-        body: "B",
+        ...fieldAction({ repositoryId, number: 1, nodeId: "I1" }),
       });
     assert.equal((await comment("4242")).state, "confirmed-success");
     assert.equal((await comment("9999")).state, "denied");
-    assert.deepEqual(calls, ["issue-tracker:preflight:issue.comment"]);
+    assert.deepEqual(calls, ["issue-tracker:preflight:project.field"]);
   } finally {
     await f.close();
   }
@@ -842,27 +843,22 @@ test("a recorded issue grant keeps its meaning without a repository link", async
 
 test("reconciliation reads an issue action back through the issue-tracker writer", async () => {
   const calls: string[] = [];
-  const f = routingFixture(
-    [{ action: "issue.comment", repositoryId: "R1", mode: "allow" }],
-    {
-      providerFactories: {
-        github: () => recordingFake("code-host", calls, "uncertain"),
-      },
-      issueTrackerFactories: {
-        github: () => recordingFake("issue-tracker", calls, "uncertain"),
-      },
+  const f = routingFixture([fieldGrant("R1")], {
+    providerFactories: {
+      github: () => recordingFake("code-host", calls, "uncertain"),
     },
-  );
+    issueTrackerFactories: {
+      github: () => recordingFake("issue-tracker", calls, "uncertain"),
+    },
+  });
   try {
     const comment = await f.submit({
-      kind: "issue.comment",
-      target: { repositoryId: "R1", number: 1, nodeId: "I1" },
-      body: "B",
+      ...fieldAction({ repositoryId: "R1", number: 1, nodeId: "I1" }),
     });
     assert.equal(comment.state, "uncertain");
     await f.reconcile();
     assert.deepEqual(calls, [
-      "issue-tracker:preflight:issue.comment",
+      "issue-tracker:preflight:project.field",
       "issue-tracker:inspectAction",
     ]);
   } finally {

@@ -425,7 +425,7 @@ Node.js version and package tooling; distribution follows
 | `execution`, `logs`, `doctor` | List/get; supplied inputs, observed settings, events/tool activity, filtered service diagnostics and bounded follow; the service readiness checks |
 | `runtime` | List each execution runtime's setting, state and bound tasks; enable or disable one (`disable` needs `--yes` when bound tasks use it) |
 | `recovery` | Inspect eligibility/holds; release a generation that never sent a turn; prepare and submit the existing evidence-bearing operations |
-| `result`, `artifact`, `delivery` | Inspect results, their recorded workspace state and existing delivery state; existing refresh and staged comment operations |
+| `result`, `artifact`, `delivery` | Inspect results, their recorded workspace state and existing delivery state; existing refresh and task publication operations |
 | `operation` | Read an existing mutation receipt and reconcile an uncertain command outcome |
 
 Service administration remains the separate host-local surface. Full setup
@@ -465,8 +465,7 @@ Task Stop persists Stop and requests cancellation under existing guarantees;
 Resume clears only the operator Stop. Recovery accepts all existing required
 evidence and attestations as structured, version-bound input. An external agent
 may prepare it, but cannot infer attestations, manufacture independent review or
-replace missing evidence with a confirmation flag. Preserve existing staged
-review/confirm/send semantics for external comments.
+replace missing evidence with a confirmation flag.
 
 There is no command to delegate, withdraw a delegate or route a task. Delegates
 from before delegation was removed are settled by the service, and
@@ -635,23 +634,9 @@ its receipt is the original activation, so the CLI also reports the live state.
 `operation get`, and a rerun after the task moved reports the placement from the
 task read. `delivery refresh` (`delivery.refresh`, installation-wide) post-reads
 delivery and reports `partial` with gap `evidence-gap` when the provider read failed
-or an action is unsettled. Comment requests are scoped `task:<id>`:
-`review-comment` uses its key as `operationId`, so `send-comment --review-id R`
-sends with key `R`, which the approval binds; before sending it replays the exact
-review and refuses unless it is `approved` (a `--review-id` that names no review
-is recorded as a new pending review by that replay; nothing is posted). Comment keys use the default journal
-reuse, so an identical rerun replays the recorded receipt and a deliberate repeat
-needs a new `--request-id`. A send receipt in `confirmed-success` exits 0, `denied`
-exits 4 `policy-denied`, `confirmed-failure` exits 4 `conflict` (nothing posted),
-and `prepared`, `attempting` or `uncertain` exit 6: do not resend with a new key;
-run `delivery refresh`, then `delivery get`. A `409` whose operation the post-read
-finds recorded is also exit 6. Definite comment rejections (stale task, review or
-confirmation material, reused keys with other material, changed authority, held
-admission, a task without a bound issue) are `409`, and an approval without a grant
-is `403`; other failures stay `command-outcome-unknown`. Posted comments carry a
-hidden `<!-- cab-operation:ID -->` marker that the provider read-back matches.
-Installation-wide source refresh and a list of pending comment reviews are not CLI
-commands. `source.review` (Resume source hold) has a JSON command for the web task
+or an action is unsettled. cab sends no
+comment to an external item; `delivery get` still lists a comment an earlier build
+sent. Installation-wide source refresh is not a CLI command. `source.review` (Resume source hold) has a JSON command for the web task
 workspace but no CLI command.
 
 `result deliver TASK_ID RESULT_ID` sends `result.recipient`, scoped `task:<id>` with the

@@ -241,11 +241,9 @@ Rules:
 - Phone screens use one of two headers: top-level (menu, title, count badge, one
   icon or outline action) or detail (back with the parent label, centred title and
   mono subtitle, at most one outline action).
-- The Reply destination (Comment on item, Message item lead, Post GitHub comment) is
-  a segmented radio group named Send to; Send is the only primary button in Reply.
-  An unavailable destination stays focusable with `aria-disabled` and its reason;
-  Post GitHub comment is hidden when the project doesn't permit issue comments, unless
-  it is the selected destination. A shared comment has one line above the box, and
+- The Reply destination (Comment on item, Message item lead) is a segmented radio
+  group named Send to; Send is the only primary button in Reply. An unavailable
+  destination stays focusable with `aria-disabled` and its reason. A shared comment has one line above the box, and
   the fuller sending rules sit in a closed "How sending works" disclosure below the
   recipient preview.
 - Use a navigation row for anything that only opens another view. Keep buttons for
@@ -323,10 +321,9 @@ details:
   retry or conversion to ordinary chat.
 - Every question action reads Answer question, in the Inbox, List/Board and
   task detail; the question text carries the specifics.
-- Distinguish Message lead, response to a specific question, approval of an exact
-  action and Post comment to GitHub. Show destinations and persistence outcomes.
-- Preserve source snapshots on failed refresh, showing last successful sync. A
-  confirmed comment receipt does not mean the source snapshot was refreshed.
+- Distinguish Message lead, response to a specific question and approval of an exact
+  action. Show destinations and persistence outcomes.
+- Preserve source snapshots on failed refresh, showing last successful sync.
 - Present Ready-but-blocked work honestly. No automatic GitHub writes are depicted.
 - Keep visible keyboard focus, selection constraints and errors beside the affected
   question. Radio groups move with the arrow keys, Space selects, and a failed

@@ -754,7 +754,7 @@ test("per-command matcher, retry hint and question size exception", async (t) =>
   assert.deepEqual(big.d.lines(), []);
 });
 
-test("delivery, comment-review and refresh receipts are matched exactly", async (t) => {
+test("delivery and refresh receipts are matched exactly", async (t) => {
   const taskId = randomUUID(),
     other = randomUUID();
   const send = (
@@ -791,24 +791,6 @@ test("delivery, comment-review and refresh receipts are matched exactly", async 
     state: "confirmed-success",
     reason: null,
   };
-  const review = {
-    kind: "comment-review",
-    key,
-    recorded: true,
-    taskId,
-    reviewId: key,
-    operationId: key,
-    revision: 1,
-    materialHash: "a".repeat(64),
-    decision: "pending",
-    body: "Body",
-    target: { repositoryId: "R1", nodeId: "I1", number: 1 },
-    taskVersion: 1,
-    sourceId: randomUUID(),
-    sourceRevision: 1,
-    sourceDigest: "b".repeat(64),
-    policyVersion: 1,
-  };
   const refresh = {
     kind: "review",
     key,
@@ -826,8 +808,7 @@ test("delivery, comment-review and refresh receipts are matched exactly", async 
       (!("reviewId" in r) || r.reviewId === key) &&
       (!("operation" in r) || r.operation === "delivery.refresh");
   for (const [type, receipt] of [
-    ["comment.send", delivery],
-    ["comment.review", review],
+    ["issue.edit.send", delivery],
     ["delivery.refresh", refresh],
   ] as const) {
     const ok = await send(type, respond(200, receipt), exact(receipt.kind));

@@ -8,7 +8,7 @@ import { Store } from "../../src/core/store.js";
 import { OperatorApi } from "../../src/standalone/operator-api.js";
 import { createReleaseDeliveryFixture } from "../fixtures/delivery-integration.js";
 
-const comment = { action: "issue.comment", repositoryId: "R1", mode: "allow" };
+const edit = { action: "issue.edit", repositoryId: "R1", mode: "approval" };
 const create = { action: "issue.create", repositoryId: "R1", mode: "approval" };
 const item = {
   action: "project.item.add",
@@ -29,7 +29,7 @@ test("upgrading drops a policy's branch grants and branch prefix at its version,
           branchPrefix: "team/",
           grants: [
             { action: "branch.push", repositoryId: "R1", mode: "allow" },
-            comment,
+            edit,
             { action: "branch.force-push", repositoryId: "R1", mode: "allow" },
             create,
             { action: "branch.adopt", repositoryId: "R1", mode: "approval" },
@@ -51,13 +51,13 @@ test("upgrading drops a policy's branch grants and branch prefix at its version,
     assert.deepEqual(f.service.delivery().configuration(f.projectId), {
       version: 5,
       credentialRef: "env:LEGACY_DELIVERY",
-      grants: [comment, create, item],
+      grants: [edit, create, item],
     });
     const read = (
       await new OperatorApi(f.service).readProjectConfiguration(f.projectId)
     ).data.delivery!;
     assert.equal(Object.hasOwn(read, "branchPrefix"), false);
-    assert.deepEqual(read.grants, [comment, create, item]);
+    assert.deepEqual(read.grants, [edit, create, item]);
 
     // Once settled, a restart leaves the policy as it is.
     const settled = f.service.delivery().configuration(f.projectId);

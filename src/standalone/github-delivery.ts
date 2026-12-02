@@ -879,7 +879,7 @@ export class GitHubHttpDeliveryProvider
     )
       throw new DomainPolicyError(
         "forbidden",
-        "Operator delivery only permits the bound issue.comment",
+        "Operator delivery only permits the bound issue.edit",
       );
     const a = record.request.action;
     // Defence in depth behind `DeliveryStore.authorize`: only the publication creates or adds.
@@ -917,13 +917,6 @@ export class GitHubHttpDeliveryProvider
             project: a.projectNodeId,
             content: a.target.nodeId,
           });
-          break;
-        case "issue.comment":
-          await this.request(
-            `${repo.path}/issues/${a.target.number}/comments`,
-            "POST",
-            { body: `${a.body}\n\n${marker}` },
-          );
           break;
         case "issue.edit":
           await this.request(
@@ -1019,28 +1012,6 @@ export class GitHubHttpDeliveryProvider
       } else if (a.kind === "project.item.add") {
         const itemId = await this.projectItem(a);
         if (itemId) receipt = { nodeId: itemId };
-      } else if (a.kind === "issue.comment") {
-        await this.issue(repo.path, a.target);
-        const comments = (
-          await this.pages(
-            `${repo.path}/issues/${a.target.number}/comments?per_page=100`,
-          )
-        ).map((v) =>
-          z
-            .object({
-              node_id: name,
-              body: z.string(),
-              user: z.object({ node_id: name }),
-            })
-            .parse(v),
-        );
-        const matching = comments.filter((c) => c.body.includes(marker));
-        if (
-          matching.length === 1 &&
-          matching[0]?.body === `${a.body}\n\n${marker}` &&
-          matching[0].user.node_id === user.node_id
-        )
-          receipt = { nodeId: matching[0].node_id };
       } else if ("number" in a.target) {
         const issue = await this.issue(repo.path, a.target);
         let matches = false;

@@ -22,7 +22,7 @@
     },
     "CLI04": {
       "state": "bounded",
-      "basis": "Stop, follow-up and Resume ran through the installed binary in the host live journey (issue-901-cli8-live-2026-10-12.json, Codex, 2 turns). Answers, approvals, recovery and staged comment review/confirm/send rely on the renewed CLI4-CLI6 fixtures (scripted GitHub dispatcher, seeded recovery facts, fixture runtime); they establish no real provider effect or independent recovery fact."
+      "basis": "Stop, follow-up and Resume ran through the installed binary in the host live journey (issue-901-cli8-live-2026-10-12.json, Codex, 2 turns). Answers, approvals and recovery rely on the renewed CLI4-CLI6 fixtures (scripted GitHub dispatcher, seeded recovery facts, fixture runtime); they establish no real provider effect or independent recovery fact."
     },
     "CLI05": {
       "state": "bounded",
@@ -1454,7 +1454,7 @@
         "test/operations/operator-cli-packed.test.ts",
         "docs/evidence/issue-897-cli4-2026-10-12.md"
       ],
-      "effect": "Shows delivery mode, policy version, PR state and checks, actions, comment policy and bound issue; JSON equals the session task read's delivery.",
+      "effect": "Shows delivery mode, policy version, PR state and checks, actions and bound issue; JSON equals the session task read's delivery.",
       "denial": "n/a: read-only; a read credential leaves the database digest unchanged and makes no provider request.",
       "revision": "n/a: read; no version or revision check",
       "retry": "n/a: idempotent read; no receipt",
@@ -1472,7 +1472,7 @@
         "test/delivery/operator-cli-source-delivery-journey.test.ts",
         "docs/evidence/issue-897-cli4-2026-10-12.md"
       ],
-      "effect": "Runs the receipted installation-wide delivery.refresh and post-reads delivery (outcome complete, or partial with evidence-gap when the provider read fails); an uncertain comment is read back.",
+      "effect": "Runs the receipted installation-wide delivery.refresh and post-reads delivery (outcome complete, or partial with evidence-gap when the provider read fails); an uncertain action is read back.",
       "denial": "A read-only credential exits 3 with the digest unchanged and no provider request.",
       "revision": "A newer observation replaces the previous one; a failed read keeps the previous observation.",
       "retry": "A lost reply exits 6 and the identical rerun reuses the key; operation get does not read delivery.refresh receipts.",
@@ -1493,61 +1493,6 @@
       "observation": "synthetic",
       "state": "bounded",
       "gap": "Exercised through the in-process CLI against a real loopback service with fixture runtimes and no live code host: not through the installed binary in the live journey, and no second machine or private HTTPS (prerequisite unavailable: no second trusted machine was granted)."
-    },
-    {
-      "id": "delivery review-comment",
-      "kind": "command",
-      "area": "result/artifact/delivery",
-      "scenarios": ["CLI02", "CLI04"],
-      "evidence": [
-        "test/coordination/operator-cli-comments.test.ts",
-        "test/delivery/operator-cli-source-delivery-journey.test.ts",
-        "docs/evidence/issue-897-cli4-2026-10-12.md"
-      ],
-      "effect": "Records a pending comment review (id, revision 1, hash, target) and posts nothing.",
-      "denial": "A read-only credential exits 3 with the digest unchanged and no provider request; a stopped task or approval mode without a grant refuses; a local task refuses before any request.",
-      "revision": "A stale --expected-task-version exits 4 (session 409).",
-      "retry": "The review key is its operation id; an identical rerun replays the review.",
-      "observation": "synthetic",
-      "state": "bounded",
-      "gap": "Scripted GitHub only; no live GitHub. Exercised only through the in-process CLI against a real loopback service with fixture runtimes: not through the installed binary in the live journey, and no second machine or private HTTPS (prerequisite unavailable: no second trusted machine was granted)."
-    },
-    {
-      "id": "delivery confirm-comment",
-      "kind": "command",
-      "area": "result/artifact/delivery",
-      "scenarios": ["CLI02", "CLI04"],
-      "evidence": [
-        "test/coordination/operator-cli-comments.test.ts",
-        "test/delivery/operator-cli-source-delivery-journey.test.ts",
-        "docs/evidence/issue-897-cli4-2026-10-12.md"
-      ],
-      "effect": "Approves or denies the exact reviewed comment (revision 2); the decision is final.",
-      "denial": "A read-only credential exits 3 with no provider request; a wrong hash, a wrong revision and a second confirm exit 4 with the decision unchanged.",
-      "revision": "A policy change after approval leaves the later send denied.",
-      "retry": "n/a: the decision is final; no retry beyond the shared journal rules.",
-      "observation": "synthetic",
-      "state": "bounded",
-      "gap": "Decisions are irreversible; scripted GitHub only. Exercised only through the in-process CLI against a real loopback service with fixture runtimes: not through the installed binary in the live journey, and no second machine or private HTTPS (prerequisite unavailable: no second trusted machine was granted)."
-    },
-    {
-      "id": "delivery send-comment",
-      "kind": "command",
-      "area": "result/artifact/delivery",
-      "scenarios": ["CLI02", "CLI04"],
-      "evidence": [
-        "test/coordination/operator-cli-comments.test.ts",
-        "test/delivery/operator-cli-delivery.test.ts",
-        "test/delivery/operator-cli-source-delivery-journey.test.ts",
-        "docs/evidence/issue-897-cli4-2026-10-12.md"
-      ],
-      "effect": "Posts the approved comment once through the provider with the operation marker; the receipt state decides exit 0, 4 or 6.",
-      "denial": "A read-only credential exits 3 with no provider request; a send before approval, after a denial or with a changed body exits 4 before any comment request.",
-      "revision": "A stale task version exits 4; a policy change after approval is denied (exit 4, nothing posted).",
-      "retry": "A lost reply exits 6 and the identical rerun returns the recorded receipt with one comment; a new --request-id posts a second; a 409 for a recorded operation is exit 6 and rerun replays.",
-      "observation": "synthetic",
-      "state": "bounded",
-      "gap": "A posted comment cannot be edited or retracted; there is no list of pending reviews. Scripted GitHub only; no live GitHub post. Exercised only through the in-process CLI against a real loopback service with fixture runtimes: not through the installed binary in the live journey, and no second machine or private HTTPS (prerequisite unavailable: no second trusted machine was granted)."
     },
     {
       "id": "delivery publish-review",
@@ -1847,7 +1792,7 @@
         "docs/evidence/issue-901-cli8-live-2026-10-12.json"
       ],
       "effect": "A read-only bearer credential posting a write directly (bypassing the CLI) receives 403 insufficient-scope with the database digest unchanged.",
-      "denial": "Direct-post tables cover task, attention, Stop/Resume, recovery, source preview and placement, delivery refresh and comment command types; the route-level scope check is proved with task.configure, the side-effect read /comparisons and /source-refresh.",
+      "denial": "Direct-post tables cover task, attention, Stop/Resume, recovery, source preview and placement and delivery refresh command types; the route-level scope check is proved with task.configure, the side-effect read /comparisons and /source-refresh.",
       "revision": "n/a: denial precedes any revision check.",
       "retry": "n/a: a denied command leaves no receipt.",
       "observation": "real",
@@ -1960,12 +1905,8 @@
       "reason": "design excludes from first release: docs/design/operator-cli.md (Sources and delivery) lists source.review as a JSON command used by the web task workspace and not a CLI command; CLI4 record 'Not exposed'."
     },
     {
-      "id": "list of pending comment reviews",
-      "reason": "design excludes from first release: docs/design/operator-cli.md (Sources and delivery) lists it as not a CLI command; the CLI4 record notes there is no list of pending reviews."
-    },
-    {
       "id": "operation get for task, attention, delivery and placement receipts",
-      "reason": "design excludes from first release: docs/design/operator-cli.md (Writes and execution effects, Sources and delivery) states operation get does not read generic task or attention receipts, delivery.refresh, comment receipts or github.place; they are settled by a same-key rerun."
+      "reason": "design excludes from first release: docs/design/operator-cli.md (Writes and execution effects, Sources and delivery) states operation get does not read generic task or attention receipts, delivery.refresh or github.place; they are settled by a same-key rerun."
     },
     {
       "id": "service administration, setup discovery, line-comment review composition, MCP packaging, remote process control and runtime or model-setting mutations",

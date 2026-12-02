@@ -462,7 +462,6 @@ export async function deliveryFixture(
     expectedVersion: 1,
     credentialRef: null,
     grants: [
-      { action: "issue.comment", repositoryId: "R1", mode: "allow" },
       { action: "issue.edit", repositoryId: "R1", mode: "allow" },
       ...(setup.codeHostGrants ?? []),
     ],

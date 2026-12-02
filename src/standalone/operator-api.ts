@@ -205,7 +205,6 @@ import {
   deliverySavedRowFormat,
 } from "../operator/contracts.js";
 import {
-  type CommentReasonCode,
   issueEditReasonSentences,
   publicationReasonSentences,
   publicationTargetReasonSentences,
@@ -4810,7 +4809,6 @@ export class OperatorApi {
       },
       review: await this.reviewProjection(taskId, excluded, selection),
       delivery: this.deliveryProjection(taskId, excluded),
-      commentPolicy: this.commentPolicy(taskId),
       issueEdit: this.issueEditPolicy(taskId, excluded),
       publication: this.publicationPolicy(taskId, excluded),
       repositoryLinked: repositoryLinks.length > 0,
@@ -6422,52 +6420,6 @@ export class OperatorApi {
       });
     });
   }
-  private commentPolicy(taskId: string) {
-    const task = this.requireTask(taskId),
-      source = this.identity(taskId),
-      policy = this.service.delivery().configuration(String(task.projectId)),
-      grant = source
-        ? policy.grants.find(
-            (g) =>
-              g.action === "issue.comment" &&
-              g.repositoryId === source.repositoryId,
-          )
-        : undefined,
-      held =
-        this.service.taskHold(taskId) ||
-        !this.domain().admission(taskId).eligible ||
-        this.service.delivery().actionBlockers(taskId).length;
-    // The first reason that applies, in the order `reason` reports them.
-    const reasonCode: CommentReasonCode | null = !source
-      ? "no-source-issue"
-      : !grant
-        ? "no-comment-grant"
-        : held
-          ? "held"
-          : (
-                source.tracker === "jira"
-                  ? !this.domain()
-                      .issueTrackerCredentials()
-                      .some((c) => c.instance === source.provider)
-                  : policy.credentialRef === null
-              )
-            ? "no-delivery-credential"
-            : null;
-    return {
-      available: Boolean(source && grant && !held),
-      mode: grant?.mode ?? null,
-      reason: !source
-        ? "Task has no bound issue"
-        : !grant
-          ? "No project grant for issue comments"
-          : held
-            ? "Task admission or delivery is held"
-            : null,
-      // `available` stays true without a delivery credential (the CLI reports it at send time);
-      // the code lets the web refuse the send instead.
-      reasonCode,
-    };
-  }
   /** Whether the operator can improve and edit the issue, with the newest such edit. */
   private issueEditPolicy(
     taskId: string,
@@ -6758,32 +6710,6 @@ export class OperatorApi {
       current,
       proposed,
       target: action.target,
-      taskVersion: review.caller.taskVersion,
-      sourceId: review.caller.sourceId,
-      sourceRevision: review.caller.sourceRevision,
-      sourceDigest: review.caller.sourceDigest,
-      policyVersion: review.caller.policyVersion,
-    });
-  }
-  private commentReviewReceipt(
-    key: string,
-    review: OperatorCommentReview,
-    excluded: readonly string[] | undefined,
-  ) {
-    if (review.action.kind !== "issue.comment")
-      throw new OperatorApiError(403, "forbidden");
-    return commandReceiptSchema.parse({
-      kind: "comment-review",
-      key,
-      recorded: true,
-      taskId: review.taskId,
-      reviewId: review.reviewId,
-      operationId: review.operationId,
-      revision: review.revision,
-      materialHash: review.materialHash,
-      decision: review.decision,
-      body: this.safe(review.action.body, excluded),
-      target: review.action.target,
       taskVersion: review.caller.taskVersion,
       sourceId: review.caller.sourceId,
       sourceRevision: review.caller.sourceRevision,
@@ -10391,66 +10317,6 @@ export class OperatorApi {
           c as LocalReviewCommand,
           reviewSession,
         );
-      if (
-        c.type === "comment.review" ||
-        c.type === "comment.confirm" ||
-        c.type === "comment.send"
-      ) {
-        const task = this.requireTask(c.taskId),
-          visibility = this.visibilityToken(),
-          excluded = await this.exclusions(String(task.projectId), c.taskId);
-        if (
-          visibility !== this.visibilityToken() ||
-          this.requireTask(c.taskId).version !== task.version
-        )
-          throw new OperatorApiError(409, "conflict");
-        if ("body" in c && !this.disclosable(c.body, excluded))
-          throw new OperatorApiError(403, "forbidden");
-        if (c.type === "comment.review")
-          return this.commentReviewReceipt(
-            c.key,
-            this.service.reviewOperatorComment(c),
-            excluded,
-          );
-        if (c.type === "comment.confirm") {
-          const r = this.service.delivery().operatorReview(c.reviewId);
-          if (
-            !r ||
-            r.taskId !== c.taskId ||
-            r.action.kind !== "issue.comment" ||
-            !this.disclosable(r.action.body, excluded)
-          )
-            throw new OperatorApiError(403, "forbidden");
-          return this.commentReviewReceipt(
-            c.key,
-            this.service.confirmOperatorComment(c),
-            excluded,
-          );
-        }
-        const saved = await this.service.postOperatorComment(c);
-        const receiptVisibility = this.visibilityToken(),
-          receiptTask = this.requireTask(c.taskId),
-          workspace = this.service.taskWorkspaceVisibility(c.taskId),
-          receiptExcluded = await this.exclusions(
-            String(task.projectId),
-            c.taskId,
-          );
-        if (
-          receiptVisibility !== this.visibilityToken() ||
-          this.requireTask(c.taskId).version !== receiptTask.version ||
-          workspace !== this.service.taskWorkspaceVisibility(c.taskId)
-        )
-          throw new OperatorApiError(409, "conflict");
-        return commandReceiptSchema.parse({
-          kind: "delivery",
-          key: c.key,
-          recorded: true,
-          taskId: c.taskId,
-          operationId: saved.operationId,
-          state: saved.state,
-          reason: this.safe(saved.observation?.reason, receiptExcluded),
-        });
-      }
       if (c.type === "review.view") {
         this.requireTask(c.taskId);
         const excluded = await this.exclusions(
