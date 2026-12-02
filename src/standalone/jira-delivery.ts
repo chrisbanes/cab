@@ -91,7 +91,7 @@ const transitionsSchema = z
 const beforeSchema = z
   .object({
     issueId: numeric,
-    // Absent on a status write, whose readback names no author.
+    // Only an earlier build's comment write recorded it; a status readback names no author.
     accountId: z.string().min(1).optional(),
     state: z.enum(["open", "closed"]),
     transitionId: z.string().optional(),

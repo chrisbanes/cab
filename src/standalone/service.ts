@@ -1397,10 +1397,12 @@ export class StandaloneService {
       });
       const deliveryStore = new DeliveryStore(db);
       deliveryStore.migrate();
-      // Needs coordination's tables, so not part of `migrate`. A task with no lead has no one to tell.
+      // Needs coordination's tables, so not part of `migrate`. Told as delivery feedback is: only an
+      // open, writable task with a lead; any other keeps the settled send on its delivery actions.
       deliveryStore.discardOperatorCommentSends((taskId, reason, identity) => {
         if (
           deliveryStore.isTaskWritable(taskId) &&
+          domain.task(taskId).state === "open" &&
           domain.leadBindings().some((b) => b.taskId === taskId)
         )
           coordination.ensureDeliveryEventWithinTransaction(

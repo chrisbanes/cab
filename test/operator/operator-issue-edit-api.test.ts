@@ -517,3 +517,66 @@ test("a send receipt is fenced on the task workspace, and a review replays after
     conflict,
   );
 });
+
+test("a source change during a delayed preflight refuses the reviewed edit before any effect, without a hold", async (t) => {
+  const { f, api } = await world(t);
+  f.applyIssueEdits(true);
+  const reviewed = await api.execute(reviewCommand(f, usedRun(f)));
+  if (reviewed.kind !== "edit-review") return assert.fail("not a review");
+  await api.execute({
+    type: "issue.edit.confirm",
+    key: randomUUID(),
+    taskId: f.taskId,
+    reviewId: reviewed.reviewId,
+    expectedRevision: reviewed.revision,
+    materialHash: reviewed.materialHash,
+    decision: "approved",
+  });
+  let release!: () => void, entered!: () => void;
+  f.holdPreflight(new Promise<void>((r) => (release = r)));
+  const entry = new Promise<void>((r) => (entered = r));
+  f.onPreflight(entered);
+  const pending = api
+    .execute({
+      type: "issue.edit.send",
+      key: reviewed.operationId,
+      taskId: f.taskId,
+      reviewId: reviewed.reviewId,
+      expectedTaskVersion: version(f),
+    })
+    .then(
+      (result) => ({ result }),
+      (error: unknown) => ({ error }),
+    );
+  await entry;
+  f.setSourceBody("Changed source requirements");
+  f.service.githubSources().reconcileSelection(f.projectId, "repo", {
+    complete: true,
+    reason: null,
+    issues: [
+      {
+        providerInstance: "github.com",
+        nodeId: "I1",
+        repositoryId: "R1",
+        repositoryName: "org/repo",
+        number: 1,
+        title: "T",
+        body: "Changed source requirements",
+        state: "open",
+        labels: ["ready"],
+        projectFields: [],
+      },
+    ],
+  });
+  release();
+  const outcome = await pending;
+  if ("result" in outcome)
+    assert.equal(
+      outcome.result.kind === "delivery" && outcome.result.state,
+      "confirmed-failure",
+    );
+  else assert.ok(conflict(outcome.error), String(outcome.error));
+  assert.equal(f.effects.length, 0);
+  // The source fence refuses the reviewed material; nothing is held.
+  assert.equal(f.service.githubSources().hold("I1"), undefined);
+});
