@@ -736,9 +736,9 @@ async function approvalModeJourney(_t: TestContext, j: BrowserJourney) {
     page.off("requestfailed", observeFailure);
   };
   // Each action owns its actual request and acknowledgement, and settles on the first
-  // task read answered among the task GETs started after that request. Request events
-  // arrive in issue order, so a prior view GET cannot satisfy source, and an aborted
-  // read has no response; nothing depends on the acknowledgement arriving first.
+  // task read that finishes among the task GETs started after that request. Request
+  // events arrive in issue order, so a prior view GET cannot satisfy source, and a read
+  // the app aborts never finishes; nothing depends on the acknowledgement arriving first.
   const settleAction = async (action: "view" | "source" | "task") => {
     let sent: Request | undefined;
     const reads = new Set<Request>();
@@ -785,9 +785,11 @@ async function approvalModeJourney(_t: TestContext, j: BrowserJourney) {
         reads.add(request);
     };
     page.on("request", recordRead);
-    const taskRead = page.waitForResponse((response) =>
-      reads.has(response.request()),
-    );
+    // A read aborted after its headers arrive still has a response, whose finished()
+    // never settles.
+    const taskRead = page
+      .waitForEvent("requestfinished", (request) => reads.has(request))
+      .then(async (request) => (await request.response())!);
     const outcomes = await Promise.allSettled([
       post ?? Promise.resolve(null),
       request,
@@ -849,7 +851,6 @@ async function approvalModeJourney(_t: TestContext, j: BrowserJourney) {
     }
     const response = currentRead.value;
     mark("task-get-response", "GET", taskPath, response.status());
-    await response.finished();
     assert.equal(response.status(), 200);
     const currentTask = await response.json();
     assert.equal(currentTask.data.task.id, taskId);
@@ -1134,8 +1135,11 @@ async function approvalModeJourney(_t: TestContext, j: BrowserJourney) {
     const response = await route.fetch();
     enterRead();
     await readBarrier;
-    await route.fulfill({ response });
-    settleRead();
+    // The newer refresh may abort this read while it is held.
+    await route
+      .fulfill({ response })
+      .catch((error) => assert.match(String(error), /already handled/))
+      .finally(settleRead);
   });
   const refreshSource = () =>
     page
