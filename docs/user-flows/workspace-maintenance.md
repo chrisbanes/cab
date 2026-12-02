@@ -102,3 +102,16 @@ refused, the Inbox has one Workspace maintenance item:
 4. The next pass refreshes the same item. Once usage is within the limit and no expired
    workspace is refused it resolves on its own; it cannot be dismissed. A recurrence
    brings the same item back, with one new notification.
+
+## Disk use
+
+To see where the space goes, the operator selects Measure disk use under Workspace disk
+use in Settings › Runtime & recovery, or runs `cab workspace list`. cab measures each
+item's workspace then, with or without a disk cap, and never when the page loads. Each
+workspace shows its item (linked), size and how long ago its last turn ended, then the
+total of the measured sizes. A workspace still being measured after 2 seconds shows
+Measuring…, and Measure again (or rerunning the command) shows its size once the
+measurement finishes; one that could not be measured shows Unknown. The total leaves
+both out and says how many. Measuring never trims or removes anything. Covered by
+`test/operator/operator-workspace-disk-use-browser.test.ts` at 1366 × 900 and
+`test/operator/operator-cli-workspace-disk-use.test.ts`.

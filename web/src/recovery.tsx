@@ -1,51 +1,36 @@
-import {
-  requestRefusalText,
-  unsavedTurnHoldText,
-} from "../../src/operator/task-restart-copy.js";
-import { randomUUID } from "./browser-crypto.js";
+import { Circle, CirclePause, CircleSlash } from "lucide-react";
 import {
   Fragment,
+  type ReactNode,
   useCallback,
   useEffect,
   useId,
   useRef,
   useState,
-  type ReactNode,
 } from "react";
-import { Circle, CirclePause, CircleSlash } from "lucide-react";
 import {
-  executionHarnessLabels,
-  runtimeSettingsSchema,
   assignmentRecoverySchema,
-  recoveryOptionsSchema,
-  operatorCommandSchema,
   type CommandReceipt,
+  executionHarnessLabels,
   type HarnessStatus,
   type OperatorCommand,
+  operatorCommandSchema,
+  recoveryOptionsSchema,
+  runtimeSettingsSchema,
   taskSchema,
 } from "../../src/operator/contracts.js";
-import { StartAgainAction } from "./task-restart.js";
-import { CommandLifecycle } from "./command-lifecycle.js";
+import {
+  projectLabel,
+  workspaceLabels,
+} from "../../src/operator/project-labels.js";
+import {
+  requestRefusalText,
+  unsavedTurnHoldText,
+} from "../../src/operator/task-restart-copy.js";
 import { ActionOutcome, detailRows } from "./action-feedback.js";
-import { failureCause } from "./outcome-copy.js";
-import { Input } from "./ui/input.js";
-import {
-  Dialog,
-  DialogClose,
-  DialogContent,
-  DialogDescription,
-  DialogTitle,
-} from "./ui/dialog.js";
 import { AddClaudePanel } from "./add-claude.js";
-import {
-  disableConfirmation,
-  executableMissingMessage,
-  executionSummary,
-  harnessReason,
-  harnessStateLabel,
-} from "./execution-runtime.js";
-import { ExecutionNotices, RuntimePolicy } from "./execution-notice.js";
-import { useOperatorResource } from "./resource.js";
+import { randomUUID } from "./browser-crypto.js";
+import { CommandLifecycle } from "./command-lifecycle.js";
 import {
   ActionLink,
   Button,
@@ -53,10 +38,30 @@ import {
   ResourceStatus,
   StatusBadge,
 } from "./components.js";
+import { ExecutionNotices, RuntimePolicy } from "./execution-notice.js";
 import {
-  projectLabel,
-  workspaceLabels,
-} from "../../src/operator/project-labels.js";
+  disableConfirmation,
+  executableMissingMessage,
+  executionSummary,
+  harnessReason,
+  harnessStateLabel,
+} from "./execution-runtime.js";
+import { failureCause } from "./outcome-copy.js";
+import { useOperatorResource } from "./resource.js";
+import {
+  Aside,
+  ChangeList,
+  DraftCheck,
+  DraftField,
+  DraftOutcome,
+  Panel,
+  reloadDraft,
+  type SettingsProps,
+  submitDraft,
+  useDraft,
+  useHeaderRefresh,
+  useLoadedDraft,
+} from "./settings.js";
 import {
   capacityChanges,
   capacityUsage,
@@ -71,21 +76,18 @@ import {
   recoveryTaskFacts,
   resumeWarning,
 } from "./task-execution-model.js";
+import { StartAgainAction } from "./task-restart.js";
 import { Alert } from "./ui/alert.js";
 import {
-  Aside,
-  ChangeList,
-  DraftField,
-  DraftCheck,
-  DraftOutcome,
-  Panel,
-  reloadDraft,
-  useDraft,
-  useHeaderRefresh,
-  useLoadedDraft,
-  submitDraft,
-  type SettingsProps,
-} from "./settings.js";
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+} from "./ui/dialog.js";
+import { Input } from "./ui/input.js";
+import { WorkspaceDiskUse } from "./workspace-disk-use.js";
+
 type Outcome = {
   tone: "success" | "error" | "warning";
   message: string;
@@ -518,6 +520,7 @@ export function RuntimeSettings(p: SettingsProps) {
                   />
                 </form>
               </Panel>
+              <WorkspaceDiskUse client={p.client} session={p.session} />
             </div>
             <section
               className="settings-column"
