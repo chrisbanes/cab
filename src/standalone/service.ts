@@ -1397,6 +1397,18 @@ export class StandaloneService {
       });
       const deliveryStore = new DeliveryStore(db);
       deliveryStore.migrate();
+      // Needs coordination's tables, so not part of `migrate`. A task with no lead has no one to tell.
+      deliveryStore.discardOperatorCommentSends((taskId, reason, identity) => {
+        if (
+          deliveryStore.isTaskWritable(taskId) &&
+          domain.leadBindings().some((b) => b.taskId === taskId)
+        )
+          coordination.ensureDeliveryEventWithinTransaction(
+            taskId,
+            reason,
+            identity,
+          );
+      });
       const statusMappings = new StatusMappingStore(db);
       const taskPublications = new TaskPublicationStore(db);
       // Read by activationAllowed and the Claude turn environment; set by spawnEnvironment.

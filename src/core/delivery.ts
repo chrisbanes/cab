@@ -1066,6 +1066,7 @@ export class DeliveryStore {
     this.allowReversibleGrants();
     this.settleRemovedPolicy();
     this.stripBranchDelivery();
+    this.stripCommentGrants();
     this.convertGuardedBindings();
     // After the conversion, which copies guarded bindings' observations into change requests.
     this.settleChangeRequestObservations();
@@ -1450,6 +1451,136 @@ export class DeliveryStore {
             "UPDATE delivery_policies SET policyJson=? WHERE projectId=?",
           )
           .run(canonicalMaterial({ ...rest, grants }), projectId);
+      }
+      this.db
+        .prepare("INSERT INTO delivery_migrations VALUES (?)")
+        .run(migrationId);
+    });
+  }
+  /**
+   * Once per store, like `stripBranchDelivery`: cab no longer posts the operator's comments to the
+   * issue, so a policy's `issue.comment` grants are dropped. Data only: every other grant and field
+   * stays and the version does not move. A policy that cannot be read is left as it is.
+   */
+  private stripCommentGrants(): void {
+    const migrationId = "comment-grants-removed-v1";
+    this.transaction(() => {
+      if (
+        this.db
+          .prepare("SELECT 1 FROM delivery_migrations WHERE migrationId=?")
+          .get(migrationId)
+      )
+        return;
+      const rows = this.db
+        .prepare("SELECT projectId, policyJson FROM delivery_policies")
+        .all() as { projectId: string; policyJson: string }[];
+      for (const { projectId, policyJson } of rows) {
+        let policy: unknown;
+        try {
+          policy = JSON.parse(policyJson);
+        } catch {
+          continue;
+        }
+        if (
+          typeof policy !== "object" ||
+          policy === null ||
+          Array.isArray(policy) ||
+          !("grants" in policy) ||
+          !Array.isArray(policy.grants)
+        )
+          continue;
+        const grants = policy.grants.filter(
+          (grant) =>
+            !(
+              typeof grant === "object" &&
+              grant !== null &&
+              grant.action === "issue.comment"
+            ),
+        );
+        if (grants.length === policy.grants.length) continue;
+        this.db
+          .prepare(
+            "UPDATE delivery_policies SET policyJson=? WHERE projectId=?",
+          )
+          .run(canonicalMaterial({ ...policy, grants }), projectId);
+      }
+      this.db
+        .prepare("INSERT INTO delivery_migrations VALUES (?)")
+        .run(migrationId);
+    });
+  }
+  /**
+   * Once per store, after coordination has migrated: cab no longer posts the operator's comments to
+   * the issue, so an unsent one is discarded and never sent or read back. A pending send is settled
+   * as `operator-comment-send-removed`, keeping its receipt; a review still pending, or approved with
+   * no send recorded, is deleted. `notice` tells the task about each, inside this transaction. Sent
+   * and finally failed sends, denied reviews and every `issue.edit` stay as they are.
+   */
+  discardOperatorCommentSends(
+    notice: (taskId: string, reason: string, identity: string) => void,
+  ): void {
+    const migrationId = "operator-comment-sends-discarded-v1";
+    const removed = "cab no longer posts comments to the issue";
+    this.transaction(() => {
+      if (
+        this.db
+          .prepare("SELECT 1 FROM delivery_migrations WHERE migrationId=?")
+          .get(migrationId)
+      )
+        return;
+      const pending = `json_extract(recordJson,'$.request.action.kind')='issue.comment'
+        AND json_extract(recordJson,'$.binding.actor')='operator' AND json_extract(recordJson,'$.binding.purpose') IS NULL
+        AND (json_extract(recordJson,'$.state') IN ('prepared','attempting','uncertain')
+          OR (json_extract(recordJson,'$.state')='confirmed-failure' AND json_extract(recordJson,'$.observation.retryable')=1))`;
+      const actions = this.db
+        .prepare(
+          `SELECT operationId, taskId, json_extract(recordJson,'$.state') AS state FROM delivery_actions WHERE ${pending} ORDER BY rowid`,
+        )
+        .all() as { operationId: string; taskId: string; state: string }[];
+      this.db
+        .prepare(
+          `UPDATE delivery_actions SET recordJson=json_set(recordJson,'$.state','confirmed-failure','$.observation',json_object('state','confirmed-failure','reason','operator-comment-send-removed','receipt',json_extract(recordJson,'$.observation.receipt')))
+          WHERE ${pending}`,
+        )
+        .run();
+      for (const a of actions)
+        notice(
+          a.taskId,
+          // A send already started may have reached the issue before cab stopped.
+          a.state === "attempting" || a.state === "uncertain"
+            ? "cab stopped posting comments to the issue before it learned whether your comment was posted. Check the issue; cab has discarded its copy."
+            : `${removed}, so your comment was not posted and has been discarded.`,
+          `operator-comment-discarded:${a.operationId}`,
+        );
+      const reviews = this.db
+        .prepare(
+          `SELECT r.reviewId, r.taskId, r.operationId, json_extract(r.recordJson,'$.decision') AS decision
+          FROM delivery_operator_comment_reviews r
+          WHERE json_extract(r.recordJson,'$.action.kind')='issue.comment'
+            AND (json_extract(r.recordJson,'$.decision')='pending'
+              OR (json_extract(r.recordJson,'$.decision')='approved'
+                AND NOT EXISTS (SELECT 1 FROM delivery_actions a WHERE a.operationId=r.operationId)))
+          ORDER BY r.rowid`,
+        )
+        .all() as {
+        reviewId: string;
+        taskId: string;
+        operationId: string;
+        decision: string;
+      }[];
+      for (const r of reviews) {
+        this.db
+          .prepare(
+            "DELETE FROM delivery_operator_comment_reviews WHERE reviewId=?",
+          )
+          .run(r.reviewId);
+        notice(
+          r.taskId,
+          r.decision === "pending"
+            ? `${removed}, so your comment was never posted and its review has been discarded.`
+            : `${removed}, so your confirmed comment was never posted and has been discarded.`,
+          `operator-comment-discarded:${r.operationId}`,
+        );
       }
       this.db
         .prepare("INSERT INTO delivery_migrations VALUES (?)")
