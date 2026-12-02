@@ -37,7 +37,11 @@ import { stateIcons } from "./task-views.js";
 import { executionNotSettled } from "../../src/operator/task-presentation.js";
 import { RetireLeftovers } from "./task-leftover-retire.js";
 import { RemoveWorkspace } from "./task-workspace-remove.js";
-import { workspaceRemovalOffered } from "./workspace-removal-presentation.js";
+import { ReconcileWorkspace } from "./task-workspace-reconcile.js";
+import {
+  workspaceReconcileOffered,
+  workspaceRemovalOffered,
+} from "./workspace-removal-presentation.js";
 import {
   Dialog,
   DialogClose,
@@ -74,8 +78,12 @@ export interface TaskHeaderReport {
   } | null;
   /** Edit task…: a local task's editable values, null for an imported task (its text is the source's). */
   edit: TaskEditOffer | null;
-  /** Remove workspace…: the current workspace generation and whether removal is offered. */
-  workspace: { workspaceId: string | null; offered: boolean };
+  /** Remove workspace… and Reconcile workspace removal…: the current generation and which is offered. */
+  workspace: {
+    workspaceId: string | null;
+    offered: boolean;
+    reconcileOffered: boolean;
+  };
   /** Retire leftover execution…: offered for a closed task whose leftovers are not settled. */
   leftovers: { offered: boolean };
   /** The strip's options, which a phone shows in Task actions instead. */
@@ -135,6 +143,7 @@ export function taskHeaderReport(
     workspace: {
       workspaceId: data.workspace?.workspaceId ?? null,
       offered: workspaceRemovalOffered(data),
+      reconcileOffered: workspaceReconcileOffered(data),
     },
     leftovers: {
       offered: executionNotSettled(data.execution),
@@ -144,7 +153,8 @@ export function taskHeaderReport(
 }
 
 /**
- * Execution, Edit task…, Reset task…, Remove workspace…, Stop… and Resume…: from 760px they sit in the header; on a phone
+ * Execution, Edit task…, Reset task…, Remove workspace… (or Reconcile workspace removal… while a removal is held), Stop… and
+ * Resume…: from 760px they sit in the header; on a phone
  * the one "Task actions" disclosure holds them, with the strip's task options. It is one element at every width, forced open
  * from 760px, so a resize never remounts a dialog. Stop and Resume confirm first, then send
  * `task.stop` or `task.resume` through the command flow.
@@ -286,6 +296,19 @@ export function TaskHeaderActions({
           title={report.title}
           workspaceId={report.workspace.workspaceId}
           offered={report.workspace.offered}
+          onOpenChange={(next) => {
+            // The trigger lives in the overflow, which stays open behind the dialog.
+            if (phone) setMenuOpen(true);
+            setRemoveOpen(next);
+          }}
+        />
+        <ReconcileWorkspace
+          client={client}
+          session={session}
+          taskId={report.taskId}
+          title={report.title}
+          workspaceId={report.workspace.workspaceId}
+          offered={report.workspace.reconcileOffered}
           onOpenChange={(next) => {
             // The trigger lives in the overflow, which stays open behind the dialog.
             if (phone) setMenuOpen(true);

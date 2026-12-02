@@ -40,9 +40,24 @@ export const workspaceRemovalCopy = {
     "Discarding deletes these commits with the workspace; they cannot be recovered. Cancel keeps the workspace and its work.",
 } as const;
 
+/** The Reconcile workspace removal confirmation: what it finishes or restores, and when it refuses. */
+export const workspaceReconcileCopy = {
+  trigger: "Reconcile workspace removal…",
+  title: (task: string) => `Reconcile the workspace removal of ${task}?`,
+  body: "An earlier removal of this workspace stopped part way. cab reads back what it already deleted and checks again everything that remains, then finishes the removal. If it had deleted nothing, the workspace is made ready again instead. It refuses without deleting anything if work could be lost.",
+  confirm: "Reconcile",
+  sending: "Reconciling…",
+  completed:
+    "Workspace removed. The pushed branches, results and conversations remain.",
+  released: "Nothing had been deleted, so the workspace is ready again.",
+  conflict:
+    "Not reconciled: the item or its workspace changed since it was read.",
+} as const;
+
 /**
  * Whether Remove workspace… is offered: a done or cancelled task whose current workspace is
- * not already removed. The service still derives every safety check after confirmation.
+ * not already removed, nor held by a removal that stopped part way. The service still derives
+ * every safety check after confirmation.
  */
 export function workspaceRemovalOffered(data: Data): boolean {
   const workspace = data.workspace;
@@ -50,8 +65,14 @@ export function workspaceRemovalOffered(data: Data): boolean {
     (data.task.state === "done" || data.task.state === "cancelled") &&
     !!workspace?.workspaceId &&
     workspace.state !== "removed" &&
-    workspace.state !== "removing"
+    workspace.state !== "removing" &&
+    !workspace.heldRemoval
   );
+}
+
+/** Whether Reconcile workspace removal… is offered: the current workspace's removal is held. */
+export function workspaceReconcileOffered(data: Data): boolean {
+  return !!data.workspace?.heldRemoval;
 }
 
 /** The task's latest removal (with each repository's evidence) and latest trim, newest records first. */

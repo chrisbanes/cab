@@ -5,6 +5,8 @@ import type {
   TaskWorkspaceRecords,
 } from "../../src/operator/contracts.js";
 import {
+  workspaceReconcileCopy,
+  workspaceReconcileOffered,
   workspaceRecordRows,
   workspaceRemovalCopy,
   workspaceRemovalOffered,
@@ -137,4 +139,39 @@ test("records name the time and trigger, and tell a pushed branch from an untouc
     [{ text: "Trimmed T1 (disk limit)", evidence: [] }],
   );
   assert.deepEqual(workspaceRecordRows(task("open", records()), clock), []);
+});
+
+test("a held removal offers Reconcile workspace removal instead of Remove workspace", () => {
+  const heldRemoval = { operationId: B };
+  assert.equal(
+    workspaceReconcileOffered(
+      task("done", records({ state: "held", heldRemoval })),
+    ),
+    true,
+  );
+  assert.equal(
+    workspaceRemovalOffered(
+      task("done", records({ state: "held", heldRemoval })),
+    ),
+    false,
+  );
+  assert.equal(workspaceReconcileOffered(task("done", records())), false);
+  assert.equal(
+    workspaceReconcileOffered(task("done", records({ heldRemoval: null }))),
+    false,
+  );
+  assert.equal(workspaceReconcileOffered(task("done", undefined)), false);
+  assert.equal(workspaceReconcileCopy.trigger, "Reconcile workspace removal…");
+  assert.equal(
+    workspaceReconcileCopy.title("Ship it"),
+    "Reconcile the workspace removal of Ship it?",
+  );
+  assert.equal(
+    workspaceReconcileCopy.body,
+    "An earlier removal of this workspace stopped part way. cab reads back what it already deleted and checks again everything that remains, then finishes the removal. If it had deleted nothing, the workspace is made ready again instead. It refuses without deleting anything if work could be lost.",
+  );
+  assert.equal(
+    workspaceReconcileCopy.released,
+    "Nothing had been deleted, so the workspace is ready again.",
+  );
 });
