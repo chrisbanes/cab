@@ -465,8 +465,7 @@ Task Stop persists Stop and requests cancellation under existing guarantees;
 Resume clears only the operator Stop. Recovery accepts all existing required
 evidence and attestations as structured, version-bound input. An external agent
 may prepare it, but cannot infer attestations, manufacture independent review or
-replace missing evidence with a confirmation flag. Preserve existing staged
-review/confirm/send semantics for external comments.
+replace missing evidence with a confirmation flag.
 
 There is no command to delegate, withdraw a delegate or route a task. Delegates
 from before delegation was removed are settled by the service, and

@@ -23,6 +23,24 @@ test("upgrading discards unsent issue comments with a notice on the task, and ke
       outcome: "Deliver O",
       ready: false,
     });
+    // A closed task keeps its lead but is told nothing, as delivery feedback tells it nothing.
+    const closedTaskId = randomUUID();
+    f.service.domain().execute({
+      type: "task.create",
+      actor: "operator",
+      key: randomUUID(),
+      projectId: f.projectId,
+      taskId: closedTaskId,
+      title: "Closed",
+      outcome: "Deliver O",
+      ready: false,
+    });
+    assert.ok(f.service.domain().ensureLeadAssignment(closedTaskId));
+    f.seedPersistedState((db) =>
+      db
+        .prepare("UPDATE domain_tasks SET state='cancelled' WHERE id=?")
+        .run(closedTaskId),
+    );
     const caller = (taskId: string) => ({
       actor: "operator",
       principal: "installation-operator",
@@ -134,7 +152,8 @@ test("upgrading discards unsent issue comments with a notice on the task, and ke
       retryable = seedAction("retryable"),
       sent = seedAction("sent"),
       failed = seedAction("failed"),
-      unled = seedAction("prepared", unledTaskId);
+      unled = seedAction("prepared", unledTaskId),
+      closed = seedAction("prepared", closedTaskId);
     const underReview = seedReview("pending"),
       confirmedUnsent = seedReview("approved"),
       denied = seedReview("denied");
@@ -182,6 +201,13 @@ test("upgrading discards unsent issue comments with a notice on the task, and ke
       unledAction?.observation?.reason,
       "operator-comment-send-removed",
     );
+    assert.equal(
+      f.service
+        .delivery()
+        .actions(closedTaskId)
+        .find((a) => a.operationId === closed)?.observation?.reason,
+      "operator-comment-send-removed",
+    );
     // Nothing discarded is sent or read back.
     assert.equal(commentRequests(), before);
 
@@ -225,7 +251,7 @@ test("upgrading discards unsent issue comments with a notice on the task, and ke
       reason,
       identity: `operator-comment-discarded:${operationId}`,
     }));
-    // One notice per discarded item, only on the task with a lead.
+    // One notice per discarded item, only on the open task with a lead.
     assert.deepEqual(f.readDb(notices), expected);
 
     // The policy drops its comment grant at its version and keeps the rest.
