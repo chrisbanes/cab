@@ -65,6 +65,7 @@ export function coordinationFixture() {
     projectId,
     name: "Coordination test",
     leadProfileId: leadProfile,
+    sandbox: "strict",
   });
   for (const id of [taskA, taskB]) {
     run({

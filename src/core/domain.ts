@@ -12,6 +12,7 @@ import { UnstackStore } from "./unstack.js";
 import { assertCleanupOwnershipAvailableWithinTransaction } from "./project-cleanup-reservations.js";
 import { projectDeleteCommandSchema } from "./project-lifecycle.js";
 import {
+  defaultSandboxLevel,
   earlierSandboxLevelChecks,
   sandboxLevelCheck,
   sandboxLevelSchema,
@@ -193,6 +194,8 @@ const commandSchema = z.discriminatedUnion("type", [
       repositories: setupRepositoriesSchema.optional(),
       tracker: z.enum(["github", "jira"]).optional(),
       githubProject: z.object({ projectNodeId: label }).strict().optional(),
+      // Absent: the new-project default (ADR-1040).
+      sandbox: sandboxLevelSchema.optional(),
       // Guided setup's default: the detected GitHub CLI login, stated before creation.
       sourceCredentialRef: z.literal("gh:github.com").optional(),
       // Guided setup's delivery default: the same login for cab's own writes, and branch pushes.
@@ -1384,7 +1387,8 @@ export class DomainStore {
   /**
    * Records the built-in project on a fresh or upgraded installation, as project creation would:
    * running (nothing can start before the operator sets its default agent or permitted agents),
-   * strict (no sandbox row), with no default agent, sources or repository links. On upgrade it
+   * at the new-project sandbox level, with no default agent, sources or repository links. An
+   * existing built-in project is left as it is, so it keeps its level. On upgrade it
    * takes the first free name of "Personal", "Personal 2", ..., so an existing project keeps its
    * name.
    */
@@ -1440,6 +1444,11 @@ export class DomainStore {
           "INSERT INTO project_repository_links (projectId, version, links) VALUES (?, 1, '[]')",
         )
         .run(projectId);
+      this.db
+        .prepare(
+          "INSERT INTO project_sandbox_level (projectId, level) VALUES (?, ?)",
+        )
+        .run(projectId, defaultSandboxLevel);
     });
   }
 
@@ -2649,7 +2658,10 @@ export class DomainStore {
     );
   }
 
-  /** The sandbox level for new task turns; no row means strict. */
+  /**
+   * The sandbox level for new task turns. Project creation writes a row; no row (a project
+   * created before ADR-1040) means strict.
+   */
   sandboxLevel(projectId: string): SandboxLevel {
     return (
       (this.one(
@@ -2983,6 +2995,11 @@ export class DomainStore {
             "INSERT INTO domain_projects (id, name, version, paused, leadProfileId, instructionsRevision) VALUES (?, ?, 1, 1, ?, 1)",
           )
           .run(command.projectId, command.name, command.leadProfileId);
+        this.db
+          .prepare(
+            "INSERT INTO project_sandbox_level (projectId, level) VALUES (?, ?)",
+          )
+          .run(command.projectId, command.sandbox ?? defaultSandboxLevel);
         this.db
           .prepare(
             "INSERT INTO project_instruction_revisions (projectId, revision, instructions) VALUES (?, 1, ?)",

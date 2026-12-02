@@ -143,6 +143,7 @@ test("Codex turns carry the captured profile revision's settings, wait on a pref
     projectId,
     name: "Settings",
     leadProfileId: lead,
+    sandbox: "strict",
   });
   execute({
     type: "project.configure",
@@ -322,6 +323,7 @@ test("a follow-up turn of a Codex profile without settings resumes with its work
     projectId,
     name: "Resume",
     leadProfileId: lead,
+    sandbox: "strict",
   });
   execute({
     type: "project.configure",

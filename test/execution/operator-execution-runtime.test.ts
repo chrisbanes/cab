@@ -17,6 +17,7 @@ import {
 } from "../../src/operator/local-listening-copy.js";
 import {
   autoReviewCostLine,
+  claudeAutoModeWaitLine,
   claudeAutoReviewEvidenceLine,
   claudeBashTimeoutLine,
   claudeEscalateApprovalLine,
@@ -28,6 +29,7 @@ import {
   codexUnsandboxedLine,
   escalateApprovalRiskLines,
   escalateAutoReviewRiskLines,
+  newProjectSandboxLevelLine,
   unsandboxedRiskLines,
 } from "../../src/operator/sandbox-level-copy.js";
 import {
@@ -527,6 +529,16 @@ test("both harnesses' disclosures state the unsandboxed grant and risks within t
       ...escalateAutoReviewRiskLines,
     ].every((line) => line.length <= 300),
   );
+  // Both disclosures name the new-project default (ADR-1040); Claude's also says a model without
+  // auto mode waits at the escalate levels.
+  assert.match(claudeAutoModeWaitLine("task"), /no auto mode waits/);
+  assert.ok(codex.lines.includes(newProjectSandboxLevelLine));
+  for (const line of [
+    newProjectSandboxLevelLine,
+    claudeEscalateScrubLine("task"),
+    claudeAutoModeWaitLine("task"),
+  ])
+    assert.ok(claude.lines.includes(line), line);
   for (const disclosure of [claude, codex]) {
     for (const risk of unsandboxedRiskLines("task"))
       assert.ok(disclosure.lines.includes(risk));

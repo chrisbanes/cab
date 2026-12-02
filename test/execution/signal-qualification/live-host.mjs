@@ -373,6 +373,7 @@ export async function host(config, offline = false) {
       projectId: ids.projectId,
       name: "Disposable signal qualification",
       leadProfileId: ids.leadId,
+      sandbox: "strict",
     });
     command({
       type: "project.configure",

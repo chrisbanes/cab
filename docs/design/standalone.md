@@ -310,14 +310,16 @@ before harness selection read as Codex through the `harness` column default of
 
 Select supported App Server `workspaceWrite` controls with task working directory
 and explicit task writable roots, `networkAccess: false`, and `approvalPolicy: never`.
-Three operator-owned project settings, all off or strict by default, expand it. A Codex task turn
+Three operator-owned project settings expand it. A Codex task turn
 admitted while `commandNetworkAccess` is on sends `networkAccess: true` in
 `turn/start.sandboxPolicy`. A Claude Code task turn admitted while `localListening` is on
 adds `allowLocalBinding: true` to its sandbox `network` options, so its commands can bind
 local ports while outbound network stays denied ([ADR-1027](../adr/1027-local-listening-for-test-fixtures.md)).
 A third, the sandbox level `sandbox` ([ADR-1034](../adr/1034-harness-native-sandbox-escalation.md)),
-is `strict` by default; `unsandboxed` removes the sandbox for a project's task turns so they can
-run host tools such as browsers and Android emulators
+starts at `escalate-auto-review` for a new project
+([ADR-1040](../adr/1040-auto-review-by-default.md)), while a project created earlier keeps
+its level and one with no stored level reads `strict`; `unsandboxed` removes the sandbox for
+a project's task turns so they can run host tools such as browsers and Android emulators
 ([ADR-1029](../adr/1029-skip-sandbox-for-host-tools.md)). A Codex task turn admitted at
 `unsandboxed` sends `sandboxPolicy: { type: "dangerFullAccess" }` and keeps approval policy
 `never`; a read-only turn never gets it. A Claude Code task turn admitted at `unsandboxed` runs its query with

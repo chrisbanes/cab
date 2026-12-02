@@ -286,8 +286,9 @@ each acceptance scenario to its evidence and disposition.
   [#1265](https://github.com/chrisbanes/cab/issues/1265).
 - **Isolation.** cab relies on the execution runtime and host for isolation.
   Broad host-permitted reads remain enabled, command network access (Codex) and local
-  listening for test fixtures (Claude Code) are off, and the sandbox level is strict, unless
-  the operator changes them per project; the unsandboxed level lets host tools such as
+  listening for test fixtures (Claude Code) are off, and a new project's sandbox level is
+  escalate-auto-review (existing projects keep theirs), unless the operator changes them per
+  project; the unsandboxed level lets host tools such as
   browsers and emulators run (both harnesses), and the escalate-approval level lets a Codex
   or Claude Code task turn run one command outside the sandbox once the operator approves it
   (Claude's classifier can still refuse an approved call); at the

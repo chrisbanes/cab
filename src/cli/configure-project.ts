@@ -14,12 +14,16 @@ import {
 import {
   escalateApprovalLines,
   escalateAutoReviewLines,
+  newProjectSandboxLevelLine,
   sandboxLevelAppliesNote,
   unsandboxedGrantLines,
   unsandboxedRisk,
   unsandboxedSupersededLine,
 } from "../operator/sandbox-level-copy.js";
-import { sandboxLevelSchema } from "../core/sandbox-level.js";
+import {
+  defaultSandboxLevel,
+  sandboxLevelSchema,
+} from "../core/sandbox-level.js";
 import { type CoverageGap, uuidArg } from "./browse.js";
 import {
   applyFile,
@@ -322,6 +326,7 @@ export const projectWriteCommands = new Map<string, WriteCommand>([
             { field: "project", from: null, to: id },
             { field: "name", from: null, to: ctx.values.name?.trim() },
             { field: "leadProfileId", from: null, to: lead ?? "none" },
+            { field: "sandbox", from: null, to: defaultSandboxLevel },
             ...(instructions === undefined
               ? []
               : [
@@ -335,6 +340,8 @@ export const projectWriteCommands = new Map<string, WriteCommand>([
           diff: instructions?.split("\n").map((l) => `+ ${l}`) ?? [],
           notes: [
             "The project is created paused. Creation cannot be undone; a project can later be paused. Repository and GitHub links are not set here.",
+            newProjectSandboxLevelLine,
+            ...escalateAutoReviewLines("task"),
           ],
           gaps: [],
         });

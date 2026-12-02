@@ -1,6 +1,7 @@
 import {
   escalateApprovalLines,
   escalateAutoReviewLines,
+  newProjectSandboxLevelLine,
   unsandboxedGrantLines,
   unsandboxedSupersededLine,
 } from "../../src/operator/sandbox-level-copy.js";
@@ -241,7 +242,7 @@ test("no coordination tool can read or change a project's local listening settin
   );
 });
 
-test("the sandbox level is strict by default, operator-only and versioned through the API and the CLI", async (t) => {
+test("the sandbox level starts at escalate-auto-review, is operator-only and versioned through the API and the CLI", async (t) => {
   const s = await startCliService(t);
   const d = s.f.service.domain();
   const configure = (
@@ -264,14 +265,14 @@ test("the sandbox level is strict by default, operator-only and versioned throug
   };
   const read = await s.issue("read", "skip-ro");
   const write = await s.issue("read-write", "skip-rw");
-  assert.equal((await config(read.token)).sandbox, "strict");
+  assert.equal((await config(read.token)).sandbox, "escalate-auto-review");
 
   const denied = await s.bearer(read.token, "/api/operator/commands", {
     method: "POST",
     body: configure({ sandbox: "unsandboxed" }),
   });
   assert.equal(denied.status, 403);
-  assert.equal(d.sandboxLevel(s.projectId), "strict");
+  assert.equal(d.sandboxLevel(s.projectId), "escalate-auto-review");
 
   // The retired boolean is refused, not aliased.
   const retired = await s.bearer(write.token, "/api/operator/commands", {
@@ -279,7 +280,7 @@ test("the sandbox level is strict by default, operator-only and versioned throug
     body: configure({ dangerouslySkipSandbox: true }),
   });
   assert.equal(retired.status, 400);
-  assert.equal(d.sandboxLevel(s.projectId), "strict");
+  assert.equal(d.sandboxLevel(s.projectId), "escalate-auto-review");
 
   // A stale expected version is refused like any other project setting.
   const staleVersion = Number(d.project(s.projectId).version);
@@ -401,6 +402,89 @@ test("the sandbox level is strict by default, operator-only and versioned throug
     r.err + r.out,
     /--sandbox must be strict, escalate-approval, escalate-auto-review or unsandboxed/,
   );
+});
+
+test("a project created without a level starts at escalate-auto-review through the API and the CLI; a given level is kept", async (t) => {
+  const s = await startCliService(t);
+  const d = s.f.service.domain();
+  const write = await s.issue("read-write", "create-rw");
+  const level = async (id: string) => {
+    const r = await s.bearer(
+      write.token,
+      `/api/operator/projects/${id}/configuration`,
+    );
+    assert.equal(r.status, 200);
+    return ((await r.json()) as { data: { sandbox?: string } }).data.sandbox;
+  };
+  const create = async (name: string, fields: Record<string, unknown> = {}) => {
+    const projectId = randomUUID();
+    const r = await s.bearer(write.token, "/api/operator/commands", {
+      method: "POST",
+      body: {
+        type: "project.create",
+        key: randomUUID(),
+        projectId,
+        name,
+        leadProfileId: null,
+        ...fields,
+      },
+    });
+    assert.equal(r.status, 200);
+    return projectId;
+  };
+  const api = await create("API default");
+  assert.equal(await level(api), "escalate-auto-review");
+  assert.equal(d.sandboxLevel(api), "escalate-auto-review");
+  const given = await create("API strict", { sandbox: "strict" });
+  assert.equal(await level(given), "strict");
+  assert.equal(d.sandboxLevel(given), "strict");
+
+  const h = harness(t);
+  const login = await h.run([
+    "auth",
+    "login",
+    "--connection",
+    "rw",
+    "--url",
+    s.origin,
+    "--token-file",
+    h.tokenFile(write.token),
+  ]);
+  assert.equal(login.code, 0, login.err);
+  const cliId = randomUUID();
+  const out = join(h.dir, `${randomUUID()}.json`);
+  let r = await h.run([
+    "project",
+    "prepare-create",
+    "--name",
+    "CLI default",
+    "--id",
+    cliId,
+    "--out",
+    out,
+    "--connection",
+    "rw",
+  ]);
+  assert.equal(r.code, 0, r.err + r.out);
+  const doc = JSON.parse(readFileSync(out, "utf8")) as Json;
+  assert.ok(
+    doc.preview.changes.some(
+      (c: Json) =>
+        c.field === "sandbox" &&
+        c.from === null &&
+        c.to === "escalate-auto-review",
+    ),
+  );
+  const notes = JSON.stringify(doc.preview.notes);
+  for (const line of [
+    newProjectSandboxLevelLine,
+    ...escalateAutoReviewLines("task"),
+  ])
+    assert.ok(notes.includes(line), line);
+  r = await h.run(["project", "apply", "--file", out, "--connection", "rw"]);
+  assert.equal(r.code, 0, r.err + r.out);
+  assert.equal(await level(cliId), "escalate-auto-review");
+  assert.equal(d.sandboxLevel(cliId), "escalate-auto-review");
 });
 
 test("no coordination tool can read or change a project's sandbox level", () => {

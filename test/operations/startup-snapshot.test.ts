@@ -889,6 +889,7 @@ function undoSnoozePriority(db: DatabaseSync) {
 function undoBuiltInProject(db: DatabaseSync) {
   undoSnoozePriority(db);
   for (const table of [
+    "project_sandbox_level",
     "project_repository_links",
     "project_task_sources",
     "project_routing",
@@ -1003,6 +1004,10 @@ function undoReasoningStorage(db: DatabaseSync) {
 function undoAutoReview(db: DatabaseSync) {
   undoReasoningStorage(db);
   db.exec("DROP TABLE sandbox_reviews");
+  // Before level 34 no project could be at escalate-auto-review, and creation wrote no row for it.
+  db.exec(
+    "DELETE FROM project_sandbox_level WHERE level = 'escalate-auto-review'",
+  );
   for (const table of [
     "project_sandbox_level",
     "execution_intent_sandbox_level",
@@ -2075,8 +2080,11 @@ test("withdrawn-state migration rebuilds level 28 assignments and keeps every ro
       children = [randomUUID(), randomUUID(), randomUUID()];
     try {
       undoLevel34(before);
-      // Today's store seeds the rows; it reads the avatar column, dropped again below.
-      before.exec("ALTER TABLE profiles ADD COLUMN avatar TEXT");
+      // Today's store seeds the rows; it reads the avatar column and writes a project's sandbox
+      // level, both dropped again below.
+      before.exec(
+        "ALTER TABLE profiles ADD COLUMN avatar TEXT; CREATE TABLE project_sandbox_level (projectId TEXT PRIMARY KEY, level TEXT NOT NULL)",
+      );
       const domain = new DomainStore(before);
       domain.execute({
         type: "profile.create",
@@ -2125,7 +2133,9 @@ test("withdrawn-state migration rebuilds level 28 assignments and keeps every ro
       before.exec(`UPDATE domain_assignments SET state = 'running' WHERE id = '${children[0]}';
         UPDATE domain_assignments SET state = 'completed' WHERE id = '${children[1]}';
         UPDATE domain_assignments SET state = 'held' WHERE id = '${children[2]}';`);
-      before.exec("ALTER TABLE profiles DROP COLUMN avatar");
+      before.exec(
+        "ALTER TABLE profiles DROP COLUMN avatar; DROP TABLE project_sandbox_level",
+      );
     } finally {
       before.close();
     }

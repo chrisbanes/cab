@@ -24,6 +24,7 @@ import { unavailableAlert } from "./execution-runtime.js";
 import { addClaudeHref } from "./settings-sections.js";
 import type { RepositoryBaseMode } from "../../src/core/github-source-contracts.js";
 import { readinessTaskFixes } from "../../src/operator/runtime-restart-copy.js";
+import { newProjectSandboxLevelLine } from "../../src/operator/sandbox-level-copy.js";
 import { sayAgain } from "../../src/operator/task-noun.js";
 
 /** A setup row's base fields, sent only when the operator chose a base other than the default. */
@@ -418,6 +419,9 @@ export function setupSourceCredentialCopy(
     ? `GitHub source credential: GitHub CLI · @${sourceGh.login}. Change or clear it later in the project's Item source settings.`
     : `GitHub source credential: none. ${sourceGh ? "No usable GitHub CLI login was detected" : "The GitHub CLI login could not be checked"}, so the source starts without a credential and won't sync until one is set in its Item source settings.`;
 }
+
+/** Stated before Create: guided setup has no level picker (ADR-1040). */
+export const setupSandboxLevelCopy = `${newProjectSandboxLevelLine} This level's risks, and the other levels, are in the project's Settings.`;
 
 /** The delivery default guided setup will record, stated before Create. */
 export function setupDeliveryCopy(

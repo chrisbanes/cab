@@ -39,6 +39,7 @@ export async function seedBrowseWorkspace(s: Service) {
     projectId: alphaId,
     name: "Alpha",
     leadProfileId: alphaLeadId,
+    sandbox: "strict",
   });
   const create = (projectId: string, title: string) => {
     const taskId = randomUUID();

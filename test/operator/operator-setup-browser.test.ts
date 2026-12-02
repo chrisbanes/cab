@@ -24,6 +24,7 @@ import {
   stubReadiness,
 } from "../fixtures/setup-browser.js";
 import { createFakeGh } from "../fixtures/fake-gh.js";
+import { setupSandboxLevelCopy } from "../../web/src/setup-model.js";
 import { fakeJira, json } from "../fixtures/fake-jira.js";
 import { git } from "../fixtures/setup-home.js";
 import { refresh } from "../fixtures/project-config-browser.js";
@@ -292,7 +293,7 @@ test("Setup creates a paused project from discovered repositories and Projects",
       .getByRole("complementary", { name: "What creation does" })
       .locator("li")
       .count(),
-    2,
+    3,
   );
   await page
     .getByText(
@@ -1220,6 +1221,7 @@ test("Setup reads steps 1, 2 and 3 in one column with What creation does beside 
   assert.deepEqual(await aside.locator("li").allTextContents(), [
     "The project starts Paused. Creating it starts no execution.",
     "Repository access is exactly the list in step 3.",
+    setupSandboxLevelCopy,
   ]);
   // DOM order is visual order: nothing under the page reorders.
   assert.deepEqual(

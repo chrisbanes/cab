@@ -20,6 +20,11 @@ import {
   turnLocalListeningLine,
 } from "../../src/operator/local-listening-copy.js";
 import {
+  claudeAutoModeWaitLine,
+  claudeEscalateScrubLine,
+  escalateApprovalLines,
+  escalateAutoReviewLines,
+  newProjectSandboxLevelLine,
   projectSandboxLevelLine,
   sandboxLevelAppliesNote,
   unsandboxedSupersededLine,
@@ -1853,6 +1858,26 @@ test("local listening reads the saved setting, what applies and each turn's admi
     turnLocalListeningLine(null),
     "No local listening admission recorded; the project's setting at admission applies.",
   );
+});
+
+test("the sandbox level copy names the new-project default and lists the escalate levels' Claude risks", () => {
+  assert.match(
+    newProjectSandboxLevelLine,
+    /starts at the escalate-auto-review/,
+  );
+  for (const lines of [
+    escalateApprovalLines("item"),
+    escalateAutoReviewLines("item"),
+  ]) {
+    assert.ok(lines.includes(claudeAutoModeWaitLine("item")));
+    assert.ok(lines.includes(claudeEscalateScrubLine("item")));
+  }
+  for (const line of [
+    newProjectSandboxLevelLine,
+    ...escalateApprovalLines("item"),
+    ...escalateAutoReviewLines("item"),
+  ])
+    assert.ok(line.length <= 300, line);
 });
 
 test("the sandbox level reads the saved level, what applies and each turn's admission", () => {

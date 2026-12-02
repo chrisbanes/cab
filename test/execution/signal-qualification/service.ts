@@ -249,6 +249,7 @@ async function seed(service: StandaloneService, harnesses: ExecutionHarness[]) {
     projectId,
     name: "Shutdown",
     leadProfileId: lead,
+    sandbox: "strict",
   });
   execute({
     type: "project.configure",

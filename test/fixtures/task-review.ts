@@ -203,6 +203,7 @@ export async function seedImportedTask(
     projectId,
     name: "Comment project",
     leadProfileId: profileId,
+    sandbox: "strict",
   });
   d.execute({
     type: "github.configure",
@@ -297,6 +298,7 @@ export async function seedReviewTask(
     projectId,
     name: projectName,
     leadProfileId: profileId,
+    sandbox: "strict",
   });
   d.execute({
     type: "task.create",

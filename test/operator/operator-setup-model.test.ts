@@ -36,6 +36,7 @@ import {
   rowsToDraft,
   deliveryReadyLine,
   setupDeliveryCopy,
+  setupSandboxLevelCopy,
   setupSourceCredentialCopy,
   sourceCredentialLine,
   sourceCredentialShown,
@@ -43,6 +44,7 @@ import {
   typeRepository,
   verificationCopy,
 } from "../../web/src/setup-model.js";
+import { newProjectSandboxLevelLine } from "../../src/operator/sandbox-level-copy.js";
 
 const values = {
   key: randomUUID(),
@@ -80,6 +82,11 @@ test("Jira setup keeps code-host defaults but excludes GitHub task-source fields
     false,
     "old GitHub payload stays unchanged",
   );
+});
+
+test("setup states the new-project sandbox level before Create", () => {
+  assert.ok(setupSandboxLevelCopy.startsWith(newProjectSandboxLevelLine));
+  assert.match(setupSandboxLevelCopy, /escalate-auto-review.*Settings/);
 });
 
 test("typed repositories and rows build the one create command", () => {

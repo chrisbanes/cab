@@ -25,6 +25,7 @@ import {
 import {
   escalateApprovalLines,
   escalateAutoReviewLines,
+  newProjectSandboxLevelLine,
   projectSandboxLevelLine,
   sandboxLevelAppliesNote,
   sandboxLevelLabels,
@@ -613,6 +614,7 @@ function GeneralTab(p: TabProps) {
                   ))}
                 </DraftField>
                 <p className="metadata muted">
+                  {newProjectSandboxLevelLine}{" "}
                   {projectSandboxLevelLine(data.sandbox)}{" "}
                   {sandboxLevelAppliesNote("item")}{" "}
                   {unsandboxedGrantLines("item").join(" ")}{" "}

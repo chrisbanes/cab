@@ -128,7 +128,7 @@ for (const [name, viewport] of [
       .waitFor();
     // Additional Claude policy lines sit in the closed limits disclosure.
     await runtimeRow(page, "Claude")
-      .getByText("Limits and untested surfaces · 38")
+      .getByText("Limits and untested surfaces · 40")
       .click();
     await runtimes
       .getByText("confined to the same roots by cab's hook", {
@@ -734,8 +734,8 @@ for (const [name, viewport] of [
       claudeEnabled,
     );
     for (const [runtime, count] of [
-      ["Codex", 25],
-      ["Claude", 38],
+      ["Codex", 26],
+      ["Claude", 40],
     ] as const) {
       const row = runtimeRow(page, runtime),
         details = runtimeLimits(page, runtime),

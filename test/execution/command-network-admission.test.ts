@@ -549,6 +549,7 @@ async function recordingService(t: TestContext) {
       projectId,
       name: `Network admission ${harness}`,
       leadProfileId: profileId,
+      sandbox: "strict",
     });
     exec({
       type: "project.configure",
