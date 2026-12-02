@@ -174,3 +174,45 @@ test("a row names its project, except the built-in project, which reads as no pr
     null,
   );
 });
+
+test("a closed task's leftover holds give no uncertain-ownership reason", () => {
+  for (const state of ["done", "cancelled"] as const) {
+    const task = summary({ state, ready: false });
+    task.execution = {
+      state: state === "done" ? "completed" : "cancelled",
+      reasonCodes: ["execution-not-settled"],
+      holds: {
+        stop: false,
+        writer: true,
+        capacity: true,
+        uncertainty: true,
+        task: true,
+      },
+    };
+    assert.ok(
+      !taskReasonItems(task).some(
+        (reason) => reason.text === "Execution ownership is uncertain",
+      ),
+      state,
+    );
+  }
+});
+
+test("ownership uncertainty leads only for a closed task with live work, never for an open task's held state", () => {
+  const task = summary({ codes: ["approval", "execution-uncertain"] });
+  task.execution = {
+    state: "uncertain",
+    reasonCodes: ["task-held"],
+    holds: { ...task.execution.holds, task: true },
+  };
+  assert.deepEqual(
+    taskReasonItems(task).map((reason) => reason.text),
+    ["Approval needs a decision", "Execution ownership is uncertain"],
+  );
+  const live = summary({ state: "done", ready: false });
+  live.execution = { ...task.execution, reasonCodes: ["recovery-held"] };
+  assert.equal(
+    taskReasonItems(live)[0]?.text,
+    "Execution ownership is uncertain",
+  );
+});

@@ -1,5 +1,9 @@
 import type { AttentionCode } from "../operator/attention.js";
-import { nextActor, type TaskColumn } from "../operator/task-presentation.js";
+import {
+  executionClosed,
+  nextActor,
+  type TaskColumn,
+} from "../operator/task-presentation.js";
 import type { CliError } from "./connections.js";
 
 /**
@@ -42,15 +46,18 @@ export function heldLabels(holds: {
  * (`taskHold`), as the task page's hold list does.
  */
 export const taskHeldLabels = (data: {
-  execution: { holds: Parameters<typeof heldLabels>[0] };
+  execution: { state: string; holds: Parameters<typeof heldLabels>[0] };
   taskHold: unknown;
 }) =>
-  heldLabels({
-    ...data.execution.holds,
-    task:
-      data.execution.holds.task &&
-      (!data.execution.holds.stop || data.taskHold !== null),
-  });
+  // A closed task's leftovers read as "execution not settled", not as holds.
+  executionClosed(data.execution)
+    ? []
+    : heldLabels({
+        ...data.execution.holds,
+        task:
+          data.execution.holds.task &&
+          (!data.execution.holds.stop || data.taskHold !== null),
+      });
 
 /** Who acts next, by the UI's rule, without the web's `Next: ` prefix. */
 export function nextText(codes: readonly AttentionCode[], column: TaskColumn) {

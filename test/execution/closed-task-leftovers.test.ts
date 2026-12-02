@@ -3,9 +3,11 @@ import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 import { OperatorApi } from "../../src/standalone/operator-api.js";
 import {
+  executionUncertain,
   nextActor,
   taskColumnOf,
 } from "../../src/operator/task-presentation.js";
+import { executionStatus } from "../../web/src/task-execution-model.js";
 import { createOperatorFixture } from "../fixtures/operator-web.js";
 import { refusedTask } from "../fixtures/refused-task.js";
 import { ManualRestartClock } from "../fixtures/restart-clock.js";
@@ -45,6 +47,7 @@ async function closedWorld(t: { after(fn: () => unknown): void }) {
     const column = taskColumnOf(data);
     return {
       execution: data.execution,
+      recovery: data.executionRecovery,
       column,
       next: nextActor(data.attention.codes, column, "task").text,
       codes: data.attention.codes,
@@ -116,6 +119,14 @@ test("a held turn on a closed task settles once its process is proved gone and f
   assert.deepEqual(r.execution.reasonCodes, ["execution-not-settled"]);
   assert.equal(r.next, "Next: you · retire leftover execution");
   assert.ok(!r.codes.includes("execution-uncertain"));
+  // The read reports the holds as recorded; they are leftovers, not uncertainty.
+  assert.equal(r.execution.holds.uncertainty, true);
+  assert.equal(executionUncertain(r.execution), false);
+  assert.deepEqual(executionStatus(r.execution, r.recovery ?? undefined), {
+    label: "Completed · execution not settled",
+    held: false,
+    note: null,
+  });
 
   // The process is still present: the task is Uncertain, naming that work.
   w.setMode("live");
@@ -123,6 +134,7 @@ test("a held turn on a closed task settles once its process is proved gone and f
   r = await w.read();
   assert.equal(r.column, "Uncertain");
   assert.ok(r.codes.includes("execution-uncertain"));
+  assert.equal(executionUncertain(r.execution), true);
   const live = (await w.api.readLeftoverExecution(w.g.taskId)).data;
   assert.equal(live.refusal, "live-turn");
   assert.deepEqual(
@@ -192,6 +204,8 @@ test("task holds and an unproved turn leave a closed task not settled until the 
   let r = await w.read();
   assert.equal(r.column, "Cancelled");
   assert.deepEqual(r.execution.reasonCodes, ["execution-not-settled"]);
+  assert.equal(r.execution.holds.task, true);
+  assert.equal(executionUncertain(r.execution), false);
   const shown = (await w.api.readLeftoverExecution(w.g.taskId)).data;
   assert.equal(shown.refusal, undefined);
   assert.deepEqual(

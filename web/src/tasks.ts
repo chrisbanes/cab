@@ -9,6 +9,7 @@ import {
 } from "../../src/operator/contracts.js";
 import {
   columns,
+  executionClosed,
   nextActor,
   type TaskColumn,
   taskColumn,
@@ -296,8 +297,10 @@ export function taskReasonItems(task: TaskListSummary): TaskReason[] {
   if (task.source?.closure === "unattributed")
     first("Held · closure not attributed to cab");
   if (task.execution.holds.stop) first("Stop requested; effects may continue");
+  // An open task keeps its order; a closed one leads with it only while work is live.
   if (
-    task.execution.holds.uncertainty ||
+    (task.execution.holds.uncertainty && !executionClosed(task.execution)) ||
+    (terminal && task.execution.state === "uncertain") ||
     task.execution.reasonCodes.includes("runtime-unconfirmed")
   )
     first(attentionNext("item")["execution-uncertain"].reason);

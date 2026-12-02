@@ -23,6 +23,10 @@ import {
 } from "../../src/operator/runtime-restart-copy.js";
 import { clockLabel, midSentence } from "./presentation.js";
 import { taskColumnOf } from "./task-overview.js";
+import {
+  executionClosed,
+  executionUncertain,
+} from "../../src/operator/task-presentation.js";
 import { nextActor, shownProjectName } from "./tasks.js";
 import { pendingReviews } from "./result-review-presentation.js";
 
@@ -335,7 +339,12 @@ export function taskAttentionProjection(
               !(notice.id === "source-held" && task.source?.hold?.active),
           )
         : [],
-    executionHolds = holdLines(task.execution.holds, task.taskHold)
+    // A closed task's leftovers read only as "execution not settled", never as Inbox holds.
+    executionHolds = (
+      executionClosed(task.execution)
+        ? []
+        : holdLines(task.execution.holds, task.taskHold)
+    )
       .filter(
         (hold) =>
           !normalRunning ||
@@ -366,8 +375,7 @@ export function taskAttentionProjection(
       kind: "action",
     });
   if (
-    (task.execution.state === "uncertain" ||
-      task.execution.holds.uncertainty ||
+    (executionUncertain(task.execution) ||
       attentionCodes.includes("execution-uncertain")) &&
     !executionHolds.some((hold) => hold.kind === "uncertainty")
   )

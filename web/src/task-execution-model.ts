@@ -10,6 +10,10 @@ import {
   allowanceSummary,
   type ExecutionAllowance,
 } from "../../src/operator/execution-allowance-copy.js";
+import {
+  executionClosed,
+  executionNotSettled,
+} from "../../src/operator/task-presentation.js";
 import { reasonLabels } from "./tasks.js";
 
 type Data = TaskRead["data"];
@@ -92,6 +96,13 @@ export function executionStatus(
   recovery?: RecoveryHolds,
 ) {
   const holds = taskHolds(execution, recovery);
+  // A closed task's leftovers are "not settled", never held; the hold lines still list them.
+  if (executionClosed(execution))
+    return {
+      label: `${stateLabels[execution.state]}${executionNotSettled(execution) ? " · execution not settled" : ""}`,
+      held: !recovery || holds.stop,
+      note: recovery ? null : holdsUnreadable,
+    };
   const label =
     execution.state === "uncertain" &&
     execution.reasonCodes.includes("runtime-unconfirmed")

@@ -8,6 +8,7 @@ import {
   evidenceWarning,
   executionHoldLines,
   executionStatus,
+  holdsUnreadable,
   partitionRecoveryRecords,
   recoveryAssignmentFacts,
   recoveryTaskFacts,
@@ -372,4 +373,38 @@ test("the allowance section says its state, held work and exclusions without bud
     for (const line of [section.summary, section.excluded])
       assert.doesNotMatch(line, /\b(budget|spend|token|deadline|cap)\b/i);
   }
+});
+
+test("a closed execution with leftovers reads as not settled, never held", () => {
+  const leftovers = execution(
+    "completed",
+    { uncertainty: true, writer: true, task: true },
+    ["execution-not-settled"],
+  );
+  const recorded = recovery({ uncertainty: true, task: true });
+  assert.deepEqual(executionStatus(leftovers, recorded), {
+    label: "Completed · execution not settled",
+    held: false,
+    note: null,
+  });
+  assert.deepEqual(
+    executionStatus(
+      execution("cancelled", { uncertainty: true }, ["execution-not-settled"]),
+      recorded,
+    ),
+    { label: "Cancelled · execution not settled", held: false, note: null },
+  );
+  assert.deepEqual(executionStatus(execution("completed"), recorded), {
+    label: "Completed",
+    held: false,
+    note: null,
+  });
+  const unread = executionStatus(leftovers);
+  assert.equal(unread.held, true);
+  assert.equal(unread.note, holdsUnreadable);
+  const kinds = executionHoldLines(leftovers, null, recorded).map(
+    (line) => line.kind,
+  );
+  for (const kind of ["uncertainty", "writer", "task"])
+    assert.ok(kinds.includes(kind as never), kind);
 });

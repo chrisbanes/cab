@@ -2166,26 +2166,6 @@ export class OperatorApi {
       selections.some((s) => s.record?.holds.stop);
     const writer = selections.some((s) => s.record?.holds.writer),
       capacity = selections.some((s) => s.record?.holds.capacity);
-    // A closed task is Uncertain only while something is live; other leftovers wait for retire.
-    // The leftover read covers its task holds and held writers, so they are not read again.
-    if (!stop && (task.state === "done" || task.state === "cancelled")) {
-      const leftovers = this.service.closedTaskLeftovers(
-        String(task.id),
-        new Map(selections.map((s) => [s.assignmentId, s])),
-      );
-      const holds = { stop, writer, capacity, uncertainty: false, task: false };
-      if (leftovers.live)
-        return {
-          state: "uncertain",
-          reasonCodes: ["recovery-held"],
-          holds: { ...holds, uncertainty: true },
-        };
-      return {
-        state: task.state === "done" ? "completed" : "cancelled",
-        reasonCodes: leftovers.items.length ? ["execution-not-settled"] : [],
-        holds,
-      };
-    }
     const holds = {
       stop,
       writer,
@@ -2197,6 +2177,21 @@ export class OperatorApi {
         Boolean(this.service.taskHold(String(task.id))) ||
         selections.some((s) => s.record?.holds.task),
     };
+    // A closed task reports its holds as recorded; its state decides Uncertain: only while
+    // something is live. Other leftovers read as not settled and wait for retire.
+    if (!stop && (task.state === "done" || task.state === "cancelled")) {
+      const leftovers = this.service.closedTaskLeftovers(
+        String(task.id),
+        new Map(selections.map((s) => [s.assignmentId, s])),
+      );
+      if (leftovers.live)
+        return { state: "uncertain", reasonCodes: ["recovery-held"], holds };
+      return {
+        state: task.state === "done" ? "completed" : "cancelled",
+        reasonCodes: leftovers.items.length ? ["execution-not-settled"] : [],
+        holds,
+      };
+    }
     let state: Execution["state"] = "idle";
     const reasonCodes: Execution["reasonCodes"] = [];
     if (holds.stop) state = "stopping";

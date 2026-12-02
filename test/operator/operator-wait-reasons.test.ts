@@ -630,3 +630,28 @@ test("hold lines state what clears each hold, list Stop once and follow the reco
     holdPills({ ...all, task: true }).map((pill) => pill.label),
   );
 });
+
+test("a closed task's status rows say not settled and list no holds", () => {
+  const rows = new Map(
+    taskStatusLines({
+      task: { id: projectId, state: "done", ready: false, version: 3 },
+      waits: [],
+      execution: {
+        state: "completed",
+        reasonCodes: ["execution-not-settled"],
+        holds: {
+          stop: false,
+          writer: true,
+          capacity: true,
+          uncertainty: true,
+          task: true,
+        },
+      },
+      admission: { eligible: true, reasons: [] },
+      source: null,
+      taskHold: null,
+    } as never),
+  );
+  assert.equal(rows.get("State"), "Done · execution not settled, version 3");
+  assert.equal(rows.get("Holds"), "none");
+});

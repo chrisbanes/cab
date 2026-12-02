@@ -16,6 +16,7 @@ import {
 import { clockLabel, midSentence, shortId } from "./presentation.js";
 import {
   executionNotSettled,
+  executionUncertain,
   taskColumnOf,
 } from "../../src/operator/task-presentation.js";
 import { nextActor, reasonLabels } from "./tasks.js";
@@ -167,7 +168,7 @@ export function taskReadiness(data: Omit<StatusData, "lead">) {
       : "Not started · refused before it ran";
   return execution.holds.stop || execution.state === "stopping"
     ? "Stopping; effects may continue"
-    : execution.holds.uncertainty || execution.state === "uncertain"
+    : executionUncertain(execution)
       ? "Execution uncertain"
       : terminal
         ? active

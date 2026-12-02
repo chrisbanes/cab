@@ -22,6 +22,7 @@ import {
   taskIdentity,
   trackerName,
   sourceStateText,
+  taskColumnOf,
   taskReadiness,
   taskStripReason,
 } from "../../web/src/task-overview.js";
@@ -784,4 +785,44 @@ test("result labels use redacted names and supplied summaries or time, never ide
     assert.notEqual(labels[0], labels[1]);
     for (const label of labels) assert.doesNotMatch(label, /private-/);
   }
+});
+
+test("a closed task's leftovers read as not settled; only live work reads as Uncertain", () => {
+  const leftovers = {
+    stop: false,
+    writer: true,
+    capacity: true,
+    uncertainty: true,
+    task: true,
+  };
+  const closed = (
+    state: "done" | "cancelled",
+    execution: Record<string, unknown>,
+  ) =>
+    ({
+      task: { state, ready: false },
+      execution,
+      admission: { eligible: true, reasons: [] },
+      waits: [],
+      source: null,
+    }) as unknown as Data;
+  for (const [state, executionState, column] of [
+    ["done", "completed", "Done"],
+    ["cancelled", "cancelled", "Cancelled"],
+  ] as const) {
+    const data = closed(state, {
+      state: executionState,
+      reasonCodes: ["execution-not-settled"],
+      holds: leftovers,
+    });
+    assert.equal(taskColumnOf(data), column);
+    assert.equal(taskReadiness(data), `${column} · execution not settled`);
+  }
+  const live = closed("done", {
+    state: "uncertain",
+    reasonCodes: ["recovery-held"],
+    holds,
+  });
+  assert.equal(taskColumnOf(live), "Uncertain");
+  assert.equal(taskReadiness(live), "Execution uncertain");
 });
