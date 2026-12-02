@@ -1331,6 +1331,7 @@ test("aggregate failure accounting follows complete dependencies and retains own
   for (const variant of [
     "guard",
     "split-topology",
+    "timings-job",
     "ordinary",
     "mixed",
     "checkout",
@@ -1369,6 +1370,13 @@ test("aggregate failure accounting follows complete dependencies and retains own
       );
     if (variant === "extra-job")
       jobs.push({ ...jobs[0]!, id: 999, name: "historical-extra-job" });
+    if (variant === "timings-job")
+      jobs.push({
+        ...jobs[0]!,
+        id: 998,
+        name: "timings",
+        conclusion: "skipped",
+      });
     if (variant === "split-topology") {
       // Browser-only lanes: execution and workspaces fold into integrations.
       for (const name of ["execution-1", "workspaces-1"])
@@ -1447,15 +1455,21 @@ test("aggregate failure accounting follows complete dependencies and retains own
         throw Error(`Unexpected fixture endpoint ${url}`);
       },
     });
-    const positive = ["guard", "split-topology", "ordinary", "mixed"].includes(
-      variant,
-    );
+    const positive = [
+      "guard",
+      "split-topology",
+      "timings-job",
+      "ordinary",
+      "mixed",
+    ].includes(variant);
     const aggregateAccounted = positive || variant.startsWith("guard-");
     const aggregate = report.runs[0].attempts[0].jobs.find(
       (job: { name: string }) => job.name === "check",
     );
     assert.equal(Boolean(aggregate.accountedFor), aggregateAccounted, variant);
-    const guarded = variant === "guard" || variant === "split-topology";
+    const guarded = ["guard", "split-topology", "timings-job"].includes(
+      variant,
+    );
     assert.equal(report.observedFailures, guarded ? 0 : 1, variant);
     assert.equal(report.incomplete, positive ? 0 : 1, variant);
     assert.equal(report.confirmedUnrelated, 0, variant);

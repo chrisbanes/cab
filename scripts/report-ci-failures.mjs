@@ -416,8 +416,9 @@ async function candidateAttempts(
 
 function accountAggregateFailure(attempt, logs) {
   // Only these retrieved topologies (before and after browser lanes stopped repeating
-  // service cases) are qualified; other or extra jobs remain unknown.
-  const jobs = attempt.jobs;
+  // service cases) are qualified; other or extra jobs remain unknown. The timings
+  // refresh runs after the suites and outside the required check.
+  const jobs = attempt.jobs.filter((job) => job.name !== "timings");
   const lanes = [
     [
       "integrations-1",

@@ -33,14 +33,18 @@ builds once and runs nine test jobs. Browser jobs run only the test files that r
 browser cases (`--browser-files-only`): one lane for every suite except operator, and
 four operator shards. Four service jobs run every test file without browser
 executables, so each non-browser case runs once. The slowest shard sets the required
-check's time, so refresh the weights below when one shard finishes well after the
-others. Logical suites remain separate directories even when they
+check's time, so shards are balanced by measured file durations. Logical suites remain separate directories even when they
 share a CI lane. Runtime retention tests are split by terminal events, threads and
 native input so the expensive workloads can run on different service shards.
 
 Shards use separate `all`, `chromium` and `service` weights in
 `scripts/test-timings.json`. Weights measure complete file durations, including
-startup and imports; new files use the selected profile's median fallback. The required
+startup and imports; new files use the selected profile's median fallback. After each
+green `main` push, the `timings` job merges that run's Chromium and service receipts
+into the latest weights and saves them to the Actions cache. Each run restores the
+newest cached weights once, in `quality`, and every shard uses that exact copy; the
+checked-in file is the fallback when no cache exists. The `timings` job is outside the
+required check, so a failed refresh only keeps the previous weights. The required
 `check` context aggregates static checks and all applicable test jobs, including
 their failure evidence uploads. Superseded PR runs are cancelled.
 
@@ -127,7 +131,9 @@ successful receipt keeps its old weight, and weights for files no longer in
 duplicate receipt for one file. A stale weight only unbalances shards; the runner
 falls back to the median for a file without one.
 The Chromium and service weights use hosted CI receipts; the `all` profile uses
-local measurements. Refresh each profile as runner performance changes.
+local measurements. CI keeps the cached Chromium and service weights current; refresh
+the checked-in fallback from a green `main` run when it drifts, and refresh `all` as
+runner performance changes.
 
 When a browser fixture's `browser.close` does not complete, the fixture kills the
 process group of the browser that launch started and records `browser.kill` in the
