@@ -421,7 +421,7 @@ export function setupSourceCredentialCopy(
 }
 
 /** Stated before Create: guided setup has no level picker (ADR-1040). */
-export const setupSandboxLevelCopy = `${newProjectSandboxLevelLine} Its risks, and the other levels, are in the project's Settings.`;
+export const setupSandboxLevelCopy = `${newProjectSandboxLevelLine} This level's risks, and the other levels, are in the project's Settings.`;
 
 /** The delivery default guided setup will record, stated before Create. */
 export function setupDeliveryCopy(

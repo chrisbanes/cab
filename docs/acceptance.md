@@ -966,14 +966,15 @@ does not repeat.
 
 A project's sandbox level ([ADR-1034](adr/1034-harness-native-sandbox-escalation.md)) is
 `strict`, `escalate-approval`, `escalate-auto-review` or `unsandboxed`. A new project starts at
-`escalate-auto-review` ([ADR-1040](adr/1040-auto-review-by-default.md)); a
-project created earlier keeps its level, and one with no stored level reads `strict`. At `unsandboxed` its task turns run without the harness
-sandbox so they can launch browsers and Android emulators: Codex sends `dangerFullAccess` and
-Claude Code disables its sandbox, with Claude's tool policy and edit-hook confinement unchanged
-([ADR-1029](adr/1029-skip-sandbox-for-host-tools.md)). The service, both runtimes and the
-operator surfaces are covered by deterministic suites; the sandbox behaviour is proved by the
-[probe](evidence/skip-sandbox-probe-2026-11-09.md) and by one live service turn per harness
-and level, recorded by `npm run skip-sandbox:live` in the [live record](evidence/2026-11-11-sandbox-level-live.md), which CI does not repeat.
+`escalate-auto-review` ([ADR-1040](adr/1040-auto-review-by-default.md)); a project created
+earlier keeps its level, and one with no stored level reads `strict`. At `unsandboxed` its task
+turns run without the harness sandbox so they can launch browsers and Android emulators: Codex
+sends `dangerFullAccess` and Claude Code disables its sandbox, with Claude's tool policy and
+edit-hook confinement unchanged ([ADR-1029](adr/1029-skip-sandbox-for-host-tools.md)). The
+service, both runtimes and the operator surfaces are covered by deterministic suites; the
+sandbox behaviour is proved by the [probe](evidence/skip-sandbox-probe-2026-11-09.md) and by one
+live service turn per harness and level, recorded by `npm run skip-sandbox:live` in the [live
+record](evidence/2026-11-11-sandbox-level-live.md), which CI does not repeat.
 
 | Criteria | Evidence |
 | --- | --- |

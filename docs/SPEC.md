@@ -227,8 +227,7 @@ it, and the Inbox's "across N projects" count leaves it out.
 
 Underneath it is an ordinary project. It starts running (not paused), at the new-project
 sandbox level `escalate-auto-review` (an existing installation's built-in project keeps its
-level), with
-no default agent, no permitted agents, no task sources and no repository links, so
+level), with no default agent, no permitted agents, no task sources and no repository links, so
 nothing it holds can start until the operator configures it in its project Settings
 like any other project: default agent, permitted agents, sandbox level, pause,
 instructions and repositories. Until a default agent is set, an item created there
@@ -1501,10 +1500,9 @@ never listen. Every place the effective policy is shown states what local listen
 in that harness and that other processes on the host can reach a listening port.
 A project's sandbox level ([ADR-1034](adr/1034-harness-native-sandbox-escalation.md)) is
 `strict`, `escalate-approval`, `escalate-auto-review` or `unsandboxed`. A new project starts at
-`escalate-auto-review` ([ADR-1040](adr/1040-auto-review-by-default.md)) unless
-its creation gives a level; an existing project keeps its level, and one with no stored level
-reads `strict`. At `unsandboxed` a project's task turns run host
-tools that a harness sandbox blocks, such as browsers and Android emulators
+`escalate-auto-review` ([ADR-1040](adr/1040-auto-review-by-default.md)) unless its creation
+gives a level; an existing project keeps its level, and one with no stored level reads
+`strict`. At `unsandboxed` a project's task turns run host tools that a harness sandbox blocks, such as browsers and Android emulators
 ([ADR-1029](adr/1029-skip-sandbox-for-host-tools.md)).
 A Codex task turn at `unsandboxed` sends `sandboxPolicy: { type: "dangerFullAccess" }` with approval policy
 still `never`. A Claude Code task turn runs with its sandbox disabled; its permission mode,

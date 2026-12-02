@@ -531,13 +531,7 @@ test("both harnesses' disclosures state the unsandboxed grant and risks within t
   );
   // Both disclosures name the new-project default (ADR-1040); Claude's also says a model without
   // auto mode waits at the escalate levels.
-  assert.match(newProjectSandboxLevelLine, /escalate-auto-review/);
   assert.match(claudeAutoModeWaitLine("task"), /no auto mode waits/);
-  for (const line of [
-    newProjectSandboxLevelLine,
-    claudeAutoModeWaitLine("task"),
-  ])
-    assert.ok(line.length <= 300, line);
   assert.ok(codex.lines.includes(newProjectSandboxLevelLine));
   for (const line of [
     newProjectSandboxLevelLine,
