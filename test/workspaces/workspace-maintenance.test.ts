@@ -274,6 +274,83 @@ test("a pass records unknown anchors as gaps and a backward clock never expires 
   assert.deepEqual(w.calls, ["remove:delivered:2"]);
 });
 
+test("a terminal workspace whose delivered time predates cab's records is listed for manual removal, never removed", async () => {
+  const legacy = () => candidate(1, { terminal: true, terminalAt: null });
+  const w = fakeWorld([legacy()]);
+  const m = w.make();
+  const listed = [
+    {
+      taskId: legacy().taskId,
+      workspaceId: wid(1),
+      condition: "retention",
+      reason: "clock-unknown",
+    },
+  ];
+  for (const now of [10 * H, 1_000 * H]) {
+    w.clock.now = now;
+    const report = await m.wake();
+    assert.deepEqual(report?.gaps, [
+      { workspaceId: wid(1), reason: "clock-unknown" },
+    ]);
+    assert.deepEqual(report?.attention?.blockers, listed);
+    assert.equal(report?.attention?.total, 1);
+  }
+  assert.deepEqual(w.calls, []);
+  // Merged retention alone cannot tell missing history from an unmerged change request.
+  for (const off of [
+    { deliveredRetentionHours: "off" as const },
+    {
+      deliveredRetentionHours: "off" as const,
+      mergedRetentionHours: "off" as const,
+    },
+  ]) {
+    const quiet = fakeWorld([legacy()], {}, { settings: off });
+    quiet.clock.now = 1_000 * H;
+    assert.equal((await quiet.make().wake())?.attention, null);
+  }
+  // Removed by hand, or its time becomes known: the next pass resolves the item.
+  w.list.splice(0, 1);
+  w.clock.now += 16 * 60_000;
+  assert.equal((await m.wake())?.attention, null);
+  const known = fakeWorld([legacy()]);
+  known.clock.now = 10 * H;
+  const later = known.make();
+  assert.equal((await later.wake())?.attention?.total, 1);
+  known.list[0] = { ...known.list[0]!, terminalAt: 10 * H };
+  assert.equal((await later.wake())?.attention, null);
+  assert.equal(w.reports.at(-1), null);
+});
+
+test("unknown-history entries follow refused retention and disk-cap blockers", async () => {
+  const w = fakeWorld(
+    [
+      candidate(1, { terminal: true, terminalAt: 0, lastPushAt: 0 }),
+      candidate(2, { lastTurnEndedAt: 1 }),
+      candidate(3, { terminal: true, terminalAt: null }),
+    ],
+    { 2: 11 * GB },
+    {
+      settings: { idleHours: "off" },
+      refuse: { "remove:1": { done: false, reason: "uncommitted" } },
+    },
+  );
+  w.clock.now = 30 * H;
+  const attention = (await w.make().wake())!.attention!;
+  assert.deepEqual(
+    attention.blockers.map((b) => [
+      b.condition,
+      Number(b.workspaceId.slice(-12)),
+      b.reason,
+    ]),
+    [
+      ["retention", 1, "uncommitted"],
+      ["disk-cap", 2, "task-open"],
+      ["retention", 3, "clock-unknown"],
+    ],
+  );
+  assert.equal(attention.total, 3);
+});
+
 test("idle trimming runs once per last-ended-turn epoch, across repeated and restarted passes", async () => {
   const w = fakeWorld([candidate(1, { lastTurnEndedAt: 0 })]);
   const m = w.make();
@@ -1336,6 +1413,43 @@ test("one Inbox item names cap pressure and a refused expired removal, refreshes
   assert.deepEqual(
     item.blockers.map((b) => b.reason),
     ["project-read-only"],
+  );
+});
+
+test("a finished workspace with legacy history is listed for manual removal and resolves once removed", async (t) => {
+  const w = await serviceWorld(t);
+  const { taskId, binding } = await w.task("Legacy done");
+  finishTask(w.f.service, taskId);
+  w.f.seedPersistedState((db) =>
+    db
+      .prepare(
+        "UPDATE workspace_generations SET data=json_set(data,'$.terminal',json('null'),'$.lastPushAt',json('null')) WHERE workspaceId=?",
+      )
+      .run(binding.workspaceId),
+  );
+  w.clock.offset = 1_000 * H;
+  await w.pass();
+  const [item] = await w.maintenanceItems();
+  assert.ok(item?.kind === "workspace-maintenance");
+  assert.deepEqual(
+    item.blockers.map((b) => [
+      b.taskTitle,
+      b.condition,
+      b.reason,
+      b.destination,
+    ]),
+    [["Legacy done", "retention", "clock-unknown", `/tasks/${taskId}`]],
+  );
+  assert.equal(w.f.service.taskWorkspaceRecords(taskId).removal, undefined);
+  assert.equal(existsSync(binding.path), true);
+  const removed = await w.f.service.removeTaskWorkspace(taskId, "manual");
+  assert.equal(removed.outcome, "cleaned", JSON.stringify(removed));
+  await w.pass();
+  assert.deepEqual(await w.maintenanceItems(), []);
+  assert.equal(
+    (await w.maintenanceItems(new URLSearchParams({ status: "resolved" })))
+      .length,
+    1,
   );
 });
 
