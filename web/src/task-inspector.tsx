@@ -3,7 +3,6 @@ import type { MouseEvent, ReactNode } from "react";
 import type { TaskRead } from "../../src/operator/contracts.js";
 import { isPlainClick } from "./components.js";
 import { clockLabel } from "./presentation.js";
-import { commentAvailability } from "../../src/operator/github-reasons.js";
 import { taskAttentionProjection } from "./inbox-presentation.js";
 import {
   pullRequestReference,
@@ -64,7 +63,6 @@ export function TaskInspector({
   children: ReactNode;
 }) {
   const source = data.source,
-    comment = commentAvailability(data.commentPolicy),
     facts = executionFacts(data),
     attention = taskAttentionProjection(data, "approve", deciding),
     shown = data.delivery ? summaryChangeRequest(data.delivery) : null;
@@ -176,11 +174,6 @@ export function TaskInspector({
               ) : (
                 <p className="muted">None</p>
               )}
-              <p>
-                {trackerName(source)} commenting{" "}
-                {comment.postable ? "permitted" : "unavailable"}
-              </p>
-              {comment.sentence && <p className="muted">{comment.sentence}</p>}
             </Group>
             <p className="inspector-divider">cab execution</p>
           </>

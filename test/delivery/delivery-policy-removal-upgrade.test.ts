@@ -8,7 +8,7 @@ import { Store } from "../../src/core/store.js";
 import { OperatorApi } from "../../src/standalone/operator-api.js";
 import { createReleaseDeliveryFixture } from "../fixtures/delivery-integration.js";
 
-const comment = { action: "issue.comment", repositoryId: "R1", mode: "allow" };
+const edit = { action: "issue.edit", repositoryId: "R1", mode: "approval" };
 const push = { action: "branch.push", repositoryId: "R1", mode: "allow" };
 
 /** A policy saved by the build before agents delivered themselves, with everything it could hold. */
@@ -18,7 +18,7 @@ const legacyPolicy = {
   branchPrefix: "cab/",
   grants: [
     { action: "pr.create", repositoryId: "R1", mode: "allow" },
-    comment,
+    edit,
     { action: "pr.merge", repositoryId: "R1", mode: "approval" },
     { action: "issue.labels", repositoryId: "R1", mode: "allow" },
     push,
@@ -70,7 +70,7 @@ test("upgrading keeps a policy's credential and the grants a project still confi
     assert.deepEqual(f.service.delivery().configuration(f.projectId), {
       version: 7,
       credentialRef: "env:LEGACY_DELIVERY",
-      grants: [comment],
+      grants: [edit],
     });
     const api = new OperatorApi(f.service);
     const read = (await api.readProjectConfiguration(f.projectId)).data
@@ -93,7 +93,7 @@ test("upgrading keeps a policy's credential and the grants a project still confi
       projectId: f.projectId,
       expectedVersion: 7,
       credentialRef: "env:LATER_DELIVERY",
-      grants: [comment],
+      grants: [edit],
     });
     assert.equal(f.service.delivery().configuration(f.projectId).version, 8);
 
@@ -135,7 +135,7 @@ test("a policy the upgrade cannot settle, or cannot read, is left as it is and t
     // A kept grant with no repository fits no current policy.
     const adoptAllowed = JSON.stringify({
       ...legacyPolicy,
-      grants: [{ action: "issue.comment", repositoryId: "", mode: "allow" }],
+      grants: [{ action: "issue.edit", repositoryId: "", mode: "allow" }],
     });
     seed(unsettled!, adoptAllowed);
     seed(unreadable!, "{not json");
@@ -145,7 +145,7 @@ test("a policy the upgrade cannot settle, or cannot read, is left as it is and t
     ).run();
 
     delivery.migrate();
-    assert.deepEqual(delivery.configuration(settled!).grants, [comment]);
+    assert.deepEqual(delivery.configuration(settled!).grants, [edit]);
     const raw = (projectId: string) =>
       (
         db

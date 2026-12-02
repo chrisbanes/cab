@@ -313,7 +313,7 @@ test("final candidate CLI snapshot preserves whole schema and immutable history 
       ready: true,
     });
     await f.waitTurn(5);
-    // A comment whose effect is unknown, as a lost response leaves it.
+    // An issue edit whose effect is unknown, as a lost response leaves it.
     const uncertainId = randomUUID();
     f.seedPersistedState((db) =>
       db.prepare("INSERT INTO delivery_actions VALUES (?,?,?,?)").run(
@@ -325,9 +325,9 @@ test("final candidate CLI snapshot preserves whole schema and immutable history 
           request: {
             operationId: uncertainId,
             action: {
-              kind: "issue.comment",
+              kind: "issue.edit",
               target: { repositoryId: "R1", nodeId: "I1", number: 1 },
-              body: "Unknown synthetic effect",
+              fields: { title: "Unknown synthetic effect" },
             },
           },
           binding: {
@@ -579,11 +579,7 @@ test("final candidate CLI snapshot preserves whole schema and immutable history 
     for (const table of protectedTables)
       assert.deepEqual(after.rows[table], before.rows[table]);
     assert.equal(runtime.turns, 0);
-    f.scripted.state.comments.push({
-      node_id: "EXACT_RECONCILED_COMMENT",
-      user: { node_id: "U1" },
-      body: `Unknown synthetic effect\n\n<!-- cab-operation:${uncertainId} -->`,
-    });
+    f.scripted.state.issueTitle = "Unknown synthetic effect";
     await restored.refreshGitHub();
     assert.equal(
       restored.delivery().action(uncertainId)?.state,

@@ -147,7 +147,7 @@ test("stable row keys survive edits and removal while submission contains only p
   const base = deliveryPolicyDraft(
     seed({
       grants: [
-        { action: "issue.comment", repositoryId: "R", mode: "allow" },
+        { action: "issue.create", repositoryId: "R", mode: "allow" },
         { action: "issue.edit", repositoryId: "R", mode: "approval" },
       ],
     }),
@@ -176,7 +176,7 @@ test("indexed validation matches domain accepted policy requirements", () => {
   const invalid = deliveryPolicyDraft(
     seed({
       grants: [
-        { action: "issue.comment", repositoryId: " ", mode: "allow" },
+        { action: "issue.create", repositoryId: " ", mode: "allow" },
         {
           action: "project.field",
           repositoryId: "R",
@@ -245,7 +245,7 @@ test("opaque rows round-trip through editor values without synthetic identity or
     grants: [
       unavailable,
       {
-        action: "issue.comment",
+        action: "issue.create",
         repositoryId: "r",
         mode: "allow",
         optionNodeIds: [],
@@ -282,7 +282,7 @@ test("editor preserves optional lists, and maps keyed errors to numeric fields",
     const saved = seed({
       grants: [
         {
-          action: "issue.comment",
+          action: "issue.create",
           repositoryId: "r",
           mode: "allow",
           optionNodeIds: [],

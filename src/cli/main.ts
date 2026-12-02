@@ -211,17 +211,13 @@ pending after the original deletion receipt is recorded.`;
 const RUNTIME_NOTE = `Runtimes: runtime enable and runtime disable are a reverse pair. Disabling never
 cancels a running turn; work bound to that runtime waits until it is enabled again,
 and disabling one that bound tasks use needs --yes.`;
-const DELIVERY_NOTE = `Sources and delivery: delivery send-comment posts a public GitHub comment that
-The CLI cannot edit or retract, and a confirm-comment decision is final (deny
-is the counterpart of approve). Removing a source selection discards its saved
+const DELIVERY_NOTE = `Sources and delivery: removing a source selection discards its saved
 definition. preview-source has no deactivate command; saving any source change
 deactivates every selection. closedIssues (Closed issues at import: Skip or Import
 as Done) decides only whether an issue first observed closed is imported. An
 imported task completes when its issue closes, once its work and delivery have
 settled. place-task is final once the task has an assignment. delivery refresh
-is installation-wide. send-comment --review-id
-first replays that review to check it is approved; an ID that is not an existing
-review records a new pending review instead, and nothing is posted.
+is installation-wide.
 delivery publish-send creates a public GitHub issue and turns the local task into
 it; nothing takes that back (close the issue on GitHub), and a publish-confirm
 decision is final. publish-abandon gives up on a create whose outcome is unknown

@@ -68,10 +68,10 @@ export const actionKinds = [
 /**
  * The kinds cab can still take: its own issue and Project writes and the status mapping. Change
  * request actions, issue labels, issue close and branch pushes were agents' or removal's actions;
- * agents now deliver themselves, so those kinds remain only on recorded actions.
+ * agents now deliver themselves, and cab no longer posts the operator's comments, so those kinds
+ * remain only on recorded actions.
  */
 export const submittableKinds = [
-  "issue.comment",
   "issue.edit",
   "issue.create",
   "project.item.add",
@@ -141,12 +141,11 @@ const repositorySettingsSchema = z
     "Each repository appears once",
   );
 /**
- * The actions a project grants: the operator's comments and edits, task publication and the status
+ * The actions a project grants: the operator's issue edits, task publication and the status
  * mapping's Project field. Agents' change request, issue and branch actions are no longer granted:
  * agents act with the service user's own access.
  */
 export const grantKinds = [
-  "issue.comment",
   "issue.edit",
   "issue.create",
   "project.item.add",
@@ -606,14 +605,11 @@ export function isRuntimeDeliveryCaller(
 ): caller is RuntimeDeliveryCaller {
   return !("actor" in caller);
 }
-/** The two actions an operator may take on the bound issue: a comment, or an edit that names what it replaces. */
+/** The action an operator may take on the bound issue: an edit that names what it replaces. */
 export function isOperatorAction(
   action: ExternalAction,
-): action is Extract<ExternalAction, { kind: "issue.comment" | "issue.edit" }> {
-  return (
-    action.kind === "issue.comment" ||
-    (action.kind === "issue.edit" && action.expected !== undefined)
-  );
+): action is Extract<ExternalAction, { kind: "issue.edit" }> {
+  return action.kind === "issue.edit" && action.expected !== undefined;
 }
 /** A recovery from an outside change: an overwrite naming the outside head, or an adoption of it. */
 export function isRecoveryAction(action: ExternalAction): action is
@@ -644,7 +640,10 @@ export const operatorCommentReviewSchema = z
     updatedAt: z.number(),
   })
   .strict()
-  .refine((r) => isOperatorAction(r.action));
+  // An earlier build's comment review stays readable as history.
+  .refine(
+    (r) => r.action.kind === "issue.comment" || isOperatorAction(r.action),
+  );
 export type OperatorCommentReview = z.output<
   typeof operatorCommentReviewSchema
 >;
@@ -1788,22 +1787,9 @@ export class DeliveryStore {
             )?.issueNumber,
           )
       )
-        throw Error("Operator caller only permits the bound issue.comment");
-      if (
-        request.operatorReviewId &&
-        !this.operatorApprovalCurrent(request, binding)
-      )
-        approved = false;
-      if (
-        request.action.kind === "issue.edit" ||
-        policy.grants.some(
-          (g) =>
-            g.action === "issue.comment" &&
-            g.repositoryId === binding.sourceRepositoryId &&
-            g.mode === "approval",
-        )
-      )
-        approved = this.operatorApprovalCurrent(request, binding);
+        throw Error("Operator caller only permits the bound issue.edit");
+      // An edit always needs the operator's current confirmation.
+      approved = this.operatorApprovalCurrent(request, binding);
     } else if (request.operatorReviewId)
       throw new DomainPolicyError(
         "forbidden",
@@ -2220,24 +2206,6 @@ export class DeliveryStore {
     return row
       ? operatorCommentReviewSchema.parse(JSON.parse(row.recordJson))
       : undefined;
-  }
-  reviewOperatorComment(
-    command: {
-      key: string;
-      taskId: string;
-      operationId: string;
-      expectedTaskVersion: number;
-      body: string;
-    },
-    caller: OperatorDeliveryCaller,
-    action: ExternalAction,
-  ): OperatorCommentReview {
-    return this.reviewOperatorAction(
-      command,
-      caller,
-      action,
-      action.kind === "issue.comment" && action.body === command.body,
-    );
   }
   /** An edit is reviewable only against the text the synced copy shows now. */
   reviewOperatorEdit(

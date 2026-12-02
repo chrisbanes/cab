@@ -12,7 +12,7 @@ process.env.SYNTHETIC_SOURCE = "test-only-source-token";
 type Json = Record<string, any>;
 
 test("sources and delivery journey through the CLI, read back as the operator UI renders it", async (t) => {
-  const w = await deliveryWorld(t, "approval");
+  const w = await deliveryWorld(t);
   const d = () => w.f.service.domain();
   const projectId = w.f.projectId,
     taskId = w.f.taskId;
@@ -21,7 +21,7 @@ test("sources and delivery journey through the CLI, read back as the operator UI
   const configuration = () =>
     session(`/api/operator/projects/${projectId}/configuration`);
 
-  // Delivery: inspect, refresh, then review, confirm and send one comment.
+  // Delivery: inspect, then refresh.
   await w.f.register();
   const inspected = await w.ok("ro", ["delivery", "get", taskId]);
   assert.deepEqual(
@@ -30,65 +30,8 @@ test("sources and delivery journey through the CLI, read back as the operator UI
   );
   const refreshed = await w.ok("rw", ["delivery", "refresh", taskId]);
   assert.equal(refreshed.data.outcome, "complete");
-  const version = String((await w.task()).task.version);
-  const body = w.file("comment.txt", "Delivered in the release PR.");
-  const review = (
-    await w.ok("rw", [
-      "delivery",
-      "review-comment",
-      taskId,
-      "--body-file",
-      body,
-      "--expected-task-version",
-      version,
-    ])
-  ).data.receipt;
-  await w.ok("rw", [
-    "delivery",
-    "confirm-comment",
-    taskId,
-    "--review-id",
-    review.reviewId,
-    "--expected-revision",
-    String(review.revision),
-    "--material-hash",
-    review.materialHash,
-    "--decision",
-    "approved",
-  ]);
-  const sent = await w.ok("rw", [
-    "delivery",
-    "send-comment",
-    taskId,
-    "--body-file",
-    body,
-    "--expected-task-version",
-    version,
-    "--review-id",
-    review.reviewId,
-  ]);
-  assert.equal(sent.data.receipt.state, "confirmed-success");
-  assert.equal(w.scripted.commentWrites, 1);
-  assert.equal(
-    (await session(`/api/operator/tasks/${taskId}`)).delivery.actions.find(
-      (a: Json) => a.operationId === review.reviewId,
-    ).state,
-    "confirmed-success",
-  );
-
-  // One UUID as the key of a review, a project and a task never selects another's receipt.
+  // One UUID as the key of a project and a task never selects the other's receipt.
   const shared = randomUUID();
-  const byReview = await w.ok("rw", [
-    "delivery",
-    "review-comment",
-    taskId,
-    "--body-file",
-    w.file("shared.txt", "Shared key"),
-    "--expected-task-version",
-    String((await w.task()).task.version),
-    "--request-id",
-    shared,
-  ]);
   // Configure: review the diff, apply, and see every selection inactive until previewed.
   const document = join(w.h.dir, "source.json");
   const prepared = await w.ok("ro", [
@@ -229,8 +172,8 @@ test("sources and delivery journey through the CLI, read back as the operator UI
     shared,
   ]);
   assert.deepEqual(
-    [byProject, byTask, byReview].map((r) => r.data.receipt.kind),
-    ["configuration", "review", "comment-review"],
+    [byProject, byTask].map((r) => r.data.receipt.kind),
+    ["configuration", "review"],
   );
   // The same key with other content is a conflict, not a replay.
   const otherDoc = join(w.h.dir, "other.json");
@@ -258,7 +201,7 @@ test("sources and delivery journey through the CLI, read back as the operator UI
 });
 
 test("every source and delivery write is denied to a read-only credential, by the CLI and by the service", async (t) => {
-  const w = await deliveryWorld(t, "allow");
+  const w = await deliveryWorld(t);
   const read = await w.s.issue("read", "journey-ro");
   const projectId = w.f.projectId,
     taskId = w.f.taskId;
@@ -275,7 +218,6 @@ test("every source and delivery write is denied to a read-only credential, by th
       JSON.stringify({ addSelections: [{ kind: "search", query: "q" }] }),
     ),
   ]);
-  const body = w.file("denied.txt", "Denied");
   const other = randomUUID(),
     placed = randomUUID();
   w.f.service.domain().execute({
@@ -290,11 +232,9 @@ test("every source and delivery write is denied to a read-only credential, by th
   const sourceVersion = String(
     w.f.service.domain().githubConfiguration(projectId).version,
   );
-  const taskVersion = String((await w.task()).task.version);
   const placedVersion = String(w.f.service.domain().task(placed).version);
   const before = databaseDigest(w.s.f);
   const requests = w.scripted.requests.length;
-  const uuid = randomUUID();
   for (const args of [
     ["project", "apply", "--file", document],
     [
@@ -316,37 +256,6 @@ test("every source and delivery write is denied to a read-only credential, by th
       placedVersion,
     ],
     ["delivery", "refresh", taskId],
-    [
-      "delivery",
-      "review-comment",
-      taskId,
-      "--body-file",
-      body,
-      "--expected-task-version",
-      taskVersion,
-    ],
-    [
-      "delivery",
-      "confirm-comment",
-      taskId,
-      "--review-id",
-      uuid,
-      "--expected-revision",
-      "1",
-      "--material-hash",
-      "a".repeat(64),
-      "--decision",
-      "approved",
-    ],
-    [
-      "delivery",
-      "send-comment",
-      taskId,
-      "--body-file",
-      body,
-      "--expected-task-version",
-      taskVersion,
-    ],
   ]) {
     const r = await w.cli("ro", args);
     assert.equal(r.code, 3, `${args.slice(0, 2).join(" ")}: ${r.out}`);
@@ -366,14 +275,6 @@ test("every source and delivery write is denied to a read-only credential, by th
       expectedVersion: 1,
     },
     { type: "delivery.refresh", taskId },
-    {
-      type: "comment.review",
-      taskId,
-      operationId: uuid,
-      expectedTaskVersion: 1,
-      body: "x",
-    },
-    { type: "comment.send", taskId, expectedTaskVersion: 1, body: "x" },
   ]) {
     const r = await w.s.bearer(read.token, "/api/operator/commands", {
       method: "POST",

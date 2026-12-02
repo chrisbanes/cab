@@ -184,6 +184,9 @@ external task content already is.
   changes and branch adoption, the publication conflict check, the merge gate, merge methods
   and required checks.
 - **Stacking:** stacked dependencies, restacks and unstacking, which depend on cab's pushes.
+- **The operator's comment to an external item:** sending a comment to the task's GitHub or Jira
+  issue, its review and confirmation, the `approval` comment mode and the `issue.comment` grant.
+  Task comments and the operator's issue edit stay.
 
 ## Limits
 

@@ -163,6 +163,8 @@ export function scriptedDeliveryProvider(
       polls: [] as Array<{ status: string; message?: string } | "expired">,
     },
     sourceBody: "Deliver O",
+    /** The title the delivery read of issue 1 returns. */
+    issueTitle: "Release delivery",
     sourceReads: 0,
     sourceWait: undefined as Promise<void> | undefined,
     commentWrites: 0,
@@ -561,7 +563,7 @@ export function scriptedDeliveryProvider(
           node_id: "I1",
           number: 1,
           state: state.merged ? "closed" : "open",
-          title: "Release delivery",
+          title: state.issueTitle,
           body: "Deliver O",
           labels: [{ name: "ready" }],
         });

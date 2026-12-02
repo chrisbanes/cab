@@ -3,7 +3,7 @@
 **Status:** implemented for configuration saves in Settings (projects, agents,
 permitted agents, task source, sync preview and placement, discovery credential, Claude
 token, capacity and project setup) and for the task-side writes: the task composer,
-question answers, replies, comment review, local review, sign-out, CLI credentials
+question answers, replies, local review, sign-out, CLI credentials
 and the Stop confirmation, plus the read-only status copy of the task screens. They
 share `web/src/action-feedback.tsx`: one message per action, with the receipt in a
 collapsed Details disclosure. The server-rendered `/runtime` Task controls follow
@@ -20,7 +20,7 @@ that says what happened and what, if anything, to do next.
 Every write in the operator UI: configuration saves (projects, agents, permitted agents,
 sources, sync preview and placement, discovery credential, runtime settings, CLI
 credentials, capacity, recovery), project setup, the task composer, task Stop and
-Resume, question answers, approvals, result review responses, replies, comment review, local review and
+Resume, question answers, approvals, result review responses, replies, local review and
 sign-out. The wording rules also apply to read-only status, empty and error copy.
 Sign-out has no receipt and ends the session before it returns: an unconfirmed
 sign-out re-reads the session, treats signed out as success, and shows no Details.

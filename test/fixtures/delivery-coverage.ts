@@ -65,9 +65,9 @@ export async function seedDeliveryCoverage(
       {
         operationId: randomUUID(),
         action: {
-          kind: "issue.comment",
+          kind: "issue.edit",
           target: { repositoryId: "R1", number: 1, nodeId: "I_COVERAGE" },
-          body: `Denied fixture action ${i}`,
+          fields: { title: `Denied fixture action ${i}` },
         },
       },
       caller,

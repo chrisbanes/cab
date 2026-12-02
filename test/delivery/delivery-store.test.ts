@@ -44,9 +44,12 @@ test("immutable intents precede effects and reject denied, readiness, and change
       conversationRevision: 1,
     };
     const action = {
-      kind: "issue.comment" as const,
+      kind: "project.field" as const,
       target: { repositoryId: "R1", number: 1, nodeId: "I1" },
-      body: "Reviewed comment",
+      projectNodeId: "P1",
+      itemNodeId: "ITEM1",
+      fieldNodeId: "F1",
+      optionNodeId: "O1",
     };
     const operationId = randomUUID();
     assert.equal(
@@ -65,7 +68,6 @@ test("immutable intents precede effects and reject denied, readiness, and change
       expectedVersion: 1,
       credentialRef: null,
       grants: [
-        { action: "issue.comment", repositoryId: "R1", mode: "allow" },
         {
           action: "project.field",
           repositoryId: "R1",
@@ -89,7 +91,7 @@ test("immutable intents precede effects and reject denied, readiness, and change
     assert.throws(
       () =>
         delivery.prepareAction(
-          { operationId, action: { ...action, body: "Other" } },
+          { operationId, action: { ...action, optionNodeId: "O2" } },
           binding,
           false,
         ),
@@ -652,9 +654,10 @@ test("persisted runtime, operator and service records parse and hash as they alw
         binding,
         `record ${index}`,
       );
-      assert.equal(
-        w.delivery.prepareAction(request, binding as never, false).state,
-        "prepared",
+      // A recorded comment reads as history, but cab no longer takes one, even as a replay.
+      assert.throws(
+        () => w.delivery.prepareAction(request, binding as never, false),
+        /can no longer be taken/,
       );
       w.db
         .prepare("DELETE FROM delivery_actions WHERE operationId=?")
@@ -757,10 +760,10 @@ test("the store migration removes issue.status grants and keeps every other gran
         name: `P-${projectId}`,
         leadProfileId: null,
       });
-    const comment = {
-      action: "issue.comment",
+    const edit = {
+      action: "issue.edit",
       repositoryId: "R1",
-      mode: "allow",
+      mode: "approval",
     };
     const field = {
       action: "project.field",
@@ -785,7 +788,7 @@ test("the store migration removes issue.status grants and keeps every other gran
       4,
       JSON.stringify(
         policy([
-          comment,
+          edit,
           {
             action: "issue.status",
             repositoryId: "J1",
@@ -802,7 +805,7 @@ test("the store migration removes issue.status grants and keeps every other gran
         ]),
       ),
     );
-    seed(without, 2, JSON.stringify(policy([comment, field])));
+    seed(without, 2, JSON.stringify(policy([edit, field])));
     seed(broken, 3, "{not json");
     const raw = (projectId: string) =>
       db
@@ -815,7 +818,7 @@ test("the store migration removes issue.status grants and keeps every other gran
     delivery.migrate();
     const stripped = delivery.configuration(withStatus);
     assert.equal(stripped.version, 4);
-    assert.deepEqual(stripped.grants, [comment, field]);
+    assert.deepEqual(stripped.grants, [edit, field]);
     assert.equal(stripped.credentialRef, "env:FIXTURE_DELIVERY");
     assert.deepEqual([raw(without), raw(broken)], untouched);
 

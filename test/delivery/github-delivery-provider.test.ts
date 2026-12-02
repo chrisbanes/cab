@@ -12,7 +12,8 @@ import type {
   DeliveryPolicy,
 } from "../../src/core/delivery.js";
 import { DomainPolicyError } from "../../src/core/domain.js";
-function commentRecord(): DeliveryActionRecord {
+/** An issue edit the agent's runtime submitted; tests replace its action and binding as needed. */
+function issueRecord(): DeliveryActionRecord {
   const projectId = randomUUID(),
     taskId = randomUUID(),
     operationId = randomUUID();
@@ -21,9 +22,9 @@ function commentRecord(): DeliveryActionRecord {
     request: {
       operationId,
       action: {
-        kind: "issue.comment",
+        kind: "issue.edit",
         target: { repositoryId: "R1", number: 7, nodeId: "I7" },
-        body: "Reviewed text",
+        fields: { title: "Reviewed text" },
       },
     },
     binding: {
@@ -46,13 +47,13 @@ function commentRecord(): DeliveryActionRecord {
   };
 }
 
-test("provider rejects a non-comment operator action as typed policy before network access", async () => {
+test("provider rejects an operator action other than an issue edit as typed policy before network access", async () => {
   let requests = 0;
   const provider = new GitHubHttpDeliveryProvider("fixture", async () => {
     requests++;
     throw new Error("provider should not be called");
   });
-  const record = commentRecord();
+  const record = issueRecord();
   record.binding = {
     actor: "operator",
     principal: "installation-operator",
@@ -79,76 +80,10 @@ test("provider rejects a non-comment operator action as typed policy before netw
     (error) =>
       error instanceof DomainPolicyError &&
       error.code === "forbidden" &&
-      error.message ===
-        "Operator delivery only permits the bound issue.comment",
+      error.message === "Operator delivery only permits the bound issue.edit",
   );
   assert.equal(requests, 0);
 });
-test("lost create response is reconciled only by complete exact-author marker readback", async () => {
-  const record = commentRecord();
-  let effects = 0;
-  let duplicate = false;
-  let partial = false;
-  const fetcher: typeof fetch = async (input, init) => {
-    const url = new URL(String(input));
-    if (init?.method === "POST" && url.pathname.endsWith("/comments")) {
-      effects++;
-      throw new Error("lost response");
-    }
-    if (url.pathname === "/graphql")
-      return Response.json({
-        data: { node: { id: "R1", nameWithOwner: "org/repo" } },
-      });
-    if (url.pathname === "/repos/org/repo")
-      return Response.json({
-        node_id: "R1",
-        full_name: "org/repo",
-        allow_merge_commit: true,
-        allow_squash_merge: true,
-        allow_rebase_merge: false,
-      });
-    if (url.pathname === "/user") return Response.json({ node_id: "U1" });
-    if (url.pathname.endsWith("/issues/7"))
-      return Response.json({
-        node_id: "I7",
-        number: 7,
-        state: "open",
-        title: "T",
-        body: "B",
-        labels: [],
-      });
-    if (url.searchParams.get("page") === "2") {
-      if (partial) throw new Error("page lost");
-      const c = {
-        node_id: "C1",
-        body: `Reviewed text\n\n<!-- cab-operation:${record.operationId} -->`,
-        user: { node_id: "U1" },
-      };
-      return Response.json(duplicate ? [c, { ...c, node_id: "C2" }] : [c]);
-    }
-    if (url.pathname.endsWith("/comments"))
-      return Response.json([], {
-        headers: {
-          link: '<https://api.github.com/repos/org/repo/issues/7/comments?page=2>; rel="next"',
-        },
-      });
-    throw new Error("unexpected route");
-  };
-  const provider = new GitHubHttpDeliveryProvider("non-secret-marker", fetcher);
-  assert.equal((await provider.performAction(record)).state, "uncertain");
-  assert.equal(
-    (await provider.inspectAction(record)).state,
-    "confirmed-success",
-  );
-  assert.equal(effects, 1);
-  duplicate = true;
-  assert.equal((await provider.inspectAction(record)).state, "uncertain");
-  duplicate = false;
-  partial = true;
-  assert.equal((await provider.inspectAction(record)).state, "uncertain");
-  assert.equal(effects, 1);
-});
-
 function prProviderFixture(change: Record<string, unknown> = {}) {
   const head = "1".repeat(40),
     base = "2".repeat(40);
@@ -440,7 +375,6 @@ test("each issue and Project transport sends to the exact target and settles on 
   );
   const issue = { repositoryId: "R1", nodeId: "I7", number: 7 };
   const actions: ExternalAction[] = [
-    { kind: "issue.comment", target: issue, body: "Comment" },
     { kind: "issue.edit", target: issue, fields: { title: "Title" } },
     {
       kind: "project.field",
@@ -452,7 +386,7 @@ test("each issue and Project transport sends to the exact target and settles on 
     },
   ];
   for (const action of actions) {
-    const record = commentRecord();
+    const record = issueRecord();
     record.request.action = action;
     assert.equal(
       (await provider.performAction(record)).state,
@@ -460,7 +394,7 @@ test("each issue and Project transport sends to the exact target and settles on 
     );
   }
   // A kind only an earlier build took is never sent.
-  const merge = commentRecord();
+  const merge = issueRecord();
   merge.request.action = {
     kind: "pr.merge",
     target: {
@@ -476,16 +410,14 @@ test("each issue and Project transport sends to the exact target and settles on 
     provider.performAction(merge),
     /provider-action-unsupported/,
   );
-  assert.equal(reads, 3);
+  assert.equal(reads, 2);
   assert.deepEqual(
     writes.map((w) => [w.method, w.path]),
     [
-      ["POST", "/repos/org/repo/issues/7/comments"],
       ["PATCH", "/repos/org/repo/issues/7"],
       ["POST", "/graphql"],
     ],
   );
-  assert.match(JSON.stringify(writes[0]?.body), /cab-operation:/);
 });
 
 function redirectFixture(routes: Record<string, () => Response>) {
@@ -607,15 +539,15 @@ test("a GET refuses a redirect away from the API origin", async () => {
 });
 
 test("a POST refuses redirects instead of replaying the body", async () => {
-  const record = commentRecord();
+  const record = createRecord();
   const { provider, calls } = redirectFixture({
     "/repos/org/repo": repositoryJson,
-    "/repos/org/repo/issues/7/comments": () =>
-      redirectTo(307, "https://api.github.com/repos/org/repo/issues/7/other"),
+    "/repos/org/repo/issues": () =>
+      redirectTo(307, "https://api.github.com/repos/org/repo/other"),
   });
   assert.equal((await provider.performAction(record)).state, "uncertain");
   const posts = calls.filter(
-    (call) => call.method === "POST" && call.href.endsWith("/comments"),
+    (call) => call.method === "POST" && call.href.endsWith("/issues"),
   );
   assert.equal(posts.length, 1);
   assert.equal(posts[0]?.redirect, "error");
@@ -623,18 +555,20 @@ test("a POST refuses redirects instead of replaying the body", async () => {
 });
 
 test("pagination follows only a same-origin next link", async () => {
-  const record = commentRecord();
-  const { provider } = redirectFixture({
+  const record = createRecord();
+  const { provider, calls } = redirectFixture({
     "/repos/org/repo": repositoryJson,
-    "/user": () => Response.json({ node_id: "U1" }),
-    "/repos/org/repo/issues/7/comments": () =>
+    "/user": () => Response.json({ node_id: "U1", login: "bot" }),
+    "/repos/org/repo/issues": () =>
       Response.json([], {
         headers: {
-          link: '<https://evil.example/repos/org/repo/issues/7/comments?page=2>; rel="next"',
+          link: '<https://evil.example/repos/org/repo/issues?page=2>; rel="next"',
         },
       }),
   });
   assert.equal((await provider.inspectAction(record)).state, "uncertain");
+  assert.ok(calls.some((call) => call.href.includes("/repos/org/repo/issues")));
+  assert.ok(calls.every((call) => !call.href.startsWith("https://evil.")));
 });
 
 const prRepository = (url: URL) =>
@@ -668,7 +602,7 @@ test("a rate-limited write is a retryable confirmed failure that names when to r
     const observation = await new GitHubHttpDeliveryProvider(
       "fixture-marker",
       async (input) => prRepository(new URL(String(input))) ?? limited(),
-    ).performAction(commentRecord());
+    ).performAction(issueRecord());
     assert.equal(observation.state, "confirmed-failure");
     assert.equal(observation.retryable, true);
     assert.ok((observation.resumeAt ?? 0) >= before + 30_000);
@@ -678,7 +612,7 @@ test("a rate-limited write is a retryable confirmed failure that names when to r
     async (input) =>
       prRepository(new URL(String(input))) ??
       new Response("denied", { status: 403 }),
-  ).performAction(commentRecord());
+  ).performAction(issueRecord());
   assert.equal(denied.state, "confirmed-failure");
   assert.equal(denied.retryable, undefined);
 });
@@ -929,7 +863,7 @@ test("a project.field write whose expected Status holds proceeds and is confirme
     const action = f.action({ optionNodeId: expected });
     const before = await f.provider.preflight(action, projectPolicy);
     assert.equal(before.optionId, initial);
-    const record = commentRecord();
+    const record = issueRecord();
     record.request.action = action;
     record.beforeState = before;
     const observation = await f.provider.performAction(record);
@@ -942,7 +876,7 @@ test("a project.field write whose expected Status holds proceeds and is confirme
 test("a move between the re-read and the write is detected on readback and stays uncertain", async () => {
   const f = projectStatusFixture("O1", "O3");
   const action = f.action({ optionNodeId: "O1" });
-  const record = commentRecord();
+  const record = issueRecord();
   record.request.action = action;
   record.beforeState = await f.provider.preflight(action, projectPolicy);
   const observation = await f.provider.performAction(record);
@@ -1187,7 +1121,7 @@ test("only the publication may create an issue or add an item at the provider", 
   });
   const wrong = createRecord();
   wrong.binding = { ...publicationCaller(), repositoryId: "R2" };
-  const runtime = commentRecord();
+  const runtime = issueRecord();
   runtime.request.action = createRecord().request.action;
   for (const record of [wrong, runtime])
     await assert.rejects(

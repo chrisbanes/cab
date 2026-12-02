@@ -12,57 +12,6 @@ export {
   type PublicationTargetReasonCode,
 } from "../core/task-publication-contracts.js";
 
-/**
- * Why a task's issue comment cannot be posted, as the server decides it. Shared by the task
- * read's schema and the web, like `wait-reasons.ts`. Only the web shows these sentences, so
- * they say item (ADR-1039). The state of a source's last read has its
- * own record below (`sourceStates`); it does not widen `CommentReasonCode`.
- */
-export const commentReasonCodes = [
-  "no-source-issue",
-  "no-comment-grant",
-  "held",
-  "no-delivery-credential",
-] as const;
-export type CommentReasonCode = (typeof commentReasonCodes)[number];
-
-export const commentReasonSentences: Record<CommentReasonCode, string> = {
-  "no-source-issue": "This item has no issue to comment on.",
-  "no-comment-grant": "This project doesn't permit issue comments.",
-  held: "Comments wait while the item's admission or delivery is held.",
-  "no-delivery-credential": "This project has no delivery credential set.",
-};
-
-/**
- * Whether a comment can be posted, and if not, the one sentence that says why. `postable` is
- * `available` with no `reasonCode`: the server keeps `available` true without a delivery
- * credential, so a code alone also stops the web. An older read without `reasonCode` falls
- * back to its `reason` text.
- */
-export function commentAvailability(
-  policy:
-    | {
-        available: boolean;
-        reason: string | null;
-        reasonCode?: CommentReasonCode | null | undefined;
-      }
-    | undefined,
-): { postable: boolean; sentence: string | null } {
-  if (policy?.available && !policy.reasonCode)
-    return { postable: true, sentence: null };
-  const code = policy?.reasonCode;
-  return {
-    postable: false,
-    sentence:
-      (code && Object.hasOwn(commentReasonSentences, code)
-        ? commentReasonSentences[code]
-        : undefined) ??
-      (policy?.reason
-        ? `${policy.reason}.`
-        : "Comments aren't available for this item."),
-  };
-}
-
 /** How a source's last read ended, as `sourceObservationSchema` reports it. */
 export const sourceStates = [
   "complete",

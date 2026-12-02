@@ -390,9 +390,9 @@ test("the service caller writes a mapped option for a Ready task and nothing els
         {
           operationId: randomUUID(),
           action: {
-            kind: "issue.comment" as const,
+            kind: "issue.edit" as const,
             target: { repositoryId: "R_1", number: 1, nodeId: "I_1" },
-            body: "Hello",
+            fields: { title: "Hello" },
           },
         },
       ],
@@ -777,9 +777,9 @@ test("the persisted shape and material hash of agent and operator records are un
     const request = {
       operationId: randomUUID(),
       action: {
-        kind: "issue.comment" as const,
+        kind: "issue.edit" as const,
         target: { repositoryId: "R_1", number: 1, nodeId: "I_1" },
-        body: "Hello",
+        fields: { title: "Hello" },
       },
     };
     const record = f.delivery.prepareAction(request, runtime, false);

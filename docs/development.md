@@ -578,7 +578,7 @@ name, version and preview digest. The service rechecks every confirmation atomic
    The `--expected-*` flags check different records, so each command's help prints one
    line under its usage naming the record its flag refers to and the command that shows
    it (the task, an assignment, an agent, a project or its Permitted agents, the source
-   configuration, a placement conflict, a question, an approval or a comment review). No flag is renamed:
+   configuration, a placement conflict, a question, an approval or a publication review). No flag is renamed:
    `--expected-version`, `--expected-revision`, `--expected-task-version` and
    `--expected-conversation-revision` keep their meaning, and `task configure` keeps
    reading the version itself when `--expected-version` is omitted.
@@ -968,16 +968,6 @@ name, version and preview digest. The service rechecks every confirmation atomic
      retryable ones) and re-reads every registered PR, then reports `outcome:
      complete|partial` for the task. A failed provider read or an unsettled action
      is `partial` (exit 0, gap `evidence-gap`), never "refreshed".
-   - `delivery review-comment TASK_ID --body-file FILE --expected-task-version N`
-     records a pending review and posts nothing. `delivery confirm-comment TASK_ID
-     --review-id R --expected-revision N --material-hash HASH --decision
-     approved|denied` decides it; a decision is final and a pending review cannot
-     be withdrawn, only denied. `delivery send-comment TASK_ID --body-file FILE
-     --expected-task-version N [--review-id R]` posts a public comment cab
-     cannot edit or retract; with `--review-id` the request ID is the review ID and
-     the CLI first checks the review is approved for exactly this body by replaying
-     it. An ID that is not an existing review is recorded as a new pending review
-     by that replay, and nothing is posted. In approval mode a send needs a review.
    - `delivery publish-review TASK_ID --target ID --expected-task-version N` records a
      pending review of publishing a local task as a GitHub issue (the task read's
      `publication` lists the target IDs and why a target is unavailable) and creates
@@ -985,15 +975,10 @@ name, version and preview digest. The service rechecks every confirmation atomic
      `publish-link --publication-id R --issue N` and `publish-abandon --publication-id R`
      follow it. Creating the issue is irreversible from cab.
 
-   Comment and refresh requests are scoped `task:TASK_ID`. An identical rerun
-   reuses the journal key and replays the recorded outcome, so a comment is never
-   posted twice by a rerun; a deliberate second comment needs a new
-   `--request-id`. A `denied` send exits 4 `policy-denied` and a
-   `confirmed-failure` exits 4 `conflict`, both with nothing posted; an
-   `uncertain`, `attempting` or `prepared` send exits 6: do not resend with a new
-   key, run `delivery refresh` and then `delivery get`. `operation get` reads
-   `github.configure`, `repositories.configure` and `github.preview` receipts; placements, refreshes and
-   comments are settled by rerunning with the same key. `result deliver` is settled by
+   Refresh requests are scoped `task:TASK_ID`. An identical rerun reuses the journal
+   key and replays the recorded outcome. `operation get` reads
+   `github.configure`, `repositories.configure` and `github.preview` receipts; placements and
+   refreshes are settled by rerunning with the same key. `result deliver` is settled by
    rerunning with the printed `--request-id` and the `--expected-*` values, because a
    recorded delivery leaves the unresolved list; `operation get` does not read it.
 

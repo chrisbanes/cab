@@ -164,7 +164,7 @@ test("the task read reports whether the task's project links a repository", asyn
   assert.equal(await linked(), false);
 });
 
-test("operator API maps the issue.comment-only policy by type, not its message", async (t) => {
+test("operator API maps the issue.edit-only policy by type, not its message", async (t) => {
   const f = await createOperatorFixture();
   t.after(() => f.close());
   const ids = await seed(f, true);
@@ -177,7 +177,7 @@ test("operator API maps the issue.comment-only policy by type, not its message",
   commands.execute = async () => {
     throw new DomainPolicyError(
       "forbidden",
-      "Operator delivery only permits issue.comment",
+      "Operator delivery only permits issue.edit",
     );
   };
   await assert.rejects(

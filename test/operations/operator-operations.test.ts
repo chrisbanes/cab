@@ -467,27 +467,6 @@ test("read-only credentials cannot send source or delivery commands", async (t) 
       expectedVersion: 1,
     },
     { type: "delivery.refresh", taskId: s.taskId },
-    {
-      type: "comment.review",
-      taskId: s.taskId,
-      operationId: randomUUID(),
-      expectedTaskVersion: 1,
-      body: "x",
-    },
-    {
-      type: "comment.confirm",
-      taskId: s.taskId,
-      reviewId: randomUUID(),
-      expectedRevision: 1,
-      materialHash: "0".repeat(64),
-      decision: "approved",
-    },
-    {
-      type: "comment.send",
-      taskId: s.taskId,
-      expectedTaskVersion: 1,
-      body: "x",
-    },
   ]) {
     const r = await s.bearer(read, "/api/operator/commands", {
       method: "POST",

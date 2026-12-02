@@ -5,7 +5,6 @@ type Grant = DeliveryPolicy["grants"][number];
 /** The mode a new grant of each kind starts in (ADR-1032): reversible, cab-owned actions are allowed. */
 export const defaultGrantModes: Record<Grant["action"], "allow" | "approval"> =
   {
-    "issue.comment": "allow",
     "project.item.add": "allow",
     "project.field": "allow",
     "issue.edit": "approval",

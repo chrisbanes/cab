@@ -491,13 +491,14 @@ test("every expected-* flag's help names the record it checks", async (t) => {
   // 3. Delivery names two records; recovery names its pair in one line.
   const delivery = (await h.run(["help", "delivery"])).out;
   assert.match(
-    under(delivery, "delivery send-comment") ?? "",
+    under(delivery, "delivery publish-review") ?? "",
     /--expected-task-version: the task's version/,
   );
   assert.match(
-    under(delivery, "delivery confirm-comment") ?? "",
-    /--expected-revision: the comment review's revision/,
+    under(delivery, "delivery publish-confirm") ?? "",
+    /--expected-revision and --material-hash: printed by 'cab delivery publish-review'/,
   );
+  assert.equal(delivery.includes("comment"), false);
   const recovery = (await h.run(["help", "recovery"])).out;
   assert.ok(
     recovery.includes(

@@ -6,7 +6,6 @@ import {
   type ExternalAction,
   type ProviderActionObservation,
 } from "../core/delivery.js";
-import { markdownToAdf } from "../core/markdown-adf.js";
 import type {
   ClosedIssueInspection,
   PublishedIssueInspection,
@@ -18,12 +17,7 @@ import { type JiraAccess, JiraFailure, jiraRequest } from "./jira-http.js";
 
 const pageSize = 100;
 const maxPages = 100;
-/** The comment property that marks the comment an operation posted. */
-const markerKey = "cab-operation";
-const supported: readonly ExternalAction["kind"][] = [
-  "issue.comment",
-  "issue.status",
-];
+const supported: readonly ExternalAction["kind"][] = ["issue.status"];
 
 const numeric = z.string().regex(/^\d{1,20}$/);
 const issueSchema = z
@@ -52,30 +46,6 @@ const author = z
   .object({ accountId: z.string().optional() })
   .passthrough()
   .optional();
-const commentsPage = z
-  .object({
-    comments: z.array(z.object({ id: numeric, author }).passthrough()),
-    total: z.number().int().nonnegative(),
-  })
-  .passthrough();
-const commentList = z
-  .object({
-    values: z.array(
-      z
-        .object({
-          id: numeric,
-          author,
-          body: z.unknown(),
-          properties: z
-            .array(
-              z.object({ key: z.string(), value: z.unknown() }).passthrough(),
-            )
-            .default([]),
-        })
-        .passthrough(),
-    ),
-  })
-  .passthrough();
 const changelogPage = z
   .object({
     values: z.array(
@@ -141,7 +111,7 @@ const unproved = (
 ): ProviderActionObservation => ({ state: "uncertain", reason, receipt: null });
 
 /**
- * Jira Cloud comments and mapped status writes for the delivery lifecycle. A write response proves
+ * Jira Cloud mapped status writes for the delivery lifecycle. A write response proves
  * nothing: the effect is read back from Jira, and cab's own earlier closure counts only as a status
  * history entry by the credential user. The credential is resolved on every call.
  */
@@ -217,19 +187,14 @@ export class JiraIssueTrackerWriter implements IssueTrackerWriter {
   }
 
   async preflight(action: ExternalAction) {
-    if (!this.supportsAction(action.kind) || !("number" in action.target))
+    if (action.kind !== "issue.status")
       throw new Error("provider-action-unsupported");
     const access = this.resolved();
-    const issue = await this.issue(access, action.target);
-    if (action.kind === "issue.status")
-      return this.statusPreflight(access, issue, action);
-    const before: Record<string, string> = {
-      issueId: issue.id,
-      accountId: await this.accountId(access),
-      state: isDone(issue) ? "closed" : "open",
-    };
-    if (action.kind === "issue.comment") markdownToAdf(action.body);
-    return before;
+    return this.statusPreflight(
+      access,
+      await this.issue(access, action.target),
+      action,
+    );
   }
 
   private async transitions(access: JiraAccess, issueId: string) {
@@ -276,22 +241,6 @@ export class JiraIssueTrackerWriter implements IssueTrackerWriter {
     const before = beforeSchema.parse(record.beforeState);
     const write = (() => {
       switch (a.kind) {
-        case "issue.comment":
-          return {
-            path: `/issue/${before.issueId}/comment`,
-            init: {
-              method: "POST" as const,
-              body: {
-                body: markdownToAdf(a.body),
-                properties: [
-                  {
-                    key: markerKey,
-                    value: { operationId: record.operationId },
-                  },
-                ],
-              },
-            },
-          };
         case "issue.status":
           return {
             path: `/issue/${before.issueId}/transitions`,
@@ -344,11 +293,9 @@ export class JiraIssueTrackerWriter implements IssueTrackerWriter {
         throw new Error("provider-target-mismatch");
       const access = this.resolved();
       const receipt =
-        a.kind === "issue.comment"
-          ? await this.commentReceipt(access, record, a.body, before)
-          : a.kind === "issue.status"
-            ? await this.statusReceipt(access, a, before)
-            : null;
+        a.kind === "issue.status"
+          ? await this.statusReceipt(access, a, before)
+          : null;
       return actionObservationSchema.parse({
         state: receipt ? "confirmed-success" : "uncertain",
         reason: receipt ? null : "provider-effect-unproved",
@@ -357,59 +304,6 @@ export class JiraIssueTrackerWriter implements IssueTrackerWriter {
     } catch {
       return unproved("provider-readback-unavailable");
     }
-  }
-
-  /** Exactly one comment by the credential user carries this operation's marker and text. */
-  private async commentReceipt(
-    access: JiraAccess,
-    record: DeliveryActionRecord,
-    body: string,
-    before: Before,
-  ) {
-    if (!before.accountId) throw new Error("provider-before-state-invalid");
-    const mine: number[] = [];
-    for (let seen = 0, page = 0; ; page++) {
-      if (page >= maxPages) throw new JiraFailure("page-limit");
-      const data = commentsPage.parse(
-        await this.request(
-          access,
-          `/issue/${before.issueId}/comment?startAt=${seen}&maxResults=${pageSize}`,
-        ),
-      );
-      seen += data.comments.length;
-      for (const c of data.comments)
-        if (c.author?.accountId === before.accountId) mine.push(Number(c.id));
-      if (seen >= data.total) break;
-      if (!data.comments.length) throw new JiraFailure("malformed");
-    }
-    const expected = adfToMarkdown(markdownToAdf(body));
-    const marked = [];
-    for (let i = 0; i < mine.length; i += pageSize) {
-      const listed = commentList.parse(
-        await this.request(access, "/comment/list?expand=properties", {
-          method: "POST",
-          body: { ids: mine.slice(i, i + pageSize) },
-        }),
-      );
-      marked.push(
-        ...listed.values.filter((c) =>
-          c.properties.some(
-            (p) =>
-              p.key === markerKey &&
-              z
-                .object({ operationId: z.literal(record.operationId) })
-                .safeParse(p.value).success,
-          ),
-        ),
-      );
-    }
-    const [comment] = marked;
-    return marked.length === 1 &&
-      comment &&
-      comment.author?.accountId === before.accountId &&
-      adfToMarkdown(comment.body) === expected
-      ? { nodeId: comment.id }
-      : null;
   }
 
   /** The issue shows the status the preflight recorded as the target: the one an independent read proves. */

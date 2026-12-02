@@ -92,9 +92,7 @@ import {
   registeredChangeRequestState,
   safePullRequestUrl,
 } from "./delivery-presentation.js";
-import { commentAvailability } from "../../src/operator/github-reasons.js";
 import { clockLabel } from "./presentation.js";
-import { useRepositoryLabel } from "./repository-names.js";
 import { failureCause } from "./outcome-copy.js";
 import { NativeSelect } from "./ui/native-select.js";
 import { Textarea } from "./ui/textarea.js";
@@ -172,7 +170,6 @@ import {
   deliveryApplies,
   taskNextActor,
   trackerName,
-  issueCommentNote,
 } from "./task-overview.js";
 import type { ConfigurationDrafts } from "./settings-state.js";
 import {
@@ -363,21 +360,6 @@ const writeCopy = (type: OperatorCommand["type"]) => {
         failed: "Couldn't start the draft turn",
         unknown: "the draft turn was queued",
       };
-    case "comment.send":
-      return {
-        failed: "Couldn't post the comment",
-        unknown: "the comment was posted",
-      };
-    case "comment.review":
-      return {
-        failed: "Couldn't prepare the comment for review",
-        unknown: "the review was saved",
-      };
-    case "comment.confirm":
-      return {
-        failed: "Couldn't save your decision",
-        unknown: "your decision was saved",
-      };
     case "review.view":
       return {
         failed: "Couldn't set the viewing reference",
@@ -396,8 +378,6 @@ const rejectedMessage = (type: OperatorCommand["type"], code: string) =>
   `${writeCopy(type).failed}: ${failureCause(code)}. Your draft is kept.`;
 const changedMessage =
   "This item changed since you opened it. Your draft is kept.";
-/** The reply tab's description when GitHub comments are unavailable. */
-const githubReasonId = "github-comment-reason";
 
 export function TaskWorkspace({
   client,
@@ -1430,21 +1410,10 @@ export function TaskWorkspace({
     ];
     setPending(true);
     const current = client.captureAuthenticationScope();
-    const reviewIntent =
-      input.type === "comment.review" || input.type === "comment.confirm";
     const reply =
       input.type === "message" ||
       input.type === "task.comment.send" ||
-      input.type === "task.draft-turn" ||
-      input.type === "comment.send" ||
-      reviewIntent;
-    if (reviewIntent) {
-      if (state.frozen && state.frozen.key !== input.key) {
-        setPending(false);
-        return;
-      }
-      state.frozen = structuredClone(input);
-    }
+      input.type === "task.draft-turn";
     if (!reply) {
       const replayed = auxSend.uncertain;
       // The send checks the receipt's key itself; nothing else ties these two writes to a receipt.
@@ -1466,8 +1435,6 @@ export function TaskWorkspace({
         auxSend.clear();
         if (replayed) focusReplay.current = input.type;
         if (outcome.state === "recorded") {
-          if (outcome.receipt.kind === "comment-review")
-            state.commentReview = outcome.receipt;
           setAux({
             tone: "success",
             message:
@@ -1518,62 +1485,6 @@ export function TaskWorkspace({
       });
       return;
     }
-    if (reviewIntent) {
-      if (outcome.state === "recorded") {
-        const receipt = outcome.receipt;
-        const matches =
-          receipt.kind === "comment-review" &&
-          receipt.key === input.key &&
-          receipt.taskId === taskId &&
-          (input.type === "comment.review"
-            ? receipt.reviewId === input.key &&
-              receipt.operationId === input.operationId &&
-              receipt.body === input.body &&
-              receipt.taskVersion === input.expectedTaskVersion
-            : input.type === "comment.confirm" &&
-              receipt.reviewId === input.reviewId &&
-              receipt.materialHash === input.materialHash &&
-              receipt.decision === input.decision &&
-              receipt.revision === input.expectedRevision + 1);
-        if (!matches) {
-          state.uncertain = true;
-          state.notice = {
-            tone: "warning",
-            message: unknownMessage(input.type),
-            details: rows(receipt),
-          };
-        } else {
-          state.commentReview = receipt;
-          state.frozen = null;
-          state.uncertain = false;
-          state.notice = {
-            tone: "success",
-            message:
-              input.type === "comment.review"
-                ? "Comment ready for your approval."
-                : receipt.decision === "approved"
-                  ? "Comment approved. You can post it now."
-                  : "Comment denied.",
-            details: rows(receipt),
-          };
-          refresh();
-        }
-      } else {
-        state.uncertain = outcome.state === "unknown";
-        state.notice = {
-          tone: state.uncertain ? "warning" : "error",
-          message: state.uncertain
-            ? unknownMessage(input.type)
-            : outcome.state === "conflict"
-              ? changedMessage
-              : rejectedMessage(input.type, outcome.code),
-          details: rows(undefined, outcome.code),
-        };
-        if (!state.uncertain) state.frozen = null;
-      }
-      changed();
-      return;
-    }
     if (
       outcome.state === "recorded" &&
       (outcome.receipt.key !== input.key ||
@@ -1583,10 +1494,7 @@ export function TaskWorkspace({
           ? outcome.receipt.kind !== "coordination"
           : input.type === "task.comment.send"
             ? !settles
-            : input.type === "task.draft-turn"
-              ? outcome.receipt.kind !== "draft-turn"
-              : outcome.receipt.kind !== "delivery" ||
-                outcome.receipt.operationId !== input.key))
+            : outcome.receipt.kind !== "draft-turn"))
     ) {
       state.uncertain = true;
       state.notice = {
@@ -1600,55 +1508,23 @@ export function TaskWorkspace({
     if (outcome.state === "recorded") {
       const receipt = outcome.receipt;
       state.uncertain = false;
-      const delivery = receipt.kind === "delivery" ? receipt : null;
-      const open =
-        delivery &&
-        ["uncertain", "attempting", "prepared"].includes(delivery.state);
-      const failed =
-        delivery && ["confirmed-failure", "denied"].includes(delivery.state);
       state.notice = {
-        tone: open ? "warning" : failed ? "error" : "success",
-        message: open
-          ? unknownMessage(input.type)
-          : failed
-            ? "The comment wasn't posted. Your draft is kept."
-            : delivery
-              ? "Comment posted."
-              : receipt.kind === "task-comment"
-                ? sentText(receipt.deliveries, commentFacts)
-                : receipt.kind === "draft-turn"
-                  ? draftTurnSentNotice(data?.lead?.name ?? "the lead")
-                  : receipt.kind === "coordination" && receipt.resumedLead
-                    ? `Sent. ${data?.lead?.name ?? "The lead"} resumed with this feedback.`
-                    : `Sent to ${data?.lead?.name ?? "the lead"}.`,
-        details: rows(
-          receipt,
-          undefined,
-          delivery
-            ? [
-                ["State", delivery.state],
-                ...(delivery.reason
-                  ? ([["Reason", delivery.reason]] as OutcomeField[])
-                  : []),
-              ]
-            : [],
-        ),
+        tone: "success",
+        message:
+          receipt.kind === "task-comment"
+            ? sentText(receipt.deliveries, commentFacts)
+            : receipt.kind === "draft-turn"
+              ? draftTurnSentNotice(data?.lead?.name ?? "the lead")
+              : receipt.kind === "coordination" && receipt.resumedLead
+                ? `Sent. ${data?.lead?.name ?? "The lead"} resumed with this feedback.`
+                : `Sent to ${data?.lead?.name ?? "the lead"}.`,
+        details: rows(receipt),
       };
-      if (
-        receipt.kind === "coordination" ||
-        receipt.kind === "task-comment" ||
-        receipt.kind === "draft-turn" ||
-        (delivery && delivery.state === "confirmed-success")
-      ) {
-        state.draft = "";
-        // The next comment starts from the default recipient again.
-        if (input.type === "task.comment.send") state.commentRecipients = null;
-        if (input.type === "message") state.reference = undefined;
-        state.commentReview = null;
-      }
-      if (open) {
-        state.uncertain = true;
-      } else state.frozen = null;
+      state.draft = "";
+      // The next comment starts from the default recipient again.
+      if (input.type === "task.comment.send") state.commentRecipients = null;
+      if (input.type === "message") state.reference = undefined;
+      state.frozen = null;
       refresh();
     } else {
       // A check that gets anything but a definite refusal (an expired session, an unavailable
@@ -2080,11 +1956,6 @@ export function TaskWorkspace({
       changed();
     }
   }
-  // A task without a GitHub source has no GitHub destination: the stored pointer moves to the
-  // lead, so draft, notice, reference and approval all follow one destination. A reply that is
-  // in flight or unresolved keeps its own until it is checked. The GitHub draft is kept.
-  if (data && !data.source && state.destination === "github" && !state.frozen)
-    state.destination = state.reference ? "lead" : "comment";
   // A Draft task's lead reply starts a read-only draft turn instead of queueing a message.
   // The ordinary reply stays for a lead that is missing or has started, which it already explains.
   const draftTurn =
@@ -2152,7 +2023,7 @@ export function TaskWorkspace({
         expectedVersion: data?.task.version ?? 0,
         message: state.draft,
       };
-    } else if (destination === "lead") {
+    } else {
       if (!lead) return;
       input = {
         type: "message",
@@ -2162,18 +2033,6 @@ export function TaskWorkspace({
         expectedAssignmentVersion: lead.version,
         message: state.draft,
         ...(state.reference ? { reference: state.reference } : {}),
-      };
-    } else {
-      if (!data?.source) return;
-      input = {
-        type: "comment.send",
-        key: state.commentReview?.operationId ?? key,
-        taskId,
-        expectedTaskVersion: data?.task.version ?? 0,
-        body: state.draft,
-        ...(state.commentReview
-          ? { reviewId: state.commentReview.reviewId }
-          : {}),
       };
     }
     state.frozen = structuredClone(input);
@@ -2286,13 +2145,6 @@ export function TaskWorkspace({
         check={() => unconfirmed && void command(unconfirmed)}
       />
     );
-  const comment = commentAvailability(data.commentPolicy);
-  // Without a comment grant the option is hidden, unless it is selected: then it stays, disabled
-  // with its reason and the draft kept, so a tracker-bound draft is never re-routed silently.
-  const githubOffered =
-    !!data.source &&
-    (data.commentPolicy?.reasonCode !== "no-comment-grant" ||
-      destination === "github");
   // Exactly one sentence sits above the box: what this destination does now.
   const replyNote =
     destination === "comment"
@@ -2307,19 +2159,13 @@ export function TaskWorkspace({
               leadName,
               data.task.state,
             )
-        : destination === "lead"
-          ? !lead
-            ? "This project has no lead to message yet."
-            : leadMode === "resumes"
-              ? leadResumeNotice(leadName)
-              : leadMode === "receives"
-                ? leadReceivesNotice(leadName)
-                : leadUnavailableNotice(leadName)
-          : (comment.sentence ??
-            issueCommentNote(
-              data.source,
-              data.commentPolicy?.mode === "approval",
-            ));
+        : !lead
+          ? "This project has no lead to message yet."
+          : leadMode === "resumes"
+            ? leadResumeNotice(leadName)
+            : leadMode === "receives"
+              ? leadReceivesNotice(leadName)
+              : leadUnavailableNotice(leadName);
   const reply = (
     <section
       id="reply"
@@ -2365,32 +2211,6 @@ export function TaskWorkspace({
             </span>
           </label>
         )}
-        {githubOffered && (
-          <label className="reply-destination-option">
-            <input
-              type="radio"
-              name="reply-destination"
-              checked={destination === "github"}
-              // Native `disabled` is out of the tab order; an unavailable option stays focusable
-              // so its reason is read.
-              disabled={projectReadOnly || pending || state.uncertain}
-              aria-disabled={!comment.postable || undefined}
-              aria-describedby={comment.postable ? undefined : githubReasonId}
-              title={comment.sentence ?? undefined}
-              onChange={() => {
-                if (!comment.postable) return;
-                state.destination = "github";
-                changed();
-              }}
-            />
-            <span>Post {trackerName(data.source)} comment</span>
-          </label>
-        )}
-        {githubOffered && comment.sentence && (
-          <span id={githubReasonId} className="sr-only">
-            {comment.sentence}
-          </span>
-        )}
       </fieldset>
       {destination === "lead" && lead && leadMode === "resumes" ? (
         <p role="status">{replyNote}</p>
@@ -2405,7 +2225,6 @@ export function TaskWorkspace({
         onChange={(e) => {
           state.draft = e.target.value;
           if (state.notice?.tone === "success") state.notice = null;
-          if (destination === "github") state.commentReview = null;
           changed();
         }}
         rows={2}
@@ -2424,51 +2243,6 @@ export function TaskWorkspace({
           }}
         />
       )}
-      {destination === "github" && data.commentPolicy?.mode === "approval" && (
-        <>
-          <Button
-            variant="secondary"
-            disabled={
-              projectReadOnly ||
-              pending ||
-              state.uncertain ||
-              !state.draft.trim() ||
-              !comment.postable
-            }
-            onClick={() =>
-              void command({
-                type: "comment.review",
-                key: randomUUID(),
-                operationId: randomUUID(),
-                taskId,
-                expectedTaskVersion: data.task.version,
-                body: state.draft,
-              })
-            }
-          >
-            Review exact {trackerName(data.source)} comment
-          </Button>
-          {state.commentReview && (
-            <CommentReview
-              record={state.commentReview}
-              disabled={projectReadOnly || pending || state.uncertain}
-              confirm={(decision) => {
-                const review = state.commentReview;
-                if (!review) return;
-                void command({
-                  type: "comment.confirm",
-                  key: randomUUID(),
-                  taskId,
-                  reviewId: review.reviewId,
-                  expectedRevision: review.revision,
-                  materialHash: review.materialHash,
-                  decision,
-                });
-              }}
-            />
-          )}
-        </>
-      )}
       {(pending || !state.uncertain) && (
         <Button
           disabled={
@@ -2480,11 +2254,6 @@ export function TaskWorkspace({
               (draftTurn
                 ? !draftTurn.available
                 : !lead || leadMode === "unavailable") &&
-              !state.uncertain) ||
-            (destination === "github" &&
-              (!comment.postable ||
-                (data.commentPolicy?.mode === "approval" &&
-                  state.commentReview?.decision !== "approved")) &&
               !state.uncertain)
           }
           onClick={() => void send()}
@@ -2493,11 +2262,9 @@ export function TaskWorkspace({
             ? "Sending…"
             : destination === "comment"
               ? "Send comment"
-              : destination === "lead"
-                ? draftTurn
-                  ? draftTurnStart
-                  : "Send to item lead"
-                : "Post comment"}
+              : draftTurn
+                ? draftTurnStart
+                : "Send to item lead"}
         </Button>
       )}
       {!pending && outcome && (
@@ -3606,48 +3373,6 @@ export function TaskWorkspace({
         </TabPanel>
       </article>
     </LocalReviewProvider>
-  );
-}
-function CommentReview({
-  record,
-  confirm,
-  disabled,
-}: {
-  record: Extract<CommandReceipt, { kind: "comment-review" }>;
-  confirm: (d: "approved" | "denied") => void;
-  disabled: boolean;
-}) {
-  const repositoryName = useRepositoryLabel();
-  return (
-    <div className="workspace-attention">
-      <h4>Exact operator comment review</h4>
-      <Literal text={record.body} />
-      <p>
-        Issue {record.target.nodeId} #{record.target.number} · repository{" "}
-        {repositoryName(record.target.repositoryId)}
-      </p>
-      <p>
-        Task revision {record.taskVersion}; source {record.sourceId} revision{" "}
-        {record.sourceRevision}; policy {record.policyVersion}; operation{" "}
-        {record.operationId}; review {record.revision} · {record.decision}
-      </p>
-      <p>Material {record.materialHash}</p>
-      {record.decision === "pending" && (
-        <>
-          <Button disabled={disabled} onClick={() => confirm("approved")}>
-            Confirm exact comment
-          </Button>
-          <Button
-            variant="secondary"
-            disabled={disabled}
-            onClick={() => confirm("denied")}
-          >
-            Deny comment
-          </Button>
-          <p>Leave pending by continuing without confirming.</p>
-        </>
-      )}
-    </div>
   );
 }
 function PullRequestLine({

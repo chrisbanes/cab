@@ -179,13 +179,9 @@ export function seedTaskResult(
   });
   return { resultId, workId, callId };
 }
-/**
- * An imported GitHub task with a lead, and an `issue.comment` grant that `setGrant` can change.
- * `setGrant` sets a delivery credential unless told otherwise, so the grant is postable.
- */
-export async function seedImportedCommentTask(
+/** An imported GitHub task with a lead. */
+export async function seedImportedTask(
   f: Awaited<ReturnType<typeof createOperatorFixture>>,
-  mode: "allow" | "approval" | null,
 ) {
   const profileId = randomUUID(),
     projectId = randomUUID(),
@@ -271,34 +267,7 @@ export async function seedImportedCommentTask(
   const taskId = String(d.tasks(projectId).find((t) => t.title === title)?.id);
   d.ensureLeadAssignment(taskId);
   await f.service.provisionTask(taskId);
-  // A unique non-empty value, so the credential is neither unset nor shared with another turn's env.
-  const previousCredential = process.env.FIXTURE_COMMENT_DELIVERY_CREDENTIAL;
-  process.env.FIXTURE_COMMENT_DELIVERY_CREDENTIAL = `fixture-${randomUUID()}`;
-  /** Restores the env var; register it with the test's `after`. */
-  const restoreCredential = () => {
-    if (previousCredential === undefined)
-      delete process.env.FIXTURE_COMMENT_DELIVERY_CREDENTIAL;
-    else process.env.FIXTURE_COMMENT_DELIVERY_CREDENTIAL = previousCredential;
-  };
-  const setGrant = (
-    next: "allow" | "approval" | null,
-    credentialConfigured = true,
-  ) =>
-    d.execute({
-      type: "delivery.configure",
-      actor: "operator",
-      key: randomUUID(),
-      projectId,
-      expectedVersion: f.service.delivery().configuration(projectId).version,
-      credentialRef: credentialConfigured
-        ? "env:FIXTURE_COMMENT_DELIVERY_CREDENTIAL"
-        : null,
-      grants: next
-        ? [{ action: "issue.comment", repositoryId: "R-COMMENT", mode: next }]
-        : [],
-    });
-  setGrant(mode);
-  return { projectId, taskId, setGrant, restoreCredential };
+  return { projectId, taskId };
 }
 export async function seedReviewTask(
   f: Awaited<ReturnType<typeof createOperatorFixture>>,

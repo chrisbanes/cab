@@ -6,7 +6,6 @@ import {
   allowanceExcludedText,
   allowanceSummary,
 } from "../../src/operator/execution-allowance-copy.js";
-import { commentAvailability } from "../../src/operator/github-reasons.js";
 import { leftoverRetireRefusalText } from "../../src/operator/leftover-retire-copy.js";
 import {
   localListeningAppliesNote,
@@ -110,12 +109,6 @@ const webOnlyCopy = [
   ...jiraStatusMappingBoundary,
   statusMappingCaveat,
   jiraStatusMappingCaveat,
-  commentAvailability({
-    available: false,
-    reason: null,
-    reasonCode: "no-source-issue",
-  }).sentence ?? "",
-  commentAvailability(undefined).sentence ?? "",
 ];
 
 test("operator copy the web shows says item, never task (ADR-1039)", () => {

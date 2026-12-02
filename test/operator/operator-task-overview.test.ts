@@ -22,7 +22,6 @@ import {
   taskIdentity,
   trackerName,
   sourceStateText,
-  issueCommentNote,
   taskReadiness,
   taskStripReason,
 } from "../../web/src/task-overview.js";
@@ -61,14 +60,6 @@ test("source states, identities and comment copy follow GitHub and Jira", () => 
         "Jira issue · key unavailable",
       );
     }
-    assert.equal(
-      issueCommentNote(source, false),
-      `Posts a comment on the ${name} issue.`,
-    );
-    assert.equal(
-      issueCommentNote(source, true),
-      `You review the exact comment before it posts to the ${name} issue.`,
-    );
   }
 });
 const holds = {

@@ -1494,7 +1494,7 @@ export class StandaloneService {
               if (request && !isOperatorAction(request.action))
                 throw new DomainPolicyError(
                   "forbidden",
-                  "Operator delivery only permits issue.comment",
+                  "Operator delivery only permits issue.edit",
                 );
               return;
             }
@@ -4649,44 +4649,6 @@ export class StandaloneService {
       instance: String(imported.instance),
     });
   }
-  private operatorCommentAction(caller: OperatorDeliveryCaller, body: string) {
-    const imported = this.domain().importedTask(caller.taskId);
-    const issue =
-      imported && this.importedSources(imported).issue(caller.sourceNodeId);
-    if (!issue)
-      throw new DomainConflictError("Imported task issue unavailable");
-    return {
-      kind: "issue.comment" as const,
-      target: {
-        nodeId: caller.sourceNodeId,
-        repositoryId: caller.sourceRepositoryId,
-        number: Number(issue.issueNumber),
-      },
-      body,
-    };
-  }
-  reviewOperatorComment(command: {
-    key: string;
-    taskId: string;
-    operationId: string;
-    expectedTaskVersion: number;
-    body: string;
-  }): OperatorCommentReview {
-    const prior = this.delivery().operatorReview(command.key);
-    if (prior) {
-      if (prior.commandHash !== materialDigest(command))
-        throw new DomainConflictError(
-          "Operator review key reused with different material",
-        );
-      return prior;
-    }
-    const caller = this.operatorCommentCaller(command.taskId);
-    return this.delivery().reviewOperatorComment(
-      command,
-      caller,
-      this.operatorCommentAction(caller, command.body),
-    );
-  }
   confirmOperatorComment(command: {
     key: string;
     taskId: string;
@@ -4705,47 +4667,6 @@ export class StandaloneService {
         record.action.kind,
       );
     });
-  }
-  async postOperatorComment(command: {
-    key: string;
-    taskId: string;
-    expectedTaskVersion: number;
-    body: string;
-    reviewId?: string | undefined;
-  }): Promise<DeliveryActionRecord> {
-    const prior = this.delivery()
-      .actions(command.taskId)
-      .find((a) => a.operationId === command.key);
-    if (prior) {
-      if (
-        !isOperatorDeliveryCaller(prior.binding) ||
-        prior.request.action.kind !== "issue.comment" ||
-        prior.request.action.body !== command.body ||
-        prior.binding.taskVersion !== command.expectedTaskVersion ||
-        prior.request.operatorReviewId !== command.reviewId
-      )
-        throw new DomainConflictError(
-          "Operation key used with different material or caller",
-        );
-      return prior;
-    }
-    return this.withProjectWrite(
-      this.taskProject(command.taskId),
-      "provider-write",
-      async () => {
-        const caller = this.operatorCommentCaller(command.taskId);
-        if (caller.taskVersion !== command.expectedTaskVersion)
-          throw new DomainConflictError("Operator task revision conflict");
-        return this.started().deliveryCoordinator.submit(
-          {
-            operationId: command.key,
-            action: this.operatorCommentAction(caller, command.body),
-            ...(command.reviewId ? { operatorReviewId: command.reviewId } : {}),
-          },
-          caller,
-        );
-      },
-    );
   }
   private operatorEditAction(
     caller: OperatorDeliveryCaller,

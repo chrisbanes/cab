@@ -227,8 +227,8 @@ owns delivery scope and status.
   reporting whether each write saved, queued or requested cancellation. It inspects
   and changes a project's GitHub or Jira sources through the same reviewed change documents,
   activates a selection after a complete provider read, places conflicting imported
-  tasks, inspects and refreshes delivery, and stages issue comments through review,
-  confirmation and one receipted send. It shows each held generation's exact identity,
+  tasks, inspects and refreshes delivery, and publishes a local task as an issue through
+  review, confirmation and one receipted send. It shows each held generation's exact identity,
   holds and recovery paths, releases a held generation for which cab saved no thread
   or turn after one confirmation (startup releases them too), and submits the existing
   recovery and conversation-replacement operations from prepared documents whose

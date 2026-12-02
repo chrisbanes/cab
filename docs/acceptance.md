@@ -376,7 +376,7 @@ Quiet-mode records and capture-note timing retain their existing coverage.
 | `inbox`, `question`, `approval` | Inspect attention; answer supported forms; approve/deny exact reviewed material | CLI01, CLI04 |
 | `execution`, `logs` | List/get; inspect supplied inputs, observed settings, events/tool activity and filtered service diagnostics; bounded follow | CLI01, CLI05, CLI06 |
 | `recovery` | Inspect eligibility/holds; prepare and submit each supported evidence-bearing recovery operation | CLI01, CLI04 |
-| `result`, `artifact`, `delivery` | Inspect results, their recorded workspace state and existing delivery state; existing refresh and staged comment operations, including review/confirm/send | CLI01, CLI04 |
+| `result`, `artifact`, `delivery` | Inspect results, their recorded workspace state and existing delivery state; existing refresh operations | CLI01, CLI04 |
 | `operation` | Look up an existing mutation receipt by service/scope/UUID and reconcile an uncertain command outcome | CLI03 |
 
 CLI03 applies exact-material, revision and scoped retry requirements to every

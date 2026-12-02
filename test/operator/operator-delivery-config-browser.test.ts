@@ -62,7 +62,7 @@ test("Delivery edits exact scopes with keyboard focus, discard, credential inten
       .getByLabel("Action", { exact: true })
       .locator("option")
       .count(),
-    5,
+    4,
   );
   assert.equal(
     await grant(page)
@@ -207,28 +207,31 @@ test("Delivery local errors focus the first field", async (_t, journey) => {
   await savedOutcome(page);
 });
 
-test("a new grant starts in its kind's default mode and can be set to Require approval", async (_t, journey) => {
+test("a new grant starts in its kind's default mode, and its authority can be changed", async (_t, journey) => {
   const { page } = await startSettings(journey, path);
   await page.getByRole("button", { name: "Add grant", exact: true }).click();
   const row = grant(page);
+  const action = row.getByLabel("Action", { exact: true });
   const authority = row.getByLabel("Authority", { exact: true });
-  assert.equal(await authority.inputValue(), "allow");
-  await row.getByLabel("Action", { exact: true }).selectOption("issue.edit");
+  assert.equal(await action.inputValue(), "issue.edit");
   assert.equal(await authority.inputValue(), "approval");
-  await row
-    .getByLabel("Action", { exact: true })
-    .selectOption("project.item.add");
+  // cab no longer posts comments, so the picker offers no comment kind.
+  assert.equal(
+    await action.locator('option[value="issue.comment"]').count(),
+    0,
+  );
+  await action.selectOption("project.item.add");
   assert.equal(await authority.inputValue(), "allow");
-  await row.getByLabel("Action", { exact: true }).selectOption("issue.comment");
-  assert.equal(await authority.inputValue(), "allow");
+  await action.selectOption("issue.edit");
+  assert.equal(await authority.inputValue(), "approval");
   await row.getByLabel("Repository", { exact: true }).selectOption("R_atlas");
-  await authority.selectOption("approval");
+  await authority.selectOption("allow");
   const sent = body(page);
   await save(page).click();
   assert.deepEqual(((await sent).grants as unknown[]).at(-1), {
-    action: "issue.comment",
+    action: "issue.edit",
     repositoryId: "R_atlas",
-    mode: "approval",
+    mode: "allow",
   });
   await savedOutcome(page);
 });
@@ -244,7 +247,7 @@ test("Delivery opaque rows are kept by default, removable and restored by Discar
     expectedVersion: f.service.delivery().configuration(ids.atlas).version,
     credentialRef: `env:${hidden}`,
     grants: [
-      { action: "issue.comment", repositoryId: hidden, mode: "approval" },
+      { action: "issue.create", repositoryId: hidden, mode: "approval" },
       {
         action: "issue.edit",
         repositoryId: "R_atlas",
@@ -360,7 +363,7 @@ test("Delivery requires refresh and discard for a legacy kept grant draft", asyn
     expectedVersion: f.service.delivery().configuration(ids.atlas).version,
     credentialRef: `env:${hidden}`,
     grants: [
-      { action: "issue.comment", repositoryId: hidden, mode: "approval" },
+      { action: "issue.create", repositoryId: hidden, mode: "approval" },
     ],
   });
   await page.route("**/projects/*/configuration", async (route) => {
