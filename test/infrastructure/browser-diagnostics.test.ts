@@ -566,7 +566,10 @@ browserTest(
 );
 
 for (const reported of [true, false])
-  test(`a hung journey ${reported ? "names its last reported step" : "that reports no step keeps the plain"} execution timeout`, async () => {
+  test(`a hung journey ${reported ? "names its last reported step" : "that reports no step keeps the plain"} execution timeout`, async (t) => {
+    // The mocked clock makes the step's age exact; the real 50 ms timer still fires.
+    let now = 0;
+    t.mock.method(performance, "now", () => now);
     const root = await mkdtemp(join(tmpdir(), "cab-step-diagnostics-"));
     const saved = new Map<string, string>();
     try {
@@ -575,6 +578,7 @@ for (const reported of [true, false])
         "synthetic hung journey",
         async (journey) => {
           if (reported) journey.step("restored view source");
+          now = 1000;
           await new Promise<never>(() => undefined);
         },
         {
@@ -595,13 +599,13 @@ for (const reported of [true, false])
       if (reported) {
         assert.match(
           failure.message,
-          /^execution: timed-out after \d+ ms \(last step "restored view source" reported \d+ ms earlier\)$/,
+          /^execution: timed-out after \d+ ms \(last step "restored view source" reported 1000 ms earlier\)$/,
         );
         assert.equal(
           manifest.phases.execution.lastStep.name,
           "restored view source",
         );
-        assert.ok(manifest.phases.execution.lastStep.ageMs >= 25);
+        assert.equal(manifest.phases.execution.lastStep.ageMs, 1000);
       } else {
         assert.match(failure.message, /^execution: timed-out after \d+ ms$/);
         assert.equal("lastStep" in manifest.phases.execution, false);

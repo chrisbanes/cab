@@ -37,6 +37,11 @@ const setViewingReference = async (page: Page) => {
 };
 /** The journey's current phase, named in a failure so a recurrence says where it stopped. */
 let phase = "fixture and sign-in";
+/** Also reports the phase to the harness, which names it when the execution budget fires. */
+function enterPhase(j: BrowserJourney, name: string) {
+  phase = name;
+  j.step(name);
+}
 async function changesSinceViewedJourney(_t: TestContext, j: BrowserJourney) {
   const previousSource = process.env.FIXTURE_SOURCE;
   process.env.FIXTURE_SOURCE = "offline-comment-source-value";
@@ -167,7 +172,7 @@ async function changesSinceViewedJourney(_t: TestContext, j: BrowserJourney) {
         projectId,
       ),
   );
-  phase = "viewing reference";
+  enterPhase(j, "viewing reference");
   // A viewing reference needs a result to view.
   seedTaskResult(f, taskId, String(lead?.id), "Recorded fixture result", {
     sourceId: f.service.taskReview().sources(taskId).at(-1)!.sourceId,
@@ -266,7 +271,7 @@ async function changesSinceViewedJourney(_t: TestContext, j: BrowserJourney) {
   );
   issue.body = "Supplied GitHub brief";
   await f.service.refreshGitHub();
-  phase = "restored view source";
+  enterPhase(j, "restored view source");
   // The viewing reference names the latest result's source, so the restored view needs a result on it.
   seedTaskResult(f, taskId, String(lead?.id), "Result on the restored source", {
     sourceId: f.service.taskReview().sources(taskId).at(-1)!.sourceId,
@@ -468,7 +473,7 @@ async function changesSinceViewedJourney(_t: TestContext, j: BrowserJourney) {
     releaseView();
     removeObservers();
   }, "source-segment.release");
-  phase = "source refresh routes";
+  enterPhase(j, "source refresh routes");
   // Keeps a route registered while each `times: 1` route below expires. Otherwise
   // Playwright turns request interception off as the follow-up task GET starts, the
   // likely cause of a CI run where that GET never produced a request event.
@@ -657,7 +662,7 @@ async function changesSinceViewedJourney(_t: TestContext, j: BrowserJourney) {
   await page
     .getByText(/source comparison unknown; current source state unavailable/)
     .waitFor({ state: "attached" });
-  phase = "failed refresh";
+  enterPhase(j, "failed refresh");
   // The failed refresh speaks even though an earlier viewing-reference outcome is still set.
   await page
     .getByText("Source refresh failed. Last successful source retained.", {
@@ -719,7 +724,7 @@ async function changesSinceViewedJourney(_t: TestContext, j: BrowserJourney) {
     })
     .evaluate((el) => (el as HTMLElement).click());
   await page.getByText(/source unchanged/).waitFor({ state: "attached" });
-  phase = "delayed task read";
+  enterPhase(j, "delayed task read");
   // A successful observation's delayed task read cannot settle a newer failure.
   let releaseRead!: () => void, enterRead!: () => void, settleRead!: () => void;
   const readBarrier = new Promise<void>((r) => (releaseRead = r)),
@@ -774,7 +779,7 @@ async function changesSinceViewedJourney(_t: TestContext, j: BrowserJourney) {
   await refreshSource();
   await page.getByText(/source unchanged/).waitFor({ state: "attached" });
 
-  phase = "delayed provider completion";
+  enterPhase(j, "delayed provider completion");
   // A delayed provider completion itself must also belong to the current attempt.
   let releaseProvider!: () => void,
     enterProvider!: () => void,
@@ -843,7 +848,7 @@ async function changesSinceViewedJourney(_t: TestContext, j: BrowserJourney) {
   assert.equal(await page.getByText(/source comparison pending/).count(), 0);
 }
 test("changes since viewed track partial, unchanged and changed sources and the restored view source against the viewing reference", async (t, j) => {
-  phase = "fixture and sign-in";
+  enterPhase(j, "fixture and sign-in");
   await changesSinceViewedJourney(t, j).catch((error: unknown) => {
     throw new Error(
       `Stopped in phase "${phase}": ${error instanceof Error ? error.message : String(error)}`,
