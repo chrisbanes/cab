@@ -465,6 +465,31 @@ test("a Claude preflight reason keeps work queued without admission, then the ne
           '["arr"]',
     ),
   );
+  // At escalate-auto-review the turn also asks the reviewer to decide each connector call.
+  const before = runtimes.codex.startTurnArgs.length;
+  execute({
+    type: "project.configure",
+    projectId,
+    expectedVersion: Number(service.domain().project(projectId).version),
+    paused: false,
+    sandbox: "escalate-auto-review",
+  });
+  const reviewedTask = randomUUID();
+  execute({
+    type: "task.create",
+    projectId,
+    taskId: reviewedTask,
+    title: "Codex reviewed",
+    outcome: "Codex lead",
+    ready: true,
+  });
+  await service.provisionTask(reviewedTask);
+  await waitUntil(() => runtimes.codex.startTurnArgs.length > before, describe);
+  const reviewed = runtimes.codex.startTurnArgs[before]?.[3] as
+    | { mcpServers?: unknown; mcpReview?: unknown }
+    | undefined;
+  assert.deepEqual(reviewed?.mcpServers, ["arr"]);
+  assert.equal(reviewed?.mcpReview, true);
 });
 
 const T6_NAME = "FIXTURE_CLAUDE_T6_TOKEN_REF";

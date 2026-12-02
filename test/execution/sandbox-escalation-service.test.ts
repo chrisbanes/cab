@@ -852,6 +852,39 @@ test("a reviewer approval is recorded with its risk, rationale, exit code and du
   });
 });
 
+test("a Codex connector call review is recorded on the task like a command review", async (t) => {
+  const s = await autoReviewTask(t);
+  const approved = await s.review("approved", { command: "arr/arr_status" });
+  const { reviewId: _reviewId, ...target } = approved;
+  // A connector call has no exit code.
+  s.runtime.emitReview({
+    kind: "itemCompleted",
+    target,
+    exitCode: null,
+    durationMs: 40,
+  });
+  const denied = await s.review("denied", {
+    command: "arr/radarr_delete_queue_item",
+  });
+  await s.settled();
+  assert.deepEqual(
+    storeOf(s.f.service)
+      .sandboxReviews(s.seeded.taskId)
+      .map((r) => [r.command, r.decider, r.status, r.exitCode, r.durationMs]),
+    [
+      ["arr/arr_status", "reviewer", "approved", null, 40],
+      ["arr/radarr_delete_queue_item", "reviewer", "denied", null, null],
+    ],
+  );
+  // Its denial offers the same advisory overrule as a command's.
+  const [approval] = await s.approvals();
+  assert.equal(approval?.action, "sandbox.overrule");
+  assert.equal(
+    s.reviewRecord(denied)?.overrule?.interactionId,
+    approval?.interactionId,
+  );
+});
+
 test("a review bound on arrival is recorded with its command result even when the turn completes before the write", async (t) => {
   const s = await autoReviewTask(t);
   // Hold the review queue, as a slow workspace Git read or an earlier write would.

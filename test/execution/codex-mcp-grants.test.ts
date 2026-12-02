@@ -146,10 +146,11 @@ async function withRuntime(
   }
 }
 
-const settings = (mcpServers?: string[]) => ({
+const settings = (mcpServers?: string[], mcpReview?: boolean) => ({
   model: null,
   reasoningEffort: null,
   ...(mcpServers ? { mcpServers } : {}),
+  ...(mcpReview ? { mcpReview } : {}),
 });
 
 test("a Codex thread gets only its granted servers, without their tools that send or delete", async () => {
@@ -404,6 +405,74 @@ test("a loaded thread offering a granted server's tool the listing no longer sho
     },
     ["radarr_search", "radarr_get_queue"],
   );
+});
+
+test("with reviewed connector calls a granted server asks for approval and keeps every listed tool", async () => {
+  await withRuntime("apply", async (runtime, root, requests) => {
+    await runtime.startThread(root, [], settings(["arr"], true));
+    await runtime.startThread(root, [], settings(["arr"]));
+    const [reviewed, approved] = requests()
+      .filter((r) => r.method === "thread/start")
+      .map(
+        (r) =>
+          (r.params.config?.mcp_servers as { arr?: unknown } | undefined)?.arr,
+      );
+    assert.deepEqual(reviewed, {
+      enabled_tools: ["radarr_search", "radarr_delete_queue_item"],
+      default_tools_approval_mode: "prompt",
+    });
+    // Without review the grant is the approval and the name rule still withholds.
+    assert.deepEqual(approved, {
+      enabled_tools: ["radarr_search"],
+      default_tools_approval_mode: "approve",
+    });
+  });
+});
+
+test("a loaded thread resumed for the other review setting is unloaded and resumed once", async () => {
+  await withRuntime("apply", async (runtime, root, requests) => {
+    const threadId = await runtime.startThread(
+      root,
+      [],
+      settings(["arr"], true),
+    );
+    // Same setting: the loaded thread already matches.
+    await runtime.resumeThread(threadId, [], settings(["arr"], true), root);
+    // Another level: reloaded so its servers approve again, then kept.
+    await runtime.resumeThread(threadId, [], settings(["arr"]), root);
+    await runtime.resumeThread(threadId, [], settings(["arr"]), root);
+    // Back to review: reloaded once more.
+    await runtime.resumeThread(threadId, [], settings(["arr"], true), root);
+    assert.deepEqual(
+      requests()
+        .map((r) => r.method)
+        .filter((method) => method.startsWith("thread/")),
+      [
+        "thread/start",
+        "thread/resume",
+        "thread/resume",
+        "thread/unsubscribe",
+        "thread/resume",
+        "thread/resume",
+        "thread/resume",
+        "thread/unsubscribe",
+        "thread/resume",
+      ],
+    );
+  });
+});
+
+test("with reviewed connector calls an ungranted, plugin or apps server is still refused after start", async () => {
+  await withRuntime("ignore", async (runtime, root, requests) => {
+    await assert.rejects(
+      runtime.startThread(root, [], settings(["arr"], true)),
+      (error) =>
+        error instanceof McpGrantRefusedError &&
+        JSON.stringify(error.servers) ===
+          '["homeassistant","event-stream","codex_apps"]',
+    );
+    assert.equal(requests().at(-1)?.method, "thread/unsubscribe");
+  });
 });
 
 test("a grant refusal bounds its server list", () => {

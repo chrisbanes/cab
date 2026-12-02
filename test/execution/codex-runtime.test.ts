@@ -4080,9 +4080,12 @@ function escalationFakeRuntime() {
     "    write({ id: message.id, result: { turn: { id: turnId } } });",
     "    const base = { threadId: 'thread-1', turnId };",
     "    const review = (reviewId, status, targetItemId, action) => { const p = { ...base, reviewId, targetItemId, action: action ?? { type: 'command', source: 'shell', command: 'node chromium.mjs', cwd: message.params.cwd } }; write({ method: 'item/autoApprovalReview/started', params: { ...p, startedAtMs: 1, review: { status: 'inProgress', riskLevel: null, userAuthorization: null, rationale: null } } }); write({ method: 'item/autoApprovalReview/completed', params: { ...p, startedAtMs: 1, completedAtMs: 2, decisionSource: 'agent', review: { status, riskLevel: status === 'approved' ? 'low' : 'high', userAuthorization: 'unknown', rationale: 'because ' + status } } }); };",
+    "    const mcp = (toolName) => ({ type: 'mcpToolCall', server: 'arr', toolName, connectorId: null, connectorName: null, toolTitle: null });",
+    "    if (prompt === 'review-mcp') { review('rv-' + turns, 'approved', 'mcp-' + turns, mcp('arr_status')); write({ method: 'item/completed', params: { ...base, item: { id: 'mcp-' + turns, type: 'mcpToolCall', server: 'arr', tool: 'arr_status', status: 'completed', durationMs: 40, result: 'OUTPUT_SENTINEL' } } }); review('rv-x' + turns, 'approved', null, mcp('radarr_search')); finish(turnId); }",
+    "    if (prompt === 'review-mcp-other') { review('rv-' + turns, 'approved', 'mcp-' + turns, { type: 'mcpToolCall', server: 'arr' }); finish(turnId); }",
     "    const ran = (itemId) => write({ method: 'item/completed', params: { ...base, item: { id: itemId, type: 'commandExecution', status: 'completed', exitCode: 0, durationMs: 50, aggregatedOutput: 'OUTPUT_SENTINEL' } } });",
     "    if (prompt === 'review-approve') { review('rv-' + turns, 'approved', 'item-' + turns); ran('item-' + turns); finish(turnId); }",
-    "    if (prompt.startsWith('review-deny')) { review('rv-' + turns, 'denied', 'item-' + turns); denied = { turnId, review, ran, prompt }; if (prompt === 'review-deny-end') finish(turnId); if (prompt === 'review-deny-crash') setTimeout(() => process.exit(1), 50); }",
+    "    if (prompt.startsWith('review-deny')) { if (prompt === 'review-deny-mcp') review('rv-' + turns, 'denied', null, mcp('radarr_delete_queue_item')); else review('rv-' + turns, 'denied', 'item-' + turns); denied = { turnId, review, ran, prompt }; if (prompt === 'review-deny-end') finish(turnId); if (prompt === 'review-deny-crash') setTimeout(() => process.exit(1), 50); }",
     "    if (prompt === 'review-other') { review('rv-' + turns, 'approved', null, { type: 'networkAccess', target: 'x', host: 'x', protocol: 'https', port: 443 }); finish(turnId); }",
     "    if (prompt === 'review-relative') { review('rv-' + turns, 'denied', 'item-' + turns, { type: 'command', source: 'shell', command: 'node chromium.mjs', cwd: 'subdir' }); finish(turnId); }",
     "    if (prompt === 'review-overlap') { review('rv-' + turns, 'approved', 'item-' + turns); ran('item-' + turns); finish(turnId); }",
@@ -4297,6 +4300,166 @@ test("reviews cab did not ask for, of other actions, without a target or of anot
       unexpected.every((u) => u.method.startsWith("item/autoApprovalReview/")),
     );
     assert.deepEqual([...new Set(unexpected.map((u) => u.turnId))], turns);
+  } finally {
+    await cleanup();
+  }
+});
+
+test("a turn sends the connector review policy only at auto-review with reviewed connector calls", async () => {
+  const { root, runtime, messages, cleanup } = escalationFakeRuntime();
+  const reviewed = { model: null, reasoningEffort: null, mcpReview: true };
+  try {
+    await bounded(runtime.start(), 3000);
+    await bounded(runtime.startThread(root), 3000);
+    for (const [settings, policy] of [
+      [reviewed, autoReviewPolicy],
+      [reviewed, escalationPolicy],
+      [undefined, autoReviewPolicy],
+      [reviewed, undefined],
+    ] as const) {
+      await bounded(
+        runtime.startTurn("thread-1", root, "plain", settings, policy),
+        3000,
+      );
+      // A resume reports the persisted policy, which is accepted.
+      await bounded(runtime.resumeThread("thread-1", []), 3000);
+    }
+    const policies = messages()
+      .filter((m) => m.method === "turn/start")
+      .map((m) => (m.params as Record<string, unknown>).approvalPolicy);
+    const granular = (mcp_elicitations: boolean) => ({
+      granular: {
+        sandbox_approval: true,
+        rules: false,
+        mcp_elicitations,
+        skill_approval: false,
+        request_permissions: false,
+      },
+    });
+    assert.deepEqual(policies, [
+      granular(true),
+      granular(false),
+      granular(false),
+      "never",
+    ]);
+  } finally {
+    await cleanup();
+  }
+});
+
+test("a connector call review is emitted as server/tool in the workspace root, with its item's completion, never its output", async () => {
+  const { root, runtime, cleanup } = escalationFakeRuntime();
+  const events: Array<Record<string, unknown>> = [];
+  const unexpected: Array<{ method: string }> = [];
+  runtime.onUnexpectedRequest((request) => unexpected.push(request));
+  runtime.onSandboxReview((event) =>
+    events.push(event as unknown as Record<string, unknown>),
+  );
+  try {
+    await bounded(runtime.start(), 3000);
+    await bounded(runtime.startThread(root), 3000);
+    const turnId = await bounded(
+      runtime.startTurn(
+        "thread-1",
+        root,
+        "review-mcp",
+        undefined,
+        autoReviewPolicy,
+      ),
+      3000,
+    );
+    await eventually(() => events.length === 5);
+    const target = {
+      runtimeGeneration: runtime.currentUserInputGeneration(),
+      threadId: "thread-1",
+      turnId,
+    };
+    const review = (reviewId: string, targetItemId: string, tool: string) => ({
+      kind: "review",
+      identity: { ...target, reviewId, targetItemId },
+      command: `arr/${tool}`,
+      cwd: root,
+      status: "approved",
+      riskLevel: "low",
+      rationale: "because approved",
+      overrulable: false,
+    });
+    assert.deepEqual(events.slice(1, 5), [
+      review("rv-1", "mcp-1", "arr_status"),
+      {
+        kind: "itemCompleted",
+        target: { ...target, targetItemId: "mcp-1" },
+        exitCode: null,
+        durationMs: 40,
+      },
+      {
+        ...review("rv-x1", "rv-x1", "radarr_search"),
+        status: "inProgress",
+        riskLevel: null,
+        rationale: null,
+      },
+      // With no target item, the review id is its target and no item completes it.
+      review("rv-x1", "rv-x1", "radarr_search"),
+    ]);
+    assert.ok(!JSON.stringify(events).includes("OUTPUT_SENTINEL"));
+    assert.deepEqual(unexpected, []);
+    // A connector action missing its tool is still unexpected.
+    await bounded(
+      runtime.startTurn(
+        "thread-1",
+        root,
+        "review-mcp-other",
+        undefined,
+        autoReviewPolicy,
+      ),
+      3000,
+    );
+    await eventually(() => unexpected.length === 2);
+    assert.equal(events.length, 5);
+  } finally {
+    await cleanup();
+  }
+});
+
+test("a connector call denial is overrulable while its turn runs", async () => {
+  const { root, runtime, messages, cleanup } = escalationFakeRuntime();
+  const events: Array<Record<string, unknown>> = [];
+  runtime.onSandboxReview((event) =>
+    events.push(event as unknown as Record<string, unknown>),
+  );
+  try {
+    await bounded(runtime.start(), 3000);
+    await bounded(runtime.startThread(root), 3000);
+    await bounded(
+      runtime.startTurn(
+        "thread-1",
+        root,
+        "review-deny-mcp",
+        undefined,
+        autoReviewPolicy,
+      ),
+      3000,
+    );
+    await eventually(() => events.length === 2);
+    const denial = events[1] as {
+      identity: Parameters<CodexRuntime["overruleSandboxDenial"]>[0];
+      command: string;
+      status: string;
+      overrulable: boolean;
+    };
+    assert.equal(denial.command, "arr/radarr_delete_queue_item");
+    assert.equal(denial.status, "denied");
+    assert.equal(denial.overrulable, true);
+    assert.equal(await runtime.overruleSandboxDenial(denial.identity), true);
+    const [sent] = messages().filter(
+      (m) => m.method === "thread/approveGuardianDeniedAction",
+    );
+    assert.ok(sent);
+    assert.equal(
+      (sent.params as { event: { action: { type: string } } }).event.action
+        .type,
+      "mcpToolCall",
+    );
   } finally {
     await cleanup();
   }
