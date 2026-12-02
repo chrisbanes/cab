@@ -7403,6 +7403,7 @@ export class StandaloneService {
       const { coordination } = this.started();
       const interactionId = coordination.recordSandboxEscalation({
         identity: event.identity,
+        ...(event.actionKind ? { actionKind: event.actionKind } : {}),
         command: event.command,
         cwd: this.escalationCwd(taskId, event.cwd),
         reason: event.reason,
@@ -7623,6 +7624,7 @@ export class StandaloneService {
     const record = coordination.recordSandboxReview({
       identity: event.identity,
       binding,
+      ...(event.actionKind ? { actionKind: event.actionKind } : {}),
       command: event.command,
       cwd,
       // Read once, when the review is first recorded.

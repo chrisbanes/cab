@@ -1289,7 +1289,11 @@ export class ClaudeRuntime implements Runtime {
       }
       // A flagged call the classifier left undecided goes to the operator, as at escalate-approval.
       const reviewed = turn.reviewed.get(toolUseID);
-      if (toolName === "Bash" && reviewed && !reviewed.routed) {
+      if (
+        reviewed &&
+        !reviewed.routed &&
+        (reviewed.connectorTool ?? "Bash") === toolName
+      ) {
         reviewed.routed = true;
         const refusal = await this.holdEscalation(
           turn,
@@ -1297,6 +1301,7 @@ export class ClaudeRuntime implements Runtime {
           reviewed.cwd,
           reviewed.fields,
           signal,
+          reviewed.connectorTool,
         );
         return refusal === undefined
           ? { behavior: "allow", updatedInput: toolInput }
@@ -1958,8 +1963,13 @@ export class ClaudeRuntime implements Runtime {
     cwd: string | undefined,
     fields: Record<string, unknown>,
     signal: AbortSignal | undefined,
+    /** Set for a connector call: the tool's full name is its subject. */
+    connectorTool?: string,
   ): Promise<string | undefined> {
-    const refused = "Commands never run outside the sandbox";
+    const refused = connectorTool
+      ? `${connectorTool} was not decided`
+      : "Commands never run outside the sandbox";
+    const command = connectorTool ?? fields.command;
     if (!turn.autoConfirmed)
       return "Claude Code has not confirmed auto permission mode";
     const identity = nativeInputEndpointIdentitySchema.safeParse({
@@ -1970,7 +1980,7 @@ export class ClaudeRuntime implements Runtime {
       itemId: toolUseId,
     });
     if (
-      typeof fields.command !== "string" ||
+      typeof command !== "string" ||
       !identity.success ||
       turn.escalations.has(toolUseId) ||
       turn.abort.signal.aborted ||
@@ -1992,10 +2002,13 @@ export class ClaudeRuntime implements Runtime {
       !this.emitEscalation({
         kind: "requested",
         identity: identity.data,
-        command: fields.command,
+        ...(connectorTool ? { actionKind: "connector" as const } : {}),
+        command,
         cwd: cwd ?? turn.workspace[0] ?? "",
         reason:
-          typeof fields.description === "string" ? fields.description : null,
+          !connectorTool && typeof fields.description === "string"
+            ? fields.description
+            : null,
       })
     ) {
       turn.escalations.delete(toolUseId);
@@ -2023,7 +2036,9 @@ export class ClaudeRuntime implements Runtime {
         durationMs: null,
       });
     return decision === "decline"
-      ? "The operator declined running this command outside the sandbox"
+      ? connectorTool
+        ? "The operator declined this connector call"
+        : "The operator declined running this command outside the sandbox"
       : "The escalation ended before an answer";
   }
 
@@ -2093,6 +2108,7 @@ export class ClaudeRuntime implements Runtime {
       this.sandboxReview?.({
         kind: "review",
         identity: { ...target, reviewId: toolUseId },
+        ...(call.connectorTool ? { actionKind: "connector" as const } : {}),
         command: call.connectorTool ?? String(call.fields.command),
         cwd: call.cwd ?? turn.workspace[0] ?? "",
         status: decision.status,

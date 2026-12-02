@@ -759,7 +759,7 @@ test(
     );
     const execution = page.locator("section#execution");
     await execution
-      .getByRole("heading", { name: "Sandbox escalations" })
+      .getByRole("heading", { name: "Escalations and reviews" })
       .waitFor();
     const row = execution.locator("[data-escalation=approved]");
     await row
@@ -875,7 +875,7 @@ test(
     );
     const execution = page.locator("section#execution");
     await execution
-      .getByRole("heading", { name: "Sandbox escalations" })
+      .getByRole("heading", { name: "Escalations and reviews" })
       .waitFor();
     const approved = execution.locator("[data-review=approved]");
     await approved

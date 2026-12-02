@@ -560,7 +560,7 @@ function SandboxEscalations({
   ].sort((a, b) => a.at - b.at);
   return (
     <section aria-labelledby="execution-escalations">
-      <h4 id="execution-escalations">Sandbox escalations</h4>
+      <h4 id="execution-escalations">Escalations and reviews</h4>
       <ol className="execution-list">{entries.map((e) => e.item)}</ol>
     </section>
   );

@@ -5,6 +5,7 @@ import {
   workspaceMaintenanceReasons,
 } from "../core/inbox-lifecycle.js";
 import {
+  sandboxActionKindSchema,
   sandboxLevelSchema,
   sandboxReviewRiskSchema,
 } from "../core/sandbox-level.js";
@@ -1572,6 +1573,8 @@ const result = z
 const sandboxEscalationSchema = z
   .object({
     interactionId: uuid,
+    /** A connector call's command is its tool's name. */
+    actionKind: sandboxActionKindSchema.default("command"),
     command: safeText,
     /** The command, cwd or reason was cut to fit the approval limit. */
     truncated: z.boolean(),
@@ -1601,6 +1604,8 @@ const sandboxEscalationSchema = z
 const sandboxReviewSchema = z
   .object({
     reviewId: text.min(1),
+    /** A connector call's command is its tool's name. */
+    actionKind: sandboxActionKindSchema.default("command"),
     command: safeText,
     /** The command, cwd or rationale was cut to its recorded limit. */
     truncated: z.boolean(),

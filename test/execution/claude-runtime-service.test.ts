@@ -1407,6 +1407,7 @@ async function claudeEscalation(
   scripts: Script[],
   expiryMs?: number,
   level: "escalate-approval" | "escalate-auto-review" = "escalate-approval",
+  connectorTools?: string[],
 ) {
   const run = await claudeServiceRun(t, scripts, {
     selfTest: true,
@@ -1420,6 +1421,14 @@ async function claudeEscalation(
     expectedVersion: Number(run.service.domain().project(projectId).version),
     sandbox: level,
   });
+  if (connectorTools)
+    run.execute({
+      type: "profile.configure",
+      profileId: worker,
+      expectedVersion: Number(run.service.domain().profile(worker).version),
+      connectorTools,
+      expectedConnectorTools: [],
+    });
   const { taskId, workId } = await run.claudeTask(projectId, worker);
   const api = new OperatorApi(run.service, [run.root]);
   const approvals = async () =>
@@ -1724,6 +1733,70 @@ test("at escalate-auto-review a Claude call the classifier leaves undecided foll
     [["node chromium.mjs", "expiry", "decline"]],
   );
   // An operator escalation is not a classifier decision.
+  assert.deepEqual(await run.reviews(), []);
+});
+
+test("at escalate-auto-review a listed connector call the classifier leaves undecided reaches the Inbox as a connector call", {
+  skip: slashTmpDenied(),
+}, async (t) => {
+  const tool = "mcp__claude_ai_Google_Calendar__list_calendars";
+  const asked: unknown[] = [];
+  let headline: string | undefined;
+  let decided: Promise<unknown> = Promise.resolve();
+  let run!: Awaited<ReturnType<typeof claudeEscalation>>;
+  run = await claudeEscalation(
+    t,
+    [
+      async function* (session) {
+        yield init(sessionOf(session), "auto");
+        await session.hook(tool, {}, "toolu_connector");
+        const pending = session.canUseTool(tool, {}, "toolu_connector");
+        decided = (async () => {
+          await waitUntil(
+            () =>
+              run.service
+                .coordinationView()
+                .readTask(run.taskId)
+                .approvals.some((a) => a.status === "open"),
+            run.describe,
+          );
+          const api = new OperatorApi(run.service, [run.root]);
+          const [approval] = await run.approvals();
+          headline = (
+            (await api.readInbox()).data.items.find(
+              (i: { id: string }) => i.id === approval?.interactionId,
+            ) as { headline?: string } | undefined
+          )?.headline;
+          return run.decide("approved");
+        })();
+        asked.push(await pending);
+        yield result(sessionOf(session));
+      },
+    ],
+    undefined,
+    "escalate-auto-review",
+    [tool],
+  );
+  await waitUntil(
+    () => run.intent(run.workId)?.state === "completed",
+    run.describe,
+  );
+  await decided;
+  {
+    const base = run.intent(run.workId)?.workspace;
+    t.after(() => releaseTemporaryBase(base));
+  }
+  assert.equal(headline, "Call a connector tool");
+  assert.equal((asked[0] as { behavior: string }).behavior, "allow");
+  assert.deepEqual(
+    (await run.escalations()).map((e) => [
+      e.actionKind,
+      e.command,
+      e.decider,
+      e.decision,
+    ]),
+    [["connector", tool, "operator", "accept"]],
+  );
   assert.deepEqual(await run.reviews(), []);
 });
 

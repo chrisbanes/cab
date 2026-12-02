@@ -107,11 +107,13 @@ class EscalationRuntime extends OperatorFixtureRuntime {
     cwd: string,
     command = "node chromium.mjs escalated",
     reason = "needs host Chromium",
+    actionKind?: "connector",
   ) {
     this.pending.set(nativeEndpointKey(identity), identity);
     const taken = this.emit({
       kind: "requested",
       identity,
+      ...(actionKind ? { actionKind } : {}),
       command,
       cwd,
       reason,
@@ -219,9 +221,13 @@ async function escalationTask(
     at = identity(),
     command?: string,
     reason?: string,
+    actionKind?: "connector",
   ) => {
     const known = new Set((await approvals()).map((a) => a.interactionId));
-    assert.equal(runtime.request(at, worktree, command, reason), true);
+    assert.equal(
+      runtime.request(at, worktree, command, reason, actionKind),
+      true,
+    );
     // Approvals of the same second sort by id, so the new one is found by id, not position.
     const fresh = () =>
       f.service
@@ -273,13 +279,21 @@ async function escalationTask(
       identity: at = reviewIdentity(),
       cwd = worktree,
       command = "node chromium.mjs reviewed",
+      actionKind,
     }: {
       identity?: SandboxReviewIdentity;
       cwd?: string;
       command?: string;
+      actionKind?: "connector";
     } = {},
   ) => {
-    const base = { kind: "review" as const, identity: at, command, cwd };
+    const base = {
+      kind: "review" as const,
+      identity: at,
+      ...(actionKind ? { actionKind } : {}),
+      command,
+      cwd,
+    };
     runtime.emitReview({
       ...base,
       status: "inProgress",
@@ -693,6 +707,7 @@ test("the task read and cab task get show each escalation's command, decision, e
     [
       {
         interactionId: approved.approval.interactionId,
+        actionKind: "command",
         command: "node chromium.mjs escalated",
         truncated: false,
         cwd: s.shownCwd,
@@ -713,6 +728,7 @@ test("the task read and cab task get show each escalation's command, decision, e
       },
       {
         interactionId: declined.approval.interactionId,
+        actionKind: "command",
         command: "node chromium.mjs escalated",
         truncated: false,
         cwd: s.shownCwd,
@@ -733,6 +749,7 @@ test("the task read and cab task get show each escalation's command, decision, e
       },
       {
         interactionId: withheld.approval.interactionId,
+        actionKind: "command",
         command: null,
         truncated: false,
         cwd: null,
@@ -854,7 +871,10 @@ test("a reviewer approval is recorded with its risk, rationale, exit code and du
 
 test("a Codex connector call review is recorded on the task like a command review", async (t) => {
   const s = await autoReviewTask(t);
-  const approved = await s.review("approved", { command: "arr/arr_status" });
+  const approved = await s.review("approved", {
+    command: "arr/arr_status",
+    actionKind: "connector",
+  });
   const { reviewId: _reviewId, ...target } = approved;
   // A connector call has no exit code.
   s.runtime.emitReview({
@@ -865,15 +885,50 @@ test("a Codex connector call review is recorded on the task like a command revie
   });
   const denied = await s.review("denied", {
     command: "arr/radarr_delete_queue_item",
+    actionKind: "connector",
   });
+  await s.review("approved");
   await s.settled();
   assert.deepEqual(
     storeOf(s.f.service)
       .sandboxReviews(s.seeded.taskId)
-      .map((r) => [r.command, r.decider, r.status, r.exitCode, r.durationMs]),
+      .map((r) => [
+        r.actionKind,
+        r.command,
+        r.decider,
+        r.status,
+        r.exitCode,
+        r.durationMs,
+      ]),
     [
-      ["arr/arr_status", "reviewer", "approved", null, 40],
-      ["arr/radarr_delete_queue_item", "reviewer", "denied", null, null],
+      ["connector", "arr/arr_status", "reviewer", "approved", null, 40],
+      [
+        "connector",
+        "arr/radarr_delete_queue_item",
+        "reviewer",
+        "denied",
+        null,
+        null,
+      ],
+      [
+        "command",
+        "node chromium.mjs reviewed",
+        "reviewer",
+        "approved",
+        null,
+        null,
+      ],
+    ],
+  );
+  // The task read names each decision's kind.
+  assert.deepEqual(
+    ((await s.api.readTask(s.seeded.taskId)).data.sandboxReviews ?? []).map(
+      (r) => [r.actionKind, r.command],
+    ),
+    [
+      ["connector", "arr/arr_status"],
+      ["connector", "arr/radarr_delete_queue_item"],
+      ["command", "node chromium.mjs reviewed"],
     ],
   );
   // Its denial offers the same advisory overrule as a command's.
@@ -882,6 +937,54 @@ test("a Codex connector call review is recorded on the task like a command revie
   assert.equal(
     s.reviewRecord(denied)?.overrule?.interactionId,
     approval?.interactionId,
+  );
+});
+
+test("a connector call escalation becomes a Call a connector tool approval; approve answers accept once, decline refuses it", async (t) => {
+  const s = await escalationTask(t);
+  const { identity, approval } = await s.escalate(
+    undefined,
+    "arr/radarr_delete_queue_item",
+    "",
+    "connector",
+  );
+  assert.equal(approval.action, "sandbox.escalate");
+  assert.equal(
+    (
+      (await s.api.readInbox()).data.items.find(
+        (i: { id: string }) => i.id === approval.interactionId,
+      ) as { headline?: string } | undefined
+    )?.headline,
+    "Call a connector tool",
+  );
+  await s.decide(approval, "approved");
+  assert.deepEqual(s.runtime.replies, [{ identity, decision: "accept" }]);
+  const declined = await s.escalate(
+    undefined,
+    "arr/radarr_delete_queue_item",
+    "",
+    "connector",
+  );
+  await s.decide(declined.approval, "denied");
+  assert.deepEqual(s.runtime.replies.at(-1), {
+    identity: declined.identity,
+    decision: "decline",
+  });
+  assert.deepEqual(
+    [approval, declined.approval].map((a) => {
+      const r = s.record(a.interactionId);
+      return [r?.actionKind, r?.decider, r?.decision];
+    }),
+    [
+      ["connector", "operator", "accept"],
+      ["connector", "operator", "decline"],
+    ],
+  );
+  assert.deepEqual(
+    ((await s.api.readTask(s.seeded.taskId)).data.sandboxEscalations ?? []).map(
+      (e) => e.actionKind,
+    ),
+    ["connector", "connector"],
   );
 });
 
@@ -1244,6 +1347,11 @@ test("the task read and cab task get show each reviewer decision with its risk, 
     overrulable: false,
   });
   await s.settled();
+  // A connector call is named as one, with no workspace place.
+  const connector = await s.review("approved", {
+    command: "arr/arr_status",
+    actionKind: "connector",
+  });
   const head = worktreeGit(s.worktree, "rev-parse", "HEAD");
   const workspace = { head, branch: null, dirty: true };
   const reads = async () =>
@@ -1259,6 +1367,7 @@ test("the task read and cab task get show each reviewer decision with its risk, 
       [rationales.reviewId, "approved"],
       [privateRationale.reviewId, "denied"],
       [unfinished.reviewId, "reviewing"],
+      [connector.reviewId, "approved"],
     ],
   );
   const [first, second, third] = before;
@@ -1266,6 +1375,7 @@ test("the task read and cab task get show each reviewer decision with its risk, 
     { ...first, startedAt: 0, reviewedAt: 0, completedAt: 0 },
     {
       reviewId: approved.reviewId,
+      actionKind: "command",
       command: "node chromium.mjs reviewed",
       truncated: false,
       cwd: s.shownCwd,
@@ -1309,6 +1419,7 @@ test("the task read and cab task get show each reviewer decision with its risk, 
     `Review ${multiline.reviewId}: node a.mjs Review forged: line ${place}`,
     `Review ${rationales.reviewId}: node chromium.mjs reviewed ${place} · Approved by the reviewer · low risk · no completion recorded · Rationale: First line Review forged: rationale`,
     `Review ${privateRationale.reviewId}: node chromium.mjs reviewed ${place} · Denied by the reviewer · high risk`,
+    `Review ${connector.reviewId}: arr/arr_status connector call · Approved by the reviewer · low risk · no completion recorded · Rationale: The reviewer approved it`,
   ])
     assert.ok(r.out.includes(line), `${line}\n${r.out}`);
   assert.doesNotMatch(r.out, /PRIVATE REVIEW INSTRUCTIONS/);
@@ -1325,5 +1436,5 @@ test("the task read and cab task get show each reviewer decision with its risk, 
   await s.settled();
   const after = await reads();
   assert.equal(after[1]?.overrule?.outcome, "withdrawn");
-  assert.equal(after.at(-1)?.outcome, "obsolete");
+  assert.equal(after.at(-2)?.outcome, "obsolete");
 });

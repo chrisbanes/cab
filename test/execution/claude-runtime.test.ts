@@ -3429,6 +3429,7 @@ test("at escalate-auto-review a listed claude.ai connector call goes to the clas
     const subject = (id: string) => ({
       kind: "review",
       identity: { ...target(id), reviewId: id },
+      actionKind: "connector",
       command: listed,
       cwd: f.workspace,
       riskLevel: null,

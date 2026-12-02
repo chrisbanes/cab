@@ -858,8 +858,15 @@ function restoreDraftingSchema25(db: DatabaseSync) {
     DROP TABLE drafting_runs_new;`);
 }
 
-/** Undo level 53, which added only each agent's connector tool list. */
+/** Undo level 54, which added only what a sandbox review or escalation decides. */
+function undoSandboxActionKind(db: DatabaseSync) {
+  for (const table of ["sandbox_reviews", "sandbox_escalations"])
+    db.exec(`ALTER TABLE ${table} DROP COLUMN actionKind`);
+}
+
+/** Undo level 54 and level 53, which added only each agent's connector tool list. */
 function undoConnectorTools(db: DatabaseSync) {
+  undoSandboxActionKind(db);
   db.exec("ALTER TABLE profiles DROP COLUMN connectorTools");
 }
 
@@ -1145,6 +1152,8 @@ function restoreRequestSchema21(db: DatabaseSync) {
 
 /** The schema digest each migration level created. Append an entry with every level bump. */
 const SCHEMA_PINS: Record<number, string> = {
+  // What a sandbox review or escalation decides: a command or a connector call.
+  54: "9a6379d62c7e2a4ad3bedf5e0e033dab407a3716db14c5f85968c46f7689be66",
   // The connector tool list column on profiles.
   53: "16869d68e2b47553c1f5cb19d30deea4f76dcb79f7daa1827b1c0865d07ebdbd",
   // Data only: a policy's branch grants and branch prefix are dropped; a refused-push Inbox blocker reads as unpushed.
@@ -2563,6 +2572,22 @@ test("connector tool list migration snapshots level 52 and gives existing agents
     } finally {
       after.close();
     }
+  } finally {
+    dirs.cleanup();
+  }
+});
+
+test("sandbox action kind migration snapshots level 53 and adds the column to reviews and escalations", async () => {
+  const dirs = layout();
+  try {
+    await run(dirs.data, 53);
+    const before = new DatabaseSync(join(dirs.data, "standalone.sqlite"));
+    undoSandboxActionKind(before);
+    before.close();
+    assert.equal(schemaDigest(dirs.data), SCHEMA_PINS[53]);
+    await run(dirs.data);
+    assert.equal(readStartupState(dirs.data)?.snapshot?.from, 53);
+    assert.equal(schemaDigest(dirs.data), SCHEMA_PINS[MIGRATION_LEVEL]);
   } finally {
     dirs.cleanup();
   }

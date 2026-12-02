@@ -37,6 +37,7 @@ import {
   toolSendsOrDeletes,
 } from "../core/connector-tools.js";
 import {
+  type SandboxActionKind,
   type SandboxReviewIdentity,
   sandboxReviewRiskSchema,
   sandboxReviewStatusSchema,
@@ -957,6 +958,8 @@ export type SandboxReviewEvent =
   | {
       kind: "review";
       identity: SandboxReviewIdentity;
+      /** A connector call's subject is its tool's name; absent is a command. */
+      actionKind?: SandboxActionKind;
       command: string;
       cwd: string;
       status: z.infer<typeof sandboxReviewStatusSchema>;
@@ -982,6 +985,8 @@ export type SandboxEscalationEvent =
   | {
       kind: "requested";
       identity: NativeInputEndpointIdentity;
+      /** A connector call's subject is its tool's name; absent is a command. */
+      actionKind?: SandboxActionKind;
       command: string;
       cwd: string;
       reason: string | null;
@@ -1394,6 +1399,7 @@ export class CodexRuntime implements Runtime {
     this.emitReview({
       kind: "review",
       identity,
+      ...(connector?.success ? { actionKind: "connector" as const } : {}),
       command: action.command,
       cwd: action.cwd,
       // A started notification is in progress whatever status it carries.

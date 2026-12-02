@@ -4377,6 +4377,7 @@ test("a connector call review is emitted as server/tool in the workspace root, w
     const review = (reviewId: string, targetItemId: string, tool: string) => ({
       kind: "review",
       identity: { ...target, reviewId, targetItemId },
+      actionKind: "connector",
       command: `arr/${tool}`,
       cwd: root,
       status: "approved",

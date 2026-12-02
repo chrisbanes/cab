@@ -58,6 +58,9 @@ import {
 import { transaction, type Database, widenCheck } from "./store.js";
 import {
   sandboxEscalationAction,
+  connectorCallHeadline,
+  sandboxActionKindSchema,
+  type SandboxActionKind,
   sandboxEscalationHeadline,
   sandboxOverruleAction,
   sandboxOverruleHeadline,
@@ -355,9 +358,11 @@ export type SandboxEscalationRecord = {
   durationMs: number | null;
   durationSource: "runtime" | "service" | null;
   completedAt: number | null;
+  actionKind: SandboxActionKind;
 };
 const sandboxEscalationRecord = (row: Row): SandboxEscalationRecord => ({
   interactionId: String(row.interactionId),
+  actionKind: sandboxActionKindSchema.parse(row.actionKind),
   taskId: String(row.taskId),
   workId: String(row.workId),
   identity: nativeInputEndpointIdentitySchema.parse({
@@ -417,6 +422,7 @@ const reviewLimits = { command: 4096, cwd: 512, rationale: 2048 };
  */
 export type SandboxReviewRecord = {
   identity: SandboxReviewIdentity;
+  actionKind: SandboxActionKind;
   taskId: string;
   workId: string;
   command: string;
@@ -452,6 +458,7 @@ const sandboxReviewRecord = (row: Row): SandboxReviewRecord => {
   const status = sandboxReviewStatusSchema.parse(row.status);
   return {
     identity: sandboxReviewIdentitySchema.parse(row),
+    actionKind: sandboxActionKindSchema.parse(row.actionKind),
     taskId: String(row.taskId),
     workId: String(row.workId),
     command: String(row.command),
@@ -1347,6 +1354,17 @@ export class CoordinationStore {
         this.db.exec(
           "ALTER TABLE coordination_follow_ups ADD COLUMN requester TEXT NOT NULL DEFAULT 'assignment' CHECK(requester IN ('assignment','operator'))",
         );
+      // Level 54: a review or escalation may decide a connector call; earlier rows are commands.
+      // Added here only, so a fresh store and a migrated one have the same schema.
+      for (const table of ["sandbox_reviews", "sandbox_escalations"]) {
+        const columns = this.db
+          .prepare(`PRAGMA table_info(${table})`)
+          .all() as Row[];
+        if (!columns.some((column) => column.name === "actionKind"))
+          this.db.exec(
+            `ALTER TABLE ${table} ADD COLUMN actionKind TEXT NOT NULL DEFAULT 'command' CHECK(actionKind IN ('command','connector'))`,
+          );
+      }
       this.migrateRuntimeQuestionIdentity();
       this.db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS coordination_one_interaction_event
         ON coordination_inbox_events(interactionId) WHERE interactionId IS NOT NULL;`);
@@ -2373,6 +2391,7 @@ export class CoordinationStore {
    */
   recordSandboxEscalation(input: {
     identity: NativeInputEndpointIdentity;
+    actionKind?: SandboxActionKind;
     command: string;
     cwd: string;
     reason: string | null;
@@ -2397,7 +2416,10 @@ export class CoordinationStore {
       if (!binding || Number(binding.draftTurn) === 1)
         throw new Error("Sandbox escalation is not bound to current work");
       const interactionId = this.openInteraction(binding, "approval", {
-        prompt: sandboxEscalationHeadline,
+        prompt:
+          input.actionKind === "connector"
+            ? connectorCallHeadline
+            : sandboxEscalationHeadline,
         action: sandboxEscalationAction,
         target: null,
         materialHash: materialDigest(material),
@@ -2407,8 +2429,8 @@ export class CoordinationStore {
         .prepare(
           `INSERT INTO sandbox_escalations
           (interactionId, taskId, workId, runtimeGeneration, requestId, threadId, turnId,
-            itemId, requestedAt)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            itemId, requestedAt, actionKind)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           interactionId,
@@ -2420,6 +2442,7 @@ export class CoordinationStore {
           identity.turnId,
           identity.itemId,
           Date.now(),
+          input.actionKind ?? "command",
         );
       return interactionId;
     });
@@ -2565,6 +2588,7 @@ export class CoordinationStore {
   recordSandboxReview(input: {
     identity: SandboxReviewIdentity;
     binding: { taskId: string; workId: string };
+    actionKind?: SandboxActionKind;
     command: string;
     cwd: string;
     workspace: {
@@ -2614,8 +2638,8 @@ export class CoordinationStore {
           `INSERT INTO sandbox_reviews
           (runtimeGeneration, threadId, turnId, reviewId, targetItemId, taskId, workId,
             command, cwd, head, branch, dirty, truncated, status, riskLevel, rationale,
-            startedAt, reviewedAt)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            startedAt, reviewedAt, actionKind)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           identity.runtimeGeneration,
@@ -2636,6 +2660,7 @@ export class CoordinationStore {
           rationale,
           now,
           status === "inProgress" ? null : now,
+          input.actionKind ?? "command",
         );
       return this.sandboxReview(identity)!;
     });
