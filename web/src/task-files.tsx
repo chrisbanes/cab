@@ -985,6 +985,13 @@ export function TaskFiles({
   );
   useEffect(() => {
     if (!directory) return;
+    // An effect left pending from an earlier render can run after a navigation has moved on; it
+    // must not consume the new location's focus request, which that location's render handles.
+    if (
+      directoryKey !==
+      JSON.stringify([state.scope, state.path, state.showIgnored])
+    )
+      return;
     const desiredKey =
       state.focusAfterDirectoryKey === directoryKey
         ? state.focusEntryAfterNavigation
