@@ -1674,3 +1674,58 @@ test("a cab-written intervention reason is rendered from its code with item word
     "task hold: the agent's task broke",
   );
 });
+
+test("a closed task's leftovers raise no Inbox holds; only live work raises execution-uncertain", () => {
+  const none = {
+    stop: false,
+    writer: false,
+    capacity: false,
+    uncertainty: false,
+    task: false,
+  };
+  for (const [state, executionState] of [
+    ["done", "completed"],
+    ["cancelled", "cancelled"],
+  ] as const) {
+    const closed = (holds: typeof none) =>
+      attentionTask({
+        task: { state, ready: false } as never,
+        execution: {
+          state: executionState,
+          reasonCodes: ["execution-not-settled"],
+          holds,
+        } as never,
+      });
+    const leftovers = taskAttentionProjection(
+      closed({
+        ...none,
+        writer: true,
+        capacity: true,
+        uncertainty: true,
+        task: true,
+      }),
+      "answer",
+      null,
+    );
+    assert.deepEqual(
+      leftovers,
+      taskAttentionProjection(closed(none), "answer", null),
+    );
+    assert.ok(
+      !leftovers.actions.some((row) => row.id === "execution-uncertain"),
+    );
+  }
+  const live = taskAttentionProjection(
+    attentionTask({
+      task: { state: "done", ready: false } as never,
+      execution: {
+        state: "uncertain",
+        reasonCodes: ["recovery-held"],
+        holds: none,
+      } as never,
+    }),
+    "answer",
+    null,
+  );
+  assert.ok(live.actions.some((row) => row.id === "execution-uncertain"));
+});

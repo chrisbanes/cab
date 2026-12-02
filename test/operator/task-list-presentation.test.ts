@@ -174,3 +174,26 @@ test("a row names its project, except the built-in project, which reads as no pr
     null,
   );
 });
+
+test("a closed task's leftover holds give no uncertain-ownership reason", () => {
+  for (const state of ["done", "cancelled"] as const) {
+    const task = summary({ state, ready: false });
+    task.execution = {
+      state: state === "done" ? "completed" : "cancelled",
+      reasonCodes: ["execution-not-settled"],
+      holds: {
+        stop: false,
+        writer: true,
+        capacity: true,
+        uncertainty: true,
+        task: true,
+      },
+    };
+    assert.ok(
+      !taskReasonItems(task).some(
+        (reason) => reason.text === "Execution ownership is uncertain",
+      ),
+      state,
+    );
+  }
+});

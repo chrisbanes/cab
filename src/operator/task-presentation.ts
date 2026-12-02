@@ -60,6 +60,15 @@ export function nextActor(
 export const executionNotSettled = (execution: {
   reasonCodes: readonly string[];
 }) => execution.reasonCodes.includes("execution-not-settled");
+/** A done or cancelled task with nothing live or stopping: any holds it reports are leftovers. */
+export const executionClosed = (execution: { state: string }) =>
+  execution.state === "completed" || execution.state === "cancelled";
+/** Uncertain by its state; a closed task's leftover holds never make it Uncertain. */
+export const executionUncertain = (
+  execution: Pick<TaskRead["data"]["execution"], "state" | "holds">,
+) =>
+  execution.state === "uncertain" ||
+  (execution.holds.uncertainty && !executionClosed(execution));
 
 /** The task's Board column from its own read, in `taskColumn`'s precedence. */
 export function taskColumnOf(
@@ -68,7 +77,7 @@ export function taskColumnOf(
   const { task, execution } = data,
     s = execution.state;
   if (execution.holds.stop || s === "stopping") return "Stopping";
-  if (execution.holds.uncertainty || s === "uncertain") return "Uncertain";
+  if (executionUncertain(execution)) return "Uncertain";
   if (s === "not-started") return "Not started";
   if (s === "running" || s === "starting") return "Running";
   if (task.state === "done") return "Done";

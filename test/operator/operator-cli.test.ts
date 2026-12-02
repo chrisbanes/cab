@@ -28,6 +28,7 @@ import {
   heldLabels,
   nextText,
   remedyFor,
+  taskHeldLabels,
 } from "../../src/cli/remedy.js";
 import {
   logsCommand,
@@ -1610,4 +1611,26 @@ test("every usage-error path ends with one Fix line and help and version stay cl
     assert.equal(r.err, "", name);
     assert.ok(!r.out.includes("Fix:"), name);
   }
+});
+
+test("a closed task's leftover holds print no Held labels", () => {
+  const holds = {
+    stop: false,
+    writer: true,
+    capacity: true,
+    uncertainty: true,
+    task: true,
+  };
+  for (const state of ["completed", "cancelled"])
+    assert.deepEqual(
+      taskHeldLabels({ execution: { state, holds }, taskHold: null }),
+      [],
+    );
+  assert.deepEqual(
+    taskHeldLabels({
+      execution: { state: "uncertain", holds },
+      taskHold: null,
+    }),
+    ["Task hold", "Ownership held"],
+  );
 });

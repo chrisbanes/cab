@@ -9,6 +9,7 @@ import {
 } from "../../src/operator/contracts.js";
 import {
   columns,
+  executionUncertain,
   nextActor,
   type TaskColumn,
   taskColumn,
@@ -297,7 +298,7 @@ export function taskReasonItems(task: TaskListSummary): TaskReason[] {
     first("Held · closure not attributed to cab");
   if (task.execution.holds.stop) first("Stop requested; effects may continue");
   if (
-    task.execution.holds.uncertainty ||
+    executionUncertain(task.execution) ||
     task.execution.reasonCodes.includes("runtime-unconfirmed")
   )
     first(attentionNext("item")["execution-uncertain"].reason);
