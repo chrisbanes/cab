@@ -3,9 +3,8 @@
 This procedure applies to the standalone cab service only. It does not
 read or migrate the installed Haze prototype or authorize production deployment
 or cutover. `cab service install` installs the service as a per-user
-LaunchAgent; nothing installs it implicitly. `--mode daemon` instead prepares a
-[LaunchDaemon](#launchdaemon-mode) that starts at boot; it is opt-in and the
-LaunchAgent stays the default.
+LaunchAgent; nothing installs it implicitly. The LaunchAgent is the only install,
+so the service starts after you log in.
 
 ## Install, upgrade and uninstall
 
@@ -32,12 +31,11 @@ npm package under the state directory. The defaults are:
 | Releases | `STATE/versions/<version>` |
 | Logs | `~/Library/Logs/cab/<label>.<version>.<UTC time>.{out,err}.log` |
 | LaunchAgent | `~/Library/LaunchAgents/<label>.plist` |
-| LaunchDaemon (`--mode daemon`) | staged as `STATE/launchd/<label>.plist`, installed by you as `/Library/LaunchDaemons/<label>.plist` |
 
 Commands below use `STATE="$HOME/Library/Application Support/cab"`.
 The label defaults to `local.cab.service` and the port to `8787`
 (`http://127.0.0.1:8787`). `--state-dir`, `--log-dir`, `--launch-agents-dir`,
-`--label` and, at install only, `--port` and `--mode agent|daemon` override
+`--label` and, at install only, `--port` override
 them; upgrade keeps the installed port. `--diagnostic-retention-days` and `--diagnostic-storage-mib`
 (install and upgrade) set the [diagnostic retention](#execution-diagnostic-retention)
 limits. Pass the same directory and label options to `upgrade` and
@@ -91,15 +89,13 @@ Changes take effect after restarting the exact job. For the default label:
 
 ```sh
 launchctl kickstart -k "gui/$(id -u)/local.cab.service"
-# LaunchDaemon only:
-sudo launchctl kickstart -k system/local.cab.service
 ```
 
 Use the selected label in place of `local.cab.service`. If the configured address is
 missing, startup fails rather than falling back to another interface. Run configure
 with `--lan-ip off` or the corrected address while the service is down, then restart.
-A DHCP address can change; for a daemon with `KeepAlive=false`, an address missing at
-boot needs a later explicit restart after correction. An HTTPS proxy Host that matches
+A DHCP address can change; with `KeepAlive=false`, an address missing at login needs
+a later explicit restart after correction. An HTTPS proxy Host that matches
 the numeric loopback Host is ambiguous when LAN is enabled; use a distinct proxy Host
 or disable LAN access. A proxy in front of the operator UI must pass the task change
 stream (`/api/operator/tasks/<id>/stream`, `text/event-stream`) through unbuffered and
@@ -131,9 +127,9 @@ already sit in `STATE/versions` (for example one you unpacked there with
 
 Install refuses, changing nothing beyond creating an empty `STATE` (mode `0700`), unless the tarball is a readable file (or the
 release sits directly in `STATE/versions` with a `manifest.json` naming the same
-version), the label is not loaded, no install record, LaunchAgent or LaunchDaemon
-artifact for the label exists (an install in the other mode is refused until you
-uninstall it), and the port is free. With `--token-file`, the path must not exist and its
+version), the label is not loaded, no install record or LaunchAgent for the label
+exists, no [LaunchDaemon from an earlier release](#removing-a-launchdaemon-install-from-an-earlier-release)
+is present, and the port is free. With `--token-file`, the path must not exist and its
 directory must. A missing auth file also refuses outside an
 interactive terminal; run install in one, or run `cab service init-auth`
 first. When the auth file is missing, it asks on a hidden prompt for a new browser
@@ -287,10 +283,6 @@ stand-in that runs the rendered plist as a real process) and had one bounded liv
 on local tarballs under a throwaway label
 ([evidence](../evidence/2026-10-29-npm-service-lifecycle.md)).
 
-A LaunchDaemon install from npm uses the same staging and binding. The verify command it
-prints runs `NODE STATE/versions/<version>/dist/src/cli/main.js service install ...`,
-because an npm stage has no `bin/cab`.
-
 ### Upgrade
 
 Unpack the new release beside the old one and run its `upgrade`:
@@ -347,8 +339,8 @@ the same one once the cause is fixed, or restore the reported snapshot (see
 refuses data at a higher migration level than it applies, so going back to an older
 release needs that restore.
 
-Upgrade refuses a [LaunchDaemon](#launchdaemon-mode) install at its first check,
-before it stops anything; that section gives the switch-back procedure.
+Upgrade refuses a [LaunchDaemon from an earlier release](#removing-a-launchdaemon-install-from-an-earlier-release)
+at its first check, before it stops anything, and prints the steps that remove it.
 
 ### Uninstall
 
@@ -381,269 +373,32 @@ hand: boot out the label only after `launchctl print` shows the expected
 `~/Library/LaunchAgents/<label>.plist` path, confirm its process exited, then
 remove that plist and `STATE/launchd/<label>.json` and install again.
 
-### LaunchDaemon mode
+### Removing a LaunchDaemon install from an earlier release
 
-The LaunchAgent starts when you log in to the Mac's GUI session. To have the
-service running after a reboot with nobody logged in, install it as a
-LaunchDaemon, which launchd starts at boot. This is opt-in:
-
-```sh
-cab service install --mode daemon
-```
-
-cab never runs as root, in either mode, and the commands above refuse to run
-as root (`cab does not run as root; run it as the account that owns the
-service`). Run them as the account that owns the service. Daemon mode runs the
-service as that account too: the plist sets `UserName` to it and `HOME` to its
-home directory, so the data, auth, logs and credentials stay yours. What needs
-root is only copying the plist into `/Library/LaunchDaemons` and loading it, and
-cab does not do that for you. Install does the same preflight, unpack,
-password prompt (only when the auth file is missing), render and `plutil -lint` as
-the LaunchAgent, records the install, and then prints two commands for you to run
-with `sudo`:
-
-```sh
-sudo /usr/bin/install -m 0644 -o root -g wheel "$STATE/launchd/local.cab.service.plist" /Library/LaunchDaemons/local.cab.service.plist
-sudo /bin/launchctl bootstrap system /Library/LaunchDaemons/local.cab.service.plist
-```
-
-The printed commands quote paths that need it. Install exits 0 with `"mode":"daemon"`,
-`"started":false` and the two commands in `"steps"`. In daemon mode it only ever calls
-`launchctl print`; it never writes under `/Library`, never runs `bootstrap` or
-`bootout`, and does not sign in or run `doctor`. A first install creates, when absent,
-`STATE/data`, `STATE/launchd` and the log directory (default `~/Library/Logs/cab`,
-outside `STATE`, with any missing parents), and writes the staged plist and the install
-record in `STATE/launchd`; it also creates `STATE/auth/operator-auth.json` when that file
-is missing (after the password prompt) and, with a TARBALL, `STATE` itself (mode `0700`,
-with any missing parents) and the unpacked `STATE/versions/<version>`. It creates no
-`STATE/snapshots` (the LaunchAgent flow creates it; a daemon's first start against older
-data creates it, owned by the service account). Transient files (`STATE/.<label>.lock`, a staging directory in
-`STATE/launchd`, the record's temporary file) are removed again. It creates no
-LaunchAgents directory and writes nothing under `/Library` or `/Library/LaunchDaemons`.
-launchd, not cab, creates the log files, as the daemon account; that ownership is
-untested here and left to [#1149](https://github.com/chrisbanes/cab/issues/1149). A
-test asserts this set, from a home that has only the release and the auth file, and from
-one that has only a tarball. The first
-command copies the staged file as it is at that moment (and follows a symbolic
-link at that path), and launchd then runs what the copied plist says, so run it
-soon after install and first check that `shasum -a 256` of the staged file equals
-`plistSha256` in the install record; anything that can write `STATE` as you could
-change the file. Then run the same install command again to verify, with the same
-options and no TARBALL, from the installed release (`"$STATE/versions/<version>/bin/cab" service install`
-with `--state-dir`, `--log-dir`, `--launch-agents-dir`, `--label`, `--port`, `--connection`
-and `--mode daemon` as you gave them; the TARBALL is dropped, `--token-file` is refused in
-daemon mode, and `--diagnostic-*` and `--no-open` mean nothing to a re-run; install prints
-the exact line). Use the same
-`--state-dir` and label in both modes: the exclusion between modes checks the
-record and `/Library`, and a record in another state directory is invisible to it.
-If the copy ran but the job is not loaded, the re-run prints only the `launchctl
-bootstrap` step. The re-run compares `system/<label>` and
-`/Library/LaunchDaemons/<label>.plist` with the install record: the plist must be a
-regular file (not a symbolic link) owned by root that others cannot write, with
-the recorded sha256, and the loaded job's path must be that plist. It reports
-`"started":true` (exit 0, no steps) only when `launchctl print` shows the loaded job with a
-process, that process's identity can be read, and the process listening on the port
-(read with `lsof -nP -iTCP:PORT -sTCP:LISTEN`) is that same pid and no other, and
-`/` answers 200 from it, and after that last wait the job's pid and every listener on the port are read again and are in full (pid, start time and boot session) the process that was first observed. A reused pid or a new boot is another process, and an identity that can no longer be read never matches. `"started":true` describes the moment of that last read. A loaded job with no
-process, an unreadable identity, another or an unknown listener on the port, or a
-process that never serves, exits 1 with a message that keeps the record and gives the
-read-only checks. It never trusts a 200 from whatever else holds the port. After it reports
-started it runs `cab doctor` through the selected connection, or local access to
-the daemon's record, and prints the app URL (it never opens the browser). A daemon
-install never issues a token: `--access token` and `--token-file` are refused. When the job is not loaded it
-prints the steps again with `"started":false`. When the plist or job differs from
-the record it refuses and changes nothing; so does a different release, a tarball
-or a different port. The re-run never writes under `/Library`, never changes launchd
-and never signals a process. Its only write is to the install record: when it finds the
-daemon loaded it stores the running process (see the
-uninstall paragraphs below), and only when that differs from what the
-record holds, atomically with a temporary file and rename in the same directory. If the
-record cannot be written, the re-run fails with a fixed message and leaves the record as
-it was. Repeating it is safe.
-
-The daemon plist is the LaunchAgent's plus `UserName` and `HOME`: the same
-`ProgramArguments`, the fixed `PATH`, the auth-file path and origin, the optional
-diagnostic values, `RunAtLoad=true` and `KeepAlive=false`, and no other
-environment variable and no secret. It is world-readable in `/Library/LaunchDaemons`.
-Logs stay in the log directory, `<label>.<version>.<UTC time>.{out,err}.log`.
-Install and the service refuse `root` as the account.
-
-**What the logs contain.** The service logs only at its process edges; SQLite state
-and the execution diagnostics stay the debugging record, and per-request, per-poll
-and access activity is not logged. `<label>…out.log` holds the operator URL line
-that `operator` prints once it is listening. `<label>…err.log` holds one JSON object
-per line:
-
-- `{"event":"service-start","version","mode","port","serviceId"}` once the service is
-  serving (`port` is `null` for `serve`).
-- A background-failure diagnostic when a background loop (`github-poll`, which also
-  covers the GitHub refresh after a confirmed delivery action,
-  `power-poll`, `domain-wake`, `post-turn-wake`, `scheduler-drain`) fails
-  unexpectedly, and a `safe-shutdown` diagnostic when the service cannot stop
-  cleanly. Both carry `error`, the failure's `name`, `code` when it has one, its
-  `message`, up to 10 stack frames and its `cause` chain, redacted as described below.
-- A `restack-reconcile` diagnostic (`errorCode` `restack-reconcile-failed`, same `error`)
-  when one stacked dependency cannot be reconciled. It is not fatal: the service keeps
-  running, the other dependencies still restack, and the failing one is retried on every
-  wake but logged again only when its failure changes or it recovers and fails again.
-- `{"event":"service-failure","stage":"service-shutdown"|"listener-shutdown","error"}`
-  when the service or the operator listener fails to shut down.
-- `{"event":"service-exit","reason"}`, exactly once at the end. `reason` is `signal`
-  (with `signal`), `background-failure` (with `operation`), `shutdown-failure`, or
-  `crash` (with `error`) for a startup failure such as a port already in use, an
-  uncaught exception or an unhandled rejection; a crash exits unsuccessfully
-  without Node's default stack print. A line from a crash during startup can
-  appear without a `service-start` line.
-- `{"errorCode":"diagnostic-writer-failed"}` when the diagnostic sink stalls or
-  fails, and the fixed root-refusal message when the service is started as root.
-
-Every `error` is redacted before it is written: the data directory, the operator
-auth file, GitHub, Claude, routing and delivery credentials, credential-named
-environment values and repository paths become `[redacted]`, as do values after
-`token=`, `password=`, `secret=` or `api_key=`, `Authorization:` header values,
-`Bearer` values and credentials inside URLs. A secret outside these forms that is
-not a configured credential is not recognised.
-The message is cut at 2 KiB, each stack frame at 512 bytes and the `cause` chain at
-three levels (`messageTruncated`, `causeOmitted`). `"redaction":"unavailable"` marks
-a failure from before the redaction inputs were available: only `name` and `code`
-are shown, never the message or stack. In every record, a `name` or `code` that is
-not identifier-shaped, holds an excluded value or matches a redaction form above is
-replaced by `Error` or left out.
-
-There is one install record per label (`STATE/launchd/<label>.json`), which
-carries `"mode"`: `agent` or `daemon`. The modes are never both active. Install in
-one mode refuses, changing nothing, while a record, loaded job or plist of the other
-exists, and tells you to uninstall first. A record without `mode` is read as a
-LaunchAgent. A CLI that predates `mode` refuses a record that carries `mode`
-as invalid and changes nothing, so do not manage a daemon (or a newer LaunchAgent)
-install with an older release's CLI.
-
-`service upgrade` refuses a daemon install before it stops anything, because
-upgrading stops the job and cab cannot do that without sudo. To upgrade, switch back:
-
-```sh
-cab service uninstall            # prints the sudo steps; run them, then run it again
-cab service install              # the LaunchAgent
-cab service upgrade "$STATE/versions/0.2.0"
-cab service uninstall
-cab service install --mode daemon  # then the sudo steps and the verify re-run
-```
-
-`service uninstall` reads the mode from the record. For a daemon it verifies that
-the loaded job and the plist are the recorded ones, prints the matching commands
-for whatever is still present, and exits 0 with `"complete":false`:
+An earlier release could install the service as a LaunchDaemon that started at boot.
+That mode is gone: the agents' logins live in your login Keychain, which a LaunchDaemon
+cannot read before you log in. A LaunchDaemon left behind still has its install record
+(`"mode":"daemon"`), its job in the `system` domain or its plist in `/Library/LaunchDaemons`.
+`service install`, `service upgrade` and `cab doctor` refuse it, change nothing, and print
+the steps that remove it and install the LaunchAgent. For the default label:
 
 ```sh
 sudo /bin/launchctl bootout system/local.cab.service
 sudo /bin/rm -f /Library/LaunchDaemons/local.cab.service.plist
+cab service uninstall
+cab service install
 ```
 
-It keeps the record and staged plist; run `service uninstall` again after the
-commands. Removing the job does not stop its process at once, so the record also
-keeps what cab has seen of the service (`observed`). `service install --mode daemon`
-re-runs, and `service uninstall` while the job is loaded, read `launchctl print` and
-fold it in: the pid, start time and boot session of each process seen, and whether a
-loaded job had no process yet or one whose identity could not be read. What is
-recorded only moves up. A job seen with no pid is treated as maybe-started, never as
-never-started, because launchd may start it a moment later; a recorded identity is
-dropped only once its exit is confirmed, so a restarted job keeps the earlier process
-until that is confirmed too; an unreadable identity is kept for good (only removing the
-record by hand clears it). That is the only thing either command writes, and only
-when it changes: under `STATE/launchd`, never under `/Library`, and uninstall does it
-before it prints the steps, so a record that cannot be written fails the command
-(exit 1, fixed message, record unchanged) and no steps are printed. Nothing is ever
-signalled. The confirmation covers only the main service processes seen, not their
-descendants, so run the printed commands right after the `uninstall` that printed
-them; if the host rebooted or the job restarted in between, run `service uninstall`
-again first so that it observes the running process.
-
-When the job and the plist are gone, uninstall clears the record only if all of these
-hold, and otherwise exits 1 and keeps it:
-
-- every recorded process is confirmed gone: its pid is absent, belongs to a process
-  with another start time, or predates this boot;
-- no process was left unidentified;
-- `127.0.0.1:PORT` is free;
-- if no process was ever identified (the job was never seen, or only seen without a
-  pid), neither log file exists. A job that was installed but never started has no log, so
-  uninstall completes at once. That inference needs launchd to create the log files when
-  it starts the job, which [#1149](https://github.com/chrisbanes/cab/issues/1149)
-  checks.
-
-The message names the unmet condition and the read-only checks (`launchctl print
-system/<label>` exits 113, `lsof -nP -iTCP:PORT -sTCP:LISTEN` prints nothing,
-`ps -axo pid,lstart,command` shows no release `cli.js` process). Run uninstall again
-once the process has exited, or, after confirming nothing runs, delete the record and
-the staged plist by hand. When it completes it removes the staged plist and the record and
-exits 0 with `"complete":true`; that is also the point from which `service install`
-restores the LaunchAgent, and until then install in the other mode, and upgrade, stay
-refused. It refuses, changing nothing, when a daemon job or plist exists without a
-record, or differs from it. Data, auth, snapshots, releases and logs are kept as with
-the LaunchAgent.
-
-The JSON results include `"mode"` on install and uninstall; daemon install adds
-`"started"` and `"steps"`, and daemon uninstall adds `"complete"` and, while it is
-false, `"steps"`.
-
-**Credentials on a daemon host.** A daemon starts before anyone logs in, so it
-cannot read the login keychain. Native harness login must be available to that service user without an interactive
-keychain unlock. cab preserves native credential storage and does not create login
-links or inject a Claude token. Verify native subscription readiness under the actual
-service environment before choosing daemon mode; a login available only in the
-interactive user's locked keychain is unavailable to the daemon. For GitHub, use a file-based
-`gh` login: run `gh auth login --insecure-storage` on the Mac. That keeps the token
-in plaintext in `~/.config/gh/hosts.yml` (mode `0600`) instead of the keychain, and
-it serves discovery, source reads and agents' `git push` through the existing
-`gh:github.com` reference and gh's git-credential helper. The plaintext token at
-rest is the cost; anything running as you can read it. Install in daemon mode,
-and `cab doctor` on a host with a daemon install record under the default
-state directory, warn on stderr (exit status and stdout unchanged) when
-`gh auth status --json hosts` reports the keychain as the token source, without
-reading the token. The probe runs `gh` in exactly the environment the plist gives the
-job (its fixed `PATH`, so `gh` must be in `/opt/homebrew/bin` or `/usr/local/bin`, and the
-daemon account's `HOME`), not your shell's: `GH_CONFIG_DIR`, `XDG_CONFIG_HOME`, `GH_TOKEN`
-and the rest do not apply, because launchd passes none of them, so the daemon reads
-`~/.config/gh/hosts.yml` of its own account. Run `gh auth login --insecure-storage` as
-that account with those variables unset, and the warning names the HOME it checked. A host that installed with a custom `--state-dir` gets only
-the install-time warning. A GitHub delivery credential may be `gh:github.com`, which
-works through the same file-based gh login; an `env:` reference cannot be supplied
-under either mode, because neither plist carries an environment variable.
-
-**Reboots.** With FileVault on, the disk stays locked after a power cut or an
-ordinary restart until someone enters the password at the console, so nothing,
-daemon included, starts. A planned restart or an OS update that must come back
-unattended uses `sudo fdesetup authrestart`, which unlocks once for the next
-boot. After a power cut the service stays down until someone unlocks the disk;
-cab does not recover that case.
-
-#### Real-host qualification procedure (#1149)
-
-Nothing in the automated tests or the bounded evidence installs a real
-LaunchDaemon, uses `sudo`, reboots, or reads before a GUI login. The
-[evidence record](../evidence/1144-launchdaemon-mode-2026-10-17.md) marks those
-untested. [#1149](https://github.com/chrisbanes/cab/issues/1149) runs them on the
-maintainer's Mac:
-
-1. Switch the gh login to file storage (`gh auth login --insecure-storage`) and
-   confirm `gh auth status --json hosts --jq '.hosts["github.com"][]|.tokenSource'`
-   prints a path, not `keyring`.
-2. If the LaunchAgent is installed, run `cab service uninstall`. Then run
-   `cab service install --mode daemon`, the two printed `sudo` commands, and
-   the install command again from the installed release's `bin/cab` with no
-   TARBALL; it must report `"started":true`.
-3. Run `sudo fdesetup authrestart`. Without logging in, collect from another
-   machine or after the later login: `sudo launchctl print system/local.cab.service`
-   state and pid; `ps -o lstart= -p <pid>` against the login time from `last -1 $USER`
-   taken after you log in; the owner of the new files in `~/Library/Logs/cab`
-   (launchd creates them, so this checks they belong to the account); the service
-   log; and the first GitHub discovery or source-sync time, which must be before the
-   login time.
-4. After logging in, run `cab doctor`, and push a branch to a disposable
-   repository with `git push` using `gh auth git-credential`.
-5. Switch back: `cab service uninstall` with its steps, then
-   `cab service install`.
-
-Paste the commands and sanitized outputs back on the issue; never paste a token.
+cab never runs `sudo`; you run the first two steps. The `cab` steps repeat the
+`--state-dir`, `--log-dir`, `--launch-agents-dir` and `--label` options the refusing
+command was given; `cab doctor` checks only records under the default state directory.
+`service uninstall` on a daemon record prints the steps for whatever is still loaded or
+installed, exits 0 with `"complete":false` and the steps in `"steps"`, and keeps the
+record. Once the job and plist are gone it refuses while the recorded port is still in
+use; otherwise it removes the record and the staged `STATE/launchd/<label>.plist`, reports
+`"complete":true`, and `service install` installs the LaunchAgent. Data, auth, snapshots,
+versions and logs are kept. Uninstall refuses, changing nothing, when a daemon job or
+plist exists for the label without a record; remove those yourself after checking them.
 
 ### Restart and host restarts
 
@@ -705,12 +460,9 @@ CLI's local time elsewhere. A browser subscribed to
 [notifications](#browser-notifications) gets one notification when a runtime's retries
 run out, and none again for the same episode.
 
-The LaunchAgent in `~/Library/LaunchAgents` is meant to start the service when
-the user logs into the GUI session; it does not start before login. The
-[LaunchDaemon](#launchdaemon-mode) is the opt-in route to pre-login startup, whose
-real-host behavior is not yet proven. Restart a daemon with
-`sudo /bin/launchctl kickstart -k system/local.cab.service`; cab does not
-run it. If the label is absent after a login, run
+The LaunchAgent in `~/Library/LaunchAgents` starts the service when the user logs
+into the GUI session; it does not start before login, so after a reboot cab runs once
+someone logs in. If the label is absent after a login, run
 `launchctl bootstrap "gui/$(id -u)" ~/Library/LaunchAgents/local.cab.service.plist`
 and check `/`.
 
@@ -724,10 +476,6 @@ throwaway label and temporary directories. These still need the maintainer:
   `~/Library/LaunchAgents` and `~/Library/Application Support/cab`, beside
   the earlier pipeline files;
 - launchd starting the job at login from the LaunchAgent after a logout or reboot;
-- the LaunchDaemon on a real host: the `sudo` install, a start before any GUI login,
-  GitHub discovery and an agent push using the file-based gh login at that point,
-  the owner of the log files launchd creates under `UserName`, and
-  `sudo fdesetup authrestart` ([#1149](https://github.com/chrisbanes/cab/issues/1149));
 - an upgrade over a real data directory with projects, workspaces or a running
   turn, where the bootout interrupts work and recovery holds apply;
 - installing from a CI-built tagged release, or from a browser-downloaded tarball
@@ -774,9 +522,7 @@ environment variable. The service runs `glab auth status --hostname <host>
 never stores the token. A `GITLAB_TOKEN`, `GITLAB_ACCESS_TOKEN` or `OAUTH_TOKEN` in
 the service environment overrides the stored login, and `cab doctor` reports it as
 a failed GitLab credentials check: unset it, or choose an environment variable
-reference. A [LaunchDaemon](#launchdaemon-mode) cannot read a keychain-backed glab
-login before login; use a login glab keeps in its config file, or an environment
-variable. A host that does not answer is reported as unreachable (glab within 8
+reference. A host that does not answer is reported as unreachable (glab within 8
 seconds), not as signed out. A credential added or changed after the service started
 applies at once to helper, `gh`, `glab` and Claude turn environments; a running Codex
 runtime that inherited its variable or value keeps it, and `cab doctor` and Settings
@@ -792,10 +538,7 @@ from the LaunchAgent's fixed `PATH`, without prompts, for each discovery read.
 
 A launchd job in the user's GUI domain reads the keychain-backed gh login without
 prompting
-([evidence](../evidence/942-gh-discovery-credential-2026-10-12.md)). A
-[LaunchDaemon](#launchdaemon-mode) cannot read the login keychain before login;
-there, run `gh auth login --insecure-storage` so the login is file-based (a
-plaintext token in `~/.config/gh/hosts.yml`, mode `0600`). If Settings
+([evidence](../evidence/942-gh-discovery-credential-2026-10-12.md)). If Settings
 shows "gh login unreadable from the service", check `gh auth status` as the service
 user. Alternatively, use an environment variable reference that names a token in
 the service environment.
@@ -807,9 +550,7 @@ from the Codex runtime after the next restart.
 ### GitHub source credential
 
 Each project's GitHub source configuration chooses its own `gh:github.com` or
-`env:NAME` reference. On a [LaunchDaemon](#launchdaemon-mode) host, `gh:github.com`
-works through a file-based gh login, which also serves agents' `git push` through
-gh's git-credential helper; there is no `file:` GitHub reference. Discovery configuration does not select a source credential
+`env:NAME` reference; there is no `file:` GitHub reference. Discovery configuration does not select a source credential
 or provide a fallback. When guided setup detects a signed-in GitHub CLI account in
 the source's candidate environment and the new project has a repository, it shows
 the account and records `gh:github.com` for the new project's source; otherwise the
@@ -989,9 +730,7 @@ start ends with the first complete Inbox read, or after three partial reads in a
 
 - **Key.** The operator process creates `STATE/auth/operator-push-vapid.json` (mode `0600`,
   owner-only, beside the operator auth file) when it first starts. It is the same for
-  a LaunchAgent and a [LaunchDaemon](#launchdaemon-mode) install, a fresh or an upgraded
-  one: the daemon runs as the same non-root account and uses the same auth directory, so
-  nothing changes in either plist. A key file
+  a fresh or an upgraded install, so nothing changes in the plist. A key file
   that is a symbolic link, owned by another user, readable by others, oversized or corrupt
   is refused: Settings → Notifications then reads "Unavailable on the service" and the rest
   of the operator UI keeps running. The private key lives only in this file, never in the
@@ -1045,10 +784,7 @@ Each takes a positive whole integer whose conversion remains a safe integer, or 
 unknown values refuse startup or installation. `service install` and `service upgrade`
 record explicit values in the protected installation record and render them into the
 LaunchAgent environment. Omitted upgrade options preserve saved values; `off` survives
-an upgrade. LaunchDaemon installation and the low-level `render-launch-agent` command
-accept the same four flags. A daemon verification re-run uses its recorded values and
-refuses a supplied change. Changing a daemon's limits requires uninstalling and
-installing that daemon again, with the usual stopped-job checks and retained data.
+an upgrade. The low-level `render-launch-agent` command accepts the same four flags.
 
 For example, `cab service upgrade STATE/versions/V --workspace-idle-hours 48
 --workspace-delivered-retention-hours off` loads those desired values after restart.
@@ -1297,7 +1033,7 @@ new one. The level is recorded only after every migration has run, so an interru
 leaves the old level. `STATE/data/startup-state.json` (format `cab-startup-state-v2`) records
 the verified snapshot for the latest level change, so repeated or interrupted starts reuse it
 rather than taking another; a state file of the earlier release-keyed format is accepted
-and rewritten, but names no snapshot to reuse. The same applies to a LaunchDaemon. A fresh
+and rewritten, but names no snapshot to reuse. A fresh
 data directory takes no snapshot. The level lives in the database, so a directory restored
 from a snapshot already at the current level takes none either; a snapshot from before a
 migration is behind the build and is snapshotted again.

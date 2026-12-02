@@ -54,7 +54,7 @@ Delivery scope and status live in
 
 - The app is the later desktop channel. npm provides the primary server and CLI
   package; the bundled-Node tarball is optional. `cab service install` remains for
-  headless use and LaunchDaemon (pre-login) mode. The channels share the same data
+  headless use. The channels share the same data
   directory and durable install ownership. A conflicting installation is refused
   even while the owning channel is stopped or disabled; uninstall releases
   ownership only after confirmed shutdown, with an explicit stale-owner recovery
@@ -91,7 +91,7 @@ or another device only.
 - **Tauri or Electron.** Rejected: SMAppService, login items and the menu bar are
   first-party Swift APIs, and Electron ships a second runtime.
 - **The app owns the service as a child process.** Rejected: work would stop when the
-  app quits, and it conflicts with LaunchDaemon mode.
+  app quits.
 - **The app keeps rendering a plist into `~/Library/LaunchAgents`.** Rejected in
   favour of SMAppService, so macOS shows and manages the item in Login Items.
 - **Snapshot on app launch or in a cask preflight.** Rejected: launchd can start the

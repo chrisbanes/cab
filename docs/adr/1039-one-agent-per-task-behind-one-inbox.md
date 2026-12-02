@@ -212,6 +212,8 @@ external task content already is.
 - **Unfiled work goes to one agent.** A task with no project gets the built-in project's
   default agent unless its creator names another, so that agent has to be a generalist.
 - **A change request the agent never registers isn't tracked.**
+- **cab starts after the operator logs in.** It runs as a LaunchAgent under the service user's
+  login, whose Keychain holds the Claude login, so it doesn't start at boot before anyone logs in.
 
 ## Left to implementation
 
