@@ -566,7 +566,7 @@ browserTest(
 );
 
 for (const reported of [true, false])
-  test(`a hung journey ${reported ? "names its last reported step" : "that reports no step keeps the plain"} execution timeout`, async (t) => {
+  test(`a hung journey's execution timeout ${reported ? "names its last reported step" : "stays plain when no step was reported"}`, async (t) => {
     // The mocked clock makes the step's age exact; the real 50 ms timer still fires.
     let now = 0;
     t.mock.method(performance, "now", () => now);
@@ -597,9 +597,10 @@ for (const reported of [true, false])
       );
       assert.equal(manifest.phases.execution.status, "timed-out");
       if (reported) {
-        assert.match(
+        assert.equal(manifest.phases.execution.elapsedMs, 1000);
+        assert.equal(
           failure.message,
-          /^execution: timed-out after \d+ ms \(last step "restored view source" reported 1000 ms earlier\)$/,
+          'execution: timed-out after 1000 ms (last step "restored view source" reported 1000 ms earlier)',
         );
         assert.equal(
           manifest.phases.execution.lastStep.name,
