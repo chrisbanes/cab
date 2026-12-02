@@ -439,6 +439,7 @@ import {
   type TaskWorkspaceRepositoryInput,
   type UnpushedHead,
   type WorkspaceCleanupResult,
+  type WorkspaceReconcileResult,
   type WorkspaceTrimResult,
   WorkspaceManager,
   type WorkspaceManagerOptions,
@@ -6132,13 +6133,7 @@ export class StandaloneService {
       async () => {
         const domain = this.domain();
         domain.task(taskId);
-        const {
-          state,
-          workspaces,
-          workspaceBindings,
-          deliveryStore,
-          coordination,
-        } = this.started();
+        const { state, workspaces, workspaceBindings } = this.started();
         const lifecycle = new WorkspaceLifecycleStore(this.cache!);
         const binding = workspaceBindings.get(taskId);
         if (!binding)
@@ -6220,38 +6215,19 @@ export class StandaloneService {
                 .find((o) => o.operationId === operationId)
             : undefined;
         try {
-          const works = (
-            this.cache!.prepare(
-              "SELECT workId FROM task_execution_bindings WHERE taskId=?",
-            ).all(taskId) as { workId: string }[]
-          ).map((row) => row.workId);
-          const blocked = () =>
-            works.some((workId) => this.callbacks.get(workId)?.size)
-              ? "A cab callback for this task is still running"
-              : this.removalBlocker(taskId, operationId, taskVersion);
+          const blocked = this.removalOwnership(
+            taskId,
+            operationId,
+            taskVersion,
+          );
           const facts = () => ({
-            workspaceId: binding.workspaceId,
-            pushedHeads: Object.fromEntries(
-              binding.repositories.map((r) => [
-                r.repositoryId,
-                // Open and merged requests: a closed one's branch may already be gone.
-                deliveryStore
-                  .changeRequests(taskId)
-                  .filter(
-                    (cr) =>
-                      cr.observation.repositoryId === r.repositoryId &&
-                      cr.observation.state !== "CLOSED",
-                  )
-                  .map((cr) => ({
-                    branch: cr.observation.headRef,
-                    commit: cr.observation.headSha,
-                  })),
-              ]),
+            ...this.removalFacts(
+              taskId,
+              binding,
+              () => blocked() === undefined && eligible(),
             ),
             discardUnpushed:
               cause === "manual" ? request?.discardUnpushed : undefined,
-            pendingResultWork: coordination.pendingDirtyResultWork(taskId),
-            ownership: () => blocked() === undefined && eligible(),
           });
           if (!eligible())
             return retained(binding, changedReason, "eligibility-changed");
@@ -6306,6 +6282,145 @@ export class StandaloneService {
             current?.state !== "held"
           )
             state.endArchive(taskId, operationId);
+          await this.wakeScheduler();
+        }
+      },
+    );
+  }
+
+  /** Why removal `operationId` cannot act now: a running cab callback, or a removal blocker. */
+  private removalOwnership(
+    taskId: string,
+    operationId: string,
+    taskVersion: number,
+  ): () => string | undefined {
+    const works = (
+      this.cache!.prepare(
+        "SELECT workId FROM task_execution_bindings WHERE taskId=?",
+      ).all(taskId) as { workId: string }[]
+    ).map((row) => row.workId);
+    return () =>
+      works.some((workId) => this.callbacks.get(workId)?.size)
+        ? "A cab callback for this task is still running"
+        : this.removalBlocker(taskId, operationId, taskVersion);
+  }
+
+  /** The stored facts removal and its reconcile prove a workspace's repositories against. */
+  private removalFacts(
+    taskId: string,
+    binding: TaskWorkspaceBinding,
+    ownership: () => boolean,
+  ) {
+    const { deliveryStore, coordination } = this.started();
+    return {
+      workspaceId: binding.workspaceId,
+      pushedHeads: Object.fromEntries(
+        binding.repositories.map((r) => [
+          r.repositoryId,
+          // Open and merged requests: a closed one's branch may already be gone.
+          deliveryStore
+            .changeRequests(taskId)
+            .filter(
+              (cr) =>
+                cr.observation.repositoryId === r.repositoryId &&
+                cr.observation.state !== "CLOSED",
+            )
+            .map((cr) => ({
+              branch: cr.observation.headRef,
+              commit: cr.observation.headSha,
+            })),
+        ]),
+      ),
+      pendingResultWork: coordination.pendingDirtyResultWork(taskId),
+      ownership,
+    };
+  }
+
+  /** The current generation's held removal, if any; stored records only. */
+  private heldRemoval(taskId: string): WorkspaceOperation | undefined {
+    const lifecycle = new WorkspaceLifecycleStore(this.cache!);
+    const generation = lifecycle.current(taskId);
+    const held = generation
+      ? lifecycle
+          .operations(generation)
+          .filter((o) => o.kind === "remove" && o.state === "held")
+      : [];
+    return held.length === 1 ? held[0] : undefined;
+  }
+
+  /**
+   * Continues the held removal of workspace `workspaceId` from its journal and readback: it
+   * completes the removal, or, when it deleted nothing, makes the workspace ready again, then
+   * releases its archival hold. Anything it cannot prove preserved or already gone refuses and
+   * changes nothing. Done or cancelled tasks only, under the same fence as removal.
+   */
+  async reconcileTaskWorkspace(
+    taskId: string,
+    request: { workspaceId: string },
+  ): Promise<WorkspaceReconcileResult> {
+    return this.withProjectWrite(
+      this.taskProject(taskId),
+      "callback",
+      async () => {
+        const task = this.domain().task(taskId);
+        const { state, workspaces, workspaceBindings } = this.started();
+        const lifecycle = new WorkspaceLifecycleStore(this.cache!);
+        const binding = workspaceBindings.get(taskId);
+        if (!binding)
+          throw new Error(`Task ${taskId} has no workspace binding`);
+        const retained = (
+          reason: string,
+          code?: MaintenanceRefusal,
+        ): WorkspaceReconcileResult => ({
+          outcome: "retained",
+          binding,
+          reason,
+          ...(code ? { code } : {}),
+        });
+        if (binding.workspaceId !== request.workspaceId)
+          return retained(
+            "The task's workspace was replaced after this reconcile was requested",
+            "unsettled",
+          );
+        const held = this.heldRemoval(taskId);
+        if (held?.workspaceId !== binding.workspaceId)
+          return retained("The workspace has no held removal to reconcile");
+        if (task.state !== "done" && task.state !== "cancelled")
+          return retained(
+            "Only a done or cancelled task's workspace can be removed",
+            "task-open",
+          );
+        const blocked = this.removalOwnership(
+          taskId,
+          held.operationId,
+          Number(task.version),
+        );
+        const refusal = blocked();
+        if (refusal) return retained(refusal, removalBlockerCodes[refusal]);
+        const owner = { taskId, workspaceId: binding.workspaceId };
+        try {
+          return await workspaces.reconcileRemoval(taskId, {
+            ...this.removalFacts(
+              taskId,
+              binding,
+              () => blocked() === undefined,
+            ),
+            lifecycle,
+            operationId: held.operationId,
+            releaseClaudeBase: async () =>
+              (await releaseClaudeTemporaryBase(binding.path)).outcome ===
+              "complete",
+          });
+        } finally {
+          const current = lifecycle
+            .operations(owner)
+            .find((o) => o.operationId === held.operationId);
+          if (
+            !workspaceBindings.get(taskId)?.gitUncertain &&
+            current?.state !== "active" &&
+            current?.state !== "held"
+          )
+            state.endArchive(taskId, held.operationId);
           await this.wakeScheduler();
         }
       },
@@ -6452,10 +6567,13 @@ export class StandaloneService {
       .flatMap((generation) => lifecycle.operations(generation))
       .filter((o) => o.state === "completed")
       .sort((a, b) => a.completedAt! - b.completedAt!);
+    const held = binding ? this.heldRemoval(taskId) : undefined;
     return {
       binding,
       trim: completed.filter((o) => o.kind === "trim").at(-1),
       removal: completed.filter((o) => o.kind === "remove").at(-1),
+      heldRemoval:
+        held?.workspaceId === binding?.workspaceId ? held : undefined,
     };
   }
 
