@@ -106,6 +106,6 @@ test("workspace list shows workspaces still measuring and leaves them out of the
   const r = await o.h.run(["workspace", "list", "--connection", "ro"]);
   assert.equal(r.code, 0, r.out + r.err);
   assert.match(r.out, new RegExp(`${o.s.taskId}\\s+Inspect me\\s+Measuring…`));
-  assert.match(r.out, /Total 0\.0 KB, excluding 1 workspace still measuring/);
+  assert.match(r.out, /Total 0 B, excluding 1 workspace still measuring/);
   assert.match(r.out, /run `workspace list` again/);
 });

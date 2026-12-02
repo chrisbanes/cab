@@ -270,11 +270,11 @@ export class WorkspaceMaintenance {
     string,
     { bytes: number; at: number; stamp: string }
   >();
-  /** Refused effects, by `kind:workspaceId`; in memory, so a restart retries each once. */
   /** The disk-use read's measurement in flight, joined by a concurrent read. */
   private diskUseRun:
     | Promise<Map<string, number | null> | undefined>
     | undefined;
+  /** Refused effects, by `kind:workspaceId`; in memory, so a restart retries each once. */
   private readonly refusals = new Map<
     string,
     {
@@ -412,13 +412,18 @@ export class WorkspaceMaintenance {
     now: number,
   ): Promise<Map<string, number | null>> {
     this.live();
+    // Reused sizes are read now: a concurrent disk-use read may drop entries during the walk.
+    const reused = new Map<string, number>();
     const stale = candidates.filter((c) => {
       const cached = this.measured.get(c.workspaceId);
-      return (
+      if (
         !cached ||
         cached.stamp !== measureStamp(c) ||
         now - cached.at >= MEASURE_REUSE_MS
-      );
+      )
+        return true;
+      reused.set(c.workspaceId, cached.bytes);
+      return false;
     });
     let fresh = new Map<string, number | null>();
     if (stale.length)
@@ -433,10 +438,10 @@ export class WorkspaceMaintenance {
     this.live();
     const sizes = new Map<string, number | null>();
     for (const c of candidates) {
-      const isStale = stale.includes(c);
+      const isStale = !reused.has(c.workspaceId);
       const bytes = isStale
         ? (fresh.get(c.workspaceId) ?? null)
-        : this.measured.get(c.workspaceId)!.bytes;
+        : reused.get(c.workspaceId)!;
       if (isStale && bytes !== null)
         this.measured.set(c.workspaceId, {
           bytes,

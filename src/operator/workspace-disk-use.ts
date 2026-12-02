@@ -42,13 +42,15 @@ export const workspaceDiskUseSchema = z
 export type WorkspaceDiskUse = z.infer<typeof workspaceDiskUseSchema>;
 type Size = WorkspaceDiskUse["data"]["workspaces"][number]["size"];
 
-/** Decimal megabytes below a gigabyte, as the disk cap is configured. */
+/** Decimal units, as the disk cap is configured. */
 export const diskUseBytesText = (n: number) =>
   n >= 1_000_000_000
     ? gigabytes(n)
     : n >= 1_000_000
       ? `${(n / 1_000_000).toFixed(1)} MB`
-      : `${(n / 1_000).toFixed(1)} KB`;
+      : n >= 1_000
+        ? `${(n / 1_000).toFixed(1)} KB`
+        : `${n} B`;
 
 export const diskUseSizeText = (size: Size) =>
   size.state === "measured"

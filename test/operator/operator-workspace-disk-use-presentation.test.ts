@@ -7,8 +7,10 @@ import {
   diskUseTotalText,
 } from "../../src/operator/workspace-disk-use.js";
 
-test("disk-use sizes read in decimal KB, MB and GB", () => {
-  assert.equal(diskUseBytesText(0), "0.0 KB");
+test("disk-use sizes read in decimal bytes, KB, MB and GB", () => {
+  assert.equal(diskUseBytesText(0), "0 B");
+  assert.equal(diskUseBytesText(999), "999 B");
+  assert.equal(diskUseBytesText(1_000), "1.0 KB");
   assert.equal(diskUseBytesText(999_999), "1000.0 KB");
   assert.equal(diskUseBytesText(1_000_000), "1.0 MB");
   assert.equal(diskUseBytesText(999_999_999), "1000.0 MB");

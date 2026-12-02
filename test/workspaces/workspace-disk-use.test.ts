@@ -24,6 +24,7 @@ async function diskUseWorld(
     diskCapGb?: number | "off";
     measure?: Measure;
     diskUseWaitMs?: number;
+    now?: () => number;
   } = {},
 ) {
   const f = await createOperatorFixture(undefined, undefined, {}, undefined, {
@@ -35,6 +36,7 @@ async function diskUseWorld(
     },
     maintenancePass: {
       every: () => () => {},
+      ...(options.now ? { now: options.now } : {}),
       ...(options.measure ? { measure: options.measure } : {}),
       ...(options.diskUseWaitMs
         ? { diskUseWaitMs: options.diskUseWaitMs }
@@ -291,4 +293,42 @@ test("the operator read is unavailable once workspace maintenance has stopped", 
       error.status === 503 &&
       error.code === "unavailable",
   );
+});
+
+test("a read that drops a cached size during a pass's walk leaves the pass's decisions intact", async (t) => {
+  const clock = { at: Date.now() };
+  let calls = 0;
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const w = await diskUseWorld(t, {
+    diskCapGb: 10,
+    now: () => clock.at,
+    measure: async (roots) => {
+      calls++;
+      // The second walk is the pass's, held; the read's third reports nothing measurable.
+      const call = calls;
+      if (call === 2) await held;
+      return new Map(roots.map((r) => [r.key, call === 3 ? null : 2_000]));
+    },
+  });
+  const a = await w.task("Walked by the pass");
+  const b = await w.task("Reused by the pass");
+  const first = await w.f.service.runWorkspaceMaintenance();
+  assert.equal(calls, 1);
+  assert.equal(first?.usage, null);
+  // Only A changes, so the next pass walks A and reuses B's cached size.
+  clock.at += 14 * 60_000;
+  w.turnEnded(a.binding, clock.at - 1_000);
+  const pass = w.f.service.runWorkspaceMaintenance();
+  // The read, past B's reuse window, walks B and drops it from the cache.
+  while (calls < 2) await new Promise((resolve) => setTimeout(resolve, 5));
+  clock.at += 2 * 60_000;
+  const read = (await w.f.service.workspaceDiskUse())!;
+  assert.equal(read.workspaces.find((e) => e.taskId === b.taskId)?.bytes, null);
+  release();
+  const report = await pass;
+  assert.ok(report, "the pass finished instead of failing");
+  assert.equal(report.usage, null);
 });
