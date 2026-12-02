@@ -54,12 +54,13 @@ jobs:
       - run: npm ci
       - run: npm run check:static
       # Pick the latest weights from main once, so every shard splits the same file list.
+      # Keyed on the checked-in file, so committing new weights starts a new cache chain.
       - id: timings
         uses: actions/cache/restore@v6
         with:
           path: scripts/test-timings.json
-          key: test-timings-${{ github.run_id }}
-          restore-keys: test-timings-
+          key: test-timings-${{ hashFiles('scripts/test-timings.json') }}-${{ github.run_id }}
+          restore-keys: test-timings-${{ hashFiles('scripts/test-timings.json') }}-
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: cab-build
@@ -150,13 +151,17 @@ jobs:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.suites.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    continue-on-error: true
     steps:
       - uses: actions/checkout@v7
+      # Hash the checked-in file before the restore and merge change it.
+      - id: chain
+        run: echo "prefix=test-timings-${{ hashFiles('scripts/test-timings.json') }}-" >> "$GITHUB_OUTPUT"
       - uses: actions/cache/restore@v6
         with:
           path: scripts/test-timings.json
-          key: test-timings-${{ github.run_id }}
-          restore-keys: test-timings-
+          key: ${{ steps.chain.outputs.prefix }}${{ github.run_id }}
+          restore-keys: ${{ steps.chain.outputs.prefix }}
       - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
@@ -172,7 +177,7 @@ jobs:
       - uses: actions/cache/save@v6
         with:
           path: scripts/test-timings.json
-          key: test-timings-${{ github.run_id }}-${{ github.run_attempt }}
+          key: ${{ steps.chain.outputs.prefix }}${{ github.run_id }}-${{ github.run_attempt }}
   check:
     name: check
     if: always()

@@ -43,8 +43,11 @@ startup and imports; new files use the selected profile's median fallback. After
 green `main` push, the `timings` job merges that run's Chromium and service receipts
 into the latest weights and saves them to the Actions cache. Each run restores the
 newest cached weights once, in `quality`, and every shard uses that exact copy; the
-checked-in file is the fallback when no cache exists. The `timings` job is outside the
-required check, so a failed refresh only keeps the previous weights. The required
+checked-in file is the fallback when no cache exists. Cache entries are keyed on the
+checked-in file's hash, so committing new weights starts a fresh chain from them. The
+`timings` job is outside the required check and may fail without failing the run; a
+failed refresh only keeps the previous weights. After a partial rerun it merges only the
+rerun shards' receipts. The required
 `check` context aggregates static checks and all applicable test jobs, including
 their failure evidence uploads. Superseded PR runs are cancelled.
 
