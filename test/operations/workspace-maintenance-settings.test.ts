@@ -1,4 +1,4 @@
-import { lifecycleOptions, VERIFY_OPTIONS } from "../../src/cli/service.js";
+import { lifecycleOptions } from "../../src/cli/service.js";
 import { configurationSchema } from "../../src/cli/installation-record.js";
 import { launchdEnvironment } from "../../src/standalone/launchd.js";
 import { productionService } from "../../src/standalone/cli.js";
@@ -137,7 +137,6 @@ test("supported lifecycle flags and protected records share strict values and pr
         ),
         null,
       );
-    assert.equal(VERIFY_OPTIONS[definition.option], "irrelevant");
   }
   const legacy = {
     label: "local.cab.test",

@@ -109,7 +109,6 @@ class SpawningLaunchd {
       uid: process.getuid?.() ?? -1,
       isRoot: () => false,
       daemonsDir: () => join(this.home, "daemons"),
-      portOwner: async () => [],
       launchctl: async (args) => {
         const [command, target = "", path = ""] = args;
         const label = target.split("/").at(-1) as string;
@@ -185,8 +184,6 @@ class SpawningLaunchd {
         (await run(path, ["--version"])).stdout.trim(),
       open: async () => {},
       hostname: () => "test-host",
-      account: () => ({ name: "operator", home: this.home }),
-      ghTokenStorage: async () => "unknown",
     };
   }
 }

@@ -1,7 +1,6 @@
 import {
   workspaceMaintenanceFromOptions,
   resolveWorkspaceMaintenanceSettings,
-  type WorkspaceMaintenanceSettings,
   type WorkspaceMaintenanceConfiguration,
 } from "../operator/workspace-maintenance-settings.js";
 import { execFile } from "node:child_process";
@@ -11,7 +10,6 @@ import {
   closeSync,
   constants,
   existsSync,
-  fstatSync,
   fsyncSync,
   lstatSync,
   mkdirSync,
@@ -27,7 +25,7 @@ import {
 } from "node:fs";
 import { cp } from "node:fs/promises";
 import { createServer } from "node:net";
-import { hostname, userInfo } from "node:os";
+import { hostname } from "node:os";
 import {
   basename,
   dirname,
@@ -65,34 +63,24 @@ import {
 } from "../operator/network-access.js";
 import {
   type Configuration,
+  DAEMONS_DIR,
+  daemonRefusal,
+  daemonRemovalSteps,
   defaultInstallationRecord,
   type InstallRecord,
   installationRecordPath,
-  processIdentitySchema,
   STATE_DIR,
   RECORD_SCHEMA,
   recordSchema,
   readInstallationRecord,
 } from "./installation-record.js";
-import {
-  type DaemonFacts,
-  type Job,
-  type Listener,
-  type Observed,
-  daemonDecision,
-  refineObserved,
-  type ProcessIdentity as ObservedIdentity,
-  sameIdentity,
-  type Seen,
-  parseLsofListeners,
-} from "./daemon-ownership.js";
 import { treeDigest } from "./release-tree.js";
 import { DEFAULT_FIX, fixLine, shellWord } from "./remedy.js";
 import type { CliDeps } from "./types.js";
 
 // Service modules load on demand so the operator CLI never loads service state or SQLite.
 
-const SERVICE_COMMANDS = `  service install [TARBALL] [--mode agent|daemon] [--node PATH] [--connection NAME] [--access local|token] [--token-file PATH] [--no-open] [--lan-ip IPV4|off] [--lan-origin ORIGIN]... [--no-lan-ip-origin] [SERVICE_OPTIONS]
+const SERVICE_COMMANDS = `  service install [TARBALL] [--node PATH] [--connection NAME] [--access local|token] [--token-file PATH] [--no-open] [--lan-ip IPV4|off] [--lan-origin ORIGIN]... [--no-lan-ip-origin] [SERVICE_OPTIONS]
   service configure [--lan-ip IPV4|off] [--lan-origin ORIGIN]... [--no-lan-ip-origin] [--state-dir DIR] [--label LABEL]
   service upgrade [VERSION_DIR] [--node PATH] [--connection NAME] [SERVICE_OPTIONS]
   service uninstall [SERVICE_OPTIONS]
@@ -147,14 +135,9 @@ that package into STATE/versions/V and binds the service to the Node.js that run
 or to --node PATH: an absolute path to an even-numbered release at or above the
 package's engines.node. The binding is kept until upgrade STATE/versions/V --node PATH changes it; a
 removed Node.js stops the service from starting.
-install --mode daemon prepares a LaunchDaemon that starts at boot, before anyone logs
-in. It runs as you, never as root: it renders and records the plist, then prints the
-sudo commands that install and start it; run them, then run the same install command
-again, with the same options and no TARBALL, to verify; it reports started only when the
-job's own process serves the port, then runs doctor with local access; it never issues a token. The two modes are
-never both installed; uninstall prints the matching sudo commands for a daemon and clears
-its record only once every service process it saw has exited. upgrade
-refuses a daemon install; see the macOS operations guide for the switch-back procedure.
+The LaunchAgent starts after you log in. An install left by the removed LaunchDaemon
+mode is refused by install, upgrade and doctor with the steps to remove it; uninstall
+prints those steps, then clears its record once the job and plist are gone.
 upgrade stops the job, starts VERSION_DIR (or, with no VERSION_DIR, the global npm
 installation it runs from, copied into STATE/versions/V first) and checks readiness
 through the selected CLI connection, before stopping and after starting: a saved token
@@ -225,10 +208,8 @@ export type ServiceHost = {
   uid: number;
   /** Whether the process runs as root, which every command refuses. */
   isRoot(): boolean;
-  /** Where a LaunchDaemon plist is installed. */
+  /** Where an earlier release installed a LaunchDaemon plist. */
   daemonsDir(): string;
-  /** Pids listening on TCP `port` on any address (read-only); null when that cannot be established. */
-  portOwner(port: number): Promise<number[] | null>;
   launchctl(args: string[]): Promise<{ status: number; stdout: string }>;
   /** Whether `plutil -lint` accepts the file. */
   lint(path: string): Promise<boolean>;
@@ -249,17 +230,7 @@ export type ServiceHost = {
   /** Opens a URL in the default browser. */
   open(url: string, signal?: AbortSignal): Promise<void>;
   hostname(): string;
-  /** The account the service runs as (never `$HOME`): its user name and home directory. */
-  account(): { name: string; home: string };
-  /**
-   * Where the stored github.com login keeps its token, as `gh` sees it running in exactly
-   * `env` (the daemon's own environment); never reads the token.
-   */
-  ghTokenStorage(env: Record<string, string>): Promise<GhTokenStorage>;
 };
-
-export type GhTokenStorage = "keyring" | "file" | "unknown";
-export type ServiceMode = "agent" | "daemon";
 
 /** A saved connection as install completion sees it; never its credential. */
 export type SavedSelection = {
@@ -314,8 +285,6 @@ export type FirstRun = {
   discoverable?: boolean | undefined;
   tokenFile?: string | undefined;
   open: boolean;
-  /** Defaults to the LaunchAgent. */
-  mode?: ServiceMode | undefined;
   lan?: OperatorNetworkSettings["lan"] | undefined;
 };
 
@@ -323,10 +292,10 @@ export type ServiceOptions = {
   stateDir: string;
   logDir: string;
   agentsDir: string;
-  /** Where a LaunchDaemon plist is installed; /Library/LaunchDaemons, set only by the CLI and tests. */
+  /** Where an earlier release installed a LaunchDaemon plist; /Library/LaunchDaemons, set only by the CLI and tests. */
   daemonsDir: string;
-  /** The uid that must own an installed daemon plist; 0 (root) unless a test says otherwise. */
-  daemonPlistOwner?: number | undefined;
+  /** The --state-dir, --log-dir, --launch-agents-dir and --label words the command was given; printed cab steps repeat them. */
+  repeatOptions?: string[] | undefined;
   label: string;
   port: number;
   /** Absent keeps the recorded value, null clears it, a number sets it. */
@@ -440,7 +409,7 @@ class Service {
   readonly target: string;
   readonly activation: string;
   readonly launchdDir: string;
-  /** LaunchDaemon: the job's launchd target and the plist as staged and as installed. */
+  /** A LaunchDaemon from an earlier release: its launchd target and its plist as staged and as installed. */
   readonly systemTarget: string;
   readonly stagedDaemon: string;
   readonly installedDaemon: string;
@@ -795,7 +764,7 @@ class Service {
   }
 
   /** What the record says: absent, the mode it holds, or unreadable. */
-  recordMode(): "none" | ServiceMode | "invalid" {
+  recordMode(): "none" | InstallRecord["mode"] | "invalid" {
     if (!existsSync(this.recordPath)) return "none";
     try {
       return this.readRecord()?.mode ?? "none";
@@ -895,17 +864,11 @@ class Service {
     return stopped;
   }
 
-  prepareDirectories(daemon = false) {
+  prepareDirectories() {
     const { stateDir, logDir, agentsDir } = this.options;
     for (const [path, name, exclusive] of [
-      // A daemon is staged in the launchd directory. Neither directory is created for one: its
-      // service creates the snapshot directory when a start needs one.
-      ...(daemon
-        ? []
-        : ([
-            [agentsDir, "LaunchAgents directory", false],
-            [join(stateDir, "snapshots"), "Snapshot directory", true],
-          ] as const)),
+      [agentsDir, "LaunchAgents directory", false],
+      [join(stateDir, "snapshots"), "Snapshot directory", true],
       [logDir, "Log directory", true],
       [this.dataDir, "Data directory", true],
       [this.launchdDir, "launchd directory", true],
@@ -932,7 +895,6 @@ class Service {
       | "diagnosticStorageMib"
       | "workspaceMaintenance"
     >,
-    daemon = false,
     /** The bound Node.js of an npm release; a tarball release runs its bundled one. */
     nodePath = join(root, "node", "bin", "node"),
     onActivation?: () => void,
@@ -946,8 +908,6 @@ class Service {
     );
     const storage = resolved(diagnostic?.storageMib, base.diagnosticStorageMib);
     const prefix = join(logDir, `${label}.${version}.${this.stamp()}`);
-    const account = daemon ? this.host.account() : undefined;
-    const destination = daemon ? this.stagedDaemon : this.activation;
     const configuration: Configuration = {
       label,
       nodePath,
@@ -970,13 +930,12 @@ class Service {
             },
           }
         : {}),
-      ...(account ? { userName: account.name, home: account.home } : {}),
     };
     const logs = [configuration.stdoutPath, configuration.stderrPath];
     // Staged beside the activation so the final rename stays on one filesystem; launchd
     // loads only the directory's own .plist files, not this private subdirectory.
     const staging = mkdtempSync(
-      join(dirname(destination), `.${label}.staging-`),
+      join(dirname(this.activation), `.${label}.staging-`),
     );
     try {
       const staged = join(staging, `${label}.plist`);
@@ -990,7 +949,7 @@ class Service {
         throw new ServiceFailure("plutil -lint rejected the plist");
       const record: InstallRecord = {
         schema: RECORD_SCHEMA,
-        mode: daemon ? "daemon" : "agent",
+        mode: "agent",
         label,
         version,
         plistSha256: sha256(staged),
@@ -1002,7 +961,7 @@ class Service {
       onActivation?.();
       try {
         this.writeRecord(record);
-        this.host.rename(staged, destination);
+        this.host.rename(staged, this.activation);
       } catch (error) {
         if (previousRecord !== undefined) {
           try {
@@ -1031,198 +990,30 @@ class Service {
       throw new ServiceFailure("launchctl bootstrap failed");
   }
 
-  daemonMismatch() {
-    return refuse(
-      `The ${this.options.label} job or ${this.installedDaemon} does not match the install record; nothing was changed`,
-    );
-  }
-
-  /**
-   * The installed daemon plist's hash, or null when it is absent. It must be a regular file
-   * (never a symlink) owned by root and writable by no one else, as launchd itself requires;
-   * the checks and the hash read one open descriptor.
-   */
-  installedDaemonHash(): string | null {
-    let fd: number;
-    try {
-      fd = openSync(
-        this.installedDaemon,
-        constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
-      );
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
-      throw this.daemonMismatch();
-    }
-    try {
-      const state = fstatSync(fd);
-      if (
-        !state.isFile() ||
-        state.uid !== (this.options.daemonPlistOwner ?? 0) ||
-        (state.mode & 0o022) !== 0
-      )
-        throw this.daemonMismatch();
-      return createHash("sha256").update(readFileSync(fd)).digest("hex");
-    } finally {
-      closeSync(fd);
-    }
-  }
-
-  /**
-   * Folds what launchd runs now into the record: reads `launchctl print` output and the
-   * process table only, and writes only the install record, atomically (temp file and
-   * rename in the same directory, fsynced), and only when it changed. Observations only
-   * move up and an identity is dropped only once its exit is confirmed, so a loaded job
-   * with no pid yet is remembered as maybe-started, never as never-started. A record that
-   * cannot be written stays as it was and fails the command with a fixed message.
-   */
-  async observeDaemon(
-    record: InstallRecord,
-    job: { pid: number | undefined },
-  ): Promise<{ record: InstallRecord; seen: Seen }> {
-    let seen: Seen = "no-process";
-    if (job.pid !== undefined) {
-      const parsed = processIdentitySchema.safeParse(
-        await this.host.captureIdentity(job.pid),
-      );
-      seen = parsed.success ? parsed.data : "unreadable";
-    }
-    const previous = record.observed && {
-      ...record.observed,
-      processes: await this.unconfirmed(record.observed.processes),
-    };
-    const observed = refineObserved(previous, seen);
-    if (JSON.stringify(observed) === JSON.stringify(record.observed))
-      return { record, seen };
-    const next: InstallRecord = { ...record, observed };
-    try {
-      this.writeRecord(next);
-    } catch {
-      throw new ServiceFailure(
-        "The install record could not be updated with the running service process; nothing was changed",
-      );
-    }
-    return { record: next, seen };
-  }
-
-  /**
-   * Whether `pid` is, in full, the process observed: pid, start time and boot session, each
-   * read now through the same `captureIdentity` seam. An unreadable identity never matches.
-   */
-  async matchesIdentity(
-    pid: number,
-    expected: ObservedIdentity,
-  ): Promise<boolean> {
-    const parsed = processIdentitySchema.safeParse(
-      await this.host.captureIdentity(pid),
-    );
-    return parsed.success && sameIdentity(parsed.data, expected);
-  }
-
-  /** The port's listeners, all of them the observed process in full; none, or an unknown one, is not. */
-  async listenersAre(
-    expected: ObservedIdentity,
-    port: number,
-  ): Promise<Listener> {
-    const owners = await this.host.portOwner(port);
-    if (owners === null) return "unknown";
-    if (owners.length === 0) return "free";
-    for (const owner of owners)
-      if (!(await this.matchesIdentity(owner, expected))) return "foreign";
-    return "ours";
-  }
-
-  /** The recorded processes whose exit is not confirmed. */
-  async unconfirmed(processes: Observed["processes"]) {
-    const gone = await Promise.all(
-      processes.map((process) => this.host.exited(process)),
-    );
-    return processes.filter((_, index) => !gone[index]);
-  }
-
-  /** The facts about the daemon that both verification and uninstall decide on. */
-  async daemonFacts(
-    operation: DaemonFacts["operation"],
-    record: InstallRecord,
-    job: Job,
-    plistPresent: boolean,
-    extra: Pick<DaemonFacts, "identityRead" | "listener">,
-  ): Promise<DaemonFacts> {
-    const { port, stdoutPath, stderrPath } = record.configuration;
-    // Only an uninstall that could complete needs the process, port and log evidence.
-    const settled =
-      operation === "uninstall" && job.state === "absent" && !plistPresent;
-    return {
-      operation,
-      job,
-      plistPresent,
-      observed: record.observed,
-      processesGone: settled
-        ? (await this.unconfirmed(record.observed?.processes ?? [])).length ===
-          0
-        : true,
-      portBusy: settled ? !(await portIsFree(port)) : false,
-      logsPresent: settled
-        ? [stdoutPath, stderrPath].some(
-            (path) => lstatSync(path, { throwIfNoEntry: false }) !== undefined,
-          )
-        : false,
-      ...extra,
-    };
-  }
-
-  /** The hold message: what is unconfirmed and the read-only checks, then the way on. */
-  holdMessage(
-    kind: "stopped" | "running",
-    reason: string,
-    record: InstallRecord,
-  ): string {
-    const { label } = this.options;
-    const { port, cliPath } = record.configuration;
-    const checks = `Check that \`launchctl print ${this.systemTarget}\` ${kind === "stopped" ? "exits 113" : "shows a pid"}, that \`lsof -nP -iTCP:${port} -sTCP:LISTEN\` ${kind === "stopped" ? "prints nothing" : "lists only that pid"} and that \`ps -axo pid,lstart,command\` shows ${kind === "stopped" ? `no ${shellWord(cliPath)} process` : `that pid running ${shellWord(cliPath)}`}`;
-    return kind === "stopped"
-      ? `The ${label} service could not be confirmed stopped (${reason}); the install record is kept. ${checks}; then run \`cab service uninstall\` again, or, once you have confirmed none is running, remove ${shellWord(this.recordPath)} and ${shellWord(this.stagedDaemon)} yourself`
-      : `The ${label} service could not be confirmed running (${reason}); the install record is kept. ${checks}; then run the install command again, or \`cab service uninstall\` to remove the daemon`;
-  }
-
-  /** Whether the staged plist is the one the record describes. */
-  stagedDaemonMatches(record: InstallRecord): boolean {
-    try {
-      return sha256(this.stagedDaemon) === record.plistSha256;
-    } catch {
-      return false;
-    }
-  }
-
-  /** Whether any artifact of the mode other than `installing` is present, whoever made it. */
-  async otherModeConflict(installing: ServiceMode): Promise<boolean> {
-    const present = (path: string) =>
-      lstatSync(path, { throwIfNoEntry: false }) !== undefined;
-    if (installing === "agent")
-      return (
-        this.recordMode() === "daemon" ||
-        (await this.loadedJob(this.systemTarget)) !== null ||
-        present(this.installedDaemon)
-      );
+  /** Whether a LaunchDaemon from an earlier release is present: its record, job or plist. */
+  async daemonPresent(): Promise<boolean> {
     return (
-      this.recordMode() === "agent" ||
-      (await this.loadedJob()) !== null ||
-      present(this.activation)
+      this.recordMode() === "daemon" ||
+      (await this.loadedJob(this.systemTarget)) !== null ||
+      lstatSync(this.installedDaemon, { throwIfNoEntry: false }) !== undefined
     );
   }
 
-  /** The commands the operator runs with sudo to install and start the staged daemon plist. */
-  installSteps(alreadyInstalled = false): string[] {
-    const installed = shellWord(this.installedDaemon);
-    return [
-      // A root-owned copy that already matches the record is not copied again from the
-      // operator-writable staged file; only loading it remains.
-      ...(alreadyInstalled
-        ? []
-        : [
-            `sudo /usr/bin/install -m 0644 -o root -g wheel ${shellWord(this.stagedDaemon)} ${installed}`,
-          ]),
-      `sudo /bin/launchctl bootstrap system ${installed}`,
-    ];
+  /** The refusal for this label's LaunchDaemon, with its removal steps. */
+  daemonRefused() {
+    return refuse(
+      `${daemonRefusal(this.options.label)}: ${this.daemonSteps().join("; ")}`,
+    );
+  }
+
+  /** The removal steps for this label's LaunchDaemon; see `daemonRemovalSteps`. */
+  daemonSteps(remains?: { job: boolean; plist: boolean }): string[] {
+    return daemonRemovalSteps(
+      this.options.label,
+      this.installedDaemon,
+      this.options.repeatOptions,
+      remains,
+    );
   }
 
   checkInterrupt() {
@@ -1280,37 +1071,6 @@ class Service {
         `The selected CLI connection cannot read readiness: ${connectionMessage(error)} A token connection needs \`cab auth login\` with a read credential; local access needs the running service's own state`,
       );
     }
-  }
-
-  /**
-   * Waits for `/` on the daemon's origin answering 200 while the listener on its port is
-   * the job's own pid; returns who holds the port when that never happens, and throws the
-   * usual health failure when the job's process listens but does not serve.
-   */
-  async waitForListener(
-    expected: ObservedIdentity,
-    configuration: Pick<Configuration, "port" | "origin">,
-  ): Promise<Listener> {
-    let listener = "free" as Listener;
-    try {
-      await this.waitFor(
-        "The service did not serve / within 120 s",
-        HEALTH_PROBE_MS,
-        async (signal) => {
-          listener = await this.listenersAre(expected, configuration.port);
-          if (listener !== "ours") return undefined;
-          const response = await this.host.fetch(`${configuration.origin}/`, {
-            signal,
-          });
-          await response.body?.cancel();
-          return response.status === 200 ? true : undefined;
-        },
-      );
-    } catch (error) {
-      // An interrupt, or the job's own process listening without serving, is a failure.
-      if (this.io.signal?.aborted || listener === "ours") throw error;
-    }
-    return listener;
   }
 
   waitForApp(origin: string) {
@@ -1581,7 +1341,7 @@ async function refusedAsRoot(
   return 1;
 }
 
-/** Install the LaunchAgent (or prepare the LaunchDaemon) for the release at `releaseRoot`; undoes itself on failure. */
+/** Install the LaunchAgent for the release at `releaseRoot`; undoes itself on failure. */
 export async function installService(
   options: ServiceOptions,
   releaseRoot: string,
@@ -1631,7 +1391,6 @@ async function installServiceLocked(
 ): Promise<number> {
   const service = new Service(options, host, io);
   const { tarball, cli } = first;
-  const daemon = (first.mode ?? "agent") === "daemon";
   let stage = "preflight";
   let record: InstallRecord | null = null;
   let logs: string[] = [];
@@ -1701,51 +1460,10 @@ async function installServiceLocked(
       if (!existsSync(dirname(first.tokenFile)))
         throw refuse(`The directory for ${first.tokenFile} does not exist`);
     }
-    if (await service.otherModeConflict(daemon ? "daemon" : "agent"))
-      throw refuse(
-        `${options.label} is already present in ${daemon ? "agent" : "daemon"} mode; run \`cab service uninstall\` first (a daemon prints sudo steps to finish), then install in ${daemon ? "daemon" : "agent"} mode. Nothing was changed`,
-      );
-    if (daemon && service.recordMode() === "daemon") {
-      if (network) {
-        const installed = await readInstallationRecord(service.recordPath);
-        const current = await readNetworkSettings(
-          installed.dataDirectory,
-          Number(new URL(installed.origin).port),
-        );
-        const currentOrigins = lanOrigins(current.lan, options.port);
-        if (
-          current.lan?.address !== network.lan?.address ||
-          currentOrigins.length !== desiredOrigins.length ||
-          !currentOrigins.every((origin) => desiredOrigins.includes(origin))
-        )
-          throw refuse(
-            "LAN settings differ from the installed settings; use service configure and restart",
-          );
-      }
-      if (tarball)
-        throw refuse(
-          `${options.label} is already installed as a daemon; verify it with the install command and no TARBALL, or run \`cab service uninstall\` before installing another release`,
-        );
-      stage = "verify";
-      return await verifyDaemon(
-        service,
-        first,
-        version as string,
-        desiredOrigins,
-        (next) => {
-          stage = next;
-        },
-      );
-    }
-    if (await service.loadedJob(daemon ? service.systemTarget : undefined))
+    if (await service.daemonPresent()) throw service.daemonRefused();
+    if (await service.loadedJob())
       throw refuse(`The ${options.label} job is already loaded`);
-    if (
-      existsSync(service.recordPath) ||
-      (daemon
-        ? lstatSync(service.installedDaemon, { throwIfNoEntry: false }) !==
-          undefined
-        : existsSync(service.activation))
-    )
+    if (existsSync(service.recordPath) || existsSync(service.activation))
       throw refuse(
         `${options.label} is already installed; use service upgrade or service uninstall`,
       );
@@ -1761,7 +1479,7 @@ async function installServiceLocked(
     let password: string | undefined;
     service.checkInterrupt();
     // Only a token install signs in, so the others ask only to create a missing auth file.
-    if (cli?.interactive && ((token && !daemon) || authMissing))
+    if (cli?.interactive && (token || authMissing))
       try {
         password =
           (await cli.readPassword(
@@ -1794,7 +1512,7 @@ async function installServiceLocked(
     }
     service.checkInterrupt();
     stage = "render";
-    service.prepareDirectories(daemon);
+    service.prepareDirectories();
     if (network) {
       stage = "network";
       rollbackNetwork = await updateNetworkSettingsForInstall(
@@ -1813,25 +1531,11 @@ async function installServiceLocked(
         origin: service.origin,
         port: options.port,
       },
-      daemon,
       nodePath,
       () => {
         activationAttempted = true;
       },
     ));
-    if (daemon) {
-      // Nothing reaches launchd: the operator runs the printed steps with sudo.
-      await finishDaemonInstall(
-        service,
-        record as InstallRecord,
-        logs,
-        false,
-        false,
-        first,
-        desiredOrigins,
-      );
-      return 0;
-    }
     service.checkInterrupt();
     stage = "start";
     await service.bootstrap();
@@ -1895,15 +1599,7 @@ async function installServiceLocked(
       }
     }
     let jobStopped: boolean | null = null;
-    if (daemon) {
-      // No job was touched. A render that failed after the record was written removes the
-      // record (the first run proved none existed) and this label's staged plist in our own
-      // private directory.
-      if (stage === "render") {
-        rmSync(service.recordPath, { force: true });
-        rmSync(service.stagedDaemon, { force: true });
-      }
-    } else if (!NO_JOB_STAGES.includes(stage)) {
+    if (!NO_JOB_STAGES.includes(stage)) {
       jobStopped = await service.leaveStopped(record);
       // Without a confirmed exit the record stays, so uninstall can finish the job.
       try {
@@ -1927,195 +1623,6 @@ async function installServiceLocked(
     });
     return 1;
   }
-}
-
-/** The keychain warning; `home` is the daemon account's, where its gh login must live. */
-const ghKeychainWarning = (home: string) =>
-  `The GitHub CLI login the daemon will use (read under ${home} with launchd's fixed environment, so GH_CONFIG_DIR and XDG_CONFIG_HOME do not apply) is in the login keychain, which a LaunchDaemon cannot read before you log in; run \`gh auth login --insecure-storage\` as that account with GH_CONFIG_DIR and XDG_CONFIG_HOME unset (see the macOS operations guide).`;
-
-/** The daemon's environment: what its plist sets, and nothing from this shell. */
-async function daemonEnvironment(configuration: Configuration) {
-  const { launchdEnvironment } = await import("../standalone/launchd.js");
-  return launchdEnvironment(configuration);
-}
-
-/** The keychain warning, written without failing the install. */
-async function warnGhKeychain(service: Service, configuration: Configuration) {
-  try {
-    if (
-      (await service.host.ghTokenStorage(
-        await daemonEnvironment(configuration),
-      )) === "keyring"
-    )
-      service.io.stderr.write(
-        `${ghKeychainWarning(configuration.home ?? "")}\n`,
-      );
-  } catch {
-    // A warning only.
-  }
-}
-
-/**
- * Report a daemon install: either it still needs the operator's sudo steps (`started` false)
- * or launchd already runs the verified plist. Never throws past its caller's catch.
- */
-async function finishDaemonInstall(
-  service: Service,
-  record: InstallRecord,
-  logs: string[],
-  started: boolean,
-  alreadyInstalled: boolean,
-  first: FirstRun,
-  origins: string[],
-) {
-  const { version } = record;
-  const steps = started ? [] : service.installSteps(alreadyInstalled);
-  service.write("stdout", {
-    ok: true,
-    operation: "install",
-    mode: "daemon",
-    lanOrigins: origins,
-    workspaceMaintenance: resolveWorkspaceMaintenanceSettings(
-      record.configuration.workspaceMaintenance,
-    ),
-    label: service.options.label,
-    version,
-    origin: service.origin,
-    plist: started ? service.installedDaemon : service.stagedDaemon,
-    logs,
-    started,
-    steps,
-  });
-  await warnGhKeychain(service, record.configuration);
-  if (started) {
-    // Verifying never opens the browser; the app URL is still printed.
-    const verified = { ...first, open: false };
-    await finishLocalInstall(
-      service,
-      verified,
-      await localCompletion(service, verified),
-    );
-    return;
-  }
-  const line = (text: string) => service.io.stderr.write(`${text}\n`);
-  line("Run these commands to install and start the service at boot:");
-  for (const step of steps) line(step);
-  line(
-    `Then run the same install command again, with the same options and no TARBALL, to verify: ${daemonVerifyCommand(service.options, first, version, boundNode(record))}`,
-  );
-}
-
-/**
- * Re-run of a daemon install: confirms what launchd and /Library hold against the record.
- * It changes nothing there and writes only the install record, to note the running service
- * process. Running and matching: wait for /. Otherwise reprint the steps.
- */
-async function verifyDaemon(
-  service: Service,
-  first: FirstRun,
-  version: string,
-  origins: string[],
-  setStage: (stage: string) => void,
-): Promise<number> {
-  const record = service.readRecord() as InstallRecord;
-  if (version !== record.version)
-    throw refuse(
-      `${record.label} is installed at ${record.version}; run \`cab service uninstall\` before installing ${version}`,
-    );
-  if (service.options.port !== record.configuration.port)
-    throw refuse(
-      `${record.label} is installed on port ${record.configuration.port}; pass --port ${record.configuration.port}`,
-    );
-  const keptMaintenance = resolveWorkspaceMaintenanceSettings(
-    record.configuration.workspaceMaintenance,
-  );
-  if (
-    Object.entries(service.options.workspaceMaintenance ?? {}).some(
-      ([key, value]) =>
-        keptMaintenance[key as keyof WorkspaceMaintenanceSettings] !== value,
-    )
-  )
-    throw refuse(
-      "Workspace maintenance settings differ from the installed settings; change them through a new installation",
-    );
-  const job = await service.loadedJob(service.systemTarget);
-  const installed = service.installedDaemonHash();
-  if (
-    (installed !== null && installed !== record.plistSha256) ||
-    (job !== null &&
-      (job.path !== service.installedDaemon || installed === null))
-  )
-    throw service.daemonMismatch();
-  const logs = [
-    record.configuration.stdoutPath,
-    record.configuration.stderrPath,
-  ];
-  if (job !== null) {
-    // What this run sees is recorded first: a record that cannot be written fails here.
-    const { record: observed, seen } = await service.observeDaemon(record, job);
-    setStage("health");
-    // Started means this job's own process serves the port, not merely that something does.
-    const expected = typeof seen === "object" ? seen : undefined;
-    const listener: Listener = expected
-      ? await service.waitForListener(expected, observed.configuration)
-      : "free";
-    const decision = daemonDecision(
-      await service.daemonFacts(
-        "verify",
-        observed,
-        { state: "loaded", pid: job.pid },
-        true,
-        { identityRead: seen !== "unreadable", listener },
-      ),
-    );
-    if (decision.kind === "hold")
-      throw refuse(service.holdMessage("running", decision.reason, observed));
-    // After the last wait it must still be, in full, the process that was observed: the job's
-    // pid and every listener on the port, each re-read now (a reused pid is another process).
-    const now = await service.loadedJob(service.systemTarget);
-    const same =
-      expected !== undefined &&
-      now?.pid === job.pid &&
-      (await service.matchesIdentity(job.pid as number, expected)) &&
-      (await service.listenersAre(expected, observed.configuration.port)) ===
-        "ours";
-    if (!same) {
-      // Whatever runs now is recorded too, so nothing the job started is left unowned.
-      if (now !== null) await service.observeDaemon(observed, now);
-      throw refuse(
-        service.holdMessage(
-          "running",
-          "its process changed while verifying",
-          observed,
-        ),
-      );
-    }
-    await finishDaemonInstall(
-      service,
-      record,
-      logs,
-      true,
-      true,
-      first,
-      origins,
-    );
-    return 0;
-  }
-  // Present and matching, not loaded: only loading remains, so the staged copy is not needed.
-  if (installed === null && !service.stagedDaemonMatches(record))
-    throw refuse(
-      `The staged plist ${service.stagedDaemon} does not match the install record; run \`cab service uninstall\`, then install again`,
-    );
-  await finishDaemonInstall(
-    service,
-    record,
-    logs,
-    false,
-    installed !== null,
-    first,
-    origins,
-  );
-  return 0;
 }
 
 /** What the sign-in left behind: the stored connection name (else null) and any cleanup that failed. */
@@ -2366,10 +1873,7 @@ async function upgradeServiceLocked(
       throw refuse(
         `${options.label} is not installed; run \`cab service install\``,
       );
-    if (record.mode === "daemon")
-      throw refuse(
-        "service upgrade does not support a LaunchDaemon install; switch back first: run `cab service uninstall` (and the sudo steps it prints), `cab service install`, upgrade, then uninstall and `cab service install --mode daemon` again (see the macOS operations guide)",
-      );
+    if (record.mode === "daemon") throw service.daemonRefused();
     const from = record.version;
     if (change.implicit && !service.npmPackage(target))
       throw refuse(
@@ -2450,7 +1954,6 @@ async function upgradeServiceLocked(
       version,
       root,
       record.configuration,
-      false,
       nodePath,
     ));
     // The render awaits a dynamic import and plutil; nothing starts after an interrupt.
@@ -2563,49 +2066,35 @@ async function uninstallServiceLocked(
 }
 
 /**
- * A daemon is stopped and removed with sudo, which the service never runs: print the steps for
- * what is still loaded or installed, and drop the record only once both are gone.
+ * A LaunchDaemon from an earlier release is stopped and removed with sudo, which cab never
+ * runs: print the steps for what is still loaded or installed, and drop the record only once
+ * both are gone and nothing serves its port.
  */
 async function uninstallDaemon(
   service: Service,
   record: InstallRecord,
 ): Promise<number> {
   const { label } = service.options;
-  const job = await service.loadedJob(service.systemTarget);
-  const hash = service.installedDaemonHash();
-  if (
-    (hash !== null && hash !== record.plistSha256) ||
-    (job !== null && job.path !== service.installedDaemon)
-  )
-    throw service.daemonMismatch();
-  // The last chance to read the running process before the operator boots it out.
-  if (job !== null) record = (await service.observeDaemon(record, job)).record;
-  const steps = [
-    ...(job === null
-      ? []
-      : [`sudo /bin/launchctl bootout ${shellWord(service.systemTarget)}`]),
-    ...(hash === null
-      ? []
-      : [`sudo /bin/rm -f ${shellWord(service.installedDaemon)}`]),
-  ];
-  const decision = daemonDecision(
-    await service.daemonFacts(
-      "uninstall",
-      record,
-      job === null ? { state: "absent" } : { state: "loaded", pid: job.pid },
-      hash !== null,
-      { identityRead: true, listener: "free" },
-    ),
-  );
-  if (decision.kind === "hold")
-    throw refuse(service.holdMessage("stopped", decision.reason, record));
-  const complete = decision.kind === "complete";
+  const remains = {
+    job: (await service.loadedJob(service.systemTarget)) !== null,
+    plist:
+      lstatSync(service.installedDaemon, { throwIfNoEntry: false }) !==
+      undefined,
+  };
+  const complete = !remains.job && !remains.plist;
+  const { port } = record.configuration;
+  if (complete && !(await portIsFree(port)))
+    throw refuse(
+      `Port ${port} on 127.0.0.1 is still in use, so the ${label} service may still be running; the install record is kept. Stop it, then run \`cab service uninstall\` again`,
+    );
+  const steps = service.daemonSteps(remains);
   if (complete) {
     rmSync(service.stagedDaemon, { force: true });
     rmSync(service.recordPath, { force: true });
+    service.io.stderr.write(`Install the LaunchAgent with:\n${steps.at(-1)}\n`);
   } else {
     service.io.stderr.write(
-      `Run these commands now, then run \`cab service uninstall\` again to finish (after a reboot or restart of the job, run \`cab service uninstall\` again first):\n${steps.join("\n")}\n`,
+      `Run these commands to remove the LaunchDaemon and install the LaunchAgent:\n${steps.join("\n")}\n`,
     );
   }
   service.write("stdout", {
@@ -2647,123 +2136,11 @@ function run(
   );
 }
 
-const GH_TOKEN_VARIABLES = [
-  "GH_TOKEN",
-  "GITHUB_TOKEN",
-  "GH_ENTERPRISE_TOKEN",
-  "GITHUB_ENTERPRISE_TOKEN",
-];
-const ghStatusSchema = z.object({
-  hosts: z.record(
-    z.string(),
-    z.array(
-      z.object({
-        active: z.boolean().optional(),
-        tokenSource: z.string().optional(),
-      }),
-    ),
-  ),
-});
-
-/**
- * Where the stored github.com login keeps its token, from `gh auth status --json hosts`,
- * which reports the source and never the token. The token variables are removed so it
- * describes the stored login a LaunchDaemon would see. Anything unreadable is `unknown`.
- */
-export async function ghTokenStorage(
-  env: NodeJS.ProcessEnv,
-  /** `gh` by name, resolved on `env`'s PATH as launchd would; tests name a file. */
-  executable = "gh",
-): Promise<GhTokenStorage> {
-  const scrubbed = childProcessEnvironment(env);
-  for (const name of GH_TOKEN_VARIABLES) delete scrubbed[name];
-  scrubbed.GH_PROMPT_DISABLED = "1";
-  const result = await run(
-    executable,
-    [
-      "auth",
-      "status",
-      "--active",
-      "--hostname",
-      "github.com",
-      "--json",
-      "hosts",
-    ],
-    10_000,
-    undefined,
-    scrubbed,
-  );
-  if (result.status !== 0) return "unknown";
-  try {
-    const source = ghStatusSchema
-      .parse(JSON.parse(result.stdout))
-      .hosts["github.com"]?.find(
-        (entry) => entry.active !== false,
-      )?.tokenSource;
-    if (source === "keyring") return "keyring";
-    return source !== undefined && isAbsolute(source) ? "file" : "unknown";
-  } catch {
-    return "unknown";
-  }
-}
-
-/**
- * The keychain warning `cab doctor` shows on a daemon host: only when a daemon install
- * record exists under the default state directory and the gh login is in the keychain.
- */
-export async function daemonGhWarning(
-  env: NodeJS.ProcessEnv,
-  uid: number | undefined = process.getuid?.(),
-  executable = "gh",
-): Promise<string | null> {
-  // Never run gh as root: it could create root-owned state under the operator's HOME.
-  if (uid === 0) return null;
-  if (!env.HOME || !isAbsolute(env.HOME)) return null;
-  const directory = join(env.HOME, STATE_DIR, "launchd");
-  let configuration: Configuration | undefined;
-  try {
-    for (const name of readdirSync(directory)) {
-      if (!name.endsWith(".json")) continue;
-      try {
-        const record = recordSchema.parse(
-          JSON.parse(readFileSync(join(directory, name), "utf8")),
-        );
-        if (record.mode === "daemon") {
-          configuration = record.configuration;
-          break;
-        }
-      } catch {
-        // Not a readable record.
-      }
-    }
-  } catch {
-    return null;
-  }
-  if (!configuration) return null;
-  // The login the daemon will read, under its account's HOME, not this shell's environment.
-  const storage = await ghTokenStorage(
-    await daemonEnvironment(configuration),
-    executable,
-  );
-  return storage === "keyring"
-    ? ghKeychainWarning(configuration.home ?? "")
-    : null;
-}
-
 export function defaultServiceHost(): ServiceHost {
   const termination = import("../standalone/termination.js");
   return {
     uid: process.getuid?.() ?? -1,
     isRoot: () => process.getuid?.() === 0 || process.geteuid?.() === 0,
-    portOwner: async (port) => {
-      const result = await run("/usr/sbin/lsof", [
-        "-nP",
-        `-iTCP:${port}`,
-        "-sTCP:LISTEN",
-        "-Fp",
-      ]);
-      return parseLsofListeners(result);
-    },
     daemonsDir: () => DAEMONS_DIR,
     launchctl: (args) => run("/bin/launchctl", args),
     lint: async (path) =>
@@ -2807,11 +2184,6 @@ export function defaultServiceHost(): ServiceHost {
       await run("/usr/bin/open", [url], 20_000, signal);
     },
     hostname,
-    account: () => {
-      const { username, homedir } = userInfo();
-      return { name: username, home: homedir };
-    },
-    ghTokenStorage: (env) => ghTokenStorage(env),
     nodeVersion: async (path, signal) => {
       const result = await run(path, ["--version"], 10_000, signal);
       return result.status === 0 ? result.stdout.trim() : null;
@@ -2828,7 +2200,6 @@ function usage(deps: CliDeps, area: LocalArea): number {
 }
 
 const LABEL = /^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/;
-const DAEMONS_DIR = "/Library/LaunchDaemons";
 
 export const LIFECYCLE_OPTIONS = {
   "state-dir": { type: "string" },
@@ -2846,82 +2217,11 @@ export const LIFECYCLE_OPTIONS = {
   "workspace-merged-retention-hours": { type: "string" },
   "workspace-delivered-retention-hours": { type: "string" },
   "workspace-idle-hours": { type: "string" },
-  mode: { type: "string" },
   node: { type: "string" },
   "lan-ip": { type: "string" },
   "lan-origin": { type: "string", multiple: true },
   "no-lan-ip-origin": { type: "boolean", multiple: true },
 } as const;
-
-/**
- * How each `service install` option reaches the verify command a daemon install prints.
- * Every option must be classified (a test fails for a new one): carried into the command,
- * irrelevant to a verify re-run, or rejected for daemon mode. The TARBALL argument is
- * dropped on purpose, since a re-run takes the installed release and refuses a tarball.
- */
-export const VERIFY_OPTIONS: Record<
-  keyof typeof LIFECYCLE_OPTIONS,
-  "carried" | "irrelevant" | "rejected"
-> = {
-  "state-dir": "carried",
-  "log-dir": "carried",
-  "launch-agents-dir": "carried",
-  label: "carried",
-  port: "carried",
-  connection: "carried",
-  mode: "carried",
-  "token-file": "rejected",
-  // A daemon never issues a token; verifying uses local access whatever was chosen.
-  access: "irrelevant",
-  "no-open": "irrelevant",
-  // A re-run takes the installed release and its recorded binding.
-  node: "irrelevant",
-  "diagnostic-retention-days": "irrelevant",
-  "diagnostic-storage-mib": "irrelevant",
-  "workspace-disk-cap-gb": "irrelevant",
-  "workspace-merged-retention-hours": "irrelevant",
-  "workspace-delivered-retention-hours": "irrelevant",
-  "workspace-idle-hours": "irrelevant",
-  "lan-ip": "irrelevant",
-  "lan-origin": "irrelevant",
-  "no-lan-ip-origin": "irrelevant",
-};
-
-/**
- * The command that verifies a daemon install: the installed release's CLI with every carried
- * option. An npm release has no launcher, so it runs under its bound `node`.
- */
-export function daemonVerifyCommand(
-  options: ServiceOptions,
-  first: FirstRun,
-  version: string,
-  node?: string,
-): string {
-  const carried: Record<string, string | number> = {
-    "state-dir": options.stateDir,
-    "log-dir": options.logDir,
-    "launch-agents-dir": options.agentsDir,
-    label: options.label,
-    port: options.port,
-    ...(first.connection === undefined ? {} : { connection: first.connection }),
-    mode: "daemon",
-  };
-  const release = join(options.stateDir, "versions", version);
-  return [
-    ...(node
-      ? [
-          shellWord(node),
-          shellWord(join(release, "dist", "src", "cli", "main.js")),
-        ]
-      : [shellWord(join(release, "bin", "cab"))]),
-    "service",
-    "install",
-    ...Object.entries(carried).flatMap(([name, value]) => [
-      `--${name}`,
-      shellWord(String(value)),
-    ]),
-  ].join(" ");
-}
 
 function parseLifecycleArgs(args: string[]) {
   try {
@@ -2977,7 +2277,6 @@ export function lifecycleOptions(
     "Library/LaunchAgents",
   );
   const label = values.label ?? "local.cab.service";
-  const mode = values.mode ?? "agent";
   const port = values.port ?? "8787";
   const retentionDays = diagnosticValue(
     values["diagnostic-retention-days"],
@@ -2993,7 +2292,6 @@ export function lifecycleOptions(
     !stateDir ||
     !logDir ||
     !agentsDir ||
-    (mode !== "agent" && mode !== "daemon") ||
     !LABEL.test(label) ||
     !/^[1-9]\d{0,4}$/.test(port) ||
     Number(port) > 65_535
@@ -3013,6 +2311,16 @@ export function lifecycleOptions(
     logDir,
     agentsDir,
     daemonsDir,
+    repeatOptions: (
+      [
+        ["state-dir", stateDir],
+        ["log-dir", logDir],
+        ["launch-agents-dir", agentsDir],
+        ["label", label],
+      ] as const
+    ).flatMap(([name, value]) =>
+      values[name] === undefined ? [] : [`--${name}`, value],
+    ),
     label,
     port: Number(port),
     ...(retentionDays === undefined && storageMib === undefined
@@ -3032,8 +2340,6 @@ export function lifecycleOptions(
     tokenFile: values["token-file"],
     node: values.node,
     noOpen: values["no-open"] === true,
-    mode: mode as ServiceMode,
-    modeGiven: values.mode !== undefined,
     lanIp: values["lan-ip"],
     lanOrigin: values["lan-origin"],
     noLanIpOrigin: values["no-lan-ip-origin"],
@@ -3219,8 +2525,7 @@ export async function serviceCommand(
       (command !== "install" &&
         (parsed.tokenFile !== undefined ||
           parsed.access !== undefined ||
-          parsed.noOpen ||
-          parsed.modeGiven)) ||
+          parsed.noOpen)) ||
       (command !== "install" &&
         (parsed.lanIp !== undefined ||
           parsed.lanOrigin !== undefined ||
@@ -3231,8 +2536,6 @@ export async function serviceCommand(
         parsed.access !== "local" &&
         parsed.access !== "token") ||
       (parsed.access === "local" && parsed.tokenFile !== undefined) ||
-      (parsed.mode === "daemon" &&
-        (parsed.tokenFile !== undefined || parsed.access === "token")) ||
       (parsed.connection !== undefined &&
         command === "install" &&
         !connectionNameSchema.safeParse(parsed.connection).success) ||
@@ -3259,7 +2562,6 @@ export async function serviceCommand(
           defaultInstallationRecord(deps.env),
         tokenFile: parsed.tokenFile && resolve(parsed.tokenFile),
         open: !parsed.noOpen,
-        mode: parsed.mode,
         ...(parsed.lanIp === undefined
           ? {}
           : {
@@ -3328,7 +2630,6 @@ async function initAuth(
   if (
     !parsed ||
     parsed.positionals.length > 1 ||
-    parsed.values.mode ||
     parsed.values["lan-ip"] !== undefined ||
     parsed.values["lan-origin"] !== undefined ||
     parsed.values["no-lan-ip-origin"] !== undefined

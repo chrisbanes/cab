@@ -2,7 +2,7 @@ import {
   parseWorkspaceMaintenanceLimit,
   workspaceMaintenanceSettings,
 } from "../operator/workspace-maintenance-settings.js";
-import { lstat } from "node:fs/promises";
+import { lstat, readdir, readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { z } from "zod";
@@ -17,7 +17,7 @@ import {
 } from "../operator/local-access.js";
 import { readOwnerOnlyFile } from "./change-document.js";
 import { CliError } from "./connections.js";
-import { MAX_OBSERVED_PROCESSES } from "./daemon-ownership.js";
+import { shellWord } from "./remedy.js";
 
 // The install record's schema, shared by service management and connection discovery.
 // Discovery reads it only: no service state, domain or SQLite is loaded here.
@@ -25,6 +25,7 @@ import { MAX_OBSERVED_PROCESSES } from "./daemon-ownership.js";
 export const RECORD_SCHEMA = "cab.service/v1";
 export const DEFAULT_LABEL = "local.cab.service";
 export const STATE_DIR = "Library/Application Support/cab";
+export const DAEMONS_DIR = "/Library/LaunchDaemons";
 const boundedInteger = (bound: Parameters<typeof isInBound>[1]) =>
   z.number().refine((value) => isInBound(value, bound));
 
@@ -64,7 +65,7 @@ export const configurationSchema = z
     diagnosticRetentionDays: boundedInteger(diagnosticRetentionDays).optional(),
     diagnosticStorageMib: boundedInteger(diagnosticStorageMib).optional(),
     workspaceMaintenance: workspaceMaintenanceConfigurationSchema.optional(),
-    /** LaunchDaemon only. */
+    /** A LaunchDaemon record from an earlier release only. */
     userName: z.string().optional(),
     home: z.string().optional(),
   })
@@ -80,6 +81,9 @@ export const processIdentitySchema = z
   })
   .strict();
 
+// What an earlier release's LaunchDaemon record could hold; kept so that record still parses.
+const MAX_OBSERVED_PROCESSES = 8;
+
 const observedSchema = z
   .object({
     processes: z.array(processIdentitySchema).max(MAX_OBSERVED_PROCESSES),
@@ -91,18 +95,15 @@ const observedSchema = z
 export const recordSchema = z
   .object({
     schema: z.literal(RECORD_SCHEMA),
-    // A record without `mode` is a LaunchAgent written before daemon mode; an older CLI
-    // refuses one with it (strict), so it cannot act on a daemon install.
+    // A record without `mode` is a LaunchAgent written before daemon mode. `daemon` is a
+    // LaunchDaemon left by an earlier release: it still parses so that install, upgrade,
+    // uninstall and doctor can recognise it and print the steps to remove it.
     mode: z.enum(["agent", "daemon"]).default("agent"),
     label: z.string(),
     version: z.string(),
     plistSha256: z.string().regex(/^[0-9a-f]{64}$/),
     configuration: configurationSchema,
-    /**
-     * Daemon only: what the service has seen of its process under launchd. Absent
-     * means launchd was never seen running it. Uninstall clears the record only once
-     * every process recorded here is confirmed gone (see daemon-ownership.ts).
-     */
+    /** Daemon only: the processes an earlier release saw running under launchd. */
     observed: observedSchema.optional(),
   })
   .strict()
@@ -116,6 +117,57 @@ export const recordSchema = z
     "daemon fields do not match the mode",
   );
 export type InstallRecord = z.infer<typeof recordSchema>;
+
+/**
+ * The steps that remove a LaunchDaemon left by an earlier release, then install the LaunchAgent.
+ * cab never runs the sudo steps. `options` are the service options the cab steps must repeat;
+ * `remains` drops a sudo step whose job or plist is already gone.
+ */
+export function daemonRemovalSteps(
+  label: string,
+  installedPlist: string,
+  options: string[] = [],
+  remains = { job: true, plist: true },
+): string[] {
+  const cab = (command: string) =>
+    ["cab service", command, ...options.map(shellWord)].join(" ");
+  return [
+    ...(remains.job ? [`sudo /bin/launchctl bootout system/${label}`] : []),
+    ...(remains.plist ? [`sudo /bin/rm -f ${shellWord(installedPlist)}`] : []),
+    cab("uninstall"),
+    cab("install"),
+  ];
+}
+
+/** Why a LaunchDaemon install is refused; the removal steps follow it. */
+export const daemonRefusal = (label: string) =>
+  `${label} is a LaunchDaemon install from an earlier release; cab now installs only the LaunchAgent, which starts after you log in. Nothing was changed. Remove the LaunchDaemon, then install the LaunchAgent`;
+
+/** The label of a LaunchDaemon install record under the default state directory, if any. */
+export async function daemonInstallLabel(
+  env: NodeJS.ProcessEnv,
+): Promise<string | null> {
+  if (!env.HOME || !isAbsolute(env.HOME)) return null;
+  const directory = join(env.HOME, STATE_DIR, "launchd");
+  let names: string[];
+  try {
+    names = await readdir(directory);
+  } catch {
+    return null;
+  }
+  for (const name of names) {
+    if (!name.endsWith(".json")) continue;
+    try {
+      const record = recordSchema.parse(
+        JSON.parse(await readFile(join(directory, name), "utf8")),
+      );
+      if (record.mode === "daemon") return record.label;
+    } catch {
+      // Not a readable record.
+    }
+  }
+  return null;
+}
 
 /** The account's state directory: HOME as the lifecycle commands read it, else the OS home. */
 export const defaultStateDirectory = (env: NodeJS.ProcessEnv) =>

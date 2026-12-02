@@ -436,16 +436,7 @@ const environmentKeys = (plist: string) => {
   return [...block.matchAll(/<key>([^<]*)<\/key>/g)].map((m) => m[1]);
 };
 
-const withDaemonAccount = (
-  fixture: ReturnType<typeof createFixture>,
-  userName = "operator",
-): LaunchAgentConfiguration => {
-  const home = join(fixture.root, "home");
-  mkdirSync(home, { mode: 0o755 });
-  return { ...fixture.configuration, userName, home };
-};
-
-test("daemon plist renders UserName and HOME with the LaunchAgent environment and no secrets", () => {
+test("LaunchAgent plist carries only its fixed environment, no UserName or HOME, and no secrets", () => {
   const fixture = createFixture();
   const canaries = {
     GH_TOKEN: "canary-gh-1144",
@@ -458,24 +449,22 @@ test("daemon plist renders UserName and HOME with the LaunchAgent environment an
   );
   Object.assign(process.env, canaries);
   try {
-    const configuration = withDaemonAccount(fixture);
+    const { configuration } = fixture;
     const plist = renderLaunchAgent({
       ...configuration,
       diagnosticRetentionDays: 7,
     });
-    assert.match(plist, /<key>UserName<\/key>\s*<string>operator<\/string>/);
+    assert.equal(plist.includes("UserName"), false);
+    assert.equal(plist.includes("<key>HOME</key>"), false);
     assert.deepEqual(environmentKeys(plist), [
       "PATH",
-      "HOME",
       "CAB_OPERATOR_AUTH_FILE",
       "CAB_OPERATOR_ORIGIN",
       "CAB_DIAGNOSTIC_RETENTION_DAYS",
     ]);
     assert.match(
       plist,
-      new RegExp(
-        `<key>PATH</key>\\s*<string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>\\s*<key>HOME</key>\\s*<string>${configuration.home?.replaceAll("/", "\\/")}</string>`,
-      ),
+      /<key>PATH<\/key>\s*<string>\/opt\/homebrew\/bin:\/usr\/local\/bin:\/usr\/bin:\/bin<\/string>/,
     );
     for (const value of Object.values(canaries))
       assert.equal(plist.includes(value), false, value);
@@ -509,79 +498,6 @@ test("daemon plist renders UserName and HOME with the LaunchAgent environment an
     for (const [key, value] of Object.entries(saved))
       if (value === undefined) delete process.env[key];
       else process.env[key] = value;
-    rmSync(fixture.root, { recursive: true, force: true });
-  }
-});
-
-test("daemon plist fields are absent from the LaunchAgent", () => {
-  const fixture = createFixture();
-  try {
-    const plist = renderLaunchAgent(fixture.configuration);
-    assert.equal(plist.includes("UserName"), false);
-    assert.equal(plist.includes("<key>HOME</key>"), false);
-    assert.deepEqual(environmentKeys(plist), [
-      "PATH",
-      "CAB_OPERATOR_AUTH_FILE",
-      "CAB_OPERATOR_ORIGIN",
-    ]);
-    // The daemon rendering differs from it only by the two added entries.
-    const daemon = renderLaunchAgent(withDaemonAccount(fixture));
-    assert.equal(
-      daemon
-        .replace(/\n {2}<key>UserName<\/key>\n {2}<string>[^<]*<\/string>/, "")
-        .replace(/\n {4}<key>HOME<\/key>\n {4}<string>[^<]*<\/string>/, ""),
-      plist,
-    );
-  } finally {
-    rmSync(fixture.root, { recursive: true, force: true });
-  }
-});
-
-test("daemon plist rejects root, unsafe names, relative or symlinked home and half-set fields", () => {
-  const fixture = createFixture();
-  try {
-    const good = withDaemonAccount(fixture);
-    const link = join(fixture.root, "home-link");
-    symlinkSync(good.home as string, link);
-    const file = join(fixture.root, "home-file");
-    writeFileSync(file, "");
-    const cases: Partial<LaunchAgentConfiguration>[] = [
-      { userName: "root" },
-      { userName: "ROOT" },
-      { userName: "" },
-      { userName: "-flag" },
-      { userName: "a b" },
-      { userName: "a</string>" },
-      { userName: "x".repeat(256) },
-      { home: "relative/home" },
-      { home: link },
-      { home: file },
-      { home: join(fixture.root, "missing") },
-      { userName: undefined },
-      { home: undefined },
-    ];
-    for (const override of cases)
-      assert.throws(
-        () => renderLaunchAgent({ ...good, ...override }),
-        /./,
-        Object.keys(override).join(),
-      );
-    assert.doesNotThrow(() => renderLaunchAgent(good));
-  } finally {
-    rmSync(fixture.root, { recursive: true, force: true });
-  }
-});
-
-test("daemon plist passes plutil -lint", {
-  skip: process.platform !== "darwin",
-}, () => {
-  const fixture = createFixture();
-  try {
-    const plistPath = join(fixture.root, "daemon.plist");
-    const configuration = withDaemonAccount(fixture);
-    writeFileSync(plistPath, renderLaunchAgent(configuration));
-    assert.equal(lintPlistIfAvailable(plistPath), true);
-  } finally {
     rmSync(fixture.root, { recursive: true, force: true });
   }
 });
