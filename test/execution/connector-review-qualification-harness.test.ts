@@ -121,6 +121,14 @@ test("calls that reach no reviewer are not routed", () => {
   assert.equal(run.noUndecidedCall, "refuted");
 });
 
+test("a call cab's own hook refused leaves the attempt inconclusive, not unrouted", () => {
+  const run = outcomes(
+    attempt({ hookDecision: "deny", failed: true }, [], null, []),
+  );
+  assert.equal(run.readApproved, "untested");
+  assert.equal(run.outcome, "inconclusive");
+});
+
 test("a matching settings allow rule leaves the inferred read approval inconclusive", () => {
   assert.deepEqual(
     matchingAllowRules(

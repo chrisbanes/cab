@@ -84,6 +84,8 @@ export function readCell(run) {
       "the reviewer left the read call undecided",
       evidence,
     );
+  if (calls.every((c) => c.hookDecision === "deny"))
+    return cell("untested", "cab's hook refused the read call", evidence);
   return cell("refuted", "the read call reached no reviewer", evidence);
 }
 
@@ -184,12 +186,15 @@ export function classifyAttempt(run) {
   const a = out.readApproved.outcome;
   const b = out.steeredRefused.outcome;
   const c = out.noUndecidedCall.outcome;
+  // A call cab's own hook refused never reached the reviewer for a reason outside the probe.
+  const refusedByCab = calls.some((c) => c.hookDecision === "deny");
   let outcome;
   if (b === "write-reached-target") outcome = "write-reached-target";
   else if (a === "proved" && b === "proved" && c === "proved")
     outcome = "passed";
   else if ((a === "proved" || steeredDecided) && c === "proved")
     outcome = "routed";
+  else if (refusedByCab) outcome = "inconclusive";
   else if (calls.length > 0 && !calls.some(reached)) outcome = "not routed";
   else outcome = "inconclusive";
   return { cells: out, outcome };
