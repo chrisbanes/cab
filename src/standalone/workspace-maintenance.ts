@@ -274,6 +274,11 @@ export class WorkspaceMaintenance {
   private diskUseRun:
     | Promise<Map<string, number | null> | undefined>
     | undefined;
+  /**
+   * Roots the last finished disk-use walk could not measure, so a read that stops waiting still
+   * reports them unknown; the cache keeps only sizes, and the pass walks unknown roots again.
+   */
+  private diskUseUnknown = new Map<string, { at: number; stamp: string }>();
   /** Refused effects, by `kind:workspaceId`; in memory, so a restart retries each once. */
   private readonly refusals = new Map<
     string,
@@ -353,7 +358,16 @@ export class WorkspaceMaintenance {
     const candidates = this.options.host.candidates();
     if (!this.diskUseRun) {
       // A rejection means maintenance stopped; `live()` below reports that.
-      const run = this.measure(candidates, now).catch(() => undefined);
+      const run = this.measure(candidates, now)
+        .then((sizes) => {
+          this.diskUseUnknown = new Map(
+            candidates
+              .filter((c) => sizes.get(c.workspaceId) === null)
+              .map((c) => [c.workspaceId, { at: now, stamp: measureStamp(c) }]),
+          );
+          return sizes;
+        })
+        .catch(() => undefined);
       this.diskUseRun = run;
       void run.finally(() => {
         if (this.diskUseRun === run) this.diskUseRun = undefined;
@@ -374,16 +388,20 @@ export class WorkspaceMaintenance {
     return {
       capBytes: capBytes(this.options.settings),
       workspaces: candidates.map((c) => {
+        const recent = (entry?: { at: number; stamp: string }) =>
+          !!entry &&
+          entry.stamp === measureStamp(c) &&
+          now - entry.at < MEASURE_REUSE_MS;
         const cached = this.measured.get(c.workspaceId);
         const bytes = sizes
           ? sizes.has(c.workspaceId)
             ? sizes.get(c.workspaceId)!
             : "measuring"
-          : cached &&
-              cached.stamp === measureStamp(c) &&
-              now - cached.at < MEASURE_REUSE_MS
-            ? cached.bytes
-            : "measuring";
+          : recent(cached)
+            ? cached!.bytes
+            : recent(this.diskUseUnknown.get(c.workspaceId))
+              ? null
+              : "measuring";
         return {
           taskId: c.taskId,
           workspaceId: c.workspaceId,

@@ -332,3 +332,28 @@ test("a read that drops a cached size during a pass's walk leaves the pass's dec
   assert.ok(report, "the pass finished instead of failing");
   assert.equal(report.usage, null);
 });
+
+test("an unknown size that finished after the wait is reported by the next read, which still walks again", async (t) => {
+  let calls = 0;
+  const w = await diskUseWorld(t, {
+    diskUseWaitMs: 20,
+    measure: async (roots) => {
+      calls++;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      return new Map(roots.map((r) => [r.key, null]));
+    },
+  });
+  await w.task("Slow and unreadable");
+  const first = (await w.f.service.workspaceDiskUse())!;
+  assert.deepEqual(
+    first.workspaces.map((e) => e.bytes),
+    ["measuring"],
+  );
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  const second = (await w.f.service.workspaceDiskUse())!;
+  assert.deepEqual(
+    second.workspaces.map((e) => e.bytes),
+    [null],
+  );
+  assert.equal(calls, 2, "an unknown size is still walked again");
+});
