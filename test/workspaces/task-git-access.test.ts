@@ -51,6 +51,7 @@ test("a task turn carries its Git roots, and Git confined to them can branch, co
     projectId,
     name: "Git",
     leadProfileId: profileId,
+    sandbox: "strict",
   });
   const source = join(f.directory, "source");
   await checkout(source, "https://github.com/acme/atlas.git");
