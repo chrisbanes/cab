@@ -326,6 +326,10 @@ export type WorkspaceCleanupResult =
       unpushed?: UnpushedHead[];
     };
 
+/** The reason a reconcile records on a held removal it released; only a reconcile writes it. */
+export const reconcileReleasedReason =
+  "Removal reconciled: it stopped before deleting anything";
+
 /** Released: the held removal deleted nothing and the workspace is ready again. */
 export type WorkspaceReconcileResult =
   | {
@@ -1295,7 +1299,7 @@ export class WorkspaceManager implements TaskWorkspaceLifecycle {
             lifecycle.releaseHeldOperation(
               owner,
               operationId,
-              "Removal reconciled: it stopped before deleting anything",
+              reconcileReleasedReason,
             );
             return {
               outcome: "released" as const,

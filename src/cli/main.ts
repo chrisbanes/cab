@@ -204,7 +204,10 @@ repository, deletes exactly that work and is refused if any of it changed.
 Pushed branches, change requests, results and conversations remain, and a later
 turn gets a new workspace. task workspace-maintenance-retry asks automatic
 maintenance to try a refused trim or removal of the task's current workspace in
-its next pass, ignoring the backoff once.`;
+its next pass, ignoring the backoff once.
+task workspace-reconcile continues a removal that stopped part way: it finishes
+it, or restores a workspace it had not yet touched, and refuses without deleting
+anything it cannot prove preserved.`;
 const PROJECT_NOTE = `Project lifecycle: project archive freezes a paused, drained project; project restore
 keeps it paused. project delete is irreversible and requires the inspected preview,
 exact name, version and digest. It can discard dirty, untracked and unpushed captured

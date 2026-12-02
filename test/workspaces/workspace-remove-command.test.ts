@@ -132,6 +132,7 @@ test("removal needs a read-write credential and accepts only the task and worksp
       trigger: "manual",
       repositories: [],
     },
+    heldRemoval: null,
   });
   assert.equal(JSON.stringify(read).includes(w.binding.path), false);
 });

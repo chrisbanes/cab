@@ -390,6 +390,7 @@ import {
   type WorkspaceMaintenanceRetryReceipt,
   type WorkspaceRecheckReceipt,
   type WorkspaceRemoveReceipt,
+  type WorkspaceReconcileReceipt,
   type TaskResetReceipt,
   type TaskAllowanceReceipt,
   type TaskExecutionBinding,
@@ -439,6 +440,7 @@ import {
   type TaskWorkspaceRepositoryInput,
   type UnpushedHead,
   type WorkspaceCleanupResult,
+  reconcileReleasedReason,
   type WorkspaceReconcileResult,
   type WorkspaceTrimResult,
   WorkspaceManager,
@@ -6517,6 +6519,100 @@ export class StandaloneService {
         : `Workspace not removed: ${result.reason}.`,
       result.outcome === "retained" ? result.unpushed : undefined,
     );
+  }
+
+  /**
+   * The receipted operator reconcile of the held removal of the workspace the operator named.
+   * Same-key requests run one at a time; a replay returns the original receipt. A refusal, or a
+   * finish held again, records nothing, so the key may be resent.
+   */
+  async reconcileTaskWorkspaceCommand(command: {
+    key: string;
+    taskId: string;
+    workspaceId: string;
+  }): Promise<WorkspaceReconcileReceipt> {
+    this.domain().task(command.taskId);
+    const id = `reconcile:${command.taskId}:${command.key}`;
+    for (
+      let running = this.removalRequests.get(id);
+      running;
+      running = this.removalRequests.get(id)
+    )
+      await running.catch(() => undefined);
+    const run = this.runReconcileRequest(command);
+    this.removalRequests.set(id, run);
+    try {
+      return await run;
+    } finally {
+      if (this.removalRequests.get(id) === run) this.removalRequests.delete(id);
+    }
+  }
+
+  private async runReconcileRequest(command: {
+    key: string;
+    taskId: string;
+    workspaceId: string;
+  }): Promise<WorkspaceReconcileReceipt> {
+    const { state, workspaceBindings } = this.started();
+    const lifecycle = new WorkspaceLifecycleStore(this.cache!);
+    const operation = (operationId: string) =>
+      lifecycle.get(command.workspaceId)?.taskId === command.taskId
+        ? lifecycle
+            .operations({
+              taskId: command.taskId,
+              workspaceId: command.workspaceId,
+            })
+            .find((o) => o.operationId === operationId)
+        : undefined;
+    // Only a reconcile completes a held removal it resumed, or releases one with this reason.
+    const finished = (o: WorkspaceOperation | undefined) =>
+      o?.state === "completed" ||
+      (o?.state === "refused" && o.reason === reconcileReleasedReason);
+    const stored = state.workspaceReconcileRequest(command);
+    if (stored && "receipt" in stored) return stored.receipt;
+    if (stored) {
+      // Reserved by an attempt that did not return: settle from its journal; a held one reruns.
+      const prior = operation(stored.pending.operationId);
+      if (prior && finished(prior))
+        return state.completeWorkspaceReconcile(command, prior, Date.now());
+    }
+    const binding = workspaceBindings.get(command.taskId);
+    if (binding?.workspaceId !== command.workspaceId)
+      throw new WorkspaceRemovalRefusedError(
+        "The task's workspace was replaced; nothing was reconciled.",
+      );
+    const held = this.heldRemoval(command.taskId);
+    if (held?.workspaceId !== command.workspaceId)
+      throw new WorkspaceRemovalRefusedError(
+        "This workspace has no held removal to reconcile.",
+      );
+    state.reserveWorkspaceReconcile(command, held.operationId);
+    let result: WorkspaceReconcileResult;
+    try {
+      result = await this.reconcileTaskWorkspace(command.taskId, command);
+    } catch (error) {
+      if (!finished(operation(held.operationId)))
+        state.releaseWorkspaceReconcile(command);
+      throw error;
+    }
+    if (result.outcome !== "retained")
+      return state.completeWorkspaceReconcile(
+        command,
+        result.operation,
+        Date.now(),
+      );
+    state.releaseWorkspaceReconcile(command);
+    throw new WorkspaceRemovalRefusedError(
+      `Workspace not reconciled: ${result.reason}. Nothing more was deleted; the removal stays held.`,
+    );
+  }
+
+  /** The recorded receipt of the reconcile request under `key`, or null while none is recorded. */
+  taskWorkspaceReconcileReceipt(
+    taskId: string,
+    key: string,
+  ): WorkspaceReconcileReceipt | null {
+    return this.taskControlReceipt(taskId, key, "workspace-reconcile");
   }
 
   /** The recorded task control receipt of `kind` under `key`, or null while none is recorded. */

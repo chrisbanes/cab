@@ -57,8 +57,7 @@ export const maintenanceReasonLabels = (
     "Committed work no registered change request holds; push and register it, or discard it",
   history: "Its history does not provably follow its provisioned base",
   "delivery-unsettled": "A delivery action's outcome is not settled",
-  "maintenance-held":
-    "Earlier maintenance stopped and is held for reconciliation",
+  "maintenance-held": `Earlier maintenance stopped part way and is held; reconcile it from the ${taskWords(noun).task} page`,
   "project-read-only": "The project is archived or being deleted",
   "clock-unknown":
     "Its idle or retention time predates cab's records, so cab does not remove or rank it",

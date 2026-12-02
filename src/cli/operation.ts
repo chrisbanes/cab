@@ -38,6 +38,18 @@ export function receiptLines(receipt: CommandReceipt): [string, string][] {
         `${r.kind} ${r.commit}`,
       ]),
     ];
+  if (receipt.kind === "workspace-reconcile")
+    return [
+      ["Task", receipt.taskId],
+      ["Workspace", receipt.workspaceId],
+      ["Operation", receipt.operationId],
+      ["Outcome", receipt.outcome],
+      ["At", new Date(receipt.at).toISOString()],
+      ...receipt.repositories.map((r): [string, string] => [
+        r.repositoryId,
+        `${r.kind} ${r.commit}`,
+      ]),
+    ];
   if (receipt.kind === "task-cancel")
     return [
       ["Task", receipt.taskId],
