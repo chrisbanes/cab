@@ -41,6 +41,8 @@ jobs:
     if: needs.changes.outputs.run == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    outputs:
+      timings-key: ${{ steps.timings.outputs.cache-matched-key }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -51,6 +53,14 @@ jobs:
       - run: node --version && npm --version
       - run: npm ci
       - run: npm run check:static
+      # Pick the latest weights from main once, so every shard splits the same file list.
+      # Keyed on the checked-in file, so committing new weights starts a new cache chain.
+      - id: timings
+        uses: actions/cache/restore@v6
+        with:
+          path: scripts/test-timings.json
+          key: test-timings-${{ hashFiles('scripts/test-timings.json') }}-${{ github.run_id }}
+          restore-keys: test-timings-${{ hashFiles('scripts/test-timings.json') }}-
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: cab-build
@@ -93,6 +103,12 @@ jobs:
         with:
           name: cab-build
           path: dist
+      - if: needs.quality.outputs.timings-key != ''
+        uses: actions/cache/restore@v6
+        with:
+          path: scripts/test-timings.json
+          key: ${{ needs.quality.outputs.timings-key }}
+          fail-on-cache-miss: true
       - name: Prepare writable test directories
         env:
           TMPDIR: ${{ runner.temp }}/cab-fixture-tmp
@@ -129,6 +145,39 @@ jobs:
           path: ${{ runner.temp }}/cab-test-evidence
           retention-days: 3
           if-no-files-found: error
+  # Outside the required check: a failed refresh leaves the previous weights in use.
+  timings:
+    needs: suites
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.suites.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+      # Hash the checked-in file before the restore and merge change it.
+      - id: chain
+        run: echo "prefix=test-timings-${{ hashFiles('scripts/test-timings.json') }}-" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@v6
+        with:
+          path: scripts/test-timings.json
+          key: ${{ steps.chain.outputs.prefix }}${{ github.run_id }}
+          restore-keys: ${{ steps.chain.outputs.prefix }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: evidence-*-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/evidence
+      - name: Merge this run's file timings into the weights
+        run: |
+          major="$(node -p 'process.versions.node.split(".")[0]')"
+          node scripts/update-test-timings.mjs chromium "$major" "$RUNNER_TEMP/evidence"
+          node scripts/update-test-timings.mjs service "$major" "$RUNNER_TEMP/evidence"
+      - uses: actions/cache/save@v6
+        with:
+          path: scripts/test-timings.json
+          key: ${{ steps.chain.outputs.prefix }}${{ github.run_id }}-${{ github.run_attempt }}
   check:
     name: check
     if: always()
