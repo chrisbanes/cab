@@ -312,6 +312,19 @@ test("a terminal workspace whose delivered time predates cab's records is listed
   const readOnly = fakeWorld([{ ...legacy(), writable: false }]);
   readOnly.clock.now = 1_000 * H;
   assert.equal((await readOnly.make().wake())?.attention, null);
+  // A project archived during the pass drops the entry at the end-of-pass recheck.
+  const archived = fakeWorld(
+    [legacy(), candidate(2, { terminal: true, terminalAt: 0 })],
+    {},
+    {
+      during: (_call, list) => {
+        list[0] = { ...list[0]!, writable: false };
+      },
+    },
+  );
+  archived.clock.now = 1_000 * H;
+  assert.equal((await archived.make().wake())?.attention, null);
+  assert.deepEqual(archived.calls, ["remove:delivered:2"]);
   // Removed by hand, or its time becomes known: the next pass resolves the item.
   w.list.splice(0, 1);
   w.clock.now += 16 * 60_000;

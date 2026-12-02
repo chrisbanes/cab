@@ -914,7 +914,7 @@ test("inbox list prints the installation maintenance item with each blocking tas
   );
   assert.ok(
     human.out.includes(
-      `workspace ${unknownId}  retention unknown: Its idle or retention time predates cab's records, so cab does not remove or rank it; remove it with cab task workspace-remove ${q.taskId}`,
+      `workspace ${unknownId}  retention unknown: Its delivered time predates cab's records, so retention never removes it; remove it with cab task workspace-remove ${q.taskId}`,
     ),
     human.out,
   );

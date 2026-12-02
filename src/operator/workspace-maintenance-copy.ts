@@ -67,6 +67,13 @@ export const maintenanceReasonLabels = (
   refused: `cab refused; the ${taskWords(noun).task} page has the details`,
 });
 
+/**
+ * A retention blocker's `clock-unknown` row: the shared label also covers unknown idle time,
+ * and the disk cap may still remove a workspace of unknown retention time.
+ */
+export const unknownRetentionText =
+  "Its delivered time predates cab's records, so retention never removes it";
+
 export const maintenanceInboxHeadline = "Workspace maintenance needs attention";
 
 /** Decimal gigabytes, as the disk cap is configured. */

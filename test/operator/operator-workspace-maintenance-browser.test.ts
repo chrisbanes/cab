@@ -154,7 +154,7 @@ test("the installation maintenance item lists blocking workspaces, links to thei
     .waitFor();
   await unknownRetention
     .getByText(
-      "Its idle or retention time predates cab's records, so cab does not remove or rank it",
+      "Its delivered time predates cab's records, so retention never removes it",
     )
     .waitFor();
   await unknownRetention

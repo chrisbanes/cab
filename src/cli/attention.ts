@@ -1,6 +1,9 @@
 import { stat } from "node:fs/promises";
 import { attentionNext } from "../operator/attention.js";
-import { moreBlockersText } from "../operator/workspace-maintenance-copy.js";
+import {
+  moreBlockersText,
+  unknownRetentionText,
+} from "../operator/workspace-maintenance-copy.js";
 import { z } from "zod";
 import {
   nativeQuestionAnswers,
@@ -120,7 +123,7 @@ const maintenanceLines = (items: readonly InboxItem[]) =>
                   b.condition === "disk-cap"
                     ? `disk limit: ${b.reasonText}`
                     : b.reason === "clock-unknown"
-                      ? `retention unknown: ${b.reasonText}; remove it with cab task workspace-remove ${b.taskId}`
+                      ? `retention unknown: ${unknownRetentionText}; remove it with cab task workspace-remove ${b.taskId}`
                       : `retention: ${b.reasonText}`
                 }`,
             ),

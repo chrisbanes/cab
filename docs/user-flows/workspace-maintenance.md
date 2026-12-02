@@ -87,8 +87,8 @@ cap trims and then removes eligible workspaces oldest idle first. Records show t
 trigger: "Trimmed TIME (idle limit)" or "Workspace removed TIME (delivered retention)".
 
 When usage stays over the cap after a pass, a workspace past its retention was
-refused, or a done or cancelled workspace's retention time predates cab's records, the
-Inbox has one Workspace maintenance item:
+refused, or a done or cancelled workspace's retention time predates cab's records and its
+project is writable, the Inbox has one Workspace maintenance item:
 
 1. The queue lists it under Intervention with what is unresolved, such as "Task
    workspaces use 12.3 GB, over the 10.0 GB disk limit". A project filter hides it.
