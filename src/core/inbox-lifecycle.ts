@@ -54,8 +54,9 @@ export const workspaceMaintenanceReasons = [
 export type WorkspaceMaintenanceReason =
   (typeof workspaceMaintenanceReasons)[number];
 /**
- * Stored blockers are bounded: retention blockers first, then disk-cap ones, each in the pass's
- * candidate order; `total` counts every blocker, listed or not.
+ * Stored blockers are bounded: refused retention blockers first, then disk-cap ones, then
+ * workspaces whose retention time is unknown, each in the pass's candidate order; `total` counts
+ * every blocker, listed or not.
  */
 export const workspaceMaintenanceBlockerLimit = 50;
 export const workspaceMaintenanceAttentionSchema = z

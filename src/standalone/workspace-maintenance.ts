@@ -515,6 +515,7 @@ export class WorkspaceMaintenance {
       attention: null,
     };
     const retention: WorkspaceMaintenanceAttention["blockers"] = [];
+    const unknown: WorkspaceMaintenanceAttention["blockers"] = [];
     const blocker = (
       c: MaintenanceCandidate,
       condition: "disk-cap" | "retention",
@@ -535,6 +536,11 @@ export class WorkspaceMaintenance {
     };
     const latest = (workspaceId: string) =>
       candidates.find((c) => c.workspaceId === workspaceId);
+    // Unknown with delivered retention on means the delivered time predates cab's records; with
+    // only merged retention on it may just be an unmerged change request, so it is not listed.
+    // A read-only project's workspace cannot be removed by hand either, so it is not listed.
+    const listUnknown = (c: MaintenanceCandidate) =>
+      c.writable && settings.deliveredRetentionHours !== "off";
 
     // Retention: a terminal workspace past its delivered or merged limit.
     if (removalOn(settings))
@@ -547,6 +553,9 @@ export class WorkspaceMaintenance {
             workspaceId: candidate.workspaceId,
             reason: "clock-unknown",
           });
+          // Missing delivered history is never expired; it is listed so it can be removed by hand.
+          if (listUnknown(candidate))
+            unknown.push(blocker(candidate, "retention", "clock-unknown"));
           continue;
         }
         if (!due) continue;
@@ -760,6 +769,12 @@ export class WorkspaceMaintenance {
         return !!due && due !== "unknown";
       }),
       ...cap.blockers,
+      ...unknown.filter((b) => {
+        const c = latest(b.workspaceId);
+        return (
+          !!c && listUnknown(c) && retentionDue(c, settings, now) === "unknown"
+        );
+      }),
     ];
     const attention =
       cap.usage || all.length

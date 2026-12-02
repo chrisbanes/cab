@@ -1,6 +1,9 @@
 import { stat } from "node:fs/promises";
 import { attentionNext } from "../operator/attention.js";
-import { moreBlockersText } from "../operator/workspace-maintenance-copy.js";
+import {
+  moreBlockersText,
+  unknownRetentionText,
+} from "../operator/workspace-maintenance-copy.js";
 import { z } from "zod";
 import {
   nativeQuestionAnswers,
@@ -116,7 +119,13 @@ const maintenanceLines = (items: readonly InboxItem[]) =>
             "\nWorkspace maintenance blockers (cab task get TASK_ID):",
             ...i.blockers.map(
               (b) =>
-                `  ${b.taskId}  ${oneLine(b.taskTitle, 40)}  workspace ${b.workspaceId}  ${b.condition === "disk-cap" ? "disk limit" : "retention"}: ${b.reasonText}`,
+                `  ${b.taskId}  ${oneLine(b.taskTitle, 40)}  workspace ${b.workspaceId}  ${
+                  b.condition === "disk-cap"
+                    ? `disk limit: ${b.reasonText}`
+                    : b.reason === "clock-unknown"
+                      ? `retention unknown: ${unknownRetentionText}; remove it with cab task workspace-remove ${b.taskId}`
+                      : `retention: ${b.reasonText}`
+                }`,
             ),
             ...[moreBlockersText(i.moreBlockers)].flatMap((more) =>
               more ? [`  ${more}`] : [],

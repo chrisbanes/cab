@@ -67,6 +67,13 @@ export const maintenanceReasonLabels = (
   refused: `cab refused; the ${taskWords(noun).task} page has the details`,
 });
 
+/**
+ * A retention blocker's `clock-unknown` row: the shared label also covers unknown idle time,
+ * and the disk cap may still remove a workspace of unknown retention time.
+ */
+export const unknownRetentionText =
+  "Its delivered time predates cab's records, so retention never removes it";
+
 export const maintenanceInboxHeadline = "Workspace maintenance needs attention";
 
 /** Decimal gigabytes, as the disk cap is configured. */
@@ -88,8 +95,15 @@ export function maintenanceInboxReason(
       : blockers.some((b) => b.reason === "unmeasured")
         ? "the disk usage of some workspaces could not be measured, so the disk limit is unconfirmed"
         : null,
-    blockers.some((b) => b.condition === "retention")
+    blockers.some(
+      (b) => b.condition === "retention" && b.reason !== "clock-unknown",
+    )
       ? "a workspace past its retention was not removed"
+      : null,
+    blockers.some(
+      (b) => b.condition === "retention" && b.reason === "clock-unknown",
+    )
+      ? "a finished workspace's retention time predates cab's records, so retention never removes it; remove it by hand"
       : null,
   ].filter((part): part is string => part !== null);
   // Every listed workspace may have gone since the pass, as a deleted task's entry is dropped.

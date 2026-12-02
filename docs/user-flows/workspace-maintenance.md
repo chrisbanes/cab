@@ -86,21 +86,26 @@ cancelled task's workspace after its delivered or merged retention, and over the
 cap trims and then removes eligible workspaces oldest idle first. Records show the
 trigger: "Trimmed TIME (idle limit)" or "Workspace removed TIME (delivered retention)".
 
-When usage stays over the cap after a pass, or a workspace past its retention was
-refused, the Inbox has one Workspace maintenance item:
+When usage stays over the cap after a pass, a workspace past its retention was
+refused, or a done or cancelled workspace's retention time predates cab's records and its
+project is writable, the Inbox has one Workspace maintenance item:
 
 1. The queue lists it under Intervention with what is unresolved, such as "Task
    workspaces use 12.3 GB, over the 10.0 GB disk limit". A project filter hides it.
-2. Selecting it lists the blocking workspaces in two groups, Over the disk limit and
-   Past retention, not removed, each by task and project with cab's reason, such as
-   uncommitted work or unsettled execution.
+2. Selecting it lists the blocking workspaces in up to three groups, Over the disk
+   limit, Past retention, not removed, and Retention time unknown, kept, each by task and
+   project with cab's reason, such as uncommitted work or unsettled execution. Retention
+   never removes a workspace of unknown retention time; the group says to remove each
+   with Remove workspace… on its task page, and `cab inbox list` names
+   `cab task workspace-remove TASK_ID`.
 3. A task link opens that task's page only; Back returns to the item with the Inbox
    filter and other drafts as they were. After a refusal, cab waits before trying the
    same workspace again: from 5 minutes, doubling to an hour, unless the task, its
    delivery policy, a turn or a push changes first. Removing the workspace by hand acts
    at once.
-4. The next pass refreshes the same item. Once usage is within the limit and no expired
-   workspace is refused it resolves on its own; it cannot be dismissed. A recurrence
+4. The next pass refreshes the same item. Once usage is within the limit, no expired
+   workspace is refused and every workspace of unknown retention time is removed, it
+   resolves; it cannot be dismissed. A recurrence
    brings the same item back, with one new notification.
 
 ## Disk use

@@ -879,7 +879,8 @@ test("inbox list prints the installation maintenance item with each blocking tas
   const o = await startCliOperator(t);
   const { cli, s } = o;
   const q = await seedOwnQuestion(s.f);
-  const workspaceId = randomUUID();
+  const workspaceId = randomUUID(),
+    unknownId = randomUUID();
   // The start-up pass settles first, so it cannot resolve the seeded item.
   await s.f.service.runWorkspaceMaintenance();
   s.f.service.inboxLifecycle().refreshWorkspaceMaintenance({
@@ -891,8 +892,14 @@ test("inbox list prints the installation maintenance item with each blocking tas
         condition: "disk-cap",
         reason: "uncommitted",
       },
+      {
+        taskId: q.taskId,
+        workspaceId: unknownId,
+        condition: "retention",
+        reason: "clock-unknown",
+      },
     ],
-    total: 3,
+    total: 4,
   });
   const human = await o.h.run(["inbox", "list", "--connection", "ro"]);
   assert.equal(human.code, 0, human.err + human.out);
@@ -905,6 +912,12 @@ test("inbox list prints the installation maintenance item with each blocking tas
     ),
     human.out,
   );
+  assert.ok(
+    human.out.includes(
+      `workspace ${unknownId}  retention unknown: Its delivered time predates cab's records, so retention never removes it; remove it with cab task workspace-remove ${q.taskId}`,
+    ),
+    human.out,
+  );
   const r = await cli("ro", [
     "inbox",
     "list",
@@ -913,15 +926,28 @@ test("inbox list prints the installation maintenance item with each blocking tas
   ]);
   assert.equal(r.code, 0, r.err + r.out);
   assert.deepEqual(
-    r
-      .json()
-      .data.items.map(
-        (i: { kind: string; blockers: { workspaceId: string }[] }) => [
-          i.kind,
-          i.blockers[0]?.workspaceId,
+    r.json().data.items.map(
+      (i: {
+        kind: string;
+        blockers: {
+          workspaceId: string;
+          condition: string;
+          reason: string;
+        }[];
+      }) => [
+        i.kind,
+        i.blockers.map((b) => [b.workspaceId, b.condition, b.reason]),
+      ],
+    ),
+    [
+      [
+        "workspace-maintenance",
+        [
+          [workspaceId, "disk-cap", "uncommitted"],
+          [unknownId, "retention", "clock-unknown"],
         ],
-      ),
-    [["workspace-maintenance", workspaceId]],
+      ],
+    ],
   );
   // A project filter excludes the installation item.
   const scoped = await o.h.run([

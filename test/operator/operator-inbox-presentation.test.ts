@@ -318,6 +318,20 @@ test("the maintenance item is named by its kind, says what is unresolved and bel
     ),
     "A workspace past its retention was not removed.",
   );
+  // A workspace of unknown retention time is never called past its retention.
+  const unknown = { condition: "retention", reason: "clock-unknown" } as const;
+  assert.equal(
+    maintenanceInboxReason(null, [unknown], "item"),
+    "A finished workspace's retention time predates cab's records, so retention never removes it; remove it by hand.",
+  );
+  assert.equal(
+    maintenanceInboxReason(
+      null,
+      [{ condition: "retention", reason: "unsettled" }, unknown],
+      "item",
+    ),
+    "A workspace past its retention was not removed; a finished workspace's retention time predates cab's records, so retention never removes it; remove it by hand.",
+  );
   // An unknown size never reads as resolved, and an emptied list still reads truthfully.
   assert.equal(
     maintenanceInboxReason(
