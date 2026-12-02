@@ -4,7 +4,12 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type TestContext, test } from "node:test";
 import { WorkspaceLifecycleStore } from "../../src/core/workspace-lifecycle.js";
-import { OperatorApi } from "../../src/standalone/operator-api.js";
+import { workspaceDiskUseSchema } from "../../src/operator/workspace-disk-use.js";
+import {
+  OperatorApi,
+  OperatorApiError,
+} from "../../src/standalone/operator-api.js";
+import { operatorRouteAuthority } from "../../src/standalone/operator-credentials.js";
 import type { StandaloneServiceOptions } from "../../src/standalone/service.js";
 import { createOperatorFixture } from "../fixtures/operator-web.js";
 
@@ -229,4 +234,61 @@ test("a read after a pass reuses the pass's measurement", async (t) => {
     [2_000],
   );
   assert.equal(calls, 1);
+});
+
+test("the operator read is schema-valid, totals measured bytes only, redacts excluded names and carries no paths", async (t) => {
+  const unknown: string[] = [];
+  const w = await diskUseWorld(t, {
+    measure: async (roots) =>
+      new Map(
+        roots.map((r) => [r.key, unknown.includes(r.key) ? null : 3_000]),
+      ),
+  });
+  const visible = await w.task("Visible title");
+  const secret = await w.task("Canary title");
+  const lost = await w.task("Unmeasured");
+  unknown.push(lost.binding.workspaceId);
+  w.domain.execute({
+    type: "project.configure",
+    actor: "operator",
+    key: randomUUID(),
+    projectId: w.projectId,
+    expectedVersion: Number(w.domain.project(w.projectId).version),
+    instructions: "Canary",
+  });
+  const api = new OperatorApi(w.f.service, [w.f.directory]);
+  const read = await api.readWorkspaceDiskUse();
+  workspaceDiskUseSchema.parse(read);
+  const byTask = new Map(read.data.workspaces.map((e) => [e.taskId, e]));
+  assert.equal(byTask.get(visible.taskId)?.taskTitle, "Visible title");
+  assert.equal(byTask.get(visible.taskId)?.projectName, "Disk use");
+  assert.match(byTask.get(secret.taskId)?.taskTitle ?? "", /\[redacted\]/);
+  assert.deepEqual(byTask.get(visible.taskId)?.size, {
+    state: "measured",
+    bytes: 3_000,
+  });
+  assert.deepEqual(byTask.get(lost.taskId)?.size, { state: "unknown" });
+  assert.deepEqual(read.data.total, { bytes: 6_000, measuring: 0, unknown: 1 });
+  assert.equal(read.data.capBytes, null);
+  const json = JSON.stringify(read);
+  for (const path of [w.f.directory, visible.binding.path])
+    assert.equal(json.includes(path), false, "no filesystem path");
+  assert.equal(
+    operatorRouteAuthority("GET", "/api/operator/workspace-disk-use"),
+    "read",
+  );
+});
+
+test("the operator read is unavailable once workspace maintenance has stopped", async (t) => {
+  const w = await diskUseWorld(t);
+  await w.task("Stopped");
+  // biome-ignore lint/complexity/useLiteralKeys: stops only maintenance, as shutdown does first
+  w.f.service["maintenance"]!.cancel();
+  await assert.rejects(
+    new OperatorApi(w.f.service, [w.f.directory]).readWorkspaceDiskUse(),
+    (error) =>
+      error instanceof OperatorApiError &&
+      error.status === 503 &&
+      error.code === "unavailable",
+  );
 });

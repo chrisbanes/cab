@@ -227,6 +227,7 @@ import {
   maintenanceInboxReason,
   maintenanceReasonLabels,
 } from "../operator/workspace-maintenance-copy.js";
+import { workspaceDiskUseSchema } from "../operator/workspace-disk-use.js";
 import {
   claudeTokenExclusions,
   claudeTokenSource,
@@ -8159,6 +8160,60 @@ export class OperatorApi {
     };
     this.requireWorkspaceSnapshot(snapshot);
     return runtimeSettingsSchema.parse(response);
+  }
+  /**
+   * Each task workspace's disk use, measured on request (bounded by the maintenance wait), with
+   * task and project names resolved under each task's exclusions. Never carries paths.
+   */
+  async readWorkspaceDiskUse() {
+    return this.readWithExclusionFence(async () => {
+      let use: Awaited<ReturnType<StandaloneService["workspaceDiskUse"]>>;
+      try {
+        use = await this.service.workspaceDiskUse();
+      } catch {
+        use = undefined;
+      }
+      if (!use) throw new OperatorApiError(503, "unavailable");
+      const d = this.domain(),
+        base = this.exclusionBase(),
+        total = { bytes: 0, measuring: 0, unknown: 0 },
+        workspaces = [];
+      for (const w of use.workspaces) {
+        let task: ReturnType<typeof d.task>;
+        try {
+          task = this.existing(() => d.task(w.taskId));
+        } catch (error) {
+          // A task deleted since the candidates were read: nothing left to name.
+          if (error instanceof OperatorApiError) continue;
+          throw error;
+        }
+        const projectId = String(task.projectId),
+          named = await this.exclusions(projectId, w.taskId, [], [], base);
+        if (typeof w.bytes === "number") total.bytes += w.bytes;
+        else total[w.bytes === null ? "unknown" : "measuring"]++;
+        workspaces.push({
+          workspaceId: w.workspaceId,
+          taskId: w.taskId,
+          taskTitle: this.safe(task.title, named),
+          projectId,
+          projectName: this.safe(d.project(projectId).name, named),
+          lastTurnEndedAt: w.lastTurnEndedAt,
+          size:
+            typeof w.bytes === "number"
+              ? { state: "measured" as const, bytes: w.bytes }
+              : {
+                  state:
+                    w.bytes === null
+                      ? ("unknown" as const)
+                      : ("measuring" as const),
+                },
+        });
+      }
+      return workspaceDiskUseSchema.parse({
+        data: { workspaces, total, capBytes: use.capBytes },
+        observedAt: Date.now(),
+      });
+    });
   }
   /** A closed task's leftover execution and holds, with the digest `recovery.retire` binds. */
   async readLeftoverExecution(taskId: string): Promise<{
