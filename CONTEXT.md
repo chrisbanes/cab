@@ -417,7 +417,8 @@ without the sandbox, so they can launch host tools such as browsers and Android 
 agents then act with the service user's full filesystem, process, network and credential access,
 and command network access and local listening are superseded. The level is recorded when a turn
 is admitted; draft turns, drafting runs, read-only turns and turns without a task binding are
-always `strict`. _Avoid_: Skip sandbox, sandbox bypass, when referring to the setting
+always `strict`.
+_Avoid_: Skip sandbox, sandbox bypass, when referring to the setting
 
 **Sandbox escalation**:
 One command that a task turn admitted at `escalate-approval` asks to run outside the sandbox.
