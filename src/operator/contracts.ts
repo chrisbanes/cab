@@ -296,7 +296,7 @@ export const scheduledRunSchema = z
 /** What a harness enforces and its disclosed limits; null until disclosable. */
 export const policyDisclosureSchema = z
   .object({
-    lines: z.array(z.string().max(300)).max(20),
+    lines: z.array(z.string().max(300)).max(22),
     limits: z.array(z.string().max(300)).max(21),
   })
   .strict();
@@ -3404,6 +3404,7 @@ export const operatorCommandSchema = z.discriminatedUnion("type", [
         .object({ projectNodeId: z.string().trim().min(1).max(512) })
         .strict()
         .optional(),
+      sandbox: sandboxLevelSchema.optional(),
       sourceCredentialRef: z.literal("gh:github.com").optional(),
       deliveryDefault: z
         .object({ credentialRef: z.literal("gh:github.com").optional() })

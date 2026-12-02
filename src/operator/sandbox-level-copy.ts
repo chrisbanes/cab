@@ -1,4 +1,7 @@
-import type { SandboxLevel } from "../core/sandbox-level.js";
+import {
+  defaultSandboxLevel,
+  type SandboxLevel,
+} from "../core/sandbox-level.js";
 import { type TaskNoun, taskWords } from "./task-noun.js";
 
 /**
@@ -26,6 +29,10 @@ export const claudeEscalateApprovalLine = (noun: TaskNoun) =>
 export const claudeEscalateScrubLine = (noun: TaskNoun) =>
   `At the escalate levels, Claude Code ${taskWords(noun).task} turns run without the subprocess environment scrub, because Claude Code does not start in auto mode with it set. Sandboxed Bash can then read the service's environment, from which cab removes only its own and Claude's credential variables.`;
 
+/** Claude Code escalate turns need auto mode, which is never downgraded (ADR-1034, ADR-1040). */
+export const claudeAutoModeWaitLine = (noun: TaskNoun) =>
+  `At the escalate levels, a Claude Code ${taskWords(noun).task} turn whose model has no auto mode waits with a named reason until the project moves to another level or the agent uses a model with auto mode.`;
+
 /** The Bash timeout ceiling of Claude Code task turns that can leave the sandbox (#1678). */
 export const claudeBashTimeoutLine =
   "At the escalate and unsandboxed levels, a Claude Code Bash command can ask for up to 60 minutes. A command that times out is moved to the background and keeps running, so the timeout does not bound it.";
@@ -41,6 +48,7 @@ export const escalateApprovalLines = (noun: TaskNoun) => [
   codexEscalateApprovalLine(noun),
   claudeEscalateApprovalLine(noun),
   claudeEscalateScrubLine(noun),
+  claudeAutoModeWaitLine(noun),
   claudeBashTimeoutLine,
   ...escalateApprovalRiskLines,
 ];
@@ -74,6 +82,7 @@ export const escalateAutoReviewLines = (noun: TaskNoun) => [
   claudeEscalateAutoReviewLine(noun),
   claudeAutoReviewEvidenceLine,
   claudeEscalateScrubLine(noun),
+  claudeAutoModeWaitLine(noun),
   claudeBashTimeoutLine,
   ...escalateAutoReviewRiskLines,
 ];
@@ -101,6 +110,9 @@ export const unsandboxedGrantLines = (noun: TaskNoun) => [
 /** The risks as one paragraph, for the CLI and the confirmation dialog. */
 export const unsandboxedRisk = (noun: TaskNoun) =>
   unsandboxedRiskLines(noun).join(" ");
+
+/** The level a new project starts at (ADR-1040). */
+export const newProjectSandboxLevelLine = `A new project starts at the ${defaultSandboxLevel} sandbox level; existing projects keep theirs.`;
 
 /** Saves apply to later admissions only. */
 export const sandboxLevelAppliesNote = (noun: TaskNoun) =>

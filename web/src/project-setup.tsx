@@ -64,6 +64,7 @@ import {
   rowsToDraft,
   type SetupRow,
   setupDeliveryCopy,
+  setupSandboxLevelCopy,
   setupSourceCredentialCopy,
   typeRepository,
   verificationCopy,
@@ -1410,6 +1411,7 @@ export function ProjectSetup(
           <ul className="body">
             <li>The project starts Paused. Creating it starts no execution.</li>
             <li>Repository access is exactly the list in step 3.</li>
+            <li>{setupSandboxLevelCopy}</li>
           </ul>
         </aside>
         <div ref={bar} className="setup-submit">

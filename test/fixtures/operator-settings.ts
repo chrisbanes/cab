@@ -95,6 +95,7 @@ export async function seedSettingsWorld(f: Fixture) {
       projectId,
       name,
       leadProfileId: profiles[lead],
+      sandbox: "strict",
     });
     await run({
       type: "project.configure",

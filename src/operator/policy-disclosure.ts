@@ -8,6 +8,7 @@ import {
 } from "./local-listening-copy.js";
 import {
   autoReviewCostLine,
+  claudeAutoModeWaitLine,
   claudeAutoReviewEvidenceLine,
   claudeBashTimeoutLine,
   claudeEscalateApprovalLine,
@@ -19,6 +20,7 @@ import {
   codexUnsandboxedLine,
   escalateApprovalRiskLines,
   escalateAutoReviewRiskLines,
+  newProjectSandboxLevelLine,
   unsandboxedRiskLines,
 } from "./sandbox-level-copy.js";
 
@@ -56,6 +58,7 @@ export function codexPolicyDisclosure(noun: TaskNoun): PolicyDisclosure {
       ...escalateApprovalRiskLines,
       codexEscalateAutoReviewLine(noun),
       ...escalateAutoReviewRiskLines,
+      newProjectSandboxLevelLine,
       taskGitDisclosure(noun),
       nativeSetupDisclosure,
       codexConnectorServersLine,
@@ -116,11 +119,13 @@ export function claudePolicyDisclosure(
       ...unsandboxedRiskLines(noun),
       claudeEscalateApprovalLine(noun),
       claudeEscalateScrubLine(noun),
+      claudeAutoModeWaitLine(noun),
       claudeBashTimeoutLine,
       ...escalateApprovalRiskLines,
       claudeEscalateAutoReviewLine(noun),
       claudeAutoReviewEvidenceLine,
       autoReviewCostLine,
+      newProjectSandboxLevelLine,
       nativeSetupDisclosure,
       "File-editing tools are confined to the same roots by cab's hook, not by the operating system.",
       claudeConnectorToolsLine,

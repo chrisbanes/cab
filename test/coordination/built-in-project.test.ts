@@ -22,7 +22,7 @@ async function started(t: { after: (fn: () => unknown) => void }) {
   };
 }
 
-test("a fresh installation has the built-in project: running, strict, with no default agent, permitted agents or repositories", async (t) => {
+test("a fresh installation has the built-in project: running, at escalate-auto-review, with no default agent, permitted agents or repositories", async (t) => {
   const { api } = await started(t);
   const listed = (await api.readWorkspace()).data.projects.filter(
     (p) => p.builtIn,
@@ -33,9 +33,62 @@ test("a fresh installation has the built-in project: running, strict, with no de
   );
   const config = (await api.readProjectConfiguration(projectId)).data;
   assert.equal(config.project.builtIn, true);
-  assert.equal(config.sandbox, "strict");
+  assert.equal(config.sandbox, "escalate-auto-review");
   assert.deepEqual(config.permittedAgents.candidateProfileIds, []);
   assert.deepEqual(config.repositories.links, []);
+});
+
+test("projects created before the escalate-auto-review default keep reading strict after a restart, with no row written", async (t) => {
+  const { fixture, api } = await started(t);
+  const create = async (name: string) => {
+    const id = randomUUID();
+    await api.execute({
+      type: "project.create",
+      key: randomUUID(),
+      projectId: id,
+      name,
+      leadProfileId: null,
+    });
+    return id;
+  };
+  const older = await create("Older");
+  const stored = await create("Stored strict");
+  // Before ADR-1040 creation wrote no row; a stored level is the operator's choice.
+  fixture.seedPersistedState((db) => {
+    db.prepare(
+      "DELETE FROM project_sandbox_level WHERE projectId IN (?, ?)",
+    ).run(projectId, older);
+    db.prepare(
+      "UPDATE project_sandbox_level SET level = 'strict' WHERE projectId = ?",
+    ).run(stored);
+  });
+  await fixture.reopen();
+  const domain = fixture.service.domain();
+  for (const id of [projectId, older, stored])
+    assert.equal(domain.sandboxLevel(id), "strict", id);
+  fixture.seedPersistedState((db) => {
+    assert.deepEqual(
+      db
+        .prepare(
+          "SELECT projectId FROM project_sandbox_level WHERE projectId IN (?, ?)",
+        )
+        .all(projectId, older),
+      [],
+    );
+  });
+  const reopened = new OperatorApi(fixture.service, [fixture.directory]);
+  const later = randomUUID();
+  await reopened.execute({
+    type: "project.create",
+    key: randomUUID(),
+    projectId: later,
+    name: "Later",
+    leadProfileId: null,
+  });
+  assert.equal(
+    (await reopened.readProjectConfiguration(later)).data.sandbox,
+    "escalate-auto-review",
+  );
 });
 
 test("an item created in the built-in project waits for its default agent, which the operator sets like any project's", async (t) => {

@@ -23,6 +23,8 @@ export const earlierSandboxLevelChecks = [
   "CHECK(level IN ('strict', 'escalate-approval', 'unsandboxed'))",
 ] as const;
 export type SandboxLevel = z.infer<typeof sandboxLevelSchema>;
+/** The level a new project starts at unless its creation gives one (ADR-1040). */
+export const defaultSandboxLevel: SandboxLevel = "escalate-auto-review";
 
 /** The approval action of a sandbox escalation; never a delivery `ActionKind`. */
 export const sandboxEscalationAction = "sandbox.escalate";

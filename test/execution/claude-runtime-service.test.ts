@@ -127,6 +127,7 @@ test("historical token references still scrub cab credentials while native start
     projectId,
     name: "Delivery",
     leadProfileId: null,
+    sandbox: "strict",
   });
   f.service.domain().execute({
     type: "delivery.configure",
@@ -339,6 +340,7 @@ test("a Claude preflight reason keeps work queued without admission, then the ne
     projectId,
     name: "Seams",
     leadProfileId: lead,
+    sandbox: "strict",
   });
   execute({
     type: "project.configure",
@@ -596,6 +598,7 @@ function claudeHarness(
       projectId,
       name: "T6",
       leadProfileId: lead,
+      sandbox: "strict",
     });
     execute({
       type: "project.configure",

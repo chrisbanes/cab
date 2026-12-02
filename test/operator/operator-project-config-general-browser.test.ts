@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { realpath } from "node:fs/promises";
 import { join } from "node:path";
 import type { Page } from "playwright";
+import { newProjectSandboxLevelLine } from "../../src/operator/sandbox-level-copy.js";
 import { OperatorApi } from "../../src/standalone/operator-api.js";
 import { browserSuite } from "../fixtures/browser-diagnostics.js";
 import { checkout } from "../fixtures/setup-home.js";
@@ -2173,6 +2174,7 @@ test("the sandbox level asks for confirmation when made unsandboxed and saves st
   await page
     .getByText("The sandbox level is strict for this project.")
     .waitFor();
+  await page.getByText(newProjectSandboxLevelLine).waitFor();
   await page
     .getByText(/dangerFullAccess/)
     .first()
