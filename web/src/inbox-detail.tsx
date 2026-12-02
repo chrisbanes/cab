@@ -295,26 +295,39 @@ export function WorkspaceMaintenanceDetail({
 }: {
   item: WorkspaceMaintenanceInboxItem;
 }) {
-  const groups = [
+  type Blocker = WorkspaceMaintenanceInboxItem["blockers"][number];
+  const unknown = (b: Blocker) =>
+    b.condition === "retention" && b.reason === "clock-unknown";
+  const groups: {
+    heading: string;
+    listed: (b: Blocker) => boolean;
+    note?: string;
+  }[] = [
     {
-      condition: "disk-cap",
       heading: "Over the disk limit",
+      listed: (b) => b.condition === "disk-cap",
     },
-    { condition: "retention", heading: "Past retention, not removed" },
-  ] as const;
+    {
+      heading: "Past retention, not removed",
+      listed: (b) => b.condition === "retention" && !unknown(b),
+    },
+    {
+      heading: "Retention time unknown, kept",
+      listed: unknown,
+      note: "cab never removes these automatically. Remove each with Remove workspace… on its item page.",
+    },
+  ];
   return (
     <div className="inbox-approval">
       <div className="inbox-approval-body">
-        {groups.map(({ condition, heading }) => {
-          const blockers = item.blockers.filter(
-            (b) => b.condition === condition,
-          );
+        {groups.map(({ heading, listed, note }) => {
+          const blockers = item.blockers.filter(listed);
           return blockers.length ? (
-            <section key={condition} aria-label={heading}>
+            <section key={heading} aria-label={heading}>
               <h3 className="small-heading">{heading}</h3>
               <ul className="inbox-attempts">
                 {blockers.map((b) => (
-                  <li key={`${condition}:${b.workspaceId}`}>
+                  <li key={b.workspaceId}>
                     {/* Each link is named by its task, so no two share a name. */}
                     <a href={b.destination}>
                       {b.taskTitle ?? `Item ${b.taskId}`}
@@ -325,6 +338,7 @@ export function WorkspaceMaintenanceDetail({
                   </li>
                 ))}
               </ul>
+              {note && <p>{note}</p>}
             </section>
           ) : null;
         })}
@@ -335,8 +349,9 @@ export function WorkspaceMaintenanceDetail({
           <p>No listed workspace can be trimmed or removed safely.</p>
         )}
         <p className="metadata muted">
-          This item clears on its own once usage is within the limit and no
-          workspace past its retention is refused.
+          This item clears once usage is within the limit, no workspace past its
+          retention is refused, and every workspace whose retention time is
+          unknown is removed.
         </p>
       </div>
     </div>

@@ -63,6 +63,16 @@ test("the installation maintenance item lists blocking workspaces, links to thei
       .prepare("INSERT INTO task_writer_holds (taskId, reason) VALUES (?, ?)")
       .run(held.taskId, "writer"),
   );
+  // Done before cab recorded when: its retention time is unknown.
+  const legacy = await task("Legacy done task");
+  finishTask(f.service, legacy.taskId);
+  f.seedPersistedState((db) =>
+    db
+      .prepare(
+        "UPDATE workspace_generations SET data=json_set(data,'$.terminal',json('null'),'$.lastPushAt',json('null')) WHERE workspaceId=?",
+      )
+      .run(legacy.binding.workspaceId),
+  );
   new WorkspaceLifecycleStore(
     // biome-ignore lint/complexity/useLiteralKeys: the service's own database
     f.service["cache"]!,
@@ -120,18 +130,37 @@ test("the installation maintenance item lists blocking workspaces, links to thei
     .waitFor();
   await detail
     .getByText(
-      "Item workspaces use 2.0 GB, over the 1.0 GB disk limit; a workspace past its retention was not removed.",
+      "Item workspaces use 2.0 GB, over the 1.0 GB disk limit; a workspace past its retention was not removed; a finished workspace's retention time predates cab's records, so it is kept until it is removed by hand.",
     )
     .waitFor();
   const overLimit = detail.getByRole("region", { name: "Over the disk limit" }),
     pastRetention = detail.getByRole("region", {
       name: "Past retention, not removed",
+    }),
+    unknownRetention = detail.getByRole("region", {
+      name: "Retention time unknown, kept",
     });
   await overLimit
     .getByText("The item is open, so its workspace can only be trimmed")
     .waitFor();
   await pastRetention
     .getByText("Item execution is not settled or the workspace is held")
+    .waitFor();
+  assert.deepEqual(await pastRetention.getByRole("link").allTextContents(), [
+    "Held done task",
+  ]);
+  await unknownRetention
+    .getByRole("link", { name: "Legacy done task", exact: true })
+    .waitFor();
+  await unknownRetention
+    .getByText(
+      "Its idle or retention time predates cab's records, so cab does not remove or rank it",
+    )
+    .waitFor();
+  await unknownRetention
+    .getByText("Remove each with Remove workspace… on its item page.", {
+      exact: false,
+    })
     .waitFor();
   // Not dismissible while unresolved.
   assert.equal(
@@ -160,7 +189,10 @@ test("the installation maintenance item lists blocking workspaces, links to thei
     .click();
   assert.equal(await optional.inputValue(), draft);
 
-  // The hold clears: the next pass removes that workspace and the item refreshes in place.
+  // The hold clears and the legacy workspace is removed by hand: the next pass removes the held
+  // workspace and the item refreshes in place.
+  const removed = await f.service.removeTaskWorkspace(legacy.taskId, "manual");
+  assert.equal(removed.outcome, "cleaned", JSON.stringify(removed));
   f.seedPersistedState((db) =>
     db.prepare("DELETE FROM task_writer_holds WHERE taskId=?").run(held.taskId),
   );
@@ -173,6 +205,7 @@ test("the installation maintenance item lists blocking workspaces, links to thei
     .first()
     .click();
   await pastRetention.waitFor({ state: "detached" });
+  await unknownRetention.waitFor({ state: "detached" });
   await overLimit.waitFor();
   await detail
     .getByText("Item workspaces use 2.0 GB, over the 1.0 GB disk limit.", {

@@ -88,8 +88,15 @@ export function maintenanceInboxReason(
       : blockers.some((b) => b.reason === "unmeasured")
         ? "the disk usage of some workspaces could not be measured, so the disk limit is unconfirmed"
         : null,
-    blockers.some((b) => b.condition === "retention")
+    blockers.some(
+      (b) => b.condition === "retention" && b.reason !== "clock-unknown",
+    )
       ? "a workspace past its retention was not removed"
+      : null,
+    blockers.some(
+      (b) => b.condition === "retention" && b.reason === "clock-unknown",
+    )
+      ? "a finished workspace's retention time predates cab's records, so it is kept until it is removed by hand"
       : null,
   ].filter((part): part is string => part !== null);
   // Every listed workspace may have gone since the pass, as a deleted task's entry is dropped.

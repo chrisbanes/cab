@@ -1440,6 +1440,11 @@ test("a finished workspace with legacy history is listed for manual removal and 
     ]),
     [["Legacy done", "retention", "clock-unknown", `/tasks/${taskId}`]],
   );
+  assert.match(
+    item.reason,
+    /predates cab's records, so it is kept until it is removed by hand/,
+  );
+  assert.doesNotMatch(item.reason, /past its retention/);
   assert.equal(w.f.service.taskWorkspaceRecords(taskId).removal, undefined);
   assert.equal(existsSync(binding.path), true);
   const removed = await w.f.service.removeTaskWorkspace(taskId, "manual");

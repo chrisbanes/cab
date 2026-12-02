@@ -1416,8 +1416,12 @@ In order, it:
   push of its own to the same change request, counts for it.
   A removed generation's clocks are history: no later observation marks it merged, and
   no fact about it moves its replacement's clocks. A workspace whose needed time fact
-  predates cab's records is never expired and raises no attention; it stays until it is
-  removed by hand;
+  predates cab's records is never expired. While delivered retention is on, the
+  Workspace maintenance item lists a done or cancelled workspace with no delivered time
+  with the unknown-time reason and says it is kept until it is removed by hand (Remove
+  workspace… or `cab task workspace-remove`). With only merged retention on, a workspace
+  with no observed merge is not listed, because cab cannot tell missing history from an
+  unmerged change request;
 - trims a workspace once its idle limit has passed since its last turn ended, once per
   ended turn;
 - over the disk cap, trims eligible workspaces oldest idle first, then removes done or
@@ -1455,8 +1459,9 @@ it could not be measured, and the time its last turn ended; the total counts mea
 bytes only and says how many workspaces it leaves out. The read never trims, removes or
 changes the Workspace maintenance item, and its output carries no paths.
 
-While usage stays over the cap after a pass, or a workspace still past its retention at
-the end of the pass was refused, the Inbox has exactly one installation item, Workspace
+While usage stays over the cap after a pass, a workspace still past its retention at
+the end of the pass was refused, or a done or cancelled workspace's retention time is
+unknown, the Inbox has exactly one installation item, Workspace
 maintenance. It belongs to no project, so project filters exclude it, and it lists each
 blocking workspace by task with cab's fixed reason (open task, unsettled execution,
 uncommitted work, pending result work, refused push, unproved history, unsettled
@@ -1465,7 +1470,7 @@ removal off), never a path or Git output. The item reflects the facts the pass r
 last: a workspace whose facts changed under an effect is left for the next pass to list.
 Task names are resolved on each read; a deleted task's entry is dropped, and project
 deletion prunes its tasks' entries in the same transaction. A later pass refreshes the
-same item in place; it cannot be dismissed and resolves once both conditions clear, and
+same item in place; it cannot be dismissed and resolves once every condition clears, and
 a recurrence reactivates the same item. Each task link opens the task page; nothing is
 removed from the Inbox.
 
