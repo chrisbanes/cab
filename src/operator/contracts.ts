@@ -2859,16 +2859,18 @@ const savedRowSchema = z
 /**
  * A grant reference's format: references made before `issue.status` grants were stripped carry
  * none, those made before agents' grants were dropped carry `post-status-strip-v1`, and those
- * made before branch grants were dropped carry `post-policy-removal-v1`. Each may index a
- * different grant now, so only the current format is accepted for a save.
+ * made before branch grants were dropped carry `post-policy-removal-v1`, and those made before
+ * comment grants were dropped carry `post-branch-removal-v1`. Each may index a different grant
+ * now, so only the current format is accepted for a save.
  */
-export const deliverySavedRowFormat = "post-branch-removal-v1";
+export const deliverySavedRowFormat = "post-comment-removal-v1";
 const deliverySavedRowSchema = savedRowSchema
   .extend({
     format: z
       .enum([
         "post-status-strip-v1",
         "post-policy-removal-v1",
+        "post-branch-removal-v1",
         deliverySavedRowFormat,
       ])
       .optional(),

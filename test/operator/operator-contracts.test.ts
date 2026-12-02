@@ -945,6 +945,7 @@ test("delivery policy read and keep-row contracts never accept partial unavailab
     "post-status-strip-v1",
     "post-policy-removal-v1",
     "post-branch-removal-v1",
+    "post-comment-removal-v1",
   ]) {
     const currentCommand = {
       ...command,
