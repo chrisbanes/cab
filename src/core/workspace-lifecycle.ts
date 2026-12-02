@@ -179,7 +179,7 @@ export const workspaceOperationSchema = operationInputSchema
 export type WorkspaceOperation = z.infer<typeof workspaceOperationSchema>;
 type Effect = z.infer<typeof effectSchema>;
 
-const sameTarget = (a: Effect["target"], b: Effect["target"]) =>
+export const sameTarget = (a: Effect["target"], b: Effect["target"]) =>
   JSON.stringify(a) === JSON.stringify(b);
 
 /**

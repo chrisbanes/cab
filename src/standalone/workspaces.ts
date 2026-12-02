@@ -2,6 +2,7 @@ import type { WorkspaceMaintenanceReason } from "../core/inbox-lifecycle.js";
 import type { MaintenanceRefusal } from "./workspace-maintenance.js";
 import {
   initializedWorkspaceLifecycle,
+  sameTarget,
   unfinishedOperation,
   type WorkspaceLifecycleStore,
   type WorkspaceOperation,
@@ -1312,10 +1313,7 @@ export class WorkspaceManager implements TaskWorkspaceLifecycle {
         // Readback: classify every target and refuse before any write.
         const last = (
           target: WorkspaceOperation["effects"][number]["target"],
-        ) =>
-          operation.effects.findLast(
-            (e) => JSON.stringify(e.target) === JSON.stringify(target),
-          );
+        ) => operation.effects.findLast((e) => sameTarget(e.target, target));
         const status = (effect: ReturnType<typeof last>) =>
           effect ? (effect.outcome ?? "unsettled") : "none";
         const planned = new Map(
@@ -1639,7 +1637,9 @@ export class WorkspaceManager implements TaskWorkspaceLifecycle {
     ).catch(() => undefined);
     return (
       named !== undefined &&
-      resolve(named.trim()) !== join(repository.workspacePath, ".git")
+      // Git may write it relative to the admin directory.
+      resolve(repository.gitDirectory, named.trim()) !==
+        join(repository.workspacePath, ".git")
     );
   }
 

@@ -10781,7 +10781,7 @@ export class OperatorApi {
             message === null
               ? c.type === "task.workspace.remove"
                 ? "The workspace was not removed. The task's workspace record says why."
-                : "The workspace removal was not reconciled and stays held."
+                : "The workspace removal was not reconciled."
               : message.length <= 256
                 ? message
                 : `${message.slice(0, 255)}…`,
