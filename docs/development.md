@@ -547,6 +547,11 @@ name, version and preview digest. The service rechecks every confirmation atomic
      `--agent-limit AGENT_ID=N|none` and `--project-limit PROJECT_ID=N|none`; a
      document prepared before minimum lead slots existed is refused and must be
      prepared again.
+   - `workspace list` measures each task workspace's disk use on request and prints its
+     task, title, size and the time since its last turn ended, then the total of the
+     measured sizes. A size still being measured after 2 seconds reads `Measuring…` (run
+     it again), and one that could not be measured reads `Unknown`; the total leaves both
+     out and says how many. `--output json` carries sizes in bytes.
    - `operation get REQUEST_ID --scope project:ID|profile:ID|system:capacity --type
      TYPE` reads a recorded receipt; the same UUID in another scope or type never
      selects it.

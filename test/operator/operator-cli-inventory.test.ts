@@ -42,6 +42,7 @@ const documented = [
   "recovery get",
   "runtime list",
   "schedule list",
+  "workspace list",
 ];
 
 /** The documented CLI3 configuration, adoption and receipt commands. */
