@@ -57,10 +57,10 @@ Each harness had a bound of 6 live turns. Claude used 6 and Codex 2.
 One earlier Claude start, at `d816353ec`, stopped on a harness read race before any turn and
 is not counted.
 
-The candidates were committed on `main` at `bcd9ffdd9`. Rebased unchanged onto `c6d107635`,
-whose changes leave `src/standalone/claude.ts`, `codex.ts` and `service.ts` as they were, they
-are `836ad434e` (`36f49ceb7`), `beebe2394` (`3080f5050`), `82b55ff08` (`382792ce6`) and
-`1f04e4058` (`a992aacf3`).
+The candidates were committed on `main` at `bcd9ffdd9`. Rebased unchanged onto `c4922a0fa`,
+whose changes leave `src/standalone/claude.ts` and `codex.ts` as they were and touch only
+workspace maintenance in `service.ts`, they are `b4fbab094` (`36f49ceb7`), `2dfc339c1`
+(`3080f5050`), `ac7b07b09` (`382792ce6`) and `f9c14e829` (`a992aacf3`).
 
 ### Claude attempt 1
 
