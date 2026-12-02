@@ -27,7 +27,6 @@ import {
   setLinkedRepository,
 } from "../fixtures/task-review.js";
 import {
-  leadReceivesNotice,
   leadResumeNotice,
   leadUnavailableNotice,
 } from "../../web/src/lead-feedback.js";
