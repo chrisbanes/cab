@@ -124,6 +124,7 @@ export class BrowserJourney {
   uncertainStartup = false;
   partialLifecycle: FixtureLifecycle | undefined;
   private screenshotBytes = 0;
+  lastStep: { name: string; at: number } | undefined;
   private readonly screenshots = new Set<string>();
   private startupDeadline: number | undefined;
   private lastStartEnd: number | undefined;
@@ -142,6 +143,10 @@ export class BrowserJourney {
     private readonly cleanupStepMs: number,
     private readonly cleanupDeadline: number,
   ) {}
+  /** Names where the journey is, so an execution timeout reports where it stopped. */
+  step(name: string) {
+    if (this.active) this.lastStep = { name, at: performance.now() };
+  }
   get fixtureOptions(): FixtureLifecycleOptions {
     const journey = this;
     return {
@@ -583,8 +588,19 @@ export async function runBrowserJourney(
   );
   journey.active = false;
   let primary = execution.error;
+  const lastStep =
+    execution.status === "timed-out" && journey.lastStep
+      ? {
+          name: /^[a-z0-9 .-]{1,100}$/.test(journey.lastStep.name)
+            ? journey.lastStep.name
+            : "unknown-step",
+          ageMs: Math.round(performance.now() - journey.lastStep.at),
+        }
+      : undefined;
   if (execution.status === "timed-out")
-    primary = Error(`execution: timed-out after ${execution.elapsedMs} ms`);
+    primary = Error(
+      `execution: timed-out after ${execution.elapsedMs} ms${lastStep ? ` (last step "${lastStep.name}" reported ${lastStep.ageMs} ms earlier)` : ""}`,
+    );
   const cleanup: Array<{ owned: Cleanup; outcome: Phase }> = [];
   let overallExpired = false;
   if (execution.status === "timed-out" || journey.uncertainStartup) {
@@ -662,7 +678,11 @@ export async function runBrowserJourney(
     phases: {
       startup: startup.slice(0, 80).map(safeStep),
       omittedStartupSteps: Math.max(0, startup.length - 80),
-      execution: { status: execution.status, elapsedMs: execution.elapsedMs },
+      execution: {
+        status: execution.status,
+        elapsedMs: execution.elapsedMs,
+        ...(lastStep ? { lastStep } : {}),
+      },
       overall: {
         status: overallExpired
           ? "timed-out"
