@@ -37,6 +37,7 @@ import {
   DialogTitle,
 } from "./ui/dialog.js";
 import { AddClaudePanel } from "./add-claude.js";
+import { WorkspaceDiskUse } from "./workspace-disk-use.js";
 import {
   disableConfirmation,
   executableMissingMessage,
@@ -518,6 +519,7 @@ export function RuntimeSettings(p: SettingsProps) {
                   />
                 </form>
               </Panel>
+              <WorkspaceDiskUse client={p.client} session={p.session} />
             </div>
             <section
               className="settings-column"

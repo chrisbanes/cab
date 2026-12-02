@@ -710,7 +710,10 @@ export interface StandaloneServiceOptions {
   workspaceMaintenance?: WorkspaceMaintenanceConfiguration;
   /** Test-only: the maintenance pass's measurement, clock and wake; production uses a worker. */
   maintenancePass?: Partial<
-    Pick<WorkspaceMaintenanceOptions, "measure" | "now" | "every">
+    Pick<
+      WorkspaceMaintenanceOptions,
+      "measure" | "now" | "every" | "diskUseWaitMs"
+    >
   >;
   /** Test-only: the schedule pass's clock and its periodic wake; production checks every 30 seconds. */
   schedules?: {
@@ -6488,6 +6491,11 @@ export class StandaloneService {
   /** Runs a maintenance pass now (or joins the running one); undefined once stopped. */
   runWorkspaceMaintenance(): Promise<MaintenancePassReport | undefined> {
     return this.maintenance?.wake() ?? Promise.resolve(undefined);
+  }
+
+  /** Measures every task workspace's size on request; undefined unless maintenance runs. */
+  workspaceDiskUse(): ReturnType<WorkspaceMaintenance["diskUse"]> | undefined {
+    return this.maintenance?.diskUse();
   }
 
   /**

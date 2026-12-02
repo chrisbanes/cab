@@ -265,6 +265,7 @@ export function operatorRouteAuthority(
       "/api/operator/operations",
       "/api/operator/executions",
       "/api/operator/schedules",
+      "/api/operator/workspace-disk-use",
     ].includes(path) ||
     /^\/api\/operator\/executions\/[^/]+(?:\/(?:inputs|events))?$/.test(path) ||
     /^\/api\/operator\/(?:projects|profiles)\/[^/]+\/configuration$/.test(

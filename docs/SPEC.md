@@ -1441,10 +1441,18 @@ never zero. When known usage is within the cap but some root could not be measur
 cap is unconfirmed: the pass does not resolve it and lists each such workspace as
 unmeasured. Each limit set to `off` disables only its trigger. With both retentions off
 nothing is removed automatically, including over the cap, while cap trimming still
-runs; with the disk cap off nothing is measured and no cap attention is raised.
+runs; with the disk cap off the pass measures nothing and raises no cap attention.
 Workspaces of archived or deleting projects are not trimmed or removed. Shutdown stops
 new candidates, cancels a measurement in flight and drains the effect in flight before
 the database closes.
+
+The operator's disk-use read (`workspace list`, Settings › Runtime & recovery) also
+measures on request, cap or no cap, with the same worker measurer and reuse. It waits at
+most 2 seconds: a workspace still being walked then reads as measuring, and the walk
+continues so a later read returns it. It lists each task workspace's size, unknown when
+it could not be measured, and the time its last turn ended; the total counts measured
+bytes only and says how many workspaces it leaves out. The read never trims, removes or
+changes the Workspace maintenance item, and its output carries no paths.
 
 While usage stays over the cap after a pass, or a workspace still past its retention at
 the end of the pass was refused, the Inbox has exactly one installation item, Workspace

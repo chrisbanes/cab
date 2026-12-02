@@ -1597,6 +1597,23 @@
       "gap": "Added with #989 after the CLI8 live journey. Exercised only through the in-process CLI against a real loopback service with fixture runtimes and an injected executable resolver: not through the installed binary in the live journey, and no second machine or private HTTPS (prerequisite unavailable: no second trusted machine was granted)."
     },
     {
+      "id": "workspace list",
+      "kind": "command",
+      "area": "task",
+      "scenarios": ["CLI05"],
+      "evidence": [
+        "test/operator/operator-cli-workspace-disk-use.test.ts",
+        "test/operator/operator-cli-inventory.test.ts"
+      ],
+      "effect": "Measures each task workspace's disk use on request and lists its task, title, size (Measuring… or Unknown when not measured) and last ended turn, with a total of measured bytes that names the workspaces it leaves out; --output json carries sizes in bytes.",
+      "denial": "n/a: read-only with a read credential.",
+      "revision": "n/a: read; no version or revision check",
+      "retry": "n/a: idempotent read; a rerun returns sizes a slow measurement has since finished",
+      "observation": "synthetic",
+      "state": "bounded",
+      "gap": "Exercised only through the in-process CLI against a real loopback service with an injected measurer: not through the installed binary in the live journey."
+    },
+    {
       "id": "runtime enable",
       "kind": "command",
       "area": "execution/logs",

@@ -27,6 +27,7 @@ import { taskControlCommands } from "./task-control.js";
 import { taskWorkspaceCommands } from "./task-workspace.js";
 import { taskWriteCommands } from "./task-write.js";
 import { scheduleBrowseCommands, scheduleWriteCommands } from "./schedule.js";
+import { workspaceDiskUseCommands } from "./workspace-disk-use.js";
 import type { WriteCommand } from "./write.js";
 
 /** Read-only browse commands, keyed "area action". */
@@ -43,6 +44,7 @@ export const browseCommands = new Map<string, BrowseCommand>([
   ...recoveryBrowseCommands,
   ...runtimeBrowseCommands,
   ...scheduleBrowseCommands,
+  ...workspaceDiskUseCommands,
 ]);
 
 /** Configuration, adoption and receipt commands, keyed "area action". */
