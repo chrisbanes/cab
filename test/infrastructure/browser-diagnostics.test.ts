@@ -565,6 +565,52 @@ browserTest(
   },
 );
 
+for (const reported of [true, false])
+  test(`a hung journey ${reported ? "names its last reported step" : "that reports no step keeps the plain"} execution timeout`, async () => {
+    const root = await mkdtemp(join(tmpdir(), "cab-step-diagnostics-"));
+    const saved = new Map<string, string>();
+    try {
+      const failure = await runBrowserJourney(
+        "diagnostics",
+        "synthetic hung journey",
+        async (journey) => {
+          if (reported) journey.step("restored view source");
+          await new Promise<never>(() => undefined);
+        },
+        {
+          executionMs: 50,
+          evidenceRoot: root,
+          writeEvidence: async (filename, data) => {
+            saved.set(filename, String(data));
+          },
+        },
+      ).then(
+        () => assert.fail("hung journey must time out"),
+        (error: unknown) => error as Error & { evidenceDirectory: string },
+      );
+      const manifest = JSON.parse(
+        saved.get(join(failure.evidenceDirectory, "manifest.json")) ?? "",
+      );
+      assert.equal(manifest.phases.execution.status, "timed-out");
+      if (reported) {
+        assert.match(
+          failure.message,
+          /^execution: timed-out after \d+ ms \(last step "restored view source" reported \d+ ms earlier\)$/,
+        );
+        assert.equal(
+          manifest.phases.execution.lastStep.name,
+          "restored view source",
+        );
+        assert.ok(manifest.phases.execution.lastStep.ageMs >= 25);
+      } else {
+        assert.match(failure.message, /^execution: timed-out after \d+ ms$/);
+        assert.equal("lastStep" in manifest.phases.execution, false);
+      }
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
 test("overall expiry bounds a stalled cleanup and labels its uncertain outcome", {
   timeout: 5000,
 }, async (t) => {
