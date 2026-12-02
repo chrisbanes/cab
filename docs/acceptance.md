@@ -965,7 +965,9 @@ does not repeat.
 ## Sandbox level
 
 A project's sandbox level ([ADR-1034](adr/1034-harness-native-sandbox-escalation.md)) is
-`strict` by default or `unsandboxed`. At `unsandboxed` its task turns run without the harness
+`strict`, `escalate-approval`, `escalate-auto-review` or `unsandboxed`. A new project starts at
+`escalate-auto-review` ([ADR-1040](adr/1040-auto-review-by-default.md)); a
+project created earlier keeps its level, and one with no stored level reads `strict`. At `unsandboxed` its task turns run without the harness
 sandbox so they can launch browsers and Android emulators: Codex sends `dangerFullAccess` and
 Claude Code disables its sandbox, with Claude's tool policy and edit-hook confinement unchanged
 ([ADR-1029](adr/1029-skip-sandbox-for-host-tools.md)). The service, both runtimes and the
@@ -976,7 +978,10 @@ and level, recorded by `npm run skip-sandbox:live` in the [live record](evidence
 | Criteria | Evidence |
 | --- | --- |
 | Under each harness's sandbox Chromium and the emulator fail; with Claude's sandbox disabled both succeed | [probe](evidence/skip-sandbox-probe-2026-11-09.md) |
-| The level is `strict` by default, versioned and operator-only through the API and `project prepare --sandbox`; the retired `dangerouslySkipSandbox` field is refused and no coordination tool names it | `operator-command-network.test.ts` |
+| A new project starts at `escalate-auto-review`; the level is versioned and operator-only through the API and `project prepare --sandbox`; the retired `dangerouslySkipSandbox` field is refused and no coordination tool names it | `operator-command-network.test.ts` |
+| A project created without a level through the API or `project prepare-create` stores and reports `escalate-auto-review`, a given level is kept, and a fresh installation's built-in project starts there | `operator-command-network.test.ts`, `built-in-project.test.ts` |
+| A project with no stored level, the built-in project included, or a stored `strict` reads `strict` after a restart, and startup writes no row for it | `built-in-project.test.ts` |
+| Settings, guided setup, `project prepare-create` and both policy disclosures name the new-project default; the escalate levels list Claude's unscrubbed environment and the auto-mode wait | `operator-settings-presentation.test.ts`, `operator-setup-model.test.ts`, `operator-execution-runtime.test.ts`, `operator-command-network.test.ts` |
 | The startup migration maps a stored skip-sandbox `true` to `unsandboxed` and everything else to `strict`, leaves unrecorded turns unrecorded and drops the old tables; a database without them gets both tables empty | `startup-snapshot.test.ts` |
 | A task turn of either harness records the level at its own admission and runs unsandboxed only when admitted at `unsandboxed`; drafting runs and draft turns record `strict` and unadmitted turns record nothing | `command-network-admission.test.ts`, `draft-turn.test.ts` |
 | Codex sends `dangerFullAccess` with approval `never` and never to a read-only turn; `strict` leaves `workspaceWrite` unchanged | `codex-runtime.test.ts` |

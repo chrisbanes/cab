@@ -1162,8 +1162,9 @@ before opening a page and an Android emulator cannot reach the hypervisor, the a
 the GPU. Set **Sandbox level** to **Unsandboxed (dangerous)** in the project's Settings,
 General tab, and confirm the dialog, or run
 `cab project prepare PROJECT_ID --sandbox unsandboxed` and apply the prepared file. Return to
-**Strict** in Settings, which applies at once, or with `--sandbox strict`. The level is
-`strict` by default and applies to task turns admitted after the change; a running turn keeps
+**Strict** in Settings, which applies at once, or with `--sandbox strict`. A new project
+starts at `escalate-auto-review` ([ADR-1040](../adr/1040-auto-review-by-default.md));
+a project created earlier keeps its level. A change applies to task turns admitted after it; a running turn keeps
 its policy. [ADR-1034](../adr/1034-harness-native-sandbox-escalation.md) defines the level and
 [ADR-1029](../adr/1029-skip-sandbox-for-host-tools.md) records the unsandboxed grant.
 

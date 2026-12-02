@@ -406,7 +406,8 @@ _Avoid_: Assignment identity when referring only to an execution session
 
 **Sandbox level**:
 A per-project setting, `sandbox`, that the operator chooses for a project's task turns
-(ADR-1034). `strict`, the default, keeps the harness sandbox. `escalate-approval` keeps it but
+(ADR-1034). A new project starts at `escalate-auto-review` (ADR-1040); an existing project
+keeps its level, and one with no stored level reads `strict`. `strict` keeps the harness sandbox. `escalate-approval` keeps it but
 lets a Codex or Claude Code task turn ask to run one command outside it, a **Sandbox
 escalation**. For Claude Code, its auto-mode classifier can still refuse an approved call.
 `escalate-auto-review` has the harness's reviewer decide each such request instead, a **Reviewer
