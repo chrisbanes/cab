@@ -36,6 +36,10 @@ import { Alert } from "./ui/alert.js";
 import { PolicyDisclosure } from "./execution-notice.js";
 import { executionHarnessLabels } from "../../src/operator/contracts.js";
 import {
+  connectorReviewLevelLine,
+  connectorSteeringLimit,
+} from "../../src/operator/policy-disclosure.js";
+import {
   Aside,
   ChangeList,
   DraftCheck,
@@ -603,6 +607,9 @@ export function ProfileConfiguration(p: SettingsProps & { profileId: string }) {
                     applies from the agent's next turn.
                   </p>
                   <p className="metadata muted">
+                    {connectorReviewLevelLine} {connectorSteeringLimit}
+                  </p>
+                  <p className="metadata muted">
                     Authentication, instructions, skills, plugins, MCP servers
                     and hooks come from the service user's native harness setup.
                     Changes take effect according to the harness lifecycle.
@@ -643,6 +650,8 @@ export function ProfileConfiguration(p: SettingsProps & { profileId: string }) {
                   "Authentication, instructions, skills, plugins, MCP servers and hooks use the service user's native harness setup.",
                   "Configured extensions are trusted and may act outside cab's tools. Command restrictions do not confine every extension effect.",
                   `${executionHarnessLabels.claude} turns call only the connector tools in this agent's list; cab refuses every other MCP tool, including the service user's own servers.`,
+                  connectorReviewLevelLine,
+                  connectorSteeringLimit,
                   `Restart ${executionHarnessLabels.codex} after changing its configuration. ${executionHarnessLabels.claude} loads native settings for each query.`,
                 ]}
               />

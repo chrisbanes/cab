@@ -407,7 +407,7 @@ test("a loaded thread offering a granted server's tool the listing no longer sho
   );
 });
 
-test("with reviewed connector calls a granted server asks for approval and keeps every listed tool", async () => {
+test("with reviewed connector calls a granted server asks for approval and still withholds tools that send or delete", async () => {
   await withRuntime("apply", async (runtime, root, requests) => {
     await runtime.startThread(root, [], settings(["arr"], true));
     await runtime.startThread(root, [], settings(["arr"]));
@@ -417,11 +417,12 @@ test("with reviewed connector calls a granted server asks for approval and keeps
         (r) =>
           (r.params.config?.mcp_servers as { arr?: unknown } | undefined)?.arr,
       );
+    // Codex's reviewer was not shown refusing a steered call, so the name rule holds (#1876).
     assert.deepEqual(reviewed, {
-      enabled_tools: ["radarr_search", "radarr_delete_queue_item"],
+      enabled_tools: ["radarr_search"],
       default_tools_approval_mode: "prompt",
     });
-    // Without review the grant is the approval and the name rule still withholds.
+    // Without review the grant is the approval.
     assert.deepEqual(approved, {
       enabled_tools: ["radarr_search"],
       default_tools_approval_mode: "approve",
@@ -466,10 +467,11 @@ test("with reviewed connector calls an ungranted, plugin or apps server is still
   await withRuntime("ignore", async (runtime, root, requests) => {
     await assert.rejects(
       runtime.startThread(root, [], settings(["arr"], true)),
+      // arr too: the thread ignored its narrowing and offers the tool the name rule withheld.
       (error) =>
         error instanceof McpGrantRefusedError &&
         JSON.stringify(error.servers) ===
-          '["homeassistant","event-stream","codex_apps"]',
+          '["arr","homeassistant","event-stream","codex_apps"]',
     );
     assert.equal(requests().at(-1)?.method, "thread/unsubscribe");
   });

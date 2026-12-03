@@ -55,19 +55,19 @@ export const escalateApprovalLines = (noun: TaskNoun) => [
 
 /** What the escalate-auto-review level sends Codex for a task turn. */
 export const codexEscalateAutoReviewLine = (noun: TaskNoun) =>
-  `A project at the escalate-auto-review level keeps its Codex ${taskWords(noun).task} turns sandboxed, with an approval policy that allows only sandbox escalation, and reviewer auto_review decides each request instead of the operator. Draft, read-only and unbound turns stay strict.`;
+  `A project at the escalate-auto-review level keeps its Codex ${taskWords(noun).task} turns sandboxed, with an approval policy that allows only sandbox escalation and granted connector calls, and reviewer auto_review decides each instead of the operator. Draft, read-only and unbound turns stay strict.`;
 
 /** What the escalate-auto-review level sends Claude Code for a task turn. */
 export const claudeEscalateAutoReviewLine = (noun: TaskNoun) =>
-  `A project at the escalate-auto-review level runs its Claude Code ${taskWords(noun).task} turns sandboxed in auto permission mode: cab's hook refuses calls outside its tool policy, and Claude's classifier decides each Bash call that asks to leave the sandbox. Draft, read-only and unbound turns stay strict.`;
+  `A project at the escalate-auto-review level runs its Claude Code ${taskWords(noun).task} turns sandboxed in auto mode: cab's hook refuses calls outside its tool policy, and Claude's classifier decides each listed connector call and each request to leave the sandbox. Draft, read-only and unbound turns stay strict.`;
 
 /** What cab can observe of Claude's classifier decisions (#1678, #1682 T1). */
 export const claudeAutoReviewEvidenceLine =
-  "For Claude Code, cab records a classifier approval once the call has run without asking, and a denial, with Claude Code's reason, when Claude Code reports one. Neither has a risk level or overrule. A call left undecided waits in the Inbox. A live denial and an undecided call are untested.";
+  "For Claude Code, cab records a classifier approval once a command or connector call ran without asking, and a denial, with Claude Code's reason, when it reports one. Neither has a risk level or overrule. A call left undecided waits in the Inbox. A live denial and an undecided call are untested.";
 
 /** What any review costs and covers, in either harness. */
 export const autoReviewCostLine =
-  "Each review is an extra model call on the operator's account, and the reviewer's or classifier's availability depends on the account and model. It judges the requested command only: it does not contain agent-written code, and an approved command runs with the service user's full access.";
+  "Each review is an extra model call on the operator's account, and its availability depends on the account and model. It judges only the requested command or connector call: it does not contain agent-written code, and an approved command runs with the service user's full access.";
 
 /** What a reviewer decision costs and covers, and Codex's advisory overrule of a denial. */
 export const escalateAutoReviewRiskLines = [

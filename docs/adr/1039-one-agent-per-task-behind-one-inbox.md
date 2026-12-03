@@ -118,7 +118,11 @@ sandbox, pushes included. A project that reads messages from other people stays 
 - **A tool list per agent.** A turn can call only the connector tools its agent's list names.
   The list is empty by default, and the operator edits it.
 - **Nothing that sends or deletes.** The first release grants no tool that sends a message or
-  deletes anything. A mail agent reads and saves drafts, and the operator sends them.
+  deletes anything. A mail agent reads and saves drafts, and the operator sends them. At
+  `escalate-auto-review` the harness reviewer also decides each listed call
+  ([ADR-1040](1040-auto-review-by-default.md)), but neither harness's reviewer was shown
+  refusing a call a message steered the agent to make, so the rule stays on both
+  ([live record](../evidence/2026-12-02-connector-review-live.md)).
 - **Claude turns use the service user's own login.** claude.ai connectors load under that
   login and don't load under the separate subscription token. That login is the only one: the
   subscription token is retired, and is reconsidered only if a LaunchDaemon that runs before

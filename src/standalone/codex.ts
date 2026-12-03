@@ -100,12 +100,11 @@ const ungrantable = (server: McpServerInventory[number]) =>
 
 /**
  * A granted server's tools as the App Server lists them (after the user's own tool lists), less
- * those that send or delete unless the harness reviewer decides each call (`review`).
+ * those that send or delete. The rule holds when the reviewer decides each call too: the live
+ * probe did not show the reviewer refusing a steered call (#1876).
  */
-const allowedTools = (server: McpServerInventory[number], review = false) =>
-  Object.keys(server.tools).filter(
-    (tool) => review || !toolSendsOrDeletes(tool),
-  );
+const allowedTools = (server: McpServerInventory[number]) =>
+  Object.keys(server.tools).filter((tool) => !toolSendsOrDeletes(tool));
 
 /**
  * A granted server's approval mode when the reviewer decides each call: Codex asks for approval,
@@ -128,7 +127,7 @@ export function mcpServerConfig(
   const servers: Record<string, unknown> = {};
   let apps = false;
   for (const server of inventory) {
-    const tools = allowedTools(server, review);
+    const tools = allowedTools(server);
     if (server.pluginId !== null) plugins[server.pluginId] = { enabled: false };
     else if (server.name === codexAppsServer) apps = true;
     else if (!granted.includes(server.name) || tools.length === 0)
@@ -160,7 +159,6 @@ export function ungrantedMcpServers(
   threadServers: McpServerInventory,
   inventory: McpServerInventory,
   granted: readonly string[],
-  review = false,
 ): string[] {
   return threadServers
     .filter((server) => {
@@ -170,7 +168,7 @@ export function ungrantedMcpServers(
       const listed = inventory.find(
         (entry) => entry.name === server.name && !ungrantable(entry),
       );
-      const allowed = listed ? allowedTools(listed, review) : [];
+      const allowed = listed ? allowedTools(listed) : [];
       return tools.some((tool) => !allowed.includes(tool));
     })
     .map((server) => server.name);
@@ -2915,7 +2913,6 @@ export class CodexRuntime implements Runtime {
         response.thread.id,
         inventory,
         granted,
-        review,
       );
     } catch (error) {
       // A refusal already unloaded it; a failed listing leaves it holding its MCP connections.
@@ -2962,13 +2959,11 @@ export class CodexRuntime implements Runtime {
     threadId: string,
     inventory: McpServerInventory,
     granted: readonly string[],
-    review: boolean,
   ): Promise<void> {
     const ungranted = ungrantedMcpServers(
       await this.mcpServers(threadId),
       inventory,
       granted,
-      review,
     );
     if (ungranted.length === 0) return;
     // Nothing will run on it; unload it so it holds no MCP connections.
@@ -3096,20 +3091,20 @@ export class CodexRuntime implements Runtime {
       (server) =>
         !ungrantable(server) &&
         granted.includes(server.name) &&
-        allowedTools(server, review).length > 0 &&
+        allowedTools(server).length > 0 &&
         !offered(server.name),
     );
     if (
       reviewChanged ||
       missing ||
-      ungrantedMcpServers(loaded, inventory, granted, review).length > 0
+      ungrantedMcpServers(loaded, inventory, granted).length > 0
     ) {
       z.object({})
         .passthrough()
         .parse(await this.request("thread/unsubscribe", { threadId }));
       await resume();
     }
-    await this.requireGrantedMcpServers(threadId, inventory, granted, review);
+    await this.requireGrantedMcpServers(threadId, inventory, granted);
   }
 
   async startTurn(

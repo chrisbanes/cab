@@ -4,6 +4,10 @@ import { chmodSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { harness } from "../fixtures/cli-harness.js";
+import {
+  connectorReviewLevelLine,
+  connectorSteeringLimit,
+} from "../../src/operator/policy-disclosure.js";
 import { databaseDigest } from "../fixtures/database-digest.js";
 import {
   instructionSecret,
@@ -144,10 +148,22 @@ test("configuration journey through the CLI and the shared service", async (t) =
 
   // A connector tool list replaces the agent's list; it starts empty and refuses, before
   // connecting, a malformed name or a tool that sends or deletes.
+  const listed = (
+    await h.run(["profile", "get", seed.profileId, "--connection", "ro"])
+  ).out;
   assert.match(
-    (await h.run(["profile", "get", seed.profileId, "--connection", "ro"])).out,
+    listed,
     /^Connector tools \(Claude\): +none\nServers \(Codex\): +none$/m,
   );
+  // It says who decides a listed call at each level, and that a message can steer the agent.
+  for (const line of [
+    `Connector review: ${connectorReviewLevelLine}`,
+    `Connector steering: ${connectorSteeringLimit}`,
+  ])
+    assert.ok(
+      listed.split("\n").some((l) => l.replace(/: +/, ": ") === line),
+      `${line}\n${listed}`,
+    );
   const connectorDoc = out();
   r = await ok("ro", [
     "profile",

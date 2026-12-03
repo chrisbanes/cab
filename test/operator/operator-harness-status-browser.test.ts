@@ -734,7 +734,7 @@ for (const [name, viewport] of [
       claudeEnabled,
     );
     for (const [runtime, count] of [
-      ["Codex", 26],
+      ["Codex", 27],
       ["Claude", 40],
     ] as const) {
       const row = runtimeRow(page, runtime),

@@ -1594,10 +1594,10 @@ the risk level and rationale, the command, the working directory relative to the
 workspace and the workspace state, cut to fixed limits with the cut marked, and for an approved
 command the exit code and duration of the command item whose id equals the review's target. No
 output is stored. Codex marks the review notifications unstable, so cab checks their shape: a
-review on a turn not started with this reviewer, of an action other than a command, without a
-target item, with a relative working directory or of another shape gets the unexpected-request
+review on a turn not started with this reviewer, of an action other than a command or an MCP
+tool call, with a relative working directory or of another shape gets the unexpected-request
 hold, and one that arrives after its turn ended is dropped. A denial of a command in the task
-workspace offers the operator an advisory overrule in the Inbox, an approval with action
+workspace (or of a connector call, below) offers the operator an advisory overrule in the Inbox, an approval with action
 `sandbox.overrule`, while the denied turn runs. Approve calls
 `thread/approveGuardianDeniedAction` once, on the denial's runtime, generation and process and
 never after the turn ends; Codex tells the agent the exact action is approved, and its retry is
@@ -1611,7 +1611,8 @@ command item. An escalation that still reaches cab at this level follows the
 A Claude Code task turn at `escalate-auto-review` runs with the same options and auto-mode
 checks as at `escalate-approval`. Its PreToolUse hook still refuses every call outside cab's tool
 policy, so Claude's auto-mode classifier decides only a Bash call that sets
-`dangerouslyDisableSandbox`; the hook passes that call through and remembers it.
+`dangerouslyDisableSandbox` and a listed connector call (below); the hook passes that call
+through and remembers it.
 - A call the classifier leaves undecided reaches `canUseTool` and becomes the same
   `sandbox.escalate` approval, with the 15-minute expiry.
 - A remembered call that runs with no `canUseTool` callback is recorded as a reviewer decision
@@ -1626,6 +1627,30 @@ policy, so Claude's auto-mode classifier decides only a Bash call that sets
 - Claude Code shows no classifier decision directly: an approval is inferred, a denial is
   recorded only when Claude Code reports it (best-effort, per SDK 0.3.319), and a live denial and
   an undecided call are untested ([probe](evidence/2026-11-12-claude-auto-hook-allow-probe.md)).
+
+At `escalate-auto-review` the harness reviewer also decides each call to a tool on the agent's
+[connector tool list](#connector-tool-list) ([ADR-1040](adr/1040-auto-review-by-default.md)).
+At every other level a listed call runs without review.
+- **Codex.** When the agent has a granted server, each granted server gets
+  `default_tools_approval_mode = "prompt"` instead of `"approve"`, and the turn sends the
+  granular policy with `mcp_elicitations: true` as well as `sandbox_approval: true` (rules, skill
+  approval and permission requests stay false), so each call goes to `auto_review`. A thread
+  loaded for the other setting is unloaded and resumed once. This is qualified on
+  `codex-cli 0.173.0`. A review of an `mcpToolCall` action is recorded like a command review,
+  with `server/tool` as its subject, the workspace root as its working directory and no exit
+  code; one without a target item takes its review id as its target. Its denial offers the
+  same advisory overrule, unproven for connector calls too.
+- **Claude.** Once auto mode is confirmed, cab's hook passes a listed claude.ai call to the
+  classifier with no decision, refusing a repeated `tool_use_id`. An approval is inferred as
+  for Bash, a classifier denial is recorded with Claude Code's reason, and a call the
+  classifier leaves undecided becomes a `sandbox.escalate` approval headlined "Call a connector
+  tool", with the same expiry. A live undecided connector call is untested.
+- Each review and escalation records whether it decided a command or a connector call; the
+  Execution tab and `cab task get` name a connector call as one, with no workspace location.
+- The [live record](evidence/2026-12-02-connector-review-live.md) shows each reviewer approving
+  a requested read. It does not show either refusing a call a message steered the agent to
+  make: the agent never made one. So the send/delete name rule still applies on both harnesses
+  at every level, and a message the agent reads can steer it to use any tool on its list.
 
 Each
 reviewer decision (decision, risk level, rationale, an approved command's exit code and
@@ -2182,7 +2207,8 @@ tool list", whether it comes from a claude.ai connector or from the service user
 project's own MCP servers. Those servers' tools were callable before the list existed
 and are now always refused. A listed tool runs only when Claude Code reports `claudeai`
 as its server's source, so a project or user server that takes a connector tool's name
-is refused too. cab's own `cab` tools are unaffected, subagent calls get the same
+is refused too. At `escalate-auto-review` Claude's classifier decides each listed call
+([sandbox levels](#workspaces-and-execution-access)). cab's own `cab` tools are unaffected, subagent calls get the same
 checks, and the hook fails closed: an error in cab's check, or a hook the CLI cannot
 run, blocks the call. The model still sees unlisted tools; it can't run them. Draft
 turns and project drafting runs get no connector tools.
@@ -2230,7 +2256,9 @@ switched off (`features.apps = false`). A granted server gets `enabled_tools` se
 tools the listing showed, which already reflects the user's own tool lists, less those that
 send or delete by the rule above applied to the tool's own name. That can only narrow: a
 tool the server adds later stays off, and a granted server left with no tool is switched
-off. A granted server's calls are approved (`default_tools_approval_mode = "approve"`):
+off. Outside `escalate-auto-review`, where the reviewer decides each call
+([sandbox levels](#workspaces-and-execution-access)), a granted server's calls are approved
+(`default_tools_approval_mode = "approve"`):
 Codex turns run with approval policy never, under which Codex refuses an MCP call that
 needs approval, so the grant is the approval. A per-tool `approval_mode` in the user's
 configuration still applies. With no grant a Codex turn gets no MCP server. cab then lists
@@ -2245,7 +2273,8 @@ unloads it (`thread/unsubscribe`) and resumes it once more before checking. Each
 page waits at most five minutes, longer than Codex's own per-server startup bound; a
 listing that fails or times out refuses the turn. A granted server is otherwise
 granted whole, and its tools are withheld by their names only. Draft turns and project
-drafting runs get no servers. This is qualified on `codex-cli 0.172.0`; a Codex App
+drafting runs get no servers. This is qualified on `codex-cli 0.172.0`, and reviewed calls on
+`codex-cli 0.173.0`; a Codex App
 Server without `mcpServerStatus/list` for a thread refuses every Codex turn. The
 [live record](evidence/2026-12-01-codex-connectors-live.md) shows a granted server's read
 tool running in a Codex turn and an ungranted server unavailable.
@@ -2303,7 +2332,10 @@ Codex's ([ADR-1008](adr/1008-claude-code-execution-harness.md)):
 Each runtime's effective policy lists its disclosed limits. For Claude, the
 subprocess environment scrub is qualified for sandboxed Bash only and is not applied at the
 escalate levels; inherited hooks may perform external effects beyond cab tools, and a
-listed connector tool runs with whatever the connector allows. A Claude CLI process can outlive a crashed service,
+listed connector tool runs with whatever the connector allows. On both harnesses a reviewer
+refusing a connector call a message steered the agent to make is unproven
+([live record](evidence/2026-12-02-connector-review-live.md)), so tools that send or delete stay
+off a list by their names only. A Claude CLI process can outlive a crashed service,
 so cab releases the crashed turn only through
 [held-turn release](#execution-and-recovery), normally once it verifies that CLI process
 exited, and the operator continues it with [Start again](#start-again-and-reset-task).

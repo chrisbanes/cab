@@ -492,7 +492,7 @@ test("both harnesses' disclosures state the unsandboxed grant and risks within t
   assert.doesNotMatch(claudeEscalateAutoReviewLine("task"), /strict level/);
   assert.match(
     claudeEscalateAutoReviewLine("task"),
-    /classifier decides each Bash call/,
+    /classifier decides each listed connector call and each request to leave the sandbox/,
   );
   // Claude's decisions carry no risk level or overrule, a denial keeps Claude Code's reason, and
   // the gaps are disclosed.

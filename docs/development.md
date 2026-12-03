@@ -492,7 +492,8 @@ name, version and preview digest. The service rechecks every confirmation atomic
      `MB:teal`; anything else is refused before sending; `--connector-tools
      TOOL|codex:SERVER[,...]|none` replaces the agent's connector tool list (claude.ai
      tools for Claude turns, `codex:<server>` for Codex turns), refusing a malformed
-     name or a tool that sends or deletes before sending), `profile prepare-create`, `project prepare
+     name or a tool that sends or deletes before sending; `profile get` adds who decides a
+     listed call at each level and that a message can steer the agent), `profile prepare-create`, `project prepare
      PROJECT_ID`, `project prepare-create`, `project prepare-permitted-agents PROJECT_ID`
      (`--permitted-agents ID,ID|none`), and
      `capacity prepare` read the current state and write a change document with mode
