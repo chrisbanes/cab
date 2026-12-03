@@ -1105,15 +1105,13 @@ per-user LaunchAgent bound to an unpacked release: upgrade stops the job, then s
 the new release and checks readiness; the service takes and verifies a snapshot
 before it applies pending migrations to existing data, and refuses to start if it cannot.
 Upgrade refuses a release older than the installed one. A failed
-upgrade leaves the job stopped with no automatic rollback. `service install --mode daemon`
-is the opt-in route to starting at boot before login: it prepares a LaunchDaemon that
-runs as the service account, never as root, and prints the `sudo` commands that install
-and start it; the two modes are never both installed, upgrade refuses a daemon install
-and uninstall prints the matching `sudo` commands, clearing the record only once the
-recorded service processes are confirmed gone and its port is free. A daemon cannot read the login
-keychain, so GitHub access there needs a file-based `gh` login (a plaintext token at
-rest), and a power cut with FileVault on leaves the disk locked until someone unlocks
-it; a planned restart uses `sudo fdesetup authrestart`. These preserve database state and
+upgrade leaves the job stopped with no automatic rollback. The LaunchAgent is the only
+install, so the service starts after the operator logs in. A LaunchDaemon left by an
+earlier release is refused by install, upgrade and `cab doctor` with the steps that remove
+it: the `sudo` commands that boot it out and delete its plist, then `cab service
+uninstall` and `cab service install`. cab never runs those `sudo` commands. Uninstall
+prints the same steps while the daemon's job or plist remains, and clears its record once
+both are gone and its port is free. Snapshot, restore, install, upgrade and uninstall preserve database state and
 use ordinary service-start reconciliation; they do not include workspace contents,
 settle external effects, or qualify a final operational cutover. See the
 [macOS operations procedure](operations/standalone-macos.md) and its
@@ -2058,10 +2056,7 @@ may still let agents reach the host gh login or keychain. A GitHub delivery cred
 on each delivery action, read and refresh and excluded by name and value like a source
 credential; a failed resolution never falls back to another credential, `GH_TOKEN`
 included. Agents running as the same OS user can reach the host's GitHub CLI login; cab
-supplies no separate host sandbox. On a daemon host the `gh:github.com` source and
-delivery credentials work through a file-based `gh` login; there is no `file:` GitHub
-reference. See the
-[macOS operations procedure](operations/standalone-macos.md#launchdaemon-mode).
+supplies no separate host sandbox. There is no `file:` GitHub reference.
 
 Each GitLab host has one installation-level credential, set in Settings → GitLab
 credentials through the receipted `code-host-credential.configure` command: `env:NAME`,

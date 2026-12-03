@@ -37,9 +37,6 @@ export type LaunchAgentConfiguration = {
   diagnosticRetentionDays?: number | undefined;
   diagnosticStorageMib?: number | undefined;
   workspaceMaintenance?: WorkspaceMaintenanceConfiguration | undefined;
-  /** LaunchDaemon only: the account the job runs as and its HOME. Set both or neither. */
-  userName?: string | undefined;
-  home?: string | undefined;
 };
 
 export const ROOT_REFUSAL =
@@ -49,8 +46,6 @@ export const ROOT_REFUSAL =
 export function assertNotRoot(uid: number | undefined): void {
   if (uid === 0) throw new Error(ROOT_REFUSAL);
 }
-
-const USER_NAME = /^[a-z_][a-z0-9_.-]{0,254}$/i;
 
 const LABEL =
   /^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+$/;
@@ -138,22 +133,6 @@ function validateConfiguration(configuration: LaunchAgentConfiguration): void {
   )
     throw new Error("Operator port is invalid");
   validateOrigin(configuration.origin);
-  if (
-    (configuration.userName === undefined) !==
-    (configuration.home === undefined)
-  )
-    throw new Error("LaunchDaemon account and home must be set together");
-  if (configuration.userName !== undefined) {
-    if (
-      !USER_NAME.test(configuration.userName) ||
-      configuration.userName.toLowerCase() === "root"
-    )
-      throw new Error("LaunchDaemon user name is invalid");
-    // Canonical, but not private: HOME is the account's own directory.
-    const home = canonicalExistingPath(configuration.home as string, "HOME");
-    if (!lstatSync(home).isDirectory())
-      throw new Error("HOME must be a real directory");
-  }
   for (const [value, bound, label] of [
     [
       configuration.diagnosticRetentionDays,
@@ -222,17 +201,15 @@ function stringElement(value: string): string {
 }
 
 /**
- * The environment launchd gives the job, and the only one: the fixed PATH, the daemon
- * account's HOME (daemon only), the auth file and origin, and the diagnostic limits when
- * set. The plist renders exactly this, and anything that predicts how the job behaves
- * (such as where its GitHub CLI login is read from) must run in exactly this.
+ * The environment launchd gives the job, and the only one: the fixed PATH, the auth file
+ * and origin, and the diagnostic and workspace limits when set. The plist renders exactly
+ * this.
  */
 export function launchdEnvironment(
   configuration: Pick<
     LaunchAgentConfiguration,
     | "authFile"
     | "origin"
-    | "home"
     | "diagnosticRetentionDays"
     | "diagnosticStorageMib"
     | "workspaceMaintenance"
@@ -257,7 +234,6 @@ export function launchdEnvironment(
           ),
         ]),
     ),
-    ...(configuration.home === undefined ? {} : { HOME: configuration.home }),
     CAB_OPERATOR_AUTH_FILE: configuration.authFile,
     CAB_OPERATOR_ORIGIN: configuration.origin,
     ...(configuration.diagnosticRetentionDays === undefined
@@ -293,11 +269,7 @@ export function renderLaunchAgent(
 <plist version="1.0">
 <dict>
   <key>Label</key>
-  ${stringElement(configuration.label)}${
-    configuration.userName === undefined
-      ? ""
-      : `\n  <key>UserName</key>\n  ${stringElement(configuration.userName)}`
-  }
+  ${stringElement(configuration.label)}
   <key>ProgramArguments</key>
   <array>
 ${argumentsList.map((argument) => `    ${stringElement(argument)}`).join("\n")}

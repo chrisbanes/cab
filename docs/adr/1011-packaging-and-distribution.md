@@ -96,7 +96,7 @@ under `~/Library/Logs/cab/`, separate from the npm installation and development
 builds. `cab service uninstall` stops and removes the service while keeping that
 state; package removal is a separate step. Reinstallation must find retained data.
 
-`cab service install | upgrade | uninstall` owns the LaunchAgent (and, in daemon mode, its record). The
+`cab service install | upgrade | uninstall` owns the LaunchAgent and its record. The
 plist binds the selected runtime and service version. Upgrade stops the exact job,
 confirms shutdown before changing that binding, renders the plist for the new version
 and starts it, then runs the readiness checks. The service takes and verifies the
@@ -106,23 +106,14 @@ keeps data, auth, snapshots and version directories. There is no self-update.
 Active work follows the existing shutdown/recovery contract: unresolved outcomes
 retain their holds, with no duplicate dispatch or external effects.
 
-`service install --mode daemon` is the opt-in alternative that starts the service at
-boot, before any login. cab never runs as root: the command runs as the service
-account, renders the same plist plus `UserName` and `HOME`, records it
-(`mode` in the one install record per label), and prints the `sudo` commands that
-copy it to `/Library/LaunchDaemons` and load it; it only ever calls `launchctl print`.
-The modes are never both installed; uninstall clears the daemon record only once the
-service processes observed under launchd are confirmed gone. Upgrade refuses a daemon install, so upgrading
-means switching to the LaunchAgent, upgrading, and switching back. The service takes
-the same pre-migration snapshot when a daemon starts against older data, in the
-`snapshots` directory beside its data directory, which the service account owns. A daemon cannot read the login
-keychain, so GitHub credentials there use a file-based `gh` login
-(`gh auth login --insecure-storage`, a plaintext token at rest) through the existing
-`gh:github.com` reference; there is no `file:` GitHub reference and no credential code.
-With FileVault on, a power cut leaves the disk locked until someone unlocks it; planned
-restarts use `sudo fdesetup authrestart`. The pre-login start is qualified on a real
-host by [#1149](https://github.com/chrisbanes/cab/issues/1149). See the
-[operations procedure](../operations/standalone-macos.md#launchdaemon-mode).
+The LaunchAgent is the only install, so the service starts after the operator logs in.
+The opt-in LaunchDaemon mode that started it at boot was removed under
+[ADR-1039](1039-one-agent-per-task-behind-one-inbox.md): the agent harnesses read their
+logins from the service user's login Keychain, which a LaunchDaemon cannot read before
+login. cab never runs as root. Install, upgrade and `cab doctor` refuse a LaunchDaemon
+left by an earlier release with the `sudo` steps that remove it, and uninstall prints
+them and then clears its record. See the
+[operations procedure](../operations/standalone-macos.md#removing-a-launchdaemon-install-from-an-earlier-release).
 
 There is no rollback between cab versions. Migrations are forward-only and run
 on start, so upgrades fix forward. A failed upgrade leaves the job stopped and

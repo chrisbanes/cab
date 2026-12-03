@@ -1,5 +1,14 @@
+import { join } from "node:path";
 import { readinessSchema } from "../operator/readiness.js";
 import { type BrowseCommand, browseOutput } from "./browse.js";
+import { CliError } from "./connections.js";
+import {
+  DAEMONS_DIR,
+  DEFAULT_LABEL,
+  daemonInstallLabel,
+  daemonRefusal,
+  daemonRemovalSteps,
+} from "./installation-record.js";
 import { oneLine, table } from "./render.js";
 
 const STATUS = {
@@ -14,22 +23,24 @@ export const doctorCommand: BrowseCommand = {
   positionals: 0,
   capabilities: ["cli.identity", "diagnostics.read"],
   async run(ctx) {
+    // A LaunchDaemon left by an earlier release is refused before anything is read.
+    const daemon = await daemonInstallLabel(ctx.deps.env);
+    if (daemon !== null) {
+      // The steps go in the message: the JSON error has no fix field.
+      const steps = daemonRemovalSteps(
+        daemon,
+        join(DAEMONS_DIR, `${daemon}.plist`),
+        daemon === DEFAULT_LABEL ? [] : ["--label", daemon],
+      );
+      throw new CliError(
+        "unsupported-service",
+        `${daemonRefusal(daemon)}: ${steps.join("; ")}.`,
+        { fix: "Run those steps in order." },
+      );
+    }
     const client = await ctx.connect();
     const read = await client.get("/api/operator/readiness", readinessSchema);
     const { checks } = read.data;
-    // A daemon host reads gh before anyone logs in; warn (stderr only) when its login
-    // is in the keychain. Service modules load on demand, and a probe failure is ignored.
-    try {
-      const { daemonGhWarning } = await import("./service.js");
-      const warning = await daemonGhWarning(
-        ctx.deps.env,
-        ctx.deps.uid ?? process.getuid?.(),
-        ctx.deps.ghExecutable,
-      );
-      if (warning) ctx.deps.stderr.write(`${warning}\n`);
-    } catch {
-      // A warning only.
-    }
     return browseOutput(ctx, {
       data: read.data,
       observedAt: read.observedAt,
