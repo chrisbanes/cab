@@ -18,31 +18,13 @@ Product scope is confirmed: the standalone specification, design choices, accept
 scope and delivery sequence. Do not request product review again for unchanged scope;
 return material scope or guarantee changes for review.
 GitHub issues are authoritative for delivery scope, sequencing, native dependencies,
-status and slice completion criteria; start from [epic #649](https://github.com/chrisbanes/cab/issues/649).
+status and slice completion criteria; start from [epic #1799](https://github.com/chrisbanes/cab/issues/1799).
 Keep product contracts, ADRs and evidence in the repo, without a parallel delivery plan.
 
 [ADR-1039](docs/adr/1039-one-agent-per-task-behind-one-inbox.md) changes that scope: one
 agent per task, the Inbox as the home page for any kind of work, and no delegation, routing
 or guarded delivery. Until its slices land, the code, specification and design documents
-describe the version it changes. Where they differ, ADR-1039 is the target. Its delivery
-scope starts from [epic #1799](https://github.com/chrisbanes/cab/issues/1799), which
-replaces #649.
-
-[S01 #688](https://github.com/chrisbanes/cab/issues/688) is the capability gate,
-scoped to the approved minimum integration contract: qualify its bounded protocol and
-coordination probes before dependent implementation. Use its finite completion rule;
-distinguish demonstrated failures, untested surfaces and accepted limits instead of
-expanding the gate after each probe. Do not restore strict outside-read denial,
-complete descendant containment or universal live reattachment as inherent S01 gates.
-
-The approved runtime trust boundary: normal handoff trusts the bound successful Codex
-terminal status, ended cab callbacks and no other hold/known unfinished
-execution. Tool-history completeness and a general model-tool allowlist are not S01
-gates. The approved S01 approval-evidence limit: model-originated escalation rejection
-remains an unproved limitation; S02 #689 owns deterministic unexpected-approval
-callback rejection and S05 #695 owns integrated approval-flow testing. Preserve
-unresolved ownership holds and the documented recovery boundary. Settle detailed
-contracts using evidence.
+describe the version it changes. Where they differ, ADR-1039 is the target.
 
 Delivery includes automated service/runtime/UI integration and bounded live validation
 run by the implementation agent; do not hand incremental testing to the user. Preserve
@@ -127,7 +109,7 @@ GitHub proxy rejects GraphQL, so `gh issue`, `gh pr` and Projects v2 fail there;
 Standalone release
 evidence must exercise the chosen real runtime and operator UI; see
 `docs/acceptance.md`. Do not claim
-project isolation, autonomous scheduling, or result delivery is implemented.
+project isolation or result delivery is implemented.
 
 ## Git
 
@@ -138,6 +120,8 @@ project isolation, autonomous scheduling, or result delivery is implemented.
 
 ## Agent workflows
 
+- [Coding standards](CODING_STANDARDS.md): read when reviewing a diff, for interrupted,
+  retried and layered-configuration bugs that tests and lint miss.
 - [Issue tracker](docs/agents/issue-tracker.md): GitHub Issues and PRD conventions.
 - [Triage labels](docs/agents/triage-labels.md): canonical triage label mappings.
 - [Domain docs](docs/agents/domain.md): glossary and architecture decision conventions.
