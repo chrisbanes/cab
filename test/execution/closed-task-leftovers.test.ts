@@ -13,6 +13,13 @@ import { refusedTask } from "../fixtures/refused-task.js";
 import { ManualRestartClock } from "../fixtures/restart-clock.js";
 import { databaseOf, startedOf } from "../fixtures/service-internals.js";
 import { HOST_BOOT_DIFFERS } from "../../src/standalone/termination.js";
+import {
+  outstandingExecution,
+  type LeftoverFacts,
+  type LeftoverSelection,
+} from "../../src/standalone/closed-task-leftovers.js";
+import type { RecoveryRecord } from "../../src/standalone/recovery-types.js";
+import type { TurnRequest } from "../../src/standalone/scheduler.js";
 import { boundWorld } from "./bound-turn-recovery-fixture.js";
 
 type World = Awaited<ReturnType<typeof boundWorld>>;
@@ -365,7 +372,7 @@ test("held writer work without a recovery identity counts only when the identity
   const w = await closedWorld(t);
   await w.restart();
   const held = [{ workId: w.g.workId, assignmentId: w.g.assignmentId }];
-  const query = (recoveryIdentity?: boolean) =>
+  const query = (recoveryIdentity = false) =>
     w.service
       .heldWriterWorkForTask(w.g.taskId, { recoveryIdentity })
       .map((row) => ({ ...row }));
@@ -376,4 +383,51 @@ test("held writer work without a recovery identity counts only when the identity
     .run(w.g.workId);
   assert.deepEqual(query(), held);
   assert.deepEqual(query(true), []);
+});
+
+test("the reconciled proof and a final settlement settle work only under the closed rule", () => {
+  const facts = (over: Partial<LeftoverFacts>): LeftoverFacts => ({
+    notStartedWork: () => false,
+    settledDraftRefusal: () => false,
+    reconciled: () => false,
+    settlement: () => undefined,
+    heldWriterWork: () => [],
+    holds: () => [],
+    running: () => false,
+    holdsOwnership: () => false,
+    ...over,
+  });
+  const selection = (over: Partial<LeftoverSelection>): LeftoverSelection => ({
+    assignmentId: "a1",
+    profile: "Agent",
+    request: undefined,
+    active: false,
+    record: undefined,
+    intentState: undefined,
+    ...over,
+  });
+  const causes = (
+    s: LeftoverSelection,
+    f: LeftoverFacts,
+    closedRule: boolean,
+  ) => outstandingExecution([s], f, closedRule).items.map((i) => i.cause);
+  const heldRequest = selection({
+    request: { workId: "w1", state: "held", reason: "" } as TurnRequest,
+  });
+  const reconciled = facts({ reconciled: () => true });
+  assert.deepEqual(causes(heldRequest, reconciled, true), []);
+  assert.deepEqual(causes(heldRequest, reconciled, false), ["held-request"]);
+  const ownership = selection({
+    record: {
+      workId: "w2",
+      holds: { writer: true, capacity: false, uncertainty: false },
+    } as RecoveryRecord,
+  });
+  const retired = facts({ settlement: () => ({ outcome: "retired" }) });
+  assert.deepEqual(causes(ownership, retired, true), []);
+  assert.deepEqual(causes(ownership, retired, false), ["ownership"]);
+  // Unconfirmed work that still holds ownership reads as held, not as an unconfirmed start.
+  assert.deepEqual(causes({ ...ownership, active: true }, facts({}), false), [
+    "ownership",
+  ]);
 });

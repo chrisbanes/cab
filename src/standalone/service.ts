@@ -13,9 +13,11 @@ import { leftoverRetireRefusalText } from "../operator/leftover-retire-copy.js";
 import {
   closedTaskLeftovers,
   leftoverDigest,
-  settledLeftover,
+  outstandingExecution,
   type ClosedTaskLeftovers,
+  type LeftoverFacts,
   type LeftoverSelection,
+  type OutstandingExecution,
 } from "./closed-task-leftovers.js";
 import { attentionNext, notStartedReasons } from "../operator/attention.js";
 import { commandReceiptSchema } from "../operator/contracts.js";
@@ -3726,6 +3728,45 @@ export class StandaloneService {
       ReturnType<typeof selectAssignmentExecution>
     >,
   ): ClosedTaskLeftovers {
+    const { taskState, selections, facts } = this.outstandingInputs(
+      taskId,
+      true,
+      selected,
+    );
+    return closedTaskLeftovers(taskId, taskState, selections, facts);
+  }
+
+  /**
+   * The task's outstanding execution under the closed rule (a done or cancelled task without
+   * Stop) or the open rule, which `execution` and attention both read.
+   */
+  outstandingExecution(
+    taskId: string,
+    closedRule: boolean,
+    selected?: ReadonlyMap<
+      string,
+      ReturnType<typeof selectAssignmentExecution>
+    >,
+  ): OutstandingExecution {
+    const { selections, facts } = this.outstandingInputs(
+      taskId,
+      closedRule,
+      selected,
+    );
+    return outstandingExecution(selections, facts, closedRule);
+  }
+
+  private outstandingInputs(
+    taskId: string,
+    closedRule: boolean,
+    selected:
+      | ReadonlyMap<string, ReturnType<typeof selectAssignmentExecution>>
+      | undefined,
+  ): {
+    taskState: string;
+    selections: LeftoverSelection[];
+    facts: LeftoverFacts;
+  } {
     const { domain, schedulerStore, state, supervisor } = this.started();
     const task = domain.task(taskId);
     const selections = withoutWithdrawn(domain.assignments(taskId)).map(
@@ -3742,19 +3783,28 @@ export class StandaloneService {
         };
       },
     );
-    return closedTaskLeftovers(taskId, String(task.state), selections, {
-      notStartedWork: (workId) => this.notStartedWork(workId),
-      settledDraftRefusal: (workId) => this.settledDraftRefusal(workId),
-      reconciled: (workId) => this.reconciledProof(state, workId) !== undefined,
-      settlement: (workId) => state.leftoverSettlement(workId),
-      heldWriterWork: () => state.heldWriterWorkForTask(taskId),
-      holds: () => state.nonStopTaskHolds(taskId),
-      running: (workId) =>
-        ["submitting", "running"].includes(
-          state.byWorkId(workId)?.state ?? "",
-        ) || this.releaseInProcessBlockers(workId, supervisor).length > 0,
-      holdsOwnership: (workId) => state.workHoldsOwnership(workId),
-    });
+    return {
+      taskState: String(task.state),
+      selections,
+      facts: {
+        notStartedWork: (workId) => this.notStartedWork(workId),
+        settledDraftRefusal: (workId) => this.settledDraftRefusal(workId),
+        reconciled: (workId) =>
+          this.reconciledProof(state, workId) !== undefined,
+        settlement: (workId) => state.leftoverSettlement(workId),
+        // The open rule counts only held work with a recovery identity, as it always has.
+        heldWriterWork: () =>
+          state.heldWriterWorkForTask(taskId, {
+            recoveryIdentity: !closedRule,
+          }),
+        holds: () => state.nonStopTaskHolds(taskId),
+        running: (workId) =>
+          ["submitting", "running"].includes(
+            state.byWorkId(workId)?.state ?? "",
+          ) || this.releaseInProcessBlockers(workId, supervisor).length > 0,
+        holdsOwnership: (workId) => state.workHoldsOwnership(workId),
+      },
+    };
   }
 
   /** The reconciled-assignment proof, which an unfinished callback withholds. */
@@ -3766,11 +3816,6 @@ export class StandaloneService {
     return (this.callbacks.get(workId)?.size ?? 0) === 0
       ? state.reconciledAssignmentProof(workId, options)
       : undefined;
-  }
-
-  /** Whether this work's held request was settled by an exit check or retirement. */
-  leftoverSettled(workId: string): boolean {
-    return settledLeftover(this.started().state.leftoverSettlement(workId));
   }
 
   private leftoverCheck: Promise<void> | undefined;
