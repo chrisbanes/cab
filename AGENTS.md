@@ -120,8 +120,7 @@ project isolation or result delivery is implemented.
 
 ## Agent workflows
 
-- [Coding standards](CODING_STANDARDS.md): read when reviewing a diff, for interrupted,
-  retried and layered-configuration bugs that tests and lint miss.
+- [Coding standards](CODING_STANDARDS.md): read when reviewing any diff.
 - [Issue tracker](docs/agents/issue-tracker.md): GitHub Issues and PRD conventions.
 - [Triage labels](docs/agents/triage-labels.md): canonical triage label mappings.
 - [Domain docs](docs/agents/domain.md): glossary and architecture decision conventions.
