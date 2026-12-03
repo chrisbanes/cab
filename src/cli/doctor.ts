@@ -25,14 +25,19 @@ export const doctorCommand: BrowseCommand = {
   async run(ctx) {
     // A LaunchDaemon left by an earlier release is refused before anything is read.
     const daemon = await daemonInstallLabel(ctx.deps.env);
-    if (daemon !== null)
-      throw new CliError("unsupported-service", `${daemonRefusal(daemon)}.`, {
-        fix: daemonRemovalSteps(
-          daemon,
-          join(DAEMONS_DIR, `${daemon}.plist`),
-          daemon === DEFAULT_LABEL ? [] : ["--label", daemon],
-        ).join("; "),
-      });
+    if (daemon !== null) {
+      // The steps go in the message: the JSON error has no fix field.
+      const steps = daemonRemovalSteps(
+        daemon,
+        join(DAEMONS_DIR, `${daemon}.plist`),
+        daemon === DEFAULT_LABEL ? [] : ["--label", daemon],
+      );
+      throw new CliError(
+        "unsupported-service",
+        `${daemonRefusal(daemon)}: ${steps.join("; ")}.`,
+        { fix: "Run those steps in order." },
+      );
+    }
     const client = await ctx.connect();
     const read = await client.get("/api/operator/readiness", readinessSchema);
     const { checks } = read.data;

@@ -231,22 +231,22 @@ test("doctor refuses a LaunchDaemon install from an earlier release with the ste
   const json = await h.run(["doctor", "--output", "json"], { env });
   assert.equal(json.code, 7, json.err);
   assert.equal(json.json().error.code, "unsupported-service");
-  assert.match(
-    json.json().error.message,
-    /LaunchDaemon install from an earlier release/,
-  );
-  // The human form carries the steps on its Fix line, and no doctor data.
-  const result = await h.run(["doctor"], { env });
-  assert.equal(result.code, 7, result.err);
-  assert.equal(result.out, "");
-  const fix = result.err.match(/^Fix: (.*)$/m)?.[1] ?? "";
+  const { message } = json.json().error;
+  assert.match(message, /LaunchDaemon install from an earlier release/);
+  // The human form shows the same steps, with no doctor data.
+  const human = await h.run(["doctor"], { env });
+  assert.equal(human.code, 7, human.err);
+  assert.equal(human.out, "");
+  assert.match(human.err, /^Fix: Run those steps in order\.$/m);
   for (const step of [
     "sudo /bin/launchctl bootout system/local.cab.service",
     "sudo /bin/rm -f /Library/LaunchDaemons/local.cab.service.plist",
     "cab service uninstall",
     "cab service install",
-  ])
-    assert.ok(fix.includes(step), step);
+  ]) {
+    assert.ok(message.includes(step), step);
+    assert.ok(human.err.includes(step), step);
+  }
 });
 
 test("doctor reads readiness as usual without a LaunchDaemon record", async (t) => {
