@@ -3055,8 +3055,9 @@ export class CodexRuntime implements Runtime {
       ...mcpServerConfig(inventory, granted, review),
       ...(environment ? { "shell_environment_policy.set": environment } : {}),
     };
-    // Until the resume after the unload records the new setting, the snapshot says unknown, so
-    // a retry after a failed listing, unload or resume still reloads.
+    // From before the first resume of a changed setting (which may load an unloaded thread) until
+    // the resume after the unload records the new one, the snapshot says unknown, so a retry
+    // after any failed resume, listing or unload still reloads.
     let applied = !reviewChanged;
     const recordedReview = (): { mcpReview?: true | "unknown" } =>
       !applied ? { mcpReview: "unknown" } : review ? { mcpReview: true } : {};
@@ -3104,6 +3105,9 @@ export class CodexRuntime implements Runtime {
           this.captureNativeQualification(threadId, raw);
         },
       );
+    const known = this.threadSnapshots.get(threadId);
+    if (!applied && known)
+      this.threadSnapshots.set(threadId, { ...known, mcpReview: "unknown" });
     await resume();
     // A thread still loaded keeps the servers it was loaded with; unloading it applies this grant.
     const loaded = await this.mcpServers(threadId);

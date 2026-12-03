@@ -25,8 +25,10 @@ test.after(closeRuntimeSafetyFixtures);
  * the overrides of a later resume. `ignore` applies none, as a Codex that dropped them would.
  * Files in its root switch behaviour while it runs: `ignore` (drop overrides from then on),
  * `list-error`, `list-malformed`, `list-repeat` or `list-hang` for a failing server listing,
- * `shrink` (arr's `radarr_get_queue` leaves the listing and later loads) and `late` (a thread
- * also offers a `late` server the global listing never showed).
+ * `thread-list-error` or `thread-list-hang` for a failing thread listing, `shrink` (arr's
+ * `radarr_get_queue` leaves the listing and later loads), `late` (a thread also offers a `late`
+ * server the global listing never showed) and `resume-malformed-once` (the next resume that loads
+ * a thread answers with a result the client refuses).
  */
 function fakeAppServer(
   root: string,
@@ -471,6 +473,16 @@ test("a loaded thread resumed for the other review setting is unloaded and resum
   });
 });
 
+/** The approval mode a thread request's config gives arr. */
+const arrMode = (
+  request: { params: { config?: Record<string, unknown> } } | undefined,
+) =>
+  (
+    request?.params.config?.mcp_servers as
+      | { arr?: { default_tools_approval_mode?: string } }
+      | undefined
+  )?.arr?.default_tools_approval_mode;
+
 test("a review setting change whose reload fails before the unload still reloads on retry", async () => {
   await withRuntime("apply", async (runtime, root, requests) => {
     const threadId = await runtime.startThread(root, [], settings(["arr"]));
@@ -516,13 +528,13 @@ test("a review setting change whose resume after the unload fails still reloads 
     writeFileSync(join(root, "resume-malformed-once"), "");
     await assert.rejects(
       runtime.resumeThread(threadId, [], settings(["arr"]), root),
+      /Expected string|invalid_type|thread/i,
     );
     // Back to review: the setting the thread loaded with is unknown, so it reloads.
     await runtime.resumeThread(threadId, [], settings(["arr"], true), root);
+    const thread = requests().filter((r) => r.method.startsWith("thread/"));
     assert.deepEqual(
-      requests()
-        .map((r) => r.method)
-        .filter((method) => method.startsWith("thread/")),
+      thread.map((r) => r.method),
       [
         "thread/start",
         "thread/resume",
@@ -533,6 +545,41 @@ test("a review setting change whose resume after the unload fails still reloads 
         "thread/resume",
       ],
     );
+    assert.equal(arrMode(thread.at(-1)), "prompt");
+  });
+});
+
+test("a review setting change whose first resume loads an unloaded thread and fails still reloads on retry", async () => {
+  await withRuntime("apply", async (runtime, root, requests) => {
+    const threadId = await runtime.startThread(
+      root,
+      [],
+      settings(["arr"], true),
+    );
+    // A refused grant leaves the thread unloaded while cab still knows its reviewed servers.
+    writeFileSync(join(root, "late"), "");
+    await assert.rejects(
+      runtime.resumeThread(threadId, [], settings(["arr"], true), root),
+      McpGrantRefusedError,
+    );
+    rmSync(join(root, "late"));
+    // Leaving review: the first resume loads the thread with approved servers, then fails.
+    writeFileSync(join(root, "resume-malformed-once"), "");
+    await assert.rejects(
+      runtime.resumeThread(threadId, [], settings(["arr"]), root),
+      /Expected string|invalid_type|thread/i,
+    );
+    const before = requests().length;
+    // Back to review: the setting the thread loaded with is unknown, so it reloads.
+    await runtime.resumeThread(threadId, [], settings(["arr"], true), root);
+    const retry = requests()
+      .slice(before)
+      .filter((r) => r.method.startsWith("thread/"));
+    assert.deepEqual(
+      retry.map((r) => r.method),
+      ["thread/resume", "thread/unsubscribe", "thread/resume"],
+    );
+    assert.equal(arrMode(retry.at(-1)), "prompt");
   });
 });
 
