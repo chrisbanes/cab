@@ -311,6 +311,34 @@ test("a reconcile journals the proofs it re-proved, so a later reconcile finishe
   );
 });
 
+test("a Claude base that reappeared after its release succeeded is released again, or holds the removal", async (t) => {
+  const w = await world(t, 2);
+  const steps = targets.map(
+    (target): Step => ({ target, journal: "succeeded", gone: true }),
+  );
+  const task = await finishedTask(t, w);
+  const operationId = seedHeld(w, task, steps);
+  mkdirSync(task.base, { mode: 0o700 });
+  const released = await reconcile(w, task);
+  assert.equal(released.outcome, "cleaned", JSON.stringify(released));
+  assertCompleted(
+    w,
+    task,
+    operation(w, task.binding, operationId),
+    "reappeared",
+  );
+
+  // A base cab cannot prove private is not released: the removal holds again.
+  const unsafe = await finishedTask(t, w);
+  const heldId = seedHeld(w, unsafe, steps);
+  mkdirSync(unsafe.base, { mode: 0o755 });
+  const held = await reconcile(w, unsafe);
+  assert.equal(held.outcome, "retained", JSON.stringify(held));
+  assert.equal(operation(w, unsafe.binding, heldId).state, "held");
+  assert.equal(existsSync(unsafe.base), true);
+  assert.equal(w.archivalHeld(unsafe.taskId), true);
+});
+
 test("a held removal that deleted nothing is released and may be removed again", async (t) => {
   const w = await world(t, 2);
   const task = await finishedTask(t, w);

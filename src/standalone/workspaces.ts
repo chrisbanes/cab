@@ -1459,9 +1459,10 @@ export class WorkspaceManager implements TaskWorkspaceLifecycle {
               { kind: "root" },
               async () => !(await lstatIfExists(binding.path)),
             );
-          if (claude === "unsettled")
-            await effects.claudeBase(claudeEffect!.effectId);
-          else if (claude !== "succeeded") await effects.claudeBase();
+          // Released again in any state: a base may reappear after its release succeeded.
+          await effects.claudeBase(
+            claude === "unsettled" ? claudeEffect!.effectId : undefined,
+          );
           if (await lstatIfExists(binding.path))
             throw new Error("Task workspace reappeared after removal");
           return lifecycle.atomically(() => {
