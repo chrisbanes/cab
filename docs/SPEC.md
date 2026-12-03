@@ -1633,7 +1633,9 @@ At `escalate-auto-review` the harness reviewer also decides each call to a tool 
 [connector tool list](#connector-tool-list) ([ADR-1040](adr/1040-auto-review-by-default.md)).
 At every other level a listed call runs without review.
 - **Codex.** When the agent has a granted server, each granted server gets
-  `default_tools_approval_mode = "prompt"` instead of `"approve"`, and the turn sends the
+  `default_tools_approval_mode = "prompt"` instead of `"approve"`, and each of its enabled tools
+  `approval_mode = "prompt"` in place of any per-tool mode in the user's configuration (the
+  key is checked offline on `codex-cli 0.173.0`; the live record predates it). The turn sends the
   granular policy with `mcp_elicitations: true` as well as `sandbox_approval: true` (rules, skill
   approval and permission requests stay false), so each call goes to `auto_review`. A thread
   loaded for the other setting is unloaded and resumed once. This is qualified on
@@ -2263,7 +2265,8 @@ off. Outside `escalate-auto-review`, where the reviewer decides each call
 Codex turns run with approval policy never, under which Codex refuses an MCP call that
 needs approval, so the grant is the approval. A per-tool `approval_mode` in the user's
 configuration still applies there; at `escalate-auto-review` cab sets each enabled tool's
-`approval_mode` to `prompt` as well, so a per-tool `approve` can't skip the reviewer. With no grant a Codex turn gets no MCP server. cab then lists
+`approval_mode` to `prompt` as well, so a per-tool `approve` can't skip the reviewer. With no
+grant a Codex turn gets no MCP server. cab then lists
 the thread's servers and refuses the turn before it starts if the thread still offers a
 tool from a server that isn't granted, from a plugin or the apps server, or outside what
 that start or resume allowed from the listing (a tool that sends or deletes, or one the
