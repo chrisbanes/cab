@@ -2407,7 +2407,11 @@ test("--mode is a usage error for every lifecycle command", async (t) => {
 });
 
 test("install refuses a LaunchDaemon from an earlier release with the steps that remove it, before changing anything", async (t) => {
-  for (const present of [{}, { job: true, plist: true }]) {
+  // A record alone needs only the cab steps; a job and plist need their sudo steps first.
+  for (const [present, skipped] of [
+    [{}, 2],
+    [{ job: true, plist: true }, 0],
+  ] as const) {
     const f = await setup(t);
     storedDaemon(f, present);
     const bytes = readFileSync(f.recordPath);
@@ -2416,22 +2420,34 @@ test("install refuses a LaunchDaemon from an earlier release with the steps that
     const { error, stage } = JSON.parse(result.stderr);
     assert.equal(stage, "preflight");
     assert.match(error, /LaunchDaemon install from an earlier release/);
-    for (const step of removalSteps(f)) assert.ok(error.includes(step), step);
+    assert.ok(
+      error.endsWith(`: ${removalSteps(f).slice(skipped).join("; ")}`),
+      error,
+    );
     assert.deepEqual(readFileSync(f.recordPath), bytes);
     assert.equal(existsSync(f.activation), false);
     assert.deepEqual(f.launchd.mutations(), []);
   }
   // A job or plist alone, without its record, is refused the same way.
-  for (const arrange of [
-    (f: Fixture) =>
-      f.launchd.systemJobs.set(f.options.label, { path: f.installed, pid: 7 }),
-    (f: Fixture) => writeFileSync(f.installed, "<plist/>"),
-  ]) {
+  for (const [arrange, step] of [
+    [
+      (f: Fixture) =>
+        f.launchd.systemJobs.set(f.options.label, {
+          path: f.installed,
+          pid: 7,
+        }),
+      /: sudo \/bin\/launchctl bootout system\/[^;]*; cab service uninstall/,
+    ],
+    [
+      (f: Fixture) => writeFileSync(f.installed, "<plist/>"),
+      /: sudo \/bin\/rm -f [^;]*; cab service uninstall/,
+    ],
+  ] as const) {
     const f = await setup(t);
     arrange(f);
     const result = await f.install();
     assert.equal(result.code, 1);
-    assert.match(JSON.parse(result.stderr).error, /bootout system\//);
+    assert.match(JSON.parse(result.stderr).error, step);
     assert.equal(existsSync(f.recordPath), false);
     assert.deepEqual(f.launchd.mutations(), []);
   }

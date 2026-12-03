@@ -1111,7 +1111,7 @@ earlier release is refused by install, upgrade and `cab doctor` with the steps t
 it: the `sudo` commands that boot it out and delete its plist, then `cab service
 uninstall` and `cab service install`. cab never runs those `sudo` commands. Uninstall
 prints the same steps while the daemon's job or plist remains, and clears its record once
-both are gone and its port is free. These preserve database state and
+both are gone and its port is free. Snapshot, restore, install, upgrade and uninstall preserve database state and
 use ordinary service-start reconciliation; they do not include workspace contents,
 settle external effects, or qualify a final operational cutover. See the
 [macOS operations procedure](operations/standalone-macos.md) and its

@@ -72,8 +72,8 @@ export const configurationSchema = z
   .strict();
 export type Configuration = z.infer<typeof configurationSchema>;
 
-/** What `captureIdentity` returns on macOS: pid, start time and boot session of the service. */
-export const processIdentitySchema = z
+/** A process an earlier release's LaunchDaemon record names: pid, start time and boot session. */
+const processIdentitySchema = z
   .object({
     processId: z.string().regex(/^[1-9][0-9]{0,8}$/),
     processStartedAt: z.string().min(1).max(128),
@@ -132,7 +132,9 @@ export function daemonRemovalSteps(
   const cab = (command: string) =>
     ["cab service", command, ...options.map(shellWord)].join(" ");
   return [
-    ...(remains.job ? [`sudo /bin/launchctl bootout system/${label}`] : []),
+    ...(remains.job
+      ? [`sudo /bin/launchctl bootout ${shellWord(`system/${label}`)}`]
+      : []),
     ...(remains.plist ? [`sudo /bin/rm -f ${shellWord(installedPlist)}`] : []),
     cab("uninstall"),
     cab("install"),
@@ -147,8 +149,7 @@ export const daemonRefusal = (label: string) =>
 export async function daemonInstallLabel(
   env: NodeJS.ProcessEnv,
 ): Promise<string | null> {
-  if (!env.HOME || !isAbsolute(env.HOME)) return null;
-  const directory = join(env.HOME, STATE_DIR, "launchd");
+  const directory = join(defaultStateDirectory(env), "launchd");
   let names: string[];
   try {
     names = await readdir(directory);

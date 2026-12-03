@@ -137,7 +137,8 @@ package's engines.node. The binding is kept until upgrade STATE/versions/V --nod
 removed Node.js stops the service from starting.
 The LaunchAgent starts after you log in. An install left by the removed LaunchDaemon
 mode is refused by install, upgrade and doctor with the steps to remove it; uninstall
-prints those steps, then clears its record once the job and plist are gone.
+prints those steps, then clears its record once the job and plist are gone and its
+port is free.
 upgrade stops the job, starts VERSION_DIR (or, with no VERSION_DIR, the global npm
 installation it runs from, copied into STATE/versions/V first) and checks readiness
 through the selected CLI connection, before stopping and after starting: a saved token
@@ -990,24 +991,25 @@ class Service {
       throw new ServiceFailure("launchctl bootstrap failed");
   }
 
-  /** Whether a LaunchDaemon from an earlier release is present: its record, job or plist. */
-  async daemonPresent(): Promise<boolean> {
-    return (
-      this.recordMode() === "daemon" ||
-      (await this.loadedJob(this.systemTarget)) !== null ||
-      lstatSync(this.installedDaemon, { throwIfNoEntry: false }) !== undefined
-    );
+  /** Which parts of a LaunchDaemon from an earlier release remain: its system job and its installed plist. */
+  async daemonRemains(): Promise<{ job: boolean; plist: boolean }> {
+    return {
+      job: (await this.loadedJob(this.systemTarget)) !== null,
+      plist:
+        lstatSync(this.installedDaemon, { throwIfNoEntry: false }) !==
+        undefined,
+    };
   }
 
-  /** The refusal for this label's LaunchDaemon, with its removal steps. */
-  daemonRefused() {
+  /** The refusal for this label's LaunchDaemon, with the steps for what `remains`. */
+  daemonRefused(remains: { job: boolean; plist: boolean }) {
     return refuse(
-      `${daemonRefusal(this.options.label)}: ${this.daemonSteps().join("; ")}`,
+      `${daemonRefusal(this.options.label)}: ${this.daemonSteps(remains).join("; ")}`,
     );
   }
 
   /** The removal steps for this label's LaunchDaemon; see `daemonRemovalSteps`. */
-  daemonSteps(remains?: { job: boolean; plist: boolean }): string[] {
+  daemonSteps(remains: { job: boolean; plist: boolean }): string[] {
     return daemonRemovalSteps(
       this.options.label,
       this.installedDaemon,
@@ -1460,7 +1462,9 @@ async function installServiceLocked(
       if (!existsSync(dirname(first.tokenFile)))
         throw refuse(`The directory for ${first.tokenFile} does not exist`);
     }
-    if (await service.daemonPresent()) throw service.daemonRefused();
+    const daemon = await service.daemonRemains();
+    if (service.recordMode() === "daemon" || daemon.job || daemon.plist)
+      throw service.daemonRefused(daemon);
     if (await service.loadedJob())
       throw refuse(`The ${options.label} job is already loaded`);
     if (existsSync(service.recordPath) || existsSync(service.activation))
@@ -1873,7 +1877,8 @@ async function upgradeServiceLocked(
       throw refuse(
         `${options.label} is not installed; run \`cab service install\``,
       );
-    if (record.mode === "daemon") throw service.daemonRefused();
+    if (record.mode === "daemon")
+      throw service.daemonRefused(await service.daemonRemains());
     const from = record.version;
     if (change.implicit && !service.npmPackage(target))
       throw refuse(
@@ -2027,12 +2032,8 @@ async function uninstallServiceLocked(
     if (record?.mode === "daemon")
       return await uninstallDaemon(service, record);
     const job = await service.loadedJob();
-    if (
-      record === null &&
-      ((await service.loadedJob(service.systemTarget)) !== null ||
-        lstatSync(service.installedDaemon, { throwIfNoEntry: false }) !==
-          undefined)
-    )
+    const daemon = await service.daemonRemains();
+    if (record === null && (daemon.job || daemon.plist))
       throw refuse(
         `The ${options.label} job or ${service.installedDaemon} was not created by this installation; nothing was changed`,
       );
@@ -2075,19 +2076,14 @@ async function uninstallDaemon(
   record: InstallRecord,
 ): Promise<number> {
   const { label } = service.options;
-  const remains = {
-    job: (await service.loadedJob(service.systemTarget)) !== null,
-    plist:
-      lstatSync(service.installedDaemon, { throwIfNoEntry: false }) !==
-      undefined,
-  };
+  const remains = await service.daemonRemains();
   const complete = !remains.job && !remains.plist;
+  const steps = service.daemonSteps(remains);
   const { port } = record.configuration;
   if (complete && !(await portIsFree(port)))
     throw refuse(
-      `Port ${port} on 127.0.0.1 is still in use, so the ${label} service may still be running; the install record is kept. Stop it, then run \`cab service uninstall\` again`,
+      `Port ${port} on 127.0.0.1 is still in use, so the ${label} service may still be running; the install record is kept. Stop it, then run \`${steps[0]}\` again`,
     );
-  const steps = service.daemonSteps(remains);
   if (complete) {
     rmSync(service.stagedDaemon, { force: true });
     rmSync(service.recordPath, { force: true });

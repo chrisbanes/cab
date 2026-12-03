@@ -377,10 +377,12 @@ remove that plist and `STATE/launchd/<label>.json` and install again.
 
 An earlier release could install the service as a LaunchDaemon that started at boot.
 That mode is gone: the agents' logins live in your login Keychain, which a LaunchDaemon
-cannot read before you log in. A LaunchDaemon left behind still has its install record
-(`"mode":"daemon"`), its job in the `system` domain or its plist in `/Library/LaunchDaemons`.
-`service install`, `service upgrade` and `cab doctor` refuse it, change nothing, and print
-the steps that remove it and install the LaunchAgent. For the default label:
+cannot read before you log in. A LaunchDaemon left behind keeps its install record
+(`"mode":"daemon"`), its job in the `system` domain and its plist in
+`/Library/LaunchDaemons`. `service install` refuses when any of them is present;
+`service upgrade` and `cab doctor` refuse a daemon install record. Each changes nothing
+and prints the steps that remove the LaunchDaemon and install the LaunchAgent. For the
+default label:
 
 ```sh
 sudo /bin/launchctl bootout system/local.cab.service
@@ -391,7 +393,9 @@ cab service install
 
 cab never runs `sudo`; you run the first two steps. The `cab` steps repeat the
 `--state-dir`, `--log-dir`, `--launch-agents-dir` and `--label` options the refusing
-command was given; `cab doctor` checks only records under the default state directory.
+command was given. Install, upgrade and uninstall print a `sudo` step only for a job or
+plist that is still there; `cab doctor` prints both, and checks only records under the
+default state directory.
 `service uninstall` on a daemon record prints the steps for whatever is still loaded or
 installed, exits 0 with `"complete":false` and the steps in `"steps"`, and keeps the
 record. Once the job and plist are gone it refuses while the recorded port is still in
