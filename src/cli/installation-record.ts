@@ -149,7 +149,9 @@ export const daemonRefusal = (label: string) =>
 export async function daemonInstallLabel(
   env: NodeJS.ProcessEnv,
 ): Promise<string | null> {
-  const directory = join(defaultStateDirectory(env), "launchd");
+  // Without HOME there is nothing to check; never fall back to the OS home (test fixtures rely on it).
+  if (!env.HOME || !isAbsolute(env.HOME)) return null;
+  const directory = join(env.HOME, STATE_DIR, "launchd");
   let names: string[];
   try {
     names = await readdir(directory);

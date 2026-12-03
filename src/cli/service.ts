@@ -2032,8 +2032,8 @@ async function uninstallServiceLocked(
     if (record?.mode === "daemon")
       return await uninstallDaemon(service, record);
     const job = await service.loadedJob();
-    const daemon = await service.daemonRemains();
-    if (record === null && (daemon.job || daemon.plist))
+    const daemon = record === null && (await service.daemonRemains());
+    if (daemon && (daemon.job || daemon.plist))
       throw refuse(
         `The ${options.label} job or ${service.installedDaemon} was not created by this installation; nothing was changed`,
       );
