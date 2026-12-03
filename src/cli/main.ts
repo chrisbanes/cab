@@ -405,6 +405,7 @@ export const OPTIONS = {
   "branch-prefix": { type: "string" },
   "branch-prefix-default": { type: "boolean" },
   "discard-unpushed": { type: "string", multiple: true },
+  "workspace-id": { type: "string" },
   "permitted-agents": { type: "string" },
   "global-limit": { type: "string" },
   "project-limit": { type: "string", multiple: true },

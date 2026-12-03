@@ -8,7 +8,7 @@ import {
   removalRecordText,
   trimRecordText,
 } from "../operator/workspace-maintenance-copy.js";
-import { uuidArg } from "./browse.js";
+import { optionalUuid, uuidArg } from "./browse.js";
 import { CliError } from "./connections.js";
 import { shellWord } from "./remedy.js";
 import { exactCommand } from "./configure.js";
@@ -20,6 +20,7 @@ import {
   writeOutput,
 } from "./task-write.js";
 import {
+  carryRetryFlags,
   chooseKey,
   optionalRequestId,
   sendCommand,
@@ -101,17 +102,20 @@ export const taskWorkspaceCommands = new Map<string, WriteCommand>([
   [
     "task workspace-maintenance-retry",
     {
-      usage: "task workspace-maintenance-retry TASK_ID [--request-id UUID]",
+      usage:
+        "task workspace-maintenance-retry TASK_ID [--workspace-id UUID] [--request-id UUID]",
       positionals: 1,
-      flags: ["request-id"],
+      flags: ["request-id", "workspace-id"],
       async run(ctx) {
         const taskId = uuidArg(ctx.positionals[2] ?? "", "TASK_ID");
         const type = "task.workspace.maintenance.retry";
         optionalRequestId(ctx.values);
+        // A retry of an unknown outcome names the generation it sent, so a replaced one still replays.
+        const sent = optionalUuid(ctx.values["workspace-id"], "--workspace-id");
         const session = await connectWrite(ctx, TASK_WRITE);
         // The read only names the current generation; the next pass re-derives every check.
-        const workspaceId = (await readTask(session, taskId)).data.workspace
-          ?.workspaceId;
+        const workspaceId =
+          sent ?? (await readTask(session, taskId)).data.workspace?.workspaceId;
         if (!workspaceId)
           throw new CliError(
             "conflict",
@@ -136,7 +140,9 @@ export const taskWorkspaceCommands = new Map<string, WriteCommand>([
             r.kind === "workspace-maintenance-retry" &&
             r.taskId === taskId &&
             r.workspaceId === workspaceId,
-        });
+        }).catch((error: unknown) =>
+          carryRetryFlags(error, key, `--workspace-id ${workspaceId}`),
+        );
         return writeOutput({
           request,
           receipt,
