@@ -289,8 +289,9 @@ export function RuntimeDetail({ item }: { item: RuntimeInboxItem }) {
 }
 
 /**
- * The installation's maintenance item: each blocking workspace by task, with cab's reason. A
- * task's link opens its page only; the removal confirmation is never opened from here.
+ * The installation's maintenance item: each blocking workspace by task, with cab's reason, and for
+ * a refusal backing off its next automatic retry and Retry now. A task's link opens its page only;
+ * the removal confirmation is never opened from here.
  */
 export function WorkspaceMaintenanceDetail({
   client,
@@ -351,6 +352,7 @@ export function WorkspaceMaintenanceDetail({
                           client={client}
                           session={session}
                           taskId={b.taskId}
+                          taskTitle={b.taskTitle ?? `Item ${b.taskId}`}
                           workspaceId={b.workspaceId}
                         />
                       </>

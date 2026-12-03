@@ -154,7 +154,7 @@ test("the installation maintenance item lists blocking workspaces, links to thei
     .getByText("Next automatic retry", { exact: false })
     .waitFor();
   const retry = pastRetention.getByRole("button", {
-    name: "Retry now",
+    name: "Retry now: Held done task",
     exact: true,
   });
   await retry.waitFor();

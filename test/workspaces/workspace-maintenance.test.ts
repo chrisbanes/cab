@@ -896,6 +896,33 @@ test("a manual retry runs a backing-off effect in the next pass and restarts bac
   assert.equal(w.calls.length, 4);
 });
 
+test("a manual retry ignores each effect's backoff once per pass, not for a second attempt in it", async () => {
+  // Past retention and over the cap: the pass may try removal for retention and for the cap.
+  const w = fakeWorld(
+    [
+      candidate(1, {
+        terminal: true,
+        terminalAt: 0,
+        lastPushAt: 0,
+        lastTurnEndedAt: 1,
+        trimmedSinceTurn: true,
+      }),
+    ],
+    { 1: 11 * GB },
+    {
+      settings: { idleHours: "off" },
+      refuse: { "remove:1": { done: false, reason: "unpushed" } },
+    },
+  );
+  const m = w.make();
+  w.clock.now = 25 * H;
+  await m.wake();
+  assert.deepEqual(w.calls, ["remove:delivered:1"]);
+  w.clock.now = 25 * H + 60_000;
+  await m.retry(wid(1));
+  assert.deepEqual(w.calls, ["remove:delivered:1", "remove:delivered:1"]);
+});
+
 test("a retry requested during a running pass is honoured by the following pass", async () => {
   let release!: () => void;
   const gate = new Promise<void>((resolve) => (release = resolve));
@@ -1589,6 +1616,16 @@ test("Retry now tries a backing-off removal in the next pass, and is replayed an
         workspaceId: randomUUID(),
       }),
     DomainConflictError,
+  );
+  // A new key naming another workspace than the current one is refused, recording nothing.
+  assert.throws(
+    () =>
+      w.f.service.retryWorkspaceMaintenance({
+        ...command,
+        key: randomUUID(),
+        workspaceId: randomUUID(),
+      }),
+    WorkspaceMaintenanceRetryRefusedError,
   );
   // Released, a new retry removes it before its retry time.
   w.releaseWriterHold(held.taskId);

@@ -501,11 +501,12 @@ export class WorkspaceMaintenance {
     kind: "trim" | "remove",
     candidate: MaintenanceCandidate,
     now: number,
-    manual: boolean,
+    /** Effect keys whose backoff this pass ignores once; the first attempt consumes its key. */
+    manual: Set<string> | undefined,
     run: () => Promise<MaintenanceOutcome>,
   ): Promise<Attempted> {
     const key = `${kind}:${candidate.workspaceId}`,
-      prior = manual ? undefined : this.refusals.get(key),
+      prior = manual?.delete(key) ? undefined : this.refusals.get(key),
       same = prior?.fingerprint === candidate.fingerprint;
     if (prior && same && now < prior.retryAt)
       return {
@@ -536,7 +537,9 @@ export class WorkspaceMaintenance {
   private async pass(): Promise<MaintenancePassReport> {
     const { settings, host } = this.options;
     const now = this.now();
-    const manual = new Set(this.retryRequested);
+    const manual = new Set(
+      [...this.retryRequested].flatMap((id) => [`trim:${id}`, `remove:${id}`]),
+    );
     this.retryRequested.clear();
     const report: MaintenancePassReport = {
       removed: [],
@@ -597,13 +600,9 @@ export class WorkspaceMaintenance {
           continue;
         }
         if (!due) continue;
-        const outcome = candidate.writable
-          ? await this.attempt(
-              "remove",
-              candidate,
-              now,
-              manual.has(candidate.workspaceId),
-              () => host.remove(candidate, due.trigger),
+        const outcome: Attempted = candidate.writable
+          ? await this.attempt("remove", candidate, now, manual, () =>
+              host.remove(candidate, due.trigger),
             )
           : { done: false as const, reason: "project-read-only" as const };
         if (!("skipped" in outcome)) refresh();
@@ -614,12 +613,7 @@ export class WorkspaceMaintenance {
           });
         else if (isBlocker(outcome.reason))
           retention.push(
-            blocker(
-              candidate,
-              "retention",
-              outcome.reason,
-              "retryAt" in outcome ? outcome.retryAt : undefined,
-            ),
+            blocker(candidate, "retention", outcome.reason, outcome.retryAt),
           );
         await step();
       }
@@ -637,8 +631,12 @@ export class WorkspaceMaintenance {
           this.idleAttempted.get(candidate.workspaceId) === ended
         )
           continue;
-        const outcome = await this.attempt("trim", candidate, now, false, () =>
-          host.trim(candidate, "idle"),
+        const outcome = await this.attempt(
+          "trim",
+          candidate,
+          now,
+          undefined,
+          () => host.trim(candidate, "idle"),
         );
         // A refusal that may clear by itself (a running turn, a hold, changed facts) retries in
         // this epoch; success or any other refusal ends the epoch.
@@ -743,12 +741,8 @@ export class WorkspaceMaintenance {
           await settle(
             candidate,
             "trim",
-            await this.attempt(
-              "trim",
-              candidate,
-              now,
-              manual.has(workspaceId),
-              () => host.trim(candidate, "disk", pressure),
+            await this.attempt("trim", candidate, now, manual, () =>
+              host.trim(candidate, "disk", pressure),
             ),
           );
         }
@@ -773,12 +767,8 @@ export class WorkspaceMaintenance {
           await settle(
             candidate,
             "remove",
-            await this.attempt(
-              "remove",
-              candidate,
-              now,
-              manual.has(workspaceId),
-              () => host.remove(candidate, "disk", pressure),
+            await this.attempt("remove", candidate, now, manual, () =>
+              host.remove(candidate, "disk", pressure),
             ),
           );
         }

@@ -17,11 +17,14 @@ export function RetryMaintenance({
   client,
   session,
   taskId,
+  taskTitle,
   workspaceId,
 }: {
   client: OperatorClient;
   session: Session;
   taskId: string;
+  /** Names the button, so each listed workspace's Retry now is distinct. */
+  taskTitle: string;
   workspaceId: string;
 }) {
   const [reason, setReason] = useState<string | null>(null);
@@ -56,6 +59,7 @@ export function RetryMaintenance({
       {!uncertain && (
         <Button
           variant="secondary"
+          aria-label={`Retry now: ${taskTitle}`}
           disabled={Boolean(sending)}
           onClick={() => void submit(true)}
         >
