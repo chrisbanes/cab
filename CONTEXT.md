@@ -341,7 +341,8 @@ _Avoid_: Profile picture, icon
 The claude.ai connector tools an agent's Claude turns may call, by full tool name, and
 the servers from the service user's Codex configuration its Codex turns may use, each
 `codex:<server>`; empty by default and edited by the operator. cab refuses every other
-MCP tool or server, and no list can hold a tool that sends or deletes.
+MCP tool or server, and no list can hold a tool that sends or deletes. At
+`escalate-auto-review` the harness reviewer decides each listed call.
 _Avoid_: Tool allowlist, MCP grant
 
 **Assignment**:

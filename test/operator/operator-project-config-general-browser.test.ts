@@ -2274,10 +2274,10 @@ test("the sandbox level asks for confirmation when made unsandboxed and saves st
     )
     .waitFor();
   for (const line of [
-    /reviewer auto_review decides each request/,
+    /reviewer auto_review decides each instead of the operator/,
     /does not contain agent-written code/,
     /advisory overrule/,
-    /classifier decides each Bash call that asks to leave the sandbox/,
+    /classifier decides each listed connector call and each request to leave the sandbox/,
     /cab records a classifier approval/,
   ])
     await page.getByText(line).first().waitFor();

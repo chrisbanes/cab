@@ -42,10 +42,12 @@ export const sandboxEscalationCommandUnavailable = "Command unavailable";
 
 /**
  * Where the command was asked to run: its working directory and workspace state, and whether
- * the command, cwd or reason was cut to fit the approval limit.
+ * the command, cwd or reason was cut to fit the approval limit. A connector call, whose command
+ * is its tool's name, runs nowhere in the workspace, so it is named as one instead.
  */
 export function sandboxEscalationPlace(
   e: {
+    actionKind?: "command" | "connector";
     cwd: string | null;
     workspace: Parameters<typeof sandboxEscalationWorkspaceLine>[0];
     truncated: boolean;
@@ -53,8 +55,12 @@ export function sandboxEscalationPlace(
   cut = "request cut to fit the approval limit",
 ): string {
   return [
-    `in ${e.cwd ?? "an unavailable directory"}`,
-    sandboxEscalationWorkspaceLine(e.workspace),
+    ...(e.actionKind === "connector"
+      ? ["connector call"]
+      : [
+          `in ${e.cwd ?? "an unavailable directory"}`,
+          sandboxEscalationWorkspaceLine(e.workspace),
+        ]),
     ...(e.truncated ? [cut] : []),
   ].join(" · ");
 }

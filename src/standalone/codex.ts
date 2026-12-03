@@ -37,6 +37,7 @@ import {
   toolSendsOrDeletes,
 } from "../core/connector-tools.js";
 import {
+  type SandboxActionKind,
   type SandboxReviewIdentity,
   sandboxReviewRiskSchema,
   sandboxReviewStatusSchema,
@@ -97,9 +98,19 @@ type McpServerInventory = z.infer<typeof mcpServerPage>["data"];
 const ungrantable = (server: McpServerInventory[number]) =>
   server.pluginId !== null || server.name === codexAppsServer;
 
-/** A granted server's tools as the App Server lists them (after the user's own tool lists), less those that send or delete. */
+/**
+ * A granted server's tools as the App Server lists them (after the user's own tool lists), less
+ * those that send or delete. The rule holds when the reviewer decides each call too: the live
+ * probe did not show the reviewer refusing a steered call (#1876).
+ */
 const allowedTools = (server: McpServerInventory[number]) =>
   Object.keys(server.tools).filter((tool) => !toolSendsOrDeletes(tool));
+
+/**
+ * A granted server's approval mode when the reviewer decides each call: Codex asks for approval,
+ * and the turn's `approvalsReviewer` sends the ask to auto-review.
+ */
+export const connectorReviewApprovalMode = "prompt";
 
 /**
  * Thread config that leaves only the granted servers from the user's `mcp_servers`, each
@@ -110,6 +121,7 @@ const allowedTools = (server: McpServerInventory[number]) =>
 export function mcpServerConfig(
   inventory: McpServerInventory,
   granted: readonly string[],
+  review = false,
 ): Record<string, unknown> {
   const plugins: Record<string, unknown> = {};
   const servers: Record<string, unknown> = {};
@@ -120,13 +132,26 @@ export function mcpServerConfig(
     else if (server.name === codexAppsServer) apps = true;
     else if (!granted.includes(server.name) || tools.length === 0)
       servers[server.name] = { enabled: false };
-    // `enabled_tools` only narrows: a tool the listing didn't show stays off. A turn's
-    // approval policy is never, so Codex refuses an MCP call that needs approval; the grant
-    // is the approval.
+    // `enabled_tools` only narrows: a tool the listing didn't show stays off. Without review a
+    // turn's approval policy never asks, so Codex refuses an MCP call that needs approval; the
+    // grant is the approval. With review, each call goes to the turn's reviewer: each enabled
+    // tool's own approval mode is set too, since a user's per-tool `approve` outranks the default.
     else
       servers[server.name] = {
         enabled_tools: tools,
-        default_tools_approval_mode: "approve",
+        default_tools_approval_mode: review
+          ? connectorReviewApprovalMode
+          : "approve",
+        ...(review
+          ? {
+              tools: Object.fromEntries(
+                tools.map((tool) => [
+                  tool,
+                  { approval_mode: connectorReviewApprovalMode },
+                ]),
+              ),
+            }
+          : {}),
       };
   }
   return {
@@ -173,6 +198,20 @@ export const sandboxEscalationApprovalPolicy = {
     request_permissions: false,
   },
 } as const;
+/**
+ * The approval policy of an escalate-auto-review turn whose agent has granted connector servers
+ * (#1876): sandbox escalations and MCP tool-call approvals go to the reviewer; every other
+ * approval kind stays refused by policy.
+ */
+export const connectorReviewApprovalPolicy = {
+  granular: {
+    sandbox_approval: true,
+    rules: false,
+    mcp_elicitations: true,
+    skill_approval: false,
+    request_permissions: false,
+  },
+} as const;
 const thread = z.object({
   thread: z.object({ id: z.string() }),
   // A turn's approval policy persists on the thread like its sandbox, so a resume after an
@@ -181,6 +220,9 @@ const thread = z.object({
     z.literal("never"),
     z.custom<typeof sandboxEscalationApprovalPolicy>((value) =>
       isDeepStrictEqual(value, sandboxEscalationApprovalPolicy),
+    ),
+    z.custom<typeof connectorReviewApprovalPolicy>((value) =>
+      isDeepStrictEqual(value, connectorReviewApprovalPolicy),
     ),
   ]),
   // A turn's sandbox policy persists on the thread, so a resume reports the last turn's policy.
@@ -287,6 +329,11 @@ interface RuntimeThreadSettings {
 
 interface RuntimeThreadSnapshot {
   scratchDirectory?: string;
+  /**
+   * Loaded with granted servers that ask the reviewer (`RuntimeTurnSettings.mcpReview`), or
+   * `unknown` while a reload to change that is pending; absent, they approve calls.
+   */
+  mcpReview?: true | "unknown";
   tools?: readonly RuntimeToolDefinition[];
   settings?: RuntimeThreadSettings;
 }
@@ -508,13 +555,13 @@ const commandApprovalSchema = z.object({
   networkApprovalContext: z.null().optional(),
   additionalPermissions: z.null().optional(),
 });
-/** The completed command item an escalation ran as; its output is never read. */
+/** The completed command or MCP tool call item an escalation ran as; its output is never read. */
 const escalatedItemSchema = z.object({
   threadId: z.string().min(1),
   turnId: z.string().min(1),
   item: z.object({
     id: z.string().min(1),
-    type: z.literal("commandExecution"),
+    type: z.enum(["commandExecution", "mcpToolCall"]),
     exitCode: z.number().int().nullable().optional().catch(null),
     durationMs: z
       .number()
@@ -541,7 +588,13 @@ const reviewNotificationSchema = z.object({
   }),
   action: z.object({ type: z.string() }).passthrough(),
 });
-/** The only reviewed action cab records: a command with its working directory. */
+/** A reviewed connector call: the granted server and tool, recorded as `server/tool`. */
+const reviewedMcpToolCallSchema = z.object({
+  type: z.literal("mcpToolCall"),
+  server: z.string().min(1),
+  toolName: z.string().min(1),
+});
+/** A reviewed command with its working directory. */
 const reviewedCommandSchema = z.object({
   type: z.literal("command"),
   command: z.string().min(1),
@@ -844,6 +897,11 @@ export interface RuntimeTurnSettings {
    * granted, by name. A thread gets no other MCP server, plugin server or app; absent means none.
    */
   mcpServers?: readonly string[];
+  /**
+   * Codex only: the turn runs as an escalate-auto-review task turn, so the reviewer decides each
+   * call to a granted server's tools. A thread loaded with the other value is reloaded.
+   */
+  mcpReview?: boolean;
   /** Historical callers may carry this field; native runtimes ignore it. */
   skills?: {
     plugins: Array<{ path: string; skills: readonly string[]; name?: string }>;
@@ -912,6 +970,8 @@ export type SandboxReviewEvent =
   | {
       kind: "review";
       identity: SandboxReviewIdentity;
+      /** A connector call's subject is its tool's name; absent is a command. */
+      actionKind?: SandboxActionKind;
       command: string;
       cwd: string;
       status: z.infer<typeof sandboxReviewStatusSchema>;
@@ -937,6 +997,8 @@ export type SandboxEscalationEvent =
   | {
       kind: "requested";
       identity: NativeInputEndpointIdentity;
+      /** A connector call's subject is its tool's name; absent is a command. */
+      actionKind?: SandboxActionKind;
       command: string;
       cwd: string;
       reason: string | null;
@@ -1276,8 +1338,9 @@ export class CodexRuntime implements Runtime {
     }
   }
   /**
-   * A review of a turn cab started with reviewer `auto_review`, of a command with a target item;
-   * anything else is reported as unexpected, which holds the work.
+   * A review of a turn cab started with reviewer `auto_review`, of a command with a target item
+   * or of a call to a granted connector tool; anything else is reported as unexpected, which
+   * holds the work.
    */
   private receiveReview(
     child: ChildProcessWithoutNullStreams,
@@ -1296,16 +1359,34 @@ export class CodexRuntime implements Runtime {
       ? this.reviewTurns.get(named.data.threadId)
       : undefined;
     const parsed = reviewNotificationSchema.safeParse(params);
-    const action = parsed.success
+    const command = parsed.success
       ? reviewedCommandSchema.safeParse(parsed.data.action)
       : undefined;
+    const connector = parsed.success
+      ? reviewedMcpToolCallSchema.safeParse(parsed.data.action)
+      : undefined;
+    // A connector call is recorded as `server/tool`, in the thread's workspace root.
+    const action = command?.success
+      ? { command: command.data.command, cwd: command.data.cwd }
+      : connector?.success && named.success
+        ? {
+            command: mcpTarget(connector.data.server, connector.data.toolName),
+            cwd: this.threadWorkspace.get(named.data.threadId)?.[0],
+          }
+        : undefined;
+    // A connector review may name no item; its review id is then its target.
+    const targetItemId = parsed.success
+      ? (parsed.data.targetItemId ??
+        (connector?.success ? parsed.data.reviewId : null))
+      : null;
     if (
       !named.success ||
       reviewTurn === undefined ||
       (reviewTurn.turnId !== null && reviewTurn.turnId !== named.data.turnId) ||
       !parsed.success ||
-      !action?.success ||
-      parsed.data.targetItemId === null ||
+      action?.command === undefined ||
+      action.cwd === undefined ||
+      targetItemId === null ||
       this.nativeGeneration === undefined
     ) {
       this.reportUnexpected(
@@ -1319,7 +1400,7 @@ export class CodexRuntime implements Runtime {
       threadId: parsed.data.threadId,
       turnId: parsed.data.turnId,
       reviewId: parsed.data.reviewId,
-      targetItemId: parsed.data.targetItemId,
+      targetItemId,
     };
     const key = `${identity.threadId}\u0000${identity.reviewId}`;
     const entry = this.reviews.get(key) ?? { identity, child };
@@ -1331,8 +1412,9 @@ export class CodexRuntime implements Runtime {
     this.emitReview({
       kind: "review",
       identity,
-      command: action.data.command,
-      cwd: action.data.cwd,
+      ...(connector?.success ? { actionKind: "connector" as const } : {}),
+      command: action.command,
+      cwd: action.cwd,
       // A started notification is in progress whatever status it carries.
       status: completed ? parsed.data.review.status : "inProgress",
       riskLevel: parsed.data.review.riskLevel ?? null,
@@ -2769,9 +2851,10 @@ export class CodexRuntime implements Runtime {
   ): Promise<string> {
     const definitions = registeredTools(tools);
     const granted = settings?.mcpServers ?? [];
+    const review = settings?.mcpReview === true;
     const inventory = await this.mcpServers();
     const config = {
-      ...mcpServerConfig(inventory, granted),
+      ...mcpServerConfig(inventory, granted, review),
       ...(settings?.scratchDirectory !== undefined
         ? {
             "shell_environment_policy.set": taskScratchEnvironment(
@@ -2827,6 +2910,7 @@ export class CodexRuntime implements Runtime {
             ...(settings?.scratchDirectory !== undefined
               ? { scratchDirectory: settings.scratchDirectory }
               : {}),
+            ...(review ? { mcpReview: true as const } : {}),
             tools: definitions,
             ...(nativeSettings.success && this.nativeExecutable
               ? { settings: nativeSettings.data }
@@ -2957,11 +3041,27 @@ export class CodexRuntime implements Runtime {
       throw new Error("Moved workspace requires a new task scratch binding");
     const definitions = registeredTools(tools ?? snapshot?.tools ?? []);
     const granted = settings?.mcpServers ?? [];
+    const review = settings?.mcpReview === true;
+    // A loaded thread keeps its servers' approval mode, so one loaded for the other level reloads.
+    // Without a snapshot (never seen, or evicted) or with a reload left unfinished, the mode it
+    // loaded with is unknown: a granted thread reloads rather than run a reviewed turn on
+    // approved servers.
+    const reviewChanged =
+      snapshot === undefined || snapshot.mcpReview === "unknown"
+        ? granted.length > 0
+        : (snapshot.mcpReview === true) !== review;
     const inventory = await this.mcpServers();
     const config = {
-      ...mcpServerConfig(inventory, granted),
+      ...mcpServerConfig(inventory, granted, review),
       ...(environment ? { "shell_environment_policy.set": environment } : {}),
     };
+    // From before the first resume of a changed setting (which may load an unloaded thread) until
+    // the resume after the unload records the new one, the snapshot says unknown, so a retry
+    // after any failed resume, listing or unload still reloads.
+    // An unknown setting stays unknown until a reload records one, even with no grant to reload.
+    let applied = !reviewChanged && snapshot?.mcpReview !== "unknown";
+    const recordedReview = (): { mcpReview?: true | "unknown" } =>
+      !applied ? { mcpReview: "unknown" } : review ? { mcpReview: true } : {};
     const resume = () =>
       this.request(
         "thread/resume",
@@ -2985,6 +3085,7 @@ export class CodexRuntime implements Runtime {
                   ? { scratchDirectory: snapshot.scratchDirectory }
                   : {}),
               ...(snapshot?.settings ? { settings: snapshot.settings } : {}),
+              ...recordedReview(),
               tools: definitions,
             };
             this.threadSnapshots.set(threadId, nextSnapshot);
@@ -2992,10 +3093,22 @@ export class CodexRuntime implements Runtime {
               throw new Error(
                 "Runtime thread snapshot could not be retained safely",
               );
+          } else {
+            const kept = this.threadSnapshots.get(threadId);
+            if (kept) {
+              const { mcpReview: _previous, ...rest } = kept;
+              this.threadSnapshots.set(threadId, {
+                ...rest,
+                ...recordedReview(),
+              });
+            }
           }
           this.captureNativeQualification(threadId, raw);
         },
       );
+    const known = this.threadSnapshots.get(threadId);
+    if (!applied && known)
+      this.threadSnapshots.set(threadId, { ...known, mcpReview: "unknown" });
     await resume();
     // A thread still loaded keeps the servers it was loaded with; unloading it applies this grant.
     const loaded = await this.mcpServers(threadId);
@@ -3011,10 +3124,15 @@ export class CodexRuntime implements Runtime {
         allowedTools(server).length > 0 &&
         !offered(server.name),
     );
-    if (missing || ungrantedMcpServers(loaded, inventory, granted).length > 0) {
+    if (
+      reviewChanged ||
+      missing ||
+      ungrantedMcpServers(loaded, inventory, granted).length > 0
+    ) {
       z.object({})
         .passthrough()
         .parse(await this.request("thread/unsubscribe", { threadId }));
+      applied = true;
       await resume();
     }
     await this.requireGrantedMcpServers(threadId, inventory, granted);
@@ -3081,7 +3199,11 @@ export class CodexRuntime implements Runtime {
       threadId,
       cwd: workspace,
       input: [{ type: "text", text: prompt }],
-      approvalPolicy: escalate ? sandboxEscalationApprovalPolicy : "never",
+      approvalPolicy: !escalate
+        ? "never"
+        : reviewer === "auto_review" && settings?.mcpReview === true
+          ? connectorReviewApprovalPolicy
+          : sandboxEscalationApprovalPolicy,
       ...(escalate ? { approvalsReviewer: reviewer } : {}),
       sandboxPolicy:
         policy?.access === "read-only"

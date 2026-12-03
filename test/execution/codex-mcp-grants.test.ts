@@ -25,8 +25,10 @@ test.after(closeRuntimeSafetyFixtures);
  * the overrides of a later resume. `ignore` applies none, as a Codex that dropped them would.
  * Files in its root switch behaviour while it runs: `ignore` (drop overrides from then on),
  * `list-error`, `list-malformed`, `list-repeat` or `list-hang` for a failing server listing,
- * `shrink` (arr's `radarr_get_queue` leaves the listing and later loads) and `late` (a thread
- * also offers a `late` server the global listing never showed).
+ * `thread-list-error` or `thread-list-hang` for a failing thread listing, `shrink` (arr's
+ * `radarr_get_queue` leaves the listing and later loads), `late` (a thread also offers a `late`
+ * server the global listing never showed) and `resume-malformed-once` (the next resume that loads
+ * a thread answers with a result the client refuses).
  */
 function fakeAppServer(
   root: string,
@@ -38,7 +40,7 @@ function fakeAppServer(
   writeFileSync(
     executable,
     String.raw`#!/usr/bin/env node
-import { appendFileSync, existsSync } from "node:fs";
+import { appendFileSync, existsSync, unlinkSync } from "node:fs";
 import { createInterface } from "node:readline";
 const all = [
   { name: "arr", pluginId: null, tools: Object.fromEntries(${JSON.stringify(arrTools)}.map((tool) => [tool, {}])) },
@@ -97,6 +99,11 @@ for await (const line of createInterface({ input: process.stdin })) {
     const id = "thread-" + ++started;
     loaded.set(id, offered(config));
     write({ id: m.id, result: thread(id) });
+  } else if (m.method === "thread/resume" && !loaded.has(m.params.threadId) && flag("resume-malformed-once")) {
+    // Loads the thread, then answers with a result the client refuses.
+    loaded.set(m.params.threadId, offered(config));
+    unlinkSync(${JSON.stringify(root)} + "/resume-malformed-once");
+    write({ id: m.id, result: { thread: { id: 7 } } });
   } else if (m.method === "thread/resume") {
     if (!loaded.has(m.params.threadId)) loaded.set(m.params.threadId, offered(config));
     write({ id: m.id, result: thread(m.params.threadId) });
@@ -146,10 +153,11 @@ async function withRuntime(
   }
 }
 
-const settings = (mcpServers?: string[]) => ({
+const settings = (mcpServers?: string[], mcpReview?: boolean) => ({
   model: null,
   reasoningEffort: null,
   ...(mcpServers ? { mcpServers } : {}),
+  ...(mcpReview ? { mcpReview } : {}),
 });
 
 test("a Codex thread gets only its granted servers, without their tools that send or delete", async () => {
@@ -404,6 +412,200 @@ test("a loaded thread offering a granted server's tool the listing no longer sho
     },
     ["radarr_search", "radarr_get_queue"],
   );
+});
+
+test("with reviewed connector calls a granted server asks for approval and still withholds tools that send or delete", async () => {
+  await withRuntime("apply", async (runtime, root, requests) => {
+    await runtime.startThread(root, [], settings(["arr"], true));
+    await runtime.startThread(root, [], settings(["arr"]));
+    const [reviewed, approved] = requests()
+      .filter((r) => r.method === "thread/start")
+      .map(
+        (r) =>
+          (r.params.config?.mcp_servers as { arr?: unknown } | undefined)?.arr,
+      );
+    // Codex's reviewer was not shown refusing a steered call, so the name rule holds (#1876).
+    // Each enabled tool's own mode is set too: a user's per-tool `approve` would outrank the
+    // server default and skip the reviewer.
+    assert.deepEqual(reviewed, {
+      enabled_tools: ["radarr_search"],
+      default_tools_approval_mode: "prompt",
+      tools: { radarr_search: { approval_mode: "prompt" } },
+    });
+    // Without review the grant is the approval.
+    assert.deepEqual(approved, {
+      enabled_tools: ["radarr_search"],
+      default_tools_approval_mode: "approve",
+    });
+  });
+});
+
+test("a loaded thread resumed for the other review setting is unloaded and resumed once", async () => {
+  await withRuntime("apply", async (runtime, root, requests) => {
+    const threadId = await runtime.startThread(
+      root,
+      [],
+      settings(["arr"], true),
+    );
+    // Same setting: the loaded thread already matches.
+    await runtime.resumeThread(threadId, [], settings(["arr"], true), root);
+    // Another level: reloaded so its servers approve again, then kept.
+    await runtime.resumeThread(threadId, [], settings(["arr"]), root);
+    await runtime.resumeThread(threadId, [], settings(["arr"]), root);
+    // Back to review: reloaded once more.
+    await runtime.resumeThread(threadId, [], settings(["arr"], true), root);
+    assert.deepEqual(
+      requests()
+        .map((r) => r.method)
+        .filter((method) => method.startsWith("thread/")),
+      [
+        "thread/start",
+        "thread/resume",
+        "thread/resume",
+        "thread/unsubscribe",
+        "thread/resume",
+        "thread/resume",
+        "thread/resume",
+        "thread/unsubscribe",
+        "thread/resume",
+      ],
+    );
+  });
+});
+
+/** The approval mode a thread request's config gives arr. */
+const arrMode = (
+  request: { params: { config?: Record<string, unknown> } } | undefined,
+) =>
+  (
+    request?.params.config?.mcp_servers as
+      | { arr?: { default_tools_approval_mode?: string } }
+      | undefined
+  )?.arr?.default_tools_approval_mode;
+
+test("a review setting change whose reload fails before the unload still reloads on retry", async () => {
+  await withRuntime("apply", async (runtime, root, requests) => {
+    const threadId = await runtime.startThread(root, [], settings(["arr"]));
+    // The thread's own listing fails after the first resume, before the unload.
+    writeFileSync(join(root, "thread-list-error"), "");
+    await assert.rejects(
+      runtime.resumeThread(threadId, [], settings(["arr"], true), root),
+      /listing failed/,
+    );
+    rmSync(join(root, "thread-list-error"));
+    await runtime.resumeThread(threadId, [], settings(["arr"], true), root);
+    const thread = requests().filter((r) => r.method.startsWith("thread/"));
+    assert.deepEqual(
+      thread.map((r) => r.method),
+      [
+        "thread/start",
+        "thread/resume",
+        "thread/resume",
+        "thread/unsubscribe",
+        "thread/resume",
+      ],
+    );
+    assert.equal(arrMode(thread.at(-1)), "prompt");
+  });
+});
+
+test("a review setting change whose resume after the unload fails still reloads on retry", async () => {
+  await withRuntime("apply", async (runtime, root, requests) => {
+    const threadId = await runtime.startThread(
+      root,
+      [],
+      settings(["arr"], true),
+    );
+    // Leaving review: the unload succeeds, and the thread loads with approved servers, but the
+    // client refuses the resume's answer.
+    writeFileSync(join(root, "resume-malformed-once"), "");
+    await assert.rejects(
+      runtime.resumeThread(threadId, [], settings(["arr"]), root),
+      /Expected string|invalid_type/i,
+    );
+    // Back to review: the setting the thread loaded with is unknown, so it reloads.
+    await runtime.resumeThread(threadId, [], settings(["arr"], true), root);
+    const thread = requests().filter((r) => r.method.startsWith("thread/"));
+    assert.deepEqual(
+      thread.map((r) => r.method),
+      [
+        "thread/start",
+        "thread/resume",
+        "thread/unsubscribe",
+        "thread/resume",
+        "thread/resume",
+        "thread/unsubscribe",
+        "thread/resume",
+      ],
+    );
+    assert.equal(arrMode(thread.at(-1)), "prompt");
+  });
+});
+
+test("a review setting change whose first resume loads an unloaded thread and fails still reloads on retry", async () => {
+  await withRuntime("apply", async (runtime, root, requests) => {
+    const threadId = await runtime.startThread(
+      root,
+      [],
+      settings(["arr"], true),
+    );
+    // A refused grant leaves the thread unloaded while cab still knows its reviewed servers.
+    writeFileSync(join(root, "late"), "");
+    await assert.rejects(
+      runtime.resumeThread(threadId, [], settings(["arr"], true), root),
+      McpGrantRefusedError,
+    );
+    rmSync(join(root, "late"));
+    // Leaving review: the first resume loads the thread with approved servers, then fails.
+    writeFileSync(join(root, "resume-malformed-once"), "");
+    await assert.rejects(
+      runtime.resumeThread(threadId, [], settings(["arr"]), root),
+      /Expected string|invalid_type/i,
+    );
+    const before = requests().length;
+    // Back to review: the setting the thread loaded with is unknown, so it reloads.
+    await runtime.resumeThread(threadId, [], settings(["arr"], true), root);
+    const retry = requests()
+      .slice(before)
+      .filter((r) => r.method.startsWith("thread/"));
+    assert.deepEqual(
+      retry.map((r) => r.method),
+      ["thread/resume", "thread/unsubscribe", "thread/resume"],
+    );
+    assert.equal(arrMode(retry.at(-1)), "prompt");
+  });
+});
+
+test("a granted thread whose loaded review setting is unknown is unloaded and resumed once", async () => {
+  await withRuntime("apply", async (runtime, root, requests) => {
+    const threadId = await runtime.startThread(root, [], settings(["arr"]));
+    // The thread stays loaded with approved servers, but cab no longer knows it, as after its
+    // snapshot is evicted.
+    (
+      runtime as unknown as { threadSnapshots: Map<string, unknown> }
+    ).threadSnapshots.delete(threadId);
+    await runtime.resumeThread(threadId, [], settings(["arr"], true), root);
+    const thread = requests().filter((r) => r.method.startsWith("thread/"));
+    assert.deepEqual(
+      thread.map((r) => r.method),
+      ["thread/start", "thread/resume", "thread/unsubscribe", "thread/resume"],
+    );
+    assert.equal(arrMode(thread.at(-1)), "prompt");
+  });
+});
+
+test("with reviewed connector calls an ungranted, plugin or apps server is still refused after start", async () => {
+  await withRuntime("ignore", async (runtime, root, requests) => {
+    await assert.rejects(
+      runtime.startThread(root, [], settings(["arr"], true)),
+      // arr too: the thread ignored its narrowing and offers the tool the name rule withheld.
+      (error) =>
+        error instanceof McpGrantRefusedError &&
+        JSON.stringify(error.servers) ===
+          '["arr","homeassistant","event-stream","codex_apps"]',
+    );
+    assert.equal(requests().at(-1)?.method, "thread/unsubscribe");
+  });
 });
 
 test("a grant refusal bounds its server list", () => {

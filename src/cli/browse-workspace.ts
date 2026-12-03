@@ -16,6 +16,10 @@ import {
 } from "../operator/contracts.js";
 import { commandNetworkDisclosure } from "../operator/command-network-copy.js";
 import {
+  connectorReviewLevelLine,
+  connectorSteeringLimit,
+} from "../operator/policy-disclosure.js";
+import {
   escalateApprovalLines,
   escalateAutoReviewLines,
   sandboxLevelLabels,
@@ -348,6 +352,8 @@ const profileGet: BrowseCommand = {
             ? "invalid, grants nothing"
             : connectorToolsText(connectorGrants(d.connectorTools).codex),
         ],
+        ["Connector review", connectorReviewLevelLine],
+        ["Connector steering", connectorSteeringLimit],
         ["Version", String(d.profile.version)],
         ["Revoked", d.profile.revoked ? "yes" : "no"],
         ["Runtime", harnessLine(d.runtime)],

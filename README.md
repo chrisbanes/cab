@@ -38,7 +38,9 @@ and draft connector tools creates an item for each message its instructions sele
 the sender, a link and the quoted text, and saves draft replies you send yourself. How
 well an agent judges which messages need you is untested
 ([release record](docs/evidence/2026-12-01-release-qualification-live.md)). cab refuses to
-list a connector tool whose name says it sends or deletes.
+list a connector tool whose name says it sends or deletes. At `escalate-auto-review` the
+harness reviewer also decides each listed connector call; a message an agent reads can
+still steer it to use any tool on its list.
 
 The agent stays accountable for the outcome. Planning, implementation and review
 come from the agents' instructions, and an agent that wants a review or a split
@@ -103,7 +105,9 @@ owns delivery scope and status.
   task when they merge. Each agent's connector list grants claude.ai tools to Claude
   turns and servers from the service user's Codex configuration to Codex turns, and
   refuses tools whose names say they send or delete; a tool whose name hides that is
-  not caught ([#1860](https://github.com/chrisbanes/cab/issues/1860)).
+  not caught ([#1860](https://github.com/chrisbanes/cab/issues/1860)). At
+  `escalate-auto-review` the harness reviewer decides each listed connector call; its
+  refusal of a call a message steered the agent to make is unproven.
 - **Operator UI.** An authenticated React interface whose home page is the Inbox: every
   task, shown as an item, under Needs you (ordered by priority), In progress or Closed,
   with a Snoozed view beside them and problems that belong to no task pinned above. Per-project List and Board views, a local task

@@ -514,8 +514,8 @@ export function TaskExecution({
 }
 
 /**
- * Each command the task's turns asked to run outside the sandbox, decided by the operator or by
- * the reviewer, oldest first, and how it ended.
+ * Each command the task's turns asked to run outside the sandbox, and each connector call a
+ * reviewer or the operator decided, oldest first, and how it ended.
  */
 function SandboxEscalations({
   escalations,
@@ -560,7 +560,7 @@ function SandboxEscalations({
   ].sort((a, b) => a.at - b.at);
   return (
     <section aria-labelledby="execution-escalations">
-      <h4 id="execution-escalations">Sandbox escalations</h4>
+      <h4 id="execution-escalations">Escalations and reviews</h4>
       <ol className="execution-list">{entries.map((e) => e.item)}</ol>
     </section>
   );

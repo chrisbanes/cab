@@ -2272,6 +2272,7 @@ export function deletionOwnedSeedRows(i: DeletionSeedIdentity) {
         overruleDecision: "accept",
         overruleDecidedAt: 4,
         overruleDelivered: 1,
+        actionKind: "command",
       },
     },
     {
@@ -2295,6 +2296,7 @@ export function deletionOwnedSeedRows(i: DeletionSeedIdentity) {
         durationMs: 1,
         durationSource: "runtime",
         completedAt: 3,
+        actionKind: "connector",
       },
     },
     {

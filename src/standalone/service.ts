@@ -7498,6 +7498,7 @@ export class StandaloneService {
       const { coordination } = this.started();
       const interactionId = coordination.recordSandboxEscalation({
         identity: event.identity,
+        ...(event.actionKind ? { actionKind: event.actionKind } : {}),
         command: event.command,
         cwd: this.escalationCwd(taskId, event.cwd),
         reason: event.reason,
@@ -7718,6 +7719,7 @@ export class StandaloneService {
     const record = coordination.recordSandboxReview({
       identity: event.identity,
       binding,
+      ...(event.actionKind ? { actionKind: event.actionKind } : {}),
       command: event.command,
       cwd,
       // Read once, when the review is first recorded.
@@ -11032,6 +11034,13 @@ export class StandaloneService {
         ? connectorGrants(this.domain().profileConnectorTools(bound.profileId))
             .codex
         : [];
+    // At escalate-auto-review the harness reviewer decides each call to a granted server, as it
+    // decides escalations; other levels approve the grant.
+    const intent = this.started().state.byWorkId(request.workId);
+    const mcpReview =
+      mcpServers.length > 0 &&
+      intent !== undefined &&
+      this.started().state.sandboxLevel(intent.id) === "escalate-auto-review";
     return runtime?.harness === "claude" ||
       model !== null ||
       reasoningEffort !== null ||
@@ -11042,6 +11051,7 @@ export class StandaloneService {
           reasoningEffort,
           ...(scratchDirectory === undefined ? {} : { scratchDirectory }),
           ...(mcpServers.length > 0 ? { mcpServers } : {}),
+          ...(mcpReview ? { mcpReview } : {}),
         }
       : undefined;
   }

@@ -1226,8 +1226,11 @@ test("a task turn's Git roots are writable to sandboxed commands but not to file
       allowWrite: [f.workspace, claudeTemporaryBase(f.workspace), ...roots],
     });
     assert.equal(
-      (decisions[0] as { hookSpecificOutput?: { permissionDecision: string } })
-        .hookSpecificOutput?.permissionDecision,
+      (
+        decisions[0] as {
+          hookSpecificOutput?: { permissionDecision: string };
+        }
+      ).hookSpecificOutput?.permissionDecision,
       "deny",
     );
   } finally {
@@ -3313,6 +3316,140 @@ test("classifier decisions on passed flagged calls are recorded as reviews; an u
       { behavior: "deny", message: "cab grants no permissions" },
     ]);
     assert.equal(f.unexpected.length, 1);
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test("at escalate-auto-review a listed claude.ai connector call goes to the classifier; other levels keep allow", {
+  skip: slashTmpDenied(),
+}, async () => {
+  const listed = "mcp__claude_ai_Gmail__trash_message";
+  const reviews: SandboxReviewEvent[] = [];
+  const decisions: unknown[][] = [];
+  const raw = (session: Parameters<Script>[0], source: string, id: string) => {
+    const hook = session.options.hooks?.PreToolUse?.[0]?.hooks[0];
+    assert.ok(hook);
+    return (hook as HookCallback)(
+      {
+        hook_event_name: "PreToolUse",
+        cwd: session.options.cwd,
+        tool_name: listed,
+        tool_input: {},
+        tool_use_id: id,
+        mcp_server: { name: "Gmail", source },
+      } as never,
+      id,
+      { signal: new AbortController().signal },
+    );
+  };
+  const review: Script = async function* (session) {
+    const seen: unknown[] = [];
+    decisions.push(seen);
+    seen.push(await session.hook(listed, {}, "toolu_early"));
+    yield init(sessionOf(session), "auto");
+    seen.push(
+      await session.hook(listed, {}, "toolu_ran"),
+      await session.hook(listed, {}, "toolu_ran"),
+      await session.hook("mcp__claude_ai_Gmail__send_message", {}, "toolu_x"),
+      await raw(session, "project", "toolu_project"),
+    );
+    await session.postHook(listed, {}, "toolu_ran", {
+      response: { content: [] },
+    });
+    seen.push(await session.hook(listed, {}, "toolu_denied"));
+    yield {
+      type: "system",
+      subtype: "permission_denied",
+      tool_name: listed,
+      tool_use_id: "toolu_denied",
+      decision_reason_type: "classifier",
+      decision_reason: "Not what the operator asked for",
+      message: "denied",
+    };
+    yield result(sessionOf(session));
+  };
+  const allowed: Script = async function* (session) {
+    yield init(sessionOf(session), "auto");
+    decisions.push([await session.hook(listed, {}, "toolu_allowed")]);
+    yield result(sessionOf(session));
+  };
+  const f = fixture({ scripts: [review, allowed, allowed] });
+  f.runtime.onSandboxReview((event) => reviews.push(event));
+  try {
+    await f.runtime.start();
+    const threadId = await f.runtime.startThread(f.workspace, []);
+    const turns: string[] = [];
+    for (const level of ["auto-review", "approval", undefined] as const) {
+      const turnId = await f.turn(
+        threadId,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        level,
+        undefined,
+        [listed],
+      );
+      turns.push(turnId);
+      assert.equal(await f.runtime.waitForTurn(threadId, turnId), "completed");
+    }
+    const [reviewed = [], approval = [], strict = []] = decisions;
+    assert.deepEqual(reviewed.map(decisionOf), [
+      "deny",
+      "pass",
+      "deny",
+      "deny",
+      "deny",
+      "pass",
+    ]);
+    assert.match(String(reasonOf(reviewed[0])), /not confirmed auto/);
+    assert.match(
+      String(reasonOf(reviewed[3])),
+      /not in this agent's connector tool list/,
+    );
+    assert.match(String(reasonOf(reviewed[4])), /not from a claude\.ai/);
+    assert.deepEqual([...approval, ...strict].map(decisionOf), [
+      "allow",
+      "allow",
+    ]);
+    const generation = f.runtime.currentUserInputGeneration();
+    const target = (id: string) => ({
+      runtimeGeneration: generation,
+      threadId,
+      turnId: turns[0],
+      targetItemId: id,
+    });
+    const timed = reviews.find((r) => r.kind === "itemCompleted");
+    assert.ok(
+      timed?.kind === "itemCompleted" && typeof timed.durationMs === "number",
+    );
+    timed.durationMs = 0;
+    const subject = (id: string) => ({
+      kind: "review",
+      identity: { ...target(id), reviewId: id },
+      actionKind: "connector",
+      command: listed,
+      cwd: f.workspace,
+      riskLevel: null,
+      overrulable: false,
+    });
+    assert.deepEqual(reviews, [
+      { ...subject("toolu_ran"), status: "approved", rationale: null },
+      {
+        kind: "itemCompleted",
+        target: target("toolu_ran"),
+        exitCode: null,
+        durationMs: 0,
+      },
+      {
+        ...subject("toolu_denied"),
+        status: "denied",
+        rationale: "Not what the operator asked for",
+      },
+    ]);
+    assert.deepEqual(f.unexpected, []);
   } finally {
     await f.cleanup();
   }

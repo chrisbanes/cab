@@ -42,7 +42,7 @@ const allowed: Record<string, { reason: string; lines?: string[] }> = {
       // biome-ignore lint/suspicious/noTemplateCurlyInString: a template literal's source line
       "`A project at the escalate-approval level keeps its Codex ${taskWords(noun).task} turns sandboxed, with an approval policy that allows only sandbox escalation: a turn can ask to run one command outside the sandbox. Draft, read-only and unbound turns stay strict.`;",
       // biome-ignore lint/suspicious/noTemplateCurlyInString: a template literal's source line
-      "`A project at the escalate-auto-review level keeps its Codex ${taskWords(noun).task} turns sandboxed, with an approval policy that allows only sandbox escalation, and reviewer auto_review decides each request instead of the operator. Draft, read-only and unbound turns stay strict.`;",
+      "`A project at the escalate-auto-review level keeps its Codex ${taskWords(noun).task} turns sandboxed, with an approval policy that allows only sandbox escalation and granted connector calls, and reviewer auto_review decides each instead of the operator. Draft, read-only and unbound turns stay strict.`;",
       '"Codex records each decision with its risk level and rationale. A Codex denial offers an advisory overrule in the Inbox while its turn runs: the agent is told the exact action is approved, and its retry is reviewed again. The overrule is not yet proven against a live denial.",',
     ],
   },

@@ -30,6 +30,14 @@ export const defaultSandboxLevel: SandboxLevel = "escalate-auto-review";
 export const sandboxEscalationAction = "sandbox.escalate";
 /** The prompt and Inbox headline of a sandbox escalation approval. */
 export const sandboxEscalationHeadline = "Run a command outside the sandbox";
+/** The prompt and Inbox headline of an escalated connector call (#1876). */
+export const connectorCallHeadline = "Call a connector tool";
+/**
+ * What a sandbox review or escalation decides: a command, or a call to a connector tool, whose
+ * subject is the tool's name (Claude's full name, Codex's `server/tool`).
+ */
+export const sandboxActionKindSchema = z.enum(["command", "connector"]);
+export type SandboxActionKind = z.infer<typeof sandboxActionKindSchema>;
 /** The approval action offering an advisory overrule of a reviewer denial; never a delivery `ActionKind`. */
 export const sandboxOverruleAction = "sandbox.overrule";
 /** The prompt and Inbox headline of a sandbox overrule approval. */

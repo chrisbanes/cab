@@ -51,6 +51,7 @@
     "release:live": "node test/operator/release-qualification/live-release.mjs --live",
     "claude-login:live": "node test/execution/claude-login-qualification/live-claude-login.mjs --live --one-attempt",
     "codex-connectors:live": "node test/execution/codex-connectors-qualification/live-codex-connectors.mjs --live --one-attempt",
+    "connector-review:live": "node test/execution/connector-review-qualification/live-connector-review.mjs --live --one-attempt",
     "drafting:live": "node test/execution/drafting-qualification/live-drafting.mjs",
     "recovery:live": "node test/execution/recovery-qualification/live-runtime.mjs --live",
     "planned-restart:live": "node test/execution/planned-restart-qualification/live-restart.mjs --live",

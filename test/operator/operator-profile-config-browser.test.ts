@@ -14,6 +14,10 @@ import {
 } from "../fixtures/operator-settings.js";
 import { commandRequest } from "../fixtures/setup-browser.js";
 import {
+  connectorReviewLevelLine,
+  connectorSteeringLimit,
+} from "../../src/operator/policy-disclosure.js";
+import {
   ClaudeShapedFixtureRuntime,
   CodexShapedFixtureRuntime,
   OperatorFixtureRuntime,
@@ -791,6 +795,15 @@ test("Agent configuration edits Claude connector tools and Codex servers separat
   // Each field says which harness's turns it applies to.
   await page.getByText(/^For Claude turns only:/).waitFor();
   await page.getByText(/^For Codex turns only:/).waitFor();
+  // The fields say who decides a listed call at each level, and that a message can steer the agent.
+  await page
+    .getByText(connectorReviewLevelLine, { exact: false })
+    .first()
+    .waitFor();
+  await page
+    .getByText(connectorSteeringLimit, { exact: false })
+    .first()
+    .waitFor();
   let sent = 0;
   page.on("request", (r) => {
     if (r.url().endsWith("/api/operator/commands")) sent++;

@@ -209,3 +209,17 @@ test("where a reviewed command runs is shown, with a cut review marked", () => {
     "in . · HEAD aaaaaaaaaaaa · on main · no uncommitted changes",
   );
 });
+
+test("a connector call is named as one, not placed in the workspace, a cut marked", () => {
+  const call = {
+    actionKind: "connector" as const,
+    cwd: ".",
+    workspace: { head: "a".repeat(40), branch: "main", dirty: false },
+    truncated: false,
+  };
+  assert.equal(sandboxEscalationPlace(call), "connector call");
+  assert.equal(
+    sandboxReviewPlace({ ...call, truncated: true }),
+    "connector call · review cut to its recorded limit",
+  );
+});

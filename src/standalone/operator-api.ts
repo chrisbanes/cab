@@ -71,6 +71,7 @@ import {
 import { statusMappingRefusalSentence } from "../operator/status-mapping-copy.js";
 import { approvalHeadlines } from "../operator/delivery-action-copy.js";
 import {
+  connectorCallHeadline,
   sandboxEscalationAction,
   sandboxEscalationHeadline,
   sandboxOverruleAction,
@@ -3838,7 +3839,9 @@ export class OperatorApi {
       const approval = this.interaction(q, excluded);
       if (!approval.approvable) return null;
       if (approval.action === sandboxEscalationAction)
-        return sandboxEscalationHeadline;
+        return q.prompt === connectorCallHeadline
+          ? connectorCallHeadline
+          : sandboxEscalationHeadline;
       if (approval.action === sandboxOverruleAction)
         return sandboxOverruleHeadline;
       return approval.action !== null &&
@@ -4313,6 +4316,7 @@ export class OperatorApi {
     const m = material.success ? material.data : null;
     return {
       interactionId: e.interactionId,
+      actionKind: e.actionKind,
       command: m?.command ?? null,
       truncated: m?.truncated === true,
       cwd: m?.cwd ?? null,
@@ -4716,6 +4720,7 @@ export class OperatorApi {
       })(),
       sandboxReviews: view.sandboxReviews.map((r) => ({
         reviewId: r.identity.reviewId,
+        actionKind: r.actionKind,
         // Model-written or task text: shown only when the privacy exclusions leave it unchanged.
         command: this.exact(r.command, excluded),
         truncated: r.truncated,

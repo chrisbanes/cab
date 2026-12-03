@@ -2778,3 +2778,37 @@ test("failed lead terminal rejection leaves its exact result effect pending", ()
     f.close();
   }
 });
+
+test("sandbox reviews and escalations recorded before connector calls read as commands", () => {
+  const directory = mkdtempSync(join(tmpdir(), "cab-coordination-"));
+  const db = new DatabaseSync(join(directory, "coordination.sqlite"));
+  try {
+    new Store(db).ensureHost("test");
+    new DomainStore(db).migrate();
+    new ExecutionState(db);
+    new CoordinationStore(db).migrate();
+    // The prior schema, with one row of each kind recorded under it.
+    for (const table of ["sandbox_reviews", "sandbox_escalations"])
+      db.exec(`ALTER TABLE ${table} DROP COLUMN actionKind`);
+    // The rows' task and work are irrelevant to the column default.
+    db.exec("PRAGMA foreign_keys = OFF");
+    db.exec(`INSERT INTO sandbox_reviews
+      (runtimeGeneration, threadId, turnId, reviewId, targetItemId, taskId, workId,
+       command, cwd, truncated, status, startedAt)
+      VALUES ('g', 't', 'u', 'r', 'i', 'task', 'work', 'make', '.', 0, 'approved', 1);
+    INSERT INTO sandbox_escalations
+      (interactionId, taskId, workId, runtimeGeneration, requestId, threadId, turnId, itemId, requestedAt)
+      VALUES ('x', 'task', 'work', 'g', '1', 't', 'u', 'i', 1)`);
+    new CoordinationStore(db).migrate();
+    assert.deepEqual(
+      [
+        db.prepare("SELECT actionKind FROM sandbox_reviews").all(),
+        db.prepare("SELECT actionKind FROM sandbox_escalations").all(),
+      ].map((rows) => rows.map((row) => row.actionKind)),
+      [["command"], ["command"]],
+    );
+  } finally {
+    db.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});

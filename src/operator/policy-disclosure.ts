@@ -66,6 +66,7 @@ export function codexPolicyDisclosure(noun: TaskNoun): PolicyDisclosure {
     limits: [
       ...taskGitLimits(noun),
       codexConnectorServersLimit,
+      connectorSteeringLimit,
       "Stricter isolation, exhaustive ambient access containment, and universal descendant containment are not proved.",
       "Codex preserves HOME and CODEX_HOME, native credential storage and configured extensions. Codex subagents remain disabled; native tools requiring an interactive approval are unavailable under approval policy never.",
       "Codex configuration refresh follows the App Server lifecycle; restart the runtime after changing its configuration.",
@@ -135,15 +136,24 @@ export function claudePolicyDisclosure(
   };
 }
 
+/** Who decides a listed connector call, for the agent's connector settings (#1876). */
+export const connectorReviewLevelLine =
+  "At the escalate-auto-review level the harness reviewer decides each listed connector call; at other levels a listed call runs without review.";
+/**
+ * Why the name rule holds on both harnesses (#1876): the live probe showed each reviewer deciding
+ * a listed connector call, but never refusing one a message steered the agent to make.
+ */
+export const connectorSteeringLimit =
+  "A message the agent reads can steer it to use any tool on its list. No reviewer refusal of such a call is proven, so tools that send or delete stay off a list by name only.";
+
 /** What cab enforces on Codex MCP servers (ADR-1039). */
 export const codexConnectorServersLine =
   "A turn gets only the servers from the service user's Codex configuration that its agent's connector tool list grants, none by default. cab turns every other server, plugin server and app off for the thread, withholds a granted server's tools that send or delete, and refuses a thread offering more.";
-const codexConnectorServersLimit =
-  "A Codex server is granted whole and its calls are approved; its tools that send or delete are withheld by name only. Disabling a plugin to remove its servers also removes its skills from cab turns. Qualified on codex-cli 0.172.0.";
+const codexConnectorServersLimit = `A Codex server is granted whole. Its calls go to auto_review at the escalate-auto-review level (approval mode prompt, mcp_elicitations true) and are approved at others. Disabling a plugin also removes its skills. Qualified on codex-cli 0.173.0.`;
 
 /** What cab enforces on Claude MCP tools (ADR-1039). */
 export const claudeConnectorToolsLine =
-  "A turn can call only the claude.ai connector tools its agent's connector tool list names, which is empty by default. cab's hook refuses every other MCP tool before it runs, including the service user's own MCP servers; cab's own tools are unaffected.";
+  "A turn can call only the tools on its agent's connector list from servers Claude Code reports as claude.ai, none by default; cab's hook refuses every other MCP tool. At the escalate-auto-review level Claude's classifier decides each listed call; one it leaves undecided waits in the Inbox.";
 
 /** Disclosed with the effective policy; see ADR-1008 and the C0/T1 evidence. */
 export const claudePolicyLimits = (noun: TaskNoun): readonly string[] => [
@@ -154,7 +164,7 @@ export const claudePolicyLimits = (noun: TaskNoun): readonly string[] => [
   "The subprocess environment scrub, off at the escalate levels, is qualified for sandboxed Bash only (#827): Bash saw neither the token variable nor its value, nor its parent's environment through ps. Other ways to read it, and what Claude Code adds to an unscrubbed environment, are untested.",
   "After a service crash, a running Claude CLI process can outlive the service (#827); verify it has exited before recovering the turn.",
   "Only the Claude Code version the pinned SDK declares was qualified. The installed claude is not version-checked, and another version may enforce the sandbox, tool and permission controls differently.",
-  "Native instructions, skills, plugins and hooks are trusted and can act outside cab tools. A listed connector tool runs only from a server Claude Code reports as claude.ai, and tools that send or delete are kept off a list by their names only.",
+  `Native instructions, skills, plugins and hooks are trusted and can act outside cab tools. ${connectorSteeringLimit}`,
   "Subagents share the turn's tool policy and sandbox and the same recovery boundary.",
   "cab refuses isolation, model, effort and mode overrides in a subagent call; a named agent definition's own settings, including a plugin's agent definitions, are untested.",
   "The service user's HOME and CLAUDE_CONFIG_DIR are preserved. Configuration refresh follows Claude Code's native per-query lifecycle.",
