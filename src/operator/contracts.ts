@@ -4768,6 +4768,8 @@ export const workspaceMaintenanceInboxItemSchema = z
             condition: z.enum(["disk-cap", "retention"]),
             reason: z.enum(workspaceMaintenanceReasons),
             reasonText: z.string().max(200),
+            /** When automatic maintenance next tries this refused effect, while it backs off. */
+            retryAt: time.optional(),
             /** The task page; it never opens the removal confirmation. */
             destination: z.string().max(512),
           })

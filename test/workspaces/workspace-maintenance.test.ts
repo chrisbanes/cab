@@ -91,7 +91,10 @@ function fakeWorld(
     /** Bytes a trim leaves, by candidate number; default: unchanged. */
     trimmed?: Record<number, number>;
     /** Runs while an effect is in flight, as other service work may. */
-    during?: (call: string, list: MaintenanceCandidate[]) => void;
+    during?: (
+      call: string,
+      list: MaintenanceCandidate[],
+    ) => void | Promise<void>;
   } = {},
 ) {
   const list = [...candidates];
@@ -112,7 +115,7 @@ function fakeWorld(
     trigger: string,
   ): Promise<MaintenanceOutcome> => {
     calls.push(`${kind}:${trigger}:${number(c)}`);
-    options.during?.(calls.at(-1)!, list);
+    await options.during?.(calls.at(-1)!, list);
     const refused = options.refuse?.[`${kind}:${number(c)}`];
     if (refused) return refused;
     if (kind === "remove") {
@@ -629,6 +632,19 @@ test("refused candidates leave residual pressure named by one attention report",
       ["disk-cap", 6, "unpushed"],
     ],
   );
+  // Only a refusal backing off carries its next retry; unknown history is never retried.
+  assert.deepEqual(
+    attention.blockers.map((b) => b.retryAt),
+    [
+      30 * H + 5 * 60_000,
+      undefined,
+      30 * H + 5 * 60_000,
+      30 * H + 5 * 60_000,
+      undefined,
+      undefined,
+      30 * H + 5 * 60_000,
+    ],
+  );
   assert.equal(w.reports.length, 1);
 });
 
@@ -797,15 +813,16 @@ test("a refused removal on unchanged facts backs off, doubling to an hour, and r
   const base = 25 * H;
   for (const minute of [0, 1, 2]) {
     const report = await passAt(base + minute * 60_000);
-    // Skipped passes still name the blocker.
+    // Skipped passes still name the blocker and the same next retry.
     assert.deepEqual(
-      report?.attention?.blockers.map((b) => b.reason),
-      ["unpushed"],
+      report?.attention?.blockers.map((b) => [b.reason, b.retryAt]),
+      [["unpushed", base + 5 * 60_000]],
     );
   }
   assert.equal(w.calls.length, 1);
-  await passAt(base + 5 * 60_000);
+  const second = await passAt(base + 5 * 60_000);
   assert.equal(w.calls.length, 2);
+  assert.equal(second?.attention?.blockers[0]?.retryAt, base + 15 * 60_000);
   await passAt(base + 14 * 60_000);
   assert.equal(w.calls.length, 2, "the second wait is ten minutes");
   await passAt(base + 15 * 60_000);
@@ -814,6 +831,102 @@ test("a refused removal on unchanged facts backs off, doubling to an hour, and r
   w.list[0] = { ...w.list[0]!, fingerprint: "facts-2" };
   await passAt(base + 16 * 60_000);
   assert.equal(w.calls.length, 4);
+});
+
+test("a blocker not backing off has no retry time", async () => {
+  const w = fakeWorld(
+    [
+      candidate(1, { lastTurnEndedAt: 1 }),
+      candidate(2, {
+        terminal: true,
+        terminalAt: 0,
+        lastPushAt: 0,
+        writable: false,
+      }),
+    ],
+    { 1: 11 * GB },
+    { settings: { idleHours: "off" } },
+  );
+  w.clock.now = 25 * H;
+  const attention = (await w.make().wake())!.attention!;
+  assert.deepEqual(
+    attention.blockers.map((b) => [b.condition, b.reason, b.retryAt]),
+    [
+      ["retention", "project-read-only", undefined],
+      ["disk-cap", "task-open", undefined],
+    ],
+  );
+  assert.ok(attention.blockers.every((b) => !("retryAt" in b)));
+});
+
+test("a manual retry runs a backing-off effect in the next pass and restarts backoff from five minutes", async () => {
+  const w = fakeWorld(
+    [candidate(1, { terminal: true, terminalAt: 0, lastPushAt: 0 })],
+    {},
+    {
+      settings: { diskCapGb: "off" },
+      refuse: { "remove:1": { done: false, reason: "unpushed" } },
+    },
+  );
+  const m = w.make();
+  const base = 25 * H;
+  w.clock.now = base;
+  await m.wake();
+  // A first refusal backs off for 5 minutes; a second would wait 10.
+  w.clock.now = base + 5 * 60_000;
+  await m.wake();
+  assert.equal(w.calls.length, 2);
+  w.clock.now = base + 7 * 60_000;
+  const report = await m.retry(wid(1));
+  assert.equal(w.calls.length, 3, "retried before its retry time");
+  assert.equal(
+    report?.attention?.blockers[0]?.retryAt,
+    base + 12 * 60_000,
+    "backoff restarts from five minutes",
+  );
+  for (const minute of [8, 9, 11]) {
+    w.clock.now = base + minute * 60_000;
+    await m.wake();
+  }
+  assert.equal(w.calls.length, 3, "repeated wakes add no attempts");
+  w.clock.now = base + 12 * 60_000;
+  await m.wake();
+  assert.equal(w.calls.length, 4);
+});
+
+test("a retry requested during a running pass is honoured by the following pass", async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  let m!: WorkspaceMaintenance;
+  let asked = false;
+  let requested: Promise<unknown> | undefined;
+  const w = fakeWorld(
+    [candidate(1, { terminal: true, terminalAt: 0, lastPushAt: 0 })],
+    {},
+    {
+      settings: { diskCapGb: "off" },
+      refuse: { "remove:1": { done: false, reason: "unpushed" } },
+      during: async () => {
+        if (asked) return;
+        asked = true;
+        // Let the pass register as running before asking, as a real effect's awaits do.
+        await new Promise((resolve) => setImmediate(resolve));
+        requested = m.retry(wid(1));
+        await gate;
+      },
+    },
+  );
+  m = w.make();
+  w.clock.now = 25 * H;
+  const first = m.wake();
+  while (!requested) await new Promise((resolve) => setImmediate(resolve));
+  release();
+  await first;
+  await requested;
+  // The running pass recorded a refusal; the request still ignores it once.
+  assert.equal(w.calls.length, 2);
+  await m.wake();
+  assert.equal(w.calls.length, 2);
 });
 
 test("service refusal text maps to fixed reason codes, never to its detail", () => {

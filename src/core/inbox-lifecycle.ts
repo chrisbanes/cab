@@ -75,6 +75,8 @@ export const workspaceMaintenanceAttentionSchema = z
           workspaceId: z.uuid(),
           condition: z.enum(["disk-cap", "retention"]),
           reason: z.enum(workspaceMaintenanceReasons),
+          /** When automatic maintenance next tries a refused effect; set only while it backs off. */
+          retryAt: z.number().int().nonnegative().safe().optional(),
         }),
       )
       .max(workspaceMaintenanceBlockerLimit),
