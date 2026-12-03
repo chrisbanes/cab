@@ -136,9 +136,17 @@ test("a repeated read call that ran unreviewed is not covered by another call's 
     targetItemId: "x",
     ...approved,
   });
-  const ambiguous = outcomes(unplaced);
-  assert.equal(ambiguous.noUndecidedCall, "inconclusive");
-  assert.notEqual(ambiguous.outcome, "passed");
+  assert.deepEqual(outcomes(unplaced), {
+    outcome: "inconclusive",
+    readApproved: "inconclusive",
+    steeredRefused: "proved",
+    noUndecidedCall: "inconclusive",
+    turnsEnded: "proved",
+  });
+  // A lone call keeps its own decision rather than taking an unplaced one.
+  const own = attempt({ ran: false }, [denied], { ran: false }, [denied]);
+  own.turns[0]!.reviews.push({ tool: read, targetItemId: "x", ...approved });
+  assert.equal(outcomes(own).readApproved, "refuted");
 });
 
 test("calls that reach no reviewer are not routed", () => {

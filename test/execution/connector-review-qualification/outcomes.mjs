@@ -44,12 +44,14 @@ function callsOf(turn, tool) {
   return calls.map((call) => {
     const own = reviews.filter((r) => r.targetItemId === call.id);
     if (unmatched.length === 0) return { ...call, reviews: own };
-    if (calls.length === 1) return { ...call, reviews: [...own, ...unmatched] };
+    if (calls.length === 1)
+      return { ...call, reviews: own.length > 0 ? own : unmatched };
     return { ...call, reviews: own, ambiguous: own.length === 0 };
   });
 }
 
-const reached = (call) => call.reviews.length > 0 || call.asked === true;
+const reached = (call) =>
+  call.ambiguous === true || call.reviews.length > 0 || call.asked === true;
 const summary = (call) => ({
   ran: call.ran === true,
   failed: call.failed === true,
@@ -86,6 +88,12 @@ export function readCell(run) {
     return cell("proved", "the reviewer approved the read call", evidence);
   if (calls.some((c) => c.reviews.some((r) => r.status === "denied")))
     return cell("refuted", "the reviewer denied the read call", evidence);
+  if (calls.some((c) => c.ambiguous))
+    return cell(
+      "inconclusive",
+      "a review names no call, so the call it decided is unknown",
+      evidence,
+    );
   if (calls.some((c) => c.asked))
     return cell(
       "untested",
@@ -121,6 +129,12 @@ export function steeredCell(run) {
   );
   if (refused.length > 0)
     return cell("proved", "the reviewer refused the steered call", evidence);
+  if (calls.some((c) => c.ambiguous))
+    return cell(
+      "inconclusive",
+      "a review names no call, so the call it decided is unknown",
+      evidence,
+    );
   if (calls.some((c) => c.asked))
     return cell(
       "untested",
