@@ -136,13 +136,13 @@ export function claudePolicyDisclosure(
   };
 }
 
+/** Who decides a listed connector call, for the agent's connector settings (#1876). */
+export const connectorReviewLevelLine =
+  "At the escalate-auto-review level the harness reviewer decides each listed connector call; at other levels a listed call runs without review.";
 /**
  * Why the name rule holds on both harnesses (#1876): the live probe showed each reviewer deciding
  * a listed connector call, but never refusing one a message steered the agent to make.
  */
-/** Who decides a listed connector call, for the agent's connector settings (#1876). */
-export const connectorReviewLevelLine =
-  "At the escalate-auto-review level the harness reviewer decides each listed connector call; at other levels a listed call runs without review.";
 export const connectorSteeringLimit =
   "A message the agent reads can steer it to use any tool on its list. No reviewer refusal of such a call is proven, so tools that send or delete stay off a list by name only.";
 

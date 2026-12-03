@@ -1537,7 +1537,8 @@ effective policy is shown states the level, its grant and these risks in that ha
 At `escalate-approval` a Codex task turn keeps its `workspaceWrite` sandbox policy and sends
 the granular approval policy `{ granular: { sandbox_approval: true, rules: false,
 mcp_elicitations: false, skill_approval: false, request_permissions: false } }` with
-`approvalsReviewer: "user"`; a resumed thread may report `never` or that exact policy, and no other.
+`approvalsReviewer: "user"`; a resumed thread may report `never`, that exact policy or the
+connector-review policy below, and no other.
 Each `item/commandExecution/requestApproval` of that exact admitted turn becomes an Inbox
 approval with action `sandbox.escalate`, a sandbox escalation. Its material is the command,
 the working directory relative to the task workspace, the agent's reason and the workspace's
@@ -1595,7 +1596,7 @@ workspace and the workspace state, cut to fixed limits with the cut marked, and 
 command the exit code and duration of the command item whose id equals the review's target. No
 output is stored. Codex marks the review notifications unstable, so cab checks their shape: a
 review on a turn not started with this reviewer, of an action other than a command or an MCP
-tool call, with a relative working directory or of another shape gets the unexpected-request
+tool call, of a command without a target item, with a relative working directory or of another shape gets the unexpected-request
 hold, and one that arrives after its turn ended is dropped. A denial of a command in the task
 workspace (or of a connector call, below) offers the operator an advisory overrule in the Inbox, an approval with action
 `sandbox.overrule`, while the denied turn runs. Approve calls

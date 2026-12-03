@@ -505,6 +505,23 @@ test("an unanswered escalation is declined after the expiry, and a later decisio
   assert.equal(s.runtime.replies.length, 1);
 });
 
+test("an unanswered connector call escalation is declined after the expiry", async (t) => {
+  const s = await escalationTask(t, 50);
+  const { identity, approval } = await s.escalate(
+    undefined,
+    "arr/radarr_delete_queue_item",
+    "",
+    "connector",
+  );
+  await waitFor(() => s.runtime.replies.length === 1);
+  assert.deepEqual(s.runtime.replies, [{ identity, decision: "decline" }]);
+  const record = s.record(approval.interactionId);
+  assert.deepEqual(
+    [record?.actionKind, record?.decider, record?.decision],
+    ["connector", "expiry", "decline"],
+  );
+});
+
 test("an operator decision and the expiry racing record one decision and send one reply", async (t) => {
   const s = await escalationTask(t);
   const store = storeOf(s.f.service);

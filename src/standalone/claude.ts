@@ -2144,7 +2144,12 @@ export class ClaudeRuntime implements Runtime {
         exitCode,
         output: code ? call.error.slice(code[0].length) : call.error,
       });
-      this.completeEscalation(turn, call.tool_use_id, exitCode);
+      // A connector call has no exit code, whatever its error text says.
+      this.completeEscalation(
+        turn,
+        call.tool_use_id,
+        call.tool_name === "Bash" ? exitCode : null,
+      );
       // It ran with no permission ask, so the classifier approved it.
       this.recordClassifierDecision(turn, call.tool_use_id, {
         status: "approved",

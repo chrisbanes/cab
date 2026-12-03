@@ -541,7 +541,7 @@ const commandApprovalSchema = z.object({
   networkApprovalContext: z.null().optional(),
   additionalPermissions: z.null().optional(),
 });
-/** The completed command item an escalation ran as; its output is never read. */
+/** The completed command or MCP tool call item an escalation ran as; its output is never read. */
 const escalatedItemSchema = z.object({
   threadId: z.string().min(1),
   turnId: z.string().min(1),
@@ -1324,8 +1324,9 @@ export class CodexRuntime implements Runtime {
     }
   }
   /**
-   * A review of a turn cab started with reviewer `auto_review`, of a command with a target item;
-   * anything else is reported as unexpected, which holds the work.
+   * A review of a turn cab started with reviewer `auto_review`, of a command with a target item
+   * or of a call to a granted connector tool; anything else is reported as unexpected, which
+   * holds the work.
    */
   private receiveReview(
     child: ChildProcessWithoutNullStreams,
@@ -3028,8 +3029,12 @@ export class CodexRuntime implements Runtime {
     const granted = settings?.mcpServers ?? [];
     const review = settings?.mcpReview === true;
     // A loaded thread keeps its servers' approval mode, so one loaded for the other level reloads.
+    // Without a snapshot (never seen, or evicted) the mode it loaded with is unknown: a granted
+    // thread reloads once rather than run a reviewed turn on approved servers.
     const reviewChanged =
-      snapshot !== undefined && (snapshot.mcpReview === true) !== review;
+      snapshot === undefined
+        ? granted.length > 0
+        : (snapshot.mcpReview === true) !== review;
     const inventory = await this.mcpServers();
     const config = {
       ...mcpServerConfig(inventory, granted, review),

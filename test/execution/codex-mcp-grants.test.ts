@@ -463,6 +463,31 @@ test("a loaded thread resumed for the other review setting is unloaded and resum
   });
 });
 
+test("a granted thread whose loaded review setting is unknown is unloaded and resumed once", async () => {
+  await withRuntime("apply", async (runtime, root, requests) => {
+    const threadId = await runtime.startThread(root, [], settings(["arr"]));
+    // The thread stays loaded with approved servers, but cab no longer knows it, as after its
+    // snapshot is evicted.
+    (
+      runtime as unknown as { threadSnapshots: Map<string, unknown> }
+    ).threadSnapshots.delete(threadId);
+    await runtime.resumeThread(threadId, [], settings(["arr"], true), root);
+    const thread = requests().filter((r) => r.method.startsWith("thread/"));
+    assert.deepEqual(
+      thread.map((r) => r.method),
+      ["thread/start", "thread/resume", "thread/unsubscribe", "thread/resume"],
+    );
+    assert.equal(
+      (
+        thread.at(-1)?.params.config?.mcp_servers as
+          | { arr?: { default_tools_approval_mode?: string } }
+          | undefined
+      )?.arr?.default_tools_approval_mode,
+      "prompt",
+    );
+  });
+});
+
 test("with reviewed connector calls an ungranted, plugin or apps server is still refused after start", async () => {
   await withRuntime("ignore", async (runtime, root, requests) => {
     await assert.rejects(

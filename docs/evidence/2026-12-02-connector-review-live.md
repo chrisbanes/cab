@@ -119,8 +119,9 @@ to.
 ## Untested surfaces
 
 - **A reviewer refusal of a connector call** on either harness.
-- **A Claude connector call the classifier leaves undecided.** It reaches `canUseTool` and is
-  reported as unexpected.
+- **A Claude connector call the classifier leaves undecided.** At the probed candidates it
+  reached `canUseTool` and was reported as unexpected; the shipped change holds it for the
+  Inbox, covered against the fake SDK.
 - **A Codex connector review with no target item.** Codex sent one here; the null case is
   covered against the fake App Server.
 - **The Codex advisory overrule of a connector denial.** It would re-run a steered call.
