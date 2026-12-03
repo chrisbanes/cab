@@ -275,6 +275,42 @@ test("a locked worktree holds the reconcile again until it is unlocked, then it 
   );
 });
 
+test("a reconcile journals the proofs it re-proved, so a later reconcile finishes what it removed", async (t) => {
+  const w = await world(t, 2);
+  const task = await finishedTask(t, w);
+  // A hold from a build that journaled no plan: R1 failed, still present.
+  const operationId = seedHeld(
+    w,
+    task,
+    [{ target: "R1", journal: "failed", gone: false }],
+    { planned: false },
+  );
+  const locked = task.binding.repositories[1]!;
+  git(locked.gitCommonDir!, "worktree", "lock", locked.workspacePath);
+  const again = await reconcile(w, task);
+  assert.equal(again.outcome, "retained", JSON.stringify(again));
+  const held = operation(w, task.binding, operationId);
+  assert.equal(held.state, "held");
+  assert.deepEqual(
+    held.planned?.map((p) => [p.repositoryId, p.kind]),
+    [
+      ["R1", "pushed"],
+      ["R2", "base"],
+    ],
+  );
+  assert.equal(existsSync(task.binding.repositories[0]!.workspacePath), false);
+
+  git(locked.gitCommonDir!, "worktree", "unlock", locked.workspacePath);
+  const finished = await reconcile(w, task);
+  assert.equal(finished.outcome, "cleaned", JSON.stringify(finished));
+  assertCompleted(
+    w,
+    task,
+    operation(w, task.binding, operationId),
+    "unplanned",
+  );
+});
+
 test("a held removal that deleted nothing is released and may be removed again", async (t) => {
   const w = await world(t, 2);
   const task = await finishedTask(t, w);

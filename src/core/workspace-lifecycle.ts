@@ -1014,10 +1014,20 @@ export class WorkspaceLifecycleStore {
     });
   }
 
-  /** Continues a held removal for its reconcile: held → active. */
-  resumeOperation(owner: GenerationIdentity, operationId: string): void {
+  /**
+   * Continues a held removal for its reconcile: held → active, journaling the proofs it
+   * re-proved before any resumed deletion, so a later reconcile can trust what it removes.
+   */
+  resumeOperation(
+    owner: GenerationIdentity,
+    operationId: string,
+    proofs: z.infer<typeof removalProofSchema>[],
+  ): void {
+    const planned = z.array(removalProofSchema).parse(proofs);
     this.write(() => {
       const operation = this.heldRemoval(owner, operationId);
+      this.uniqueRepositories(planned);
+      operation.planned = planned;
       operation.state = "active";
       operation.reason = null;
       this.saveOperation(operation);

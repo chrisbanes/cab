@@ -1285,7 +1285,8 @@ passed.
 
 Removal journals each repository's preservation proof (pushed, base or discarded)
 before its first deletion, then one effect per repository, the root (which holds
-scratch) and the Claude temporary base, in that order. The operator continues a held
+scratch) and the Claude temporary base, in that order. A reconcile journals the proofs
+it re-proved before it deletes anything more. The operator continues a held
 removal with `task workspace-reconcile TASK_ID` or the task page's Reconcile workspace
 removal… action, both the authenticated, receipted `task.workspace.reconcile {key,
 taskId, workspaceId}` command. It takes no evidence and no force option. It acts only
@@ -1342,7 +1343,7 @@ workspace removal… instead of Remove workspace… while it is held.
 Limits: reconcile does not finish a partly deleted worktree, a held trim, or a
 Git-uncertain hold with no held removal, and it never releases Git uncertainty on a
 timer. A removal held by an earlier build, which journaled no preservation proof,
-refuses once any repository is already gone.
+refuses if a repository was already gone before a reconcile journaled its proofs.
 
 Removal is a service operation that takes only the task and a trigger (manual,
 delivered retention, merged retention or disk limit); callers assert no safety fact

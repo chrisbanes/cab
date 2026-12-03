@@ -1426,7 +1426,7 @@ export class WorkspaceManager implements TaskWorkspaceLifecycle {
         // Finish: continue the same operation through removal's runner.
         const open = operation.effects.at(-1);
         const archiving = lifecycle.atomically(() => {
-          lifecycle.resumeOperation(owner, operationId);
+          lifecycle.resumeOperation(owner, operationId, proofs);
           if (open?.outcome === null && settleOpen)
             lifecycle.settleEffect(
               owner,

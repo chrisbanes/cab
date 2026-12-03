@@ -1334,7 +1334,7 @@ test("a held removal resumes only to retry its failed target, and completes only
       /not settled successfully/,
     );
     assert.throws(
-      () => store.resumeOperation(input, operationId),
+      () => store.resumeOperation(input, operationId, proofs(input)),
       /not a held removal/,
     );
     store.holdOperation(input, operationId, "Workspace removal stopped");
@@ -1342,7 +1342,7 @@ test("a held removal resumes only to retry its failed target, and completes only
       () => store.releaseHeldOperation(input, operationId, "released"),
       /started effects/,
     );
-    store.resumeOperation(input, operationId);
+    store.resumeOperation(input, operationId, proofs(input));
     assert.equal(store.operation(input, operationId).reason, null);
     store.settleEffect(
       input,
@@ -1396,7 +1396,7 @@ test("only a held removal that deleted nothing is released, and never a trim", (
       /not a held removal/,
     );
     assert.throws(
-      () => store.resumeOperation(input, trim.operationId),
+      () => store.resumeOperation(input, trim.operationId, []),
       /not a held removal/,
     );
     assert.throws(
