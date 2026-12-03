@@ -2139,25 +2139,21 @@ export class OperatorApi {
       this.service.heldTurnReleased(request.workId)
     );
   }
-  /**
-   * The task's outstanding execution from selections already read: the closed rule for a done or
-   * cancelled task without Stop, otherwise the open rule.
-   */
+  /** A done or cancelled task without Stop settles its execution by the closed rule. */
+  private closedRule(task: Row, stop: boolean) {
+    return !stop && (task.state === "done" || task.state === "cancelled");
+  }
+  /** The task's outstanding execution from selections already read. */
   private outstanding(
     task: Row,
-    stop: boolean,
+    closedRule: boolean,
     selections: ReturnType<OperatorApi["selection"]>[],
   ) {
-    const closedRule =
-      !stop && (task.state === "done" || task.state === "cancelled");
-    return {
+    return this.service.outstandingExecution(
+      String(task.id),
       closedRule,
-      ...this.service.outstandingExecution(
-        String(task.id),
-        closedRule,
-        new Map(selections.map((s) => [s.assignmentId, s])),
-      ),
-    };
+      new Map(selections.map((s) => [s.assignmentId, s])),
+    );
   }
   private nonStopTaskHold(
     taskId: string,
@@ -2192,10 +2188,11 @@ export class OperatorApi {
         selections.some((s) => s.record?.holds.task),
     };
     if (holds.stop) return { state: "stopping", reasonCodes: [], holds };
-    const outstanding = this.outstanding(task, stop, selections);
+    const closedRule = this.closedRule(task, stop);
+    const outstanding = this.outstanding(task, closedRule, selections);
     // A closed task reports its holds as recorded; its state decides Uncertain: only while
     // something is live. Other leftovers read as not settled and wait for retire.
-    if (outstanding.closedRule) {
+    if (closedRule) {
       if (outstanding.live)
         return { state: "uncertain", reasonCodes: ["recovery-held"], holds };
       return {
@@ -3236,16 +3233,15 @@ export class OperatorApi {
       "execution-not-settled",
       execution.reasonCodes.includes("execution-not-settled") ? 1 : 0,
     );
-    // A stopped open task still shows outstanding execution, which `execution` reads as stopping.
-    const outstanding = this.outstanding(
-      task,
-      execution.holds.stop,
-      withoutWithdrawn(assignments).map((a) => this.selection(a)),
-    );
-    const uncertain = outstanding.closedRule
+    // The open rule also applies under Stop, where `execution` reads only as stopping.
+    const uncertain = this.closedRule(task, execution.holds.stop)
       ? execution.state === "uncertain"
       : execution.holds.uncertainty ||
-        outstanding.items.some((i) => i.cause !== "turn-running");
+        this.outstanding(
+          task,
+          false,
+          withoutWithdrawn(assignments).map((a) => this.selection(a)),
+        ).items.some((i) => i.cause !== "turn-running");
     add("execution-uncertain", uncertain ? 1 : 0);
     add(
       "not-started",

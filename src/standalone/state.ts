@@ -2202,7 +2202,8 @@ export class ExecutionState {
 
   /**
    * Held work that still holds a writer admission. With `recoveryIdentity`, only work with a
-   * recovery identity counts: the open-task rule, which leaves legacy held work without one idle.
+   * recovery identity counts, as the open-task rule requires; held work can lack one (legacy
+   * intents, or `begin` without a request sequence).
    */
   heldWriterWorkForTask(
     taskId: string,
