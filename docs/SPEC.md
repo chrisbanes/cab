@@ -1281,8 +1281,69 @@ absent or its retention has expired, because it may have deleted part of the wor
 It keeps the task's archival hold, so the task is held with "Workspace maintenance in
 progress", the workspace shows as held, a later removal refuses because the workspace
 is held, and the Workspace maintenance Inbox item lists it once its retention has
-passed. cab has no command that reconciles it: this is a known limit,
-and the operator must inspect the workspace and the journal by hand.
+passed.
+
+Removal journals each repository's preservation proof (pushed, base or discarded)
+before its first deletion, then one effect per repository, the root (which holds
+scratch) and the Claude temporary base, in that order. A reconcile journals the proofs
+it re-proved before it deletes anything more. The operator continues a held
+removal with `task workspace-reconcile TASK_ID` or the task page's Reconcile workspace
+removal… action, both the authenticated, receipted `task.workspace.reconcile {key,
+taskId, workspaceId}` command. It takes no evidence and no force option. It acts only
+on the single held removal of the task's current workspace, for a done or cancelled
+task, under the same fence as removal: execution settled, no writer hold, no unsettled
+delivery action, no running cab callback, and the held operation still owning the
+archival hold. It continues that same operation and never starts a new one.
+
+Reconcile first reads back every target and runs every check with no write. A
+repository is gone when its worktree is absent and no Git admin directory still names
+it; present when it is still the worktree cab made; anything else is partial. A present
+repository must pass removal's proof again now: no tracked change or non-ignored
+untracked file, no pending dirty result work, and HEAD held by a registered open or
+merged change request head, or on its provisioned base with no task commits, or equal
+to the HEAD the operator discarded. A gone repository needs its journaled proof and a
+journaled deletion. The outcomes for each journal state:
+
+| Journal state | Readback | Outcome |
+| --- | --- | --- |
+| Repository not started | present and proved again | deleted |
+| Repository not started | gone | refused: removed outside cab |
+| Repository started, unsettled | gone | settled succeeded |
+| Repository started, unsettled | present and proved again, Git certain | settled failed, then deleted again |
+| Repository started, unsettled, Git uncertain | present or partial | refused: Git may still act |
+| Repository failed | gone | recorded as gone, nothing runs |
+| Repository failed | present and proved again | deleted again |
+| Repository succeeded | present or partial | refused: it reappeared |
+| Any repository | partial, or the proof fails | refused with the proof's reason (`unpushed`, `uncommitted`, `history`, `pending-result`) |
+| Root not started, unsettled or failed | gone | recorded as gone (an unsettled deletion is settled succeeded), nothing runs |
+| Root not started, unsettled or failed | present | deleted (again) |
+| Root succeeded | present | refused: it reappeared |
+| Claude base, any state | any | released again; a base it cannot release holds the removal again |
+
+When every target resolves, the operation resumes, the remaining deletions run through
+removal's own effect runner (never forced), and the completed record and the removed
+workspace are written together; its archival hold then ends and the Inbox item clears
+on the next maintenance pass. A held removal that deleted nothing is released instead:
+when the workspace still reads back whole, the operation is recorded as refused
+("Removal reconciled: it stopped before deleting anything"), the workspace is ready
+again and its hold ends, so the operator may remove it later. A refusal changes no
+journal, binding or hold and deletes nothing; its reason is redacted under the task's
+exclusions and the same key may be sent again. A finish that fails is held again with
+its reason, as removal is. Git uncertainty is cleared only when the target of the
+unsettled deletion reads back gone, since a lingering Git child then has nothing left
+to delete. The request and its held operation are stored before it runs, same-key
+requests run one at a time, and the same key replays the receipt
+`{kind: "workspace-reconcile", key, taskId, workspaceId, operationId, outcome:
+"completed" | "released", at, repositories}`, also after a restart; the same key with
+other content, or a new key naming a replaced workspace, is a conflict. A request
+interrupted after its operation finished records that receipt on replay. The task read
+names the held removal's operation (`heldRemoval`), and the task page offers Reconcile
+workspace removal… instead of Remove workspace… while it is held.
+
+Limits: reconcile does not finish a partly deleted worktree, a held trim, or a
+Git-uncertain hold with no held removal, and it never releases Git uncertainty on a
+timer. A removal held by an earlier build, which journaled no preservation proof,
+refuses if a repository was already gone before a reconcile journaled its proofs.
 
 Removal is a service operation that takes only the task and a trigger (manual,
 delivered retention, merged retention or disk limit); callers assert no safety fact
@@ -1298,7 +1359,8 @@ with other content, or a new key naming a replaced workspace, is a conflict. A
 refusal returns its reason, redacted under the task's exclusions, with no receipt; a
 refused request may be sent again. A removal held part way is reported to the same
 key with its operation ID; a new key gets the general reason that execution is not
-settled or the workspace is held. Neither runs it again until it is reconciled. The task page's
+settled or the workspace is held. Neither runs it again until `task.workspace.reconcile`
+continues it. The task page's
 confirmation lists what goes (each worktree with its ignored files, scratch, other
 workspace-root files and the Claude temporary base) and what stays (the branches the
 agent pushed, its change requests, results and conversations), and says removal

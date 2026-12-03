@@ -4836,7 +4836,7 @@ export class OperatorApi {
     taskId: string,
     excluded: Awaited<ReturnType<OperatorApi["exclusions"]>>,
   ): TaskWorkspaceRecords {
-    const { binding, trim, removal } =
+    const { binding, trim, removal, heldRemoval } =
       this.service.taskWorkspaceRecords(taskId);
     return {
       workspaceId: binding?.workspaceId ?? null,
@@ -4872,6 +4872,9 @@ export class OperatorApi {
               })),
             }
           : null,
+      heldRemoval: heldRemoval
+        ? { operationId: heldRemoval.operationId }
+        : null,
     };
   }
   /** Pages `readTask` results or messages, so projections and redaction match `task get`. */
@@ -7435,12 +7438,20 @@ export class OperatorApi {
         observedAt: Date.now(),
       });
     }
-    if (type.data === "task.workspace.remove") {
+    if (
+      type.data === "task.workspace.remove" ||
+      type.data === "task.workspace.reconcile"
+    ) {
       if (kind !== "task") throw new OperatorApiError(400, "invalid-input");
       this.requireTask(id);
-      let receipt: ReturnType<StandaloneService["taskWorkspaceRemovalReceipt"]>;
+      let receipt:
+        | ReturnType<StandaloneService["taskWorkspaceRemovalReceipt"]>
+        | ReturnType<StandaloneService["taskWorkspaceReconcileReceipt"]>;
       try {
-        receipt = this.service.taskWorkspaceRemovalReceipt(id, key.data);
+        receipt =
+          type.data === "task.workspace.remove"
+            ? this.service.taskWorkspaceRemovalReceipt(id, key.data)
+            : this.service.taskWorkspaceReconcileReceipt(id, key.data);
       } catch (error) {
         if (error instanceof DomainConflictError)
           throw new OperatorApiError(409, "conflict");
@@ -10740,11 +10751,16 @@ export class OperatorApi {
           );
         }
       }
-      if (c.type === "task.workspace.remove") {
+      if (
+        c.type === "task.workspace.remove" ||
+        c.type === "task.workspace.reconcile"
+      ) {
         const task = this.requireTask(c.taskId);
         try {
           return commandReceiptSchema.parse(
-            await this.service.removeTaskWorkspaceCommand(c),
+            c.type === "task.workspace.remove"
+              ? await this.service.removeTaskWorkspaceCommand(c)
+              : await this.service.reconcileTaskWorkspaceCommand(c),
           );
         } catch (error) {
           if (
@@ -10763,7 +10779,9 @@ export class OperatorApi {
             undefined,
             undefined,
             message === null
-              ? "The workspace was not removed. The task's workspace record says why."
+              ? c.type === "task.workspace.remove"
+                ? "The workspace was not removed. The task's workspace record says why."
+                : "The workspace removal was not reconciled."
               : message.length <= 256
                 ? message
                 : `${message.slice(0, 255)}…`,

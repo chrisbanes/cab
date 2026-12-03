@@ -1295,3 +1295,125 @@ test("a terminal transition while a replacement is provisioning anchors the repl
     f.close();
   }
 });
+
+test("a held removal resumes only to retry its failed target, and completes only once each failure is recovered", () => {
+  const { db, store, input } = fixture();
+  try {
+    const repository = (repositoryId: string) => ({
+      kind: "repository" as const,
+      repositoryId,
+    });
+    const start = (
+      operationId: string,
+      target: { kind: "repository"; repositoryId: string } | { kind: "root" },
+    ) => {
+      const effectId = randomUUID();
+      store.startEffect(input, operationId, {
+        effectId,
+        target,
+        startedAt: 110,
+      });
+      return effectId;
+    };
+    const { operationId } = store.beginOperation(input, removal());
+    store.recordRemovalPlan(input, operationId, proofs(input));
+    assert.deepEqual(
+      store.operation(input, operationId).planned,
+      proofs(input),
+    );
+    const failed = start(operationId, repository("one"));
+    assert.throws(
+      () => store.recordRemovalPlan(input, operationId, proofs(input)),
+      /deleted nothing/,
+    );
+    store.settleEffect(input, operationId, failed, "failed", 111);
+    // Only the failed target may follow its failure.
+    assert.throws(() => start(operationId, repository("two")), /not succeeded/);
+    assert.throws(
+      () => store.completeOperation(input, operationId, 1, 120, proofs(input)),
+      /not settled successfully/,
+    );
+    assert.throws(
+      () => store.resumeOperation(input, operationId, proofs(input)),
+      /not a held removal/,
+    );
+    store.holdOperation(input, operationId, "Workspace removal stopped");
+    assert.throws(
+      () => store.releaseHeldOperation(input, operationId, "released"),
+      /started effects/,
+    );
+    store.resumeOperation(input, operationId, proofs(input));
+    assert.equal(store.operation(input, operationId).reason, null);
+    store.settleEffect(
+      input,
+      operationId,
+      start(operationId, repository("one")),
+      "succeeded",
+      112,
+    );
+    store.settleEffect(
+      input,
+      operationId,
+      start(operationId, repository("two")),
+      "succeeded",
+      113,
+    );
+    const completed = store.completeOperation(
+      input,
+      operationId,
+      store.get(input.workspaceId)!.revision,
+      120,
+      proofs(input),
+    );
+    assert.equal(completed.state, "completed");
+
+    // A completed record whose failure no later success recovers does not parse.
+    const corrupt = { ...completed, effects: completed.effects.slice(0, 1) };
+    db.prepare(
+      "UPDATE workspace_maintenance_operations SET data=? WHERE operationId=?",
+    ).run(JSON.stringify(corrupt), operationId);
+    assert.throws(() => store.operation(input, operationId));
+  } finally {
+    db.close();
+  }
+});
+
+test("only a held removal that deleted nothing is released, and never a trim", () => {
+  const { db, store, input } = fixture();
+  try {
+    const trim = store.beginOperation(input, {
+      ...removal(),
+      kind: "trim",
+    });
+    store.startEffect(input, trim.operationId, {
+      effectId: randomUUID(),
+      target: { kind: "scratch" },
+      startedAt: 110,
+    });
+    store.holdOperation(input, trim.operationId, "Trim stopped");
+    assert.throws(
+      () => store.releaseHeldOperation(input, trim.operationId, "released"),
+      /not a held removal/,
+    );
+    assert.throws(
+      () => store.resumeOperation(input, trim.operationId, []),
+      /not a held removal/,
+    );
+    assert.throws(
+      () => store.recordRemovalPlan(input, trim.operationId, proofs(input)),
+      /not active/,
+    );
+    const { operationId } = store.beginOperation(input, removal());
+    store.holdOperation(input, operationId, "Workspace removal stopped");
+    store.releaseHeldOperation(input, operationId, "Removal reconciled");
+    const released = store.operation(input, operationId);
+    assert.equal(released.state, "refused");
+    assert.equal(released.reason, "Removal reconciled");
+    assert.throws(
+      () => store.releaseHeldOperation(input, operationId, "again"),
+      /not a held removal/,
+    );
+  } finally {
+    db.close();
+  }
+});

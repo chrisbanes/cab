@@ -90,6 +90,7 @@ const documentedWrites = [
   "task workspace-recheck",
   "task workspace-maintenance-retry",
   "task workspace-remove",
+  "task workspace-reconcile",
   "project prepare-source",
   "project preview-source",
   "project place-task",

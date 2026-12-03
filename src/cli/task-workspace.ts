@@ -37,6 +37,11 @@ export function workspaceRecordLines(data: TaskRead["data"]): string[] {
     (data.repositoryNames ?? []).map((r) => [r.repositoryId, r.name]),
   );
   return [
+    ...(records.heldRemoval
+      ? [
+          `Workspace: removal held part way (operation ${records.heldRemoval.operationId}); reconcile with cab task workspace-reconcile ${data.task.id}`,
+        ]
+      : []),
     ...(records.removal
       ? [
           `Workspace: ${removalRecordText(records.removal, iso(records.removal.at))}`,
@@ -290,6 +295,118 @@ export const taskWorkspaceCommands = new Map<string, WriteCommand>([
             ...(evidence.length ? ["Evidence:", ...evidence] : []),
             "Pushed branches, change requests, results and conversations remain. A later turn gets a new workspace.",
           ],
+        });
+      },
+    },
+  ],
+  [
+    "task workspace-reconcile",
+    {
+      usage: "task workspace-reconcile TASK_ID [--request-id UUID]",
+      positionals: 1,
+      flags: ["request-id"],
+      async run(ctx) {
+        const taskId = uuidArg(ctx.positionals[2] ?? "", "TASK_ID");
+        const type = "task.workspace.reconcile";
+        optionalRequestId(ctx.values);
+        const session = await connectWrite(ctx, TASK_WRITE);
+        // The read names the workspace; the service re-derives every check from its journal.
+        const workspace = (await readTask(session, taskId)).data.workspace;
+        const workspaceId = workspace?.workspaceId;
+        const refuse = () =>
+          new CliError(
+            "conflict",
+            "This task's workspace has no held removal to reconcile; nothing was sent.",
+          );
+        if (!workspaceId) throw refuse();
+        const command = { type, taskId, workspaceId };
+        const scope = `task:${taskId}`;
+        const { key, digest, reused } = await chooseKey(
+          ctx,
+          session,
+          { scope, type },
+          command,
+        );
+        // A reused key may already have finished the removal, so only a new one needs it held.
+        if (!reused && !workspace?.heldRemoval) throw refuse();
+        const isReceipt = (
+          r: CommandReceipt,
+        ): r is Extract<CommandReceipt, { kind: "workspace-reconcile" }> =>
+          r.kind === "workspace-reconcile" &&
+          r.key === key &&
+          r.taskId === taskId &&
+          r.workspaceId === workspaceId;
+        // An attempt that may have applied is read back first; only an unrecorded one is resent.
+        const recorded = reused
+          ? await session.client
+              .get(
+                `/api/operator/operations?${new URLSearchParams({ scope, type, key })}`,
+                operationReadSchema,
+              )
+              .then((read) =>
+                read.data.state === "recorded" && isReceipt(read.data.receipt)
+                  ? read.data.receipt
+                  : undefined,
+              )
+          : undefined;
+        const identity = {
+          service: session.identity.service.installationId,
+          scope,
+          type,
+          key,
+        };
+        if (recorded)
+          await ctx.journal
+            .append(identity, digest, "recorded")
+            .catch(() => undefined);
+        const sent = recorded
+          ? { receipt: recorded, request: identity }
+          : await sendCommand(ctx, session, {
+              scope,
+              type,
+              key,
+              digest,
+              resource: taskId,
+              command: exactCommand(command, key),
+              freezeBody: true,
+              match: isReceipt,
+            });
+        // sendCommand accepted it only through `isReceipt`.
+        const receipt = sent.receipt as Extract<
+          CommandReceipt,
+          { kind: "workspace-reconcile" }
+        >;
+        const completed = receipt.outcome === "completed";
+        return writeOutput({
+          request: sent.request,
+          receipt,
+          reused,
+          effect: "completed",
+          summary: completed
+            ? `Finished removing the workspace of task ${taskId}`
+            : `Released the held removal of task ${taskId}; nothing had been deleted`,
+          lines: [
+            ["Workspace", workspaceId],
+            ["Outcome", receipt.outcome],
+            ["At", iso(receipt.at)],
+            ["Operation", receipt.operationId],
+          ],
+          notes: completed
+            ? [
+                ...(receipt.repositories.length
+                  ? [
+                      "Evidence:",
+                      ...receipt.repositories.map(
+                        (r) =>
+                          `  ${removalEvidenceText({ ...r, branch: null }, r.repositoryId, "task")}`,
+                      ),
+                    ]
+                  : []),
+                "Pushed branches, change requests, results and conversations remain. A later turn gets a new workspace.",
+              ]
+            : [
+                "The workspace is ready again; remove it with cab task workspace-remove when you choose.",
+              ],
         });
       },
     },

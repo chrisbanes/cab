@@ -2,6 +2,7 @@ import type { WorkspaceMaintenanceReason } from "../core/inbox-lifecycle.js";
 import type { MaintenanceRefusal } from "./workspace-maintenance.js";
 import {
   initializedWorkspaceLifecycle,
+  sameTarget,
   unfinishedOperation,
   type WorkspaceLifecycleStore,
   type WorkspaceOperation,
@@ -326,6 +327,19 @@ export type WorkspaceCleanupResult =
       unpushed?: UnpushedHead[];
     };
 
+/** The reason a reconcile records on a held removal it released; only a reconcile writes it. */
+export const reconcileReleasedReason =
+  "Removal reconciled: it stopped before deleting anything";
+
+/** Released: the held removal deleted nothing and the workspace is ready again. */
+export type WorkspaceReconcileResult =
+  | {
+      outcome: "released" | "cleaned";
+      binding: TaskWorkspaceBinding;
+      operation: WorkspaceOperation;
+    }
+  | Extract<WorkspaceCleanupResult, { outcome: "retained" }>;
+
 /** Trimmed: every effect settled after readback. Held: effects may have run; the journal says which. */
 export type WorkspaceTrimResult =
   | {
@@ -429,6 +443,8 @@ export interface WorkspaceBindingStore {
     reason: string | null,
   ): TaskWorkspaceBinding;
   markGitUncertain(taskId: string, reason: string): TaskWorkspaceBinding;
+  /** Only for a reconcile that read back gone the target an uncertain Git child acted on. */
+  clearGitUncertain?(taskId: string): void;
   /** Holds the binding as releasable: only a failed worktree identity read caused it. */
   holdForIdentityRead(taskId: string, reason: string): TaskWorkspaceBinding;
   /** Each repository's proof when the archived binding has a completed removal record. */
@@ -724,6 +740,15 @@ export class SqliteWorkspaceBindingStore implements WorkspaceBindingStore {
       )
       .run(reason, new Date().toISOString(), taskId);
     return this.get(taskId) ?? this.invalidRow();
+  }
+
+  clearGitUncertain(taskId: string): void {
+    assertOwnedTaskWritable(this.db, taskId);
+    this.db
+      .prepare(
+        `UPDATE ${this.table} SET gitUncertain = 0, updatedAt = ? WHERE taskId = ?`,
+      )
+      .run(new Date().toISOString(), taskId);
   }
 
   holdForIdentityRead(taskId: string, reason: string): TaskWorkspaceBinding {
@@ -1181,78 +1206,22 @@ export class WorkspaceManager implements TaskWorkspaceLifecycle {
           plan.binding,
           "Workspace retained because task ownership changed during removal validation",
         );
+      lifecycle.recordRemovalPlan(
+        owner,
+        operationId,
+        plan.repositories.map((r) => r.proof),
+      );
       const archiving = this.store.update(
         id,
         "archiving",
         "Workspace removal in progress",
       );
-      let running: string | undefined;
-      const effect = async (
-        target:
-          | { kind: "repository"; repositoryId: string }
-          | { kind: "root" | "claude-base" },
-        run: () => Promise<boolean>,
-      ) => {
-        const current = this.store.get(id);
-        if (
-          !input.ownership() ||
-          current?.workspaceId !== archiving.workspaceId ||
-          current.path !== archiving.path ||
-          current.state !== "archiving"
-        )
-          throw new Error("Task ownership changed during workspace removal");
-        running = randomUUID();
-        lifecycle.startEffect(owner, operationId, {
-          effectId: running,
-          target,
-          startedAt: Date.now(),
-        });
-        if (!(await run()))
-          throw new Error(
-            `${target.kind === "repository" ? target.repositoryId : target.kind} is still present after removal`,
-          );
-        lifecycle.settleEffect(
-          owner,
-          operationId,
-          running,
-          "succeeded",
-          Date.now(),
-        );
-        running = undefined;
-      };
+      const effects = this.removalEffects(archiving, owner, input);
       try {
         for (const repository of archiving.repositories)
-          await effect(
-            { kind: "repository", repositoryId: repository.repositoryId },
-            async () => {
-              await this.assertManagedRoot(archiving);
-              if (!(await this.isExistingWorktree(repository)))
-                throw new Error(
-                  `Worktree ${repository.repositoryId} is missing`,
-                );
-              // Never --force: Git refuses a worktree that is no longer clean.
-              await this.git(
-                worktreeOwner(repository),
-                "worktree-remove",
-                "worktree",
-                "remove",
-                repository.workspacePath,
-              );
-              return (
-                !(await lstatIfExists(repository.workspacePath)) &&
-                !(
-                  repository.gitDirectory &&
-                  (await lstatIfExists(repository.gitDirectory))
-                )
-              );
-            },
-          );
-        await effect({ kind: "root" }, async () => {
-          await this.assertManagedRoot(archiving);
-          await rm(archiving.path, { recursive: true });
-          return !(await lstatIfExists(archiving.path));
-        });
-        await effect({ kind: "claude-base" }, input.releaseClaudeBase);
+          await effects.repository(repository);
+        await effects.root();
+        await effects.claudeBase();
         if (await lstatIfExists(archiving.path))
           throw new Error("Task workspace reappeared after removal");
         return lifecycle.atomically(() => ({
@@ -1267,6 +1236,368 @@ export class WorkspaceManager implements TaskWorkspaceLifecycle {
           binding: this.store.update(id, "archived", null),
         }));
       } catch (error) {
+        return effects.hold(error);
+      }
+    });
+  }
+
+  /**
+   * Continues held removal `operationId` of the current generation from its journal and a fresh
+   * readback. Every check runs before any write: a refusal changes nothing and deletes nothing.
+   * A removal that deleted nothing is released and the workspace is ready again. Otherwise each
+   * repository must read back gone with its journaled preservation proof, or present and proved
+   * again now; the remaining effects then run through removal's own runner and the record and
+   * archived binding are written together. A failed finish is held again, as in removal.
+   */
+  reconcileRemoval(
+    taskId: string,
+    input: Omit<WorkspaceRemovalInput, "discardUnpushed"> & {
+      lifecycle: WorkspaceLifecycleStore;
+      operationId: string;
+      /** Releases the Claude sandbox temporary base; true only after readback shows it gone. */
+      releaseClaudeBase: () => Promise<boolean>;
+    },
+  ): Promise<WorkspaceReconcileResult> {
+    const id = z.string().trim().min(1).max(512).parse(taskId);
+    const { lifecycle, operationId } = input;
+    const owner = { taskId: id, workspaceId: input.workspaceId };
+    return this.withTaskLock(
+      id,
+      async (): Promise<WorkspaceReconcileResult> => {
+        const binding = this.store.get(id);
+        if (!binding) throw new Error(`Task ${id} has no workspace binding`);
+        const refuse = (reason: string, code?: WorkspaceMaintenanceReason) =>
+          this.retained(binding, reason, code);
+        if (binding.workspaceId !== input.workspaceId)
+          return refuse(
+            "The task's workspace was replaced after this reconcile was requested",
+            "unsettled",
+          );
+        const generation = lifecycle.current(id);
+        const operation =
+          generation?.workspaceId === binding.workspaceId &&
+          generation.path === binding.path
+            ? lifecycle.operation(owner, operationId)
+            : undefined;
+        if (
+          operation?.kind !== "remove" ||
+          operation.state !== "held" ||
+          binding.state !== "held"
+        )
+          return refuse("The workspace has no held removal to reconcile");
+        if (!input.ownership())
+          return refuse("Task execution is not settled", "unsettled");
+
+        if (!operation.effects.length) {
+          // Nothing was deleted: the workspace must still be whole to be ready again.
+          if (binding.gitUncertain || !(await this.intact(binding)))
+            return refuse(
+              "The removal deleted nothing, but the workspace no longer reads back whole",
+            );
+          if (!input.ownership())
+            return refuse("Task execution is not settled", "unsettled");
+          return lifecycle.atomically(() => {
+            lifecycle.releaseHeldOperation(
+              owner,
+              operationId,
+              reconcileReleasedReason,
+            );
+            return {
+              outcome: "released" as const,
+              binding: this.store.update(id, "ready", null),
+              operation: lifecycle.operation(owner, operationId),
+            };
+          });
+        }
+
+        // Readback: classify every target and refuse before any write.
+        const last = (
+          target: WorkspaceOperation["effects"][number]["target"],
+        ) => operation.effects.findLast((e) => sameTarget(e.target, target));
+        const status = (effect: ReturnType<typeof last>) =>
+          effect ? (effect.outcome ?? "unsettled") : "none";
+        const planned = new Map(
+          (operation.planned ?? []).map((proof) => [proof.repositoryId, proof]),
+        );
+        const proofs: WorkspaceRemovalProof[] = [];
+        const deletions: TaskWorkspaceRepository[] = [];
+        const readbacks: TaskWorkspaceRepository[] = [];
+        let settleOpen: "succeeded" | "failed" | undefined;
+        let uncertainGone = false;
+        for (const repository of binding.repositories) {
+          const { repositoryId } = repository;
+          const journal = status(last({ kind: "repository", repositoryId }));
+          const read = await this.repositoryReadback(binding, repository);
+          if (read === "gone") {
+            if (journal === "none")
+              return refuse(
+                `${repositoryId} was removed outside cab: no deletion of it was journaled`,
+              );
+            const proof = planned.get(repositoryId);
+            if (!proof)
+              return refuse(
+                `${repositoryId} was removed before cab journaled its preservation proof`,
+              );
+            proofs.push(proof);
+            if (journal === "unsettled") {
+              settleOpen = "succeeded";
+              // Its worktree and admin directory are gone: an orphaned Git child has nothing left.
+              uncertainGone = true;
+            } else if (journal === "failed") readbacks.push(repository);
+            continue;
+          }
+          if (journal === "succeeded")
+            return refuse(
+              `${repositoryId} reappeared after its removal succeeded`,
+            );
+          if (journal === "unsettled" && binding.gitUncertain)
+            return refuse(`Git may still be acting on ${repositoryId}`);
+          if (read === "partial")
+            return refuse(
+              `${repositoryId} is partly removed; cab does not finish a partial worktree`,
+            );
+          const proved = await this.proveRepository(
+            repository,
+            input.pushedHeads,
+          );
+          if (proved.kind === "uncertain")
+            return refuse(
+              `Git could not read the status or HEAD of ${repositoryId}`,
+            );
+          if (proved.kind === "refused")
+            return refuse(proved.reason, proved.code);
+          if (proved.kind === "unpushed") {
+            // Only the exact HEAD the operator discarded, back to its recorded base.
+            const discarded = planned.get(repositoryId);
+            if (
+              discarded?.kind !== "discarded" ||
+              discarded.discardedHead !== proved.unpushed.head ||
+              discarded.commit !== proved.unpushed.base
+            )
+              return refuse(
+                `Committed work no change request its agent registered holds: ${repositoryId} at ${proved.unpushed.head.slice(0, 12)}`,
+                "unpushed",
+              );
+            proofs.push(discarded);
+          } else proofs.push(proved.plan.proof);
+          if (journal === "unsettled") settleOpen = "failed";
+          deletions.push(repository);
+        }
+        if (binding.gitUncertain && !uncertainGone)
+          return refuse(
+            "Git may still be acting: no unsettled deletion reads back gone",
+          );
+        for (const work of input.pendingResultWork) {
+          const repository = deletions.find(
+            (r) => r.repositoryId === work.repositoryId,
+          );
+          if (
+            repository &&
+            !(await this.resultWorkSettled(
+              repository,
+              work,
+              (input.pushedHeads[work.repositoryId] ?? []).map((h) => h.commit),
+            ))
+          )
+            return refuse(
+              `Result ${work.resultId} recorded uncommitted changes in ${work.repositoryId} that are neither committed nor delivered; commit or deliver them, or reset the task to discard them`,
+              "pending-result",
+            );
+        }
+        const root = status(last({ kind: "root" }));
+        const rootPresent = !!(await lstatIfExists(binding.path));
+        if (rootPresent) {
+          if (root === "succeeded")
+            return refuse(
+              "The workspace root reappeared after its removal succeeded",
+            );
+          try {
+            await this.assertManagedRoot(binding);
+          } catch {
+            return refuse("The workspace root is not cab's managed directory");
+          }
+          if (root === "unsettled") settleOpen = "failed";
+        } else if (root === "unsettled") settleOpen = "succeeded";
+        const claudeEffect = last({ kind: "claude-base" });
+        const claude = status(claudeEffect);
+        if (!input.ownership())
+          return refuse("Task execution is not settled", "unsettled");
+
+        // Finish: continue the same operation through removal's runner.
+        const open = operation.effects.at(-1);
+        const archiving = lifecycle.atomically(() => {
+          lifecycle.resumeOperation(owner, operationId, proofs);
+          if (open?.outcome === null && settleOpen)
+            lifecycle.settleEffect(
+              owner,
+              operationId,
+              open.effectId,
+              settleOpen,
+              Date.now(),
+            );
+          if (uncertainGone) this.store.clearGitUncertain?.(id);
+          return this.store.update(
+            id,
+            "archiving",
+            "Workspace removal in progress",
+          );
+        });
+        const effects = this.removalEffects(archiving, owner, input);
+        try {
+          for (const repository of binding.repositories)
+            if (deletions.includes(repository))
+              await effects.repository(repository);
+            // A failed deletion whose target reads back gone: journaled as done, nothing runs.
+            else if (readbacks.includes(repository))
+              await effects.effect(
+                { kind: "repository", repositoryId: repository.repositoryId },
+                () => this.repositoryGone(repository),
+              );
+          if (rootPresent) await effects.root();
+          else if (root === "none" || root === "failed")
+            await effects.effect(
+              { kind: "root" },
+              async () => !(await lstatIfExists(binding.path)),
+            );
+          // Released again in any state: a base may reappear after its release succeeded.
+          await effects.claudeBase(
+            claude === "unsettled" ? claudeEffect!.effectId : undefined,
+          );
+          if (await lstatIfExists(binding.path))
+            throw new Error("Task workspace reappeared after removal");
+          return lifecycle.atomically(() => {
+            const completed = lifecycle.completeOperation(
+              owner,
+              operationId,
+              lifecycle.get(binding.workspaceId)!.revision,
+              Date.now(),
+              proofs,
+            );
+            this.store.clearGitUncertain?.(id);
+            return {
+              outcome: "cleaned" as const,
+              operation: completed,
+              binding: this.store.update(id, "archived", null),
+            };
+          });
+        } catch (error) {
+          return effects.hold(error);
+        }
+      },
+    );
+  }
+
+  /** The root and every worktree read back as cab made them; writes nothing. */
+  private async intact(binding: TaskWorkspaceBinding): Promise<boolean> {
+    try {
+      await this.assertManagedRoot(binding);
+      for (const repository of binding.repositories)
+        if (!(await this.isExistingWorktree(repository))) return false;
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** Gone, a worktree cab made, or anything else (partial); writes nothing. */
+  private async repositoryReadback(
+    binding: TaskWorkspaceBinding,
+    repository: TaskWorkspaceRepository,
+  ): Promise<"gone" | "present" | "partial"> {
+    if (await this.repositoryGone(repository)) return "gone";
+    try {
+      await this.assertManagedRoot(binding);
+      return (await this.isExistingWorktree(repository))
+        ? "present"
+        : "partial";
+    } catch {
+      return "partial";
+    }
+  }
+
+  /**
+   * Removal's destructive effects for `archiving`, never forced: each is journaled before it runs
+   * and settled only after readback shows its target gone. `hold` ends a failed finish: the
+   * operation and binding are held, Git-uncertain when a Git child may still act.
+   */
+  private removalEffects(
+    archiving: TaskWorkspaceBinding,
+    owner: { taskId: string; workspaceId: string },
+    input: {
+      lifecycle: WorkspaceLifecycleStore;
+      operationId: string;
+      ownership: () => boolean;
+      releaseClaudeBase: () => Promise<boolean>;
+    },
+  ) {
+    const { lifecycle, operationId } = input;
+    const id = owner.taskId;
+    let running: string | undefined;
+    const effect = async (
+      target:
+        | { kind: "repository"; repositoryId: string }
+        | { kind: "root" | "claude-base" },
+      run: () => Promise<boolean>,
+      /** An effect a reconcile found started and unsettled: settled here instead of started. */
+      open?: string,
+    ) => {
+      const current = this.store.get(id);
+      if (
+        !input.ownership() ||
+        current?.workspaceId !== archiving.workspaceId ||
+        current.path !== archiving.path ||
+        current.state !== "archiving"
+      )
+        throw new Error("Task ownership changed during workspace removal");
+      running = open ?? randomUUID();
+      if (!open)
+        lifecycle.startEffect(owner, operationId, {
+          effectId: running,
+          target,
+          startedAt: Date.now(),
+        });
+      if (!(await run()))
+        throw new Error(
+          `${target.kind === "repository" ? target.repositoryId : target.kind} is still present after removal`,
+        );
+      lifecycle.settleEffect(
+        owner,
+        operationId,
+        running,
+        "succeeded",
+        Date.now(),
+      );
+      running = undefined;
+    };
+    return {
+      effect,
+      repository: (repository: TaskWorkspaceRepository) =>
+        effect(
+          { kind: "repository", repositoryId: repository.repositoryId },
+          async () => {
+            await this.assertManagedRoot(archiving);
+            if (!(await this.isExistingWorktree(repository)))
+              throw new Error(`Worktree ${repository.repositoryId} is missing`);
+            // Never --force: Git refuses a worktree that is no longer clean.
+            await this.git(
+              worktreeOwner(repository),
+              "worktree-remove",
+              "worktree",
+              "remove",
+              repository.workspacePath,
+            );
+            return this.repositoryGone(repository);
+          },
+        ),
+      root: () =>
+        effect({ kind: "root" }, async () => {
+          await this.assertManagedRoot(archiving);
+          await rm(archiving.path, { recursive: true });
+          return !(await lstatIfExists(archiving.path));
+        }),
+      claudeBase: (open?: string) =>
+        effect({ kind: "claude-base" }, input.releaseClaudeBase, open),
+      hold: (error: unknown) => {
         const uncertain = isUncertainGitError(error) && error.uncertain;
         const reason = `Workspace removal stopped: ${messageOf(error)}`;
         // Recorded first, so a failing journal write cannot hide the uncertainty from the lease.
@@ -1284,8 +1615,33 @@ export class WorkspaceManager implements TaskWorkspaceLifecycle {
           );
         lifecycle.holdOperation(owner, operationId, reason);
         return this.retained(held, held.reason ?? reason);
-      }
-    });
+      },
+    };
+  }
+
+  /**
+   * The worktree reads back absent and no Git admin directory still names it. Git gives a freed
+   * admin directory name to the next worktree it adds, so one naming another worktree is not ours.
+   */
+  private async repositoryGone(
+    repository: TaskWorkspaceRepository,
+  ): Promise<boolean> {
+    if (await lstatIfExists(repository.workspacePath)) return false;
+    if (
+      !repository.gitDirectory ||
+      !(await lstatIfExists(repository.gitDirectory))
+    )
+      return true;
+    const named = await readFile(
+      join(repository.gitDirectory, "gitdir"),
+      "utf8",
+    ).catch(() => undefined);
+    return (
+      named !== undefined &&
+      // Git may write it relative to the admin directory.
+      resolve(repository.gitDirectory, named.trim()) !==
+        join(repository.workspacePath, ".git")
+    );
   }
 
   /** Call under the task lock. */
@@ -1316,108 +1672,15 @@ export class WorkspaceManager implements TaskWorkspaceLifecycle {
     const unpushed: (UnpushedHead & { base: string | null; branch: string })[] =
       [];
     for (const repository of checked.repositories) {
-      const { repositoryId } = repository;
-      let scan: Awaited<ReturnType<WorkspaceManager["trimScan"]>>;
-      let head: string;
-      try {
-        scan = await this.trimScan(repository, "archive-status");
-        head = scan.ok
-          ? await this.git(
-              repository.workspacePath,
-              "archive-status",
-              "rev-parse",
-              "--verify",
-              "HEAD^{commit}",
-            )
-          : "";
-      } catch (error) {
-        if (isUncertainGitError(error)) {
-          const held = this.store.markGitUncertain(id, error.message);
-          return this.retained(held, error.message);
-        }
-        return this.retained(
-          checked,
-          `Git could not read the status or HEAD of ${repositoryId}`,
-        );
+      const proved = await this.proveRepository(repository, input.pushedHeads);
+      if (proved.kind === "uncertain") {
+        const held = this.store.markGitUncertain(id, proved.error.message);
+        return this.retained(held, proved.error.message);
       }
-      if (!scan.ok)
-        return this.retained(
-          checked,
-          `Removing ${repositoryId} is refused: ${scan.reason}`,
-        );
-      if (scan.dirty)
-        return this.retained(
-          checked,
-          `Uncommitted work remains in ${repositoryId}: modified tracked files or untracked files that are not ignored`,
-          "uncommitted",
-        );
-      if (!/^[0-9a-f]{40}$/.test(head))
-        return this.retained(
-          checked,
-          `Git could not read the HEAD of ${repositoryId}`,
-        );
-      const git = verifierGit(
-        repository.workspacePath,
-        this.gitCancellation.signal,
-        this.gitExecutable,
-      );
-      // Ancestry is proved from rehashed commit objects, never from refs or a commit graph.
-      const contains = async (tip: string | null | undefined) =>
-        !!tip &&
-        (tip === head || (await provedAncestor(git, head, tip)) === true);
-      const descends = async (older: string | null | undefined) =>
-        !older || (await provedAncestor(git, older, head)) === true;
-      // A change request head the agent pushed and registered, that holds the work, proves it kept.
-      let registered: PushedHead | undefined;
-      for (const pushed of input.pushedHeads[repositoryId] ?? [])
-        if (
-          /^[0-9a-f]{40}$/.test(pushed.commit) &&
-          (await contains(pushed.commit))
-        ) {
-          registered = pushed;
-          break;
-        }
-      if (registered)
-        repositories.push({
-          repositoryId,
-          head,
-          proof: {
-            kind: "pushed",
-            repositoryId,
-            branch: registered.branch,
-            commit: registered.commit,
-          },
-        });
-      else if (
-        repository.commit &&
-        /^[0-9a-f]{40}$/.test(repository.commit) &&
-        (await contains(repository.commit))
-      )
-        repositories.push({
-          repositoryId,
-          head,
-          proof: {
-            kind: "base",
-            repositoryId,
-            branch: repository.baseBranch ?? repository.ref,
-            commit: repository.commit,
-            noTaskCommits: true,
-          },
-        });
-      else if (repository.commit && !(await descends(repository.commit)))
-        return this.retained(
-          checked,
-          `The history of ${repositoryId} does not provably follow its provisioned base`,
-          "history",
-        );
-      // Committed work no pushed head holds: kept unless the operator discards exactly what is listed.
-      else
-        unpushed.push({
-          repositoryId,
-          head,
-          base: repository.commit ?? null,
-          branch: repository.baseBranch ?? repository.ref,
-        });
+      if (proved.kind === "refused")
+        return this.retained(checked, proved.reason, proved.code);
+      if (proved.kind === "unpushed") unpushed.push(proved.unpushed);
+      else repositories.push(proved.plan);
     }
     const baseless = unpushed.filter((u) => !u.base);
     // A discard names exactly the unpushed repositories, each at its current HEAD, and nothing else.
@@ -1492,6 +1755,132 @@ export class WorkspaceManager implements TaskWorkspaceLifecycle {
         "unsettled",
       );
     return { outcome: "planned", binding: checked, repositories };
+  }
+
+  /**
+   * One present repository's removal proof from Git, under the task lock: no tracked change or
+   * non-ignored untracked file, and HEAD contained in a registered change request head or on its
+   * provisioned base. Committed work neither holds comes back unpushed. Writes nothing.
+   */
+  private async proveRepository(
+    repository: TaskWorkspaceRepository,
+    pushedHeads: WorkspaceRemovalInput["pushedHeads"],
+  ): Promise<
+    | { kind: "proved"; plan: WorkspaceRemovalPlanRepository }
+    | {
+        kind: "unpushed";
+        unpushed: UnpushedHead & { base: string | null; branch: string };
+      }
+    | { kind: "refused"; reason: string; code?: "uncommitted" | "history" }
+    | { kind: "uncertain"; error: WorkspaceGitError }
+  > {
+    const { repositoryId } = repository;
+    let scan: Awaited<ReturnType<WorkspaceManager["trimScan"]>>;
+    let head: string;
+    try {
+      scan = await this.trimScan(repository, "archive-status");
+      head = scan.ok
+        ? await this.git(
+            repository.workspacePath,
+            "archive-status",
+            "rev-parse",
+            "--verify",
+            "HEAD^{commit}",
+          )
+        : "";
+    } catch (error) {
+      if (isUncertainGitError(error)) return { kind: "uncertain", error };
+      return {
+        kind: "refused",
+        reason: `Git could not read the status or HEAD of ${repositoryId}`,
+      };
+    }
+    if (!scan.ok)
+      return {
+        kind: "refused",
+        reason: `Removing ${repositoryId} is refused: ${scan.reason}`,
+      };
+    if (scan.dirty)
+      return {
+        kind: "refused",
+        reason: `Uncommitted work remains in ${repositoryId}: modified tracked files or untracked files that are not ignored`,
+        code: "uncommitted",
+      };
+    if (!/^[0-9a-f]{40}$/.test(head))
+      return {
+        kind: "refused",
+        reason: `Git could not read the HEAD of ${repositoryId}`,
+      };
+    const git = verifierGit(
+      repository.workspacePath,
+      this.gitCancellation.signal,
+      this.gitExecutable,
+    );
+    // Ancestry is proved from rehashed commit objects, never from refs or a commit graph.
+    const contains = async (tip: string | null | undefined) =>
+      !!tip &&
+      (tip === head || (await provedAncestor(git, head, tip)) === true);
+    const descends = async (older: string | null | undefined) =>
+      !older || (await provedAncestor(git, older, head)) === true;
+    // A change request head the agent pushed and registered, that holds the work, proves it kept.
+    let registered: PushedHead | undefined;
+    for (const pushed of pushedHeads[repositoryId] ?? [])
+      if (
+        /^[0-9a-f]{40}$/.test(pushed.commit) &&
+        (await contains(pushed.commit))
+      ) {
+        registered = pushed;
+        break;
+      }
+    if (registered)
+      return {
+        kind: "proved",
+        plan: {
+          repositoryId,
+          head,
+          proof: {
+            kind: "pushed",
+            repositoryId,
+            branch: registered.branch,
+            commit: registered.commit,
+          },
+        },
+      };
+    if (
+      repository.commit &&
+      /^[0-9a-f]{40}$/.test(repository.commit) &&
+      (await contains(repository.commit))
+    )
+      return {
+        kind: "proved",
+        plan: {
+          repositoryId,
+          head,
+          proof: {
+            kind: "base",
+            repositoryId,
+            branch: repository.baseBranch ?? repository.ref,
+            commit: repository.commit,
+            noTaskCommits: true,
+          },
+        },
+      };
+    if (repository.commit && !(await descends(repository.commit)))
+      return {
+        kind: "refused",
+        reason: `The history of ${repositoryId} does not provably follow its provisioned base`,
+        code: "history",
+      };
+    // Committed work no pushed head holds: kept unless the operator discards exactly what is listed.
+    return {
+      kind: "unpushed",
+      unpushed: {
+        repositoryId,
+        head,
+        base: repository.commit ?? null,
+        branch: repository.baseBranch ?? repository.ref,
+      },
+    };
   }
 
   /**

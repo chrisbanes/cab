@@ -143,10 +143,13 @@ export const workspaceOperationSchema = operationInputSchema
     effects: z.array(effectSchema).max(1024),
     completedAt: time.nullable(),
     repositories: z.array(removalProofSchema).nullable(),
+    /** A removal's preservation proofs, journaled before its first destructive effect. */
+    planned: z.array(removalProofSchema).optional(),
   })
   .superRefine((operation, context) => {
     const completed = operation.state === "completed";
     if (
+      (operation.planned && operation.kind !== "remove") ||
       (operation.completedAt !== null) !== completed ||
       (operation.completedAt !== null &&
         operation.completedAt < operation.startedAt) ||
@@ -163,9 +166,10 @@ export const workspaceOperationSchema = operationInputSchema
           (effect.settledAt === null) !== (effect.outcome === null) ||
           (effect.settledAt !== null && effect.settledAt < effect.startedAt) ||
           (completed &&
-            (effect.outcome !== "succeeded" ||
-              effect.settledAt! > operation.completedAt!)),
-      )
+            (effect.settledAt === null ||
+              effect.settledAt > operation.completedAt!)),
+      ) ||
+      (completed && unrecoveredFailure(operation.effects))
     )
       context.addIssue({
         code: "custom",
@@ -173,6 +177,27 @@ export const workspaceOperationSchema = operationInputSchema
       });
   });
 export type WorkspaceOperation = z.infer<typeof workspaceOperationSchema>;
+type Effect = z.infer<typeof effectSchema>;
+
+export const sameTarget = (a: Effect["target"], b: Effect["target"]) =>
+  JSON.stringify(a) === JSON.stringify(b);
+
+/**
+ * The first failed effect no later success for the same target recovers, if any. A reconcile
+ * retries a failed target as a new effect, so settlements stay immutable.
+ */
+const unrecoveredFailure = (effects: readonly Effect[]) =>
+  effects.find(
+    (effect, index) =>
+      effect.outcome === "failed" &&
+      !effects
+        .slice(index + 1)
+        .some(
+          (later) =>
+            later.outcome === "succeeded" &&
+            sameTarget(later.target, effect.target),
+        ),
+  );
 export type WorkspaceRemovalProof = z.infer<typeof removalProofSchema>;
 
 /**
@@ -916,10 +941,11 @@ export class WorkspaceLifecycleStore {
           this.conflict("Effect identity reused");
         return;
       }
+      // Only a retry of the one failed target may follow a failure the journal has not recovered.
+      const failed = unrecoveredFailure(operation.effects);
       if (
-        operation.effects.some(
-          (e) => e.settledAt === null || e.outcome !== "succeeded",
-        )
+        operation.effects.some((e) => e.settledAt === null) ||
+        (failed && !sameTarget(failed.target, effect.target))
       )
         this.conflict("Prior destructive effect has not succeeded");
       if (effect.startedAt < operation.startedAt)
@@ -970,6 +996,60 @@ export class WorkspaceLifecycleStore {
     });
   }
 
+  /** Journals a removal's per-repository preservation proofs before its first destructive effect. */
+  recordRemovalPlan(
+    owner: GenerationIdentity,
+    operationId: string,
+    proofs: z.infer<typeof removalProofSchema>[],
+  ): void {
+    const planned = z.array(removalProofSchema).parse(proofs);
+    this.write(() => {
+      const operation = this.operation(owner, operationId);
+      this.active(operation);
+      if (operation.kind !== "remove" || operation.effects.length)
+        this.conflict("Only a removal that deleted nothing records its plan");
+      this.uniqueRepositories(planned);
+      operation.planned = planned;
+      this.saveOperation(operation);
+    });
+  }
+
+  /**
+   * Continues a held removal for its reconcile: held → active, journaling the proofs it
+   * re-proved before any resumed deletion, so a later reconcile can trust what it removes.
+   */
+  resumeOperation(
+    owner: GenerationIdentity,
+    operationId: string,
+    proofs: z.infer<typeof removalProofSchema>[],
+  ): void {
+    const planned = z.array(removalProofSchema).parse(proofs);
+    this.write(() => {
+      const operation = this.heldRemoval(owner, operationId);
+      this.uniqueRepositories(planned);
+      operation.planned = planned;
+      operation.state = "active";
+      operation.reason = null;
+      this.saveOperation(operation);
+    });
+  }
+
+  /** Ends a held removal that deleted nothing, so it no longer holds the workspace: held → refused. */
+  releaseHeldOperation(
+    owner: GenerationIdentity,
+    operationId: string,
+    reason: string,
+  ): void {
+    this.write(() => {
+      const operation = this.heldRemoval(owner, operationId);
+      if (operation.effects.length)
+        this.conflict("Maintenance with started effects cannot be released");
+      operation.state = "refused";
+      operation.reason = z.string().min(1).max(4096).parse(reason);
+      this.saveOperation(operation);
+    });
+  }
+
   /** Ends an attempt that started no destructive effect; a started effect must be held instead. */
   refuseOperation(
     owner: GenerationIdentity,
@@ -1009,11 +1089,9 @@ export class WorkspaceLifecycleStore {
       if (
         at < operation.startedAt ||
         operation.effects.some(
-          (e) =>
-            e.settledAt === null ||
-            e.settledAt > at ||
-            e.outcome !== "succeeded",
-        )
+          (e) => e.settledAt === null || e.settledAt > at,
+        ) ||
+        unrecoveredFailure(operation.effects)
       )
         this.conflict("Maintenance effects are not settled successfully");
       const proofs = z.array(removalProofSchema).nullable().parse(repositories);
@@ -1087,6 +1165,16 @@ export class WorkspaceLifecycleStore {
         "UPDATE workspace_maintenance_operations SET data=? WHERE operationId=?",
       )
       .run(JSON.stringify(operation), operation.operationId);
+  }
+
+  private heldRemoval(
+    owner: GenerationIdentity,
+    operationId: string,
+  ): WorkspaceOperation {
+    const operation = this.operation(owner, operationId);
+    if (operation.kind !== "remove" || operation.state !== "held")
+      this.conflict("Maintenance operation is not a held removal");
+    return operation;
   }
 
   private active(operation: WorkspaceOperation): void {

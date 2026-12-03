@@ -10,6 +10,7 @@ import { createOperatorFixture } from "../fixtures/operator-web.js";
 import { openTaskDetails, openTaskTab } from "../fixtures/task-tabs.js";
 import { seedReviewTask } from "../fixtures/task-review.js";
 import { recordDeliveredHeads } from "../fixtures/workspace-removal.js";
+import { WorkspaceLifecycleStore } from "../../src/core/workspace-lifecycle.js";
 
 const test = browserSuite("ui-task-workspace-remove");
 
@@ -364,4 +365,110 @@ test("Remove workspace confirms what goes and stays, survives a lost reply and n
     existsSync((await f.service.taskWorkspace(held.taskId))!.path),
     true,
   );
+});
+
+test("Reconcile workspace removal replaces Remove workspace while a removal is held, and finishes it", async (_t, j) => {
+  const f = await j.start("fixture.create", () =>
+    createOperatorFixture(undefined, undefined, j.fixtureOptions),
+  );
+  let browser: Browser | undefined;
+  j.cleanup(
+    (primary) => f.close(browser, primary),
+    "fixture.close",
+    () => f.lifecycle.steps,
+  );
+  // A repository-free workspace whose removal started deleting its root, then stopped.
+  const held = await seedReviewTask(f, "Held removal project", "Held task");
+  finish(f, held.taskId);
+  const workspace = (await f.service.taskWorkspace(held.taskId))!;
+  const operationId = randomUUID();
+  const owner = { taskId: held.taskId, workspaceId: workspace.workspaceId };
+  f.seedPersistedState((db) => {
+    const lifecycle = new WorkspaceLifecycleStore(db as never);
+    lifecycle.beginOperation(owner, {
+      operationId,
+      kind: "remove",
+      trigger: "manual",
+      startedAt: Date.now(),
+    });
+    lifecycle.recordRemovalPlan(owner, operationId, []);
+    lifecycle.startEffect(owner, operationId, {
+      effectId: randomUUID(),
+      target: { kind: "root" },
+      startedAt: Date.now(),
+    });
+    lifecycle.holdOperation(owner, operationId, "Workspace removal stopped");
+    db.prepare(
+      "UPDATE task_workspace_bindings SET state='held', reason='Workspace removal stopped' WHERE taskId=?",
+    ).run(held.taskId);
+    db.prepare(
+      "INSERT INTO task_archival_holds (taskId, reason, ownerToken) VALUES (?, 'Workspace maintenance in progress', ?)",
+    ).run(held.taskId, operationId);
+  });
+  const web = await j.start("fixture.web", () => f.startWeb());
+  browser = await j.start("browser.launch", () => chromium.launch());
+  const page = await browser.newPage({
+    viewport: { width: 1366, height: 900 },
+  });
+  j.observe(page);
+  page.setDefaultTimeout(5000);
+  const commands: Array<Record<string, unknown>> = [];
+  page.on("request", (request) => {
+    if (
+      request.method() === "POST" &&
+      request.url().endsWith("/api/operator/commands")
+    )
+      commands.push(request.postDataJSON());
+  });
+  await page.goto(`${web.origin}/tasks/${held.taskId}`);
+  await page.getByLabel("Password").fill(web.password);
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await page.locator("main.page h1").waitFor();
+
+  const actions = page.locator(".page-header .task-header-actions");
+  const reconcile = actions.getByRole("button", {
+    name: "Reconcile workspace removal…",
+  });
+  await reconcile.waitFor();
+  assert.equal(await trigger(page).count(), 0);
+  // The confirmation opens on its safe choice, and Cancel returns focus to the action.
+  await reconcile.click();
+  await dialog(page)
+    .getByRole("heading", {
+      name: "Reconcile the workspace removal of Held task?",
+    })
+    .waitFor();
+  assert.equal(await focused(page), "Cancel");
+  await dialog(page).getByRole("button", { name: "Cancel" }).click();
+  await dialog(page).waitFor({ state: "detached" });
+  await page.waitForFunction(
+    () =>
+      document.activeElement?.textContent === "Reconcile workspace removal…",
+  );
+  assert.equal(commands.length, 0);
+
+  await reconcile.click();
+  await dialog(page).getByRole("button", { name: "Reconcile" }).click();
+  await dialog(page)
+    .getByText(
+      "Workspace removed. The pushed branches, results and conversations remain.",
+    )
+    .waitFor();
+  assert.deepEqual(commands, [
+    {
+      type: "task.workspace.reconcile",
+      key: commands[0]?.key,
+      taskId: held.taskId,
+      workspaceId: workspace.workspaceId,
+    },
+  ]);
+  assert.equal(existsSync(workspace.path), false);
+  await dialog(page).getByRole("button", { name: "Close" }).click();
+  await dialog(page).waitFor({ state: "detached" });
+  await reconcile.waitFor({ state: "detached" });
+  await openTaskDetails(page);
+  await page
+    .locator("[data-workspace-records]")
+    .getByText(/^Workspace removed .+ \(manual\)$/)
+    .waitFor();
 });

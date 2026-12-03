@@ -890,6 +890,13 @@ name, version and preview digest. The service rechecks every confirmation atomic
      naming only the current workspace; any failing check exits with the conflict
      code and the reason, recording nothing. `task show TASK_ID` is `task get`;
      both print the latest removal and trim records.
+   - `task workspace-reconcile TASK_ID [--request-id UUID]` continues a removal
+     that stopped part way and is held (effect `completed`): it finishes the
+     removal, or releases one that deleted nothing so the workspace is ready
+     again. It re-derives every check from the journal and a fresh readback and
+     refuses, with the conflict code and nothing deleted, whatever it cannot
+     prove preserved or already gone. A task without a held removal exits with
+     the conflict code and sends nothing. `task get` names the held operation.
 
    Output names the effect (`data.effect`): `saved`, `queued` (admission and holds
    still decide), `cancellation-requested` or `none`. These writes reuse a journal

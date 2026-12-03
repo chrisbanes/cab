@@ -774,7 +774,9 @@ workspaces oldest idle first. When usage stays over the cap or a workspace past 
 retention is refused, one Workspace maintenance Inbox item names each blocking task and
 reason until both clear; it cannot be dismissed. Manual
 removal (`cab task workspace-remove` or the task page's Remove workspace…) works
-whatever the limits.
+whatever the limits. A removal that stopped part way stays held until
+`cab task workspace-reconcile` or the task page's Reconcile workspace removal…
+finishes it, or makes the workspace ready again when nothing was deleted.
 
 | Install/upgrade or render flag | Service environment | Default |
 | --- | --- | --- |

@@ -112,6 +112,27 @@ const workspaceRemovePending = z
     operationId: z.string().uuid(),
   })
   .strict();
+export type WorkspaceReconcileReceipt = Extract<
+  CommandReceipt,
+  { kind: "workspace-reconcile" }
+>;
+type WorkspaceReconcileCommand = {
+  key: string;
+  taskId: string;
+  workspaceId: string;
+};
+const workspaceReconcileDigest = (command: WorkspaceReconcileCommand) =>
+  materialDigest({
+    type: "task.workspace.reconcile",
+    taskId: command.taskId,
+    workspaceId: command.workspaceId,
+  });
+const workspaceReconcilePending = z
+  .object({
+    kind: z.literal("workspace-reconcile-pending"),
+    operationId: z.string().uuid(),
+  })
+  .strict();
 export type DraftTurnReceipt = Extract<CommandReceipt, { kind: "draft-turn" }>;
 export type StartAgainReceipt = Extract<
   CommandReceipt,
@@ -1461,6 +1482,117 @@ export class ExecutionState {
         workspaceId: command.workspaceId,
         operationId: operation.operationId,
         removedAt: z.number().int().nonnegative().parse(operation.completedAt),
+        repositories: (operation.repositories ?? []).map(
+          ({ repositoryId, kind, commit }) => ({ repositoryId, kind, commit }),
+        ),
+      };
+      this.db
+        .prepare(
+          "UPDATE task_control_receipts SET receiptJson = ? WHERE taskId = ? AND key = ?",
+        )
+        .run(JSON.stringify(receipt), command.taskId, command.key);
+      return receipt;
+    });
+  }
+
+  /**
+   * The reconcile request stored under this key: its receipt, or the held removal it reserved
+   * before running. Other content under the same key conflicts.
+   */
+  workspaceReconcileRequest(
+    command: WorkspaceReconcileCommand,
+  ):
+    | { receipt: WorkspaceReconcileReceipt }
+    | { pending: { operationId: string } }
+    | undefined {
+    const id = z.string().uuid().parse(command.taskId);
+    const key = z.string().uuid().parse(command.key);
+    const stored = this.db
+      .prepare(
+        "SELECT payloadHash, receiptJson FROM task_control_receipts WHERE taskId = ? AND key = ?",
+      )
+      .get(id, key) as { payloadHash: string; receiptJson: string } | undefined;
+    if (!stored) return undefined;
+    if (stored.payloadHash !== workspaceReconcileDigest(command))
+      throw new DomainConflictError("Request key reused for other content");
+    const value = JSON.parse(stored.receiptJson) as unknown;
+    const pending = workspaceReconcilePending.safeParse(value);
+    if (pending.success)
+      return { pending: { operationId: pending.data.operationId } };
+    const receipt = commandReceiptSchema.parse(value);
+    if (receipt.kind !== "workspace-reconcile")
+      throw new DomainConflictError("Request key reused for other content");
+    return { receipt };
+  }
+
+  /** Persists the request and the held removal it continues before it runs. */
+  reserveWorkspaceReconcile(
+    command: WorkspaceReconcileCommand,
+    operationId: string,
+  ): void {
+    transaction(this.db, () => {
+      const stored = this.workspaceReconcileRequest(command);
+      if (stored && "receipt" in stored)
+        throw new DomainConflictError("Reconcile request already recorded");
+      this.db
+        .prepare(
+          "INSERT OR REPLACE INTO task_control_receipts (taskId, key, payloadHash, receiptJson, createdAt) VALUES (?, ?, ?, ?, ?)",
+        )
+        .run(
+          command.taskId,
+          command.key,
+          workspaceReconcileDigest(command),
+          JSON.stringify({ kind: "workspace-reconcile-pending", operationId }),
+          Date.now(),
+        );
+    });
+  }
+
+  /** Frees a reserved reconcile that refused or was held again, so its key may be resent. */
+  releaseWorkspaceReconcile(command: WorkspaceReconcileCommand): void {
+    this.db
+      .prepare(
+        "DELETE FROM task_control_receipts WHERE taskId = ? AND key = ? AND payloadHash = ? AND json_extract(receiptJson, '$.kind') = 'workspace-reconcile-pending'",
+      )
+      .run(command.taskId, command.key, workspaceReconcileDigest(command));
+  }
+
+  /** Records the receipt of the reserved reconcile once its operation completed or was released. */
+  completeWorkspaceReconcile(
+    command: WorkspaceReconcileCommand,
+    operation: {
+      operationId: string;
+      state: string;
+      completedAt: number | null;
+      repositories:
+        | {
+            repositoryId: string;
+            kind: "pushed" | "base" | "discarded";
+            commit: string;
+          }[]
+        | null;
+    },
+    at: number,
+  ): WorkspaceReconcileReceipt {
+    return transaction(this.db, () => {
+      const stored = this.workspaceReconcileRequest(command);
+      if (stored && "receipt" in stored) return stored.receipt;
+      if (stored?.pending.operationId !== operation.operationId)
+        throw new DomainConflictError("Reconcile request identity changed");
+      const completed = operation.state === "completed";
+      const receipt: WorkspaceReconcileReceipt = {
+        kind: "workspace-reconcile",
+        key: command.key,
+        recorded: true,
+        taskId: command.taskId,
+        workspaceId: command.workspaceId,
+        operationId: operation.operationId,
+        outcome: completed ? "completed" : "released",
+        at: z
+          .number()
+          .int()
+          .nonnegative()
+          .parse(completed ? operation.completedAt : at),
         repositories: (operation.repositories ?? []).map(
           ({ repositoryId, kind, commit }) => ({ repositoryId, kind, commit }),
         ),

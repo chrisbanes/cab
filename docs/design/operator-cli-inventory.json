@@ -1014,6 +1014,24 @@
       "gap": "Exercised through the in-process CLI and the operator API against a real loopback service with real local Git, not through the installed binary; no live journey."
     },
     {
+      "id": "task workspace-reconcile",
+      "kind": "command",
+      "area": "task",
+      "scenarios": ["CLI04"],
+      "evidence": [
+        "test/operator/operator-cli-workspace-reconcile.test.ts",
+        "test/workspaces/workspace-reconcile-command.test.ts",
+        "test/workspaces/workspace-removal-reconcile.test.ts"
+      ],
+      "effect": "Continues a removal held part way from its journal and readback: finishes it, or releases one that deleted nothing so the workspace is ready again, and prints the outcome with each repository's evidence (effect completed).",
+      "denial": "Anything it cannot prove preserved or already gone exits 4 with the service's named reason, no receipt and nothing deleted; a task without a held removal exits 4 with nothing sent; a read-only credential exits 3.",
+      "revision": "The command names the workspace generation the CLI read; the service refuses a replaced one.",
+      "retry": "A lost reply is reused by key and read back with operation get, sending nothing more; a refusal records nothing, so the same key may be resent.",
+      "observation": "synthetic",
+      "state": "bounded",
+      "gap": "Exercised through the in-process CLI and the operator API against a real loopback service with real local Git, not through the installed binary; no live journey."
+    },
+    {
       "id": "assignment get",
       "kind": "command",
       "area": "assignment",

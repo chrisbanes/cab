@@ -2234,6 +2234,8 @@ export const taskWorkspaceRecordsSchema = z
       })
       .strict()
       .nullable(),
+    /** The current workspace's removal that stopped part way, which `task.workspace.reconcile` continues. */
+    heldRemoval: z.object({ operationId: uuid }).strict().nullable().optional(),
   })
   .strict();
 export type TaskWorkspaceRecords = z.infer<typeof taskWorkspaceRecordsSchema>;
@@ -3942,6 +3944,16 @@ export const operatorCommandSchema = z.discriminatedUnion("type", [
       discardUnpushed: unpushedHeadsSchema.optional(),
     })
     .strict(),
+  // A generation fence, not safety evidence: cab re-derives every check from the journal and disk.
+  z
+    .object({
+      ...base,
+      type: z.literal("task.workspace.reconcile"),
+      taskId: uuid,
+      /** The workspace whose held removal the operator chose to reconcile. */
+      workspaceId: uuid,
+    })
+    .strict(),
   // Recovery: the inner service command plus its assignment scope.
   z
     .object({
@@ -5205,6 +5217,30 @@ export const commandReceiptSchema = z.discriminatedUnion("kind", [
     .strict(),
   z
     .object({
+      kind: z.literal("workspace-reconcile"),
+      key: uuid,
+      recorded: z.literal(true),
+      taskId: uuid,
+      workspaceId: uuid,
+      /** The held removal it continued. */
+      operationId: uuid,
+      /** Completed: the workspace is removed. Released: nothing had been deleted; it is ready again. */
+      outcome: z.enum(["completed", "released"]),
+      at: time,
+      /** Each repository's preservation proof when completed; empty when released. */
+      repositories: z.array(
+        z
+          .object({
+            repositoryId: z.string().min(1).max(512),
+            kind: z.enum(["pushed", "base", "discarded"]),
+            commit: z.string().regex(/^[0-9a-f]{40}$/),
+          })
+          .strict(),
+      ),
+    })
+    .strict(),
+  z
+    .object({
       kind: z.literal("recovery-adoption"),
       key: uuid,
       recorded: z.literal(true),
@@ -5890,6 +5926,7 @@ export const operationTypeSchema = z.enum([
   "recovery.conversation.replace",
   "task.comment.send",
   "task.workspace.remove",
+  "task.workspace.reconcile",
 ]);
 /** `project:<id>`, `profile:<id>`, `assignment:<id>`, `task:<id>`, `system:capacity` or `system:runtime:<harness>`; nothing else is a readable scope. */
 export const operationScopeSchema = z
