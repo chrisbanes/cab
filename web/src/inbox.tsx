@@ -1062,7 +1062,11 @@ export function Inbox({
               ) : selected?.kind === "runtime" ? (
                 <RuntimeDetail item={selected} />
               ) : selected?.kind === "workspace-maintenance" ? (
-                <WorkspaceMaintenanceDetail item={selected} />
+                <WorkspaceMaintenanceDetail
+                  client={client}
+                  session={session}
+                  item={selected}
+                />
               ) : selected ? (
                 <InterventionDetail
                   item={selected}

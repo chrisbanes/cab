@@ -101,8 +101,12 @@ project is writable, the Inbox has one Workspace maintenance item:
 3. A task link opens that task's page only; Back returns to the item with the Inbox
    filter and other drafts as they were. After a refusal, cab waits before trying the
    same workspace again: from 5 minutes, doubling to an hour, unless the task, its
-   delivery policy, a turn or a push changes first. Removing the workspace by hand acts
-   at once.
+   delivery policy, a turn or a push changes first. Each such workspace shows "Next
+   automatic retry TIME" and **Retry now**, which asks the next pass to try it again
+   at once, ignoring the wait; the pass still checks everything from current facts, and
+   a new refusal waits 5 minutes again. `cab inbox list` shows the same time, and
+   `cab task workspace-maintenance-retry TASK_ID` does the same. Removing the workspace
+   by hand acts at once.
 4. The next pass refreshes the same item. Once usage is within the limit, no expired
    workspace is refused and every workspace of unknown retention time is removed, it
    resolves; it cannot be dismissed. A recurrence

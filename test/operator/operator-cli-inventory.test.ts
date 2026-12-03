@@ -88,6 +88,7 @@ const documentedWrites = [
   "task resume",
   "task snooze",
   "task workspace-recheck",
+  "task workspace-maintenance-retry",
   "task workspace-remove",
   "project prepare-source",
   "project preview-source",

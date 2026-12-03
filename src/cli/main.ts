@@ -202,7 +202,9 @@ registered; it cannot be undone. A refusal for unpushed work lists each
 repository's HEAD; --discard-unpushed REPOSITORY=HEAD, once per listed
 repository, deletes exactly that work and is refused if any of it changed.
 Pushed branches, change requests, results and conversations remain, and a later
-turn gets a new workspace.`;
+turn gets a new workspace. task workspace-maintenance-retry asks automatic
+maintenance to try a refused trim or removal of the task's current workspace in
+its next pass, ignoring the backoff once.`;
 const PROJECT_NOTE = `Project lifecycle: project archive freezes a paused, drained project; project restore
 keeps it paused. project delete is irreversible and requires the inspected preview,
 exact name, version and digest. It can discard dirty, untracked and unpushed captured
@@ -403,6 +405,7 @@ export const OPTIONS = {
   "branch-prefix": { type: "string" },
   "branch-prefix-default": { type: "boolean" },
   "discard-unpushed": { type: "string", multiple: true },
+  "workspace-id": { type: "string" },
   "permitted-agents": { type: "string" },
   "global-limit": { type: "string" },
   "project-limit": { type: "string", multiple: true },

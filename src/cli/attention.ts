@@ -116,7 +116,7 @@ const maintenanceLines = (items: readonly InboxItem[]) =>
     .flatMap((i) =>
       i.kind === "workspace-maintenance" && i.blockers.length
         ? [
-            "\nWorkspace maintenance blockers (cab task get TASK_ID):",
+            "\nWorkspace maintenance blockers (cab task get TASK_ID; retry now: cab task workspace-maintenance-retry TASK_ID):",
             ...i.blockers.map(
               (b) =>
                 `  ${b.taskId}  ${oneLine(b.taskTitle, 40)}  workspace ${b.workspaceId}  ${
@@ -125,7 +125,7 @@ const maintenanceLines = (items: readonly InboxItem[]) =>
                     : b.reason === "clock-unknown"
                       ? `retention unknown: ${unknownRetentionText}; remove it with cab task workspace-remove ${b.taskId}`
                       : `retention: ${b.reasonText}`
-                }`,
+                }${b.retryAt === undefined ? "" : `; next retry ${new Date(b.retryAt).toISOString()}`}`,
             ),
             ...[moreBlockersText(i.moreBlockers)].flatMap((more) =>
               more ? [`  ${more}`] : [],

@@ -3912,6 +3912,15 @@ export const operatorCommandSchema = z.discriminatedUnion("type", [
       taskId: uuid,
     })
     .strict(),
+  // A generation fence, not safety evidence: the next maintenance pass re-derives every check.
+  z
+    .object({
+      ...base,
+      type: z.literal("task.workspace.maintenance.retry"),
+      taskId: uuid,
+      workspaceId: uuid,
+    })
+    .strict(),
   // A generation fence, not safety evidence: cab derives every removal check itself.
   z
     .object({
@@ -4768,6 +4777,8 @@ export const workspaceMaintenanceInboxItemSchema = z
             condition: z.enum(["disk-cap", "retention"]),
             reason: z.enum(workspaceMaintenanceReasons),
             reasonText: z.string().max(200),
+            /** When automatic maintenance next tries this refused effect, while it backs off. */
+            retryAt: time.optional(),
             /** The task page; it never opens the removal confirmation. */
             destination: z.string().max(512),
           })
@@ -5154,6 +5165,15 @@ export const commandReceiptSchema = z.discriminatedUnion("kind", [
       taskId: uuid,
       /** False when the workspace was already ready (a recorded no-op). */
       released: z.boolean(),
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal("workspace-maintenance-retry"),
+      key: uuid,
+      recorded: z.literal(true),
+      taskId: uuid,
+      workspaceId: uuid,
     })
     .strict(),
   z

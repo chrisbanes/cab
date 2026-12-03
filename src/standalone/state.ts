@@ -80,6 +80,10 @@ export type WorkspaceRecheckReceipt = Extract<
   CommandReceipt,
   { kind: "workspace-recheck" }
 >;
+export type WorkspaceMaintenanceRetryReceipt = Extract<
+  CommandReceipt,
+  { kind: "workspace-maintenance-retry" }
+>;
 export type WorkspaceRemoveReceipt = Extract<
   CommandReceipt,
   { kind: "workspace-remove" }
@@ -1310,6 +1314,56 @@ export class ExecutionState {
             type: "task.workspace.recheck",
             taskId: receipt.taskId,
           }),
+          JSON.stringify(receipt),
+          Date.now(),
+        );
+      return { receipt, replayed: false };
+    });
+  }
+
+  /** The stored receipt of a maintenance retry under this key; other content conflicts. */
+  workspaceMaintenanceRetryReplay(command: {
+    key: string;
+    taskId: string;
+    workspaceId: string;
+  }): WorkspaceMaintenanceRetryReceipt | undefined {
+    const id = z.string().uuid().parse(command.taskId);
+    const key = z.string().uuid().parse(command.key);
+    const stored = this.db
+      .prepare(
+        "SELECT payloadHash, receiptJson FROM task_control_receipts WHERE taskId = ? AND key = ?",
+      )
+      .get(id, key) as { payloadHash: string; receiptJson: string } | undefined;
+    if (!stored) return undefined;
+    if (stored.payloadHash !== maintenanceRetryDigest(command))
+      throw new DomainConflictError("Request key reused for other content");
+    return JSON.parse(stored.receiptJson) as WorkspaceMaintenanceRetryReceipt;
+  }
+
+  /** Records a maintenance retry request; a concurrent same-key record wins. */
+  recordWorkspaceMaintenanceRetry(command: {
+    key: string;
+    taskId: string;
+    workspaceId: string;
+  }): { receipt: WorkspaceMaintenanceRetryReceipt; replayed: boolean } {
+    return transaction(this.db, () => {
+      const stored = this.workspaceMaintenanceRetryReplay(command);
+      if (stored) return { receipt: stored, replayed: true };
+      const receipt: WorkspaceMaintenanceRetryReceipt = {
+        kind: "workspace-maintenance-retry",
+        key: command.key,
+        recorded: true,
+        taskId: command.taskId,
+        workspaceId: command.workspaceId,
+      };
+      this.db
+        .prepare(
+          "INSERT INTO task_control_receipts (taskId, key, payloadHash, receiptJson, createdAt) VALUES (?, ?, ?, ?, ?)",
+        )
+        .run(
+          receipt.taskId,
+          receipt.key,
+          maintenanceRetryDigest(command),
           JSON.stringify(receipt),
           Date.now(),
         );
@@ -7787,3 +7841,14 @@ const stopTargetSchema = z.object({
   requestedAt: z.number().int(),
   origin: z.enum(["operator", "shutdown"]),
 });
+
+function maintenanceRetryDigest(command: {
+  taskId: string;
+  workspaceId: string;
+}): string {
+  return materialDigest({
+    type: "task.workspace.maintenance.retry",
+    taskId: command.taskId,
+    workspaceId: command.workspaceId,
+  });
+}

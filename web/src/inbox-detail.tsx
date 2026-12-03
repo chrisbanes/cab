@@ -19,6 +19,7 @@ import { approvalActsOn } from "./delivery-presentation.js";
 import { clockLabel } from "./presentation.js";
 import { holdNotices, requestActionLabel } from "./inbox-presentation.js";
 import { QuestionResponse } from "./question-response.js";
+import { RetryMaintenance } from "./workspace-maintenance-retry.js";
 import { StartAgainAction } from "./task-restart.js";
 import { useOperatorResource } from "./resource.js";
 import { Alert } from "./ui/alert.js";
@@ -288,12 +289,17 @@ export function RuntimeDetail({ item }: { item: RuntimeInboxItem }) {
 }
 
 /**
- * The installation's maintenance item: each blocking workspace by task, with cab's reason. A
- * task's link opens its page only; the removal confirmation is never opened from here.
+ * The installation's maintenance item: each blocking workspace by task, with cab's reason, and for
+ * a refusal backing off its next automatic retry and Retry now. A task's link opens its page only;
+ * the removal confirmation is never opened from here.
  */
 export function WorkspaceMaintenanceDetail({
+  client,
+  session,
   item,
 }: {
+  client: OperatorClient;
+  session: Session;
   item: WorkspaceMaintenanceInboxItem;
 }) {
   type Blocker = WorkspaceMaintenanceInboxItem["blockers"][number];
@@ -339,6 +345,18 @@ export function WorkspaceMaintenanceDetail({
                       ? unknownRetentionText
                       : (maintenanceReasonLabels("item")[b.reason] ??
                         b.reasonText)}
+                    {b.retryAt !== undefined && (
+                      <>
+                        {` Next automatic retry ${clockLabel(b.retryAt)}.`}{" "}
+                        <RetryMaintenance
+                          client={client}
+                          session={session}
+                          taskId={b.taskId}
+                          taskTitle={b.taskTitle ?? `Item ${b.taskId}`}
+                          workspaceId={b.workspaceId}
+                        />
+                      </>
+                    )}
                   </li>
                 ))}
               </ul>

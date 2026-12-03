@@ -8,7 +8,7 @@ import {
   removalRecordText,
   trimRecordText,
 } from "../operator/workspace-maintenance-copy.js";
-import { uuidArg } from "./browse.js";
+import { optionalUuid, uuidArg } from "./browse.js";
 import { CliError } from "./connections.js";
 import { shellWord } from "./remedy.js";
 import { exactCommand } from "./configure.js";
@@ -20,6 +20,7 @@ import {
   writeOutput,
 } from "./task-write.js";
 import {
+  carryRetryFlags,
   chooseKey,
   optionalRequestId,
   sendCommand,
@@ -93,6 +94,64 @@ export const taskWorkspaceCommands = new Map<string, WriteCommand>([
             released
               ? "Admission and other holds still decide when the queued turn starts."
               : "The workspace was not held; nothing changed.",
+          ],
+        });
+      },
+    },
+  ],
+  [
+    "task workspace-maintenance-retry",
+    {
+      usage:
+        "task workspace-maintenance-retry TASK_ID [--workspace-id UUID] [--request-id UUID]",
+      positionals: 1,
+      flags: ["request-id", "workspace-id"],
+      async run(ctx) {
+        const taskId = uuidArg(ctx.positionals[2] ?? "", "TASK_ID");
+        const type = "task.workspace.maintenance.retry";
+        optionalRequestId(ctx.values);
+        // A retry of an unknown outcome names the generation it sent, so a replaced one still replays.
+        const sent = optionalUuid(ctx.values["workspace-id"], "--workspace-id");
+        const session = await connectWrite(ctx, TASK_WRITE);
+        // The read only names the current generation; the next pass re-derives every check.
+        const workspaceId =
+          sent ?? (await readTask(session, taskId)).data.workspace?.workspaceId;
+        if (!workspaceId)
+          throw new CliError(
+            "conflict",
+            "This task has no workspace to retry; nothing was sent.",
+          );
+        const command = { type, taskId, workspaceId };
+        const scope = `task:${taskId}`;
+        const { key, digest, reused } = await chooseKey(
+          ctx,
+          session,
+          { scope, type },
+          command,
+        );
+        const { receipt, request } = await sendCommand(ctx, session, {
+          scope,
+          type,
+          key,
+          digest,
+          resource: taskId,
+          command: exactCommand(command, key),
+          match: (r) =>
+            r.kind === "workspace-maintenance-retry" &&
+            r.taskId === taskId &&
+            r.workspaceId === workspaceId,
+        }).catch((error: unknown) =>
+          carryRetryFlags(error, key, `--workspace-id ${workspaceId}`),
+        );
+        return writeOutput({
+          request,
+          receipt,
+          reused,
+          effect: "saved",
+          summary: `Asked automatic maintenance to retry the workspace of task ${taskId}`,
+          lines: [["Workspace", workspaceId]],
+          notes: [
+            "The next maintenance pass tries it again, ignoring its backoff once, and decides from current facts.",
           ],
         });
       },

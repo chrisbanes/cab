@@ -60,6 +60,16 @@ export type MaintenanceOutcome =
   | { done: true }
   | { done: false; reason: MaintenanceRefusal };
 
+/** An outcome after backoff: a recorded or standing refusal carries its next retry time. */
+type Attempted =
+  | { done: true }
+  | {
+      done: false;
+      reason: MaintenanceRefusal;
+      retryAt?: number;
+      skipped?: true;
+    };
+
 /** What a pass decided an automatic effect from; the service re-derives it under its hold. */
 export interface MaintenanceExpectation {
   /** The pass's snapshot: only its identity and clock basis are compared, never trusted. */
@@ -289,6 +299,8 @@ export class WorkspaceMaintenance {
       delay: number;
     }
   >();
+  /** Workspaces whose next pass ignores their backoff once; taken at a pass's start. */
+  private readonly retryRequested = new Set<string>();
 
   constructor(private readonly options: WorkspaceMaintenanceOptions) {}
 
@@ -330,6 +342,16 @@ export class WorkspaceMaintenance {
       if (this.running === run) this.running = undefined;
     });
     return run;
+  }
+
+  /**
+   * Asks the next pass to ignore this workspace's backoff once; a refusal then backs off from
+   * the start again. A request made during a pass is taken by the pass that follows it.
+   */
+  retry(workspaceId: string): Promise<MaintenancePassReport | undefined> {
+    if (this.stopped) return Promise.resolve(undefined);
+    this.retryRequested.add(workspaceId);
+    return this.wake();
   }
 
   /** Stops new work and cancels a measurement; `settle` then drains the effect in flight. */
@@ -479,13 +501,20 @@ export class WorkspaceMaintenance {
     kind: "trim" | "remove",
     candidate: MaintenanceCandidate,
     now: number,
+    /** Effect keys whose backoff this pass ignores once; the first attempt consumes its key. */
+    manual: Set<string> | undefined,
     run: () => Promise<MaintenanceOutcome>,
-  ): Promise<MaintenanceOutcome & { skipped?: true }> {
+  ): Promise<Attempted> {
     const key = `${kind}:${candidate.workspaceId}`,
-      prior = this.refusals.get(key),
+      prior = manual?.delete(key) ? undefined : this.refusals.get(key),
       same = prior?.fingerprint === candidate.fingerprint;
     if (prior && same && now < prior.retryAt)
-      return { done: false, reason: prior.reason, skipped: true };
+      return {
+        done: false,
+        reason: prior.reason,
+        retryAt: prior.retryAt,
+        skipped: true,
+      };
     this.live();
     const outcome = await run();
     if (outcome.done) this.refusals.delete(key);
@@ -500,6 +529,7 @@ export class WorkspaceMaintenance {
         retryAt: now + delay,
         delay,
       });
+      return { ...outcome, retryAt: now + delay };
     }
     return outcome;
   }
@@ -507,6 +537,10 @@ export class WorkspaceMaintenance {
   private async pass(): Promise<MaintenancePassReport> {
     const { settings, host } = this.options;
     const now = this.now();
+    const manual = new Set(
+      [...this.retryRequested].flatMap((id) => [`trim:${id}`, `remove:${id}`]),
+    );
+    this.retryRequested.clear();
     const report: MaintenancePassReport = {
       removed: [],
       trimmed: [],
@@ -520,7 +554,14 @@ export class WorkspaceMaintenance {
       c: MaintenanceCandidate,
       condition: "disk-cap" | "retention",
       reason: WorkspaceMaintenanceReason,
-    ) => ({ taskId: c.taskId, workspaceId: c.workspaceId, condition, reason });
+      retryAt?: number,
+    ) => ({
+      taskId: c.taskId,
+      workspaceId: c.workspaceId,
+      condition,
+      reason,
+      ...(retryAt === undefined ? {} : { retryAt }),
+    });
     const isBlocker = (
       reason: MaintenanceRefusal,
     ): reason is WorkspaceMaintenanceReason => reason !== "eligibility-changed";
@@ -559,8 +600,8 @@ export class WorkspaceMaintenance {
           continue;
         }
         if (!due) continue;
-        const outcome = candidate.writable
-          ? await this.attempt("remove", candidate, now, () =>
+        const outcome: Attempted = candidate.writable
+          ? await this.attempt("remove", candidate, now, manual, () =>
               host.remove(candidate, due.trigger),
             )
           : { done: false as const, reason: "project-read-only" as const };
@@ -571,7 +612,9 @@ export class WorkspaceMaintenance {
             trigger: due.trigger,
           });
         else if (isBlocker(outcome.reason))
-          retention.push(blocker(candidate, "retention", outcome.reason));
+          retention.push(
+            blocker(candidate, "retention", outcome.reason, outcome.retryAt),
+          );
         await step();
       }
 
@@ -588,8 +631,12 @@ export class WorkspaceMaintenance {
           this.idleAttempted.get(candidate.workspaceId) === ended
         )
           continue;
-        const outcome = await this.attempt("trim", candidate, now, () =>
-          host.trim(candidate, "idle"),
+        const outcome = await this.attempt(
+          "trim",
+          candidate,
+          now,
+          undefined,
+          () => host.trim(candidate, "idle"),
         );
         // A refusal that may clear by itself (a running turn, a hold, changed facts) retries in
         // this epoch; success or any other refusal ends the epoch.
@@ -640,7 +687,10 @@ export class WorkspaceMaintenance {
           ),
         };
       } else if (over()) {
-        const refused = new Map<string, WorkspaceMaintenanceReason>();
+        const refused = new Map<
+          string,
+          { reason: WorkspaceMaintenanceReason; retryAt?: number | undefined }
+        >();
         // Workspaces whose facts changed under an effect: named by the next pass, not this one.
         const changed = new Set<string>();
         const ranked = () =>
@@ -654,7 +704,7 @@ export class WorkspaceMaintenance {
         const settle = async (
           candidate: MaintenanceCandidate,
           kind: "trim" | "remove",
-          outcome: MaintenanceOutcome & { skipped?: true },
+          outcome: Attempted,
         ) => {
           if (outcome.done)
             report[kind === "trim" ? "trimmed" : "removed"].push({
@@ -662,7 +712,10 @@ export class WorkspaceMaintenance {
               trigger: "disk",
             });
           else if (isBlocker(outcome.reason))
-            refused.set(candidate.workspaceId, outcome.reason);
+            refused.set(candidate.workspaceId, {
+              reason: outcome.reason,
+              retryAt: outcome.retryAt,
+            });
           else changed.add(candidate.workspaceId);
           if (!("skipped" in outcome)) {
             refresh();
@@ -681,14 +734,14 @@ export class WorkspaceMaintenance {
           )
             continue;
           if (!candidate.writable) {
-            refused.set(workspaceId, "project-read-only");
+            refused.set(workspaceId, { reason: "project-read-only" });
             continue;
           }
           const pressure = total();
           await settle(
             candidate,
             "trim",
-            await this.attempt("trim", candidate, now, () =>
+            await this.attempt("trim", candidate, now, manual, () =>
               host.trim(candidate, "disk", pressure),
             ),
           );
@@ -703,18 +756,18 @@ export class WorkspaceMaintenance {
           )
             continue;
           if (!removalOn(settings)) {
-            refused.set(workspaceId, "removal-off");
+            refused.set(workspaceId, { reason: "removal-off" });
             continue;
           }
           if (!candidate.writable) {
-            refused.set(workspaceId, "project-read-only");
+            refused.set(workspaceId, { reason: "project-read-only" });
             continue;
           }
           const pressure = total();
           await settle(
             candidate,
             "remove",
-            await this.attempt("remove", candidate, now, () =>
+            await this.attempt("remove", candidate, now, manual, () =>
               host.remove(candidate, "disk", pressure),
             ),
           );
@@ -729,22 +782,28 @@ export class WorkspaceMaintenance {
                   (sizes.get(c.workspaceId) ?? 1) > 0 &&
                   !changed.has(c.workspaceId),
               )
-              .map((c) =>
-                blocker(
+              .map((c) => {
+                const prior =
+                  sizes.get(c.workspaceId) === null ||
+                  c.lastTurnEndedAt === null
+                    ? undefined
+                    : refused.get(c.workspaceId);
+                return blocker(
                   c,
                   "disk-cap",
                   sizes.get(c.workspaceId) === null
                     ? "unmeasured"
                     : c.lastTurnEndedAt === null
                       ? "clock-unknown"
-                      : (refused.get(c.workspaceId) ??
+                      : (prior?.reason ??
                         (!c.writable
                           ? "project-read-only"
                           : c.terminal
                             ? "refused"
                             : "task-open")),
-                ),
-              ),
+                  prior?.retryAt,
+                );
+              }),
           };
         } else if (unmeasured().length) {
           // Effects brought known usage within the cap, but unknown usage leaves it unconfirmed.

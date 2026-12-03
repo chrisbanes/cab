@@ -21,9 +21,11 @@ import { WorkspaceLifecycleStore } from "../../src/core/workspace-lifecycle.js";
 import type { WorkspaceMaintenanceSettings } from "../../src/operator/workspace-maintenance-settings.js";
 import { claudeTemporaryBase } from "../../src/standalone/claude.js";
 import { OperatorApi } from "../../src/standalone/operator-api.js";
-import type {
-  StandaloneService,
-  StandaloneServiceOptions,
+import { DomainConflictError } from "../../src/core/domain-errors.js";
+import {
+  type StandaloneService,
+  type StandaloneServiceOptions,
+  WorkspaceMaintenanceRetryRefusedError,
 } from "../../src/standalone/service.js";
 import {
   type MaintenanceCandidate,
@@ -91,7 +93,10 @@ function fakeWorld(
     /** Bytes a trim leaves, by candidate number; default: unchanged. */
     trimmed?: Record<number, number>;
     /** Runs while an effect is in flight, as other service work may. */
-    during?: (call: string, list: MaintenanceCandidate[]) => void;
+    during?: (
+      call: string,
+      list: MaintenanceCandidate[],
+    ) => void | Promise<void>;
   } = {},
 ) {
   const list = [...candidates];
@@ -112,7 +117,7 @@ function fakeWorld(
     trigger: string,
   ): Promise<MaintenanceOutcome> => {
     calls.push(`${kind}:${trigger}:${number(c)}`);
-    options.during?.(calls.at(-1)!, list);
+    await options.during?.(calls.at(-1)!, list);
     const refused = options.refuse?.[`${kind}:${number(c)}`];
     if (refused) return refused;
     if (kind === "remove") {
@@ -629,6 +634,19 @@ test("refused candidates leave residual pressure named by one attention report",
       ["disk-cap", 6, "unpushed"],
     ],
   );
+  // Only a refusal backing off carries its next retry; unknown history is never retried.
+  assert.deepEqual(
+    attention.blockers.map((b) => b.retryAt),
+    [
+      30 * H + 5 * 60_000,
+      undefined,
+      30 * H + 5 * 60_000,
+      30 * H + 5 * 60_000,
+      undefined,
+      undefined,
+      30 * H + 5 * 60_000,
+    ],
+  );
   assert.equal(w.reports.length, 1);
 });
 
@@ -797,15 +815,16 @@ test("a refused removal on unchanged facts backs off, doubling to an hour, and r
   const base = 25 * H;
   for (const minute of [0, 1, 2]) {
     const report = await passAt(base + minute * 60_000);
-    // Skipped passes still name the blocker.
+    // Skipped passes still name the blocker and the same next retry.
     assert.deepEqual(
-      report?.attention?.blockers.map((b) => b.reason),
-      ["unpushed"],
+      report?.attention?.blockers.map((b) => [b.reason, b.retryAt]),
+      [["unpushed", base + 5 * 60_000]],
     );
   }
   assert.equal(w.calls.length, 1);
-  await passAt(base + 5 * 60_000);
+  const second = await passAt(base + 5 * 60_000);
   assert.equal(w.calls.length, 2);
+  assert.equal(second?.attention?.blockers[0]?.retryAt, base + 15 * 60_000);
   await passAt(base + 14 * 60_000);
   assert.equal(w.calls.length, 2, "the second wait is ten minutes");
   await passAt(base + 15 * 60_000);
@@ -814,6 +833,129 @@ test("a refused removal on unchanged facts backs off, doubling to an hour, and r
   w.list[0] = { ...w.list[0]!, fingerprint: "facts-2" };
   await passAt(base + 16 * 60_000);
   assert.equal(w.calls.length, 4);
+});
+
+test("a blocker not backing off has no retry time", async () => {
+  const w = fakeWorld(
+    [
+      candidate(1, { lastTurnEndedAt: 1 }),
+      candidate(2, {
+        terminal: true,
+        terminalAt: 0,
+        lastPushAt: 0,
+        writable: false,
+      }),
+    ],
+    { 1: 11 * GB },
+    { settings: { idleHours: "off" } },
+  );
+  w.clock.now = 25 * H;
+  const attention = (await w.make().wake())!.attention!;
+  assert.deepEqual(
+    attention.blockers.map((b) => [b.condition, b.reason, b.retryAt]),
+    [
+      ["retention", "project-read-only", undefined],
+      ["disk-cap", "task-open", undefined],
+    ],
+  );
+  assert.ok(attention.blockers.every((b) => !("retryAt" in b)));
+});
+
+test("a manual retry runs a backing-off effect in the next pass and restarts backoff from five minutes", async () => {
+  const w = fakeWorld(
+    [candidate(1, { terminal: true, terminalAt: 0, lastPushAt: 0 })],
+    {},
+    {
+      settings: { diskCapGb: "off" },
+      refuse: { "remove:1": { done: false, reason: "unpushed" } },
+    },
+  );
+  const m = w.make();
+  const base = 25 * H;
+  w.clock.now = base;
+  await m.wake();
+  // A first refusal backs off for 5 minutes; a second would wait 10.
+  w.clock.now = base + 5 * 60_000;
+  await m.wake();
+  assert.equal(w.calls.length, 2);
+  w.clock.now = base + 7 * 60_000;
+  const report = await m.retry(wid(1));
+  assert.equal(w.calls.length, 3, "retried before its retry time");
+  assert.equal(
+    report?.attention?.blockers[0]?.retryAt,
+    base + 12 * 60_000,
+    "backoff restarts from five minutes",
+  );
+  for (const minute of [8, 9, 11]) {
+    w.clock.now = base + minute * 60_000;
+    await m.wake();
+  }
+  assert.equal(w.calls.length, 3, "repeated wakes add no attempts");
+  w.clock.now = base + 12 * 60_000;
+  await m.wake();
+  assert.equal(w.calls.length, 4);
+});
+
+test("a manual retry ignores each effect's backoff once per pass, not for a second attempt in it", async () => {
+  // Past retention and over the cap: the pass may try removal for retention and for the cap.
+  const w = fakeWorld(
+    [
+      candidate(1, {
+        terminal: true,
+        terminalAt: 0,
+        lastPushAt: 0,
+        lastTurnEndedAt: 1,
+        trimmedSinceTurn: true,
+      }),
+    ],
+    { 1: 11 * GB },
+    {
+      settings: { idleHours: "off" },
+      refuse: { "remove:1": { done: false, reason: "unpushed" } },
+    },
+  );
+  const m = w.make();
+  w.clock.now = 25 * H;
+  await m.wake();
+  assert.deepEqual(w.calls, ["remove:delivered:1"]);
+  w.clock.now = 25 * H + 60_000;
+  await m.retry(wid(1));
+  assert.deepEqual(w.calls, ["remove:delivered:1", "remove:delivered:1"]);
+});
+
+test("a retry requested during a running pass is honoured by the following pass", async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  let m!: WorkspaceMaintenance;
+  let asked = false;
+  let requested: Promise<unknown> | undefined;
+  const w = fakeWorld(
+    [candidate(1, { terminal: true, terminalAt: 0, lastPushAt: 0 })],
+    {},
+    {
+      settings: { diskCapGb: "off" },
+      refuse: { "remove:1": { done: false, reason: "unpushed" } },
+      during: async () => {
+        if (asked) return;
+        asked = true;
+        // Let the pass register as running before asking, as a real effect's awaits do.
+        await new Promise((resolve) => setImmediate(resolve));
+        requested = m.retry(wid(1));
+        await gate;
+      },
+    },
+  );
+  m = w.make();
+  w.clock.now = 25 * H;
+  const first = m.wake();
+  while (!requested) await new Promise((resolve) => setImmediate(resolve));
+  release();
+  await first;
+  await requested;
+  // The running pass recorded a refusal; the request still ignores it once.
+  assert.equal(w.calls.length, 2);
+  await m.wake();
+  assert.equal(w.calls.length, 2);
 });
 
 test("service refusal text maps to fixed reason codes, never to its detail", () => {
@@ -1431,6 +1573,77 @@ test("one Inbox item names cap pressure and a refused expired removal, refreshes
     item.blockers.map((b) => b.reason),
     ["project-read-only"],
   );
+});
+
+test("Retry now tries a backing-off removal in the next pass, and is replayed and fenced by key and generation", async (t) => {
+  const w = await serviceWorld(t, { settings: { diskCapGb: "off" } });
+  const held = await w.task("Done but held");
+  finishTask(w.f.service, held.taskId);
+  w.writerHold(held.taskId);
+  const base = w.lifecycle().current(held.taskId)!.terminal!.at + 25 * H;
+  const retryAt = async () => {
+    const [item] = await w.maintenanceItems();
+    assert.ok(item?.kind === "workspace-maintenance");
+    return item.blockers.map((b) => [b.reason, b.retryAt]);
+  };
+  w.clock.at = base;
+  await w.pass();
+  assert.deepEqual(await retryAt(), [["unsettled", base + 5 * 60_000]]);
+  // Still held: the retry is refused again and backs off from five minutes, not ten.
+  const command = {
+    key: randomUUID(),
+    taskId: held.taskId,
+    workspaceId: held.binding.workspaceId,
+  };
+  w.clock.at = base + 60_000;
+  const receipt = w.f.service.retryWorkspaceMaintenance(command);
+  assert.deepEqual(receipt, {
+    kind: "workspace-maintenance-retry",
+    ...command,
+    recorded: true,
+  });
+  await w.pass();
+  assert.deepEqual(await retryAt(), [["unsettled", base + 6 * 60_000]]);
+  // A same-key replay returns the receipt and arms nothing: the next pass still backs off.
+  w.clock.at = base + 2 * 60_000;
+  assert.deepEqual(w.f.service.retryWorkspaceMaintenance(command), receipt);
+  await w.pass();
+  assert.deepEqual(await retryAt(), [["unsettled", base + 6 * 60_000]]);
+  assert.throws(
+    () =>
+      w.f.service.retryWorkspaceMaintenance({
+        ...command,
+        workspaceId: randomUUID(),
+      }),
+    DomainConflictError,
+  );
+  // A new key naming another workspace than the current one is refused, recording nothing.
+  assert.throws(
+    () =>
+      w.f.service.retryWorkspaceMaintenance({
+        ...command,
+        key: randomUUID(),
+        workspaceId: randomUUID(),
+      }),
+    WorkspaceMaintenanceRetryRefusedError,
+  );
+  // Released, a new retry removes it before its retry time.
+  w.releaseWriterHold(held.taskId);
+  w.clock.at = base + 3 * 60_000;
+  w.f.service.retryWorkspaceMaintenance({ ...command, key: randomUUID() });
+  await w.pass();
+  assert.equal(
+    w.f.service.taskWorkspaceRecords(held.taskId).binding?.state,
+    "archived",
+  );
+  assert.deepEqual(await w.maintenanceItems(), []);
+  // The removed generation is refused; the original key still replays its receipt.
+  assert.throws(
+    () =>
+      w.f.service.retryWorkspaceMaintenance({ ...command, key: randomUUID() }),
+    WorkspaceMaintenanceRetryRefusedError,
+  );
+  assert.deepEqual(w.f.service.retryWorkspaceMaintenance(command), receipt);
 });
 
 test("a finished workspace with legacy history is listed for manual removal and resolves once removed", async (t) => {
