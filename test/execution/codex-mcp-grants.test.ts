@@ -505,14 +505,7 @@ test("a review setting change whose reload fails before the unload still reloads
         "thread/resume",
       ],
     );
-    assert.equal(
-      (
-        thread.at(-1)?.params.config?.mcp_servers as
-          | { arr?: { default_tools_approval_mode?: string } }
-          | undefined
-      )?.arr?.default_tools_approval_mode,
-      "prompt",
-    );
+    assert.equal(arrMode(thread.at(-1)), "prompt");
   });
 });
 
@@ -528,7 +521,7 @@ test("a review setting change whose resume after the unload fails still reloads 
     writeFileSync(join(root, "resume-malformed-once"), "");
     await assert.rejects(
       runtime.resumeThread(threadId, [], settings(["arr"]), root),
-      /Expected string|invalid_type|thread/i,
+      /Expected string|invalid_type/i,
     );
     // Back to review: the setting the thread loaded with is unknown, so it reloads.
     await runtime.resumeThread(threadId, [], settings(["arr"], true), root);
@@ -567,7 +560,7 @@ test("a review setting change whose first resume loads an unloaded thread and fa
     writeFileSync(join(root, "resume-malformed-once"), "");
     await assert.rejects(
       runtime.resumeThread(threadId, [], settings(["arr"]), root),
-      /Expected string|invalid_type|thread/i,
+      /Expected string|invalid_type/i,
     );
     const before = requests().length;
     // Back to review: the setting the thread loaded with is unknown, so it reloads.
@@ -597,14 +590,7 @@ test("a granted thread whose loaded review setting is unknown is unloaded and re
       thread.map((r) => r.method),
       ["thread/start", "thread/resume", "thread/unsubscribe", "thread/resume"],
     );
-    assert.equal(
-      (
-        thread.at(-1)?.params.config?.mcp_servers as
-          | { arr?: { default_tools_approval_mode?: string } }
-          | undefined
-      )?.arr?.default_tools_approval_mode,
-      "prompt",
-    );
+    assert.equal(arrMode(thread.at(-1)), "prompt");
   });
 });
 

@@ -3058,7 +3058,8 @@ export class CodexRuntime implements Runtime {
     // From before the first resume of a changed setting (which may load an unloaded thread) until
     // the resume after the unload records the new one, the snapshot says unknown, so a retry
     // after any failed resume, listing or unload still reloads.
-    let applied = !reviewChanged;
+    // An unknown setting stays unknown until a reload records one, even with no grant to reload.
+    let applied = !reviewChanged && snapshot?.mcpReview !== "unknown";
     const recordedReview = (): { mcpReview?: true | "unknown" } =>
       !applied ? { mcpReview: "unknown" } : review ? { mcpReview: true } : {};
     const resume = () =>
