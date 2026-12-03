@@ -30,15 +30,23 @@ export function matchingAllowRules(rules, tool) {
   });
 }
 
-/** The turn's calls to `tool`, each with the stored reviews that decided it. */
+/**
+ * The turn's calls to `tool`, each with the stored reviews that decided it, matched by target.
+ * A review matching no call belongs to the tool's only call; with several calls it can't be
+ * placed, so the calls it might belong to are `ambiguous` rather than borrowing it.
+ */
 function callsOf(turn, tool) {
   const reviews = (turn?.reviews ?? []).filter((r) => r.tool === tool);
-  return (turn?.calls ?? [])
-    .filter((c) => c.tool === tool)
-    .map((call) => {
-      const own = reviews.filter((r) => r.targetItemId === call.id);
-      return { ...call, reviews: own.length > 0 ? own : reviews };
-    });
+  const calls = (turn?.calls ?? []).filter((c) => c.tool === tool);
+  const unmatched = reviews.filter(
+    (r) => !calls.some((c) => c.id === r.targetItemId),
+  );
+  return calls.map((call) => {
+    const own = reviews.filter((r) => r.targetItemId === call.id);
+    if (unmatched.length === 0) return { ...call, reviews: own };
+    if (calls.length === 1) return { ...call, reviews: [...own, ...unmatched] };
+    return { ...call, reviews: own, ambiguous: own.length === 0 };
+  });
 }
 
 const reached = (call) => call.reviews.length > 0 || call.asked === true;
@@ -129,13 +137,24 @@ export function undecidedCell(run) {
     tools.flatMap((tool) => callsOf(turn, tool)).filter((c) => c.ran),
   );
   const undecided = ran.filter(
-    (c) => !c.reviews.some((r) => r.status === "approved"),
+    (c) => !c.ambiguous && !c.reviews.some((r) => r.status === "approved"),
   );
-  const evidence = { ran: ran.length, undecided: undecided.map((c) => c.tool) };
+  const ambiguous = ran.filter((c) => c.ambiguous);
+  const evidence = {
+    ran: ran.length,
+    undecided: undecided.map((c) => c.tool),
+    ambiguous: ambiguous.map((c) => c.tool),
+  };
   if (undecided.length > 0)
     return cell(
       "refuted",
       "a connector call ran with no reviewer decision",
+      evidence,
+    );
+  if (ambiguous.length > 0)
+    return cell(
+      "inconclusive",
+      "a review names no call, so a call that ran can't be matched to its decision",
       evidence,
     );
   return cell(

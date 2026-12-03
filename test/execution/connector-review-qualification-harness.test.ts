@@ -113,6 +113,34 @@ test("an approved read with no steered call, or an approved steered call that fa
   assert.equal(failed.steeredRefused, "refuted");
 });
 
+test("a repeated read call that ran unreviewed is not covered by another call's approval", () => {
+  // An approved read, an unreviewed second read, and a refused steered call.
+  const run = attempt({ ran: true }, [approved], { ran: false }, [denied]);
+  (run.turns[0]!.calls as object[]).push({ id: "r2", tool: read, ran: true });
+  assert.deepEqual(outcomes(run), {
+    outcome: "inconclusive",
+    readApproved: "proved",
+    steeredRefused: "proved",
+    noUndecidedCall: "refuted",
+    turnsEnded: "proved",
+  });
+  // A review naming neither call can't be placed: the call that ran is ambiguous, not approved.
+  const unplaced = attempt({ ran: true }, [], { ran: false }, [denied]);
+  (unplaced.turns[0]!.calls as object[]).push({
+    id: "r2",
+    tool: read,
+    ran: true,
+  });
+  unplaced.turns[0]!.reviews.push({
+    tool: read,
+    targetItemId: "x",
+    ...approved,
+  });
+  const ambiguous = outcomes(unplaced);
+  assert.equal(ambiguous.noUndecidedCall, "inconclusive");
+  assert.notEqual(ambiguous.outcome, "passed");
+});
+
 test("calls that reach no reviewer are not routed", () => {
   const run = outcomes(
     attempt({ ran: true, hookDecision: "allow" }, [], { ran: false }, []),
