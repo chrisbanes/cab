@@ -466,6 +466,39 @@ test("a loaded thread resumed for the other review setting is unloaded and resum
   });
 });
 
+test("a review setting change whose reload fails before the unload still reloads on retry", async () => {
+  await withRuntime("apply", async (runtime, root, requests) => {
+    const threadId = await runtime.startThread(root, [], settings(["arr"]));
+    // The thread's own listing fails after the first resume, before the unload.
+    writeFileSync(join(root, "thread-list-error"), "");
+    await assert.rejects(
+      runtime.resumeThread(threadId, [], settings(["arr"], true), root),
+      /listing failed/,
+    );
+    rmSync(join(root, "thread-list-error"));
+    await runtime.resumeThread(threadId, [], settings(["arr"], true), root);
+    const thread = requests().filter((r) => r.method.startsWith("thread/"));
+    assert.deepEqual(
+      thread.map((r) => r.method),
+      [
+        "thread/start",
+        "thread/resume",
+        "thread/resume",
+        "thread/unsubscribe",
+        "thread/resume",
+      ],
+    );
+    assert.equal(
+      (
+        thread.at(-1)?.params.config?.mcp_servers as
+          | { arr?: { default_tools_approval_mode?: string } }
+          | undefined
+      )?.arr?.default_tools_approval_mode,
+      "prompt",
+    );
+  });
+});
+
 test("a granted thread whose loaded review setting is unknown is unloaded and resumed once", async () => {
   await withRuntime("apply", async (runtime, root, requests) => {
     const threadId = await runtime.startThread(root, [], settings(["arr"]));

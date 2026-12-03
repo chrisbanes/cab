@@ -3051,6 +3051,11 @@ export class CodexRuntime implements Runtime {
       ...mcpServerConfig(inventory, granted, review),
       ...(environment ? { "shell_environment_policy.set": environment } : {}),
     };
+    // Until the reload that applies a changed setting succeeds, the snapshot keeps the old one,
+    // so a retry after a failed listing or unload still reloads.
+    let applied = !reviewChanged;
+    const recordedReview = () =>
+      applied ? review : snapshot?.mcpReview === true;
     const resume = () =>
       this.request(
         "thread/resume",
@@ -3074,7 +3079,7 @@ export class CodexRuntime implements Runtime {
                   ? { scratchDirectory: snapshot.scratchDirectory }
                   : {}),
               ...(snapshot?.settings ? { settings: snapshot.settings } : {}),
-              ...(review ? { mcpReview: true as const } : {}),
+              ...(recordedReview() ? { mcpReview: true as const } : {}),
               tools: definitions,
             };
             this.threadSnapshots.set(threadId, nextSnapshot);
@@ -3088,7 +3093,7 @@ export class CodexRuntime implements Runtime {
               const { mcpReview: _previous, ...rest } = kept;
               this.threadSnapshots.set(threadId, {
                 ...rest,
-                ...(review ? { mcpReview: true as const } : {}),
+                ...(recordedReview() ? { mcpReview: true as const } : {}),
               });
             }
           }
@@ -3118,6 +3123,7 @@ export class CodexRuntime implements Runtime {
       z.object({})
         .passthrough()
         .parse(await this.request("thread/unsubscribe", { threadId }));
+      applied = true;
       await resume();
     }
     await this.requireGrantedMcpServers(threadId, inventory, granted);
