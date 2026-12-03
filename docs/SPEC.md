@@ -2262,7 +2262,8 @@ off. Outside `escalate-auto-review`, where the reviewer decides each call
 (`default_tools_approval_mode = "approve"`):
 Codex turns run with approval policy never, under which Codex refuses an MCP call that
 needs approval, so the grant is the approval. A per-tool `approval_mode` in the user's
-configuration still applies. With no grant a Codex turn gets no MCP server. cab then lists
+configuration still applies there; at `escalate-auto-review` cab sets each enabled tool's
+`approval_mode` to `prompt` as well, so a per-tool `approve` can't skip the reviewer. With no grant a Codex turn gets no MCP server. cab then lists
 the thread's servers and refuses the turn before it starts if the thread still offers a
 tool from a server that isn't granted, from a plugin or the apps server, or outside what
 that start or resume allowed from the listing (a tool that sends or deletes, or one the

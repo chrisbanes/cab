@@ -134,13 +134,24 @@ export function mcpServerConfig(
       servers[server.name] = { enabled: false };
     // `enabled_tools` only narrows: a tool the listing didn't show stays off. Without review a
     // turn's approval policy never asks, so Codex refuses an MCP call that needs approval; the
-    // grant is the approval. With review, each call goes to the turn's reviewer.
+    // grant is the approval. With review, each call goes to the turn's reviewer: each enabled
+    // tool's own approval mode is set too, since a user's per-tool `approve` outranks the default.
     else
       servers[server.name] = {
         enabled_tools: tools,
         default_tools_approval_mode: review
           ? connectorReviewApprovalMode
           : "approve",
+        ...(review
+          ? {
+              tools: Object.fromEntries(
+                tools.map((tool) => [
+                  tool,
+                  { approval_mode: connectorReviewApprovalMode },
+                ]),
+              ),
+            }
+          : {}),
       };
   }
   return {

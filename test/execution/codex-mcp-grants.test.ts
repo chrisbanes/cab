@@ -418,9 +418,12 @@ test("with reviewed connector calls a granted server asks for approval and still
           (r.params.config?.mcp_servers as { arr?: unknown } | undefined)?.arr,
       );
     // Codex's reviewer was not shown refusing a steered call, so the name rule holds (#1876).
+    // Each enabled tool's own mode is set too: a user's per-tool `approve` would outrank the
+    // server default and skip the reviewer.
     assert.deepEqual(reviewed, {
       enabled_tools: ["radarr_search"],
       default_tools_approval_mode: "prompt",
+      tools: { radarr_search: { approval_mode: "prompt" } },
     });
     // Without review the grant is the approval.
     assert.deepEqual(approved, {
