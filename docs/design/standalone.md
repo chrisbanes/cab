@@ -4,7 +4,7 @@ The service ownership decision is [ADR-1004](../adr/1004-standalone-service.md);
 one accountable agent per task follows
 [ADR-1039](../adr/1039-one-agent-per-task-behind-one-inbox.md). Runtime-specific contracts
 below require bounded evidence before dependent implementation. GitHub issues under
-[epic #649](https://github.com/chrisbanes/cab/issues/649) own delivery scope
+[epic #1799](https://github.com/chrisbanes/cab/issues/1799) own delivery scope
 and status.
 
 The service implements durable request admission, shared writer/capacity limits,

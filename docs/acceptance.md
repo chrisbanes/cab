@@ -1144,7 +1144,7 @@ run adds a record rather than rewriting an earlier one. The
 [local qualification report](evidence/s05-local-qualification.md) and the
 [release-candidate inventory](evidence/release-candidate-inventory.json) hold the
 per-scenario dispositions for A01–A30 and R01–R10. GitHub issues under
-[epic #649](https://github.com/chrisbanes/cab/issues/649) own delivery scope,
+[epic #1799](https://github.com/chrisbanes/cab/issues/1799) own delivery scope,
 sequencing and status; this plan owns the required evidence.
 
 Record every proof as passed, failed or unproved with its runtime/source identity,

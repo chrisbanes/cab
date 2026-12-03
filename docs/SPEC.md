@@ -19,7 +19,7 @@ qualified: access from an independent device, physical sleep/wake behaviour, fin
 operations and cutover still need evidence. Requirements below are product
 obligations, not passing acceptance claims; where a behaviour is unimplemented or
 unproved, it says so in place. See the [README](../README.md) for the current
-summary, [epic #649](https://github.com/chrisbanes/cab/issues/649) for delivery
+summary, [epic #1799](https://github.com/chrisbanes/cab/issues/1799) for delivery
 scope and status, and the [acceptance plan](acceptance.md) for required evidence.
 
 ## Purpose and scope

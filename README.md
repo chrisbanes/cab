@@ -83,7 +83,7 @@ what's happening and step in when needed.
 
 cab is a **TypeScript, Node.js and SQLite** service with **Codex App Server**
 executing agent turns. The first release targets macOS and a private web interface,
-using a separate cab login. [Epic #649](https://github.com/chrisbanes/cab/issues/649)
+using a separate cab login. [Epic #1799](https://github.com/chrisbanes/cab/issues/1799)
 owns delivery scope and status.
 
 **Implemented**
