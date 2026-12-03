@@ -149,6 +149,20 @@ test("the installation maintenance item lists blocking workspaces, links to thei
   assert.deepEqual(await pastRetention.getByRole("link").allTextContents(), [
     "Held done task",
   ]);
+  // Only a refusal backing off shows its next retry and offers Retry now.
+  await pastRetention
+    .getByText("Next automatic retry", { exact: false })
+    .waitFor();
+  const retry = pastRetention.getByRole("button", {
+    name: "Retry now",
+    exact: true,
+  });
+  await retry.waitFor();
+  assert.equal(
+    await overLimit.getByText("Next automatic retry", { exact: false }).count(),
+    0,
+  );
+  assert.equal(await overLimit.getByRole("button").count(), 0);
   await unknownRetention
     .getByRole("link", { name: "Legacy done task", exact: true })
     .waitFor();
@@ -189,17 +203,18 @@ test("the installation maintenance item lists blocking workspaces, links to thei
     .click();
   assert.equal(await optional.inputValue(), draft);
 
-  // The hold clears and the legacy workspace is removed by hand: the next pass removes the held
-  // workspace and the item refreshes in place.
+  // The hold clears and the legacy workspace is removed by hand. Retry now, before the refused
+  // removal's retry time, makes the next pass remove the held workspace; the item refreshes in
+  // place.
   const removed = await f.service.removeTaskWorkspace(legacy.taskId, "manual");
   assert.equal(removed.outcome, "cleaned", JSON.stringify(removed));
   f.seedPersistedState((db) =>
     db.prepare("DELETE FROM task_writer_holds WHERE taskId=?").run(held.taskId),
   );
-  // Past the refused removal's back-off.
-  clock.offset += 6 * 60_000;
-  await f.service.runWorkspaceMaintenance();
   await row.click();
+  await retry.click();
+  await pastRetention.getByText("Retry requested", { exact: false }).waitFor();
+  await f.service.runWorkspaceMaintenance();
   await page
     .getByRole("button", { name: "Refresh", exact: true })
     .first()
@@ -225,5 +240,5 @@ test("the installation maintenance item lists blocking workspaces, links to thei
   await page
     .getByText("This request has left the current queue.", { exact: false })
     .waitFor();
-  assert.deepEqual(commands, [], "nothing was sent from the maintenance item");
+  assert.equal(commands.length, 1, "only Retry now was sent");
 });
