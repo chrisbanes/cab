@@ -16,9 +16,9 @@ between any two writes, and the caller will retry or replay. Then check each rul
    `mcpReview` as `"unknown"` until the reload that applies it completes. Recording the new
    value first meant a failed reload made the retry skip the reload, and connector calls
    bypassed the reviewer. Likewise, `reconcileRemoval` in `src/standalone/workspaces.ts`
-   journals the proofs it collects (`resumeOperation`) before it resumes deletion. Without
-   that, removing one repository and failing on the next leaves the first with no proof
-   to reconcile.
+   journals the proofs it collects (`resumeOperation` in `src/core/workspace-lifecycle.ts`)
+   before it resumes deletion. Without that, removing one repository and failing on the
+   next leaves the first with no proof to reconcile.
 
 2. **A keyed or idempotent replay resends exactly what the first attempt sent.**
    Never rebuild the payload from current state. If the payload depends on state that
@@ -30,7 +30,7 @@ between any two writes, and the caller will retry or replay. Then check each rul
 3. **Recovery and reconcile check the world again; they don't trust the journal alone.**
    A journal says what cab did, not what is true now. Read back each target, even one the
    journal marks succeeded, and handle it reappearing.
-   _Example:_ `reconcileRemoval` releases the Claude sandbox base and reads it back in any
+   _Example:_ `reconcileRemoval` releases the Claude temporary base and reads it back in any
    journal state, as `docs/SPEC.md` requires. Skipping a base journaled "succeeded" missed a
    base that had reappeared.
 
