@@ -891,6 +891,7 @@ test("inbox list prints the installation maintenance item with each blocking tas
         workspaceId,
         condition: "disk-cap",
         reason: "uncommitted",
+        retryAt: Date.UTC(2026, 0, 2, 3, 4, 5),
       },
       {
         taskId: q.taskId,
@@ -912,11 +913,21 @@ test("inbox list prints the installation maintenance item with each blocking tas
     ),
     human.out,
   );
+  assert.match(
+    human.out,
+    new RegExp(
+      `workspace ${workspaceId}  disk limit: [^\n]*; next retry 2026-01-02T03:04:05\\.000Z\n`,
+    ),
+  );
   assert.ok(
     human.out.includes(
-      `workspace ${unknownId}  retention unknown: Its delivered time predates cab's records, so retention never removes it; remove it with cab task workspace-remove ${q.taskId}`,
+      `workspace ${unknownId}  retention unknown: Its delivered time predates cab's records, so retention never removes it; remove it with cab task workspace-remove ${q.taskId}\n`,
     ),
     human.out,
+  );
+  assert.match(
+    human.out,
+    /retry now: cab task workspace-maintenance-retry TASK_ID/,
   );
   const r = await cli("ro", [
     "inbox",

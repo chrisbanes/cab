@@ -979,6 +979,23 @@
       "gap": "Exercised through the in-process CLI and the operator API against a real loopback service with a controlled Git executable, not through the installed binary; no live journey."
     },
     {
+      "id": "task workspace-maintenance-retry",
+      "kind": "command",
+      "area": "task",
+      "scenarios": ["CLI04"],
+      "evidence": [
+        "test/operator/operator-cli-workspace-maintenance-retry.test.ts",
+        "test/workspaces/workspace-maintenance.test.ts"
+      ],
+      "effect": "Asks the next automatic maintenance pass to try a refused trim or removal of the task's current workspace, ignoring its backoff once (effect saved); the pass re-derives every check and a new refusal backs off from five minutes.",
+      "denial": "A task without a workspace exits 4 with nothing sent; a replaced workspace generation or stopped maintenance exits 4 with nothing recorded; a read-only credential exits 3.",
+      "revision": "The command names the workspace generation the CLI read; the service refuses a replaced one.",
+      "retry": "A rerun with the same key replays the receipt and does not wake maintenance again.",
+      "observation": "synthetic",
+      "state": "bounded",
+      "gap": "Exercised through the in-process CLI and the operator API against a real loopback service, not through the installed binary; no live journey."
+    },
+    {
       "id": "task workspace-remove",
       "kind": "command",
       "area": "task",

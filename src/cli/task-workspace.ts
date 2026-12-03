@@ -99,6 +99,59 @@ export const taskWorkspaceCommands = new Map<string, WriteCommand>([
     },
   ],
   [
+    "task workspace-maintenance-retry",
+    {
+      usage: "task workspace-maintenance-retry TASK_ID [--request-id UUID]",
+      positionals: 1,
+      flags: ["request-id"],
+      async run(ctx) {
+        const taskId = uuidArg(ctx.positionals[2] ?? "", "TASK_ID");
+        const type = "task.workspace.maintenance.retry";
+        optionalRequestId(ctx.values);
+        const session = await connectWrite(ctx, TASK_WRITE);
+        // The read only names the current generation; the next pass re-derives every check.
+        const workspaceId = (await readTask(session, taskId)).data.workspace
+          ?.workspaceId;
+        if (!workspaceId)
+          throw new CliError(
+            "conflict",
+            "This task has no workspace to retry; nothing was sent.",
+          );
+        const command = { type, taskId, workspaceId };
+        const scope = `task:${taskId}`;
+        const { key, digest, reused } = await chooseKey(
+          ctx,
+          session,
+          { scope, type },
+          command,
+        );
+        const { receipt, request } = await sendCommand(ctx, session, {
+          scope,
+          type,
+          key,
+          digest,
+          resource: taskId,
+          command: exactCommand(command, key),
+          match: (r) =>
+            r.kind === "workspace-maintenance-retry" &&
+            r.taskId === taskId &&
+            r.workspaceId === workspaceId,
+        });
+        return writeOutput({
+          request,
+          receipt,
+          reused,
+          effect: "saved",
+          summary: `Asked automatic maintenance to retry the workspace of task ${taskId}`,
+          lines: [["Workspace", workspaceId]],
+          notes: [
+            "The next maintenance pass tries it again, ignoring its backoff once, and decides from current facts.",
+          ],
+        });
+      },
+    },
+  ],
+  [
     "task workspace-remove",
     {
       usage:

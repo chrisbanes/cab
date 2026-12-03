@@ -21,9 +21,11 @@ import { WorkspaceLifecycleStore } from "../../src/core/workspace-lifecycle.js";
 import type { WorkspaceMaintenanceSettings } from "../../src/operator/workspace-maintenance-settings.js";
 import { claudeTemporaryBase } from "../../src/standalone/claude.js";
 import { OperatorApi } from "../../src/standalone/operator-api.js";
-import type {
-  StandaloneService,
-  StandaloneServiceOptions,
+import { DomainConflictError } from "../../src/core/domain-errors.js";
+import {
+  type StandaloneService,
+  type StandaloneServiceOptions,
+  WorkspaceMaintenanceRetryRefusedError,
 } from "../../src/standalone/service.js";
 import {
   type MaintenanceCandidate,
@@ -1544,6 +1546,67 @@ test("one Inbox item names cap pressure and a refused expired removal, refreshes
     item.blockers.map((b) => b.reason),
     ["project-read-only"],
   );
+});
+
+test("Retry now tries a backing-off removal in the next pass, and is replayed and fenced by key and generation", async (t) => {
+  const w = await serviceWorld(t, { settings: { diskCapGb: "off" } });
+  const held = await w.task("Done but held");
+  finishTask(w.f.service, held.taskId);
+  w.writerHold(held.taskId);
+  const base = w.lifecycle().current(held.taskId)!.terminal!.at + 25 * H;
+  const retryAt = async () => {
+    const [item] = await w.maintenanceItems();
+    assert.ok(item?.kind === "workspace-maintenance");
+    return item.blockers.map((b) => [b.reason, b.retryAt]);
+  };
+  w.clock.at = base;
+  await w.pass();
+  assert.deepEqual(await retryAt(), [["unsettled", base + 5 * 60_000]]);
+  // Still held: the retry is refused again and backs off from five minutes, not ten.
+  const command = {
+    key: randomUUID(),
+    taskId: held.taskId,
+    workspaceId: held.binding.workspaceId,
+  };
+  w.clock.at = base + 60_000;
+  const receipt = w.f.service.retryWorkspaceMaintenance(command);
+  assert.deepEqual(receipt, {
+    kind: "workspace-maintenance-retry",
+    ...command,
+    recorded: true,
+  });
+  await w.pass();
+  assert.deepEqual(await retryAt(), [["unsettled", base + 6 * 60_000]]);
+  // A same-key replay returns the receipt and arms nothing: the next pass still backs off.
+  w.clock.at = base + 2 * 60_000;
+  assert.deepEqual(w.f.service.retryWorkspaceMaintenance(command), receipt);
+  await w.pass();
+  assert.deepEqual(await retryAt(), [["unsettled", base + 6 * 60_000]]);
+  assert.throws(
+    () =>
+      w.f.service.retryWorkspaceMaintenance({
+        ...command,
+        workspaceId: randomUUID(),
+      }),
+    DomainConflictError,
+  );
+  // Released, a new retry removes it before its retry time.
+  w.releaseWriterHold(held.taskId);
+  w.clock.at = base + 3 * 60_000;
+  w.f.service.retryWorkspaceMaintenance({ ...command, key: randomUUID() });
+  await w.pass();
+  assert.equal(
+    w.f.service.taskWorkspaceRecords(held.taskId).binding?.state,
+    "archived",
+  );
+  assert.deepEqual(await w.maintenanceItems(), []);
+  // The removed generation is refused; the original key still replays its receipt.
+  assert.throws(
+    () =>
+      w.f.service.retryWorkspaceMaintenance({ ...command, key: randomUUID() }),
+    WorkspaceMaintenanceRetryRefusedError,
+  );
+  assert.deepEqual(w.f.service.retryWorkspaceMaintenance(command), receipt);
 });
 
 test("a finished workspace with legacy history is listed for manual removal and resolves once removed", async (t) => {

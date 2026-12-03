@@ -314,6 +314,7 @@ import { retainedReviewAnchorStageRequestSchema } from "./retained-evidence.js";
 import {
   RuntimeConfigurationRefusedError,
   type StandaloneService,
+  WorkspaceMaintenanceRetryRefusedError,
   WorkspaceRecheckRefusedError,
   WorkspaceRemovalRefusedError,
   withoutWithdrawn,
@@ -10724,6 +10725,24 @@ export class OperatorApi {
               : message.length <= 256
                 ? message
                 : `${message.slice(0, 255)}…`,
+          );
+        }
+      }
+      if (c.type === "task.workspace.maintenance.retry") {
+        this.requireTask(c.taskId);
+        try {
+          return commandReceiptSchema.parse(
+            this.service.retryWorkspaceMaintenance(c),
+          );
+        } catch (error) {
+          if (!(error instanceof WorkspaceMaintenanceRetryRefusedError))
+            throw error;
+          throw new OperatorApiError(
+            409,
+            "conflict",
+            undefined,
+            undefined,
+            error.message,
           );
         }
       }

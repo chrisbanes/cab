@@ -385,6 +385,7 @@ import {
   type StartAgainReceipt,
   type StopTarget,
   type TaskControlReceipt,
+  type WorkspaceMaintenanceRetryReceipt,
   type WorkspaceRecheckReceipt,
   type WorkspaceRemoveReceipt,
   type TaskResetReceipt,
@@ -632,6 +633,14 @@ export class WorkspaceRecheckRefusedError extends Error {
   constructor(message: string) {
     super(message);
     this.name = "WorkspaceRecheckRefusedError";
+  }
+}
+
+/** A maintenance retry refused before recording anything: a stale or absent generation. */
+export class WorkspaceMaintenanceRetryRefusedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "WorkspaceMaintenanceRetryRefusedError";
   }
 }
 
@@ -6770,6 +6779,40 @@ export class StandaloneService {
       this.observeBackgroundFailure(generation, "domain-wake", () =>
         this.wakeScheduler(0, generation),
       );
+    return receipt;
+  }
+
+  /**
+   * Receipted request for the next maintenance pass to ignore this workspace's backoff once. It
+   * runs no effect itself: the pass decides again from current facts.
+   */
+  retryWorkspaceMaintenance(command: {
+    key: string;
+    taskId: string;
+    workspaceId: string;
+  }): WorkspaceMaintenanceRetryReceipt {
+    this.domain().task(command.taskId);
+    const { state, workspaceBindings } = this.started();
+    const prior = state.workspaceMaintenanceRetryReplay(command);
+    if (prior) return prior;
+    const binding = workspaceBindings.get(command.taskId);
+    if (
+      !binding ||
+      binding.state === "archived" ||
+      binding.workspaceId !== command.workspaceId
+    )
+      throw new WorkspaceMaintenanceRetryRefusedError(
+        "This is not the task's current workspace.",
+      );
+    const maintenance = this.maintenance;
+    if (!maintenance)
+      throw new WorkspaceMaintenanceRetryRefusedError(
+        "Automatic workspace maintenance is not running.",
+      );
+    const { receipt, replayed } =
+      state.recordWorkspaceMaintenanceRetry(command);
+    // Post-commit; a pass reports its own failures.
+    if (!replayed) void maintenance.retry(command.workspaceId);
     return receipt;
   }
 

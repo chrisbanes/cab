@@ -1432,7 +1432,20 @@ In order, it:
 A refused trim or removal is not tried again while its task version, delivery policy,
 last turn end and last push are unchanged: it waits 5 minutes, then twice as long after
 each further refusal, up to an hour, and is still listed meanwhile. A changed fact or a
-service restart retries it at once.
+service restart retries it at once. The Workspace maintenance Inbox item and
+`cab inbox list` show each such blocker's next automatic retry time; a blocker no
+refusal produced (an open task, removal off, a read-only project, an unmeasured size or
+an unknown time) has none.
+
+**Retry now** (`task.workspace.maintenance.retry`, `cab task
+workspace-maintenance-retry TASK_ID`) asks the next pass to try the task's current
+workspace generation again, ignoring its backoff once; a request made during a pass is
+taken by the pass that follows. The pass decides and runs every effect as usual, from
+current facts; the command adds no trim or removal path and records no safety fact. A
+refusal in that pass backs off from 5 minutes again. The command names the workspace it
+targets and is refused when that is not the task's current, unremoved workspace or
+when automatic maintenance is not running; a same-key replay returns the original
+receipt, even after the workspace is replaced, and wakes nothing.
 
 Disk usage is the allocated bytes of each task workspace root and its Claude temporary
 base, measured in a worker thread that has only the paths: links are not followed and
