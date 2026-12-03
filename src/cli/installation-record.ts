@@ -120,7 +120,7 @@ export type InstallRecord = z.infer<typeof recordSchema>;
 
 /**
  * The steps that remove a LaunchDaemon left by an earlier release, then install the LaunchAgent.
- * cab never runs the sudo steps. `options` are the service options the cab steps must repeat;
+ * The CLI never runs the sudo steps. `options` are the service options the `cab` steps repeat;
  * `remains` drops a sudo step whose job or plist is already gone.
  */
 export function daemonRemovalSteps(
@@ -143,7 +143,7 @@ export function daemonRemovalSteps(
 
 /** Why a LaunchDaemon install is refused; the removal steps follow it. */
 export const daemonRefusal = (label: string) =>
-  `${label} is a LaunchDaemon install from an earlier release; cab now installs only the LaunchAgent, which starts after you log in. Nothing was changed. Remove the LaunchDaemon, then install the LaunchAgent`;
+  `${label} is a LaunchDaemon install from an earlier release; this release installs only the LaunchAgent, which starts after you log in. Nothing was changed. Remove the LaunchDaemon, then install the LaunchAgent`;
 
 /** The label of a LaunchDaemon install record under the default state directory, if any. */
 export async function daemonInstallLabel(

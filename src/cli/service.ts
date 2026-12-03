@@ -295,7 +295,7 @@ export type ServiceOptions = {
   agentsDir: string;
   /** Where an earlier release installed a LaunchDaemon plist; /Library/LaunchDaemons, set only by the CLI and tests. */
   daemonsDir: string;
-  /** The --state-dir, --log-dir, --launch-agents-dir and --label words the command was given; printed cab steps repeat them. */
+  /** The --state-dir, --log-dir, --launch-agents-dir and --label words the command was given; printed `cab` steps repeat them. */
   repeatOptions?: string[] | undefined;
   label: string;
   port: number;
@@ -2067,7 +2067,7 @@ async function uninstallServiceLocked(
 }
 
 /**
- * A LaunchDaemon from an earlier release is stopped and removed with sudo, which cab never
+ * A LaunchDaemon from an earlier release is stopped and removed with sudo, which the CLI never
  * runs: print the steps for what is still loaded or installed, and drop the record only once
  * both are gone and nothing serves its port.
  */

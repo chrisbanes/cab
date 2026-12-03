@@ -224,12 +224,21 @@ test("doctor refuses a LaunchDaemon install from an earlier release with the ste
   const s = await startCliService(t);
   const read = await s.issue("read", "doctor");
   const h = await loggedIn(t, s.origin, read.token);
-  const result = await h.run(["doctor", "--output", "json"], {
-    env: { CAB_CLI_CONFIG_DIR: h.configDir, HOME: daemonHome(t, "daemon") },
-  });
+  const env = {
+    CAB_CLI_CONFIG_DIR: h.configDir,
+    HOME: daemonHome(t, "daemon"),
+  };
+  const json = await h.run(["doctor", "--output", "json"], { env });
+  assert.equal(json.code, 7, json.err);
+  assert.equal(json.json().error.code, "unsupported-service");
+  assert.match(
+    json.json().error.message,
+    /LaunchDaemon install from an earlier release/,
+  );
+  // The human form carries the steps on its Fix line, and no doctor data.
+  const result = await h.run(["doctor"], { env });
   assert.equal(result.code, 7, result.err);
   assert.equal(result.out, "");
-  assert.match(result.err, /unsupported-service|unsupported/);
   const fix = result.err.match(/^Fix: (.*)$/m)?.[1] ?? "";
   for (const step of [
     "sudo /bin/launchctl bootout system/local.cab.service",
