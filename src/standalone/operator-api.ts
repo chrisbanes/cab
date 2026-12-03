@@ -2173,7 +2173,9 @@ export class OperatorApi {
       capacity,
       uncertainty:
         selections.some((s) => s.record?.holds.uncertainty) ||
-        this.service.uncertainAssignmentsForTask(String(task.id)).length > 0,
+        this.service.heldWriterWorkForTask(String(task.id), {
+          recoveryIdentity: true,
+        }).length > 0,
       task:
         Boolean(this.service.taskHold(String(task.id))) ||
         selections.some((s) => s.record?.holds.task),

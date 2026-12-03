@@ -360,3 +360,20 @@ test("a stale present verdict stops counting once another route frees the work",
   );
   assert.notEqual(listing.refusal, "live-turn");
 });
+
+test("held writer work without a recovery identity counts only when the identity join is not required", async (t) => {
+  const w = await closedWorld(t);
+  await w.restart();
+  const held = [{ workId: w.g.workId, assignmentId: w.g.assignmentId }];
+  const query = (recoveryIdentity?: boolean) =>
+    w.service
+      .heldWriterWorkForTask(w.g.taskId, { recoveryIdentity })
+      .map((row) => ({ ...row }));
+  assert.deepEqual(query(), held);
+  assert.deepEqual(query(true), held);
+  w.db()
+    .prepare("DELETE FROM execution_recovery_identities WHERE workId=?")
+    .run(w.g.workId);
+  assert.deepEqual(query(), held);
+  assert.deepEqual(query(true), []);
+});

@@ -2200,15 +2200,20 @@ export class ExecutionState {
     );
   }
 
-  /** Held work that still holds a writer admission, which `uncertainAssignmentsForTask` counts. */
+  /**
+   * Held work that still holds a writer admission. With `recoveryIdentity`, only work with a
+   * recovery identity counts: the open-task rule, which leaves legacy held work without one idle.
+   */
   heldWriterWorkForTask(
     taskId: string,
+    options?: { recoveryIdentity?: boolean },
   ): Array<{ workId: string; assignmentId: string }> {
     return this.db
       .prepare(`SELECT DISTINCT intent.workId, binding.assignmentId
       FROM task_writer_admissions admission
       JOIN execution_intents intent ON intent.workId = admission.workId
       JOIN task_execution_bindings binding ON binding.workId = intent.workId
+      ${options?.recoveryIdentity ? "JOIN execution_recovery_identities identity ON identity.workId = intent.workId" : ""}
       WHERE binding.taskId = ? AND intent.state = 'held'
       ORDER BY intent.rowid`)
       .all(taskId) as Array<{ workId: string; assignmentId: string }>;
@@ -5408,19 +5413,6 @@ export class ExecutionState {
       taskId,
       alsoWorkId ?? null,
     );
-  }
-
-  /** Assignments with held writer ownership, without loading retained execution history. */
-  uncertainAssignmentsForTask(taskId: string): string[] {
-    const rows = this.db
-      .prepare(`SELECT DISTINCT binding.assignmentId
-      FROM task_writer_admissions admission
-      JOIN execution_intents intent ON intent.workId=admission.workId
-      JOIN task_execution_bindings binding ON binding.workId=intent.workId
-      JOIN execution_recovery_identities identity ON identity.workId=intent.workId
-      WHERE binding.taskId=? AND intent.state='held'`)
-      .all(taskId) as Array<{ assignmentId: string }>;
-    return rows.map((row) => row.assignmentId);
   }
 
   /**

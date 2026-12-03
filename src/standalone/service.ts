@@ -3470,8 +3470,11 @@ export class StandaloneService {
     return this.started().state.recoveryForTask(taskId, alsoWorkId);
   }
 
-  uncertainAssignmentsForTask(taskId: string): string[] {
-    return this.started().state.uncertainAssignmentsForTask(taskId);
+  heldWriterWorkForTask(
+    taskId: string,
+    options?: { recoveryIdentity?: boolean },
+  ): Array<{ workId: string; assignmentId: string }> {
+    return this.started().state.heldWriterWorkForTask(taskId, options);
   }
 
   powerStatus() {
@@ -5388,7 +5391,11 @@ export class StandaloneService {
     if (this.hasNonStopTaskHold(taskId))
       held.push(`task hold: ${this.nonStopTaskHoldReason(taskId)}`);
     if (!held.length)
-      for (const id of this.uncertainAssignmentsForTask(taskId)) {
+      for (const id of new Set(
+        this.heldWriterWorkForTask(taskId, { recoveryIdentity: true }).map(
+          (w) => w.assignmentId,
+        ),
+      )) {
         const assignment = assignments.find((a) => a.id === id);
         held.push(
           assignment
