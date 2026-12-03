@@ -38,7 +38,7 @@ function fakeAppServer(
   writeFileSync(
     executable,
     String.raw`#!/usr/bin/env node
-import { appendFileSync, existsSync } from "node:fs";
+import { appendFileSync, existsSync, unlinkSync } from "node:fs";
 import { createInterface } from "node:readline";
 const all = [
   { name: "arr", pluginId: null, tools: Object.fromEntries(${JSON.stringify(arrTools)}.map((tool) => [tool, {}])) },
@@ -97,6 +97,11 @@ for await (const line of createInterface({ input: process.stdin })) {
     const id = "thread-" + ++started;
     loaded.set(id, offered(config));
     write({ id: m.id, result: thread(id) });
+  } else if (m.method === "thread/resume" && !loaded.has(m.params.threadId) && flag("resume-malformed-once")) {
+    // Loads the thread, then answers with a result the client refuses.
+    loaded.set(m.params.threadId, offered(config));
+    unlinkSync(${JSON.stringify(root)} + "/resume-malformed-once");
+    write({ id: m.id, result: { thread: { id: 7 } } });
   } else if (m.method === "thread/resume") {
     if (!loaded.has(m.params.threadId)) loaded.set(m.params.threadId, offered(config));
     write({ id: m.id, result: thread(m.params.threadId) });
@@ -495,6 +500,38 @@ test("a review setting change whose reload fails before the unload still reloads
           | undefined
       )?.arr?.default_tools_approval_mode,
       "prompt",
+    );
+  });
+});
+
+test("a review setting change whose resume after the unload fails still reloads on retry", async () => {
+  await withRuntime("apply", async (runtime, root, requests) => {
+    const threadId = await runtime.startThread(
+      root,
+      [],
+      settings(["arr"], true),
+    );
+    // Leaving review: the unload succeeds, and the thread loads with approved servers, but the
+    // client refuses the resume's answer.
+    writeFileSync(join(root, "resume-malformed-once"), "");
+    await assert.rejects(
+      runtime.resumeThread(threadId, [], settings(["arr"]), root),
+    );
+    // Back to review: the setting the thread loaded with is unknown, so it reloads.
+    await runtime.resumeThread(threadId, [], settings(["arr"], true), root);
+    assert.deepEqual(
+      requests()
+        .map((r) => r.method)
+        .filter((method) => method.startsWith("thread/")),
+      [
+        "thread/start",
+        "thread/resume",
+        "thread/unsubscribe",
+        "thread/resume",
+        "thread/resume",
+        "thread/unsubscribe",
+        "thread/resume",
+      ],
     );
   });
 });

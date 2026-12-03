@@ -329,8 +329,11 @@ interface RuntimeThreadSettings {
 
 interface RuntimeThreadSnapshot {
   scratchDirectory?: string;
-  /** Loaded with granted servers that ask the reviewer (`RuntimeTurnSettings.mcpReview`). */
-  mcpReview?: true;
+  /**
+   * Loaded with granted servers that ask the reviewer (`RuntimeTurnSettings.mcpReview`), or
+   * `unknown` while a reload to change that is pending; absent, they approve calls.
+   */
+  mcpReview?: true | "unknown";
   tools?: readonly RuntimeToolDefinition[];
   settings?: RuntimeThreadSettings;
 }
@@ -3040,10 +3043,11 @@ export class CodexRuntime implements Runtime {
     const granted = settings?.mcpServers ?? [];
     const review = settings?.mcpReview === true;
     // A loaded thread keeps its servers' approval mode, so one loaded for the other level reloads.
-    // Without a snapshot (never seen, or evicted) the mode it loaded with is unknown: a granted
-    // thread reloads once rather than run a reviewed turn on approved servers.
+    // Without a snapshot (never seen, or evicted) or with a reload left unfinished, the mode it
+    // loaded with is unknown: a granted thread reloads rather than run a reviewed turn on
+    // approved servers.
     const reviewChanged =
-      snapshot === undefined
+      snapshot === undefined || snapshot.mcpReview === "unknown"
         ? granted.length > 0
         : (snapshot.mcpReview === true) !== review;
     const inventory = await this.mcpServers();
@@ -3051,11 +3055,11 @@ export class CodexRuntime implements Runtime {
       ...mcpServerConfig(inventory, granted, review),
       ...(environment ? { "shell_environment_policy.set": environment } : {}),
     };
-    // Until the reload that applies a changed setting succeeds, the snapshot keeps the old one,
-    // so a retry after a failed listing or unload still reloads.
+    // Until the resume after the unload records the new setting, the snapshot says unknown, so
+    // a retry after a failed listing, unload or resume still reloads.
     let applied = !reviewChanged;
-    const recordedReview = () =>
-      applied ? review : snapshot?.mcpReview === true;
+    const recordedReview = (): { mcpReview?: true | "unknown" } =>
+      !applied ? { mcpReview: "unknown" } : review ? { mcpReview: true } : {};
     const resume = () =>
       this.request(
         "thread/resume",
@@ -3079,7 +3083,7 @@ export class CodexRuntime implements Runtime {
                   ? { scratchDirectory: snapshot.scratchDirectory }
                   : {}),
               ...(snapshot?.settings ? { settings: snapshot.settings } : {}),
-              ...(recordedReview() ? { mcpReview: true as const } : {}),
+              ...recordedReview(),
               tools: definitions,
             };
             this.threadSnapshots.set(threadId, nextSnapshot);
@@ -3093,7 +3097,7 @@ export class CodexRuntime implements Runtime {
               const { mcpReview: _previous, ...rest } = kept;
               this.threadSnapshots.set(threadId, {
                 ...rest,
-                ...(recordedReview() ? { mcpReview: true as const } : {}),
+                ...recordedReview(),
               });
             }
           }
