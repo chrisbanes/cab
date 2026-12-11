@@ -101,6 +101,6 @@
     "playwright": "1.65.2",
     "tailwindcss": "4.3.5",
     "typescript": "7.0.2",
-    "vite": "8.4.1"
+    "vite": "8.4.2"
   }
 }
