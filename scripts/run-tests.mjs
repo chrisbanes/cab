@@ -382,6 +382,7 @@ export const logicalSuites = [
   "operator",
   "operations",
   "infrastructure",
+  "assistant",
 ];
 
 export function parseTestOptions(args) {
@@ -392,6 +393,7 @@ export function parseTestOptions(args) {
     shards: 1,
     preflight: false,
     browserFilesOnly: false,
+    allowEmpty: false,
   };
   const seen = new Set();
   for (const arg of args) {
@@ -400,6 +402,7 @@ export function parseTestOptions(args) {
     seen.add(key);
     if (arg === "--fixture-preflight") options.preflight = true;
     else if (arg === "--browser-files-only") options.browserFilesOnly = true;
+    else if (arg === "--allow-empty") options.allowEmpty = true;
     else if (arg.startsWith("--profile=")) options.profile = arg.slice(10);
     else if (arg.startsWith("--suite=")) options.suite = arg.slice(8);
     else if (arg.startsWith("--shard=")) {
@@ -431,6 +434,8 @@ export function parseTestOptions(args) {
     throw Error(
       "Fixture preflight requires all suites, no sharding and browser coverage",
     );
+  if (options.allowEmpty && (options.preflight || options.shards !== 1))
+    throw Error("Allow empty requires no fixture preflight and no sharding");
   if (options.browserFilesOnly && options.profile === "service")
     throw Error("Browser files only requires a browser profile");
   return options;
@@ -445,17 +450,45 @@ export const hasBrowserCases = (file, root = ".") =>
     ),
   );
 
-export function selectTestFiles(files, options, timings = {}) {
+/**
+ * Sources under the selected suites that look like tests but that discovery, which takes only
+ * `*.test.ts`, never selects.
+ */
+export function undiscoveredTestSources(suite, root = ".") {
+  const directories =
+    suite === "all" ? ["test"] : suite.split(",").map((name) => `test/${name}`);
+  return directories
+    .flatMap((directory) =>
+      globSync(
+        `${directory}/**/*.{test,spec}.{ts,tsx,mts,cts,js,jsx,mjs,cjs}`,
+        {
+          cwd: root,
+        },
+      ),
+    )
+    .filter((file) => !file.endsWith(".test.ts"))
+    .sort();
+}
+
+export function selectTestFiles(files, options, timings = {}, root = ".") {
   const selected = files.filter(
     (file) =>
       (options.suite === "all" ||
         options.suite
           .split(",")
           .some((suite) => file.startsWith(`dist/test/${suite}/`))) &&
-      (!options.browserFilesOnly || hasBrowserCases(file)),
+      (!options.browserFilesOnly || hasBrowserCases(file, root)),
   );
-  if (!selected.length)
-    throw Error(`No tests selected for suite ${options.suite}`);
+  if (!selected.length) {
+    if (!options.allowEmpty)
+      throw Error(`No tests selected for suite ${options.suite}`);
+    const undiscovered = undiscoveredTestSources(options.suite, root);
+    if (undiscovered.length)
+      throw Error(
+        `No tests selected for suite ${options.suite}, but these files look like tests and are not discovered (name tests *.test.ts): ${undiscovered.join(", ")}`,
+      );
+    return [];
+  }
   if (options.shards === 1) return selected;
   const measured = Object.values(timings)
     .filter((value) => Number.isFinite(value) && value > 0)
@@ -694,10 +727,19 @@ async function runSelected(root, operatorCodexHome) {
           options.profile,
         ),
       );
+  const selection = `Test selection: suite=${options.suite} profile=${options.profile} shard=${options.shard}/${options.shards}${options.browserFilesOnly ? " browser-files-only" : ""} files=${files.length}`;
+  if (!files.length && options.allowEmpty) {
+    process.stdout.write(
+      `${selection} (no tests yet; allowed by --allow-empty)\n`,
+    );
+    if (process.env.GITHUB_ACTIONS === "true")
+      process.stdout.write(
+        `::notice title=No tests selected::Suite ${options.suite} (${options.profile}${options.browserFilesOnly ? ", browser files only" : ""}) has no tests yet\n`,
+      );
+    return;
+  }
   if (!files.length) throw Error("No compiled test files found");
-  process.stdout.write(
-    `Test selection: suite=${options.suite} profile=${options.profile} shard=${options.shard}/${options.shards}${options.browserFilesOnly ? " browser-files-only" : ""} files=${files.length}\n`,
-  );
+  process.stdout.write(`${selection}\n`);
   const args = [
     ...testFileFlags,
     // Half the cores plus one: Node's default (cores - 1) overloads dev machines.
