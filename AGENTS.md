@@ -126,3 +126,5 @@ project isolation or result delivery is implemented.
 - [Domain docs](docs/agents/domain.md): glossary and architecture decision conventions.
 - [Delivery binding](docs/agents/deliver-tasks.md): repository queue configuration
   and lifecycle contract.
+- [Orchestrate binding](docs/agents/orchestrate.md): repository bot board,
+  label-authority and merge-gate settings.
