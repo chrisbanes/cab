@@ -1,6 +1,6 @@
 ---
 status: accepted
-partially_superseded_by: ADR-1040
+partially_superseded_by: [ADR-1040, ADR-1041]
 ---
 
 # Run each task with one agent, behind one Inbox

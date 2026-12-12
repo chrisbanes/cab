@@ -5,6 +5,73 @@ how work proceeds; cab owns durable coordination.
 
 ## Language
 
+### Personal assistant
+
+[ADR-1041](docs/adr/1041-subject-threads-and-decisions.md) defines the accepted
+target. The [current service](#current-service) still groups work by task.
+
+**Thread**:
+The lasting conversation about one subject. It brings together **Messages**,
+independent **Tasks**, **Decisions** and **Watches** for that subject.
+_Avoid_: Task, project, agent conversation
+
+**Message**:
+A contribution to a **Thread** from the operator, an agent or an external source.
+One message can raise several **Decisions** or none.
+
+**Agent run**:
+One execution of an **Agent** working on a **Task**. A task can span several runs
+while the **Thread** continues across tasks.
+
+**Decision**:
+A question the operator can answer, snooze or dismiss independently in a **Thread**.
+Its answer stays on record if a change of circumstances raises a linked decision.
+_Avoid_: Task, reviewer decision
+
+**Action**:
+An operation that carries out a choice, such as saving a draft or sending a reply.
+Its **Action outcome** is separate from the operator's answer.
+
+**Action outcome**:
+What cab can establish about the effect of an **Action**. The outcome can remain
+unknown after the operator has authorised the action.
+
+**Watch**:
+A recurring automation with one home **Thread** that holds its instructions and run
+history. Its **Findings** can belong to other threads.
+_Avoid_: Schedule when referring to the whole automation
+
+**Watch run**:
+One check made by a **Watch**. It can produce several **Findings** or finish quietly.
+
+**Finding**:
+A result worth filing in a **Thread**, with a link back to the **Watch** and the
+**Watch run** that produced it.
+_Avoid_: Run status
+
+**Context link**:
+The operator's permission to consult another **Thread** for one request, or for
+longer when explicitly retained for a thread or **Watch**.
+_Avoid_: A finding's source link
+
+**Today**:
+The view of individual **Decisions** that need the operator's attention, including
+those in archived **Threads**. Selected updates appear separately for reading.
+
+**Inbox**:
+The view of selected work and updates grouped into one row per visible **Thread**.
+
+**Thread archive**:
+Reversible removal of a **Thread** from the **Inbox**. Open **Decisions** remain
+eligible for **Today** and **Watches** stay active.
+_Avoid_: Project archive, task cancellation
+
+**Snooze**:
+A temporary hold on attention for one **Decision** or a whole **Thread**.
+It leaves the work and any unanswered questions open.
+
+### Current service
+
 **Operator CLI**:
 A command-line interface through which the operator or an external agent acting
 on their behalf inspects and manages cab. It is distinct from the tools
