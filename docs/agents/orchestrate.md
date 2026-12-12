@@ -3,8 +3,7 @@
 This file binds the `orchestrate` skill's repository bot to cab. Anything not set
 here uses the skill defaults: task source is user messages in the lead thread plus
 the board intake below, 3 slots, default review checks, done is a verified merged PR.
-Facts shared with [deliver-tasks.md](deliver-tasks.md) stay identical to it; verify
-them against live GitHub before use.
+Verify the Project metadata and merge requirements against live GitHub before use.
 
 ## Tracker
 
