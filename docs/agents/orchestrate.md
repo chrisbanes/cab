@@ -99,9 +99,21 @@ applied is indistinguishable from one Chris applied. Therefore:
   enabled and may archive Done items later; the controller relies only on the
   immediate move to `Done`.
 
+## Escalation
+
+This overrides the skill's per-merge ask; every other escalation default stays. The
+bot does not ask Chris before each merge of a PR it orchestrated. Chris's standing
+merge grant, given in the current lead thread and verified there as his own original
+message, authorizes the bot to merge an orchestrated task PR at its verified
+reviewed head once every gate passes: the independent reviewer's `ship` at that
+exact head, required checks green, the Codex review gate below, and no open hold.
+The grant belongs to the lead thread it was given in: a replacement lead thread
+needs a new grant from Chris. PRs the bot did not orchestrate, such as Renovate
+updates, still need Chris's explicit ask for each merge.
+
 ## Merge gate
 
-In addition to the skill's merge gates (Chris's grant at the reviewed head,
+In addition to the skill's merge gates (the standing grant in Escalation,
 required checks, independent `ship`), merge a cab PR only after the Codex connector
 review has landed on it: a PR review by `chatgpt-codex-connector[bot]`, or its
 issue comment beginning `<!-- codex-pull-request-review-summary -->`, posted for
