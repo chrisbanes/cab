@@ -304,34 +304,56 @@ test("CI shards run each browser file once in browser lanes and every file once 
   const workflow = readFileSync(".github/workflows/ci.yml", "utf8");
   const lanes = [
     ...workflow.matchAll(
-      /- \{ lane: [\w-]+, suite: "?([\w,]+)"?, shard: (\d+), shards: (\d+)(, preflight: true)?(, profile: service)? \}/g,
+      /- \{ lane: ([\w-]+), suite: "?([\w,]+)"?, shard: (\d+), shards: (\d+)(, preflight: true)?(, profile: service)? \}/g,
     ),
   ].map((m) => ({
-    suite: m[1]!,
-    shard: Number(m[2]),
-    shards: Number(m[3]),
-    service: Boolean(m[5]),
+    assistant: m[1]!.startsWith("assistant-"),
+    suite: m[2]!,
+    shard: Number(m[3]),
+    shards: Number(m[4]),
+    service: Boolean(m[6]),
   }));
   assert.equal(
     lanes.length,
     workflow.match(/^ {10}- \{ lane:/gm)?.length,
     "every matrix entry parses",
   );
-  const run = (service: boolean) =>
-    lanes
-      .filter((lane) => lane.service === service)
-      .flatMap((lane) =>
-        runner.selectTestFiles(all, { ...lane, browserFilesOnly: !service }),
-      );
-  const browser = run(false);
-  assert.equal(browser.length, new Set(browser).size);
+  const isAssistant = (file: string) => file.startsWith("dist/test/assistant/");
+  for (const assistant of [false, true]) {
+    const files = all.filter((file) => isAssistant(file) === assistant);
+    const run = (service: boolean) =>
+      lanes
+        .filter(
+          (lane) => lane.assistant === assistant && lane.service === service,
+        )
+        .flatMap((lane) =>
+          runner.selectTestFiles(all, {
+            ...lane,
+            browserFilesOnly: !service,
+            allowEmpty: assistant,
+          }),
+        )
+        // The legacy service lanes select every suite, assistant tests included.
+        .filter((file) => isAssistant(file) === assistant);
+    const browser = run(false);
+    assert.equal(browser.length, new Set(browser).size);
+    assert.deepEqual(
+      browser.sort(),
+      files.filter((file) => runner.hasBrowserCases(file)),
+    );
+    const service = run(true);
+    assert.equal(service.length, new Set(service).size);
+    assert.deepEqual(service.sort(), files);
+  }
   assert.deepEqual(
-    browser.sort(),
-    all.filter((file) => runner.hasBrowserCases(file)),
+    lanes
+      .filter((lane) => lane.assistant)
+      .map((lane) => [lane.suite, lane.service]),
+    [
+      ["assistant", true],
+      ["assistant", false],
+    ],
   );
-  const service = run(true);
-  assert.equal(service.length, new Set(service).size);
-  assert.deepEqual(service.sort(), all);
 });
 
 test("weighted shards separate heavy files and include newly added files", () => {

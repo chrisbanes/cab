@@ -7,143 +7,14 @@ import { pathToFileURL } from "node:url";
 const { ciFailures } = (await import(
   pathToFileURL(resolve("scripts/check-ci-results.mjs")).href
 )) as {
-  ciFailures(jobs: unknown, run?: boolean): string[];
+  ciFailures(jobs: unknown, run?: boolean, legacy?: boolean): string[];
 };
-const { previousNightlyRun, nightlyChanged, docsOnly } = (await import(
+const { docsOnly } = (await import(
   pathToFileURL(resolve("scripts/check-changes.mjs")).href
 )) as {
   docsOnly(paths: string[]): boolean;
-  previousNightlyRun(
-    id: string,
-    fetchPage: (page: number) => Promise<{
-      runs: Array<{
-        id: number;
-        head_sha?: string;
-        status?: string;
-        conclusion?: string | null;
-      }>;
-      hasNext: boolean;
-    }>,
-  ): Promise<{
-    id: number;
-    head_sha: string;
-    status?: string;
-    conclusion?: string | null;
-  } | null>;
-  nightlyChanged(
-    sha: string,
-    previous: {
-      head_sha: string;
-      status?: string;
-      conclusion?: string | null;
-    } | null,
-  ): boolean;
 };
 
-test("nightly commit comparison excludes the current run and newer runs, including on reruns", async () => {
-  const previous = await previousNightlyRun("20", async () => ({
-    runs: [
-      { id: 21, head_sha: "newer" },
-      { id: 20, head_sha: "current" },
-      { id: 18, head_sha: "older" },
-      {
-        id: 19,
-        head_sha: "previous",
-        status: "completed",
-        conclusion: "success",
-      },
-    ],
-    hasNext: false,
-  }));
-  assert.equal(previous?.id, 19);
-  assert.equal(nightlyChanged("previous", previous), false);
-  assert.equal(nightlyChanged("current", previous), true);
-  assert.equal(nightlyChanged("first", null), true);
-});
-
-test("unchanged nightlies rerun after failure, cancellation or incomplete qualification", () => {
-  for (const conclusion of [
-    "failure",
-    "cancelled",
-    "timed_out",
-    "action_required",
-    "neutral",
-    "skipped",
-    "stale",
-    null,
-  ])
-    assert.equal(
-      nightlyChanged("same", {
-        head_sha: "same",
-        status: "completed",
-        conclusion,
-      }),
-      true,
-    );
-  for (const status of ["queued", "in_progress", "waiting", "pending"])
-    assert.equal(
-      nightlyChanged("same", { head_sha: "same", status, conclusion: null }),
-      true,
-    );
-  assert.equal(nightlyChanged("same", { head_sha: "same" }), true);
-  assert.equal(
-    nightlyChanged("same", {
-      head_sha: "same",
-      status: "in_progress",
-      conclusion: "success",
-    }),
-    true,
-  );
-  assert.equal(
-    nightlyChanged("same", {
-      head_sha: "same",
-      status: "completed",
-      conclusion: "success",
-    }),
-    false,
-  );
-});
-
-test("a failed nearest nightly cannot be masked by an older successful run", async () => {
-  const previous = await previousNightlyRun("20", async () => ({
-    runs: [
-      { id: 18, head_sha: "same", status: "completed", conclusion: "success" },
-      { id: 19, head_sha: "same", status: "completed", conclusion: "failure" },
-    ],
-    hasNext: false,
-  }));
-  assert.equal(previous?.id, 19);
-  assert.equal(nightlyChanged("same", previous), true);
-});
-
-test("nightly history pagination finds the previous run and lookup errors cannot skip CI", async () => {
-  const pages: number[] = [];
-  const previous = await previousNightlyRun("20", async (page) => {
-    pages.push(page);
-    return page === 1
-      ? { runs: [{ id: 21, head_sha: "newer" }], hasNext: true }
-      : { runs: [{ id: 19, head_sha: "previous" }], hasNext: false };
-  });
-  assert.deepEqual(pages, [1, 2]);
-  assert.equal(previous?.head_sha, "previous");
-  assert.equal(
-    await previousNightlyRun("20", async () => ({ runs: [], hasNext: false })),
-    null,
-  );
-  await assert.rejects(
-    previousNightlyRun("20", async () => {
-      throw Error("API unavailable");
-    }),
-    /API unavailable/,
-  );
-  await assert.rejects(
-    previousNightlyRun("20", async () => ({
-      runs: [{ id: 19 }],
-      hasNext: false,
-    })),
-    /no commit SHA/,
-  );
-});
 test("pull requests skip checks only when every change is untested documentation", () => {
   assert.equal(docsOnly(["README.md", "docs/adr/1021-profile.md"]), true);
   for (const paths of [
@@ -171,17 +42,23 @@ test("pull requests skip checks only when every change is untested documentation
       doc,
     );
 });
-const successful = {
+const automatic = {
   changes: { result: "success" },
   quality: { result: "success" },
-  suites: { result: "success" },
+  assistant: { result: "success" },
+  suites: { result: "skipped" },
 };
-test("aggregate check accepts a complete run", () => {
-  assert.deepEqual(ciFailures(successful), []);
+const optIn = { ...automatic, suites: { result: "success" } };
+test("aggregate check accepts a complete automatic run and a complete opt-in legacy run", () => {
+  assert.deepEqual(ciFailures(automatic), []);
+  assert.deepEqual(ciFailures(optIn, true, true), []);
+  // Legacy suites that ran without being requested, or were skipped when requested, fail.
+  assert.ok(ciFailures(optIn).length);
+  assert.ok(ciFailures(automatic, true, true).length);
 });
-test("unchanged nightly and documentation-only skips require a successful change gate and every test job skipped", () => {
+test("documentation-only skips require a successful change gate and every test job skipped", () => {
   const skipped = Object.fromEntries(
-    Object.keys(successful).map((name) => [
+    Object.keys(automatic).map((name) => [
       name,
       { result: name === "changes" ? "success" : "skipped" },
     ]),
@@ -191,24 +68,82 @@ test("unchanged nightly and documentation-only skips require a successful change
     assert.ok(
       ciFailures({ ...skipped, [name]: { result: "failure" } }, false).length,
     );
+    if (name !== "changes")
+      assert.ok(
+        ciFailures({ ...skipped, [name]: { result: "success" } }, false).length,
+        `${name} ran`,
+      );
     const missing = { ...skipped };
     delete missing[name];
     assert.ok(ciFailures(missing, false).length);
   }
 });
 test("failed, cancelled, missing and unexpectedly skipped applicable jobs cannot pass check", () => {
-  const expected = successful;
-  for (const name of Object.keys(expected)) {
-    for (const result of ["failure", "cancelled", "skipped", "pending"])
-      assert.ok(
-        ciFailures({ ...expected, [name]: { result } }).length,
-        `${name} ${result}`,
-      );
-    const missing: Record<string, { result: string }> = { ...expected };
-    delete missing[name];
-    assert.ok(ciFailures(missing).length);
+  for (const [expected, legacy] of [
+    [automatic, false],
+    [optIn, true],
+  ] as const) {
+    for (const name of Object.keys(expected)) {
+      if (expected[name as keyof typeof expected].result !== "success")
+        continue;
+      for (const result of ["failure", "cancelled", "skipped", "pending"])
+        assert.ok(
+          ciFailures({ ...expected, [name]: { result } }, true, legacy).length,
+          `${name} ${result} legacy=${legacy}`,
+        );
+    }
+    for (const name of Object.keys(expected)) {
+      const missing: Record<string, { result: string }> = { ...expected };
+      delete missing[name];
+      assert.ok(ciFailures(missing, true, legacy).length, `${name} missing`);
+    }
+    assert.ok(
+      ciFailures({ ...expected, extra: { result: "success" } }, true, legacy)
+        .length,
+    );
   }
-  assert.ok(ciFailures({ ...expected, extra: { result: "success" } }).length);
   assert.ok(ciFailures(null).length);
   assert.ok(ciFailures([]).length);
+});
+test("automatic events run only the assistant lanes and the legacy suites need a manual opt-in", () => {
+  const workflow = readFileSync(".github/workflows/ci.yml", "utf8");
+  const job = (name: string) => {
+    const start = workflow.indexOf(`\n  ${name}:\n`);
+    assert.ok(start >= 0, `job ${name}`);
+    const end = workflow.slice(start + 1).search(/\n {2}[\w-]+:\n/);
+    return workflow.slice(start, end < 0 ? undefined : start + 1 + end);
+  };
+  const triggers = workflow.slice(
+    workflow.indexOf("\non:\n"),
+    workflow.indexOf("\njobs:\n"),
+  );
+  assert.doesNotMatch(triggers, /schedule:/);
+  assert.match(
+    triggers,
+    /\n {6}legacy:\n {8}description: [^\n]+\n {8}type: boolean\n {8}default: false\n/,
+  );
+  assert.match(
+    triggers,
+    /\n {6}webkit:\n {8}description: [^\n]+\n {8}type: boolean\n {8}default: false\n/,
+  );
+  assert.doesNotMatch(workflow, /\n {2}timings:\n|test-timings/);
+  assert.match(
+    job("suites"),
+    /\n {4}if: github\.event_name == 'workflow_dispatch' && \(inputs\.legacy == true \|\| inputs\.webkit == true\)\n/,
+  );
+  assert.match(
+    job("check"),
+    /\n {4}needs: \[changes, quality, assistant, suites\]\n/,
+  );
+  assert.match(
+    job("check"),
+    /LEGACY_SUITES: \$\{\{ \(github\.event_name == 'workflow_dispatch' && \(inputs\.legacy == true \|\| inputs\.webkit == true\)\) && 'true' \|\| 'false' \}\}/,
+  );
+  const assistant = job("assistant");
+  assert.doesNotMatch(assistant, /\n {4}if:/);
+  assert.equal(assistant.match(/^ {10}- \{ lane: assistant-/gm)?.length, 2);
+  assert.match(
+    assistant,
+    /npm run test:built -- --suite=\$\{\{ matrix\.suite \}\}.* --allow-empty\n/,
+  );
 });
