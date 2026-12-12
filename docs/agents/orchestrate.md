@@ -82,6 +82,12 @@ applied is indistinguishable from one Chris applied. Therefore:
   the lead thread to start an issue, the chat message is the authority and the
   label stays off.
 - Workers and task leads never touch labels.
+- Login alone cannot distinguish the bot from Chris, and GitHub apps acting for
+  Chris also appear as actor `chrisbanes` (a `ready-for-agent` label event can have
+  actor `chrisbanes` with `performed_via_github_app` set to another app). The
+  skill's label-authority checks still apply in full: actor login, null
+  `performed_via_github_app` on the REST timeline, and no matching bot label write
+  in the ledger.
 - Label authority is an intent signal, not a security boundary: any agent or tool
   using Chris's token could forge it.
 
@@ -103,8 +109,8 @@ applied is indistinguishable from one Chris applied. Therefore:
 
 This overrides the skill's per-merge ask; every other escalation default stays. The
 bot does not ask Chris before each merge of a PR it orchestrated. Chris's standing
-merge grant, given in the current lead thread and verified there as his own original
-message, authorizes the bot to merge an orchestrated task PR at its verified
+merge grant, given in the current lead thread and verified there as Chris's own
+original message, authorizes the bot to merge an orchestrated task PR at its verified
 reviewed head once every gate passes: the independent reviewer's `ship` at that
 exact head, required checks green, the Codex review gate below, and no open hold.
 The grant belongs to the lead thread it was given in: a replacement lead thread
@@ -113,11 +119,21 @@ updates, still need Chris's explicit ask for each merge.
 
 ## Merge gate
 
-In addition to the skill's merge gates (the standing grant in Escalation,
-required checks, independent `ship`), merge a cab PR only after the Codex connector
-review has landed on it: a PR review by `chatgpt-codex-connector[bot]`, or its
-issue comment beginning `<!-- codex-pull-request-review-summary -->`, posted for
-the PR's current head. Its findings are review feedback the worker resolves before
-the head counts as ready. If no Codex review has arrived 30 minutes after the PR's
-reviewed head was ready (independent `ship`, required checks green), the bot may
-merge without it.
+In addition to the skill's merge gates (the standing grant in Escalation, required
+checks, independent `ship`), merge a cab PR only after the Codex connector review
+has landed for the PR's current head SHA. It has landed only when either:
+
+- a submitted PR review by `chatgpt-codex-connector[bot]` has `commit_id` equal to
+  the current head SHA; or
+- that bot's summary comment (beginning `<!-- codex-pull-request-review-summary -->`)
+  carries a `codex-review-state` whose `code_review.commit_sha` equals the current
+  head SHA and whose `code_review.status` is `completed`.
+
+The summary comment exists while a review is still running and is reused across
+heads, so its presence alone does not count. Unresolved findings are review feedback
+the worker resolves before the head counts as ready.
+
+Fallback: the 30-minute clock starts once independent `ship` and green required
+checks are both verified for that head SHA; a new head restarts the clock. After 30
+minutes without a landed Codex review, the bot may merge without it. The fallback
+waives only the Codex review, never the other merge gates.
