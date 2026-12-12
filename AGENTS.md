@@ -71,7 +71,8 @@ the installed Haze prototype until a reviewed cutover.
 
 Group tests under `test/` by the behavior they protect: coordination, execution,
 sources, delivery, workspaces, operator, operations, infrastructure or assistant.
-Tests for the assistant ([#1918](https://github.com/chrisbanes/cab/issues/1918)) go in
+Tests for the assistant ([ADR-1041](docs/adr/1041-subject-threads-and-decisions.md),
+[#1918](https://github.com/chrisbanes/cab/issues/1918)) go in
 `test/assistant/` and run automatically in CI; the other suites are legacy. Place CLI,
 HTTP and browser tests with the asserted behavior; keep interface-specific tests
 in operator and shared helpers in fixtures. Name tests and qualification harnesses

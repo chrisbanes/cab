@@ -56,7 +56,7 @@ jobs:
           path: dist
           retention-days: 1
           if-no-files-found: error
-  # Tests for the assistant (#1918) run on every applicable event. Until a suite has tests,
+  # Tests for the assistant (ADR-1041, #1918) run on every applicable event. Until a suite has tests,
   # its lanes pass and report that nothing was selected.
   assistant:
     name: ${{ matrix.lane }}

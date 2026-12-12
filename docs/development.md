@@ -30,7 +30,8 @@ Tests include deterministic scheduler, supervision, recovery, power and
 service-integration fixtures, coordination, inbox, interaction and
 completion tests, and the operator auth, HTTP and browser tests. These are the
 legacy suites: they cover the behaviour [ADR-1039](adr/1039-one-agent-per-task-behind-one-inbox.md)
-replaces. Tests for the assistant that replaces it ([#1918](https://github.com/chrisbanes/cab/issues/1918))
+replaces. Tests for the assistant that replaces it ([ADR-1041](adr/1041-subject-threads-and-decisions.md),
+[#1918](https://github.com/chrisbanes/cab/issues/1918))
 go in `test/assistant/`.
 
 CI runs on pull requests, pushes to `main`, manual dispatches and release calls. On
