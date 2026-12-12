@@ -1,6 +1,5 @@
 import { pathToFileURL } from "node:url";
 import { spawn } from "node:child_process";
-import { ciFailures } from "./check-ci-results.mjs";
 
 const API = "https://api.github.com";
 const guard = "the pinned SDK is the qualified version";
@@ -531,7 +530,13 @@ function accountAggregateFailure(attempt, logs) {
         : "success",
     },
   };
-  const diagnostics = ciFailures(needs);
+  // The aggregate rule of the accounted layout, frozen: the live rule now also requires
+  // the assistant lanes and skips the legacy suites, so it cannot reproduce these logs.
+  const diagnostics = Object.entries(needs)
+    .filter(([, need]) => need.result !== "success")
+    .map(
+      ([name, need]) => `${name}: expected success, observed ${need.result}`,
+    );
   if (
     !diagnostics.length ||
     JSON.stringify(lines.slice(groupEnd + 1, exit)) !==
