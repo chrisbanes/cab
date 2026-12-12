@@ -124,7 +124,5 @@ project isolation or result delivery is implemented.
 - [Issue tracker](docs/agents/issue-tracker.md): GitHub Issues and PRD conventions.
 - [Triage labels](docs/agents/triage-labels.md): canonical triage label mappings.
 - [Domain docs](docs/agents/domain.md): glossary and architecture decision conventions.
-- [Delivery binding](docs/agents/deliver-tasks.md): repository queue configuration
-  and lifecycle contract.
 - [Orchestrate binding](docs/agents/orchestrate.md): repository bot board,
   label-authority and merge-gate settings.

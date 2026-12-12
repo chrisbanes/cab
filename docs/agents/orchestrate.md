@@ -3,8 +3,7 @@
 This file binds the `orchestrate` skill's repository bot to cab. Anything not set
 here uses the skill defaults: task source is user messages in the lead thread plus
 the board intake below, 3 slots, default review checks, done is a verified merged PR.
-Facts shared with [deliver-tasks.md](deliver-tasks.md) stay identical to it; verify
-them against live GitHub before use.
+Verify the Project metadata and merge requirements against live GitHub before use.
 
 ## Tracker
 
@@ -90,6 +89,10 @@ applied is indistinguishable from one Chris applied. Therefore:
   in the ledger.
 - Label authority is an intent signal, not a security boundary: any agent or tool
   using Chris's token could forge it.
+- A `ready-for-agent` label on a historical T01–T12 ticket does not authorize
+  implementing the retired BB path. Before admitting one, reconcile its live scope
+  and capability dependencies with the [delivery issues](https://github.com/chrisbanes/cab/issues/1799),
+  which own scope, sequencing and completion criteria.
 
 ## Merge Policy
 
