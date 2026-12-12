@@ -89,6 +89,10 @@ applied is indistinguishable from one Chris applied. Therefore:
   in the ledger.
 - Label authority is an intent signal, not a security boundary: any agent or tool
   using Chris's token could forge it.
+- A `ready-for-agent` label on a historical T01–T12 ticket does not authorize
+  implementing the retired BB path. Before admitting one, reconcile its live scope
+  and capability dependencies with the [delivery issues](https://github.com/chrisbanes/cab/issues/1799),
+  which own scope, sequencing and completion criteria.
 
 ## Merge Policy
 
