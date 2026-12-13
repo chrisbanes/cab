@@ -60,7 +60,11 @@ async function fileAccess(t: TestContext, options: { wiki?: string } = {}) {
   assert.equal(typeof hook, "function");
   const base = configured?.sandbox?.filesystem?.allowWrite?.[1];
   assert.match(base ?? "", new RegExp(`^${baseRoot}/ens-[0-9a-f]{16}$`));
-  const decide = async (tool_name: string, tool_input: unknown) => {
+  const decide = async (
+    tool_name: string,
+    tool_input: unknown,
+    signal = new AbortController().signal,
+  ) => {
     const output = (await (hook as HookCallback)(
       {
         hook_event_name: "PreToolUse",
@@ -72,7 +76,7 @@ async function fileAccess(t: TestContext, options: { wiki?: string } = {}) {
         tool_use_id: "t",
       },
       "t",
-      { signal: new AbortController().signal },
+      { signal },
     )) as { hookSpecificOutput?: { permissionDecision?: string } };
     return output.hookSpecificOutput?.permissionDecision;
   };
@@ -96,6 +100,7 @@ test("Claude's file tools are refused outside the turn's directories", async (t)
   assert.equal(await decide("Grep", { pattern: "x", path: outside }), "deny");
   assert.equal(await decide("Read", {}), "deny");
   assert.equal(await decide("Read", { file_path: 7 }), "deny");
+  assert.equal(await decide("Read", { file_path: "" }), "deny");
 });
 
 test("Claude's file tools may read and change the workspace and the temporary base", async (t) => {
@@ -227,4 +232,19 @@ test("tools other than the file tools get no decision from the file policy", asy
     await decide("mcp__cab__cab_ask_question", { file_path: "/etc/hosts" }),
     undefined,
   );
+});
+
+test("a file tool call whose hook is aborted is refused", async (t) => {
+  const { workspace, decide } = await fileAccess(t);
+  const write = {
+    file_path: join(workspace, "drafts/next/note.md"),
+    content: "y",
+  };
+  assert.equal(await decide("Write", write), undefined);
+  assert.equal(await decide("Write", write, AbortSignal.abort()), "deny");
+  // Aborted after the first filesystem call has started, before resolution finishes.
+  const abort = new AbortController();
+  const decision = decide("Write", write, abort.signal);
+  abort.abort();
+  assert.equal(await decision, "deny");
 });

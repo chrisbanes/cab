@@ -119,11 +119,15 @@ function prospect(path: string): Prospect {
   return step.value;
 }
 
-/** `prospecting` driven with asynchronous calls, off the event loop. */
-async function prospectAsync(path: string): Promise<Prospect> {
+/** `prospecting` driven with asynchronous calls, off the event loop; an abort throws. */
+async function prospectAsync(
+  path: string,
+  signal?: AbortSignal,
+): Promise<Prospect> {
   const steps = prospecting(path);
   let step = steps.next();
   while (!step.done) {
+    signal?.throwIfAborted();
     let result: unknown;
     try {
       result = await asyncCalls[step.value.call](step.value.path);
@@ -433,14 +437,19 @@ export function contextBlock(
   return lines.join("\n");
 }
 
-/** Whether absolute `path` is, or would be once created, one of `dirs` or inside one; false when it cannot be resolved. */
+/** Whether absolute `path` is, or would be once created, one of `dirs` or inside one; false when it cannot be resolved or `signal` aborts. */
 export async function within(
   path: string,
   dirs: readonly string[],
+  signal?: AbortSignal,
 ): Promise<boolean> {
   try {
-    const p = await prospectAsync(path);
-    for (const dir of dirs) if (holds(await prospectAsync(dir), p)) return true;
+    const p = await prospectAsync(path, signal);
+    for (const dir of dirs)
+      if (holds(await prospectAsync(dir, signal), p)) {
+        signal?.throwIfAborted();
+        return true;
+      }
     return false;
   } catch {
     return false;

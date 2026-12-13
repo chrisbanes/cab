@@ -405,7 +405,7 @@ where the best-effort fold missed a case-insensitive match. A wiki that lies in 
 directory without overlapping either of those directories is `unavailable` instead, and
 its runs go on without it. cab claims no sandbox of its own.
 As its own action policy for the tools it configures, cab limits Claude's
-file tools, subagents' calls included: Read, Glob and Grep reach only the workspace, the
+file tools, and subagents' calls, which reach the same hook: Read, Glob and Grep reach only the workspace, the
 base and an available wiki, and Write and Edit only the workspace and the base, so the
 wiki stays read-only. A path is judged as the system resolves it, by the same identity
 and not-yet-created checks as the wiki: a link is judged by where it leads, a dangling

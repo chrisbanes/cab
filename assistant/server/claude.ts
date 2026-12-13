@@ -89,7 +89,7 @@ export function permissionOptions(
 }
 
 /**
- * cab's action policy for Claude's file tools, subagents' calls included: Read, Glob and Grep
+ * cab's action policy for Claude's file tools, and for subagents' calls, which reach the same hook: Read, Glob and Grep
  * stay within the workspace, the base or the granted wiki, and Write and Edit within the
  * workspace or the base. Paths are judged as the system resolves them (`within`), never
  * lexically. Allowing returns no decision, so the wiki's deny rules still apply; anything that
@@ -102,13 +102,16 @@ function fileAccessHook(
 ): HookCallback {
   const writable = [workspace, base];
   const readable = wiki ? [...writable, wiki] : writable;
-  return async (input) => {
+  return async (input, _toolUseId, { signal }) => {
     if (input.hook_event_name !== "PreToolUse") return {};
     const tool = input.tool_name;
-    if (!readTools.has(tool) && !writeTools.has(tool)) return {};
-    const dirs = writeTools.has(tool) ? writable : readable;
+    const writes = writeTools.has(tool);
+    if (!writes && !readTools.has(tool)) return {};
+    const dirs = writes ? writable : readable;
     try {
-      if (await fileAccessAllowed(tool, input.tool_input, workspace, dirs))
+      if (
+        await fileAccessAllowed(tool, input.tool_input, workspace, dirs, signal)
+      )
         return {};
     } catch {
       // Fails closed.
@@ -128,6 +131,7 @@ async function fileAccessAllowed(
   input: unknown,
   workspace: string,
   dirs: readonly string[],
+  signal: AbortSignal,
 ): Promise<boolean> {
   const args =
     typeof input === "object" && input !== null
@@ -147,9 +151,13 @@ async function fileAccessAllowed(
   const path = args[searches ? "path" : "file_path"];
   // A search without a path runs in the working directory, the workspace.
   if (searches && path === undefined) return true;
-  if (typeof path !== "string" || path.startsWith("~")) return false;
+  if (typeof path !== "string" || !path || path.startsWith("~")) return false;
   // Joined, not resolved: the system resolves `..` through links.
-  return within(path.startsWith("/") ? path : `${workspace}/${path}`, dirs);
+  return within(
+    path.startsWith("/") ? path : `${workspace}/${path}`,
+    dirs,
+    signal,
+  );
 }
 
 /**
