@@ -403,8 +403,8 @@ turn refused before cab creates its directories has created nothing; one refused
 handoff may already have created its workspace or base, which can be the wiki's own path
 where the best-effort fold missed a case-insensitive match. A wiki that lies in the data
 directory without overlapping either of those directories is `unavailable` instead, and
-its runs go on without it. cab claims no sandbox of its own and enforces nothing more.
-As its own action policy for the tools it configures, not a sandbox, cab limits Claude's
+its runs go on without it. cab claims no sandbox of its own.
+As its own action policy for the tools it configures, cab limits Claude's
 file tools, subagents' calls included: Read, Glob and Grep reach only the workspace, the
 base and an available wiki, and Write and Edit only the workspace and the base, so the
 wiki stays read-only. A path is judged as the system resolves it, by the same identity
