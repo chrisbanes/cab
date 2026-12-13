@@ -813,6 +813,10 @@ export class OperatorApi {
       ),
     ]);
   }
+  /** Assistant API v1 operations; the HTTP layer enforces session and credential authority first. */
+  assistant() {
+    return this.service.assistant();
+  }
   private domain() {
     return this.service.domain();
   }

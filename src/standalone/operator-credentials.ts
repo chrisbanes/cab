@@ -222,6 +222,11 @@ export function operatorRouteAuthority(
       path,
     );
   if (sessionOnly) return "session-only";
+  // Assistant API v1: starting a thread writes; reading one reads.
+  if (path === "/api/assistant/v1/threads")
+    return method === "POST" ? "write" : undefined;
+  if (/^\/api\/assistant\/v1\/threads\/[^/]+$/.test(path))
+    return method === "GET" ? "read" : undefined;
   // Browser push controls: the operator's own browser session, never a CLI credential.
   if (method === "GET" && path === "/api/operator/notifications")
     return "session-only";

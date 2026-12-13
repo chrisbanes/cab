@@ -1,0 +1,278 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { test } from "node:test";
+import { builtInProject } from "../../src/core/project-names.js";
+import {
+  assistantThreadResponseSchema,
+  type AssistantThreadResponse,
+} from "../../src/operator/assistant-contracts.js";
+import {
+  configureBuiltInAgent,
+  pauseBuiltIn,
+  ReplyingFixtureRuntime,
+  sessionClient,
+  untilTaskWorkSettles,
+} from "../fixtures/assistant.js";
+import { createOperatorFixture } from "../fixtures/operator-web.js";
+import { databaseOf } from "../fixtures/service-internals.js";
+import { until } from "../fixtures/until.js";
+
+const threads = "/api/assistant/v1/threads";
+
+async function started(t: { after: (fn: () => unknown) => void }) {
+  const fixture = await createOperatorFixture(
+    undefined,
+    undefined,
+    {},
+    () => new ReplyingFixtureRuntime(),
+  );
+  t.after(() => fixture.close());
+  configureBuiltInAgent(fixture.service);
+  const web = await fixture.startWeb();
+  return { fixture, web, client: await sessionClient(web) };
+}
+
+async function thread(response: Response): Promise<AssistantThreadResponse> {
+  return assistantThreadResponseSchema.parse(await response.json());
+}
+
+/** Rows a start writes: threads, messages and built-in project tasks. */
+function counts(fixture: Awaited<ReturnType<typeof started>>["fixture"]) {
+  const db = databaseOf(fixture.service);
+  const count = (sql: string, ...values: string[]) =>
+    Number((db.prepare(sql).get(...values) as { n: number }).n);
+  return {
+    threads: count("SELECT count(*) AS n FROM assistant_threads"),
+    messages: count("SELECT count(*) AS n FROM assistant_messages"),
+    tasks: count(
+      "SELECT count(*) AS n FROM domain_tasks WHERE projectId = ?",
+      builtInProject.id,
+    ),
+  };
+}
+
+test("a request sent twice starts one thread and task, and its reply reads the same from a fresh client after a restart", async (t) => {
+  const { fixture, web, client } = await started(t);
+  const commandId = randomUUID(),
+    text = "Find a hotel near the station\nunder 150 a night";
+
+  // Concurrent duplicates, then a sequential replay: one thread, one message, one task.
+  const [first, second] = await Promise.all([
+    client.post(threads, { commandId, text }),
+    client.post(threads, { commandId, text }),
+  ]);
+  assert.deepEqual([first.status, second.status].sort(), [200, 201]);
+  const started1 = await thread(first),
+    started2 = await thread(second);
+  assert.deepEqual(started1, started2);
+  const replay = await client.post(threads, { commandId, text });
+  assert.equal(replay.status, 200);
+  assert.deepEqual((await thread(replay)).thread.id, started1.thread.id);
+  const { thread: opened } = started1;
+  assert.equal(opened.title, "Find a hotel near the station");
+  assert.equal(opened.messages.length, 1);
+  assert.deepEqual(
+    {
+      author: opened.messages[0]?.author,
+      text: opened.messages[0]?.text,
+      runId: opened.messages[0]?.runId,
+    },
+    { author: "operator", text, runId: null },
+  );
+  assert.equal(opened.tasks.length, 1);
+  const taskId = opened.tasks[0]!.id;
+  assert.equal(opened.messages[0]?.taskId, taskId);
+  assert.deepEqual(counts(fixture), { threads: 1, messages: 1, tasks: 1 });
+
+  // The built-in project's default agent runs it once, under the existing runtime rules.
+  await until(() => fixture.runtime.turns === 1);
+  assert.equal(fixture.runtime.prompts.length, 1);
+  const runId = fixture.service
+    .turnRequests()
+    .find((request) => request.taskId === taskId)?.workId;
+  assert.ok(runId);
+  assert.equal(
+    (await thread(await client.get(`${threads}/${opened.id}`))).thread.tasks[0]
+      ?.status,
+    "running",
+  );
+
+  // A reused command with a different message is refused without new work.
+  const conflict = await client.post(threads, {
+    commandId,
+    text: "Something else",
+  });
+  assert.equal(conflict.status, 409);
+  assert.equal(
+    ((await conflict.json()) as { error: { code: string } }).error.code,
+    "conflict",
+  );
+  assert.deepEqual(counts(fixture), { threads: 1, messages: 1, tasks: 1 });
+
+  pauseBuiltIn(fixture.service);
+  fixture.runtime.reply(1, "The Station Hotel has a room at 120.");
+  await untilTaskWorkSettles(fixture.service, taskId);
+  const replied = (await thread(await client.get(`${threads}/${opened.id}`)))
+    .thread;
+  assert.deepEqual(
+    replied.messages.map((m) => [m.author, m.text, m.taskId, m.runId]),
+    [
+      ["operator", text, taskId, null],
+      ["agent", "The Station Hotel has a room at 120.", taskId, runId],
+    ],
+  );
+  assert.equal(new Set(replied.messages.map((m) => m.id)).size, 2);
+  // The lead's turn ended without finishing the task, so cab may queue its next run.
+  assert.deepEqual(replied.tasks[0]?.runs[0], { id: runId, status: "done" });
+  // Reading again records no second reply for the run.
+  assert.deepEqual(
+    (await thread(await client.get(`${threads}/${opened.id}`))).thread.messages,
+    replied.messages,
+  );
+
+  // The task stays ordinary project work.
+  assert.equal((await client.get(`/api/operator/tasks/${taskId}`)).status, 200);
+
+  // Restart on the same data directory; a new session reads identical history.
+  await web.close();
+  await fixture.reopen();
+  const fresh = await sessionClient(await fixture.startWeb());
+  const reread = (await thread(await fresh.get(`${threads}/${opened.id}`)))
+    .thread;
+  assert.deepEqual(reread.messages, replied.messages);
+  assert.equal(reread.title, replied.title);
+  assert.equal(reread.createdAt, replied.createdAt);
+  const after = await fresh.post(threads, { commandId, text });
+  assert.equal(after.status, 200);
+  assert.equal((await thread(after)).thread.id, opened.id);
+  assert.deepEqual(counts(fixture), { threads: 1, messages: 2, tasks: 1 });
+});
+
+test("assistant operations refuse unauthenticated, cross-site, read-only and invalid requests", async (t) => {
+  const { fixture, web, client } = await started(t);
+  const body = { commandId: randomUUID(), text: "Plan the weekend" };
+  const anonymous = (path: string, init: RequestInit = {}) =>
+    fetch(`${web.origin}${path}`, init);
+  const json = { "content-type": "application/json" };
+  const code = async (response: Response) =>
+    [
+      response.status,
+      ((await response.json()) as { error: { code: string } }).error.code,
+    ] as const;
+
+  assert.deepEqual(
+    await code(
+      await anonymous(threads, {
+        method: "POST",
+        headers: { ...json, origin: web.origin },
+        body: JSON.stringify(body),
+      }),
+    ),
+    [401, "unauthenticated"],
+  );
+  assert.deepEqual(
+    await code(await client.post(threads, body, { "x-csrf-token": "wrong" })),
+    [403, "forbidden"],
+  );
+  assert.deepEqual(
+    await code(
+      await client.post(threads, body, { origin: "http://evil.example" }),
+    ),
+    [403, "forbidden"],
+  );
+  for (const invalid of [
+    { commandId: "not-a-uuid", text: "Plan" },
+    { commandId: randomUUID(), text: "   " },
+    { commandId: randomUUID(), text: "x".repeat(16001) },
+    { commandId: randomUUID(), text: "Plan", projectId: builtInProject.id },
+  ])
+    assert.deepEqual(await code(await client.post(threads, invalid)), [
+      400,
+      "invalid-input",
+    ]);
+  assert.deepEqual(await code(await client.get(threads)), [
+    405,
+    "method-not-allowed",
+  ]);
+  assert.deepEqual(counts(fixture), { threads: 0, messages: 0, tasks: 0 });
+
+  const created = await client.post(threads, body);
+  assert.equal(created.status, 201);
+  const threadId = (await thread(created)).thread.id;
+  assert.deepEqual(await code(await anonymous(`${threads}/${threadId}`)), [
+    401,
+    "unauthenticated",
+  ]);
+  for (const unknown of [randomUUID(), "not-a-thread"])
+    assert.deepEqual(await code(await client.get(`${threads}/${unknown}`)), [
+      404,
+      "not-found",
+    ]);
+
+  // Credentials: reading needs read scope, starting needs read-write.
+  const credentials = fixture.service.operatorCredentials();
+  const bearer = (token: string) => ({ authorization: `Bearer ${token}` });
+  const reader = credentials.issue({ name: "reader", scope: "read" }).token;
+  const writer = credentials.issue({
+    name: "writer",
+    scope: "read-write",
+  }).token;
+  assert.equal(
+    (await anonymous(`${threads}/${threadId}`, { headers: bearer(reader) }))
+      .status,
+    200,
+  );
+  assert.deepEqual(
+    await code(
+      await anonymous(threads, {
+        method: "POST",
+        headers: { ...json, ...bearer(reader) },
+        body: JSON.stringify({ commandId: randomUUID(), text: "Read only" }),
+      }),
+    ),
+    [403, "insufficient-scope"],
+  );
+  assert.deepEqual(
+    await code(
+      await anonymous(`${threads}/${threadId}`, {
+        headers: bearer("ens_00000000-0000-4000-8000-000000000000_x"),
+      }),
+    ),
+    [401, "credential-invalid"],
+  );
+  const written = await anonymous(threads, {
+    method: "POST",
+    headers: { ...json, ...bearer(writer) },
+    body: JSON.stringify({ commandId: randomUUID(), text: "From the CLI" }),
+  });
+  assert.equal(written.status, 201);
+  assert.deepEqual(counts(fixture), { threads: 2, messages: 2, tasks: 2 });
+});
+
+test("a database from before subject threads gains them on start and keeps its project work", async (t) => {
+  const { fixture, web } = await started(t);
+  const taskId = randomUUID();
+  await fixture.service.domain().execute({
+    type: "task.create",
+    actor: "operator",
+    key: randomUUID(),
+    projectId: builtInProject.id,
+    taskId,
+    title: "Earlier work",
+    outcome: "Kept",
+  });
+  await web.close();
+  await fixture.reopen();
+  // As written by a release without the assistant tables.
+  databaseOf(fixture.service).exec(
+    "DROP TABLE assistant_messages; DROP TABLE assistant_threads",
+  );
+  await fixture.reopen();
+  const fresh = await sessionClient(await fixture.startWeb());
+  assert.equal((await fresh.get(`/api/operator/tasks/${taskId}`)).status, 200);
+  const created = await fresh.post(threads, {
+    commandId: randomUUID(),
+    text: "After the upgrade",
+  });
+  assert.equal(created.status, 201);
+});

@@ -329,6 +329,7 @@ import {
   type RuntimeUserInputRequest,
 } from "./native-input.js";
 import { OperatorApi } from "./operator-api.js";
+import { Assistant } from "./assistant.js";
 import {
   managedAssignmentEnvironment,
   OperatorCredentialStore,
@@ -975,6 +976,7 @@ export class StandaloneService {
   private db: DatabaseSync | undefined;
   private deletedProjectRedaction: DeletedProjectRedactionStore | undefined;
   private projectWrites: ProjectWrites | undefined;
+  private assistantOperations: Assistant | undefined;
   /** Statement-caching facade over `db` for this generation; `db` stays the lifecycle handle. */
   private cache: CachedDatabase | undefined;
   /** The only operational view; see started(). */
@@ -1205,6 +1207,7 @@ export class StandaloneService {
       );
       const operatorPush = new OperatorPushStore(db);
       const conversationHistory = new ConversationHistoryStore(db);
+      this.assistantOperations = new Assistant(db, () => this.domain());
       const projectWrites = new ProjectWrites(db);
       this.projectWrites = projectWrites;
       const domain = new DomainStore(
@@ -4498,6 +4501,12 @@ export class StandaloneService {
 
   operatorPush(): OperatorPushStore {
     return this.started().operatorPush;
+  }
+
+  /** Subject threads (assistant API v1). */
+  assistant(): Assistant {
+    this.started();
+    return this.assistantOperations!;
   }
 
   /** Content-free task change notices for the operator stream. */
@@ -11801,6 +11810,11 @@ export class StandaloneService {
           );
       } else if (outcome === "completed") {
         state.complete(intent.id, threadId, turnId);
+        try {
+          this.assistantOperations?.runFinished(request.workId);
+        } catch {
+          // A thread read records a reply this misses; it cannot change execution.
+        }
         if (turnCapture?.comparison) this.finishTurnCapture(turnCapture);
         this.lastCompletedWorkId.set(harness, request.workId);
         const coordination = this.current?.coordination;

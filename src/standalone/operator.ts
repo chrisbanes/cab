@@ -66,6 +66,7 @@ const CREDENTIAL_ACTION =
 const TASK_STREAM = /^\/api\/operator\/tasks\/([^/]+)\/stream$/;
 const PUSH_ACTION =
   /^\/api\/operator\/notifications\/subscriptions\/([^/]+)\/(revoke|test)$/;
+const ASSISTANT_THREADS = "/api/assistant/v1/threads";
 const MAX_JSON_BYTES = 64 * 1024;
 const RESPONSE_HEADERS = {
   "cache-control": "no-store",
@@ -665,6 +666,7 @@ export class LocalOperatorHttp {
                 "/api/operator/source-refresh",
                 "/api/operator/setup/folders",
                 "/api/operator/setup/verify-checkout",
+                ASSISTANT_THREADS,
               ].includes(path) ||
               CREDENTIAL_ACTION.test(path) ||
               path === "/api/operator/notifications/subscriptions" ||
@@ -841,6 +843,11 @@ export class LocalOperatorHttp {
             return true;
           }
           json(200, data);
+          return true;
+        }
+        if (path === ASSISTANT_THREADS) {
+          const started = web.api.assistant().start(body);
+          json(started.created ? 201 : 200, started.response);
           return true;
         }
         const data =
@@ -1046,6 +1053,14 @@ export class LocalOperatorHttp {
         if (path === "/api/operator/source-refresh") {
           z.object({}).strict().parse(body);
           data = await web.api.refreshSources();
+        } else if (path === ASSISTANT_THREADS) {
+          const started = web.api.assistant().start(body);
+          if (!verify()) {
+            deny(401, "credential-invalid");
+            return;
+          }
+          writeJson(response, started.created ? 201 : 200, started.response);
+          return;
         } else data = await web.api.execute(body);
       } else {
         const artifact = path.match(
