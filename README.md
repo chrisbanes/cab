@@ -343,7 +343,8 @@ npm run assistant -- serve             # http://127.0.0.1:8788
 
 The data directory defaults to `~/.cab-assistant`. Its `config.json` names the agent,
 for example `{"agent": {"runtime": "claude"}}`, any secrets passed to it, which
-every read redacts, and an optional `wiki` directory the agent reads but never changes. `cab-assistant credential issue --name NAME --scope read-write`
+every read redacts, and an optional `wiki` directory the agent reads and cab never grants as writable
+([its deployment requirements](docs/development.md)). `cab-assistant credential issue --name NAME --scope read-write`
 issues a bearer credential for another client.
 
 ## Read further

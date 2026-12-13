@@ -70,10 +70,28 @@ function overlaps(a: string, b: string): boolean {
 }
 
 /**
+ * Whether the configured wiki, when it exists, shares a directory with any of `dirs` by identity:
+ * it is one of them, holds one or lies in one. A directory not yet created is judged by its
+ * existing ancestors.
+ */
+export function wikiOverlaps(
+  path: string | undefined,
+  dirs: readonly string[],
+): boolean {
+  if (path === undefined) return false;
+  let real: string;
+  try {
+    real = realpathSync(path);
+  } catch {
+    return false;
+  }
+  return dirs.some((dir) => overlaps(real, dir));
+}
+
+/**
  * The wiki is available while it resolves to a directory the service can list and read, whose
  * real path a runtime can restrict literally and that shares no directory with any of
- * `writable`: the data directory and what a turn may write. An available wiki carries its
- * real path.
+ * `writable`. An available wiki carries its real path.
  */
 export function wikiState(
   path: string | undefined,

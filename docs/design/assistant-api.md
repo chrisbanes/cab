@@ -140,18 +140,30 @@ status is `not-configured`, `available` or `unavailable`, and a change applies f
 next run without a restart. A wiki whose real path holds a character a permission rule
 reads as a pattern (`*`, `?`, `[`, `]`, `{`, `}`, `(`, `)`, `!` or `\`), or a control
 character, or is the filesystem root, is `unavailable`: rename it or point `wiki` at a
-path without them. A wiki that shares any directory with the data directory, the
-task's workspace or Claude's temporary base (it is one of them, holds one or lies in
-one) is `unavailable` too, because a turn may write there. Directories are compared by
-identity, through links and case variants of their paths. Claude gets an available wiki by its real path as an additional
-directory, with its Edit and Write tools denied there and its sandboxed commands denied
-writing there; they still write only to the task's workspace and its temporary base. Codex's workspace-write
-sandbox reads anywhere and writes only to the workspace, so it is unchanged. cab
-enforces nothing more. Claude's Read, Write and Edit tools are not otherwise confined to
-the workspace, so a wiki that is `unavailable` or not configured is protected from them
-only by the operator's own filesystem permissions. The wiki's real path is resolved and
-checked at the moment each run's prompt is handed to its runtime; a directory replaced
-or re-linked after that is not checked again before the run reads it.
+path without them.
+
+cab never grants the wiki as writable. Claude gets an available wiki by its real path
+as an additional directory, with its Edit and Write tools denied there and its sandboxed
+commands denied writing there; they write only to the task's workspace and its temporary
+base. Codex's workspace-write sandbox reads anywhere and writes only to the workspace,
+so it is unchanged. cab refuses a turn whose own writable directories, the task's
+workspace and Claude's temporary base, share any directory with the wiki: one is the
+wiki, holds it or lies in it. Directories are compared by identity, through links and
+case variants of their paths, and a directory not yet created by its existing
+ancestors. cab checks before it creates either directory and again at the moment the
+prompt is handed to the runtime; a refused turn fails before dispatch, creates nothing
+in the wiki and sends nothing to the runtime. A wiki that lies in the data directory
+without overlapping either of those directories is `unavailable` instead, and its runs
+go on without it. cab claims no sandbox of its own and enforces nothing more. Claude's
+Read, Write and Edit tools are not otherwise confined to the workspace, so a wiki that
+is `unavailable` or not configured is protected from them only by the operator's own
+filesystem permissions. The wiki's real path is resolved and checked at the moment each
+run's prompt is handed to its runtime; a directory replaced or re-linked after that is
+not checked again before the run reads it.
+
+Deployment requirement: keep the wiki's storage outside the runtimes' state directories
+(`CODEX_HOME`, `CLAUDE_CONFIG_DIR` and similar), and never hard-link or bind-mount it, or
+any directory in it, into a directory a turn writes. cab does not detect those layouts.
 
 **Context links.** A link lets one thread's runs read another thread. A `request` link
 binds to the thread's latest open task and lasts while that task is open, across all its

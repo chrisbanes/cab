@@ -1,7 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { contextBlock, type WikiState, wikiState } from "./context.js";
+import {
+  contextBlock,
+  type WikiState,
+  wikiOverlaps,
+  wikiState,
+} from "./context.js";
 import { type Database, transaction } from "./db.js";
 import {
   nativeQuestionAnswers,
@@ -206,6 +211,12 @@ export class Runner {
     this.running.add(run);
   }
 
+  /** cab never grants the wiki as writable: a turn whose writable directory overlaps it fails. */
+  private refuseWiki(dirs: readonly string[]): void {
+    if (wikiOverlaps(this.options.wiki(), dirs))
+      throw new Error("A writable directory of the turn overlaps the wiki");
+  }
+
   /** Stops starting turns and waits for runs in flight; the caller then stops the runtimes. */
   async stop(): Promise<void> {
     this.stopped = true;
@@ -232,6 +243,7 @@ export class Runner {
     const env = this.options.secrets();
     try {
       const workspace = join(this.options.dataDir, "workspaces", taskId);
+      this.refuseWiki([workspace]);
       await mkdir(workspace, { recursive: true, mode: 0o700 });
       if (this.stopped) throw new Error("Service stopped");
       outcome = await this.options.runtime(agent.runtime).runTurn(
@@ -247,9 +259,10 @@ export class Runner {
                 .prepare("SELECT state FROM tasks WHERE id = ?")
                 .get(taskId) as { state: string };
               if (state !== "open") throw new Error("Task is no longer open");
+              // Checked again: a directory may have been swapped since it was created.
+              this.refuseWiki([workspace, ...writable]);
               const wiki = wikiState(this.options.wiki(), [
                 this.options.dataDir,
-                ...writable,
               ]);
               const text = `${contextBlock(this.db, taskId, wiki, this.options.exclusions())}\n\n${request}`;
               this.db
@@ -298,6 +311,7 @@ export class Runner {
       return current && [...new Set([...current, ...given.filter(Boolean)])];
     };
     return {
+      writable: (dirs) => this.refuseWiki(dirs),
       dispatched: () => {
         this.db
           .prepare("UPDATE runs SET dispatchedAt = ? WHERE id = ?")

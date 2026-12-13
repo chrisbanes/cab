@@ -401,6 +401,7 @@ export function recordingHooks() {
   };
   const hooks: TurnHooks = {
     dispatched: () => void recorded.dispatched++,
+    writable: () => {},
     started: (at) => void recorded.started.push(at),
     item: (item) => void recorded.items.push(item),
     ask: (args) => {

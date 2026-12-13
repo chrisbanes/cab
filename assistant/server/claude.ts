@@ -120,12 +120,20 @@ export class ClaudeRuntime implements Runtime {
   private readonly turns = new Set<AbortController>();
   private stopped = false;
 
+  /** Tests replace finding the executable and the SDK's `query()`. */
+  constructor(
+    private readonly executable: () => Promise<string> = () =>
+      resolveOnPath("claude"),
+    private readonly start: typeof query = query,
+  ) {}
+
   async runTurn(input: TurnInput, hooks: TurnHooks): Promise<TurnOutcome> {
     if (this.stopped) throw new Error("Runtime stopped");
-    const executable = await resolveOnPath("claude");
+    const executable = await this.executable();
     const sessionId = input.sessionId ?? randomUUID();
     // A short per-task base, so `<base>/claude-<uid>` fits an AF_UNIX socket path.
     const base = `/tmp/ens-${createHash("sha256").update(input.workspace).digest("hex").slice(0, 16)}`;
+    hooks.writable([input.workspace, base]);
     await mkdir(base, { recursive: true, mode: 0o700 });
     // Stopped while finding the executable: launch nothing.
     if (this.stopped) throw new Error("Runtime stopped");
@@ -135,7 +143,7 @@ export class ClaudeRuntime implements Runtime {
     let result: z.infer<typeof resultSchema> | undefined;
     try {
       hooks.dispatched();
-      const stream = query({
+      const stream = this.start({
         prompt: text,
         options: {
           cwd: input.workspace,

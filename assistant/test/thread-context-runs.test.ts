@@ -5,6 +5,7 @@ import {
   chmod,
   mkdir,
   mkdtemp,
+  readdir,
   realpath,
   rm,
   symlink,
@@ -16,9 +17,10 @@ import { type TestContext, test } from "node:test";
 import { PasswordAuth } from "../server/auth.js";
 import { ClaudeRuntime, permissionOptions } from "../server/claude.js";
 import { CodexRuntime } from "../server/codex.js";
-import { contextRules, wikiState } from "../server/context.js";
+import { contextRules, wikiOverlaps, wikiState } from "../server/context.js";
 import type { AssistantContextLifetime } from "../server/contracts.js";
 import type { Runner } from "../server/runner.js";
+import type { Runtime } from "../server/runtime.js";
 import { AssistantService } from "../server/service.js";
 import {
   createFixture,
@@ -900,10 +902,61 @@ test("a run whose task closes while its turn is set up hands nothing over and fa
   );
 });
 
-test("Codex hands over the prompt as built at turn/start: what changed while it was held at thread/start is gone, and a closed task sends nothing", async (t) => {
+/** Claude's temporary base for a workspace, as its adapter names it. */
+const claudeBase = (workspace: string) =>
+  `/tmp/ens-${createHash("sha256").update(workspace).digest("hex").slice(0, 16)}`;
+
+/** A fresh data directory with a password, removed after the test with its tasks' Claude bases. */
+async function dataDirectory(t: TestContext) {
   const dataDir = await mkdtemp(join(tmpdir(), "cab-assistant-"));
-  t.after(() => rm(dataDir, { recursive: true, force: true }));
+  t.after(async () => {
+    const workspaces = join(dataDir, "workspaces");
+    for (const task of existsSync(workspaces) ? await readdir(workspaces) : [])
+      await rm(claudeBase(join(workspaces, task)), {
+        recursive: true,
+        force: true,
+      });
+    await rm(dataDir, { recursive: true, force: true });
+  });
   await PasswordAuth.initialize(join(dataDir, "auth.json"), "correct horse");
+  return dataDir;
+}
+
+/** A service on `dataDir` whose agent runs on `runtime`, and helpers to start and settle threads. */
+async function serviceWith(t: TestContext, dataDir: string, runtime: Runtime) {
+  const service = await AssistantService.open({
+    dataDir,
+    runtime: () => runtime,
+  });
+  service.start();
+  t.after(() => service.close());
+  const start = async (
+    text: string,
+    context?: { threadId: string; lifetime: AssistantContextLifetime }[],
+  ) => {
+    const { response } = await service.assistant.start(
+      { commandId: randomUUID(), text, ...(context ? { context } : {}) },
+      service.access(),
+    );
+    return {
+      threadId: response.thread.id,
+      taskId: response.thread.tasks[0]!.id,
+    };
+  };
+  const settled = (taskId: string) =>
+    until(
+      () =>
+        !service.db
+          .prepare(
+            "SELECT 1 FROM runs WHERE taskId = ? AND state IN ('queued','running')",
+          )
+          .get(taskId),
+    );
+  return { service, start, settled };
+}
+
+test("Codex hands over the prompt as built at turn/start: what changed while it was held at thread/start is gone, and a closed task sends nothing", async (t) => {
+  const dataDir = await dataDirectory(t);
   const config = (secrets: Record<string, string> = {}) =>
     writeFile(
       join(dataDir, "config.json"),
@@ -929,39 +982,15 @@ on("turn/start", (m) => {
   send({ method: "turn/completed", params: { threadId: m.params.threadId, turn: { id, status: "completed" } } });
 });`,
   );
-  const runtime = new CodexRuntime(fake.executable);
-  const service = await AssistantService.open({
+  const { service, start, settled } = await serviceWith(
+    t,
     dataDir,
-    runtime: () => runtime,
-  });
-  service.start();
-  t.after(() => service.close());
+    new CodexRuntime(fake.executable),
+  );
   const sent = (method: string) =>
     fake.received().filter((m) => m.method === method) as {
       params: { input: { text: string }[] };
     }[];
-  const start = async (
-    text: string,
-    context?: { threadId: string; lifetime: AssistantContextLifetime }[],
-  ) => {
-    const { response } = await service.assistant.start(
-      { commandId: randomUUID(), text, ...(context ? { context } : {}) },
-      service.access(),
-    );
-    return {
-      threadId: response.thread.id,
-      taskId: response.thread.tasks[0]!.id,
-    };
-  };
-  const settled = (taskId: string) =>
-    until(
-      () =>
-        !service.db
-          .prepare(
-            "SELECT 1 FROM runs WHERE taskId = ? AND state IN ('queued','running')",
-          )
-          .get(taskId),
-    );
 
   const budget = await start("Budget card PIN vault-5521");
   await settled(budget.taskId);
@@ -1018,45 +1047,189 @@ on("turn/start", (m) => {
   );
 });
 
-test("Claude checks the wiki against its temporary base before it hands over a prompt", async (t) => {
-  const bin = await mkdtemp(join(tmpdir(), "cab-claude-bin-"));
-  t.after(() => rm(bin, { recursive: true, force: true }));
-  await writeFile(join(bin, "claude"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
-  const path = process.env.PATH;
-  process.env.PATH = `${bin}:${path}`;
-  t.after(() => {
-    process.env.PATH = path;
-  });
-  const workspace = await mkdtemp(join(tmpdir(), "cab-claude-workspace-"));
-  t.after(() => rm(workspace, { recursive: true, force: true }));
-  let writable: readonly string[] = [];
-  const recorded = recordingHooks();
-  await assert.rejects(
-    new ClaudeRuntime().runTurn(
-      {
-        sessionId: null,
-        workspace,
-        prompt: (dirs) => {
-          writable = dirs;
-          throw new Error("Not handed over");
-        },
-        agent: { runtime: "claude" },
-        env: {},
-      },
-      recorded.hooks,
-    ),
-    /Not handed over/,
+/**
+ * The real Claude adapter with its executable lookup gated and `query()` recorded: each call's
+ * prompt and options, and `atCall`'s value when it was made. Each turn completes at once.
+ */
+function recordedClaude(atCall: () => unknown = () => undefined) {
+  const calls: {
+    prompt: string;
+    options: { env?: Record<string, string> };
+    atCall: unknown;
+  }[] = [];
+  let hold: (() => Promise<void>) | undefined;
+  const runtime = new ClaudeRuntime(
+    async () => {
+      const wait = hold;
+      hold = undefined;
+      await wait?.();
+      return "/nonexistent/claude";
+    },
+    ((params: {
+      prompt: string;
+      options: { env?: Record<string, string> };
+    }) => {
+      calls.push({ ...params, atCall: atCall() });
+      return (async function* () {
+        yield { type: "result", subtype: "success", is_error: false };
+      })();
+    }) as unknown as ConstructorParameters<typeof ClaudeRuntime>[1],
   );
-  assert.equal(recorded.recorded.dispatched, 0);
-  const [, base = ""] = writable;
-  assert.deepEqual(writable, [workspace, base]);
-  assert.match(base, /^\/tmp\/ens-[0-9a-f]{16}$/);
-  t.after(() => rm(base, { recursive: true, force: true }));
-  // A wiki at the base, or above it, shares a directory the turn writes.
-  for (const wiki of [base, "/tmp"])
-    assert.equal(wikiState(wiki, writable).status, "unavailable");
-  const elsewhere = await wikiDirectory(t);
-  assert.equal(wikiState(elsewhere, writable).status, "available");
+  return {
+    runtime,
+    calls,
+    /** Holds the next turn at its executable lookup. */
+    holdNext: (wait: () => Promise<void>) => {
+      hold = wait;
+    },
+  };
+}
+
+test("Claude hands query() the prompt as built at the handoff: what changed while it looked up its executable is gone, and a closed task makes no call", async (t) => {
+  const dataDir = await dataDirectory(t);
+  const config = (secrets: Record<string, string> = {}) =>
+    writeFile(
+      join(dataDir, "config.json"),
+      JSON.stringify({ agent: { runtime: "claude" }, secrets }),
+    );
+  await config();
+  const claude = recordedClaude();
+  const { service, start, settled } = await serviceWith(
+    t,
+    dataDir,
+    claude.runtime,
+  );
+  const budget = await start("Budget card PIN vault-5521");
+  await settled(budget.taskId);
+  const errands = await start("Errands: pick up the passports");
+  await settled(errands.taskId);
+  assert.equal(claude.calls.length, 2);
+
+  let held = gate();
+  claude.holdNext(held.wait);
+  const trip = await start("Plan the holiday", [
+    { threadId: budget.threadId, lifetime: "thread" },
+    { threadId: errands.threadId, lifetime: "request" },
+  ]);
+  const [, errandsLink] = (
+    await service.assistant.read(trip.threadId, service.access())
+  ).thread.context.links;
+  assert.ok(errandsLink);
+  try {
+    await held.reached;
+    await service.assistant.unlink(
+      trip.threadId,
+      errandsLink.id,
+      { commandId: randomUUID() },
+      service.access(),
+      () => {},
+    );
+    await config({ PIN: "vault-5521" });
+  } finally {
+    held.release();
+  }
+  await settled(trip.taskId);
+  assert.equal(claude.calls.length, 3);
+  const text = claude.calls[2]!.prompt;
+  assert.deepEqual(quotedIds(text), [budget.threadId]);
+  assert.ok(!text.includes("passports"));
+  assert.ok(!text.includes("vault-5521"));
+  assert.equal(parsed(text).request, "Plan the holiday");
+  assert.equal(lastRun(service.db, trip.taskId).prompt, text);
+
+  held = gate();
+  claude.holdNext(held.wait);
+  const closed = await start("Plan the weekend");
+  try {
+    await held.reached;
+    service.db
+      .prepare("UPDATE tasks SET state = 'done' WHERE id = ?")
+      .run(closed.taskId);
+  } finally {
+    held.release();
+  }
+  await settled(closed.taskId);
+  assert.equal(claude.calls.length, 3);
+  const { state, dispatchedAt } = lastRun(service.db, closed.taskId);
+  assert.deepEqual(
+    { state, dispatchedAt },
+    { state: "failed", dispatchedAt: null },
+  );
+});
+
+test("nothing runs between the prompt Claude is given and its query() call", async (t) => {
+  const dataDir = await dataDirectory(t);
+  await writeFile(
+    join(dataDir, "config.json"),
+    JSON.stringify({ agent: { runtime: "claude" } }),
+  );
+  let linkId = "";
+  const live = (db: Fixture["db"]) =>
+    !(
+      db
+        .prepare("SELECT revokedAt FROM context_links WHERE id = ?")
+        .get(linkId) as { revokedAt: number | null }
+    ).revokedAt;
+  let db: Fixture["db"] | undefined;
+  const claude = recordedClaude(() => db && live(db));
+  const { service, start, settled } = await serviceWith(
+    t,
+    dataDir,
+    claude.runtime,
+  );
+  db = service.db;
+  const errands = await start("Errands: pick up the passports");
+  await settled(errands.taskId);
+  const held = gate();
+  claude.holdNext(held.wait);
+  const trip = await start("Plan the holiday", [
+    { threadId: errands.threadId, lifetime: "thread" },
+  ]);
+  linkId = (await service.assistant.read(trip.threadId, service.access()))
+    .thread.context.links[0]!.id;
+  // From the moment the prompt is built, revoke the link at the first chance any other work gets.
+  const prompted = () =>
+    lastRun(service.db, trip.taskId).prompt.startsWith("<cab-context>");
+  const revoked = (async () => {
+    while (!prompted()) await new Promise((resolve) => setImmediate(resolve));
+    service.db
+      .prepare("UPDATE context_links SET revokedAt = ? WHERE id = ?")
+      .run(Date.now(), linkId);
+  })();
+  held.release();
+  await revoked;
+  await settled(trip.taskId);
+  const [call] = claude.calls.slice(-1);
+  assert.ok(call);
+  // The link was still live when query() was called, so the prompt it got rightly quotes it.
+  assert.equal(call.atCall, true);
+  assert.ok(call.prompt.includes("passports"));
+  assert.equal(lastRun(service.db, trip.taskId).prompt, call.prompt);
+});
+
+test("a Claude turn whose temporary base would overlap the wiki is refused before the base is created and before query()", async (t) => {
+  const dataDir = await dataDirectory(t);
+  // At or above the base: /tmp holds every Claude base.
+  await writeFile(
+    join(dataDir, "config.json"),
+    JSON.stringify({ agent: { runtime: "claude" }, wiki: "/tmp" }),
+  );
+  const claude = recordedClaude();
+  const { service, start, settled } = await serviceWith(
+    t,
+    dataDir,
+    claude.runtime,
+  );
+  const { taskId } = await start("Plan the trip");
+  await settled(taskId);
+  const workspace = join(dataDir, "workspaces", taskId);
+  assert.equal(existsSync(claudeBase(workspace)), false);
+  assert.equal(claude.calls.length, 0);
+  const { state, dispatchedAt } = lastRun(service.db, taskId);
+  assert.deepEqual(
+    { state, dispatchedAt },
+    { state: "failed", dispatchedAt: null },
+  );
 });
 
 test("a wiki reached through a case variant of a directory a turn writes is unavailable", async (t) => {
@@ -1071,20 +1244,74 @@ test("a wiki reached through a case variant of a directory a turn writes is unav
     return;
   }
   assert.equal(wikiState(wiki, [variant]).status, "unavailable");
+  assert.equal(wikiOverlaps(wiki, [variant]), true);
+  assert.equal(wikiOverlaps(join(root, "wiki"), [wiki]), true);
   assert.equal(wikiState(variant, [wiki]).status, "unavailable");
   assert.equal(wikiState(join(root, "wiki"), [wiki]).status, "unavailable");
 });
 
-test("a wiki holding the workspaces through a link in the data directory is unavailable and not given to runs", async (t) => {
+test("a run whose workspaces are linked into the wiki is refused before its workspace is created, with nothing sent", async (t) => {
   const f = await createFixture(t);
   const wiki = await wikiDirectory(t);
   await mkdir(join(wiki, "workspaces"));
   await symlink(join(wiki, "workspaces"), join(f.dataDir, "workspaces"));
   await f.configure({ agent: { runtime: "claude" }, wiki });
+  const { response } = await f.service.assistant.start(
+    { commandId: randomUUID(), text: "Plan the trip" },
+    f.service.access(),
+  );
+  const taskId = response.thread.tasks[0]!.id;
+  await untilTaskWorkSettles(f, taskId);
+  assert.deepEqual(await readdir(join(wiki, "workspaces")), []);
+  assert.equal(f.runtime.turns, 0);
+  const { state, dispatchedAt } = lastRun(f.db, taskId);
+  assert.deepEqual(
+    { state, dispatchedAt },
+    { state: "failed", dispatchedAt: null },
+  );
+});
+
+test("a workspace swapped into the wiki after it is created is refused at the handoff, with nothing sent", async (t) => {
+  const f = await createFixture(t);
+  const wiki = await wikiDirectory(t);
+  await mkdir(join(wiki, "inside"));
+  await f.configure({ agent: { runtime: "claude" }, wiki });
+  const held = gate();
+  f.runtime.beforeDispatch = held.wait;
+  let taskId = "";
+  try {
+    const { response } = await f.service.assistant.start(
+      { commandId: randomUUID(), text: "Plan the trip" },
+      f.service.access(),
+    );
+    taskId = response.thread.tasks[0]!.id;
+    await held.reached;
+    const workspace = join(f.dataDir, "workspaces", taskId);
+    await rm(workspace, { recursive: true });
+    await symlink(join(wiki, "inside"), workspace);
+  } finally {
+    held.release();
+  }
+  await untilTaskWorkSettles(f, taskId);
+  assert.equal(f.runtime.turns, 0);
+  const { state, dispatchedAt } = lastRun(f.db, taskId);
+  assert.deepEqual(
+    { state, dispatchedAt },
+    { state: "failed", dispatchedAt: null },
+  );
+});
+
+test("a wiki in the data directory is unavailable to runs; one that is or holds the data directory refuses them", async (t) => {
+  const f = await createFixture(t);
+  const data = await realpath(f.dataDir);
+  const inside = join(data, "wiki");
+  await mkdir(inside);
   const { threadId, taskId } = await thread(f, "Plan the trip");
-  const run = latest(f, taskId);
+  const run = await nextRun(f, taskId, {
+    between: () => f.configure({ agent: { runtime: "claude" }, wiki: inside }),
+  });
   assert.ok(
-    run.prompt.includes(`Wiki: ${JSON.stringify(wiki)} cannot be read`),
+    run.prompt.includes(`Wiki: ${JSON.stringify(inside)} cannot be read`),
   );
   assert.equal(run.wiki, undefined);
   assert.equal(
@@ -1092,29 +1319,22 @@ test("a wiki holding the workspaces through a link in the data directory is unav
       .context.wiki.status,
     "unavailable",
   );
-});
 
-test("a wiki that is, holds or lies in the data directory is unavailable and not given to runs", async (t) => {
-  const f = await createFixture(t);
-  const data = await realpath(f.dataDir);
-  const inside = join(data, "wiki");
-  await mkdir(inside);
-  const { threadId, taskId } = await thread(f, "Plan the trip");
-  for (const wiki of [data, inside, join(data, "..")]) {
-    const run = await nextRun(f, taskId, {
-      between: () => f.configure({ agent: { runtime: "claude" }, wiki }),
-    });
-    assert.match(
-      run.prompt,
-      new RegExp(
-        `^<cab-context>\\nWiki: ${JSON.stringify(wiki).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} cannot be read for this run; do not use it\\.\\n`,
-      ),
+  for (const wiki of [data, join(data, "..")]) {
+    await f.configure({ agent: { runtime: "claude" }, wiki });
+    const turns = f.runtime.turns;
+    const { response } = await f.service.assistant.start(
+      { commandId: randomUUID(), text: "Plan the weekend" },
+      f.service.access(),
     );
-    assert.equal(run.wiki, undefined);
-    assert.equal(
-      (await f.service.assistant.read(threadId, f.service.access())).thread
-        .context.wiki.status,
-      "unavailable",
+    const refused = response.thread.tasks[0]!.id;
+    await untilTaskWorkSettles(f, refused);
+    assert.equal(f.runtime.turns, turns);
+    assert.equal(existsSync(join(data, "workspaces", refused)), false);
+    const { state, dispatchedAt } = lastRun(f.db, refused);
+    assert.deepEqual(
+      { state, dispatchedAt },
+      { state: "failed", dispatchedAt: null },
     );
   }
 });

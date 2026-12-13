@@ -86,11 +86,15 @@ because Claude Code's subprocess scrub strips them, as in the legacy service.
 `wiki` is optional: a directory every run may read in place and must not change. Each run
 resolves it to its real path and checks that it is a readable directory; a real path with
 a glob or rule character (`*?[]{}()!\`) is reported unavailable, so rename such a
-directory. A wiki that shares any directory with the data directory, a task's workspace or
-Claude's temporary base is unavailable too, compared by directory identity. Claude gets it as an additional directory with its Edit and Write tools denied
-there and its sandboxed commands denied writing there; they still write only to the task's
-workspace and its temporary base. Codex's workspace-write sandbox already reads anywhere and writes only
-to the workspace. cab adds no other enforcement. The server listens on 127.0.0.1 only;
+directory. cab never grants the wiki as writable: Claude gets it as an additional
+directory with its Edit and Write tools denied there and its sandboxed commands denied
+writing there, and Codex's workspace-write sandbox already writes only to the workspace.
+cab refuses a turn whose workspace or Claude temporary base shares a directory with the
+wiki, compared by directory identity, before creating either and again at handoff; a wiki
+inside the data directory that overlaps neither is reported unavailable. Keep the wiki
+outside runtime state directories (`CODEX_HOME`, `CLAUDE_CONFIG_DIR` and similar), and
+never hard-link or bind-mount it into a directory a turn writes: cab does not detect those
+layouts. cab adds no other enforcement. The server listens on 127.0.0.1 only;
 `--origin` names the address browsers use when it is reached through a proxy.
 
 ## Legacy task service

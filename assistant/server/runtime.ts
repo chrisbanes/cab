@@ -45,6 +45,11 @@ export interface TurnHooks {
    * the agent may have it, so its answers count as delivered even if the turn then fails.
    */
   dispatched(): void;
+  /**
+   * The turn is about to create or use these directories as writable. Throws, refusing the
+   * turn before any of them is created, when one shares a directory with the wiki.
+   */
+  writable(dirs: readonly string[]): void;
   /** The turn reached its runtime: the session (new or resumed) and the turn's own id. */
   started(at: { sessionId: string; turnId: string }): void;
   item(item: TurnItem): void;
