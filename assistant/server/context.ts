@@ -350,11 +350,21 @@ export function quotedLink(
     withheld,
   });
   if (!excluded) return nothing("redaction-unavailable");
+  // Count, then walk newest first and stop at the bound, so older messages are never read.
+  // Both run synchronously on this connection, so they see the same rows.
+  const { total } = db
+    .prepare(
+      "SELECT count(*) AS total FROM messages WHERE threadId = ? AND sequence < ?",
+    )
+    .get(targetThreadId, before) as { total: number };
   const stored = db
     .prepare(
       "SELECT author, text FROM messages WHERE threadId = ? AND sequence < ? ORDER BY sequence DESC",
     )
-    .all(targetThreadId, before) as { author: string; text: string }[];
+    .iterate(targetThreadId, before) as Iterable<{
+    author: string;
+    text: string;
+  }>;
   // Exact: the line is its envelope (with the omitted count it would carry) plus its encoded
   // items, comma-separated, inside the envelope's empty array.
   const envelope = (omittedOlderMessages: number) =>
@@ -371,7 +381,7 @@ export function quotedLink(
       items +
       Buffer.byteLength(encode(shown)) +
       (messagesNewestFirst.length ? 1 : 0);
-    const omitted = stored.length - messagesNewestFirst.length - 1;
+    const omitted = total - messagesNewestFirst.length - 1;
     if (envelope(omitted) + next > linkQuoteBytes) break;
     items = next;
     messagesNewestFirst.push(shown);
@@ -381,7 +391,7 @@ export function quotedLink(
     line: encode({
       ...head,
       messagesNewestFirst,
-      omittedOlderMessages: stored.length - messagesNewestFirst.length,
+      omittedOlderMessages: total - messagesNewestFirst.length,
     }),
   };
 }
