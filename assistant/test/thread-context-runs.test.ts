@@ -1778,3 +1778,52 @@ for (const at of ["/usr/local", "/System/Library/Caches"])
     for (const root of ["/System/Volumes/Data", "/System/Volumes", "/System"])
       assert.equal(holds(prospect(root), inside), true, root);
   });
+
+test("a quoted thread's older messages past the 64 KiB bound are counted but never read", async (t) => {
+  const f = await createFixture(t);
+  const notes = await thread(f, "Notes 1");
+  for (let i = 2; i < 40; i++) addMessage(f, notes.threadId, `Notes ${i}`);
+  // Forty messages: the newest fits exactly only with thirty-nine omitted.
+  addMessage(f, notes.threadId, exactFill(notes.threadId, "request", 39));
+  const { quotedLink } = await import("../server/context.js");
+  // Count every row carrying message text that any statement returns, whatever its SQL or method.
+  let messagesRead = 0;
+  const seen = (row: unknown) => {
+    if (typeof (row as { text?: unknown } | undefined)?.text === "string")
+      messagesRead++;
+  };
+  const prepare = f.db.prepare.bind(f.db);
+  const mock = t.mock.method(f.db, "prepare", (sql: string) => {
+    const statement = prepare(sql);
+    const { all, get, iterate } = statement;
+    statement.all = ((...args: Parameters<typeof all>) => {
+      const rows = all.apply(statement, args);
+      rows.forEach(seen);
+      return rows;
+    }) as typeof statement.all;
+    statement.get = ((...args: Parameters<typeof all>) => {
+      const row = get.apply(statement, args);
+      seen(row);
+      return row;
+    }) as typeof statement.get;
+    statement.iterate = function* (...args: Parameters<typeof all>) {
+      for (const row of iterate.apply(statement, args)) {
+        seen(row);
+        yield row;
+      }
+    } as unknown as typeof statement.iterate;
+    return statement;
+  });
+  const { line, withheld } = quotedLink(f.db, notes.threadId, "request", []);
+  mock.mock.restore();
+  assert.equal(withheld, undefined);
+  assert.equal(Buffer.byteLength(line), 64 * 1024);
+  const quoted = JSON.parse(line) as {
+    messagesNewestFirst?: unknown[];
+    omittedOlderMessages?: number;
+  };
+  assert.equal(quoted.messagesNewestFirst?.length, 1);
+  assert.equal(quoted.omittedOlderMessages, 39);
+  // The newest message fits; the one after it ends the quote; nothing older is read.
+  assert.equal(messagesRead, 2);
+});
