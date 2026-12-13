@@ -2,7 +2,7 @@
 
 The first versioned service operations for the
 [personal assistant](../adr/1041-subject-threads-and-decisions.md): start a subject
-thread, read it back, list threads, answer or dismiss its decisions, and control the
+thread, send it follow-up messages, read it back, list threads, answer or dismiss its decisions, and control the
 context its runs may consult. The web app uses them for New thread, Threads, Today and
 the thread page; other clients use the
 same operations. `cab-assistant` serves them and the web app from its own process and
@@ -11,10 +11,10 @@ Schemas live in [`assistant/server/contracts.ts`](../../assistant/server/contrac
 shared by the service and the web app. The service validates every request and
 parses every response against them before sending it.
 
-**Implemented:** starting a thread with one request, reading a thread, recording each
-finished run's reply, one Inbox row per thread, Today, answering or dismissing
-decisions, and the wiki and context links. **Planned:** follow-up messages in a thread
-([#1922](https://github.com/chrisbanes/cab/issues/1922)), paged listing and search
+**Implemented:** starting a thread, follow-up messages that each start a task in it,
+reading a thread, recording each finished run's reply, one Inbox row per thread, Today,
+answering or dismissing decisions, and the wiki and context links. **Planned:** paged
+listing and search
 ([#1923](https://github.com/chrisbanes/cab/issues/1923)), archive and snooze
 ([#1924](https://github.com/chrisbanes/cab/issues/1924)), and approvals as decisions.
 
@@ -26,26 +26,27 @@ and `/api/logout`.
 | Operation | Request | Success |
 | --- | --- | --- |
 | `POST /threads` | `{commandId, text, context?}` | `201` with the new thread; `200` with the same thread on a replay |
+| `POST /threads/{threadId}/messages` | `{commandId, text, context?}` | `201` with the thread; `200` with the same thread on a replay |
 | `GET /threads/{threadId}` | no query | `200` with the thread |
 | `GET /inbox` | no query | `200` with one row per thread |
 | `GET /today` | no query | `200` with the open decisions and the reading list |
 | `POST /decisions/{decisionId}/answer` | `{commandId, expectedRevision, answers}` | `200` with the decision |
 | `POST /decisions/{decisionId}/dismiss` | `{commandId, expectedRevision}` | `200` with the decision |
-| `POST /threads/{threadId}/context-links` | `{commandId, threadId, lifetime}` | `201` with the thread; `200` with it on a replay |
+| `POST /threads/{threadId}/context-links` | `{commandId, threadId, lifetime, taskId?}` | `201` with the thread; `200` with it on a replay |
 | `POST /threads/{threadId}/context-links/{linkId}/revoke` | `{commandId}` | `200` with the thread |
 
 `commandId` is a client-chosen UUID. `text` is 1 to 16,000 characters with at least
 one non-space character, carried unchanged as the task's outcome. `context` is up to
-8 `{threadId, lifetime}` entries, each thread at most once, linked as the thread starts
-(see [Context](#context)). Unknown fields are refused.
+8 `{threadId, lifetime}` entries, each thread at most once and never the message's own
+thread, linked with the message (see [Context](#context)). Unknown fields are refused.
 
-Starting and reading a thread return `{apiVersion: 1, thread}`:
+Starting a thread, sending a message and reading a thread return `{apiVersion: 1, thread}`:
 
 ```ts
 thread = {
   id, title, createdAt,               // title: the first message's first non-empty line, at most 120 characters
   messages: [{ id, author: "operator" | "agent", text, createdAt, taskId, runId }],
-  tasks: [{ id, status, runs: [{ id, status }] }],
+  tasks: [{ id, status, runs: [{ id, status }] }],   // in the order their messages started them
   decisions: [decision],              // oldest first, including answered, dismissed and withdrawn ones
   context: {
     wiki: { status: "not-configured" | "available" | "unavailable" },
@@ -55,7 +56,7 @@ thread = {
 ```
 
 Messages are in thread order. An operator message carries the task it started and a
-`null` run; an agent reply carries its task and run. Times are milliseconds since
+`null` run; an agent reply carries its task and run. Every decision carries its task too. Times are milliseconds since
 the epoch.
 
 Each read redacts message text with the current exclusions: the secret values the
@@ -118,12 +119,14 @@ the same stored threads and questions as `GET /threads/{threadId}`.
 `answers` uses the decision's form: for each question id, `{optionIds, text}`. A plain
 question has one free-text question, `answer`. An answer to a native question goes to
 the runtime turn waiting for it; a runtime that sends the same request again asks it
-once, and the question first stored for it stands even if the retransmission differs. An answer to a plain or form question reaches the agent as a new run on the task's
-session, which appears in the thread's `tasks[].runs`; answers recorded while a run is in
-flight go in the next run. An answer counts as delivered once its run has handed the
-prompt to the runtime: if that run fails before then (its workspace, the runtime's launch
-or its handshake failed), the answer goes in the next run; if it fails after, the run
-shows `failed` and the answer is not sent again.
+once, and the question first stored for it stands even if the retransmission differs.
+An answer to a plain or form question reaches the agent as a new run, which appears in
+the thread's `tasks[].runs`, on the task's session, or on a new session if the configured
+runtime has changed since; answers recorded while a run is in flight go in the next run.
+An answer counts as delivered once its run has handed the prompt to the runtime: if that
+run fails before then (its workspace, the runtime's launch or its handshake failed), the
+answer goes in the next run; if it fails after, the run shows `failed` and the answer is
+not sent again.
 Dismissal records the disposition only, with no answer or approval, and wakes no agent;
 dismissing a native question releases the waiting turn without an answer.
 
@@ -196,7 +199,8 @@ Deployment requirements, which cab does not detect:
   and the directory's creation or use is not caught.
 
 **Context links.** A link lets one thread's runs read another thread. A `request` link
-binds to the thread's latest open task and lasts while that task is open, across all its
+binds to the thread's latest open task (or, given with a message, to the task that message
+starts) and lasts while that task is open, across all its
 runs and restarts; another request in the thread does not get it. A `thread` link has a
 `null` `taskId` and lasts until revoked. Revoking keeps the row for audit; no later run
 or read uses it. A thread cannot link itself, and links are not transitive: a thread
@@ -205,6 +209,12 @@ reference or an instruction in any message grants neither access nor any action.
 
 `POST /threads/{threadId}/context-links` links `threadId` in the body to the thread in
 the path. A `request` link with no open task to bind to is refused with `409 conflict`.
+`taskId` names the task a `request` link is meant for: if that is no longer the task it
+would bind to (the thread's latest open task), it is refused with `409 conflict` and
+nothing is recorded, so a retry after a follow-up never moves it to the new task. The
+digest covers `taskId`. Without it, the link binds to the latest open task as it stands.
+A `thread` link takes no `taskId`: one is refused with `400 invalid-input`. The web app
+sends `taskId` for every `request` link: the thread's latest task as shown.
 Linking a thread already linked the same way returns that link. A thread can be linked
 both for the request and for the thread: each link is listed and removed on its own,
 and runs quote it once, as kept for the thread. `.../revoke` revokes a
@@ -225,9 +235,12 @@ its prompt is handed to the runtime (Claude's `query()`, Codex's `turn/start`), 
 the runtime is set up and with nothing awaited between, so revocation, a changed wiki
 and new exclusions apply to every run not yet handed its prompt; the run's stored prompt
 is that input. A run whose task is no longer open by then fails without starting. It
-names the wiki's path and status, then quotes each live link as one JSON line of data:
-the linked thread's messages redacted with the current exclusions, whole, newest first,
-with the count of older messages left out. Each link's line, as encoded with its
+names the wiki's path and status. For a task started by a follow-up, it then quotes the
+run's own thread up to that task's first message, as one more JSON line of data without a
+lifetime, encoded and bounded as a link's line is; the thread's first task gets no such
+line, and answered decisions are not quoted. It then quotes each live link as one JSON
+line of data: the linked thread's messages redacted with the current exclusions, whole,
+newest first, with the count of older messages left out. Each link's line, as encoded with its
 escaping, is at most 64 KiB; the first message that would pass that ends the quote.
 Quoted text cannot end the block or forge a line in it. When the exclusions cannot be
 prepared, or the newest message alone is too large, the link is quoted as withheld with
@@ -244,8 +257,15 @@ to use it, but an earlier run's input stays in the session.
 
 ## Execution
 
-Starting a thread creates one task, with the message as its first run's prompt. The
-task's title is the message when it is already a whole title (one line, no surrounding
+Each operator message starts its own task, with the message as its first run's prompt:
+starting a thread creates its first task, and each follow-up message another in the same
+thread. A new task starts with a fresh agent session; it learns the thread's earlier
+messages only from its quoted context (see [What a run receives](#context)). Tasks in a
+thread run independently, one run at a time each: a task waiting for an answer, or
+finished, holds no other task, and an answer resumes only its decision's task, on that
+task's session, or on a new session if the configured runtime has changed since. A follow-up is accepted after every task has finished. The thread page
+lists the thread's tasks, each with its own status and run count, and names the task of
+each message and decision. The task's title is the message when it is already a whole title (one line, no surrounding
 space, at most 120 characters) and `Thread request` otherwise, so no stored title holds
 a fragment of a value that redaction could miss. No agent is chosen per thread: the one
 agent named by `agent` in `config.json` (Claude or Codex, with an optional model and
@@ -257,18 +277,23 @@ When a run of a thread's task completes, cab records one agent message holding t
 run's final agent text. A run replies at most once. A run in flight when the service
 stops is `failed` at the next start. Each start also records the reply of every
 finished run that has none, so a reply a crash kept the completion from recording is
-recorded at the following start; such a reply is appended after the messages already
-recorded. Reads never write. A run that captured no text, or whose final answer was
-omitted, adds no reply.
+recorded at the following start; such replies are appended after the messages already
+recorded, in the order their runs finished (runs that finished at the same time in the
+order they were created), before any run starts. Until that recovery, and again once
+the service begins stopping, starting a thread or sending a message is refused with
+`503 unavailable` and records nothing, so no message is ordered ahead of a reply still
+to be recorded. Reads never write. A run that captured no text, or whose final answer
+was omitted, adds no reply.
 
 ## Statuses
 
 A run is `queued`, `running`, `done` or `failed`.
 
-A task's status is `done` or `cancelled` once closed. While it is open it follows its
-latest run, except that an open task whose latest run is `done` is `waiting` for the
-operator. With no run it is `queued` when an agent is configured and `waiting`
-otherwise.
+A task's status is `done` or `cancelled` once closed. An open task with an open
+decision is `waiting` for the operator. Otherwise it follows its latest run, so it is
+`done` once that run is, unless an answer is still owed to its agent. With no run, or
+with a latest `done` run and an answer still owed, it is `queued` when an agent is
+configured and `waiting` otherwise; a latest `failed` run stays `failed`. Each task's status is its own: no task's status changes another's.
 
 ## Storage
 
@@ -315,12 +340,14 @@ current disposition and recorded answer; otherwise it sends again under a new
 `commandId`. The web app keeps an unconfirmed decision command in memory and offers
 Retry with the same `commandId`; leaving the page forgets it.
 
-`commandId` keys the start. Resending the same `commandId` and `text` returns the
-recorded thread and creates no thread, message, task or run, including when the
-duplicates arrive together. The same `commandId` with different text is refused with
-`409 conflict`; the digest covers `context`, so a replay with different links conflicts
-too. The thread, its message, its task and its links commit in one transaction, so a
-crash leaves all of them or none, and a retry after an unknown outcome is always safe.
+`commandId` keys the start and each message. Resending the same `commandId` and body
+returns the recorded thread and creates no thread, message, task or run, including when
+the duplicates arrive together. The same `commandId` with different text is refused with
+`409 conflict`; the digest covers `context`, and for a message the thread, so a replay
+with different links or to another thread conflicts too, as does a `commandId` any other
+start, message or command used. The thread (on a start), the message, its task and its
+links commit in one transaction, so a crash leaves all of them or none, and a retry after
+an unknown outcome is always safe.
 
 A context link or revoke records its `commandId` and a digest of the whole request with
 its effect, in one transaction with the session or credential check. A replay applies
@@ -329,16 +356,17 @@ request is `409 conflict`. The web app keeps an unconfirmed context change in me
 offers Retry with the same `commandId`, or Discard.
 
 The web app stores the message and its `commandId` in the tab's session storage before
-sending. After an unknown outcome it keeps them, makes the message read-only and
-offers Retry with the same `commandId`, including after a reload or a new sign-in,
-and sends nothing it could not store. Only a refusal given before anything is written
+sending: New thread under one key, and each thread's follow-up composer under its own, so
+each keeps its draft and kept request across navigation. After an unknown outcome it
+keeps them, makes the message read-only and offers Retry with the same `commandId`,
+including after a reload or a new sign-in, and sends nothing it could not store. Only a refusal given before anything is written
 (invalid input, a body too large or not JSON, or a conflict) releases the `commandId`
 and keeps the text editable under a fresh one. Any other answer keeps the request,
 including a sign-in refusal: the session is checked again after the thread is written,
 so a `401` can follow a recorded start. A sign-in refusal of a request sent before
 signing in again does not end the new session. Discard forgets a kept request and makes
 its text editable again, to send under a new `commandId`; it warns that the message may
-already have been sent, to check the Inbox first. An answer settles only its own
+already have been sent, to check the Inbox (for a follow-up, the thread) first. An answer settles only its own
 request. One that arrives after leaving the composer changes nothing and does not
 navigate: the request stays kept, so returning offers Retry, which opens its thread.
 
@@ -348,7 +376,7 @@ Errors use the body `{error: {code, message, fieldPaths?}}`.
 
 | Status | Code | When |
 | --- | --- | --- |
-| 400 | `invalid-input` | A request or query fails validation; a thread linked to itself |
+| 400 | `invalid-input` | A request or query fails validation; a thread linked to itself, by a link or with a message; a `thread` link with a `taskId` |
 | 401 | `unauthenticated` | No signed-in session |
 | 401 | `credential-invalid` | A missing, expired or revoked credential |
 | 403 | `forbidden` | A wrong `Origin` or CSRF token |
@@ -356,9 +384,9 @@ Errors use the body `{error: {code, message, fieldPaths?}}`.
 | 403 | `insufficient-scope` | A `read` credential sending any `POST` |
 | 404 | `not-found` | An unknown thread, decision or link, or a context link to an unknown thread |
 | 405 | `method-not-allowed` | Another method on a known path |
-| 409 | `conflict` | A `commandId` reused with a different request; a decision that changed since `expectedRevision` or is no longer open; a `request` link with no open task |
+| 409 | `conflict` | A `commandId` reused with a different request; a decision that changed since `expectedRevision` or is no longer open; a `request` link with no open task, or meant for a task it would no longer bind to |
 | 413 | `body-too-large` | A body over 64 KiB; for `POST /decisions/{decisionId}/answer`, over the structured-answer allowance (256 KiB of answers plus the command fields) |
 | 415 | `unsupported-media` | A body that is not JSON |
 | 503 | `redaction-limit` | Redaction exclusions past the installation bound |
-| 503 | `unavailable` | A read the service could not complete |
+| 503 | `unavailable` | A read the service could not complete; a start or message before the service has recovered, or while it stops |
 | 503 | `command-outcome-unknown` | A command whose outcome is unknown; retry with the same `commandId` |

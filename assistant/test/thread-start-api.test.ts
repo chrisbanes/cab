@@ -438,7 +438,7 @@ test("a run whose final answer was omitted adds no reply, even after an earlier 
   );
   assert.equal(counts(fixture).messages, 1);
   assert.equal(before, "running");
-  assert.equal(read.tasks[0]?.status, "waiting");
+  assert.equal(read.tasks[0]?.status, "done");
 });
 
 /** Direct access for a thread that asks no questions. */

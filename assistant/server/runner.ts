@@ -29,6 +29,13 @@ import type {
   TurnOutcome,
 } from "./runtime.js";
 
+/**
+ * A task's plain and form answers its agent is still owed (SQL over `questions`): never
+ * carried, or carried by a run that failed before dispatching it.
+ */
+export const owedAnswers =
+  "kind != 'native' AND status = 'answered' AND (deliveredRunId IS NULL OR deliveredRunId IN (SELECT id FROM runs WHERE state = 'failed' AND dispatchedAt IS NULL))";
+
 export interface RunnerOptions {
   db: Database;
   /** Each task's agent works in `workspaces/<taskId>` under this directory. */
@@ -79,23 +86,35 @@ export class Runner {
    * crash kept from being recorded is recorded now; tasks still owed a run get one.
    */
   recover(): void {
-    this.stopped = false;
     const now = this.now();
-    this.db
-      .prepare(
-        "UPDATE runs SET state = 'failed', finishedAt = ? WHERE state IN ('queued','running')",
-      )
-      .run(now);
-    for (const { id } of this.db
-      .prepare(
-        "SELECT id FROM runs WHERE state = 'done' AND id NOT IN (SELECT runId FROM messages WHERE runId IS NOT NULL) ORDER BY rowid",
-      )
-      .all() as { id: string }[])
-      this.recordReply(id);
+    // Replies are recorded in the order their runs finished, before any run starts.
+    transaction(this.db, () => {
+      this.db
+        .prepare(
+          "UPDATE runs SET state = 'failed', finishedAt = ? WHERE state IN ('queued','running')",
+        )
+        .run(now);
+      for (const { id } of this.db
+        .prepare(
+          "SELECT id FROM runs WHERE state = 'done' AND id NOT IN (SELECT runId FROM messages WHERE runId IS NOT NULL) ORDER BY finishedAt, rowid",
+        )
+        .all() as { id: string }[])
+        this.recordReply(id);
+    });
+    // Only once recovery has committed: a failed one leaves thread writes refused.
+    this.stopped = false;
     for (const { id } of this.db
       .prepare("SELECT id FROM tasks WHERE state = 'open' ORDER BY rowid")
       .all() as { id: string }[])
       this.schedule(id);
+  }
+
+  /**
+   * Whether recovery has run and the runner has not stopped. Before then a new message could be
+   * ordered ahead of a reply recovery has yet to record, and its task would get no run.
+   */
+  get recovered(): boolean {
+    return !this.stopped;
   }
 
   /** Whether a task with no run can get one: an agent is configured. */
@@ -170,8 +189,7 @@ export class Runner {
         answered = (
           this.db
             .prepare(
-              // Owed: never carried, or carried by a run that failed before dispatching it.
-              "SELECT id, kind, prompt, form, answers FROM questions WHERE taskId = ? AND kind != 'native' AND status = 'answered' AND (deliveredRunId IS NULL OR deliveredRunId IN (SELECT id FROM runs WHERE state = 'failed' AND dispatchedAt IS NULL)) ORDER BY createdAt, rowid",
+              `SELECT id, kind, prompt, form, answers FROM questions WHERE taskId = ? AND ${owedAnswers} ORDER BY createdAt, rowid`,
             )
             .all(taskId) as {
             id: string;

@@ -40,8 +40,60 @@
   margin: 0;
 }
 
+.thread-message-meta,
+.task-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-8);
+  align-items: center;
+  margin: 0;
+}
+
+/* The thread's tasks: each request with its own status. */
+.task-list {
+  display: grid;
+  gap: var(--space-8);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.task {
+  display: grid;
+  gap: var(--space-8);
+  padding: var(--space-16);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.task:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.task-name,
+.task-request {
+  margin: 0;
+}
+
+.task-request {
+  overflow-wrap: anywhere;
+}
+
+.thread-decision {
+  display: grid;
+  gap: var(--space-8);
+}
+
+.thread-decision > .metadata {
+  margin: 0;
+}
+
 /* Decisions (Today and the thread) and the Threads list. */
 .today,
+.thread-follow-up,
+.thread-tasks,
 .thread-decisions,
 .thread-context {
   display: grid;
@@ -49,6 +101,8 @@
   max-width: 720px;
 }
 
+.thread-follow-up,
+.thread-tasks,
 .thread-decisions,
 .thread-context {
   margin-top: var(--space-24);
@@ -159,4 +213,13 @@
 .decision-actions {
   display: flex;
   gap: var(--space-8);
+}
+
+/* Context's Add names the request it adds for. */
+.context-add .decision-actions {
+  align-items: center;
+}
+
+.context-add .decision-actions p {
+  margin: 0;
 }

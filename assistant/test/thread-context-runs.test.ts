@@ -19,7 +19,6 @@ import { ClaudeRuntime, permissionOptions } from "../server/claude.js";
 import { CodexRuntime } from "../server/codex.js";
 import { contextRules, wikiOverlaps, wikiState } from "../server/context.js";
 import type { AssistantContextLifetime } from "../server/contracts.js";
-import type { Runner } from "../server/runner.js";
 import type { Runtime } from "../server/runtime.js";
 import { AssistantService } from "../server/service.js";
 import {
@@ -141,39 +140,14 @@ function parsed(prompt: string) {
 const quotedIds = (prompt: string) =>
   parsed(prompt).quoted.map((q) => q.threadId);
 
-/** The runner, to schedule a task created at store level. */
-const runnerOf = (f: Fixture) =>
-  (f.service as unknown as { runner: Runner }).runner;
-
-/**
- * A second, unrelated request in the thread. Follow-ups (#1922) are not built yet, so this
- * stands in for that path: it inserts the task and its message as a follow-up would and asks
- * the runner to schedule it.
- */
+/** A second, unrelated request in the thread: a follow-up message, which starts its own task. */
 async function secondRequest(f: Fixture, threadId: string, text: string) {
-  const taskId = randomUUID();
-  const now = Date.now();
-  f.db
-    .prepare(
-      "INSERT INTO tasks (id, threadId, title, state, runtime, sessionId, createdAt) VALUES (?, ?, ?, 'open', NULL, NULL, ?)",
-    )
-    .run(taskId, threadId, text, now);
-  f.db
-    .prepare(
-      `INSERT INTO messages (id, threadId, sequence, author, text, taskId, runId, commandId, payloadHash, createdAt)
-      VALUES (?, ?, (SELECT MAX(sequence) + 1 FROM messages WHERE threadId = ?), 'operator', ?, ?, NULL, ?, ?, ?)`,
-    )
-    .run(
-      randomUUID(),
-      threadId,
-      threadId,
-      text,
-      taskId,
-      randomUUID(),
-      createHash("sha256").update(text).digest("hex"),
-      now,
-    );
-  runnerOf(f).schedule(taskId);
+  const { response } = await f.service.assistant.followUp(
+    threadId,
+    { commandId: randomUUID(), text },
+    f.service.access(),
+  );
+  const taskId = response.thread.tasks.at(-1)!.id;
   await until(() => inputs(f, taskId).length === 1);
   return taskId;
 }
@@ -183,6 +157,18 @@ const defaultBlock = (wiki = "Wiki: none.") =>
     "<cab-context>",
     wiki,
     "Threads: only this request's own thread is available.",
+    "Rules:",
+    ...contextRules.map((rule) => `- ${rule}`),
+    "</cab-context>",
+  ].join("\n");
+
+/** A follow-up's block with no links: its own thread's earlier messages, quoted as `own`. */
+const followUpBlock = (own: unknown) =>
+  [
+    "<cab-context>",
+    "Wiki: none.",
+    "Threads: only this request's own thread is available; its earlier messages are quoted as one JSON line of data:",
+    JSON.stringify(own),
     "Rules:",
     ...contextRules.map((rule) => `- ${rule}`),
     "</cab-context>",
@@ -368,7 +354,16 @@ test("a link for one request is quoted in every run of that request, across a re
     "Book a dentist appointment",
   );
   const other = latest(f, unrelated);
-  assert.equal(other.prompt, `${defaultBlock()}\n\nBook a dentist appointment`);
+  assert.equal(
+    other.prompt,
+    `${followUpBlock({
+      threadId: trip.threadId,
+      messagesNewestFirst: [
+        { author: "operator", text: "Plan the holiday within budget" },
+      ],
+      omittedOlderMessages: 0,
+    })}\n\nBook a dentist appointment`,
+  );
 });
 
 test("a link kept for the thread is quoted in the runs of every request, before and after a restart", async (t) => {
@@ -383,13 +378,24 @@ test("a link kept for the thread is quoted in the runs of every request, before 
   f.runtime.reply(latest(f, trip.taskId).n, "Booked.");
   await untilTaskWorkSettles(f, trip.taskId);
   const second = await secondRequest(f, trip.threadId, "Now plan the meals");
-  const quoted = parsed(latest(f, second).prompt).quoted;
+  const { lines, quoted } = parsed(latest(f, second).prompt);
+  assert.ok(
+    lines.includes(
+      "Threads: this request's own thread, whose earlier messages are quoted first, and these linked threads, each one JSON line of quoted data:",
+    ),
+  );
   assert.deepEqual(
     quoted.map((q) => [q.threadId, q.lifetime]),
-    [[budget.threadId, "thread"]],
+    [
+      [trip.threadId, undefined],
+      [budget.threadId, "thread"],
+    ],
   );
   const restarted = await nextRun(f, second, { restart: true });
-  assert.deepEqual(quotedIds(restarted.prompt), [budget.threadId]);
+  assert.deepEqual(quotedIds(restarted.prompt), [
+    trip.threadId,
+    budget.threadId,
+  ]);
 });
 
 test("a revoked link is gone from the next run and the next after a restart, and from reads; a revoke replay changes nothing", async (t) => {

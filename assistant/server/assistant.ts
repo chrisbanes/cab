@@ -38,7 +38,7 @@ import {
   validateQuestionAnswers,
 } from "./questions.js";
 import { intact, sanitizeText } from "./redaction.js";
-import { plainForm, type Runner } from "./runner.js";
+import { owedAnswers, plainForm, type Runner } from "./runner.js";
 
 /** A refusal with its HTTP status and public error code. */
 export class ApiError extends Error {
@@ -101,8 +101,8 @@ const receiptSchema = z
   .strict();
 
 /**
- * The operations behind assistant API v1 (ADR-1041, ADR-1042): start a subject thread, read
- * it, list threads, Today, and answer or dismiss decisions. Clients reach storage and
+ * The operations behind assistant API v1 (ADR-1041, ADR-1042): start a subject thread, follow
+ * it up, read it, list threads, Today, and answer or dismiss decisions. Clients reach storage and
  * execution only through these.
  */
 export class Assistant {
@@ -117,14 +117,45 @@ export class Assistant {
    * task in one transaction, so a replay returns the same thread and a crash leaves everything
    * or nothing. `authorized` checks the caller's authority inside that write transaction.
    */
-  async start(
+  start(
     input: unknown,
     access: AssistantAccess,
     authorized: () => void = () => {},
   ): Promise<{ created: boolean; response: AssistantThreadResponse }> {
+    return this.message(undefined, input, access, authorized);
+  }
+
+  /**
+   * Adds an operator message to a thread. Each message starts its own task, with a fresh agent
+   * session, so it never changes the status of the thread's other tasks. Keyed like `start`.
+   */
+  followUp(
+    threadId: string,
+    input: unknown,
+    access: AssistantAccess,
+    authorized: () => void = () => {},
+  ): Promise<{ created: boolean; response: AssistantThreadResponse }> {
+    return this.message(threadId, input, access, authorized);
+  }
+
+  /** Records an operator message and the task it starts: in a new thread, or in `existing`. */
+  private async message(
+    existing: string | undefined,
+    input: unknown,
+    access: AssistantAccess,
+    authorized: () => void,
+  ): Promise<{ created: boolean; response: AssistantThreadResponse }> {
+    // Recovery records the replies a crash left unrecorded: a message before it would precede them.
+    if (!this.runner.recovered) throw new ApiError(503, "unavailable");
     const { commandId, text, context } =
       assistantThreadStartSchema.parse(input);
-    const payloadHash = digest({ text, context });
+    if (context?.some((entry) => entry.threadId === existing))
+      throw new ApiError(400, "invalid-input");
+    const payloadHash = digest(
+      existing === undefined
+        ? { text, context }
+        : { threadId: existing, text, context },
+    );
     const prior = this.db
       .prepare("SELECT threadId, payloadHash FROM messages WHERE commandId = ?")
       .get(commandId) as { threadId: string; payloadHash: string } | undefined;
@@ -136,7 +167,7 @@ export class Assistant {
         response: await this.shown(prior.threadId, access),
       };
     }
-    const threadId = randomUUID(),
+    const threadId = existing ?? randomUUID(),
       taskId = randomUUID(),
       now = this.now(),
       // Never a cut: exclusions match whole values, so a fragment of one would escape them.
@@ -153,9 +184,13 @@ export class Assistant {
           .get(commandId)
       )
         throw new ApiError(409, "conflict");
-      this.db
-        .prepare("INSERT INTO threads (id, title, createdAt) VALUES (?, ?, ?)")
-        .run(threadId, title, now);
+      if (existing === undefined)
+        this.db
+          .prepare(
+            "INSERT INTO threads (id, title, createdAt) VALUES (?, ?, ?)",
+          )
+          .run(threadId, title, now);
+      else this.existingThread(existing);
       this.db
         .prepare(
           "INSERT INTO tasks (id, threadId, title, state, runtime, sessionId, createdAt) VALUES (?, ?, ?, 'open', NULL, NULL, ?)",
@@ -163,9 +198,18 @@ export class Assistant {
         .run(taskId, threadId, title, now);
       this.db
         .prepare(
-          "INSERT INTO messages (id, threadId, sequence, author, text, taskId, runId, commandId, payloadHash, createdAt) VALUES (?, ?, 1, 'operator', ?, ?, NULL, ?, ?, ?)",
+          "INSERT INTO messages (id, threadId, sequence, author, text, taskId, runId, commandId, payloadHash, createdAt) VALUES (?, ?, (SELECT COALESCE(MAX(sequence), 0) + 1 FROM messages WHERE threadId = ?), 'operator', ?, ?, NULL, ?, ?, ?)",
         )
-        .run(randomUUID(), threadId, text, taskId, commandId, payloadHash, now);
+        .run(
+          randomUUID(),
+          threadId,
+          threadId,
+          text,
+          taskId,
+          commandId,
+          payloadHash,
+          now,
+        );
       for (const entry of context ?? [])
         this.insertLink(threadId, entry.threadId, entry.lifetime, taskId);
     });
@@ -185,6 +229,9 @@ export class Assistant {
     authorized: () => void,
   ): Promise<{ created: boolean; response: AssistantThreadResponse }> {
     const request = assistantContextLinkCreateSchema.parse(input);
+    // A link kept for the thread binds to no task.
+    if (request.lifetime === "thread" && request.taskId !== undefined)
+      throw new ApiError(400, "invalid-input");
     const created = this.receipted(
       request.commandId,
       { threadId, action: "link", request },
@@ -195,10 +242,16 @@ export class Assistant {
           throw new ApiError(400, "invalid-input");
         const task = this.db
           .prepare(
-            "SELECT id FROM tasks WHERE threadId = ? AND state = 'open' ORDER BY createdAt DESC, rowid DESC LIMIT 1",
+            // A task and its starter message commit together, so rowid order is starter order, as reads and clients show it.
+            "SELECT id FROM tasks WHERE threadId = ? AND state = 'open' ORDER BY rowid DESC LIMIT 1",
           )
           .get(threadId) as { id: string } | undefined;
-        if (request.lifetime === "request" && !task)
+        // A request link meant for another task, or with none to bind to, would land elsewhere.
+        if (
+          request.lifetime === "request" &&
+          (!task ||
+            (request.taskId !== undefined && request.taskId !== task.id))
+        )
           throw new ApiError(409, "conflict");
         return this.insertLink(
           threadId,
@@ -348,20 +401,28 @@ export class Assistant {
       runId: string | null;
     }[];
     const taskIds = [...new Set(stored.map((m) => m.taskId))];
-    // Statuses come from the same synchronous snapshot as the messages: a run that completes
-    // while exclusions are prepared would otherwise read as done without its reply.
-    const tasks = taskIds.map((taskId) => this.task(taskId));
+    // One status per decision, so a task waits on exactly the decisions this read shows open.
+    const rows = this.questionRows("t.threadId = ?", threadId).map((row) => ({
+      row,
+      status: decisionStatus(row, this.askable(row)),
+    }));
+    const asking = new Set(
+      rows.filter((d) => d.status === "open").map((d) => d.row.taskId),
+    );
+    // Statuses and links come from the same synchronous snapshot as the messages: a run that
+    // completes while exclusions are prepared would otherwise read as done without its reply,
+    // and a link could name a task this read does not show.
+    const tasks = taskIds.map((taskId) =>
+      this.task(taskId, asking.has(taskId)),
+    );
+    const live = liveLinks(this.db, threadId);
     const excluded = new Map(
       await Promise.all(
         taskIds.map(async (id) => [id, await access.exclusions(id)] as const),
       ),
     );
-    const decisions = this.questionRows("t.threadId = ?", threadId).map((row) =>
-      decision(
-        row,
-        this.shownQuestion(row, excluded.get(row.taskId)),
-        this.runner,
-      ),
+    const decisions = rows.map(({ row, status }) =>
+      decision(row, this.shownQuestion(row, excluded.get(row.taskId)), status),
     );
     const messages = stored.map((message) => {
       const values = excluded.get(message.taskId);
@@ -375,7 +436,6 @@ export class Assistant {
     });
     // The stored title predates current exclusions, so the shown one comes from the shown text.
     const first = messages.find((m) => m.author === "operator")?.text;
-    const live = liveLinks(this.db, threadId);
     // Usability follows the line a run would quote, under the lifetime it would use.
     const effective = effectiveLifetimes(live);
     const links = await Promise.all(
@@ -642,7 +702,11 @@ export class Assistant {
       const row = this.located(decisionId);
       return validated(assistantDecisionResponseSchema, {
         apiVersion: assistantApiVersion,
-        decision: decision(row, this.shownQuestion(row, excluded), this.runner),
+        decision: decision(
+          row,
+          this.shownQuestion(row, excluded),
+          decisionStatus(row, this.askable(row)),
+        ),
       });
     } catch {
       throw new ApiError(503, "command-outcome-unknown");
@@ -662,22 +726,29 @@ export class Assistant {
     );
   }
 
-  private task(taskId: string) {
+  /** A task with its runs; `asking` is whether it has an open decision. */
+  private task(taskId: string, asking: boolean) {
     const runs = (
       this.db
         .prepare(
-          "SELECT id, state FROM runs WHERE taskId = ? ORDER BY createdAt, rowid",
+          // Insertion order: the clock can go back, and the latest run decides the status.
+          "SELECT id, state FROM runs WHERE taskId = ? ORDER BY rowid",
         )
         .all(taskId) as { id: string; state: string }[]
     ).map((run) => ({ id: run.id, status: runStatus(run.state) }));
     const task = this.db
       .prepare("SELECT state FROM tasks WHERE id = ?")
       .get(taskId) as { state: string } | undefined;
+    const owed = !!this.db
+      .prepare(`SELECT 1 FROM questions WHERE taskId = ? AND ${owedAnswers}`)
+      .get(taskId);
     return {
       id: taskId,
       status: taskStatus(
         task?.state ?? "cancelled",
         runs.map((run) => run.status),
+        asking,
+        owed,
         () => this.runner.admissible(),
       ),
       runs,
@@ -744,12 +815,8 @@ export class Assistant {
 function decision(
   row: QuestionRow,
   shown: Shown,
-  runner: Runner,
+  status: DecisionStatus,
 ): AssistantDecision {
-  const status = decisionStatus(
-    row,
-    row.kind !== "native" || runner.nativeLive(row.id),
-  );
   const first = shown.form?.questions[0];
   return {
     id: row.id,
@@ -826,21 +893,25 @@ function runStatus(state: string): RunStatus {
 }
 
 /**
- * A task's status: closed tasks keep their own state; an open task follows its latest run.
- * With no run it is queued when an agent is configured, otherwise waiting; after a finished
- * run an open task waits for the operator.
+ * A task's status: closed tasks keep their own state; an open task with an open decision is
+ * waiting; otherwise it follows its latest run. With no run, or with a finished run and an
+ * answer its agent is still owed, it is queued when an agent is configured, otherwise waiting.
  */
 function taskStatus(
   taskState: string,
   runs: readonly RunStatus[],
-  /** Reads the configuration, so it is asked only for an open task with no run. */
+  asking: boolean,
+  owed: boolean,
+  /** Reads the configuration, so it is asked only for an open task owed a run. */
   admissible: () => boolean,
 ): TaskStatus {
   if (taskState === "done") return "done";
   if (taskState === "cancelled") return "cancelled";
+  if (asking) return "waiting";
   const latest = runs.at(-1);
-  if (latest === undefined) return admissible() ? "queued" : "waiting";
-  return latest === "done" ? "waiting" : latest;
+  if (latest === undefined || (latest === "done" && owed))
+    return admissible() ? "queued" : "waiting";
+  return latest;
 }
 
 /** Not a ZodError: a response that fails its own contract is a service fault, not bad input. */

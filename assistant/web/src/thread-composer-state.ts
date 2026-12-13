@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+/** New thread's draft; a thread's follow-up draft is under `<key>:<threadId>`. */
 export const threadComposerStorageKey = "cab.assistant.thread-composer.v1";
 
 /**
@@ -25,9 +26,12 @@ export interface DraftStorage {
   removeItem(key: string): void;
 }
 
-export function loadDraft(storage: DraftStorage): ThreadDraft {
+export function loadDraft(
+  storage: DraftStorage,
+  key = threadComposerStorageKey,
+): ThreadDraft {
   try {
-    const raw = storage.getItem(threadComposerStorageKey);
+    const raw = storage.getItem(key);
     const parsed =
       raw === null ? undefined : draftSchema.safeParse(JSON.parse(raw));
     if (parsed?.success) return parsed.data;
@@ -38,15 +42,19 @@ export function loadDraft(storage: DraftStorage): ThreadDraft {
 }
 
 /** Writes the draft and reads it back; false when this browser could not keep it. */
-export function saveDraft(storage: DraftStorage, draft: ThreadDraft): boolean {
+export function saveDraft(
+  storage: DraftStorage,
+  draft: ThreadDraft,
+  key = threadComposerStorageKey,
+): boolean {
   try {
     if (!draft.text && !draft.sent) {
-      storage.removeItem(threadComposerStorageKey);
-      return storage.getItem(threadComposerStorageKey) === null;
+      storage.removeItem(key);
+      return storage.getItem(key) === null;
     }
     const bytes = JSON.stringify(draft);
-    storage.setItem(threadComposerStorageKey, bytes);
-    return storage.getItem(threadComposerStorageKey) === bytes;
+    storage.setItem(key, bytes);
+    return storage.getItem(key) === bytes;
   } catch {
     return false;
   }
