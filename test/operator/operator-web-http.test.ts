@@ -1581,3 +1581,162 @@ test("LAN Host selects one origin and rejects renamed foreign session cookies", 
   assert.notEqual(otherCookieName, cookieName(b));
   await otherPort.close();
 });
+
+test("wildcard LAN listener admits configured hostnames and keeps loopback unchanged", async (t) => {
+  const address = testLanAddress();
+  const f = await createOperatorFixture();
+  t.after(() => f.close());
+  const bundlePath = join(f.directory, "wildcard-bundle");
+  await mkdir(join(bundlePath, "assets"), { recursive: true });
+  await writeFile(join(bundlePath, "index.html"), "<html></html>");
+  const authFile = join(f.directory, "wildcard-auth");
+  await OperatorAuth.initialize(authFile, "fixture-password");
+  const { createServer } = await import("node:net");
+  const listen = (port: number, host: string) =>
+    new Promise<import("node:net").Server>((resolve, reject) => {
+      const server = createServer();
+      server.once("error", reject);
+      server.listen(port, host, () => resolve(server));
+    });
+  const close = (server: import("node:net").Server) =>
+    new Promise<void>((resolve, reject) =>
+      server.close((error) => (error ? reject(error) : resolve())),
+    );
+  const probe = await listen(0, "0.0.0.0");
+  const port = (probe.address() as import("node:net").AddressInfo).port;
+  await close(probe);
+  const auth = await OperatorAuth.open({
+    authFile,
+    origin: `http://127.0.0.1:${port}`,
+  });
+  t.after(() => auth.close());
+  const web = new OperatorWebBoundary(
+    await OperatorWebBundle.open(bundlePath),
+    new OperatorApi(f.service, [f.directory]),
+  );
+  const named = `cab.example.test:${port}`;
+  const http = new LocalOperatorHttp(auth, {
+    web,
+    lan: { address: "0.0.0.0", origin: `http://${named}` },
+  });
+  t.after(() => http.stop());
+  assert.equal(await http.start(port), port);
+  const request = (url: string, headers: Record<string, string> = {}) =>
+    new Promise<{ status: number; cookie: string }>((resolve, reject) => {
+      const req = httpRequest(url, { headers }, (response) => {
+        response.resume();
+        response.on("end", () =>
+          resolve({
+            status: response.statusCode ?? 0,
+            cookie: response.headers["set-cookie"]?.[0] ?? "",
+          }),
+        );
+      });
+      req.on("error", reject);
+      req.end();
+    });
+  const session = "/api/operator/session";
+  // The configured hostname is served whatever address the host has.
+  const lan = await request(`http://${address}:${port}${session}`, {
+    host: named,
+  });
+  assert.equal(lan.status, 200);
+  assert.match(lan.cookie, /^cab_operator_session_lan_[0-9a-f]{64}=/);
+  assert.doesNotMatch(lan.cookie, /Secure/);
+  for (const host of [`${address}:${port}`, `other.test:${port}`])
+    assert.equal(
+      (await request(`http://${address}:${port}${session}`, { host })).status,
+      403,
+      host,
+    );
+  const loopback = await request(`http://127.0.0.1:${port}${session}`);
+  assert.equal(loopback.status, 200);
+  assert.match(loopback.cookie, /^cab_operator_session_loopback=/);
+  // Loopback connections keep loopback Host rules, not the LAN allowlist.
+  assert.equal(
+    (await request(`http://127.0.0.1:${port}${session}`, { host: named }))
+      .status,
+    403,
+  );
+  // Both routes are tracked by a listening server: partial headers time out.
+  const server = (http as unknown as { server: import("node:http").Server })
+    .server;
+  server.headersTimeout = 200;
+  server.requestTimeout = 300;
+  // Untyped Server property that sets how often Node checks connection timeouts.
+  (
+    server as unknown as { connectionsCheckingInterval: number }
+  ).connectionsCheckingInterval = 50;
+  // Node fixes the checker interval at listen time and offers no public re-arm.
+  server.emit("listening");
+  const { connect } = await import("node:net");
+  for (const host of [address, "127.0.0.1"]) {
+    const reply = await new Promise<string>((resolve, reject) => {
+      const socket = connect(port, host);
+      let data = "";
+      socket.setEncoding("utf8");
+      socket.on("data", (chunk: string) => {
+        data += chunk;
+      });
+      const deadline = setTimeout(() => {
+        socket.destroy();
+        reject(new Error(`partial headers via ${host} did not time out`));
+      }, 3000);
+      socket.on("error", reject);
+      socket.on("close", () => {
+        clearTimeout(deadline);
+        resolve(data);
+      });
+      socket.write(`GET ${session} HTTP/1.1\r\nHost: ${named}\r\n`);
+    });
+    assert.match(reply, /^HTTP\/1\.1 408/, host);
+  }
+  // stop() closes an idle keep-alive client instead of waiting for it.
+  const { Agent } = await import("node:http");
+  const agent = new Agent({ keepAlive: true });
+  t.after(() => agent.destroy());
+  const idle = await new Promise<import("node:net").Socket>(
+    (resolve, reject) => {
+      const req = httpRequest(
+        `http://${address}:${port}${session}`,
+        { agent, headers: { host: named } },
+        (response) => {
+          response.resume();
+          response.on("end", () => resolve(req.socket!));
+        },
+      );
+      req.on("error", reject);
+      req.end();
+    },
+  );
+  const idleClosed = new Promise((resolve) => idle.once("close", resolve));
+  const stopping = Date.now();
+  let deadline: NodeJS.Timeout | undefined;
+  try {
+    await Promise.race([
+      Promise.all([http.stop(), idleClosed]),
+      new Promise((_, reject) => {
+        deadline = setTimeout(() => {
+          idle.destroy();
+          reject(new Error("stop() did not close the idle keep-alive socket"));
+        }, 3000);
+      }),
+    ]);
+  } finally {
+    clearTimeout(deadline);
+  }
+  assert.ok(Date.now() - stopping < 2000, "stop() waited for keep-alive");
+  await close(await listen(port, "0.0.0.0"));
+
+  // A single configured address that the host lacks still refuses to start.
+  const single = new LocalOperatorHttp(auth, {
+    web,
+    lan: { address: "192.0.2.123" },
+  });
+  t.after(() => single.stop());
+  await assert.rejects(
+    single.start(port),
+    /Could not bind configured operator LAN address/,
+  );
+  await close(await listen(port, "127.0.0.1"));
+});

@@ -369,10 +369,16 @@ export class LocalOperatorHttp {
         port,
       );
     let lanContexts = new Map<string, string>();
-    const makeServer = (lan: boolean) => {
+    // One wildcard listener serves both: Linux refuses 0.0.0.0:P beside 127.0.0.1:P.
+    // Not emit("connection") into a second server: unlistened, it skips timeouts and close().
+    const wildcard = this.lan?.address === "0.0.0.0";
+    const makeServer = (lanListener: boolean) => {
       const server = createServer(async (request, response) => {
         let session: OperatorSession | undefined;
         try {
+          const lan = wildcard
+            ? request.socket.localAddress !== "127.0.0.1"
+            : lanListener;
           const address = server.address();
           const localOrigin =
             address && typeof address !== "string"
@@ -500,7 +506,7 @@ export class LocalOperatorHttp {
     try {
       await new Promise<void>((resolve, reject) => {
         server.once("error", reject);
-        server.listen(port, "127.0.0.1", resolve);
+        server.listen(port, wildcard ? "0.0.0.0" : "127.0.0.1", resolve);
       });
     } catch (error) {
       this.server = undefined;
@@ -529,17 +535,19 @@ export class LocalOperatorHttp {
             origin,
           ]),
         );
-        const lanServer = makeServer(true);
-        this.lanServer = lanServer;
-        try {
-          await new Promise<void>((resolve, reject) => {
-            lanServer.once("error", reject);
-            lanServer.listen(address.port, this.lan!.address, resolve);
-          });
-        } catch (error) {
-          throw new Error("Could not bind configured operator LAN address", {
-            cause: error,
-          });
+        if (!wildcard) {
+          const lanServer = makeServer(true);
+          this.lanServer = lanServer;
+          try {
+            await new Promise<void>((resolve, reject) => {
+              lanServer.once("error", reject);
+              lanServer.listen(address.port, this.lan!.address, resolve);
+            });
+          } catch (error) {
+            throw new Error("Could not bind configured operator LAN address", {
+              cause: error,
+            });
+          }
         }
       }
       await this.localAccess?.publish(`http://127.0.0.1:${address.port}`);
