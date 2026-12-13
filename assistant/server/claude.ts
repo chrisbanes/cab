@@ -129,13 +129,14 @@ export class ClaudeRuntime implements Runtime {
     await mkdir(base, { recursive: true, mode: 0o700 });
     // Stopped while finding the executable: launch nothing.
     if (this.stopped) throw new Error("Runtime stopped");
+    const { text, wiki } = input.prompt([input.workspace, base]);
     const abort = new AbortController();
     this.turns.add(abort);
     let result: z.infer<typeof resultSchema> | undefined;
     try {
       hooks.dispatched();
       const stream = query({
-        prompt: input.prompt,
+        prompt: text,
         options: {
           cwd: input.workspace,
           pathToClaudeCodeExecutable: executable,
@@ -145,7 +146,7 @@ export class ClaudeRuntime implements Runtime {
           permissionMode: "dontAsk",
           tools: [...turnTools],
           allowedTools: [...turnTools, `mcp__${mcpServerName}__*`],
-          ...permissionOptions(input.workspace, base, input.wiki),
+          ...permissionOptions(input.workspace, base, wiki),
           mcpServers: {
             [mcpServerName]: createSdkMcpServer({
               name: mcpServerName,

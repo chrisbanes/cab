@@ -1,5 +1,5 @@
 import { accessSync, constants, realpathSync, statSync } from "node:fs";
-import { sep } from "node:path";
+import { dirname, resolve } from "node:path";
 import type { Database } from "./db.js";
 import { sanitizeText } from "./redaction.js";
 
@@ -27,19 +27,57 @@ export function literalPath(path: string): boolean {
   return path !== "/" && !/[*?[\]{}()!\\\p{Cc}]/u.test(path);
 }
 
-/** Whether one of two real paths is the other or lies inside it. */
+/** A directory's identity, or undefined when it does not exist. */
+function identity(path: string): string | undefined {
+  try {
+    const { dev, ino } = statSync(path);
+    return `${dev}:${ino}`;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The identities of the existing directories that hold `path`, itself included: from its
+ * deepest existing ancestor's real path up to the root, so links and case variants count.
+ */
+function holders(path: string): Set<string> {
+  let existing = resolve(path);
+  for (;;)
+    try {
+      existing = realpathSync(existing);
+      break;
+    } catch {
+      if (dirname(existing) === existing) return new Set();
+      existing = dirname(existing);
+    }
+  const found = new Set<string>();
+  for (let at = existing; ; at = dirname(at)) {
+    const id = identity(at);
+    if (id) found.add(id);
+    if (dirname(at) === at) return found;
+  }
+}
+
+/** Whether two directories share any: one is the other or holds it, by identity. */
 function overlaps(a: string, b: string): boolean {
-  return a === b || a.startsWith(`${b}${sep}`) || b.startsWith(`${a}${sep}`);
+  const ida = identity(a);
+  const idb = identity(b);
+  return (
+    (ida !== undefined && holders(b).has(ida)) ||
+    (idb !== undefined && holders(a).has(idb))
+  );
 }
 
 /**
  * The wiki is available while it resolves to a directory the service can list and read, whose
- * real path a runtime can restrict literally and that neither holds nor lies in the data
- * directory, where runs' workspaces are writable. An available wiki carries that real path.
+ * real path a runtime can restrict literally and that shares no directory with any of
+ * `writable`: the data directory and what a turn may write. An available wiki carries its
+ * real path.
  */
 export function wikiState(
   path: string | undefined,
-  dataDir: string,
+  writable: readonly string[],
 ): WikiState {
   if (path === undefined) return { status: "not-configured" };
   try {
@@ -47,7 +85,7 @@ export function wikiState(
     if (
       !statSync(real).isDirectory() ||
       !literalPath(real) ||
-      overlaps(real, realpathSync(dataDir))
+      writable.some((dir) => overlaps(real, dir))
     )
       return { status: "unavailable", path };
     accessSync(real, constants.R_OK | constants.X_OK);
@@ -179,8 +217,8 @@ export const contextRules = [
 
 /**
  * The fixed block every run's input starts with: the wiki, each live link of the task as quoted
- * data, and the rules. It is built as each run is dispatched, so revocation, a changed wiki and
- * new exclusions apply from the next run not yet given its input.
+ * data, and the rules. It is built as each run's prompt is handed to its runtime, so revocation,
+ * a changed wiki and new exclusions apply to every run not yet given its prompt.
  */
 export function contextBlock(
   db: Database,

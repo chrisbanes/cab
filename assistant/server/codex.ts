@@ -151,12 +151,14 @@ export class CodexRuntime implements Runtime {
     try {
       // A transport lost since the thread call is a failure before dispatch.
       if (!this.child) throw new Error("Runtime unavailable");
+      // Codex is given no wiki: its sandbox already reads anywhere and writes only here.
+      const { text } = input.prompt([input.workspace]);
       hooks.dispatched();
       active.turnId = turnSchema.parse(
         await this.request("turn/start", {
           threadId,
           cwd: input.workspace,
-          input: [{ type: "text", text: input.prompt }],
+          input: [{ type: "text", text }],
           approvalPolicy: "never",
           sandboxPolicy: {
             type: "workspaceWrite",

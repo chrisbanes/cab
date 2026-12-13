@@ -98,9 +98,12 @@ export class Runner {
     return this.options.agent() !== undefined;
   }
 
-  /** The configured wiki as it is now. */
+  /** The configured wiki as a read reports it: against the data directory and every workspace. */
   wiki(): WikiState {
-    return wikiState(this.options.wiki(), this.options.dataDir);
+    return wikiState(this.options.wiki(), [
+      this.options.dataDir,
+      join(this.options.dataDir, "workspaces"),
+    ]);
   }
 
   /** Whether a native question's turn is still waiting for its answer. */
@@ -219,6 +222,9 @@ export class Runner {
     const task = this.db
       .prepare("SELECT threadId, runtime, sessionId FROM tasks WHERE id = ?")
       .get(taskId) as { runtime: string | null; sessionId: string | null };
+    const { prompt: request } = this.db
+      .prepare("SELECT prompt FROM runs WHERE id = ?")
+      .get(runId) as { prompt: string };
     this.db
       .prepare("UPDATE runs SET state = 'running' WHERE id = ?")
       .run(runId);
@@ -228,35 +234,33 @@ export class Runner {
       const workspace = join(this.options.dataDir, "workspaces", taskId);
       await mkdir(workspace, { recursive: true, mode: 0o700 });
       if (this.stopped) throw new Error("Service stopped");
-      // Context is built as the turn starts, with nothing awaited between: what was revoked,
-      // withheld or closed until now is gone, and the run's prompt is what the agent receives.
-      const { prompt, wiki } = transaction(this.db, () => {
-        const { state } = this.db
-          .prepare("SELECT state FROM tasks WHERE id = ?")
-          .get(taskId) as { state: string };
-        if (state !== "open") throw new Error("Task is no longer open");
-        const { prompt: request } = this.db
-          .prepare("SELECT prompt FROM runs WHERE id = ?")
-          .get(runId) as { prompt: string };
-        const wiki = this.wiki();
-        const prompt = `${contextBlock(this.db, taskId, wiki, this.options.exclusions())}\n\n${request}`;
-        this.db
-          .prepare("UPDATE runs SET prompt = ? WHERE id = ?")
-          .run(prompt, runId);
-        return {
-          prompt,
-          wiki: wiki.status === "available" ? wiki.path : undefined,
-        };
-      });
       outcome = await this.options.runtime(agent.runtime).runTurn(
         {
           // A session belongs to its runtime: another runtime starts its own.
           sessionId: task.runtime === agent.runtime ? task.sessionId : null,
           workspace,
-          prompt,
+          // The runtime calls this as it hands the prompt over, so what was revoked, withheld
+          // or closed until then is gone, and the run's prompt is what the agent receives.
+          prompt: (writable) =>
+            transaction(this.db, () => {
+              const { state } = this.db
+                .prepare("SELECT state FROM tasks WHERE id = ?")
+                .get(taskId) as { state: string };
+              if (state !== "open") throw new Error("Task is no longer open");
+              const wiki = wikiState(this.options.wiki(), [
+                this.options.dataDir,
+                ...writable,
+              ]);
+              const text = `${contextBlock(this.db, taskId, wiki, this.options.exclusions())}\n\n${request}`;
+              this.db
+                .prepare("UPDATE runs SET prompt = ? WHERE id = ?")
+                .run(text, runId);
+              return wiki.status === "available"
+                ? { text, wiki: wiki.path }
+                : { text };
+            }),
           agent,
           env,
-          ...(wiki ? { wiki } : {}),
         },
         this.hooks(runId, taskId, agent, Object.values(env)),
       );

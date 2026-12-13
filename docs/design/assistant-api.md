@@ -140,16 +140,18 @@ status is `not-configured`, `available` or `unavailable`, and a change applies f
 next run without a restart. A wiki whose real path holds a character a permission rule
 reads as a pattern (`*`, `?`, `[`, `]`, `{`, `}`, `(`, `)`, `!` or `\`), or a control
 character, or is the filesystem root, is `unavailable`: rename it or point `wiki` at a
-path without them. A wiki whose real path is the data directory, or holds it or lies in
-it, is `unavailable` too, because runs' workspaces there are writable. Claude gets an available wiki by its real path as an additional
+path without them. A wiki that shares any directory with the data directory, the
+task's workspace or Claude's temporary base (it is one of them, holds one or lies in
+one) is `unavailable` too, because a turn may write there. Directories are compared by
+identity, through links and case variants of their paths. Claude gets an available wiki by its real path as an additional
 directory, with its Edit and Write tools denied there and its sandboxed commands denied
 writing there; they still write only to the task's workspace and its temporary base. Codex's workspace-write
 sandbox reads anywhere and writes only to the workspace, so it is unchanged. cab
 enforces nothing more. Claude's Read, Write and Edit tools are not otherwise confined to
 the workspace, so a wiki that is `unavailable` or not configured is protected from them
 only by the operator's own filesystem permissions. The wiki's real path is resolved and
-checked as each run starts; a directory replaced or re-linked after that is not
-checked again before the run reads it.
+checked at the moment each run's prompt is handed to its runtime; a directory replaced
+or re-linked after that is not checked again before the run reads it.
 
 **Context links.** A link lets one thread's runs read another thread. A `request` link
 binds to the thread's latest open task and lasts while that task is open, across all its
@@ -176,10 +178,11 @@ its title, its lifetime (This request only or Kept for this thread) and Remove. 
 picks another thread from the Inbox; Keep for this thread starts unchecked. Linking at
 start is offered through the API only.
 
-**What a run receives.** Each run's input starts with a fixed block built as the run
-starts, just before its input is sent, so revocation, a changed wiki and new exclusions
-apply to every run not yet sent its input; the run's stored prompt is that input. A run
-whose task is no longer open by then fails without starting.
+**What a run receives.** Each run's input starts with a fixed block built at the moment
+its prompt is handed to the runtime (Claude's `query()`, Codex's `turn/start`), after the
+runtime is set up and with nothing awaited between, so revocation, a changed wiki and new
+exclusions apply to every run not yet handed its prompt; the run's stored prompt is that
+input. A run whose task is no longer open by then fails without starting.
 It names the wiki's path and status, then quotes each live link as one JSON line of
 data: the linked thread's messages redacted with the current exclusions, whole, newest
 first, with the count of older messages left out. Each link's line, as encoded with its

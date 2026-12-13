@@ -30,7 +30,7 @@ async function codex(t: TestContext, script: string) {
   const input: TurnInput = {
     sessionId: null,
     workspace,
-    prompt: "Plan the trip",
+    prompt: () => ({ text: "Plan the trip" }),
     agent: { runtime: "codex" },
     env: {},
   };
