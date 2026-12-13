@@ -89,7 +89,10 @@ Operator network settings live in `STATE/data.operator-network.json`, outside da
 snapshots and version trees. `cab service configure` reads and changes the saved
 setting offline; install accepts the same LAN options and preserves the file when
 omitted. Upgrade and uninstall retain it. Applying changes requires a restart; LAN
-HTTP carries credentials without TLS. See the [macOS operations guide](../operations/standalone-macos.md#optional-lan-access).
+HTTP carries credentials without TLS. `--lan-ip any` opts in to a wildcard listener on
+every IPv4 interface, admitted only by configured hostname origins, so startup does
+not depend on the current address; it also exposes the login to every network the Mac
+joins. See the [macOS operations guide](../operations/standalone-macos.md#optional-lan-access).
 
 Data, auth and snapshots stay under `~/Library/Application Support/cab/`, logs
 under `~/Library/Logs/cab/`, separate from the npm installation and development

@@ -26,7 +26,11 @@ service. Missing settings disable LAN access. A private `cab.operator-network/v1
 sidecar can specify one explicit IPv4 address and a nonempty canonical HTTP `origins` set;
 the listener binds that address on the loopback port. LAN settings reject port 80,
 which the existing local-access origin contract does not support. Binding failure
-aborts startup. Legacy address-only settings resolve to the IP origin; a legacy
+aborts startup. The wildcard address `0.0.0.0` instead binds every IPv4 interface;
+it requires at least one hostname origin, refuses IP origins and never resolves to an
+IP origin. With the wildcard one listener serves the port: a connection to
+`127.0.0.1` gets loopback handling and any other gets LAN handling, whose Host must
+be a configured origin. Legacy address-only settings resolve to the IP origin; a legacy
 `origin` resolves to exactly that origin. Reads preserve the saved shape and bytes.
 The mutually exclusive `origin`/`origins` properties reject duplicates and invalid
 entries. An explicit set never gains the IP implicitly. Serialized settings must

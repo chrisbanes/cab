@@ -1581,3 +1581,95 @@ test("LAN Host selects one origin and rejects renamed foreign session cookies", 
   assert.notEqual(otherCookieName, cookieName(b));
   await otherPort.close();
 });
+
+test("wildcard LAN listener admits configured hostnames and keeps loopback unchanged", async (t) => {
+  const address = testLanAddress();
+  const f = await createOperatorFixture();
+  t.after(() => f.close());
+  const bundlePath = join(f.directory, "wildcard-bundle");
+  await mkdir(join(bundlePath, "assets"), { recursive: true });
+  await writeFile(join(bundlePath, "index.html"), "<html></html>");
+  const authFile = join(f.directory, "wildcard-auth");
+  await OperatorAuth.initialize(authFile, "fixture-password");
+  const { createServer } = await import("node:net");
+  const listen = (port: number, host: string) =>
+    new Promise<import("node:net").Server>((resolve, reject) => {
+      const server = createServer();
+      server.once("error", reject);
+      server.listen(port, host, () => resolve(server));
+    });
+  const close = (server: import("node:net").Server) =>
+    new Promise<void>((resolve, reject) =>
+      server.close((error) => (error ? reject(error) : resolve())),
+    );
+  const probe = await listen(0, "0.0.0.0");
+  const port = (probe.address() as import("node:net").AddressInfo).port;
+  await close(probe);
+  const auth = await OperatorAuth.open({
+    authFile,
+    origin: `http://127.0.0.1:${port}`,
+  });
+  t.after(() => auth.close());
+  const web = new OperatorWebBoundary(
+    await OperatorWebBundle.open(bundlePath),
+    new OperatorApi(f.service, [f.directory]),
+  );
+  const named = `cab.example.test:${port}`;
+  const http = new LocalOperatorHttp(auth, {
+    web,
+    lan: { address: "0.0.0.0", origin: `http://${named}` },
+  });
+  t.after(() => http.stop());
+  assert.equal(await http.start(port), port);
+  const request = (url: string, headers: Record<string, string> = {}) =>
+    new Promise<{ status: number; cookie: string }>((resolve, reject) => {
+      const req = httpRequest(url, { headers }, (response) => {
+        response.resume();
+        response.on("end", () =>
+          resolve({
+            status: response.statusCode ?? 0,
+            cookie: response.headers["set-cookie"]?.[0] ?? "",
+          }),
+        );
+      });
+      req.on("error", reject);
+      req.end();
+    });
+  const session = "/api/operator/session";
+  // The configured hostname is served whatever address the host has.
+  const lan = await request(`http://${address}:${port}${session}`, {
+    host: named,
+  });
+  assert.equal(lan.status, 200);
+  assert.match(lan.cookie, /^cab_operator_session_lan_[0-9a-f]{64}=/);
+  assert.doesNotMatch(lan.cookie, /Secure/);
+  for (const host of [`${address}:${port}`, `other.test:${port}`])
+    assert.equal(
+      (await request(`http://${address}:${port}${session}`, { host })).status,
+      403,
+      host,
+    );
+  const loopback = await request(`http://127.0.0.1:${port}${session}`);
+  assert.equal(loopback.status, 200);
+  assert.match(loopback.cookie, /^cab_operator_session_loopback=/);
+  // Loopback connections keep loopback Host rules, not the LAN allowlist.
+  assert.equal(
+    (await request(`http://127.0.0.1:${port}${session}`, { host: named }))
+      .status,
+    403,
+  );
+  await http.stop();
+  await close(await listen(port, "0.0.0.0"));
+
+  // A single configured address that the host lacks still refuses to start.
+  const single = new LocalOperatorHttp(auth, {
+    web,
+    lan: { address: "192.0.2.123" },
+  });
+  t.after(() => single.stop());
+  await assert.rejects(
+    single.start(port),
+    /Could not bind configured operator LAN address/,
+  );
+  await close(await listen(port, "127.0.0.1"));
+});

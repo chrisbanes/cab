@@ -80,8 +80,8 @@ import type { CliDeps } from "./types.js";
 
 // Service modules load on demand so the operator CLI never loads service state or SQLite.
 
-const SERVICE_COMMANDS = `  service install [TARBALL] [--node PATH] [--connection NAME] [--access local|token] [--token-file PATH] [--no-open] [--lan-ip IPV4|off] [--lan-origin ORIGIN]... [--no-lan-ip-origin] [SERVICE_OPTIONS]
-  service configure [--lan-ip IPV4|off] [--lan-origin ORIGIN]... [--no-lan-ip-origin] [--state-dir DIR] [--label LABEL]
+const SERVICE_COMMANDS = `  service install [TARBALL] [--node PATH] [--connection NAME] [--access local|token] [--token-file PATH] [--no-open] [--lan-ip IPV4|any|off] [--lan-origin ORIGIN]... [--no-lan-ip-origin] [SERVICE_OPTIONS]
+  service configure [--lan-ip IPV4|any|off] [--lan-origin ORIGIN]... [--no-lan-ip-origin] [--state-dir DIR] [--label LABEL]
   service upgrade [VERSION_DIR] [--node PATH] [--connection NAME] [SERVICE_OPTIONS]
   service uninstall [SERVICE_OPTIONS]
   service init-auth [AUTH_FILE] [--state-dir DIR]
@@ -108,7 +108,9 @@ SERVICE_OPTIONS:
 configure shows desired network settings without contacting the service. Set or clear
 LAN access with --lan-ip IPV4 or --lan-ip off. Repeat --lan-origin for names; the IP
 origin is included unless --no-lan-ip-origin removes it. Origin options require an
-explicit enabled IP. Changing IP replaces the complete set; omission on install
+explicit enabled IP. --lan-ip any listens on every IPv4 interface, including VPN,
+Tailscale, container bridges and public Wi-Fi; it needs at least one --lan-origin
+hostname and admits no IP origin. Changing IP replaces the complete set; omission on install
 preserves saved settings. Output lanOrigins describes desired settings; restart
 the exact job to apply changes.
 LAN HTTP sends passwords, cookies and tokens
@@ -1178,7 +1180,7 @@ const networkError = (error: unknown) => {
     return "Saved network settings are malformed; use --lan-ip off to recover a safely owned file";
   if (
     error instanceof Error &&
-    /^(Invalid operator network (address|origin|port)|LAN access does not support port 80; use another service port)$/.test(
+    /^(Invalid operator network (address|origin|port)|LAN access does not support port 80; use another service port|Wildcard LAN access (requires at least one hostname origin|accepts only hostname origins))$/.test(
       error.message,
     )
   )
@@ -1407,17 +1409,16 @@ async function installServiceLocked(
             { schema: "cab.operator-network/v1", lan: first.lan },
             options.port,
           );
-    let desiredOrigins = lanOrigins(network?.lan, options.port);
+    let desiredLan = network?.lan;
     if (network === undefined) {
       try {
-        desiredOrigins = lanOrigins(
-          (await readNetworkSettings(service.dataDir, options.port)).lan,
-          options.port,
-        );
+        desiredLan = (await readNetworkSettings(service.dataDir, options.port))
+          .lan;
       } catch (error) {
         throw refuse(networkError(error));
       }
     }
+    const desiredOrigins = lanOrigins(desiredLan, options.port);
     let root = releaseRoot;
     const found = tarball ? undefined : service.source(root);
     let version = found?.version;
@@ -1554,6 +1555,7 @@ async function installServiceLocked(
         operation: "install",
         mode: "agent",
         lanOrigins: desiredOrigins,
+        ...lanExposure(desiredLan),
         workspaceMaintenance: resolveWorkspaceMaintenanceSettings(
           record?.configuration.workspaceMaintenance,
         ),
@@ -1577,6 +1579,7 @@ async function installServiceLocked(
       operation: "install",
       mode: "agent",
       lanOrigins: desiredOrigins,
+      ...lanExposure(desiredLan),
       workspaceMaintenance: resolveWorkspaceMaintenanceSettings(
         record?.configuration.workspaceMaintenance,
       ),
@@ -2358,10 +2361,17 @@ function invalidLanOptions(
     (origins !== undefined && new Set(origins).size !== origins.length) ||
     (noIp !== undefined &&
       (noIp.length !== 1 ||
-        !origins?.length ||
-        origins.some((origin) => origin.startsWith(`http://${ip}:`))))
+        (ip !== "any" &&
+          (!origins?.length ||
+            origins.some((origin) => origin.startsWith(`http://${ip}:`))))))
   );
 }
+
+const wildcardExposure =
+  "LAN access listens on every IPv4 interface, including VPN, Tailscale, container bridges and public Wi-Fi; its plain-HTTP login is reachable from any network this Mac joins";
+/** The exposure warning for a wildcard LAN setting, as an output field. */
+const lanExposure = (lan: OperatorNetworkSettings["lan"] | undefined) =>
+  lan?.address === "0.0.0.0" ? { lanWarning: wildcardExposure } : {};
 
 function configuredLan(
   address: string,
@@ -2369,6 +2379,9 @@ function configuredLan(
   noIp: boolean[] | undefined,
   port: number,
 ): NonNullable<OperatorNetworkSettings["lan"]> {
+  // `any` never gains an IP origin; validation reports a missing hostname origin.
+  if (address === "any")
+    return { address: "0.0.0.0", ...(origins?.length ? { origins } : {}) };
   const ipOrigin = `http://${address}:${port}`;
   return {
     address,
@@ -2476,7 +2489,7 @@ async function configureService(
             ? await readNetworkSettings(current.dataDirectory, port)
             : await writeNetworkSettings(current.dataDirectory, port, settings);
         deps.stdout.write(
-          `${JSON.stringify({ ok: true, operation: "configure", settings: saved, lanOrigins: lanOrigins(saved.lan, port), restartRequired: true })}\n`,
+          `${JSON.stringify({ ok: true, operation: "configure", settings: saved, lanOrigins: lanOrigins(saved.lan, port), ...lanExposure(saved.lan), restartRequired: true })}\n`,
         );
         return 0;
       } catch (error) {

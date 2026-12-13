@@ -579,3 +579,36 @@ test("sets round-trip without rewriting legacy bytes and oversized writes preser
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+test("wildcard LAN settings require hostname origins and keep existing refusals", async () => {
+  const { validateNetworkSettings, lanOrigins } = await import(
+    "../../src/operator/network-access.js"
+  );
+  const address = "0.0.0.0";
+  const host = "http://cab.local:8787";
+  const validate = (lan: unknown, port = 8787) =>
+    validateNetworkSettings({ schema: "cab.operator-network/v1", lan }, port);
+  assert.deepEqual(lanOrigins(validate({ address, origin: host }).lan, 8787), [
+    host,
+  ]);
+  assert.deepEqual(
+    lanOrigins(
+      validate({ address, origins: [host, "http://other.test:8787"] }).lan,
+      8787,
+    ),
+    [host, "http://other.test:8787"],
+  );
+  // Without a configured origin no IP origin is synthesised.
+  assert.deepEqual(lanOrigins({ address }, 8787), []);
+  for (const [lan, error, port] of [
+    [{ address }, /requires at least one hostname origin/],
+    [{ address, origin: "http://192.0.2.10:8787" }, /only hostname origins/],
+    [{ address, origins: [host, "http://0.0.0.0:8787"] }, /only hostname/],
+    [{ address, origin: "http://cab.local" }, /port 80/, 80],
+    [{ address, origins: [host, host] }, /Duplicate/],
+    [{ address, origin: host, origins: [host] }, /Conflicting/],
+    [{ address, origin: "http://cab.local:8788" }, /Invalid .* origin/],
+  ] as const) {
+    assert.throws(() => validate(lan, port), error, JSON.stringify(lan));
+  }
+});

@@ -49,7 +49,7 @@ and change only the entries above.
 ### Optional LAN access
 
 The operator remains on `127.0.0.1` unless you explicitly configure one IPv4
-address. LAN HTTP sends the operator password, session cookies and bearer tokens
+address or the wildcard. LAN HTTP sends the operator password, session cookies and bearer tokens
 without TLS. Only enable it on a network you trust. Browser notifications are
 unavailable at this insecure origin. Port 80 is not supported.
 
@@ -57,6 +57,7 @@ unavailable at this insecure origin. Port 80 is not supported.
 cab service configure --lan-ip 192.168.1.20
 cab service configure --lan-ip 192.168.1.20 --lan-origin http://cab.example.test:8787 --lan-origin http://mac.local:8787
 cab service configure --lan-ip 192.168.1.20 --lan-origin http://cab.example.test:8787 --no-lan-ip-origin
+cab service configure --lan-ip any --lan-origin http://mac.local:8787
 cab service configure
 cab service configure --lan-ip off
 ```
@@ -70,8 +71,18 @@ options without an explicit enabled IP are refused. Changing the IP replaces the
 entire set; `off` clears it. Install accepts the same options; omitting them keeps
 saved bytes. Legacy address-only files still allow only the IP, and legacy explicit
 `origin` files still allow exactly that origin, without adding the IP. New files use
-a nonempty `origins` array, mutually exclusive with `origin`. An older binary
-refuses this new shape; disable LAN with the current binary before downgrading.
+a nonempty `origins` array, mutually exclusive with `origin`.
+
+`--lan-ip any` listens on every IPv4 interface on the installed port, so startup does
+not depend on whatever address DHCP assigns. It requires at least one `--lan-origin`
+hostname and refuses IP origins; `--no-lan-ip-origin` is accepted and changes nothing.
+Requests whose Host is not a configured origin are denied. The trade-off is exposure:
+the plain-HTTP login becomes reachable on every interface the Mac has, including VPN,
+Tailscale, container bridges and public Wi-Fi. Prefer a single address unless the
+address changes too often to manage.
+
+An older binary refuses the `origins` and wildcard shapes; disable LAN with the
+current binary before downgrading.
 `--state-dir` and `--label` select a non-default installation. Configure reads the protected installation record
 and settings without contacting the service, credentials, Keychain or launchd. Its
 output lists all desired `lanOrigins` and `restartRequired: true`; it does not report
@@ -91,7 +102,7 @@ Changes take effect after restarting the exact job. For the default label:
 launchctl kickstart -k "gui/$(id -u)/local.cab.service"
 ```
 
-Use the selected label in place of `local.cab.service`. If the configured address is
+Use the selected label in place of `local.cab.service`. If a single configured address is
 missing, startup fails rather than falling back to another interface. Run configure
 with `--lan-ip off` or the corrected address while the service is down, then restart.
 A DHCP address can change; with `KeepAlive=false`, an address missing at login needs
