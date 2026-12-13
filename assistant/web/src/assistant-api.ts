@@ -4,8 +4,10 @@ import {
   assistantApiPrefix,
   assistantDecisionResponseSchema,
   assistantInboxResponseSchema,
+  assistantPinResponseSchema,
   assistantPushKeyResponseSchema,
   assistantPushSubscriptionResponseSchema,
+  assistantSearchResponseSchema,
   assistantThreadResponseSchema,
   assistantTodayResponseSchema,
   assistantWatchListResponseSchema,
@@ -98,6 +100,24 @@ export class AssistantClient {
       assistantInboxResponseSchema,
       `${assistantApiPrefix}/inbox${view === "inbox" ? "" : `?view=${view}`}`,
       signal ? { signal } : {},
+    );
+  }
+
+  /** Threads whose shown title or text holds `q`, newest activity first. */
+  search(q: string, signal?: AbortSignal) {
+    return this.request(
+      assistantSearchResponseSchema,
+      `${assistantApiPrefix}/search?${new URLSearchParams({ q })}`,
+      signal ? { signal } : {},
+    );
+  }
+
+  /** Pins or unpins a thread; safe to repeat. */
+  setPin(threadId: string, pinned: boolean, csrfToken: string) {
+    return this.request(
+      assistantPinResponseSchema,
+      `${assistantApiPrefix}/threads/${encodeURIComponent(threadId)}/pin`,
+      post({ pinned }, csrfToken),
     );
   }
 
