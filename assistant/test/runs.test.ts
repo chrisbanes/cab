@@ -452,13 +452,15 @@ test("a question holding a secret rotated away mid-turn is withheld from every r
 
 test("a task keeps the agent its session started on when the configured agent changes", async (t) => {
   const fixture = await createFixture(t, {
-    agent: { runtime: "claude", model: "first" },
+    agent: { runtime: "claude", model: "first", instructions: "Be brief." },
   });
   const taskId = await started(fixture);
   fixture.runtime.ask(1, { question: "Which train should I take?" });
   fixture.runtime.reply(1, "One question first.");
   await untilTaskWorkSettles(fixture, taskId);
-  await fixture.configure({ agent: { runtime: "codex", model: "second" } });
+  await fixture.configure({
+    agent: { runtime: "codex", model: "second", instructions: "Be thorough." },
+  });
   const open = (await fixture.service.assistant.today(fixture.service.access()))
     .decisions[0];
   assert.ok(open);
@@ -473,9 +475,12 @@ test("a task keeps the agent its session started on when the configured agent ch
     () => {},
   );
   await until(() => fixture.runtime.turns === 2);
+  // The service creates each runtime once, so a turn on another runtime adds its name.
+  assert.deepEqual(fixture.runtime.selected, ["claude"]);
   assert.deepEqual(fixture.runtime.turn(2).input.agent, {
     runtime: "claude",
     model: "first",
+    instructions: "Be brief.",
   });
   assert.equal(
     fixture.runtime.turn(2).input.sessionId,
@@ -487,8 +492,10 @@ test("a task keeps the agent its session started on when the configured agent ch
     fixture.service.access(),
   );
   await until(() => fixture.runtime.turns === 3);
+  assert.deepEqual(fixture.runtime.selected, ["claude", "codex"]);
   assert.deepEqual(fixture.runtime.turn(3).input.agent, {
     runtime: "codex",
     model: "second",
+    instructions: "Be thorough.",
   });
 });

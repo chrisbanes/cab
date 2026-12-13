@@ -155,8 +155,7 @@ question has one free-text question, `answer`. An answer to a native question go
 the runtime turn waiting for it; a runtime that sends the same request again asks it
 once, and the question first stored for it stands even if the retransmission differs.
 An answer to a plain or form question reaches the agent as a new run, which appears in
-the thread's `tasks[].runs`, on the task's session, or on a new session if the configured
-runtime has changed since; answers recorded while a run is in flight go in the next run.
+the thread's `tasks[].runs`, on the task's session with the agent it started on; answers recorded while a run is in flight go in the next run.
 An answer counts as delivered once its run has handed the prompt to the runtime: if that
 run fails before then (its workspace, the runtime's launch or its handshake failed), the
 answer goes in the next run; if it fails after, the run shows `failed` and the answer is
@@ -491,7 +490,7 @@ thread. A new task starts with a fresh agent session; it learns the thread's ear
 messages only from its quoted context (see [What a run receives](#context)). Tasks in a
 thread run independently, one run at a time each: a task waiting for an answer, or
 finished, holds no other task, and an answer resumes only its decision's task, on that
-task's session, or on a new session if the configured runtime has changed since. A follow-up is accepted after every task has finished. The thread page
+task's session with the agent it started on. A follow-up is accepted after every task has finished. The thread page
 lists the thread's tasks, each with its own status and run count, and names the task of
 each message and decision. The task's title is the message when it is already a whole title (one line, no surrounding
 space, at most 120 characters) and `Thread request` otherwise, so no stored title holds

@@ -54,6 +54,8 @@ interface FakeTurn {
 /** A runtime whose turns the test drives: it says things, asks questions and ends turns. */
 export class FakeRuntime implements Runtime {
   readonly prompts: string[] = [];
+  /** The runtime names the service asked for, in order; it asks once per name. */
+  readonly selected: string[] = [];
   /** Fails the next turn before it starts, as a runtime that cannot launch does. */
   refuseNext = false;
   /** Fails the next turn after dispatching its prompt, as a lost `turn/start` reply does. */
@@ -170,7 +172,10 @@ export async function createFixture(
   const open = async (recover = true) => {
     const service = await AssistantService.open({
       dataDir,
-      runtime: () => runtime,
+      runtime: (name) => {
+        runtime.selected.push(name);
+        return runtime;
+      },
       ...(now ? { now } : {}),
       pushTransport,
     });
