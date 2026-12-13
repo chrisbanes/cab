@@ -369,6 +369,7 @@ export class LocalOperatorHttp {
       );
     let lanContexts = new Map<string, string>();
     // One wildcard listener serves both: Linux refuses 0.0.0.0:P beside 127.0.0.1:P.
+    // Not emit("connection") into a second server: unlistened, it skips timeouts and close().
     const wildcard = this.lan?.address === "0.0.0.0";
     const makeServer = (lanListener: boolean) => {
       const server = createServer(async (request, response) => {

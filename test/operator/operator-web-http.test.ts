@@ -1658,7 +1658,54 @@ test("wildcard LAN listener admits configured hostnames and keeps loopback uncha
       .status,
     403,
   );
+  // Both routes are tracked by a listening server: partial headers time out.
+  const server = (http as unknown as { server: import("node:http").Server })
+    .server;
+  server.headersTimeout = 200;
+  server.requestTimeout = 300;
+  // Untyped Server property that sets how often Node checks connection timeouts.
+  (
+    server as unknown as { connectionsCheckingInterval: number }
+  ).connectionsCheckingInterval = 50;
+  server.emit("listening"); // re-arms Node's connection checker at the new interval
+  const { connect } = await import("node:net");
+  for (const host of [address, "127.0.0.1"]) {
+    const reply = await new Promise<string>((resolve, reject) => {
+      const socket = connect(port, host);
+      let data = "";
+      socket.setEncoding("utf8");
+      socket.on("data", (chunk: string) => {
+        data += chunk;
+      });
+      socket.on("error", reject);
+      socket.on("close", () => resolve(data));
+      socket.write(`GET ${session} HTTP/1.1\r\nHost: ${named}\r\n`);
+    });
+    assert.match(reply, /^HTTP\/1\.1 408/, host);
+  }
+  // stop() closes an idle keep-alive client instead of waiting for it.
+  const { Agent } = await import("node:http");
+  const agent = new Agent({ keepAlive: true });
+  t.after(() => agent.destroy());
+  const idle = await new Promise<import("node:net").Socket>(
+    (resolve, reject) => {
+      const req = httpRequest(
+        `http://${address}:${port}${session}`,
+        { agent, headers: { host: named } },
+        (response) => {
+          response.resume();
+          response.on("end", () => resolve(req.socket!));
+        },
+      );
+      req.on("error", reject);
+      req.end();
+    },
+  );
+  const idleClosed = new Promise((resolve) => idle.once("close", resolve));
+  const stopping = Date.now();
   await http.stop();
+  await idleClosed;
+  assert.ok(Date.now() - stopping < 2000, "stop() waited for keep-alive");
   await close(await listen(port, "0.0.0.0"));
 
   // A single configured address that the host lacks still refuses to start.
