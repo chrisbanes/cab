@@ -54,7 +54,16 @@ export function ThreadView({
     `${session.csrfToken}:${threadId}`,
     loader,
   );
-  const thread = state.data;
+  // A context change returns the thread as it now stands: shown at once, until a read that
+  // started after it lands, so a failed reread never brings back what was just removed.
+  const [changed, setChanged] = useState<{
+    thread: AssistantThread;
+    at: number;
+  } | null>(null);
+  const thread =
+    changed && changed.at > (state.fetchedAt ?? 0)
+      ? changed.thread
+      : state.data;
   // A lead can close its task before its turn ends, so a run still going may yet reply.
   const settled = thread?.tasks.every(
     (task) =>
@@ -106,6 +115,13 @@ export function ThreadView({
       starters.set(message.taskId, message.id);
   return (
     <>
+      {state.error && (
+        <ResourceStatus
+          state={state}
+          retry={() => void refresh()}
+          label="Thread messages"
+        />
+      )}
       <ol className="thread-messages" aria-label="Messages">
         {thread.messages.map((message) => {
           const task = tasks.get(message.taskId);
@@ -165,7 +181,10 @@ export function ThreadView({
         client={client}
         session={session}
         thread={thread}
-        onChanged={() => void refresh()}
+        onChanged={(next) => {
+          if (next) setChanged({ thread: next, at: Date.now() });
+          void refresh();
+        }}
       />
     </>
   );

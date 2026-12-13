@@ -56,7 +56,8 @@ export function ThreadContext({
   client: AssistantClient;
   session: Session;
   thread: AssistantThread;
-  onChanged: () => void;
+  /** After a change: the thread it returned, applied at once, then reread. */
+  onChanged: (thread?: AssistantThread) => void;
 }) {
   const loader = useCallback(
     (signal: AbortSignal) => client.readInbox(signal),
@@ -79,29 +80,29 @@ export function ThreadContext({
     setSending(true);
     setNotice(null);
     try {
-      if (command.kind === "link")
-        await client.linkContext(
-          thread.id,
-          {
-            commandId: command.commandId,
-            threadId: command.threadId,
-            lifetime: command.lifetime,
-          },
-          session.csrfToken,
-        );
-      else
-        await client.revokeContext(
-          thread.id,
-          command.linkId,
-          { commandId: command.commandId },
-          session.csrfToken,
-        );
+      const { thread: next } =
+        command.kind === "link"
+          ? await client.linkContext(
+              thread.id,
+              {
+                commandId: command.commandId,
+                threadId: command.threadId,
+                lifetime: command.lifetime,
+              },
+              session.csrfToken,
+            )
+          : await client.revokeContext(
+              thread.id,
+              command.linkId,
+              { commandId: command.commandId },
+              session.csrfToken,
+            );
       setUnconfirmed(null);
       if (command.kind === "link") {
         setTarget("");
         setKeep(false);
       }
-      onChanged();
+      onChanged(next);
     } catch (error) {
       const code =
         error instanceof ClientError ? error.code : "command-outcome-unknown";

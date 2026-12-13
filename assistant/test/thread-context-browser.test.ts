@@ -34,11 +34,38 @@ test("a thread added as context lasts for this request by default, and Remove ta
     .all() as { id: string; lifetime: string; revokedAt: number | null }[];
   assert.equal(row?.lifetime, "request");
 
+  // Every reread of the thread fails: the removal still shows, from the revoke's own answer,
+  // and the failed reread says so with a way to try again.
+  const threadPath = `**/api/assistant/v1/threads/${trip}`;
+  await page.route(threadPath, (route) =>
+    route.request().method() === "GET"
+      ? route.fulfill({
+          status: 503,
+          contentType: "application/json",
+          body: JSON.stringify({
+            error: { code: "unavailable", message: "Service unavailable." },
+          }),
+        })
+      : route.fallback(),
+  );
   await linked
     .getByRole("button", { name: "Remove Household budget, This request only" })
     .click();
   await linked.waitFor({ state: "detached" });
   await context.getByText("The agent uses only this thread.").waitFor();
+  const failed = page.getByRole("alert");
+  await failed.getByText("Refresh failed.", { exact: false }).waitFor();
+  assert.equal(
+    await page.getByRole("list", { name: "Linked threads" }).count(),
+    0,
+  );
+  await page.unroute(threadPath);
+  await failed.getByRole("button", { name: "Try again" }).click();
+  await failed.waitFor({ state: "detached" });
+  assert.equal(
+    await page.getByRole("list", { name: "Linked threads" }).count(),
+    0,
+  );
   await page.reload();
   await page
     .getByRole("region", { name: "Context" })
