@@ -4,8 +4,9 @@ The first versioned service operations for the
 [personal assistant](../adr/1041-subject-threads-and-decisions.md): start a subject
 thread, read it back, list threads, and answer or dismiss its decisions. The web app
 uses them for New thread, Threads, Today and the thread page; other clients use the
-same operations. Schemas live in
-[`src/operator/assistant-contracts.ts`](../../src/operator/assistant-contracts.ts),
+same operations. `cab-assistant` serves them and the web app from its own process and
+data directory ([ADR-1042](../adr/1042-assistant-own-modules-and-database.md)).
+Schemas live in [`assistant/server/contracts.ts`](../../assistant/server/contracts.ts),
 shared by the service and the web app. The service validates every request and
 parses every response against them before sending it.
 
@@ -19,7 +20,8 @@ and context links ([#1925](https://github.com/chrisbanes/cab/issues/1925)).
 
 ## Operations
 
-All paths are under `/api/assistant/v1`, separate from `/api/operator`.
+All paths are under `/api/assistant/v1`. Signing in uses `/api/session`, `/api/login`
+and `/api/logout`.
 
 | Operation | Request | Success |
 | --- | --- | --- |
@@ -49,8 +51,10 @@ Messages are in thread order. An operator message carries the task it started an
 `null` run; an agent reply carries its task and run. Times are milliseconds since
 the epoch.
 
-Each read redacts message text with the task's current exclusions, as task reads
-do, so a value made private after a message was stored is redacted from then on.
+Each read redacts message text with the current exclusions: the secret values the
+assistant passes to its agent, from `secrets` in the data directory's `config.json`
+(none by default). The configuration is read on every use, so a value made private
+after a message was stored is redacted from then on.
 `text` is `null` when it cannot be shown safely: the exclusions cannot be prepared,
 or the redacted text is longer than 65,536 characters. The title comes from the first
 message as shown, so it is redacted the same way, and is `Untitled thread` when that
@@ -68,7 +72,7 @@ others alone.
 ```ts
 decision = {
   id, threadId, taskId,
-  revision,                           // opaque; compare for equality. Changes when the decision is answered, dismissed, restored or withdrawn
+  revision,                           // opaque; compare for equality. Changes when the decision is answered, dismissed or withdrawn
   status: "open" | "answered" | "dismissed" | "withdrawn",
   kind: "plain" | "form" | "native",
   question,                           // the question as shown
@@ -78,16 +82,13 @@ decision = {
 }
 ```
 
-A decision is `open` while its task is open, its question unanswered and undismissed,
-and its requesting work can still take the answer. It is `withdrawn` when the task
-closes, the question is cancelled or superseded, or its requesting work or native runtime
-can no longer take an answer; a withdrawn decision can be neither answered nor
-dismissed. Withdrawal because the requesting work or runtime can no longer take an
-answer is derived from that work's current state, not recorded: if the work can take
-an answer again (a finished run held after a late runtime anomaly, say), the decision
-is `open` again at the revision it had before it was withdrawn, and an answer at that
-revision is accepted. Restoring a dismissed Inbox item reopens its decision while it is
-otherwise open. An answer and a dismissal stay on record after the task closes.
+A decision is `open` while its task is open and its question unanswered and
+undismissed. A native question is open only while the runtime turn that asked it is
+still waiting for the answer. A decision is `withdrawn` when its task closes, its
+question is cancelled, or, for a native question, its turn ends or the service
+restarts; a withdrawn decision can be neither answered nor dismissed. Dismissal is
+final: a dismissed decision cannot be restored. An answer and a dismissal stay on
+record after the task closes.
 `question`, `form` and `answers` are exactly what the task's question read shows:
 `null` when the current exclusions cannot show them whole, or when the question cannot
 be shown as a form at all (an agent's question too large for one). Such a decision can
@@ -98,66 +99,68 @@ openDecisions}]}`: one row per thread, newest activity first, counting its open
 decisions. `GET /today` returns `{apiVersion: 1, decisions, reading}`: every open
 decision across threads, oldest first, and a separate reading list of each thread's
 latest shown agent reply, newest first. Reading creates no decision. Both derive from
-the same stored threads, questions and Inbox items as `GET /threads/{threadId}`.
+the same stored threads and questions as `GET /threads/{threadId}`.
 
 `answers` uses the decision's form: for each question id, `{optionIds, text}`. A plain
-question has one free-text question, `answer`. The answer goes through the task's own
-answer command for the question's kind, so the agent receives it as it would from the
-task page. Dismissal goes through the task Inbox's dismiss command: it records the
-disposition only, with no answer, approval or delivery. The task's Inbox item for the
-question is the same item, so dismissing it in either place dismisses both.
+question has one free-text question, `answer`. An answer to a native question goes to
+the runtime turn waiting for it. An answer to a plain or form question reaches the
+agent as a new run on the task's session, which appears in the task's `runs`; answers
+recorded while a run is in flight go in the next run. Dismissal records the disposition
+only, with no answer or approval, and wakes no agent.
 
 ## Execution
 
-Starting a thread creates one task in the built-in project through the ordinary
-`task.create` command, ready, with the message as its outcome. The task's title is the
-message when it is already a whole title (one line, no surrounding space, at most 120
-characters) and `Thread request` otherwise, so no stored title holds a fragment of a value
-that redaction could miss. No project or agent is chosen: the built-in project's default agent takes the
-task under the existing runtime, ownership, permission and admission rules. Without
-an enabled default agent the task waits, and the thread shows it as `waiting`.
+Starting a thread creates one task, with the message as its first run's prompt. The
+task's title is the message when it is already a whole title (one line, no surrounding
+space, at most 120 characters) and `Thread request` otherwise, so no stored title holds
+a fragment of a value that redaction could miss. No agent is chosen per thread: the one
+agent named by `agent` in `config.json` (Claude or Codex, with an optional model and
+instructions) runs the task in its own workspace directory under the data directory.
+Without a configured agent the task waits, and the thread shows it as `waiting`; it
+starts once an agent is configured and the service restarts.
 
 When a run of a thread's task completes, cab records one agent message holding the
-run's final captured agent text, as redacted by conversation capture. A run replies
-at most once. Each service start records the reply of every finished run that has none,
-so a reply a crash kept the completion from recording, or that of a run finished through
-recovery, is recorded at the following start; such a reply is appended after the
-messages already recorded. Reads never write. A run that captured no text, or whose
-final answer was omitted, adds no reply.
+run's final agent text. A run replies at most once. A run in flight when the service
+stops is `failed` at the next start. Each start also records the reply of every
+finished run that has none, so a reply a crash kept the completion from recording is
+recorded at the following start; such a reply is appended after the messages already
+recorded. Reads never write. A run that captured no text, or whose final answer was
+omitted, adds no reply.
 
 ## Statuses
 
-A run's status follows its execution intent: `queued` (not yet submitted), `running`,
-`waiting` (held for the operator, a limit or recovery), `done` or `failed`.
+A run is `queued`, `running`, `done` or `failed`.
 
 A task's status is `done` or `cancelled` once closed. While it is open it follows its
 latest run, except that an open task whose latest run is `done` is `waiting` for the
-operator. With no run it is `queued` when admission allows one and `waiting`
+operator. With no run it is `queued` when an agent is configured and `waiting`
 otherwise.
 
 ## Storage
 
-Two additive tables, created idempotently at start, hold the threads:
-`assistant_threads` and `assistant_messages`. A message's `subjectThreadId` names its
-thread; elsewhere in cab `threadId` is a runtime conversation. Existing tables are
-unchanged, and a thread's task remains ordinary project work under `/api/operator`.
+`assistant.sqlite` in the data directory (`~/.cab-assistant` by default) holds the
+threads, messages, tasks, runs and their agent items, questions, command receipts and
+bearer credentials. Its migrations start at 1, and a service refuses a database newer
+than it understands. Sign-in sessions are held in memory, so a restart signs browsers
+out; the password verifier is `auth.json` in the data directory.
 
 ## Authentication
 
-Every operation uses the operator's existing boundaries:
+Every operation accepts one of two:
 
-- **Browser session.** The signed-in session cookie. `POST` also requires the
-  service's `Origin` and the session's `x-csrf-token`.
-- **Operator credential.** `Authorization: Bearer` with a CLI credential: `GET` needs
-  `read` scope and `POST` needs `read-write`. A `POST` checks the credential again
-  after reading the body, just before writing anything, and again before responding.
+- **Browser session.** The session cookie from signing in with the password set by
+  `cab-assistant password`. `POST` also requires the service's `Origin` and the
+  session's `x-csrf-token`.
+- **Bearer credential.** `Authorization: Bearer` with a credential from
+  `cab-assistant credential issue`: `GET` needs `read` scope and `POST` needs
+  `read-write`. A `POST` checks the credential again after reading the body, just
+  before writing anything, and again before responding.
 
 ## Idempotency
 
 `commandId` keys each decision command too. Resending the same `commandId` and body
 repeats no effect and returns the decision's current state, redacted with the current
-exclusions, not the result first returned: a dismissal replayed after its Inbox item was
-restored returns the decision `open`. This holds after it was settled and after a
+exclusions, not the result first returned. This holds after it was settled and after a
 restart: the service records each `commandId` with a digest of its whole request before
 the answer or dismissal is written. `409 conflict` has
 two causes, and neither records anything: the same `commandId` with a different body,
@@ -173,10 +176,7 @@ in memory and offers Retry with the same `commandId`; leaving the page forgets i
 `commandId` keys the start. Resending the same `commandId` and `text` returns the
 recorded thread and creates no thread, message, task or run, including when the
 duplicates arrive together. The same `commandId` with different text is refused with
-`409 conflict`. The `commandId` is also the key of the task's creation in the
-built-in project, so a key already used there by another operator command is refused
-the same way; keys used in other projects are separate. The
-task and the thread records commit in one transaction, so a crash leaves all of
+`409 conflict`. The thread, its message and its task commit in one transaction, so a crash leaves all of
 them or none, and a retry after an unknown outcome is always safe.
 
 The web app stores the message and its `commandId` in the tab's session storage before
@@ -195,7 +195,7 @@ navigate: the request stays kept, so returning offers Retry, which opens its thr
 
 ## Errors
 
-Errors use the operator API's error body, `{error: {code, message, fieldPaths?}}`.
+Errors use the body `{error: {code, message, fieldPaths?}}`.
 
 | Status | Code | When |
 | --- | --- | --- |

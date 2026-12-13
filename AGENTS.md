@@ -1,7 +1,11 @@
 # cab
 
-cab is a standalone TypeScript service without BB (ADR-1004): `src/core` holds the
-host-independent domain core and `src/standalone` the service.
+cab builds one program, `cab-assistant`, in `assistant/`
+([ADR-1042](docs/adr/1042-assistant-own-modules-and-database.md)): `assistant/server`
+holds the service, `assistant/web` its web app and `assistant/test` its tests. Nothing
+under `assistant/` imports code outside it. The legacy task service in `src/`, `web/`
+and `test/` is reference only: it is not type-checked, linted, built, tested or
+released. Copy what the assistant needs from it rather than importing or extending it.
 Read `CONTEXT.md` and `docs/adr/` before making architectural changes. `README.md`
 distinguishes current implementation from the accepted target design.
 Read `docs/SPEC.md` for the reviewed operating behaviour and `docs/acceptance.md`
@@ -69,54 +73,29 @@ the installed Haze prototype until a reviewed cutover.
 
 ## Validation
 
-Group tests under `test/` by the behavior they protect: coordination, execution,
-sources, delivery, workspaces, operator, operations, infrastructure or assistant.
-Tests for the assistant ([ADR-1041](docs/adr/1041-subject-threads-and-decisions.md),
-[#1918](https://github.com/chrisbanes/cab/issues/1918)) go in
-`test/assistant/` and run automatically in CI; the other suites are legacy. Place CLI,
-HTTP and browser tests with the asserted behavior; keep interface-specific tests
-in operator and shared helpers in fixtures. Name tests and qualification harnesses
-for their behavior rather than milestone or issue numbers. Keep historical evidence
-and existing external fixture/grant identifiers intact. When moving tests, update
-imports, executable paths and preflight selection, and verify full-suite discovery
-preserves every test exactly once, including in a checkout with stale build output.
-Register browser-dependent cases through `browserSuite` or `browserTest`, with an
-explicit engine for WebKit. Keep non-browser cases independently runnable in mixed
-files; the service CI jobs deliberately have no browser executables.
+Tests live in `assistant/test/`, grouped by the behavior they protect, with shared
+helpers in `assistant/test/fixtures.ts`. Name tests for their behavior rather than
+milestone or issue numbers. Keep historical evidence intact. Register browser cases
+through `browserTest`, which the service profile skips; keep non-browser cases
+runnable without browser executables.
 
 Test each layer for what only it can show. Test a server rule once, at the service or
-API level. CLI tests cover argument parsing, exit codes, rendered output and the CLI
-request journal; the exit-code table is tested once, in
-`test/operator/operator-cli-write.test.ts`. Browser tests cover flows and behaviour
-only a browser shows: drafts kept, focus, keyboard, sign-in and navigation. Test
-wording produced by a pure `web/src` function in its presentation test.
+API level. Browser tests cover flows and behaviour only a browser shows: drafts kept,
+focus, keyboard, sign-in and navigation. Test wording produced by a pure
+`assistant/web/src` function in its presentation test.
 
 Use Node.js from `.nvmrc` and the package manager pinned in `package.json`.
-In a cab-managed task workspace, first set the environment in
-[Running the check in a cab-managed workspace](docs/development.md#running-the-check-in-a-cab-managed-workspace).
 Run `npm ci`, then `npm run typecheck`, `npm run lint` and `npm run format:check`.
-Locally, run only the suites that cover the change after `npm run build`, for example
-`npm run test:built -- --suite=workspaces`, adding `--profile=service` when no UI
-changed. Do not run WebKit (`--profile=all`) on a macOS host, where its startup
-intermittently crashes; when the change affects WebKit-specific cases or behaviour,
-run it in a cloud session or dispatch CI on the pushed branch with
-`gh workflow run ci.yml --ref BRANCH -f legacy=true -f webkit=true`. That dispatch covers
-the legacy suites' WebKit cases only: the assistant browser lane runs Chromium, so
-validate assistant WebKit cases in a cloud session; CI has no WebKit path for them. Run the full `npm run check` only for changes to shared test
-infrastructure, fixtures, store migrations or cross-suite contracts. The required
-`check` CI context runs the static checks and build once, then the assistant lanes,
-and must pass at the final head before merge. CI runs the legacy suites only on a
-manual dispatch, so it does not test existing behaviour automatically: run the legacy
-suites covering a change locally, and dispatch them with
-`gh workflow run ci.yml --ref BRANCH -f legacy=true` when a change could affect
-behaviour that only CI exercises. Existing tests use real SQLite and a fake host.
+After `npm run build`, run `npm run test:built`, adding `--profile=service` when no UI
+changed; `npm run check` runs everything. The browser tests run in Chromium only. The
+required `check` CI context runs the static checks and build once, then the service
+and Chromium lanes, and must pass at the final head before merge. Tests use real
+SQLite and a fake agent runtime.
 Claude Code cloud sessions get the toolchain from `scripts/cloud-environment-setup.sh`
 and dependencies from the `scripts/cloud-session-start.sh` SessionStart hook. Their
 GitHub proxy rejects GraphQL, so `gh issue`, `gh pr` and Projects v2 fail there; use
 `gh api` REST calls or the built-in GitHub tools.
-Standalone release
-evidence must exercise the chosen real runtime and operator UI; see
-`docs/acceptance.md`. Do not claim
+Release evidence must exercise a real agent runtime and the web app. Do not claim
 project isolation or result delivery is implemented.
 
 ## Git
