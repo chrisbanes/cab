@@ -25,26 +25,6 @@ export const projectDeletionInventory = {
     columns: ["key", "taskId", "itemId", "payloadHash", "result"],
     ownership: "taskId in T; KEEP runtime receipts",
   },
-  assistant_messages: {
-    columns: [
-      "id",
-      "subjectThreadId",
-      "sequence",
-      "author",
-      "text",
-      "taskId",
-      "runId",
-      "commandId",
-      "payloadHash",
-      "createdAt",
-    ],
-    ownership:
-      "KEEP: built-in project tasks only, and the built-in project cannot be deleted",
-  },
-  assistant_threads: {
-    columns: ["id", "title", "createdAt"],
-    ownership: "KEEP: subject threads outlive their tasks",
-  },
   assignment_conversations: {
     columns: ["assignmentId", "revision"],
     ownership: "assignmentId in A",
