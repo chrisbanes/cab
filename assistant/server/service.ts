@@ -102,6 +102,7 @@ export class AssistantService {
       now,
       checkIntervalMs,
       attentionChanged,
+      dismissed: (taskId) => this.watches.finished(taskId),
       watchGaps: (at) => this.watches.gaps(at),
     });
     this.watches = new Watches({

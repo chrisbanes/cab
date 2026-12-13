@@ -143,6 +143,8 @@ export const assistantThreadSchema = z
         .object({
           id: uuid,
           status: assistantTaskStatusSchema,
+          /** Present on a watch occurrence's task: the watch that started it. */
+          watchId: uuid.optional(),
           runs: z.array(
             z
               .object({
@@ -399,6 +401,8 @@ const watchOccurrenceSchema = z
     createdAt: timestamp,
     /** When its latest run finished; null while none has. */
     finishedAt: timestamp.nullable(),
+    /** A quiet occurrence that ended a run of unsuccessful ones. */
+    recovered: z.boolean(),
   })
   .strict();
 export type AssistantWatchOccurrence = z.infer<typeof watchOccurrenceSchema>;

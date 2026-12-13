@@ -160,11 +160,14 @@ function WatchFields({
   instruction,
   intervalMinutes,
   disabled,
+  withheld = false,
   onChange,
 }: {
   instruction: string;
   intervalMinutes: string;
   disabled: boolean;
+  /** The current instruction can't be shown: empty keeps it, text replaces it. */
+  withheld?: boolean;
   onChange: (fields: { instruction: string; intervalMinutes: string }) => void;
 }) {
   return (
@@ -177,12 +180,19 @@ function WatchFields({
           value={instruction}
           readOnly={disabled}
           maxLength={assistantMessageLimit}
-          required
+          required={!withheld}
+          aria-describedby={withheld ? "watch-instruction-hint" : undefined}
           onChange={(event) =>
             onChange({ instruction: event.target.value, intervalMinutes })
           }
         />
       </label>
+      {withheld && (
+        <p id="watch-instruction-hint" className="metadata muted">
+          cab can't show the current instruction safely. Leave this empty to
+          keep it, or type a replacement.
+        </p>
+      )}
       <label className="field body" htmlFor="watch-interval">
         Run every (minutes)
         <input
@@ -581,10 +591,13 @@ function WatchEdit({
     intervalMinutes: String(watch.intervalMinutes),
   });
   const minutes = validInterval(fields.intervalMinutes);
+  const withheld = watch.instruction === null;
+  // A withheld instruction is replaced only by text typed for it; the schedule saves on its own.
+  const replaced = withheld
+    ? fields.instruction.trim() !== ""
+    : fields.instruction !== watch.instruction;
   const change = {
-    ...(watch.instruction !== null && fields.instruction !== watch.instruction
-      ? { instruction: fields.instruction }
-      : {}),
+    ...(replaced ? { instruction: fields.instruction } : {}),
     ...(minutes !== null && minutes !== watch.intervalMinutes
       ? { intervalMinutes: minutes }
       : {}),
@@ -597,13 +610,18 @@ function WatchEdit({
         if (!busy && Object.keys(change).length) onSave(change);
       }}
     >
-      <WatchFields {...fields} disabled={busy} onChange={setFields} />
+      <WatchFields
+        {...fields}
+        disabled={busy}
+        withheld={withheld}
+        onChange={setFields}
+      />
       <div className="decision-actions">
         <Button
           type="submit"
           disabled={
             busy ||
-            !fields.instruction.trim() ||
+            (!withheld && !fields.instruction.trim()) ||
             minutes === null ||
             !Object.keys(change).length
           }
@@ -625,7 +643,6 @@ function WatchRuns({
   busy: boolean;
   onCancel: (occurrenceId: string) => void;
 }) {
-  const settled = watch.occurrences.filter((o) => o.outcome !== "cancelled");
   return (
     <section className="watch-runs" aria-labelledby="watch-runs">
       <h2 id="watch-runs">Runs</h2>
@@ -635,14 +652,12 @@ function WatchRuns({
         <ol className="task-list" aria-label="Runs">
           {watch.occurrences.map((o) => {
             const outcome = outcomeLabels[o.outcome];
-            // A quiet run straight after a failed one is the watch's recovery.
-            const before = settled[settled.indexOf(o) + 1];
             return (
               <li key={o.id} className="task">
                 <p className="body">{when(o.occurrenceAt)}</p>
                 <p className="metadata task-meta">
                   <StatusBadge tone={outcome.tone}>{outcome.label}</StatusBadge>
-                  {o.outcome === "quiet" && before?.outcome === "failed" && (
+                  {o.recovered && (
                     <StatusBadge tone="success">Recovered</StatusBadge>
                   )}
                   {o.missedSlots > 0 && (

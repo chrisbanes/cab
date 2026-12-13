@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { browserTest as test, type Fixture, signedInPage } from "./fixtures.js";
+import {
+  browserTest as test,
+  type Fixture,
+  signedInPage,
+  until,
+} from "./fixtures.js";
 
 async function start(f: Fixture, text: string) {
   return (
@@ -122,4 +127,99 @@ test("a watch is created from its thread, then edited, paused, resumed and remov
       .state,
     "removed",
   );
+});
+
+test("a watch whose instruction can't be shown keeps it on a schedule edit and takes a typed replacement", async (t, browser) => {
+  const { f, web, page } = await signedInPage(t, browser);
+  const home = await start(f, "Watch the mailing list");
+  const { response } = await f.service.watches.create(
+    {
+      commandId: randomUUID(),
+      homeThreadId: home,
+      instruction: "Check the mailing list",
+      intervalMinutes: 60,
+    },
+    f.service.access(),
+    () => {},
+  );
+  const id = response.watch.id;
+  // Every read shows the instruction withheld, as when it can't be redacted safely.
+  await page.route(`**/api/assistant/v1/watches/${id}`, async (route) => {
+    const fetched = await route.fetch();
+    const body = await fetched.json();
+    body.watch.instruction = null;
+    await route.fulfill({ response: fetched, json: body });
+  });
+  await page.goto(`${web.origin}/automations/${id}`);
+  await page.getByText("Leave this empty to keep it").waitFor();
+  const stored = () =>
+    f.db
+      .prepare("SELECT instruction, intervalMinutes FROM watches WHERE id = ?")
+      .get(id) as { instruction: string; intervalMinutes: number };
+
+  await page.getByLabel("Run every (minutes)").fill("90");
+  await page.getByRole("button", { name: "Save" }).click();
+  await page
+    .getByRole("region", { name: "Watch" })
+    .getByText("Every 90 minutes")
+    .waitFor();
+  assert.deepEqual(
+    { ...stored() },
+    {
+      instruction: "Check the mailing list",
+      intervalMinutes: 90,
+    },
+  );
+
+  await page
+    .getByLabel("Instruction")
+    .fill("Check the mailing list and digest it");
+  await page.getByRole("button", { name: "Save" }).click();
+  await until(
+    () => stored().instruction === "Check the mailing list and digest it",
+  );
+  assert.equal(stored().intervalMinutes, 90);
+});
+
+test("a home thread with a persistent watch gap shows it on its Inbox row, linked to the watch", async (t, browser) => {
+  const { f, web, page } = await signedInPage(t, browser);
+  const home = await start(f, "Watch the status page");
+  await until(() => f.runtime.turns === 1);
+  f.runtime.reply(1, "Watching.");
+  const { response } = await f.service.watches.create(
+    {
+      commandId: randomUUID(),
+      homeThreadId: home,
+      instruction: "Check the status page",
+      intervalMinutes: 60,
+    },
+    f.service.access(),
+    () => {},
+  );
+  // Three runs fail in a row.
+  for (let turn = 2; turn <= 4; turn++) {
+    // Due now, at a slot of its own each time.
+    f.db.prepare("UPDATE watches SET nextDueAt = ?").run(turn);
+    f.service.watches.tick();
+    await until(() => f.runtime.turns === turn);
+    f.runtime.complete(turn, "failed");
+    await until(
+      () =>
+        !f.db
+          .prepare("SELECT 1 FROM runs WHERE state IN ('queued','running')")
+          .get(),
+    );
+  }
+  await page.goto(`${web.origin}/threads`);
+  const row = page
+    .getByRole("list", { name: "Threads" })
+    .getByRole("listitem")
+    .filter({ hasText: "Watch the status page" });
+  await row.getByRole("link", { name: "Watch not succeeding" }).click();
+  await page.getByRole("heading", { level: 1, name: "Watch" }).waitFor();
+  assert.equal(
+    new URL(page.url()).pathname,
+    `/automations/${response.watch.id}`,
+  );
+  await page.getByText("This watch hasn't succeeded since").waitFor();
 });

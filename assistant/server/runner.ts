@@ -514,6 +514,12 @@ export class Runner {
           );
         if (prior && (prior.status !== "open" || prior.dismissedAt !== null))
           return Promise.reject(new Error("Question settled without answer"));
+        // A closed task, such as a cancelled watch run, takes no answer: nobody could give one.
+        const { state } = this.db
+          .prepare("SELECT state FROM tasks WHERE id = ?")
+          .get(taskId) as { state: string };
+        if (state !== "open")
+          return Promise.reject(new Error("Task is no longer open"));
         const id =
           prior?.id ??
           this.insertQuestion(taskId, runId, {

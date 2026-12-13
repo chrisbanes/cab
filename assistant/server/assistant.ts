@@ -127,6 +127,8 @@ export interface AssistantOptions {
   checkIntervalMs?: () => number;
   /** A snooze or push subscription changed: attention needs evaluating. */
   attentionChanged?: () => void;
+  /** A decision was dismissed: its task may have no work left to settle. */
+  dismissed?: (taskId: string) => void;
   /** Each home thread with a watch in a persistent gap at `now`: which watch, and since when. */
   watchGaps?: (now: number) => ReadonlyMap<string, WatchGap>;
 }
@@ -288,7 +290,8 @@ export class Assistant {
         const task = this.db
           .prepare(
             // A task and its starter message commit together, so rowid order is starter order, as reads and clients show it.
-            "SELECT id FROM tasks WHERE threadId = ? AND state = 'open' ORDER BY rowid DESC LIMIT 1",
+            // A watch occurrence's run never uses its home thread's links, so none binds to it.
+            "SELECT id FROM tasks WHERE threadId = ? AND state = 'open' AND id NOT IN (SELECT taskId FROM watch_occurrences) ORDER BY rowid DESC LIMIT 1",
           )
           .get(threadId) as { id: string } | undefined;
         // A request link meant for another task, or with none to bind to, would land elsewhere.
@@ -914,7 +917,10 @@ export class Assistant {
           .run(this.now(), decisionId, revision),
     );
     // A native turn waiting on it goes on without an answer.
-    if (applied) this.runner.releaseNative(decisionId);
+    if (applied) {
+      this.runner.releaseNative(decisionId);
+      this.options.dismissed?.(this.located(decisionId).taskId);
+    }
     return this.disposed(decisionId, access);
   }
 
@@ -1051,8 +1057,12 @@ export class Assistant {
     const owed = !!this.db
       .prepare(`SELECT 1 FROM questions WHERE taskId = ? AND ${owedAnswers}`)
       .get(taskId);
+    const watch = this.db
+      .prepare("SELECT watchId FROM watch_occurrences WHERE taskId = ?")
+      .get(taskId) as { watchId: string } | undefined;
     return {
       id: taskId,
+      ...(watch ? { watchId: watch.watchId } : {}),
       status: taskStatus(
         task?.state ?? "cancelled",
         runs.map((run) => run.status),
@@ -1322,10 +1332,7 @@ export function receipted(
     ) {
       if (!prior || prior.payloadHash !== payloadHash)
         throw new ApiError(409, "conflict");
-      return {
-        applied: false,
-        result: JSON.parse(prior.result) as Record<string, string>,
-      };
+      return { applied: false, result: storedReceipt(prior.result) };
     }
     const result = effect();
     db.prepare(
@@ -1333,6 +1340,15 @@ export function receipted(
     ).run(commandId, payloadHash, JSON.stringify(result), now());
     return { applied: true, result };
   });
+}
+
+/** A stored receipt's result; malformed stored data is a service fault, not invalid input. */
+function storedReceipt(result: string): Record<string, string> {
+  try {
+    return z.record(z.string(), z.string()).parse(JSON.parse(result));
+  } catch {
+    throw new Error("Stored command receipt is malformed");
+  }
 }
 
 /** Not a ZodError: a response that fails its own contract is a service fault, not bad input. */

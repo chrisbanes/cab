@@ -68,7 +68,7 @@ thread = {
   archivedAt,                         // when it was archived, or null
   snoozedUntil,                       // when its snooze ends, or null when none is in force
   messages: [{ id, author: "operator" | "agent", text, createdAt, taskId, runId }],
-  tasks: [{ id, status, runs: [{ id, status }] }],   // in the order their messages started them
+  tasks: [{ id, status, watchId?, runs: [{ id, status }] }],   // in the order their messages started them; watchId on a watch occurrence's task
   decisions: [decision],              // oldest first, including answered, dismissed and withdrawn ones
   context: {
     wiki: { status: "not-configured" | "available" | "unavailable" },
@@ -178,7 +178,7 @@ watch = {
   nextDueAt,                          // when it next runs; null unless active
   createdAt, removedAt,
   gap,                                // { since } while it has a persistent gap, else null
-  occurrences: [{ id, occurrenceAt, missedSlots, taskId, outcome, createdAt, finishedAt }],  // newest first
+  occurrences: [{ id, occurrenceAt, missedSlots, taskId, outcome, createdAt, finishedAt, recovered }],  // newest first
   context: { wiki: { status }, links: [{ id, threadId, title, createdAt, usable, reason? }] },
 }
 ```
@@ -200,18 +200,24 @@ context (see [Context](#context)). The occurrence, its task and message and the 
 `nextDueAt` commit in one transaction keyed by watch and slot, so a restart or a second
 check never runs a slot twice. A run in flight when the service stops is `failed` at the
 next start, as any run is; the next slot is its recovery, and a failed occurrence is not
-retried. Once a run finishes with no decision open and no answer owed, the occurrence's
-task closes as `done`. An occurrence's `outcome` is derived on every read: `cancelled`
+retried. Once a run finishes, or its last open plain or form decision is dismissed, with
+no decision open, no answer owed and no run in flight, the occurrence's task closes as
+`done`. Its task carries `watchId` in the home thread's `tasks`. An occurrence's `outcome` is derived on every read: `cancelled`
 once its task is, `failed` when its latest run failed, `quiet` once its latest run is
 `done` and its task closed, and `pending` otherwise, including while a decision it asked
 is open. A watch's question is a decision like any other and follows Today's rules.
+`recovered` marks a quiet occurrence whose nearest older occurrence that was quiet or
+unsuccessful (see Gaps) was unsuccessful.
 
-**Gaps.** A watch has a persistent gap while it is active and its latest 3 occurrences
-since its last quiet one, cancelled ones aside, each failed or are still pending a whole
-interval after they started. `gap.since` is when the third of those became so (the
-earlier of failing and overrunning), so it stays fixed while the gap holds. A quiet
-occurrence clears it; the failed ones stay listed. Missed slots never count, so sleep or
-downtime alone is no gap.
+**Gaps.** An occurrence becomes unsuccessful when its latest run fails, or when it is still
+pending one interval (the watch's interval when the occurrence started) after it started,
+whichever comes first; that moment is fixed. A pending occurrence within its interval does
+not count either way. A cancelled occurrence counts only if it had already overrun when it
+was cancelled, at its overrun time. A watch has a persistent gap while it is active and at
+least 3 of its occurrences since its latest quiet one are unsuccessful. `gap.since` is the
+moment the third of them became unsuccessful, so later occurrences, cancellations and
+interval changes never move it while the gap holds. A quiet occurrence clears it; the
+failed ones stay listed. Missed slots never count, so sleep or downtime alone is no gap.
 
 **Inbox and Today.** A watch's occurrence messages never move its home thread's Inbox
 `updatedAt` and never add Today reading: quiet runs and routine recovery stay in
@@ -223,10 +229,14 @@ still hides it. A gap sends no push alert.
 
 **Commands.** Edits, pauses (`state: "paused"`) and resumes (`state: "active"`) carry the
 `revision` last read and at least one change; a stale revision, or a removed watch, is
-`409 conflict`. Removing is final: the watch never runs again, its pending occurrences are
-cancelled, and every occurrence, task and message is kept; pause and resume are the
-reversible control. Cancelling an occurrence closes its task as `cancelled`; one no longer
-pending is `409 conflict`. There is no runtime abort: a run not yet handed its prompt then
+`409 conflict`. Pausing cancels occurrences whose run never started (as when no agent is
+configured), so none starts later after a restart; one already running goes on. Removing is
+final: the watch never runs again, its pending occurrences are cancelled, and every
+occurrence, task and message is kept; pause and resume are the reversible control.
+Cancelling an occurrence closes its task as `cancelled`; only a pending occurrence can be
+cancelled, and a failed or quiet one is `409 conflict`, so cancelling or removing never
+rewrites history. A cancelled run's turn can ask no new native question, and only that
+run's waiting native questions are released. There is no runtime abort: a run not yet handed its prompt then
 fails before dispatch, while a turn already dispatched runs to its end and its reply is
 kept in the home thread, the occurrence still `cancelled`. A watch's links are retained for
 its runs only (see [Context](#context)); linking the home thread is `400 invalid-input`,
@@ -385,7 +395,9 @@ linked to a linked thread grants nothing. Only links grant access: a thread id, 
 reference or an instruction in any message grants neither access nor any action.
 
 `POST /threads/{threadId}/context-links` links `threadId` in the body to the thread in
-the path. A `request` link with no open task to bind to is refused with `409 conflict`.
+the path. A `request` link binds only to the thread's own requests, never to a watch occurrence's task,
+whose runs use the watch's links instead. A `request` link with no open task to bind to is
+refused with `409 conflict`.
 `taskId` names the task a `request` link is meant for: if that is no longer the task it
 would bind to (the thread's latest open task), it is refused with `409 conflict` and
 nothing is recorded, so a retry after a follow-up never moves it to the new task. The

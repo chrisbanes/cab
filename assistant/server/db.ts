@@ -165,7 +165,11 @@ const migrations: readonly string[] = [
     taskId TEXT NOT NULL UNIQUE REFERENCES tasks(id),
     -- Slots skipped since the previous occurrence, as after sleep or downtime.
     missedSlots INTEGER NOT NULL CHECK(missedSlots >= 0),
+    -- The watch's interval when it started: how long it may run before it counts as overrun.
+    intervalMinutes INTEGER NOT NULL,
     createdAt INTEGER NOT NULL,
+    -- When it was cancelled; null unless it was.
+    cancelledAt INTEGER,
     UNIQUE(watchId, occurrenceAt)
   );
   -- Threads retained for one watch's runs only; revoked links are kept for audit.
