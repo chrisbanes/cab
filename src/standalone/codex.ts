@@ -83,12 +83,26 @@ const configuration = z.object({
     })
     .passthrough(),
 });
+// A plain object can't hold a `__proto__` key, so cab could neither scope nor check such a server
+// or tool by name: a listing that offers one is refused.
+const unscopableName = "__proto__";
 const mcpServerPage = z.object({
   data: z.array(
     z.object({
-      name: z.string(),
+      name: z.string().refine((name) => name !== unscopableName, {
+        message: "An MCP server named __proto__ can't be scoped",
+      }),
       pluginId: z.string().nullable(),
-      tools: z.record(z.string(), z.unknown()),
+      tools: z
+        .custom<Record<string, unknown>>(
+          (tools) =>
+            typeof tools === "object" &&
+            tools !== null &&
+            !Array.isArray(tools),
+        )
+        .refine((tools) => !Object.hasOwn(tools, unscopableName), {
+          message: "An MCP tool named __proto__ can't be scoped",
+        }),
     }),
   ),
   nextCursor: z.string().nullable(),
@@ -1224,6 +1238,12 @@ export interface Runtime {
   ): void;
   /** Settings the runtime reported when it started the thread, if known. */
   observedSettings?(threadId: string): RuntimeObservedSettings | undefined;
+  /**
+   * Granted servers the thread's last start or resume left switched off because the listing
+   * offered none of their tools (absent, switched off by the user or an administrator, or only
+   * tools that send or delete); read once.
+   */
+  takeUnavailableMcpGrants?(threadId: string): string[] | undefined;
   processIdentity?():
     | RuntimeProcessIdentity
     | null
@@ -2391,6 +2411,7 @@ export class CodexRuntime implements Runtime {
   >();
   /** Each thread's workspace roots, so file paths can be made relative; masked when unknown. */
   private readonly threadWorkspace = new Map<string, readonly string[]>();
+  private readonly unavailableMcpGrants = new Map<string, string[]>();
   private readonly events = new EventEmitter();
   private unexpected?: (request: UnexpectedRequest) => void;
   private toolCall?: (call: RuntimeToolCall) => Promise<RuntimeToolResult>;
@@ -3033,6 +3054,7 @@ export class CodexRuntime implements Runtime {
         }).catch(() => {});
       throw error;
     }
+    this.noteUnavailableMcpGrants(response.thread.id, inventory, granted);
     return response.thread.id;
   }
 
@@ -3263,6 +3285,36 @@ export class CodexRuntime implements Runtime {
       await resume();
     }
     await this.requireGrantedMcpServers(threadId, inventory, granted);
+    this.noteUnavailableMcpGrants(threadId, inventory, granted);
+  }
+
+  takeUnavailableMcpGrants(threadId: string): string[] | undefined {
+    const servers = this.unavailableMcpGrants.get(threadId);
+    this.unavailableMcpGrants.delete(threadId);
+    return servers;
+  }
+
+  private noteUnavailableMcpGrants(
+    threadId: string,
+    inventory: McpServerInventory,
+    granted: readonly string[],
+  ): void {
+    const unavailable = granted.filter(
+      (name) =>
+        !inventory.some(
+          (server) =>
+            server.name === name &&
+            !ungrantable(server) &&
+            allowedTools(server).length > 0,
+        ),
+    );
+    this.unavailableMcpGrants.delete(threadId);
+    if (unavailable.length === 0) return;
+    this.unavailableMcpGrants.set(threadId, unavailable);
+    if (this.unavailableMcpGrants.size > maxObservedThreads) {
+      const oldest = this.unavailableMcpGrants.keys().next();
+      if (!oldest.done) this.unavailableMcpGrants.delete(oldest.value);
+    }
   }
 
   async startTurn(

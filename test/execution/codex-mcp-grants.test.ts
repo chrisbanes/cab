@@ -3,6 +3,7 @@ import {
   chmodSync,
   mkdtempSync,
   readFileSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -60,9 +61,11 @@ const all = [
 const loaded = new Map();
 const flag = (name) => existsSync(${JSON.stringify(root)} + "/" + name);
 const inventoryNow = () =>
-  all.map((server) =>
+  [...all, ...(flag("proto-server") ? [{ name: "__proto__", pluginId: null, tools: { proto_read: {} } }] : [])].map((server) =>
     flag("arr-disabled") && server.name === "arr"
       ? { ...server, tools: {} }
+      : flag("proto-tool") && server.name === "arr"
+      ? { ...server, tools: { ...server.tools, ...JSON.parse('{"__proto__":{}}') } }
       : flag("shrink") && server.name === "arr"
       ? { ...server, tools: Object.fromEntries(Object.entries(server.tools).filter(([tool]) => tool !== "radarr_get_queue")) }
       : server,
@@ -103,7 +106,8 @@ for await (const line of createInterface({ input: process.stdin })) {
   if (m.id === undefined) continue;
   appendFileSync(${JSON.stringify(log)}, JSON.stringify({ method: m.method, params: m.params }) + "\n");
   const own = ${JSON.stringify(mode)} === "apply" && !flag("ignore") ? m.params?.config : undefined;
-  const config = isObject(managed()) ? merge(own ?? {}, managed()) : own;
+  // The managed layer is read only where Codex reads it: listed layers and thread loads.
+  const config = (m.method === "thread/start" || m.method === "thread/resume") && isObject(managed()) ? merge(own ?? {}, managed()) : own;
   if (m.method === "mcpServerStatus/list" && flag("list-error"))
     write({ id: m.id, error: { code: -32603, message: "listing failed" } });
   else if (m.method === "mcpServerStatus/list" && flag("list-malformed"))
@@ -153,6 +157,12 @@ for await (const line of createInterface({ input: process.stdin })) {
           },
       );
   return { executable, requests };
+}
+
+/** Written whole, so the fake App Server never reads a half-written file. */
+function writeAtomic(path: string, text: string) {
+  writeFileSync(`${path}.tmp`, text);
+  renameSync(`${path}.tmp`, path);
 }
 
 async function withRuntime(
@@ -675,7 +685,7 @@ test("a managed layer that sets a granted server's approval mode refuses reviewe
       [],
       settings(["arr"], true),
     );
-    writeFileSync(join(root, "managed"), JSON.stringify(approve));
+    writeAtomic(join(root, "managed"), JSON.stringify(approve));
     const before = requests().length;
     await assert.rejects(
       runtime.startThread(root, [], settings(["arr"], true)),
@@ -706,7 +716,7 @@ test("a managed layer that sets a granted server's approval mode refuses reviewe
 test("a managed layer cab can't read refuses a reviewed thread before any thread request", async () => {
   await withRuntime("apply", async (runtime, root, requests) => {
     // Codex answers null for a layer it can't serialize.
-    writeFileSync(join(root, "managed"), "null");
+    writeAtomic(join(root, "managed"), "null");
     const before = requests().length;
     await assert.rejects(
       runtime.startThread(root, [], settings(["arr"], true)),
@@ -720,7 +730,7 @@ test("the reload of a reviewed thread is checked again just before it resumes", 
   await withRuntime("apply", async (runtime, root, requests) => {
     const threadId = await runtime.startThread(root, [], settings(["arr"]));
     // The managed setting arrives after the first resume, before the reload's.
-    writeFileSync(join(root, "managed-on-resume"), JSON.stringify(approve));
+    writeAtomic(join(root, "managed-on-resume"), JSON.stringify(approve));
     const before = requests().length;
     await assert.rejects(
       runtime.resumeThread(threadId, [], settings(["arr"], true), root),
@@ -735,7 +745,7 @@ test("the reload of a reviewed thread is checked again just before it resumes", 
 
 test("a managed layer that leaves review in place still lets a reviewed turn start", async () => {
   await withRuntime("apply", async (runtime, root, requests) => {
-    writeFileSync(
+    writeAtomic(
       join(root, "managed"),
       JSON.stringify({
         mcp_servers: {
@@ -760,10 +770,31 @@ test("a managed layer that leaves review in place still lets a reviewed turn sta
   });
 });
 
+for (const [fixture, name] of [
+  ["proto-server", "server"],
+  ["proto-tool", "tool"],
+] as const)
+  test(`a listing that offers an MCP ${name} named __proto__ refuses the thread before any thread request`, async () => {
+    await withRuntime("apply", async (runtime, root, requests) => {
+      writeFileSync(join(root, fixture), "");
+      // Reviewed or not, and granted or not: cab can't scope or check that name.
+      for (const grant of [
+        settings(["arr"], true),
+        settings(["arr"]),
+        settings(),
+      ])
+        await assert.rejects(
+          runtime.startThread(root, [], grant),
+          new RegExp(`An MCP ${name} named __proto__ can't be scoped`),
+        );
+      assert.deepEqual(threadRequests(requests, 0), []);
+    });
+  });
+
 test("a granted server a requirements allowlist switched off is no review bypass", async () => {
   await withRuntime("apply", async (runtime, root, requests) => {
     writeFileSync(join(root, "arr-disabled"), "");
-    writeFileSync(join(root, "managed"), JSON.stringify(approve));
+    writeAtomic(join(root, "managed"), JSON.stringify(approve));
     await runtime.startThread(root, [], settings(["arr"], true));
     const start = requests().find((r) => r.method === "thread/start");
     // Listed without tools, so the thread switches it off rather than granting it.
@@ -774,9 +805,28 @@ test("a granted server a requirements allowlist switched off is no review bypass
   });
 });
 
+test("a granted server the thread got none of is reported once, on start and on resume", async () => {
+  await withRuntime("apply", async (runtime, root) => {
+    writeFileSync(join(root, "arr-disabled"), "");
+    const threadId = await runtime.startThread(
+      root,
+      [],
+      settings(["arr", "homeassistant", "gone"], true),
+    );
+    assert.deepEqual(runtime.takeUnavailableMcpGrants(threadId), [
+      "arr",
+      "gone",
+    ]);
+    assert.equal(runtime.takeUnavailableMcpGrants(threadId), undefined);
+    rmSync(join(root, "arr-disabled"));
+    await runtime.resumeThread(threadId, [], settings(["arr"], true), root);
+    assert.equal(runtime.takeUnavailableMcpGrants(threadId), undefined);
+  });
+});
+
 test("a managed layer that re-enables what a reviewed thread switched off is refused after start", async () => {
   await withRuntime("apply", async (runtime, root, requests) => {
-    writeFileSync(
+    writeAtomic(
       join(root, "managed"),
       JSON.stringify({
         features: { apps: true },

@@ -19,7 +19,7 @@ export class McpGrantRefusedError extends Error {
 /**
  * cab refused a thread with reviewed connector calls: Codex configuration that outranks the
  * thread's own (a legacy `managed_config.toml`) sets a granted server's approval mode, or cab
- * can't read it, so its calls could skip the reviewer. No thread request was sent. Recorded like a grant refusal.
+ * can't read it, so its calls could skip the reviewer. No turn was sent. Recorded like a grant refusal.
  */
 export class McpReviewOverriddenError extends Error {
   constructor(readonly servers: readonly string[]) {

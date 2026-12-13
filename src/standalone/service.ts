@@ -11506,6 +11506,14 @@ export class StandaloneService {
         runtime,
         threadId,
       );
+      // A granted server the thread got none of is disclosed, not refused: it only narrows.
+      const unavailable = runtime.takeUnavailableMcpGrants?.(threadId);
+      if (diagnostics && unavailable)
+        diagnostics.add(
+          serviceItem("connector-servers-unavailable", "info", {
+            servers: unavailable,
+          }),
+        );
       const prebindingGeneration = runtime.currentUserInputGeneration?.();
       const settings = this.turnSettings(request, workspace);
       // Only a completed predecessor is known to hold its prompt; an interrupted one

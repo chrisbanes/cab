@@ -114,7 +114,17 @@ whose `auto_review` request was accepted.
 requirements as the reason
 ([`core/src/config/mod.rs:2456`](https://github.com/openai/codex/blob/58a34cdec07973026e933ce8ee6d436df11d22b9/codex-rs/core/src/config/mod.rs#L2456)), and it is constrained, so
 cab's thread config can't enable it. It offers no tools: cab's listing shows the granted server
-without tools, so cab switches it off for the thread and none of its tools is offered.
+without tools, so cab switches it off for the thread and none of its tools is offered. cab
+records it in that turn's execution diagnostics as `connector-servers-unavailable`.
+
+A thread Codex already loaded doesn't take a later allowlist change. Its server listing reloads
+configuration with the thread's own session layers
+([`app-server/src/request_processors/mcp_processor.rs:455-465`](https://github.com/openai/codex/blob/58a34cdec07973026e933ce8ee6d436df11d22b9/codex-rs/app-server/src/request_processors/mcp_processor.rs#L455-L465)).
+The session builds its MCP state from the session configuration it holds
+([`core/src/session/mcp_runtime.rs:78-95`](https://github.com/openai/codex/blob/58a34cdec07973026e933ce8ee6d436df11d22b9/codex-rs/core/src/session/mcp_runtime.rs#L78-L95)).
+So a server disabled after the thread loaded may stay available to it. cab still grants that
+server and its thread config still says `prompt`, so its calls go to the reviewer. This is a
+limit of Codex's own enforcement, not a review bypass.
 
 ## Outcome
 
