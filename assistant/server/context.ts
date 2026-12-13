@@ -5,7 +5,7 @@ import {
   realpathSync,
   statSync,
 } from "node:fs";
-import { basename, dirname } from "node:path";
+import { basename, dirname, join } from "node:path";
 import type { Database } from "./db.js";
 import { sanitizeText } from "./redaction.js";
 
@@ -36,18 +36,27 @@ export function literalPath(path: string): boolean {
 const absent = (error: unknown) =>
   (error as NodeJS.ErrnoException).code === "ENOENT";
 
+/** A path as it is or would be once created: its nearest existing ancestor, then what is missing. */
+interface Prospect {
+  /** The identity of each directory of the nearest existing ancestor's real path, root first. */
+  ids: string[];
+  /** The names still missing below it, in order. */
+  missing: string[];
+}
+
 /**
- * Where `path` is or would be once created, as a chain from the root: the identity of each
- * directory of its nearest existing ancestor's real path, then each segment still missing.
- * Links and case variants of existing directories resolve to the same identities. Missing
- * segments are only names: they are compared case- and normalization-folded, so two names
- * one case-insensitive volume would create as one directory never pass as different.
- * Throws when the path cannot be resolved: a dangling link (a segment that exists but whose
- * target does not), a `.` or `..` among the missing segments, or any error but absence.
+ * Where an absolute `path` is or would be once created. Empty segments (a trailing or doubled
+ * slash) are dropped first, without collapsing `.` or `..`, which the system resolves through
+ * links. Missing names are compared NFC-normalized and lowercased, an approximation of how a
+ * case-insensitive volume folds them that only decides before directories are created; at the
+ * handoff the workspace and base exist, so identity decides. Throws when the path cannot be
+ * resolved: a dangling link anywhere in it (a segment that exists but whose target does not),
+ * a `.` or `..` among the missing names, or any error but absence.
  */
-function chain(path: string): string[] {
+function prospect(path: string): Prospect {
+  if (!path.startsWith("/")) throw new Error(`Not absolute: ${path}`);
   const missing: string[] = [];
-  let at = path;
+  let at = `/${path.split("/").filter(Boolean).join("/")}`;
   let real: string;
   for (;;)
     try {
@@ -56,12 +65,12 @@ function chain(path: string): string[] {
     } catch (error) {
       if (!absent(error)) throw error;
       try {
-        lstatSync(at);
+        lstatSync(join(dirname(at), basename(at)));
       } catch (lstatError) {
         if (!absent(lstatError)) throw lstatError;
         const name = basename(at);
         if (name === "." || name === ".." || dirname(at) === at) throw error;
-        missing.unshift(`/${name.normalize("NFC").toLowerCase()}`);
+        missing.unshift(name.normalize("NFC").toLowerCase());
         at = dirname(at);
         continue;
       }
@@ -73,15 +82,21 @@ function chain(path: string): string[] {
     ids.unshift(`${dev}:${ino}`);
     if (dirname(dir) === dir) break;
   }
-  return [...ids, ...missing];
+  return { ids, missing };
+}
+
+/** Whether `p` is or would be `q` or one of its ancestors, by identity and then by name. */
+function holds(p: Prospect, q: Prospect): boolean {
+  return p.missing.length
+    ? p.ids.at(-1) === q.ids.at(-1) &&
+        p.missing.every((name, i) => name === q.missing[i])
+    : q.ids.includes(p.ids.at(-1)!);
 }
 
 /** Whether two paths share a directory, as they are or would be: one is or holds the other. */
 function overlaps(a: string, b: string): boolean {
-  const [x, y] = [chain(a), chain(b)];
-  for (let i = 0; i < Math.min(x.length, y.length); i++)
-    if (x[i] !== y[i]) return false;
-  return true;
+  const [x, y] = [prospect(a), prospect(b)];
+  return holds(x, y) || holds(y, x);
 }
 
 /**

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync, statSync } from "node:fs";
 import {
   chmod,
   mkdir,
@@ -12,7 +12,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { type TestContext, test } from "node:test";
 import { PasswordAuth } from "../server/auth.js";
 import { ClaudeRuntime, permissionOptions } from "../server/claude.js";
@@ -968,7 +968,7 @@ test("Codex hands over the prompt as built at turn/start: what changed while it 
   await writeFile(open, "");
   const fake = await fakeCodex(
     t,
-    `import { existsSync } from "node:fs";
+    `import { existsSync, realpathSync, statSync } from "node:fs";
 let threads = 0, turns = 0;
 on("thread/start", (m) => {
   const answer = () => existsSync(${JSON.stringify(open)})
@@ -1300,93 +1300,174 @@ const configureWiki = (dataDir: string, path: string) =>
     JSON.stringify({ agent: { runtime: "claude" }, wiki: path }),
   );
 
-test("a dangling wiki link is unresolvable: the Claude turn is refused before query(), and nothing is created at its target", async (t) => {
+/**
+ * A wiki configured while a recorded Claude turn is held at its executable lookup: `wiki` makes
+ * it, given a separate directory, the workspace and Claude's base, and names what must not be
+ * created. The turn is refused before query(), fails before dispatch, and creates nothing there.
+ */
+async function refusedWiki(
+  t: TestContext,
+  wiki: (at: {
+    side: string;
+    workspace: string;
+    base: string;
+  }) => Promise<{ path: string; untouched: string }>,
+  options: { baseRoot?: string } = {},
+) {
   const side = await wikiDirectory(t);
-  const elsewhere = await wikiDirectory(t);
-  const cases: {
-    name: string;
-    wiki: (workspace: string) => Promise<{ path: string; target: string }>;
-  }[] = [
-    {
-      name: "a link into the task's workspace",
-      wiki: async (workspace) => {
-        const target = join(workspace, "notes");
-        await symlink(target, join(side, "wiki"));
-        return { path: join(side, "wiki"), target };
-      },
+  const baseRoot = options.baseRoot ?? "/tmp";
+  let untouched = "";
+  const { claude, run } = await heldClaudeTurn(
+    t,
+    async ({ dataDir, workspace }) => {
+      const base = join(
+        baseRoot,
+        `ens-${createHash("sha256").update(workspace).digest("hex").slice(0, 16)}`,
+      );
+      const made = await wiki({ side, workspace, base });
+      untouched = made.untouched;
+      await configureWiki(dataDir, made.path);
     },
-    {
-      name: "a link as an intermediate segment",
-      wiki: async (workspace) => {
-        const target = join(workspace, "shelf");
-        await symlink(target, join(side, "shelf"));
-        return { path: join(side, "shelf", "wiki"), target };
-      },
-    },
-    {
-      name: "a link to an unrelated missing place",
-      wiki: async () => {
-        const target = join(elsewhere, "nowhere");
-        await symlink(target, join(side, "astray"));
-        return { path: join(side, "astray"), target };
-      },
-    },
-  ];
-  for (const { name, wiki } of cases) {
-    let target = "";
-    const { claude, run } = await heldClaudeTurn(
-      t,
-      async ({ dataDir, workspace }) => {
-        const made = await wiki(workspace);
-        target = made.target;
-        await configureWiki(dataDir, made.path);
-      },
-    );
-    assert.equal(claude.lookups(), 1, name);
-    assert.equal(claude.calls.length, 0, name);
-    assert.deepEqual(
-      { state: run.state, dispatchedAt: run.dispatchedAt },
-      { state: "failed", dispatchedAt: null },
-      name,
-    );
-    assert.equal(existsSync(target), false, name);
+    options,
+  );
+  assert.equal(claude.lookups(), 1);
+  assert.equal(claude.calls.length, 0);
+  assert.deepEqual(
+    { state: run.state, dispatchedAt: run.dispatchedAt },
+    { state: "failed", dispatchedAt: null },
+  );
+  assert.equal(existsSync(untouched), false);
+}
+
+/** `path` through macOS's data-volume alias, when that names the same directory. */
+function dataVolumeAlias(path: string): string | undefined {
+  const real = realpathSync(path);
+  const alias = `/System/Volumes/Data${real}`;
+  try {
+    const [a, b] = [statSync(real), statSync(alias)];
+    return a.dev === b.dev && a.ino === b.ino ? alias : undefined;
+  } catch {
+    return undefined;
   }
+}
+
+const noAlias =
+  "no /System/Volumes/Data alias names the temporary directory here";
+
+test("a wiki linked to a missing place in the workspace is refused before query()", async (t) => {
+  await refusedWiki(t, async ({ side, workspace }) => {
+    await symlink(join(workspace, "notes"), join(side, "wiki"));
+    return { path: join(side, "wiki"), untouched: join(workspace, "notes") };
+  });
 });
 
-test("a missing wiki whose path would lie in the workspace or in Claude's base is refused before query()", async (t) => {
-  const inWorkspace = await heldClaudeTurn(t, ({ dataDir, workspace }) =>
-    configureWiki(dataDir, join(workspace, "notes", "wiki")),
-  );
-  assert.equal(inWorkspace.claude.calls.length, 0);
-  assert.equal(existsSync(join(inWorkspace.workspace, "notes")), false);
-  assert.deepEqual(
-    {
-      state: inWorkspace.run.state,
-      dispatchedAt: inWorkspace.run.dispatchedAt,
-    },
-    { state: "failed", dispatchedAt: null },
-  );
+test("a wiki whose path runs through a dangling link is refused before query()", async (t) => {
+  await refusedWiki(t, async ({ side, workspace }) => {
+    await symlink(join(workspace, "shelf"), join(side, "shelf"));
+    return {
+      path: join(side, "shelf", "wiki"),
+      untouched: join(workspace, "shelf"),
+    };
+  });
+});
 
+test("a wiki linked to an unrelated missing place is refused before query()", async (t) => {
+  const elsewhere = await wikiDirectory(t);
+  await refusedWiki(t, async ({ side }) => {
+    await symlink(join(elsewhere, "nowhere"), join(side, "astray"));
+    return {
+      path: join(side, "astray"),
+      untouched: join(elsewhere, "nowhere"),
+    };
+  });
+});
+
+test("a dangling wiki link written with a trailing slash is refused before query()", async (t) => {
+  await refusedWiki(t, async ({ side, workspace }) => {
+    await symlink(join(workspace, "notes"), join(side, "wiki"));
+    return {
+      path: `${join(side, "wiki")}/`,
+      untouched: join(workspace, "notes"),
+    };
+  });
+});
+
+test("a dangling wiki link written with a doubled trailing slash is refused before query()", async (t) => {
+  await refusedWiki(t, async ({ side, workspace }) => {
+    await symlink(join(workspace, "notes"), join(side, "wiki"));
+    return {
+      path: `${join(side, "wiki")}//`,
+      untouched: join(workspace, "notes"),
+    };
+  });
+});
+
+test("a wiki whose path runs through a dangling link before a doubled slash is refused before query()", async (t) => {
+  await refusedWiki(t, async ({ side, workspace }) => {
+    await symlink(join(workspace, "shelf"), join(side, "shelf"));
+    return {
+      path: `${join(side, "shelf")}//wiki`,
+      untouched: join(workspace, "shelf"),
+    };
+  });
+});
+
+test("a dangling wiki link into Claude's base, written with a trailing slash, is refused before the base is created", async (t) => {
   const baseRoot = await wikiDirectory(t);
-  const inBase = await heldClaudeTurn(
+  await refusedWiki(
     t,
-    ({ dataDir, workspace }) =>
-      configureWiki(
-        dataDir,
-        join(
-          baseRoot,
-          `ens-${createHash("sha256").update(workspace).digest("hex").slice(0, 16)}`,
-          "wiki",
-        ),
-      ),
+    async ({ side, base }) => {
+      await symlink(join(base, "notes"), join(side, "wiki"));
+      return { path: `${join(side, "wiki")}/`, untouched: base };
+    },
     { baseRoot },
   );
-  assert.equal(inBase.claude.lookups(), 1);
-  assert.equal(inBase.claude.calls.length, 0);
-  assert.deepEqual(await readdir(baseRoot), []);
-  assert.deepEqual(
-    { state: inBase.run.state, dispatchedAt: inBase.run.dispatchedAt },
-    { state: "failed", dispatchedAt: null },
+});
+
+test("a wiki path stepping back through a link with .. is judged where the link leads: into the workspace, refused before query()", async (t) => {
+  await refusedWiki(t, async ({ side, workspace }) => {
+    await mkdir(join(workspace, "sub"));
+    await symlink(join(workspace, "sub"), join(side, "link"));
+    // Read as written, side/x; through the link, a new directory in the workspace.
+    return {
+      path: `${join(side, "link")}/../x`,
+      untouched: join(workspace, "x"),
+    };
+  });
+});
+
+test("a wiki naming the workspace or the data directory through another spelling of its real path is refused before query()", async (t) => {
+  if (!dataVolumeAlias(tmpdir())) {
+    t.skip(noAlias);
+    return;
+  }
+  await refusedWiki(t, async ({ workspace }) => ({
+    path: dataVolumeAlias(workspace) ?? "",
+    untouched: join(workspace, "never"),
+  }));
+  await refusedWiki(t, async ({ workspace }) => ({
+    path: dataVolumeAlias(dirname(dirname(workspace))) ?? "",
+    untouched: join(workspace, "never"),
+  }));
+});
+
+test("a missing wiki that would lie in the workspace or Claude's base, written through another spelling of their real path, is refused before query()", async (t) => {
+  if (!dataVolumeAlias(tmpdir())) {
+    t.skip(noAlias);
+    return;
+  }
+  await refusedWiki(t, async ({ workspace }) => ({
+    path: join(dataVolumeAlias(workspace) ?? "", "notes", "wiki"),
+    untouched: join(workspace, "notes"),
+  }));
+  const baseRoot = await wikiDirectory(t);
+  await refusedWiki(
+    t,
+    async ({ base }) => ({
+      path: join(dataVolumeAlias(baseRoot) ?? "", basename(base), "wiki"),
+      untouched: base,
+    }),
+    { baseRoot },
   );
 });
 
