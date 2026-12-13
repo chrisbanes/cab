@@ -1,0 +1,130 @@
+import assert from "node:assert/strict";
+import { chromium, type Browser } from "playwright";
+import { builtInProject } from "../../src/core/project-names.js";
+import {
+  browserSuite,
+  type BrowserJourney,
+} from "../fixtures/browser-diagnostics.js";
+import {
+  configureBuiltInAgent,
+  ReplyingFixtureRuntime,
+} from "../fixtures/assistant.js";
+import { createOperatorFixture } from "../fixtures/operator-web.js";
+import { signIn } from "../fixtures/operator-settings.js";
+import { databaseOf } from "../fixtures/service-internals.js";
+import { until } from "../fixtures/until.js";
+
+const test = browserSuite("assistant-thread-composer");
+
+async function launch(journey: BrowserJourney) {
+  const f = await journey.start("fixture.create", () =>
+    createOperatorFixture(
+      undefined,
+      undefined,
+      journey.fixtureOptions,
+      () => new ReplyingFixtureRuntime(),
+    ),
+  );
+  let browser: Browser | undefined;
+  journey.cleanup(
+    (primary) => f.close(browser, primary),
+    "fixture.close",
+    () => f.lifecycle.steps,
+  );
+  configureBuiltInAgent(f.service);
+  const web = await journey.start("fixture.web", () => f.startWeb());
+  browser = await journey.start("browser.launch", () => chromium.launch());
+  const page = await browser.newPage({
+    viewport: { width: 1366, height: 900 },
+  });
+  journey.observe(page);
+  page.setDefaultTimeout(5000);
+  await signIn(page, web, "/inbox");
+  return { f, web, page };
+}
+
+const builtInTasks = (f: Awaited<ReturnType<typeof launch>>["f"]) =>
+  Number(
+    (
+      databaseOf(f.service)
+        .prepare("SELECT count(*) AS n FROM domain_tasks WHERE projectId = ?")
+        .get(builtInProject.id) as { n: number }
+    ).n,
+  );
+
+test("a message from the composer opens its thread, shows the work and then the agent's reply", async (_t, journey) => {
+  const { f, page } = await launch(journey);
+  await page.getByRole("link", { name: "New thread" }).click();
+  await page.getByRole("heading", { name: "New thread" }).waitFor();
+  // No project or agent to choose.
+  assert.equal(await page.getByRole("combobox").count(), 0);
+  await page.getByLabel("Message").fill("Book a table for Friday");
+  await page.getByRole("button", { name: "Send" }).click();
+
+  await page
+    .getByRole("heading", { name: "Book a table for Friday" })
+    .waitFor();
+  assert.match(page.url(), /\/threads\/[0-9a-f-]{36}$/);
+  const messages = page
+    .getByRole("list", { name: "Messages" })
+    .getByRole("listitem");
+  await until(() => f.runtime.turns === 1);
+  await messages.first().getByText("Running").waitFor();
+
+  f.runtime.reply(1, "Booked for 7pm at the corner bistro.");
+  await messages
+    .nth(1)
+    .getByText("Booked for 7pm at the corner bistro.")
+    .waitFor();
+  assert.deepEqual(
+    await messages.evaluateAll((items) =>
+      items.map((item) => item.getAttribute("data-author")),
+    ),
+    ["operator", "agent"],
+  );
+  await messages.first().getByText("Book a table for Friday").waitFor();
+  assert.equal(builtInTasks(f), 1);
+});
+
+test("a failed submission keeps the message, survives a reload and retries the same request once", async (_t, journey) => {
+  const { f, web, page } = await launch(journey);
+  await page.goto(`${web.origin}/threads/new`);
+  await page.getByLabel("Message").fill("Renew the passport");
+
+  // The first send is lost after reaching the service: its outcome is unknown.
+  let sent: string | undefined;
+  await page.route("**/api/assistant/v1/threads", async (route) => {
+    sent = route.request().postData() ?? undefined;
+    await route.fetch();
+    await route.abort("connectionreset");
+  });
+  await page.getByRole("button", { name: "Send" }).click();
+  await page.getByRole("button", { name: "Retry" }).waitFor();
+  await page
+    .getByText("We couldn't confirm the message was received.")
+    .waitFor();
+  assert.equal(
+    await page.getByLabel("Message").inputValue(),
+    "Renew the passport",
+  );
+  assert.equal(await page.getByLabel("Message").getAttribute("readonly"), "");
+  await page.unroute("**/api/assistant/v1/threads");
+  assert.equal(builtInTasks(f), 1);
+
+  // A reload keeps the unconfirmed request; Retry replays it under the same command id.
+  await page.reload();
+  await page.getByRole("button", { name: "Retry" }).waitFor();
+  assert.equal(
+    await page.getByLabel("Message").inputValue(),
+    "Renew the passport",
+  );
+  const retried = page.waitForRequest("**/api/assistant/v1/threads");
+  await page.getByRole("button", { name: "Retry" }).click();
+  assert.equal((await retried).postData(), sent);
+  await page.getByRole("heading", { name: "Renew the passport" }).waitFor();
+  assert.equal(builtInTasks(f), 1);
+
+  // A started thread leaves the composer empty for the next one.
+  await page.goto(`${web.origin}/threads/new`);
+  assert.equal(await page.getByLabel("Message").inputValue(), "");
+});

@@ -26,6 +26,7 @@ import {
   InboxIcon,
   ListChecks,
   LogOut,
+  MessageSquarePlus,
   Plus,
   Search as SearchIcon,
   Settings,
@@ -67,6 +68,9 @@ import {
 } from "./tasks.js";
 import { useDraftReleases } from "./composer-drafting.js";
 import { TaskComposer } from "./task-composer.js";
+import { AssistantClient } from "./assistant-api.js";
+import { ThreadComposer } from "./thread-composer.js";
+import { ThreadView } from "./thread-view.js";
 import { AssignmentRecovery } from "./recovery.js";
 import { unavailableAlert } from "./execution-runtime.js";
 import { ConfigurationDrafts } from "./settings-state.js";
@@ -221,6 +225,12 @@ function ProjectNavigation({
                 </>
               ),
             },
+      )}
+      {link(
+        "/threads/new",
+        pathname === "/threads/new",
+        <MessageSquarePlus {...navIcon} />,
+        "New thread",
       )}
       {/* The sidebar's Search work field is the desktop entry; the drawer hides it, so it keeps this row. */}
       {row &&
@@ -456,7 +466,7 @@ function parentRoute(
         }
       : { href: "/inbox", label: "Inbox" };
   }
-  if (/^\/tasks\/[^/]+$/.test(pathname))
+  if (/^\/(?:tasks|threads)\/[^/]+$/.test(pathname))
     return { href: "/inbox", label: "Inbox" };
   if (/^\/assignments\/[^/]+\/recovery$/.test(pathname))
     return { href: settingsSectionHref("runtime"), label: "Runtime" };
@@ -491,6 +501,7 @@ function knownRoute(pathname: string) {
   return (
     [
       "/tasks/new",
+      "/threads/new",
       "/inbox",
       "/search",
       "/getting-started",
@@ -501,6 +512,7 @@ function knownRoute(pathname: string) {
     sectionForPath(pathname) !== null ||
     /^\/tasks\/[^/]+$/.test(pathname) ||
     new RegExp(`^/projects/${id}$`).test(pathname) ||
+    new RegExp(`^/threads/${id}$`).test(pathname) ||
     new RegExp(`^/assignments/${id}/recovery$`).test(pathname) ||
     new RegExp(`^/(?:projects|profiles)/${id}/settings$`).test(pathname)
   );
@@ -670,6 +682,11 @@ export function App() {
     setDrawer(false);
   }, []);
   const client = useMemo(() => new OperatorClient(fetch, expired), [expired]);
+  const assistantClient = useMemo(
+    () => new AssistantClient(fetch, expired),
+    [expired],
+  );
+  const [threadTitle, setThreadTitle] = useState<string | null>(null);
   clientRef.current = client;
   const releaseDraft = useDraftReleases(
     client,
@@ -1054,13 +1071,17 @@ export function App() {
         ? "Search"
         : pathname === "/getting-started"
           ? "Getting started"
-          : /^\/tasks\/[^/]+$/.test(pathname) && pathname !== "/tasks/new"
-            ? "Item"
-            : pathname === "/tasks/new"
-              ? "Create an item"
-              : pathname === "/inbox"
-                ? "Inbox"
-                : (project?.name ?? "Project");
+          : pathname === "/threads/new"
+            ? "New thread"
+            : /^\/threads\/[^/]+$/.test(pathname)
+              ? (threadTitle ?? "Thread")
+              : /^\/tasks\/[^/]+$/.test(pathname) && pathname !== "/tasks/new"
+                ? "Item"
+                : pathname === "/tasks/new"
+                  ? "Create an item"
+                  : pathname === "/inbox"
+                    ? "Inbox"
+                    : (project?.name ?? "Project");
   const inboxCount =
     (inboxQueue ? inboxRouteSummary : inboxSummaryOf(inboxSummary.state))
       ?.count ?? null;
@@ -1108,7 +1129,7 @@ export function App() {
     pathname === "/settings/projects/new" ||
     pathname === "/settings/profiles/new" ||
     Boolean(projectId) ||
-    /^\/tasks\/[^/]+$/.test(pathname) ||
+    /^\/(?:tasks|threads)\/[^/]+$/.test(pathname) ||
     (pathname === "/search" &&
       Boolean(new URLSearchParams(query).get("query")));
   const parent = unknownRoute
@@ -1450,6 +1471,21 @@ export function App() {
                 drafts={drafts.current}
                 refresh={workspace.refresh}
                 releaseDraft={releaseDraft}
+              />
+            ) : pathname === "/threads/new" ? (
+              <ThreadComposer
+                key={session.csrfToken}
+                client={assistantClient}
+                session={session}
+                onStarted={(thread) => navigate(`/threads/${thread.id}`)}
+              />
+            ) : /^\/threads\/[^/]+$/.test(pathname) ? (
+              <ThreadView
+                key={`${session.csrfToken}:${pathname}`}
+                client={assistantClient}
+                session={session}
+                threadId={pathname.split("/")[2] ?? ""}
+                onTitle={setThreadTitle}
               />
             ) : pathname === "/inbox" && !inboxQueue ? (
               <InboxTaskTab
