@@ -858,8 +858,14 @@ function restoreDraftingSchema25(db: DatabaseSync) {
     DROP TABLE drafting_runs_new;`);
 }
 
-/** Undo level 54, which added only what a sandbox review or escalation decides. */
+/** Undo level 55, which added only subject threads and their messages. */
+function undoAssistantThreads(db: DatabaseSync) {
+  db.exec("DROP TABLE assistant_messages; DROP TABLE assistant_threads");
+}
+
+/** Undo level 55 and level 54, which added only what a sandbox review or escalation decides. */
 function undoSandboxActionKind(db: DatabaseSync) {
+  undoAssistantThreads(db);
   for (const table of ["sandbox_reviews", "sandbox_escalations"])
     db.exec(`ALTER TABLE ${table} DROP COLUMN actionKind`);
 }
@@ -1152,6 +1158,8 @@ function restoreRequestSchema21(db: DatabaseSync) {
 
 /** The schema digest each migration level created. Append an entry with every level bump. */
 const SCHEMA_PINS: Record<number, string> = {
+  // Subject threads and their messages.
+  55: "fe01983c8a2fbd2e3bb4ed4b5d71b877b037aea9d08e48e863293ee225dd549d",
   // What a sandbox review or escalation decides: a command or a connector call.
   54: "9a6379d62c7e2a4ad3bedf5e0e033dab407a3716db14c5f85968c46f7689be66",
   // The connector tool list column on profiles.
@@ -2569,6 +2577,35 @@ test("connector tool list migration snapshots level 52 and gives existing agents
         new DomainStore(after).profileConnectorTools(profileId),
         [],
       );
+    } finally {
+      after.close();
+    }
+  } finally {
+    dirs.cleanup();
+  }
+});
+
+test("subject thread migration snapshots level 54 and adds both tables empty", async () => {
+  const dirs = layout();
+  try {
+    await run(dirs.data, 54);
+    const before = new DatabaseSync(join(dirs.data, "standalone.sqlite"));
+    undoAssistantThreads(before);
+    before.close();
+    assert.equal(schemaDigest(dirs.data), SCHEMA_PINS[54]);
+    await run(dirs.data);
+    assert.equal(readStartupState(dirs.data)?.snapshot?.from, 54);
+    assert.equal(schemaDigest(dirs.data), SCHEMA_PINS[MIGRATION_LEVEL]);
+    const after = new DatabaseSync(join(dirs.data, "standalone.sqlite"), {
+      readOnly: true,
+    });
+    try {
+      for (const table of ["assistant_threads", "assistant_messages"])
+        assert.deepEqual(
+          { ...after.prepare(`SELECT count(*) AS n FROM ${table}`).get() },
+          { n: 0 },
+          table,
+        );
     } finally {
       after.close();
     }

@@ -1,13 +1,19 @@
-import type {
-  AssistantMessage,
-  AssistantTaskStatus,
-  assistantRunStatusSchema,
-} from "../operator/assistant-contracts.js";
 import { randomUUID } from "node:crypto";
 import type { Database } from "./store.js";
-import type { z } from "zod";
 
-type RunStatus = z.infer<typeof assistantRunStatusSchema>;
+/** The statuses assistant API v1 shows; the operator contract validates the same values. */
+type RunStatus = "queued" | "running" | "waiting" | "done" | "failed";
+type TaskStatus = RunStatus | "cancelled";
+
+/** A stored thread message, as assistant API v1 reads it before redaction. */
+export interface AssistantMessageRow {
+  id: string;
+  author: "operator" | "agent";
+  text: string;
+  createdAt: number;
+  taskId: string;
+  runId: string | null;
+}
 
 /**
  * Subject threads (ADR-1041): the lasting conversation that outlives its tasks and agent
@@ -140,7 +146,7 @@ export class AssistantThreadStore {
         id: string;
         title: string;
         createdAt: number;
-        messages: AssistantMessage[];
+        messages: AssistantMessageRow[];
       }
     | undefined {
     const thread = this.db
@@ -155,12 +161,12 @@ export class AssistantThreadStore {
       .prepare(
         "SELECT id, author, text, createdAt, taskId, runId FROM assistant_messages WHERE subjectThreadId = ? ORDER BY sequence",
       )
-      .all(subjectThreadId) as AssistantMessage[];
+      .all(subjectThreadId) as AssistantMessageRow[];
     return { ...thread, messages: messages.map((m) => ({ ...m })) };
   }
 }
 
-/** A thread's title: the message's first non-empty line, shortened to fit a task title. */
+/** A thread's shown title: the first non-empty line of its shown first message, at most 120 characters. */
 export function assistantThreadTitle(text: string): string {
   const line =
     text
@@ -200,7 +206,7 @@ export function assistantTaskStatus(
   taskState: string,
   runs: readonly RunStatus[],
   admissible: boolean,
-): AssistantTaskStatus {
+): TaskStatus {
   if (taskState === "done") return "done";
   if (taskState === "cancelled") return "cancelled";
   const latest = runs.at(-1);
