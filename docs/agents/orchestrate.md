@@ -140,3 +140,27 @@ Fallback: the 30-minute clock starts once independent `ship` and green required
 checks are both verified for that head SHA; a new head restarts the clock. After 30
 minutes without a landed Codex review, the bot may merge without it. The fallback
 waives only the Codex review, never the other merge gates.
+
+## Review rounds
+
+These extend the skill's review defaults and Chris's tie-break rule (after 3 review
+rounds with findings, a fresh Fable or Astra tie-breaker decides).
+
+- If the fresh round after a tie-break is still `fix-first`, the bot may allow one
+  more bounded round instead of escalating. It names the fixes, an exit rule and a
+  fallback, and records the decision in the ledger. It escalates to Chris only if
+  that round fails, or if a fix would change scope or a guarantee.
+- A finding that predates the PR and isn't a regression the PR introduced doesn't
+  block the merge. The task lead lists it as a follow-up proposal and the bot files
+  it. An unresolved Codex connector finding at the final head still needs a fix or a
+  decision from the bot or Chris.
+
+## Shared files
+
+- Tasks run at the same time only when their refined paths are disjoint. When paths
+  overlap, the bot holds the later task's `go` until the earlier one merges, then
+  sends a fresh base.
+- A worker creates no shipped file before its path is approved. If one appears
+  early, the bot approves it after the fact only when no other active task's
+  refined paths include it. Otherwise the worker reverts it and the task lead
+  requests the path.
