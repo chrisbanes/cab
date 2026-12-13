@@ -154,15 +154,17 @@ tie-breaker decides after three counted rounds without `ship`.
   change scope or a guarantee.
 - A finding that predates the PR and isn't a regression the PR introduced doesn't
   block the merge. The reviewer defers it as non-blocking, so the head can still get
-  `ship`. The task lead lists it as a follow-up proposal, and the bot files it as a
-  `needs-triage` issue under Chris's standing approval for these follow-ups. An
+  `ship`. The task lead lists it as a follow-up proposal. The bot files it as a
+  `needs-triage` issue under the skill's follow-ups workflow, through the follow-up
+  grant Chris gave in the lead thread and verified there as his own message. A
+  replacement lead thread needs a new grant. An
   unresolved Codex connector finding at the final head still needs a fix, or a
   decision from the bot or Chris.
 
 ## Shared files
 
 - Tasks run at the same time only when their refined paths are disjoint. When paths
-  overlap, the bot holds the later task's `go` until the earlier one merges or stops,
+  overlap, the bot holds the later task's `go` until the earlier one merges or is abandoned,
   then sends a fresh base.
 - A worker creates no shipped file before its path is approved. If one appears
   early, the bot approves it after the fact only when no other active task's
