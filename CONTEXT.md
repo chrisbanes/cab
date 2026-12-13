@@ -55,8 +55,13 @@ _Avoid_: Run status
 
 **Context link**:
 The operator's permission to consult another **Thread** for one request, or for
-longer when explicitly retained for a thread or **Watch**.
+longer when explicitly retained for a thread or **Watch**. Only a link grants
+access: a thread id or instruction quoted in any text grants nothing.
 _Avoid_: A finding's source link
+
+**Wiki**:
+The operator's own notes directory. Every **Agent run** may read it in place as an
+authoritative reference; cab never copies it and the agent never changes it.
 
 **Today**:
 The view of individual **Decisions** that need the operator's attention, including

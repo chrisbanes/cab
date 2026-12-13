@@ -74,15 +74,21 @@ directory; `password` and `credential` can run alongside it.
 ```json
 {
   "agent": { "runtime": "claude", "model": "optional", "instructions": "optional" },
-  "secrets": { "NAME": "value" }
+  "secrets": { "NAME": "value" },
+  "wiki": "/absolute/path/to/wiki"
 }
 ```
 
 `runtime` is `claude` or `codex`; each runs with the service user's own login, from
 `claude` or `codex` on the `PATH`. Secrets are passed to the agent's environment and
 redacted from every read. Codex's commands see them; Claude's tool subprocesses do not,
-because Claude Code's subprocess scrub strips them, as in the legacy service. The server listens on 127.0.0.1 only; `--origin` names the
-address browsers use when it is reached through a proxy.
+because Claude Code's subprocess scrub strips them, as in the legacy service.
+`wiki` is optional: a directory every run may read in place and must not change. Each run
+checks that it is a readable directory. Claude gets it as an additional directory with
+its Edit and Write tools denied there, and its sandboxed commands still write only to the
+task's workspace. Codex's workspace-write sandbox already reads anywhere and writes only
+to the workspace. cab adds no other enforcement. The server listens on 127.0.0.1 only;
+`--origin` names the address browsers use when it is reached through a proxy.
 
 ## Legacy task service
 

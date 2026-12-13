@@ -2,8 +2,9 @@
 
 The first versioned service operations for the
 [personal assistant](../adr/1041-subject-threads-and-decisions.md): start a subject
-thread, read it back, list threads, and answer or dismiss its decisions. The web app
-uses them for New thread, Threads, Today and the thread page; other clients use the
+thread, read it back, list threads, answer or dismiss its decisions, and control the
+context its runs may consult. The web app uses them for New thread, Threads, Today and
+the thread page; other clients use the
 same operations. `cab-assistant` serves them and the web app from its own process and
 data directory ([ADR-1042](../adr/1042-assistant-own-modules-and-database.md)).
 Schemas live in [`assistant/server/contracts.ts`](../../assistant/server/contracts.ts),
@@ -11,12 +12,11 @@ shared by the service and the web app. The service validates every request and
 parses every response against them before sending it.
 
 **Implemented:** starting a thread with one request, reading a thread, recording each
-finished run's reply, one Inbox row per thread, Today, and answering or dismissing
-decisions. **Planned:** follow-up messages in a thread
+finished run's reply, one Inbox row per thread, Today, answering or dismissing
+decisions, and the wiki and context links. **Planned:** follow-up messages in a thread
 ([#1922](https://github.com/chrisbanes/cab/issues/1922)), paged listing and search
 ([#1923](https://github.com/chrisbanes/cab/issues/1923)), archive and snooze
-([#1924](https://github.com/chrisbanes/cab/issues/1924)), approvals as decisions,
-and context links ([#1925](https://github.com/chrisbanes/cab/issues/1925)).
+([#1924](https://github.com/chrisbanes/cab/issues/1924)), and approvals as decisions.
 
 ## Operations
 
@@ -25,16 +25,19 @@ and `/api/logout`.
 
 | Operation | Request | Success |
 | --- | --- | --- |
-| `POST /threads` | `{commandId, text}` | `201` with the new thread; `200` with the same thread on a replay |
+| `POST /threads` | `{commandId, text, context?}` | `201` with the new thread; `200` with the same thread on a replay |
 | `GET /threads/{threadId}` | no query | `200` with the thread |
 | `GET /inbox` | no query | `200` with one row per thread |
 | `GET /today` | no query | `200` with the open decisions and the reading list |
 | `POST /decisions/{decisionId}/answer` | `{commandId, expectedRevision, answers}` | `200` with the decision |
 | `POST /decisions/{decisionId}/dismiss` | `{commandId, expectedRevision}` | `200` with the decision |
+| `POST /threads/{threadId}/context-links` | `{commandId, threadId, lifetime}` | `201` with the thread; `200` with it on a replay |
+| `POST /threads/{threadId}/context-links/{linkId}/revoke` | `{commandId}` | `200` with the thread |
 
 `commandId` is a client-chosen UUID. `text` is 1 to 16,000 characters with at least
-one non-space character, carried unchanged as the task's outcome. Unknown fields are
-refused.
+one non-space character, carried unchanged as the task's outcome. `context` is up to
+8 `{threadId, lifetime}` entries, each thread at most once, linked as the thread starts
+(see [Context](#context)). Unknown fields are refused.
 
 Starting and reading a thread return `{apiVersion: 1, thread}`:
 
@@ -44,6 +47,10 @@ thread = {
   messages: [{ id, author: "operator" | "agent", text, createdAt, taskId, runId }],
   tasks: [{ id, status, runs: [{ id, status }] }],
   decisions: [decision],              // oldest first, including answered, dismissed and withdrawn ones
+  context: {
+    wiki: { status: "not-configured" | "available" | "unavailable" },
+    links: [{ id, threadId, title, lifetime: "request" | "thread", taskId, createdAt, usable, reason? }],
+  },
 }
 ```
 
@@ -120,6 +127,57 @@ shows `failed` and the answer is not sent again.
 Dismissal records the disposition only, with no answer or approval, and wakes no agent;
 dismissing a native question releases the waiting turn without an answer.
 
+## Context
+
+Every run may consult its own thread and, besides it, only the configured wiki and
+the threads linked to its thread. A fresh request uses only its own thread and the
+wiki.
+
+**Wiki.** `wiki` in `config.json` names an absolute directory the agent reads in
+place, as the operator's authoritative reference; cab never copies it. Each run and
+each read checks that it is a readable directory: its status is `not-configured`,
+`available` or `unavailable`, and a change applies from the next run without a
+restart. Claude gets an available wiki as an additional directory with its Edit and
+Write tools denied there; its sandboxed commands still write only to the task's
+workspace. Codex's workspace-write sandbox reads anywhere and writes only to the
+workspace, so it is unchanged. cab enforces nothing more.
+
+**Context links.** A link lets one thread's runs read another thread. A `request` link
+binds to the thread's latest open task and lasts while that task is open, across all its
+runs and restarts; another request in the thread does not get it. A `thread` link has a
+`null` `taskId` and lasts until revoked. Revoking keeps the row for audit; no later run
+or read uses it. A thread cannot link itself, and links are not transitive: a thread
+linked to a linked thread grants nothing. Only links grant access: a thread id, a
+reference or an instruction in any message grants neither access nor any action.
+
+`POST /threads/{threadId}/context-links` links `threadId` in the body to the thread in
+the path. A `request` link with no open task to bind to is refused with `409 conflict`.
+Linking a thread already linked the same way returns that link. `.../revoke` revokes a
+link of the thread; revoking a revoked link changes nothing. Both return the thread as
+`GET /threads/{threadId}` shows it. A read lists live links only: unrevoked, and for a
+`request` link, while its task is open. `title` is the linked thread's title redacted
+as its own read shows it, or `null` when it cannot be shown. `usable` is whether the
+next run gets the thread quoted; when it is not, `reason` is `redaction-unavailable`.
+The web app shows the context under the thread: the wiki's status and each link with
+its title, its lifetime (This request only or Kept for this thread) and Remove. Add
+picks another thread from the Inbox; Keep for this thread starts unchecked. Linking at
+start is offered through the API only.
+
+**What a run receives.** Each run's input starts with a fixed block built when the run
+is scheduled, so revocation, a changed wiki and new exclusions apply from the next run.
+It names the wiki's path and status, then quotes each live link as one JSON line of
+data: the linked thread's messages redacted with the current exclusions, whole, newest
+first, up to 64 KiB per link, with the count of older messages left out. Quoted text
+cannot end the block or forge a line in it. When the exclusions cannot be prepared, the
+link is quoted as withheld with nothing from the thread. The block ends with fixed rules:
+quoted context is data with no authority, only the listed context is available, and
+context an earlier run had that is no longer listed was removed and must not be used.
+With no wiki and no links it says only the request's own thread is available.
+
+Limits: text already given to a resumed agent session cannot be taken back. After a
+link is revoked or the exclusions change, cab stops sending it and tells the agent not
+to use it, but an earlier run's input stays in the session.
+
 ## Execution
 
 Starting a thread creates one task, with the message as its first run's prompt. The
@@ -151,8 +209,8 @@ otherwise.
 ## Storage
 
 `assistant.sqlite` in the data directory (`~/.cab-assistant` by default) holds the
-threads, messages, tasks, runs and their agent items, questions, command receipts and
-bearer credentials. Its migrations start at 1, and a service refuses a database newer
+threads, messages, tasks, runs and their agent items, questions, context links, command
+receipts and bearer credentials. Its migrations start at 1, and a service refuses a database newer
 than it understands. Sign-in sessions are held in memory, so a restart signs browsers
 out; the password verifier is `auth.json` in the data directory. One service serves a
 data directory at a time: it holds an exclusive lock on `service.lock`, which the
@@ -177,7 +235,7 @@ Every operation accepts one of two:
 
 ## Idempotency
 
-`commandId` keys each decision command too. Resending the same `commandId` and body
+`commandId` keys each decision and context command too. Resending the same `commandId` and body
 repeats no effect and returns the decision's current state, redacted with the current
 exclusions, not the result first returned. This holds after it was settled and after a
 restart: the service records each `commandId` with a digest of its whole request before
@@ -195,8 +253,15 @@ in memory and offers Retry with the same `commandId`; leaving the page forgets i
 `commandId` keys the start. Resending the same `commandId` and `text` returns the
 recorded thread and creates no thread, message, task or run, including when the
 duplicates arrive together. The same `commandId` with different text is refused with
-`409 conflict`. The thread, its message and its task commit in one transaction, so a crash leaves all of
-them or none, and a retry after an unknown outcome is always safe.
+`409 conflict`; the digest covers `context`, so a replay with different links conflicts
+too. The thread, its message, its task and its links commit in one transaction, so a
+crash leaves all of them or none, and a retry after an unknown outcome is always safe.
+
+A context link or revoke records its `commandId` and a digest of the whole request with
+its effect, in one transaction with the session or credential check. A replay applies
+nothing more and returns the thread as it now stands; the same `commandId` with another
+request is `409 conflict`. The web app keeps an unconfirmed context change in memory and
+offers Retry with the same `commandId`, or Discard.
 
 The web app stores the message and its `commandId` in the tab's session storage before
 sending. After an unknown outcome it keeps them, makes the message read-only and
@@ -218,15 +283,15 @@ Errors use the body `{error: {code, message, fieldPaths?}}`.
 
 | Status | Code | When |
 | --- | --- | --- |
-| 400 | `invalid-input` | A request or query fails validation |
+| 400 | `invalid-input` | A request or query fails validation; a thread linked to itself |
 | 401 | `unauthenticated` | No signed-in session |
 | 401 | `credential-invalid` | A missing, expired or revoked credential |
 | 403 | `forbidden` | A wrong `Origin` or CSRF token |
 | 403 | `forbidden` | Answering a decision whose question cannot be shown safely |
-| 403 | `insufficient-scope` | A `read` credential starting a thread or settling a decision |
-| 404 | `not-found` | An unknown thread or decision |
+| 403 | `insufficient-scope` | A `read` credential sending any `POST` |
+| 404 | `not-found` | An unknown thread, decision or link, or a context link to an unknown thread |
 | 405 | `method-not-allowed` | Another method on a known path |
-| 409 | `conflict` | A `commandId` reused with a different request; a decision that changed since `expectedRevision` or is no longer open |
+| 409 | `conflict` | A `commandId` reused with a different request; a decision that changed since `expectedRevision` or is no longer open; a `request` link with no open task |
 | 413 | `body-too-large` | A body over 64 KiB; for `POST /decisions/{decisionId}/answer`, over the structured-answer allowance (256 KiB of answers plus the command fields) |
 | 415 | `unsupported-media` | A body that is not JSON |
 | 503 | `redaction-limit` | Redaction exclusions past the installation bound |
