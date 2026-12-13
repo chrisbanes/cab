@@ -128,3 +128,83 @@ test("a failed submission keeps the message, survives a reload and retries the s
   await page.goto(`${web.origin}/threads/new`);
   assert.equal(await page.getByLabel("Message").inputValue(), "");
 });
+
+test("a retry refused for sign-in keeps the unconfirmed request, which replays once signed in again", async (_t, journey) => {
+  const { f, web, page } = await launch(journey);
+  await page.goto(`${web.origin}/threads/new`);
+  await page.getByLabel("Message").fill("Cancel the gym membership");
+  let sent: string | undefined;
+  await page.route("**/api/assistant/v1/threads", async (route) => {
+    sent = route.request().postData() ?? undefined;
+    await route.fetch();
+    await route.abort("connectionreset");
+  });
+  await page.getByRole("button", { name: "Send" }).click();
+  await page.getByRole("button", { name: "Retry" }).waitFor();
+  await page.unroute("**/api/assistant/v1/threads");
+  assert.equal(builtInTasks(f), 1);
+
+  // The session ends before the retry: a refusal of the replay, not of the first send.
+  await page.context().clearCookies();
+  await page.getByRole("button", { name: "Retry" }).click();
+  await page.getByRole("heading", { name: "Sign in", exact: true }).waitFor();
+
+  await signIn(page, web, "/threads/new");
+  await page.getByRole("button", { name: "Retry" }).waitFor();
+  const retried = page.waitForRequest("**/api/assistant/v1/threads");
+  await page.getByRole("button", { name: "Retry" }).click();
+  assert.equal((await retried).postData(), sent);
+  await page
+    .getByRole("heading", { name: "Cancel the gym membership" })
+    .waitFor();
+  assert.equal(builtInTasks(f), 1);
+});
+
+test("a message this browser cannot keep is not sent", async (_t, journey) => {
+  const { f, web, page } = await launch(journey);
+  await page.goto(`${web.origin}/threads/new`);
+  await page.getByLabel("Message").fill("Water the plants");
+  let posts = 0;
+  page.on("request", (request) => {
+    if (request.url().endsWith("/api/assistant/v1/threads")) posts++;
+  });
+  await page.evaluate(() => {
+    Storage.prototype.setItem = () => {
+      throw new DOMException("Full", "QuotaExceededError");
+    };
+  });
+  await page.getByRole("button", { name: "Send" }).click();
+  await page
+    .getByText("This browser couldn't keep a copy of the message")
+    .waitFor();
+  assert.equal(posts, 0);
+  assert.equal(builtInTasks(f), 0);
+});
+
+test("an answer that arrives after leaving the composer neither navigates nor leaves a stale request", async (_t, journey) => {
+  const { f, web, page } = await launch(journey);
+  await page.goto(`${web.origin}/threads/new`);
+  await page.getByLabel("Message").fill("Find a plumber");
+  let release!: () => void;
+  const released = new Promise<void>((resolve) => (release = resolve));
+  let held = false;
+  await page.route("**/api/assistant/v1/threads", async (route) => {
+    const response = await route.fetch();
+    held = true;
+    await released;
+    await route.fulfill({ response });
+  });
+  await page.getByRole("button", { name: "Send" }).click();
+  await until(() => held);
+  await page.getByRole("link", { name: "Inbox" }).first().click();
+  await page.waitForURL(`${web.origin}/inbox`);
+  const answered = page.waitForResponse("**/api/assistant/v1/threads");
+  release();
+  await answered;
+  await page.waitForTimeout(200);
+  assert.equal(page.url(), `${web.origin}/inbox`);
+  assert.equal(builtInTasks(f), 1);
+  await page.getByRole("link", { name: "New thread" }).click();
+  await page.getByRole("button", { name: "Send" }).waitFor();
+  assert.equal(await page.getByLabel("Message").inputValue(), "");
+});

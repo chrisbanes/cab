@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   assistantMessageLimit,
   type AssistantThreadResponse,
@@ -11,7 +11,6 @@ import { Button } from "./components.js";
 import {
   loadDraft,
   nextRequest,
-  outcomeUnknown,
   saveDraft,
   settleDraft,
   type ThreadDraft,
@@ -46,6 +45,13 @@ export function ThreadComposer({
   const [draft, setDraft] = useState<ThreadDraft>(() => loadDraft(storage));
   const [sending, setSending] = useState(false);
   const [refusal, setRefusal] = useState<string | null>(null);
+  const mounted = useRef(true);
+  useEffect(
+    () => () => {
+      mounted.current = false;
+    },
+    [],
+  );
   const update = (next: ThreadDraft) => {
     saveDraft(storage, next);
     setDraft(next);
@@ -54,28 +60,45 @@ export function ThreadComposer({
 
   const send = async () => {
     const request = nextRequest(draft, randomUUID);
-    // Recorded before sending, so a reload or retry replays this exact request.
-    update({ version: 1, text: request.text, sent: request });
+    // Kept before sending, so a reload or retry replays this exact request; never sent unkept.
+    if (
+      !saveDraft(storage, { version: 1, text: request.text, sent: request })
+    ) {
+      setRefusal(
+        "This browser couldn't keep a copy of the message, so it wasn't sent.",
+      );
+      return;
+    }
+    setDraft({ version: 1, text: request.text, sent: request });
     setSending(true);
     setRefusal(null);
+    let result: Parameters<typeof settleDraft>[2];
+    let thread: AssistantThreadResponse["thread"] | undefined;
     try {
-      const { thread } = await client.startThread(request, session.csrfToken);
-      update(settleDraft(request, "recorded"));
-      onStarted(thread);
+      thread = (await client.startThread(request, session.csrfToken)).thread;
+      result = "recorded";
     } catch (error) {
-      const code =
-        error instanceof ClientError ? error.code : "command-outcome-unknown";
-      if (outcomeUnknown(code)) update(settleDraft(request, "unknown"));
-      else {
-        update(settleDraft(request, "refused"));
-        if (code !== "unauthenticated")
-          setRefusal(
-            refusalCopy[code] ?? "The message was not sent. Try again.",
-          );
-      }
-    } finally {
-      setSending(false);
+      result =
+        error instanceof ClientError
+          ? { status: error.status, code: error.code }
+          : { status: 503, code: "command-outcome-unknown" };
     }
+    if (mounted.current) setSending(false);
+    // A late answer settles only its own request, and only a mounted composer reacts.
+    if (loadDraft(storage).sent?.commandId !== request.commandId) return;
+    const next = settleDraft(request, unknown, result);
+    saveDraft(storage, next);
+    if (!mounted.current) return;
+    setDraft(next);
+    if (thread) onStarted(thread);
+    else if (
+      !next.sent &&
+      result !== "recorded" &&
+      result.code !== "unauthenticated"
+    )
+      setRefusal(
+        refusalCopy[result.code] ?? "The message was not sent. Try again.",
+      );
   };
 
   return (

@@ -86,7 +86,13 @@ export function ThreadView({
             <p className="metadata muted">
               {message.author === "operator" ? "You" : "Agent"}
             </p>
-            <p className="body thread-message-text">{message.text}</p>
+            {message.text === null ? (
+              <p className="body muted">
+                Withheld: cab can't show this message safely.
+              </p>
+            ) : (
+              <p className="body thread-message-text">{message.text}</p>
+            )}
             {status && (
               <p className="thread-message-status">
                 <StatusBadge tone={status.tone}>{status.label}</StatusBadge>

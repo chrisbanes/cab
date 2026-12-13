@@ -1,4 +1,6 @@
 import { z } from "zod";
+import type { CommandState } from "./api.js";
+import { isDefiniteRefusal } from "./command-lifecycle.js";
 
 export const threadComposerStorageKey = "cab.assistant.thread-composer.v1";
 
@@ -37,13 +39,18 @@ export function loadDraft(storage: DraftStorage): ThreadDraft {
   return { version: 1, text: "" };
 }
 
-export function saveDraft(storage: DraftStorage, draft: ThreadDraft): void {
+/** Writes the draft and reads it back; false when this browser could not keep it. */
+export function saveDraft(storage: DraftStorage, draft: ThreadDraft): boolean {
   try {
-    if (!draft.text && !draft.sent)
+    if (!draft.text && !draft.sent) {
       storage.removeItem(threadComposerStorageKey);
-    else storage.setItem(threadComposerStorageKey, JSON.stringify(draft));
+      return storage.getItem(threadComposerStorageKey) === null;
+    }
+    const bytes = JSON.stringify(draft);
+    storage.setItem(threadComposerStorageKey, bytes);
+    return storage.getItem(threadComposerStorageKey) === bytes;
   } catch {
-    // Storage full or unavailable: the draft lives only in the page.
+    return false;
   }
 }
 
@@ -53,18 +60,25 @@ export function nextRequest(draft: ThreadDraft, newId: () => string) {
 }
 
 /**
- * The draft after the service answers a request. Recorded clears it; a definite refusal
- * keeps the text for editing under a fresh command; an unknown outcome keeps the request.
+ * The draft after the service answers a request. Recorded clears it. A refusal of a first
+ * attempt keeps the text for a fresh command. Once an attempt's outcome was unknown, only a
+ * definite refusal releases its command, as `CommandLifecycle` settles: a sign-in or other
+ * refusal of a replay says nothing about the first attempt.
  */
 export function settleDraft(
   sent: { commandId: string; text: string },
-  outcome: "recorded" | "refused" | "unknown",
+  wasUnknown: boolean,
+  result: "recorded" | { status: number; code: string },
 ): ThreadDraft {
-  if (outcome === "recorded") return { version: 1, text: "" };
-  if (outcome === "refused") return { version: 1, text: sent.text };
-  return { version: 1, text: sent.text, sent };
+  if (result === "recorded") return { version: 1, text: "" };
+  const unknown =
+    result.code === "command-outcome-unknown" || result.code === "unavailable";
+  // isDefiniteRefusal reads only the state and the code.
+  const definite = isDefiniteRefusal({
+    state: result.status === 409 ? "conflict" : "rejected",
+    code: result.code,
+  } as CommandState);
+  return unknown || (wasUnknown && !definite)
+    ? { version: 1, text: sent.text, sent }
+    : { version: 1, text: sent.text };
 }
-
-/** Whether a failed request might still have taken effect. */
-export const outcomeUnknown = (code: string) =>
-  code === "command-outcome-unknown" || code === "unavailable";
