@@ -28,7 +28,6 @@ import {
   sessionSchema,
 } from "../operator/contracts.js";
 import {
-  ASSISTANT_DECISION,
   OperatorCredentialError,
   operatorRouteAuthority,
   type OperatorCredentialStore,
@@ -67,20 +66,6 @@ const CREDENTIAL_ACTION =
 const TASK_STREAM = /^\/api\/operator\/tasks\/([^/]+)\/stream$/;
 const PUSH_ACTION =
   /^\/api\/operator\/notifications\/subscriptions\/([^/]+)\/(revoke|test)$/;
-const ASSISTANT_THREADS = "/api/assistant/v1/threads";
-/** Answers or dismisses the decision a decision path names; `authorized` runs just before the write. */
-function settleDecision(
-  web: OperatorWebBoundary,
-  path: string,
-  body: unknown,
-  authorized: () => void,
-) {
-  const [, id = "", action] = ASSISTANT_DECISION.exec(path) ?? [];
-  const decisionId = decodeSegment(id) ?? "";
-  return action === "answer"
-    ? web.api.assistant().answer(decisionId, body, authorized)
-    : web.api.assistant().dismiss(decisionId, body, authorized);
-}
 const MAX_JSON_BYTES = 64 * 1024;
 const RESPONSE_HEADERS = {
   "cache-control": "no-store",
@@ -265,8 +250,6 @@ function apiFailure(
 async function readJson(
   request: IncomingMessage,
   commands = false,
-  // A decision answer carries a structured answer, as the question commands do.
-  answer = false,
 ): Promise<unknown> {
   if (
     !/^application\/json(?:;\s*charset=utf-8)?$/i.test(
@@ -282,9 +265,7 @@ async function readJson(
   for await (const chunk of request.iterator({ destroyOnReturn: false })) {
     const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
     size += buffer.length;
-    if (
-      size > (commands || answer ? questionCommandRawLimit : MAX_JSON_BYTES)
-    ) {
+    if (size > (commands ? questionCommandRawLimit : MAX_JSON_BYTES)) {
       oversized = true;
       break;
     }
@@ -692,9 +673,7 @@ export class LocalOperatorHttp {
                 "/api/operator/source-refresh",
                 "/api/operator/setup/folders",
                 "/api/operator/setup/verify-checkout",
-                ASSISTANT_THREADS,
               ].includes(path) ||
-              ASSISTANT_DECISION.test(path) ||
               CREDENTIAL_ACTION.test(path) ||
               path === "/api/operator/notifications/subscriptions" ||
               PUSH_ACTION.test(path)
@@ -740,11 +719,7 @@ export class LocalOperatorHttp {
           deny(403, "forbidden");
           return true;
         }
-        const body = await readJson(
-          request,
-          path === "/api/operator/commands",
-          ASSISTANT_DECISION.exec(path)?.[2] === "answer",
-        );
+        const body = await readJson(request, path === "/api/operator/commands");
         if (
           path !== "/api/operator/login" &&
           !this.currentSession(session, context)
@@ -874,27 +849,6 @@ export class LocalOperatorHttp {
             return true;
           }
           json(200, data);
-          return true;
-        }
-        if (path === ASSISTANT_THREADS) {
-          const started = await web.api.assistant().start(body);
-          if (!this.currentSession(session, context)) {
-            deny(401, "unauthenticated");
-            return true;
-          }
-          json(started.created ? 201 : 200, started.response);
-          return true;
-        }
-        if (ASSISTANT_DECISION.test(path)) {
-          const settled = await settleDecision(web, path, body, () => {
-            if (!this.currentSession(session, context))
-              throw new OperatorApiError(401, "unauthenticated");
-          });
-          if (!this.currentSession(session, context)) {
-            deny(401, "unauthenticated");
-            return true;
-          }
-          json(200, settled);
           return true;
         }
         const data =
@@ -1096,40 +1050,10 @@ export class LocalOperatorHttp {
           ...(token?.startsWith("cab_local_") ? { accessMode: "local" } : {}),
         });
       } else if (method === "POST") {
-        const body = await readJson(
-          request,
-          path === "/api/operator/commands",
-          ASSISTANT_DECISION.exec(path)?.[2] === "answer",
-        );
+        const body = await readJson(request, path === "/api/operator/commands");
         if (path === "/api/operator/source-refresh") {
           z.object({}).strict().parse(body);
           data = await web.api.refreshSources();
-        } else if (path === ASSISTANT_THREADS) {
-          // The body upload can outlast the credential; check it again just before writing.
-          if (!verify()) {
-            deny(401, "credential-invalid");
-            return;
-          }
-          const started = await web.api.assistant().start(body);
-          if (!verify()) {
-            deny(401, "credential-invalid");
-            return;
-          }
-          writeJson(response, started.created ? 201 : 200, started.response);
-          return;
-        } else if (ASSISTANT_DECISION.test(path)) {
-          // The body upload and the question read can outlast the credential.
-          let revoked = false;
-          try {
-            data = await settleDecision(web, path, body, () => {
-              revoked = !verify();
-              if (revoked) throw new OperatorApiError(401, "unauthenticated");
-            });
-          } catch (error) {
-            if (!revoked) throw error;
-            deny(401, "credential-invalid");
-            return;
-          }
         } else data = await web.api.execute(body);
       } else {
         const artifact = path.match(

@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { AssistantDecision } from "../../src/operator/assistant-contracts.js";
+import type { AssistantDecision } from "../server/contracts.js";
 import {
   settledAnnouncement,
   settledElsewhereNote,
-} from "../../web/src/decision-presentation.js";
-import { choiceForm } from "../fixtures/question-data.js";
+} from "../web/src/decision-presentation.js";
+import { choiceForm } from "./fixtures.js";
 
 const decision = (
   overrides: Partial<AssistantDecision>,

@@ -2,11 +2,11 @@ import { useCallback, useEffect, useState } from "react";
 import type {
   AssistantTaskStatus,
   AssistantThread,
-} from "../../src/operator/assistant-contracts.js";
-import type { Session } from "../../src/operator/contracts.js";
+} from "../../server/contracts.js";
+import type { Session } from "../../server/contracts.js";
 import type { AssistantClient } from "./assistant-api.js";
 import { ResourceStatus, StatusBadge } from "./components.js";
-import { useOperatorResource } from "./resource.js";
+import { useResource } from "./resource.js";
 import { DecisionCard } from "./today.js";
 import "./assistant.css";
 
@@ -48,7 +48,7 @@ export function ThreadView({
       (await client.readThread(threadId, signal)).thread,
     [client, threadId],
   );
-  const { state, refresh, poll } = useOperatorResource<AssistantThread>(
+  const { state, refresh, poll } = useResource<AssistantThread>(
     `${session.csrfToken}:${threadId}`,
     loader,
   );
@@ -129,10 +129,7 @@ export function ThreadView({
               )}
               {status && task && (
                 <p className="thread-message-status">
-                  {/* The task page keeps its approvals and full history. */}
-                  <a href={`/tasks/${task.id}`}>
-                    <StatusBadge tone={status.tone}>{status.label}</StatusBadge>
-                  </a>
+                  <StatusBadge tone={status.tone}>{status.label}</StatusBadge>
                 </p>
               )}
             </li>

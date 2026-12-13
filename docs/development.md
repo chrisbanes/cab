@@ -1,7 +1,11 @@
 # Development reference
 
-For the product overview, see the [README](../README.md). For macOS service
-operations and backup/restore, see the [operations procedure](operations/standalone-macos.md).
+For the product overview, see the [README](../README.md).
+
+This repository builds, tests and releases one program, `cab-assistant`, in
+`assistant/` ([ADR-1042](adr/1042-assistant-own-modules-and-database.md)). The legacy
+task service in `src/`, `web/` and `test/` is reference only; the sections after
+[Legacy task service](#legacy-task-service) describe it as it was last built.
 
 Use the Node version in [`.nvmrc`](../.nvmrc) and the npm version in
 `packageManager` (`package.json`). CI runs every job on that version.
@@ -13,189 +17,77 @@ npm ci
 npm run check
 ```
 
-`check` runs `check:static`, then tests only after every static task succeeds.
-`check:static` runs service compilation, web type checking, web bundling and
-Biome lint/format checks concurrently. Service compilation also checks its types,
-so it does not repeat the standalone `typecheck:service` command. Biome assists
-are disabled to keep the combined check equivalent to the separate lint and
-format commands. Parallel tasks group their output by command and stop on failure.
+`check` runs `check:static`, then the tests only after every static task succeeds.
+`check:static` runs the server compilation, web type checking, web bundling and
+Biome lint/format checks concurrently. Biome covers `assistant/`, `scripts/` and the
+docs, not the legacy trees.
 
-`build` compiles the service and bundles the web app concurrently. `typecheck`
-checks the service and web app concurrently without emitting JavaScript. Each
-TypeScript operation keeps a separate incremental cache under `dist/`; deleting
-`dist/` clears those caches for a clean build. CI builds from a clean checkout
-without restoring TypeScript caches.
+`build` compiles `assistant/server` and `assistant/test` into `dist/assistant` and
+bundles the web app into `dist/assistant/public`, which the compiled CLI serves.
+`typecheck` checks the server and web app without emitting JavaScript. Deleting
+`dist/` clears the incremental caches for a clean build.
 
-Tests include deterministic scheduler, supervision, recovery, power and
-service-integration fixtures, coordination, inbox, interaction and
-completion tests, and the operator auth, HTTP and browser tests. These are the
-legacy suites: they cover the behaviour [ADR-1039](adr/1039-one-agent-per-task-behind-one-inbox.md)
-replaces. Tests for the assistant that replaces it ([ADR-1041](adr/1041-subject-threads-and-decisions.md),
-[#1918](https://github.com/chrisbanes/cab/issues/1918))
-go in `test/assistant/`.
+## Tests
 
-CI runs on pull requests, pushes to `main`, manual dispatches and release calls. On
-each it runs the `changes` gate, then `quality` (build, type checks, lint and format,
-once) and two `assistant` lanes: `assistant-api` runs the assistant suite without
-browser executables, and `assistant-browser` runs the whole assistant suite in
-Chromium. API cases run in both lanes; browser cases run only in the browser lane.
-Both lanes pass `--allow-empty`, so only while the suite has no tests do they pass
-and print a `No tests selected` notice. The browser lane installs Chromium once the
-suite has any test, as the runner's own selection reports. The assistant lanes have
-no WebKit path: run assistant WebKit cases with
-`--profile=all` in a cloud session.
-The required `check` context aggregates these jobs: it fails when any applicable job,
-including its failure evidence upload, is missing, failed, cancelled or unexpectedly
-skipped. Superseded PR runs are cancelled.
-
-The legacy suites run in CI only on request. Start them on a branch with:
+`npm run test:built` runs the compiled test of every `assistant/test/**/*.test.ts`
+source and fails if one is not built, so stale output never runs. Two profiles:
 
 ```sh
-gh workflow run ci.yml --ref BRANCH -f legacy=true                # Chromium and service lanes
-gh workflow run ci.yml --ref BRANCH -f legacy=true -f webkit=true # adds WebKit
+npm run test:built                       # chromium (default): every case
+npm run test:built -- --profile=service  # skips browser cases
 ```
 
-`webkit` adds WebKit to the legacy browser lanes only, and alone also runs the legacy
-suites. Release calls declare no inputs and never run them.
-Pull requests, pushes to `main` and releases therefore do not test existing (legacy)
-behaviour: it is covered only by local runs and these manual dispatches. Run the legacy
-suites that cover a change locally, and dispatch them when a change could affect
-behaviour that only CI exercises, such as WebKit on Linux. With them, `check` also
-requires the `suites` job. It runs nine test jobs. Browser jobs run, in Chromium (and
-WebKit with `webkit`), only the test files that mention a browser helper
-(`--browser-files-only`): one combined `integrations` lane for the coordination,
-sources, delivery, operations, infrastructure, execution and workspaces suites, and
-four operator shards. Four service jobs run every legacy test file without browser
-executables, so each file runs once per profile; service assertions in a mixed file
-also run again in its browser lane. Logical suites remain separate directories even
-when they share a CI lane. Runtime retention
-tests are split by terminal events, threads and native input so the expensive
-workloads can run on different service shards.
+Browser cases are registered with `browserTest` and run in Chromium; the service
+profile skips them, for runs without browser executables. Tests use real SQLite in a
+temporary data directory and a fake agent runtime driven by the test. An
+import-boundary test fails if anything under `assistant/` imports a path outside it.
 
-Shards use separate `all`, `chromium` and `service` weights in the checked-in
-`scripts/test-timings.json`. Weights measure complete file durations, including
-startup and imports; new files use the selected profile's median fallback.
+## CI
 
-To report CI failure history locally, authenticate `gh` and run:
-
-```sh
-node scripts/report-ci-failures.mjs --since 2026-11-02 --until 2026-11-03 --top 5
-```
-
-The report is JSON on stdout. Dates are inclusive UTC calendar dates: `--since`
-must be before `--until`, and the window may span at most 31 days. `--top` is
-between 1 and 100. The example spans two days and cannot qualify the 14-day
-target. The command uses authenticated read-only GitHub API requests; it does not
-print raw logs, schedule work or write to GitHub.
-
-The denominator counts distinct completed `main` push CI run IDs with a success
-or failure conclusion. All attempts are inspected, so a failed attempt remains
-visible after a later pass. Failures on other branches and events are reported
-separately. A later successful run on the same SHA, or a chronologically verified
-later attempt, is corroboration rather than a cause; the comparison stops at the
-`--until` horizon.
-
-The exact `the pinned SDK is the qualified version` failure is excluded only
-when PR metadata positively verifies an applicable Renovate Claude SDK version
-bump and the owning job's step evidence supports excluding that failure. Missing
-metadata, including an unverifiable old PR head, leaves the failure unclassified.
-An aggregate `check` failure is accounted for only when its steps and log match
-complete evidence for the known workflow dependencies. Missing or expired logs,
-cancelled, timed-out or unsupported outcomes, and capped or incomplete history
-remain explicit coverage gaps.
-
-Runs from before 2026-11-01T14:44Z (#1411) used a different workflow job layout, so
-their aggregate `check` failures are never accounted for and stay `incomplete`. A
-window that includes such a failure reports `insufficient-evidence`, not `met` or
-`not-met`. Start a measurement window after #1411 to avoid this limit.
-The report accounts only for the layout from #1411 until the legacy suites became
-manual ([#1919](https://github.com/chrisbanes/cab/issues/1919)). Aggregate `check`
-failures in runs with the `assistant` lanes are never accounted for and stay
-`incomplete`.
-
-The lower rate bound is confirmed unrelated failures divided by the denominator;
-confirmed unrelated defaults to zero without positive causal evidence. The upper
-bound counts the union of potentially failing and incomplete eligible run IDs
-once. Only a complete, elapsed 14-calendar-day UTC window with an upper bound at
-or below 1 in 20 establishes that the target is met. A lower bound above 1 in 20
-establishes that it is not met; otherwise the evidence is insufficient. A current
-or future window is incomplete at the report's `asOf` time and cannot establish
-that the target is met.
+CI runs on pull requests, pushes to `main`, manual dispatches and release calls. It
+runs the `changes` gate, then `quality` (build, type checks, lint and format, once)
+and two `assistant` lanes: `assistant-api` runs the service profile without browser
+executables, and `assistant-browser` installs Chromium and runs every case. The
+required `check` context fails when any applicable job is missing, failed, cancelled
+or unexpectedly skipped. Superseded PR runs are cancelled.
 
 Pull requests that change only Markdown at the repository root or under `docs/`
 skip the build and tests, and `check` passes on the skipped jobs. Changes to
-`docs/design/`, `docs/evidence/` and `docs/operations/`, which tests read, run the
-automatic checks.
+`docs/design/`, `docs/evidence/` and `docs/operations/` run the checks.
 
-Manual workflow runs always run the build and the assistant lanes. Local
-`npm run check` runs all tests in Chromium. For focused checks after building, use:
+## Running the assistant
 
 ```sh
-npm run test:built -- --suite=operator --shard=1/4
-npm run test:built -- --profile=service
-npm run test:built -- --profile=all   # adds WebKit
+npm run build
+npm run assistant -- password --data-dir DIR   # reads the password from stdin
+npm run assistant -- serve --data-dir DIR      # http://127.0.0.1:8788; --port, --origin
+npm run assistant -- credential issue --data-dir DIR --name phone --scope read-write
+npm run assistant -- credential revoke --data-dir DIR --id ID
 ```
 
-`chromium` is the default profile; `all` adds WebKit, and `service` excludes
-browser-dependent cases while retaining service assertions in mixed test files.
-Browser cases use `browserSuite` or `browserTest`; engine-specific cases declare
-their engine. `--browser-files-only` serves the legacy browser lanes: it selects any
-file whose text mentions `browserSuite` or `browserTest`, including an aliased import
-such as `browserTest as test` and a mention in a comment or string. Missing compiled tests, unknown suites/options and empty shards
-fail explicitly. `--allow-empty` lets a selection of no tests pass, with
-`files=0 (no tests yet; allowed by --allow-empty)` on the selection line, a
-`manifest.json` evidence record and, in GitHub Actions, a `::notice`. It cannot be
-combined with `--fixture-preflight`, `--browser-files-only` or a shard other than
-`1/1`. With it, the run
-fails whenever the selected suites hold files that look like tests but are not
-discovered, such as `*.spec.ts` or `*.test.tsx`: name tests `*.test.ts`. `--suite=all` includes the assistant suite. Each normal test run writes `file-timings.ndjson` in its test evidence
-directory (set `CAB_TEST_EVIDENCE_DIR` to keep it after the run); CI uploads these with
-the synthetic evidence. Refresh a profile from the evidence of a run, or any of
-its shards, using:
+`--data-dir` defaults to `~/.cab-assistant`. It holds `assistant.sqlite`, `auth.json`
+(the password verifier), `config.json`, a workspace directory per task, and
+`service.lock`, which the serving service holds locked. Only one `serve` runs per data
+directory; `password` and `credential` can run alongside it.
+`config.json` is read on every use:
 
-```sh
-node scripts/update-test-timings.mjs chromium 26 /path/to/evidence
+```json
+{
+  "agent": { "runtime": "claude", "model": "optional", "instructions": "optional" },
+  "secrets": { "NAME": "value" }
+}
 ```
 
-Use `all 24` or `service 26` for the other profiles. Keep receipts from one run
-separate from other runs. The updater merges the receipts over the profile's
-existing weights: a measured file takes its new weight, a current file without a
-successful receipt keeps its old weight, and weights for files no longer in
-`test/` are dropped. It skips unsuccessful or invalid receipts and rejects a
-duplicate receipt for one file. A stale weight only unbalances shards; the runner
-falls back to the median for a file without one.
-The Chromium and service weights use hosted CI receipts; the `all` profile uses
-local measurements. Refresh the Chromium and service weights from a green manual
-legacy run when they drift, and refresh `all` as runner performance changes.
+`runtime` is `claude` or `codex`; each runs with the service user's own login, from
+`claude` or `codex` on the `PATH`. Secrets are passed to the agent's environment and
+redacted from every read. Codex's commands see them; Claude's tool subprocesses do not,
+because Claude Code's subprocess scrub strips them, as in the legacy service. The server listens on 127.0.0.1 only; `--origin` names the
+address browsers use when it is reached through a proxy.
 
-When a browser fixture's `browser.close` does not complete, the fixture kills the
-process group of the browser that launch started and records `browser.kill` in the
-cleanup evidence; it closes listeners, auth and backing state only once that process
-has exited. Otherwise, or when execution times out, that state stays held. The runner passes
-`--test-force-exit`, so a file holding such state exits once its tests have reported
-instead of idling until the run deadline; Playwright kills its browsers on exit.
+## Legacy task service
 
-`test:built` and `check` run the tests under a per-run `cab-run-*` directory in the
-OS temp root, passed to the test process tree as `TMPDIR`, so fixtures that call
-`os.tmpdir()` place their large sandboxes there. The runner removes the directory
-when the run ends, including after a failure, a timeout or a forwarded SIGTERM or
-SIGINT. At the next start it removes `cab-run-*` directories of the current user
-whose recorded owner process has exited, which covers a runner killed outright;
-directories with a live, missing or unreadable owner are kept. Test evidence
-outlives the run only when `CAB_TEST_EVIDENCE_DIR` is set, as in CI. Harnesses run
-directly (the `*:live` commands) and `node --test` invocations bypass the runner and
-manage their own temp directories. The runner also points `CODEX_HOME` at an absent
-directory inside the run root, so a service started by a test links its Codex login to
-a dangling target there, never to the operator's own login. It scans the run root every
-second and once after the run, and fails the run if any link into the operator's Codex
-home, or any `codex/home/auth.json` link leaving the root, ever appears. A direct
-`node --test` run bypasses both and must set `CODEX_HOME` to a disposable directory
-itself. If the final scan cannot finish, the runner warns and keeps the run's own
-status. The per-run `TMPDIR` override applies to POSIX only. A direct `node --test`
-of a suite that starts a service, such as
-`dist/test/execution/process-signal-shutdown.test.js`, needs a symlink-free `TMPDIR`. On macOS the default `/var/folders/...` resolves through `/var`, and
-the service refuses that data directory, so pass the resolved `/private/var/...`
-path as the runner does.
+The rest of this reference describes the legacy task service, which is no longer
+built, tested or released.
 
 ### Workspace lifetime qualification
 

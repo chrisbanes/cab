@@ -8,9 +8,11 @@ how work proceeds; cab owns durable coordination.
 ### Personal assistant
 
 [ADR-1041](docs/adr/1041-subject-threads-and-decisions.md) defines the accepted
-target. The [current service](#current-service) starts a **Thread** from one message,
-shows each question its tasks ask as a **Decision** in **Today** and the **Inbox** of
-threads, and otherwise still groups work by task.
+target. `cab-assistant` ([ADR-1042](docs/adr/1042-assistant-own-modules-and-database.md))
+starts a **Thread** from one message and shows each question its task asks as a
+**Decision** in **Today** and the **Inbox** of threads, with its own database. The
+[current service](#current-service) below is the legacy task service, kept as
+reference.
 
 **Thread**:
 The lasting conversation about one subject. It brings together **Messages**,

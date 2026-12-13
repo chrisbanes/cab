@@ -1,0 +1,74 @@
+import { z } from "zod";
+import type {
+  StructuredQuestionAnswers,
+  StructuredQuestionSet,
+} from "./questions.js";
+
+/** The one configured agent: which runtime runs it, with what model and instructions. */
+export const agentSchema = z
+  .object({
+    runtime: z.enum(["claude", "codex"]),
+    model: z.string().min(1).max(256).optional(),
+    instructions: z
+      .string()
+      .max(64 * 1024)
+      .optional(),
+  })
+  .strict();
+export type Agent = z.infer<typeof agentSchema>;
+
+/** One agent item a turn produced: its text, or why the text was not kept. */
+export type TurnItem =
+  | { itemId: string; kind: "completed"; text: string }
+  | { itemId: string; kind: "omitted"; reason: string };
+
+export interface TurnInput {
+  /** The task's agent session to resume, or null to start one. */
+  sessionId: string | null;
+  workspace: string;
+  prompt: string;
+  agent: Agent;
+  /** Secret values the agent gets as environment variables. */
+  env: Readonly<Record<string, string>>;
+}
+
+/** What a turn reports to cab while it runs. */
+export interface TurnHooks {
+  /**
+   * The prompt is about to go to the runtime (Codex `turn/start`, Claude `query()`). From here
+   * the agent may have it, so its answers count as delivered even if the turn then fails.
+   */
+  dispatched(): void;
+  /** The turn reached its runtime: the session (new or resumed) and the turn's own id. */
+  started(at: { sessionId: string; turnId: string }): void;
+  item(item: TurnItem): void;
+  /** `cab_ask_question`: records the question and returns the tool's result text. */
+  ask(args: unknown): { text: string; success: boolean };
+  /**
+   * A native runtime question (Codex `request_user_input`), identified by its item: a
+   * retransmitted request is the same question. Resolves with the operator's answer; rejects,
+   * supplying no answer, once the question is dismissed or can no longer be answered.
+   */
+  native(request: {
+    itemId: string;
+    questions: StructuredQuestionSet;
+  }): Promise<StructuredQuestionAnswers>;
+  /** The runtime resolved a native request itself, so its question is withdrawn. */
+  nativeResolved(itemId: string): void;
+}
+
+export type TurnOutcome = "completed" | "failed";
+
+/** A runtime that runs one agent turn at a time per session, to its end. */
+export interface Runtime {
+  runTurn(input: TurnInput, hooks: TurnHooks): Promise<TurnOutcome>;
+  /** Ends every turn in flight; a stopped runtime starts no more. */
+  stop(): Promise<void>;
+}
+
+/** The cab tool every turn offers: a durable question for the operator. */
+export const askQuestionTool = {
+  name: "cab_ask_question",
+  description:
+    "Create a durable question for operator attention. Write for a person: state the decision in one plain sentence (at most 120 characters, one line, no IDs, SHAs or failure codes) and put background in `description` or plain `context`. For any decision with known alternatives pass `form` (version 1): one question per decision, kind single-choice or multiple-choice, concrete options whose labels are at most 80 characters, each with a description saying what choosing it causes, and a `recommended` option id; never bundle several decisions into one plain question. Pass plain `question` only for open-ended input with no fixed choices. The answer arrives in a later message; end your turn when you have nothing else to do. Rule-breaking questions are refused with the field to fix.",
+} as const;

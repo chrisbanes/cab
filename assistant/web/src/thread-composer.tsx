@@ -2,8 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import {
   assistantMessageLimit,
   type AssistantThreadResponse,
-} from "../../src/operator/assistant-contracts.js";
-import type { Session } from "../../src/operator/contracts.js";
+} from "../../server/contracts.js";
+import type { Session } from "../../server/contracts.js";
 import { ClientError } from "./api.js";
 import type { AssistantClient } from "./assistant-api.js";
 import { randomUUID } from "./browser-crypto.js";

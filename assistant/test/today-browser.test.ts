@@ -1,54 +1,16 @@
 import assert from "node:assert/strict";
-import { chromium, type Browser, type Page } from "playwright";
+import type { Page } from "playwright";
 import {
-  browserSuite,
-  type BrowserJourney,
-} from "../fixtures/browser-diagnostics.js";
-import {
-  configureBuiltInAgent,
-  pauseBuiltIn,
-  ReplyingFixtureRuntime,
+  browserTest as test,
+  type Fixture,
+  signedInPage,
+  until,
   untilTaskWorkSettles,
-} from "../fixtures/assistant.js";
-import { createOperatorFixture } from "../fixtures/operator-web.js";
-import { signIn } from "../fixtures/operator-settings.js";
-import { databaseOf } from "../fixtures/service-internals.js";
-import { builtInProject } from "../../src/core/project-names.js";
-import { OperatorApi } from "../../src/standalone/operator-api.js";
-import { until } from "../fixtures/until.js";
-
-const test = browserSuite("assistant-today");
-
-async function launch(journey: BrowserJourney) {
-  const f = await journey.start("fixture.create", () =>
-    createOperatorFixture(
-      undefined,
-      undefined,
-      journey.fixtureOptions,
-      () => new ReplyingFixtureRuntime(),
-    ),
-  );
-  let browser: Browser | undefined;
-  journey.cleanup(
-    (primary) => f.close(browser, primary),
-    "fixture.close",
-    () => f.lifecycle.steps,
-  );
-  configureBuiltInAgent(f.service);
-  const web = await journey.start("fixture.web", () => f.startWeb());
-  browser = await journey.start("browser.launch", () => chromium.launch());
-  const page = await browser.newPage({
-    viewport: { width: 1366, height: 900 },
-  });
-  journey.observe(page);
-  page.setDefaultTimeout(5000);
-  await signIn(page, web, "/inbox");
-  return { f, web, page };
-}
+} from "./fixtures.js";
 
 /** Starts a thread from the composer whose agent asks three questions in one turn, then ends it. */
 async function askedThree(
-  f: Awaited<ReturnType<typeof launch>>["f"],
+  f: Fixture,
   page: Page,
   asked?: readonly Record<string, unknown>[],
 ) {
@@ -57,9 +19,9 @@ async function askedThree(
   await page.getByRole("button", { name: "Send" }).click();
   await page.getByRole("heading", { name: "Plan the trip" }).waitFor();
   await until(() => f.runtime.turns === 1);
-  const request = f.service.turnRequests()[0];
-  const work = f.service.list().find((w) => w.workId === request?.workId);
-  assert.ok(request?.taskId && work?.threadId && work.turnId);
+  const { id: taskId } = f.db.prepare("SELECT id FROM tasks").get() as {
+    id: string;
+  };
   const questions = asked ?? [
     {
       form: {
@@ -92,27 +54,13 @@ async function askedThree(
     { question: "Which train should I take?" },
     { question: "Which day should I return?" },
   ];
-  for (const [index, args] of questions.entries())
-    assert.equal(
-      (
-        await f.runtime.callTool({
-          threadId: work.threadId,
-          turnId: work.turnId,
-          callId: `question-${index}`,
-          tool: "cab_ask_question",
-          arguments: args,
-        })
-      ).success,
-      true,
-    );
-  pauseBuiltIn(f.service);
+  for (const args of questions)
+    assert.equal((await f.runtime.ask(1, args)).success, true);
   f.runtime.reply(1, "Three choices before I book.");
-  await untilTaskWorkSettles(f.service, request.taskId!);
+  await untilTaskWorkSettles(f, taskId);
   return (
-    databaseOf(f.service)
-      .prepare(
-        "SELECT interactionId AS id FROM coordination_interactions ORDER BY createdAt, rowid",
-      )
+    f.db
+      .prepare("SELECT id FROM questions ORDER BY createdAt, rowid")
       .all() as { id: string }[]
   ).map((row) => row.id);
 }
@@ -120,8 +68,8 @@ async function askedThree(
 const focusedId = (page: Page) =>
   page.evaluate(() => document.activeElement?.id ?? "");
 
-test("when a decision leaves Today, focus moves to the next, then the previous, then the Decisions heading", async (_t, journey) => {
-  const { f, page } = await launch(journey);
+test("when a decision leaves Today, focus moves to the next, then the previous, then the Decisions heading", async (t, browser) => {
+  const { f, page } = await signedInPage(t, browser);
   const [hotel, train, day] = await askedThree(f, page);
   await page.getByRole("link", { name: "Today" }).click();
   const decisions = page.locator(".decision-list > li");
@@ -174,15 +122,10 @@ test("when a decision leaves Today, focus moves to the next, then the previous, 
   await page.getByText("Answer recorded. No decisions left.").waitFor();
   await page.getByText("Nothing to decide.").waitFor();
 
-  // The thread keeps each question with its disposition, and links its task's page.
+  // The thread keeps each question with its disposition.
   await page.getByRole("link", { name: "Threads" }).click();
   await page.getByText("0 decisions").waitFor();
   await page.getByRole("link", { name: "Plan the trip" }).click();
-  await page
-    .locator(
-      `.thread-message-status a[href="/tasks/${f.service.turnRequests()[0]?.taskId}"]`,
-    )
-    .waitFor();
   const history = page.locator(".thread-decisions .decision");
   await until(async () => (await history.count()) === 3);
   assert.deepEqual(
@@ -204,29 +147,26 @@ test("when a decision leaves Today, focus moves to the next, then the previous, 
 });
 
 /** Answers a decision as another client would, through the same service API. */
-async function answerElsewhere(
-  f: Awaited<ReturnType<typeof launch>>["f"],
-  id: string,
-  text: string,
-) {
-  const api = new OperatorApi(f.service).assistant();
-  const revision = (await api.today()).decisions.find(
+async function answerElsewhere(f: Fixture, id: string, text: string) {
+  const assistant = f.service.assistant;
+  const revision = (await assistant.today(f.service.access())).decisions.find(
     (d) => d.id === id,
   )?.revision;
   assert.ok(revision);
-  await api.answer(
+  await assistant.answer(
     id,
     {
       commandId: crypto.randomUUID(),
       expectedRevision: revision,
       answers: { answer: { optionIds: [], text } },
     },
+    f.service.access(),
     () => {},
   );
 }
 
-test("answering decisions another client already answered shows each accepted answer and moves focus on", async (_t, journey) => {
-  const { f, page } = await launch(journey);
+test("answering decisions another client already answered shows each accepted answer and moves focus on", async (t, browser) => {
+  const { f, page } = await signedInPage(t, browser);
   const [hotel, train, day] = await askedThree(f, page);
   assert.ok(hotel && train && day);
   // Freshly opened, so Today's poll cannot refresh a stale card before its click.
@@ -258,8 +198,8 @@ test("answering decisions another client already answered shows each accepted an
   assert.equal(await elsewhere.getByLabel("Answer").inputValue(), "Sunday");
 });
 
-test("an answer whose outcome is unknown is only ever retried as that answer, even once its question is withheld", async (_t, journey) => {
-  const { f, page } = await launch(journey);
+test("an answer whose outcome is unknown is only ever retried as that answer, even once its question is withheld", async (t, browser) => {
+  const { f, page } = await signedInPage(t, browser);
   const [, train] = await askedThree(f, page);
   assert.ok(train);
   await page.getByRole("link", { name: "Today" }).click();
@@ -273,16 +213,7 @@ test("an answer whose outcome is unknown is only ever retried as that answer, ev
   await page.unroute(`**/decisions/${train}/answer`);
 
   // The question becomes private: its form is withheld at the same revision.
-  const domain = f.service.domain();
-  const profileId = String(domain.project(builtInProject.id).leadProfileId);
-  domain.execute({
-    type: "profile.configure",
-    actor: "operator",
-    key: crypto.randomUUID(),
-    profileId,
-    expectedVersion: Number(domain.profile(profileId).version),
-    instructions: "Which train should I take?",
-  });
+  await f.secret("Which train should I take?");
   await card
     .getByText("Question withheld: cab can't show it safely.")
     .waitFor({ timeout: 10_000 });
@@ -291,9 +222,9 @@ test("an answer whose outcome is unknown is only ever retried as that answer, ev
   await card.getByRole("alert").waitFor();
   assert.deepEqual(
     {
-      ...databaseOf(f.service)
+      ...f.db
         .prepare(
-          "SELECT i.status, l.status AS lifecycle FROM coordination_interactions i JOIN inbox_lifecycle l ON l.id = i.interactionId WHERE i.interactionId = ?",
+          "SELECT status, iif(dismissedAt IS NULL, 'actionable', 'dismissed') AS lifecycle FROM questions WHERE id = ?",
         )
         .get(train),
     },
@@ -301,8 +232,8 @@ test("an answer whose outcome is unknown is only ever retried as that answer, ev
   );
 });
 
-test("a thread link opens and focuses the exact decision without answering it", async (_t, journey) => {
-  const { f, page } = await launch(journey);
+test("a thread link opens and focuses the exact decision without answering it", async (t, browser) => {
+  const { f, page } = await signedInPage(t, browser);
   const [, train] = await askedThree(f, page);
   assert.ok(train);
   await page.getByRole("link", { name: "Threads" }).click();
@@ -324,11 +255,7 @@ test("a thread link opens and focuses the exact decision without answering it", 
   await card.getByRole("button", { name: "Dismiss" }).waitFor();
   assert.deepEqual(
     {
-      ...databaseOf(f.service)
-        .prepare(
-          "SELECT status FROM coordination_interactions WHERE interactionId = ?",
-        )
-        .get(train),
+      ...f.db.prepare("SELECT status FROM questions WHERE id = ?").get(train),
     },
     { status: "open" },
   );
@@ -344,8 +271,8 @@ test("a thread link opens and focuses the exact decision without answering it", 
   assert.equal(await focusedId(page), `decision-${train}`);
 });
 
-test("a question and option an agent names `constructor` and `other` render, settle and stay in history", async (_t, journey) => {
-  const { f, page } = await launch(journey);
+test("a question and option an agent names `constructor` and `other` render, settle and stay in history", async (t, browser) => {
+  const { f, page } = await signedInPage(t, browser);
   const [room] = await askedThree(f, page, [
     {
       form: {

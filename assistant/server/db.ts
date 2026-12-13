@@ -1,0 +1,155 @@
+import { DatabaseSync } from "node:sqlite";
+
+export type Database = DatabaseSync;
+
+/**
+ * The assistant's own schema (ADR-1042). Each entry is one migration; `PRAGMA user_version`
+ * records how many have run. Append new migrations; never edit a released one.
+ */
+const migrations: readonly string[] = [
+  `CREATE TABLE threads (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    createdAt INTEGER NOT NULL
+  );
+  CREATE TABLE tasks (
+    id TEXT PRIMARY KEY,
+    threadId TEXT NOT NULL REFERENCES threads(id),
+    title TEXT NOT NULL,
+    state TEXT NOT NULL CHECK(state IN ('open','done','cancelled')),
+    -- The runtime that holds the task's agent session, and that session's id once started.
+    runtime TEXT,
+    sessionId TEXT,
+    createdAt INTEGER NOT NULL
+  );
+  CREATE INDEX tasks_thread ON tasks(threadId);
+  CREATE TABLE messages (
+    id TEXT PRIMARY KEY,
+    threadId TEXT NOT NULL REFERENCES threads(id),
+    sequence INTEGER NOT NULL,
+    author TEXT NOT NULL CHECK(author IN ('operator','agent')),
+    text TEXT NOT NULL,
+    taskId TEXT NOT NULL REFERENCES tasks(id),
+    runId TEXT UNIQUE,
+    commandId TEXT UNIQUE,
+    payloadHash TEXT,
+    createdAt INTEGER NOT NULL,
+    UNIQUE(threadId, sequence),
+    CHECK ((author = 'operator') = (commandId IS NOT NULL AND payloadHash IS NOT NULL)),
+    CHECK ((author = 'agent') = (runId IS NOT NULL))
+  );
+  CREATE INDEX messages_task ON messages(taskId);
+  CREATE TABLE runs (
+    id TEXT PRIMARY KEY,
+    taskId TEXT NOT NULL REFERENCES tasks(id),
+    state TEXT NOT NULL CHECK(state IN ('queued','running','done','failed')),
+    prompt TEXT NOT NULL,
+    turnId TEXT,
+    -- When the prompt was handed to the runtime; null while the run failed before that.
+    dispatchedAt INTEGER,
+    createdAt INTEGER NOT NULL,
+    finishedAt INTEGER
+  );
+  CREATE INDEX runs_task ON runs(taskId);
+  CREATE TABLE run_items (
+    sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+    runId TEXT NOT NULL REFERENCES runs(id),
+    itemId TEXT NOT NULL,
+    lifecycle TEXT NOT NULL CHECK(lifecycle IN ('completed','omitted')),
+    text TEXT,
+    omissionReason TEXT,
+    createdAt INTEGER NOT NULL,
+    CHECK ((lifecycle = 'completed') = (text IS NOT NULL AND omissionReason IS NULL)),
+    UNIQUE(runId, itemId)
+  );
+  CREATE TABLE questions (
+    id TEXT PRIMARY KEY,
+    taskId TEXT NOT NULL REFERENCES tasks(id),
+    runId TEXT NOT NULL REFERENCES runs(id),
+    kind TEXT NOT NULL CHECK(kind IN ('plain','form','native')),
+    -- plain: the question text; form: the cab form; native: the runtime's question set.
+    prompt TEXT,
+    form TEXT,
+    request TEXT,
+    -- native: the runtime's item for the request, so a retransmission is the same question.
+    requestItemId TEXT,
+    -- 1 when the question held a secret as it was captured: it is never shown, only dismissed.
+    withheld INTEGER NOT NULL DEFAULT 0 CHECK(withheld IN (0, 1)),
+    status TEXT NOT NULL CHECK(status IN ('open','answered','cancelled')),
+    answers TEXT,
+    revision INTEGER NOT NULL CHECK(revision > 0),
+    -- The run carrying a plain or form answer to the agent. The answer is owed again only
+    -- while that run failed before its prompt was dispatched (its dispatchedAt is null).
+    deliveredRunId TEXT,
+    createdAt INTEGER NOT NULL,
+    answeredAt INTEGER,
+    dismissedAt INTEGER,
+    cancelledAt INTEGER,
+    CHECK ((status = 'answered') = (answers IS NOT NULL AND answeredAt IS NOT NULL)),
+    UNIQUE (runId, requestItemId)
+  );
+  CREATE INDEX questions_task ON questions(taskId);
+  CREATE TABLE receipts (
+    commandId TEXT PRIMARY KEY,
+    payloadHash TEXT NOT NULL,
+    result TEXT NOT NULL,
+    createdAt INTEGER NOT NULL
+  );
+  CREATE TABLE credentials (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    scope TEXT NOT NULL CHECK(scope IN ('read','read-write')),
+    verifier TEXT NOT NULL,
+    createdAt INTEGER NOT NULL,
+    expiresAt INTEGER NOT NULL,
+    lastUsedAt INTEGER,
+    revokedAt INTEGER
+  );`,
+];
+
+/** The newest schema this build writes. */
+export const schemaVersion = migrations.length;
+
+/** Opens `file`, refusing a schema newer than this build, and applies pending migrations. */
+export function openDatabase(file: string): Database {
+  const db = new DatabaseSync(file);
+  try {
+    db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
+    db.exec("PRAGMA busy_timeout = 5000");
+    const version = Number(
+      (db.prepare("PRAGMA user_version").get() as { user_version: number })
+        .user_version,
+    );
+    if (version > schemaVersion)
+      throw new Error(
+        `assistant.sqlite is at schema ${version}; this build knows ${schemaVersion}`,
+      );
+    for (let next = version; next < schemaVersion; next++)
+      transaction(db, () => {
+        db.exec(migrations[next]!);
+        db.exec(`PRAGMA user_version = ${next + 1}`);
+      });
+    return db;
+  } catch (error) {
+    db.close();
+    throw error;
+  }
+}
+
+/** Runs `action` in one immediate transaction; nested calls join the outer one. */
+export function transaction<T>(db: Database, action: () => T): T {
+  if (db.isTransaction) return action();
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const result = action();
+    db.exec("COMMIT");
+    return result;
+  } catch (error) {
+    try {
+      db.exec("ROLLBACK");
+    } catch {
+      // Preserve the error that triggered the rollback.
+    }
+    throw error;
+  }
+}

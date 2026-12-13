@@ -1,4 +1,4 @@
-import type { AssistantDecision } from "../../src/operator/assistant-contracts.js";
+import type { AssistantDecision } from "../../server/contracts.js";
 import { answerSummary } from "./question-response-state.js";
 
 export const statusLabels = {

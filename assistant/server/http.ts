@@ -1,0 +1,602 @@
+import { readFile } from "node:fs/promises";
+import {
+  createServer,
+  type IncomingMessage,
+  type Server,
+  type ServerResponse,
+} from "node:http";
+import { extname, join, normalize, sep } from "node:path";
+import { z } from "zod";
+import { ApiError } from "./assistant.js";
+import {
+  type ApiErrorCode,
+  apiErrorSchema,
+  assistantApiPrefix,
+  sessionSchema,
+} from "./contracts.js";
+import { PasswordAuth, type Session } from "./auth.js";
+import { questionPayloadLimit } from "./questions.js";
+import type { AssistantService } from "./service.js";
+
+const SESSION_COOKIE = "cab_assistant_session";
+const MAX_JSON_BYTES = 64 * 1024;
+/** A decision answer carries a structured answer: 256 KiB of answers plus the command fields. */
+const ANSWER_JSON_BYTES =
+  questionPayloadLimit +
+  Buffer.byteLength(
+    JSON.stringify({
+      commandId: "f".repeat(36),
+      expectedRevision: Number.MAX_SAFE_INTEGER,
+      answers: {},
+    }),
+  ) -
+  2;
+const THREADS = `${assistantApiPrefix}/threads`;
+const THREAD = new RegExp(`^${assistantApiPrefix}/threads/([^/]+)$`);
+const DECISION = new RegExp(
+  `^${assistantApiPrefix}/decisions/([^/]+)/(answer|dismiss)$`,
+);
+const READS = new Set([
+  `${assistantApiPrefix}/inbox`,
+  `${assistantApiPrefix}/today`,
+]);
+/** The pages the web app renders; any other address gets the app with 404. */
+const PAGE = /^\/(?:|login|today|threads|threads\/new|threads\/[0-9a-f-]{36})$/;
+
+const RESPONSE_HEADERS = {
+  "cache-control": "no-store",
+  "content-security-policy":
+    "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; form-action 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'",
+  "referrer-policy": "same-origin",
+  "x-content-type-options": "nosniff",
+  "x-frame-options": "DENY",
+};
+const CONTENT_TYPES: Record<string, string> = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".woff2": "font/woff2",
+  ".woff": "font/woff",
+};
+
+class HttpError extends Error {
+  constructor(readonly status: 400 | 413 | 415) {
+    super();
+  }
+}
+
+const messages: Record<ApiErrorCode, string> = {
+  unauthenticated: "Sign in required.",
+  forbidden: "Request denied.",
+  "not-found": "Not found.",
+  "method-not-allowed": "Method not allowed.",
+  "invalid-input": "Review the request fields.",
+  "unsupported-media": "JSON input required.",
+  "body-too-large": "Request is too large.",
+  conflict: "Saved state conflicts with this request. Review before retrying.",
+  unavailable: "Service unavailable. Try again.",
+  "redaction-limit":
+    "Too much private material to redact safely. Contact the operator.",
+  "command-outcome-unknown":
+    "Command outcome is unknown. Reconcile the same key and input.",
+  "credential-invalid": "Credential is invalid.",
+  "insufficient-scope": "Credential scope does not allow this request.",
+};
+
+function writeJson(
+  response: ServerResponse,
+  status: number,
+  value: unknown,
+  extra: Record<string, string> = {},
+): void {
+  response.writeHead(status, {
+    ...RESPONSE_HEADERS,
+    "content-type": "application/json; charset=utf-8",
+    ...extra,
+  });
+  response.end(JSON.stringify(value));
+}
+
+function apiError(code: ApiErrorCode, fieldPaths?: string[]) {
+  return apiErrorSchema.parse({
+    error: {
+      code,
+      message: messages[code],
+      ...(fieldPaths ? { fieldPaths } : {}),
+    },
+  });
+}
+
+/** Maps a handler failure to its public JSON error. */
+function failure(error: unknown, method: string | undefined) {
+  if (error instanceof ApiError)
+    return { status: error.status, body: apiError(error.code) };
+  if (error instanceof HttpError)
+    return {
+      status: error.status,
+      body: apiError(
+        error.status === 413
+          ? "body-too-large"
+          : error.status === 415
+            ? "unsupported-media"
+            : "invalid-input",
+      ),
+    };
+  if (error instanceof z.ZodError)
+    return {
+      status: 400,
+      body: apiError("invalid-input", [
+        ...new Set(
+          error.issues
+            .map((i) =>
+              i.path
+                .filter(
+                  (p) =>
+                    typeof p === "string" && /^[A-Za-z][A-Za-z0-9]*$/.test(p),
+                )
+                .join("."),
+            )
+            .filter(Boolean),
+        ),
+      ]),
+    };
+  return {
+    status: 503,
+    body: apiError(
+      method === "POST" ? "command-outcome-unknown" : "unavailable",
+    ),
+  };
+}
+
+async function readJson(
+  request: IncomingMessage,
+  limit: number,
+): Promise<unknown> {
+  if (
+    !/^application\/json(?:;\s*charset=utf-8)?$/i.test(
+      String(request.headers["content-type"] ?? ""),
+    )
+  ) {
+    request.resume();
+    throw new HttpError(415);
+  }
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of request.iterator({ destroyOnReturn: false })) {
+    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    size += buffer.length;
+    if (size > limit) {
+      // The iterator removes its listener asynchronously; resume after that cleanup, or the
+      // rejected upload can strand a keepalive socket.
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      request.resume();
+      throw new HttpError(413);
+    }
+    chunks.push(buffer);
+  }
+  try {
+    return JSON.parse(
+      new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks)),
+    );
+  } catch {
+    throw new HttpError(400);
+  }
+}
+
+function cookieId(request: IncomingMessage): string | undefined {
+  const values = String(request.headers.cookie ?? "")
+    .split(";")
+    .map((part) => part.trim())
+    .filter((part) => part.startsWith(`${SESSION_COOKIE}=`));
+  if (values.length !== 1) return undefined;
+  const value = values[0]?.slice(SESSION_COOKIE.length + 1);
+  return value && /^[A-Za-z0-9_-]{43}$/.test(value) ? value : undefined;
+}
+
+function decodeSegment(segment: string): string | undefined {
+  try {
+    const decoded = decodeURIComponent(segment);
+    return /[\p{Cc}/\\]/u.test(decoded) ? undefined : decoded;
+  } catch {
+    return undefined;
+  }
+}
+
+export interface HttpOptions {
+  port: number;
+  /** The public origin when served behind an HTTPS proxy; defaults to the loopback origin. */
+  origin?: string;
+  /** The built web app; pages answer 404 without it. */
+  webDir: string;
+}
+
+/** The assistant's HTTP surface on 127.0.0.1: the web app, sign-in and assistant API v1. */
+export class AssistantHttp {
+  private constructor(
+    private readonly server: Server,
+    private readonly auth: PasswordAuth,
+    readonly origin: string,
+  ) {}
+
+  static async start(
+    service: AssistantService,
+    options: HttpOptions,
+  ): Promise<AssistantHttp> {
+    let http: AssistantHttp | undefined;
+    const server = createServer((request, response) => {
+      if (!http) {
+        request.resume();
+        response.writeHead(503).end();
+        return;
+      }
+      void http.handle(service, options, request, response).catch(() => {
+        if (!response.headersSent)
+          writeJson(response, 503, apiError("unavailable"));
+        else response.destroy();
+      });
+    });
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(options.port, "127.0.0.1", resolve);
+    });
+    try {
+      const address = server.address();
+      if (!address || typeof address === "string")
+        throw new Error("No listening address");
+      const origin = options.origin ?? `http://127.0.0.1:${address.port}`;
+      const auth = await PasswordAuth.open({
+        authFile: service.authFile,
+        origin,
+      });
+      http = new AssistantHttp(server, auth, origin);
+      return http;
+    } catch (error) {
+      await new Promise((resolve) => server.close(resolve));
+      throw error;
+    }
+  }
+
+  async close(): Promise<void> {
+    this.auth.close();
+    this.server.closeAllConnections();
+    await new Promise<void>((resolve, reject) =>
+      this.server.close((error) => (error ? reject(error) : resolve())),
+    );
+  }
+
+  private async handle(
+    service: AssistantService,
+    options: HttpOptions,
+    request: IncomingMessage,
+    response: ServerResponse,
+  ): Promise<void> {
+    const address = this.server.address();
+    const loopbackHost =
+      address && typeof address !== "string" ? `127.0.0.1:${address.port}` : "";
+    const host = request.headers.host;
+    if (host !== loopbackHost && host !== new URL(this.origin).host) {
+      request.resume();
+      response.writeHead(403, RESPONSE_HEADERS).end("Request denied");
+      return;
+    }
+    const target = request.url ?? "/";
+    if (
+      !target.startsWith("/") ||
+      target.startsWith("//") ||
+      target.includes("\\") ||
+      target.includes("#") ||
+      /\p{Cc}/u.test(target)
+    ) {
+      request.resume();
+      response.writeHead(400, RESPONSE_HEADERS).end("Request rejected");
+      return;
+    }
+    const url = new URL(target, this.origin);
+    const path = url.pathname,
+      method = request.method;
+    if (
+      path
+        .split("/")
+        .slice(1)
+        .some((part) => part && decodeSegment(part) === undefined)
+    ) {
+      request.resume();
+      response.writeHead(404, RESPONSE_HEADERS).end("Not found");
+      return;
+    }
+    if (!path.startsWith("/api/")) {
+      await this.page(options.webDir, path, method, request, response);
+      return;
+    }
+    const deny = (status: number, code: ApiErrorCode) => {
+      request.resume();
+      writeJson(response, status, apiError(code));
+    };
+    const route = this.route(path);
+    if (!route) return deny(404, "not-found");
+    if (method !== route.method) return deny(405, "method-not-allowed");
+    try {
+      if (request.headers.authorization !== undefined)
+        await this.bearer(service, route, url, request, response);
+      else await this.browser(service, route, url, request, response);
+    } catch (error) {
+      const { status, body } = failure(error, method);
+      request.resume();
+      writeJson(response, status, body);
+    }
+  }
+
+  private route(path: string):
+    | {
+        method: "GET" | "POST";
+        kind: "session" | "login" | "logout" | "start" | "read" | "settle";
+        path: string;
+      }
+    | undefined {
+    if (path === "/api/session")
+      return { method: "GET", kind: "session", path };
+    if (path === "/api/login") return { method: "POST", kind: "login", path };
+    if (path === "/api/logout") return { method: "POST", kind: "logout", path };
+    if (path === THREADS) return { method: "POST", kind: "start", path };
+    if (DECISION.test(path)) return { method: "POST", kind: "settle", path };
+    if (THREAD.test(path) || READS.has(path))
+      return { method: "GET", kind: "read", path };
+    return undefined;
+  }
+
+  /** A GET read: one thread, the Inbox or Today. None takes a query. */
+  private read(
+    service: AssistantService,
+    path: string,
+    query: URLSearchParams,
+  ) {
+    if ([...query].length) throw new ApiError(400, "invalid-input");
+    const assistant = service.assistant,
+      access = service.access();
+    const thread = THREAD.exec(path);
+    if (thread)
+      return assistant.read(decodeSegment(thread[1] ?? "") ?? "", access);
+    return path.endsWith("/inbox")
+      ? assistant.inbox(access)
+      : assistant.today(access);
+  }
+
+  /** Answers or dismisses the decision a decision path names; `authorized` runs inside its write transaction. */
+  private settle(
+    service: AssistantService,
+    path: string,
+    body: unknown,
+    authorized: () => void,
+  ) {
+    const [, id = "", action] = DECISION.exec(path) ?? [];
+    const decisionId = decodeSegment(id) ?? "";
+    return action === "answer"
+      ? service.assistant.answer(decisionId, body, service.access(), authorized)
+      : service.assistant.dismiss(
+          decisionId,
+          body,
+          service.access(),
+          authorized,
+        );
+  }
+
+  private bodyLimit(path: string) {
+    return DECISION.exec(path)?.[2] === "answer"
+      ? ANSWER_JSON_BYTES
+      : MAX_JSON_BYTES;
+  }
+
+  /** A client with a bearer credential: `read` scope reads, `read-write` also writes; no cookie applies. */
+  private async bearer(
+    service: AssistantService,
+    route: NonNullable<ReturnType<AssistantHttp["route"]>>,
+    url: URL,
+    request: IncomingMessage,
+    response: ServerResponse,
+  ): Promise<void> {
+    const deny = (status: number, code: ApiErrorCode) => {
+      request.resume();
+      writeJson(response, status, apiError(code));
+    };
+    const token = /^Bearer ([^\s]+)$/.exec(
+      String(request.headers.authorization),
+    )?.[1];
+    const verify = () =>
+      token === undefined ? undefined : service.credentials.verify(token);
+    const credential = verify();
+    if (!credential) return deny(401, "credential-invalid");
+    if (["session", "login", "logout"].includes(route.kind))
+      return deny(403, "forbidden");
+    if (route.kind === "read") {
+      writeJson(
+        response,
+        200,
+        await this.read(service, route.path, url.searchParams),
+      );
+      return;
+    }
+    if (credential.scope !== "read-write")
+      return deny(403, "insufficient-scope");
+    const body = await readJson(request, this.bodyLimit(route.path));
+    if (route.kind === "start") {
+      // The body upload can outlast the credential; check it again, the last time inside the
+      // write transaction.
+      if (!verify()) return deny(401, "credential-invalid");
+      let revoked = false;
+      try {
+        const started = await service.assistant.start(
+          body,
+          service.access(),
+          () => {
+            revoked = !verify();
+            if (revoked) throw new ApiError(401, "unauthenticated");
+          },
+        );
+        if (!verify()) return deny(401, "credential-invalid");
+        writeJson(response, started.created ? 201 : 200, started.response);
+      } catch (error) {
+        if (!revoked) throw error;
+        deny(401, "credential-invalid");
+      }
+      return;
+    }
+    // The body upload and the question read can outlast the credential.
+    let revoked = false;
+    try {
+      const settled = await this.settle(service, route.path, body, () => {
+        revoked = !verify();
+        if (revoked) throw new ApiError(401, "unauthenticated");
+      });
+      if (!verify()) return deny(401, "credential-invalid");
+      writeJson(response, 200, settled);
+    } catch (error) {
+      if (!revoked) throw error;
+      deny(401, "credential-invalid");
+    }
+  }
+
+  /** A browser: the session cookie; every POST also needs this origin and the session's CSRF token. */
+  private async browser(
+    service: AssistantService,
+    route: NonNullable<ReturnType<AssistantHttp["route"]>>,
+    url: URL,
+    request: IncomingMessage,
+    response: ServerResponse,
+  ): Promise<void> {
+    const deny = (status: number, code: ApiErrorCode) => {
+      request.resume();
+      writeJson(response, status, apiError(code));
+    };
+    const secure = new URL(this.origin).protocol === "https:";
+    const cookie = (id: string) =>
+      `${SESSION_COOKIE}=${id}; Path=/; HttpOnly; SameSite=Strict${secure ? "; Secure" : ""}`;
+    const id = cookieId(request);
+    const session = id ? this.auth.getSession(id) : undefined;
+    const current = (held: Session | undefined) => {
+      const now = held && this.auth.getSession(held.id);
+      return !!now?.authenticated && now.csrfToken === held?.csrfToken;
+    };
+    if (route.kind === "session") {
+      const shown = session ?? this.auth.createAnonymousSession();
+      writeJson(
+        response,
+        200,
+        sessionSchema.parse({
+          authenticated: shown.authenticated,
+          csrfToken: shown.csrfToken,
+        }),
+        { "set-cookie": cookie(shown.id) },
+      );
+      return;
+    }
+    if (route.kind !== "login" && !session?.authenticated)
+      return deny(401, "unauthenticated");
+    if (route.kind === "read") {
+      writeJson(
+        response,
+        200,
+        await this.read(service, route.path, url.searchParams),
+      );
+      return;
+    }
+    if (
+      !session ||
+      request.headers.origin !== this.origin ||
+      !this.auth.validateCsrf(
+        session.id,
+        String(request.headers["x-csrf-token"] ?? ""),
+      )
+    )
+      return deny(403, "forbidden");
+    const body = await readJson(request, this.bodyLimit(route.path));
+    if (route.kind === "login") {
+      const input = z
+        .object({ password: z.string().max(8192) })
+        .strict()
+        .parse(body);
+      if (session.authenticated) return deny(403, "forbidden");
+      const signedIn = await this.auth.authenticate(session.id, input.password);
+      if (!signedIn) return deny(401, "unauthenticated");
+      writeJson(
+        response,
+        200,
+        sessionSchema.parse({
+          authenticated: true,
+          csrfToken: signedIn.csrfToken,
+        }),
+        { "set-cookie": cookie(signedIn.id) },
+      );
+      return;
+    }
+    if (!current(session)) return deny(401, "unauthenticated");
+    if (route.kind === "logout") {
+      z.object({}).strict().parse(body);
+      this.auth.logout(session.id);
+      writeJson(
+        response,
+        200,
+        { authenticated: false },
+        {
+          "set-cookie": `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0${secure ? "; Secure" : ""}`,
+        },
+      );
+      return;
+    }
+    if (route.kind === "start") {
+      const started = await service.assistant.start(
+        body,
+        service.access(),
+        () => {
+          if (!current(session)) throw new ApiError(401, "unauthenticated");
+        },
+      );
+      // The session is checked again after the write, so a 401 can follow a recorded start.
+      if (!current(session)) return deny(401, "unauthenticated");
+      writeJson(response, started.created ? 201 : 200, started.response);
+      return;
+    }
+    const settled = await this.settle(service, route.path, body, () => {
+      if (!current(session)) throw new ApiError(401, "unauthenticated");
+    });
+    if (!current(session)) return deny(401, "unauthenticated");
+    writeJson(response, 200, settled);
+  }
+
+  /** The web app: built assets, and the app's page for every other GET. */
+  private async page(
+    webDir: string,
+    path: string,
+    method: string | undefined,
+    request: IncomingMessage,
+    response: ServerResponse,
+  ): Promise<void> {
+    request.resume();
+    if (method !== "GET" && method !== "HEAD") {
+      writeJson(response, 405, apiError("method-not-allowed"));
+      return;
+    }
+    const asset = path.startsWith("/assets/") || path === "/favicon.svg";
+    const file = normalize(join(webDir, asset ? path : "index.html"));
+    if (!file.startsWith(normalize(webDir) + sep)) {
+      response.writeHead(404, RESPONSE_HEADERS).end("Not found");
+      return;
+    }
+    let body: Buffer;
+    try {
+      body = await readFile(file);
+    } catch {
+      response.writeHead(404, RESPONSE_HEADERS).end("Not found");
+      return;
+    }
+    response.writeHead(asset || PAGE.test(path) ? 200 : 404, {
+      ...RESPONSE_HEADERS,
+      "content-type":
+        CONTENT_TYPES[extname(file)] ?? "application/octet-stream",
+      ...(asset
+        ? { "cache-control": "public, max-age=31536000, immutable" }
+        : {}),
+    });
+    response.end(method === "HEAD" ? undefined : body);
+  }
+}

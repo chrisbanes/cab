@@ -1,4 +1,4 @@
-import { apiErrorSchema } from "../../src/operator/contracts.js";
+import { apiErrorSchema } from "../../server/contracts.js";
 import type { z } from "zod";
 import {
   assistantApiPrefix,
@@ -9,7 +9,7 @@ import {
   type AssistantDecisionAnswer,
   type AssistantDecisionDismiss,
   type AssistantThreadStart,
-} from "../../src/operator/assistant-contracts.js";
+} from "../../server/contracts.js";
 import { ClientError } from "./api.js";
 
 /** Assistant API v1 over the signed-in browser session; responses are validated before use. */

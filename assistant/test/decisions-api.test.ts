@@ -1,42 +1,29 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
-import { builtInProject } from "../../src/core/project-names.js";
-import { nativeQuestionForm } from "../../src/core/question-forms.js";
-import type { StructuredQuestionSet } from "../../src/core/structured-questions.js";
+import { ApiError as OperatorApiError } from "../server/assistant.js";
 import {
   assistantDecisionResponseSchema,
   assistantInboxResponseSchema,
   assistantThreadResponseSchema,
   assistantTodayResponseSchema,
   type AssistantDecision,
-} from "../../src/operator/assistant-contracts.js";
+} from "../server/contracts.js";
 import {
-  configureBuiltInAgent,
-  pauseBuiltIn,
-  ReplyingFixtureRuntime,
+  nativeQuestionForm,
+  type StructuredQuestionSet,
+} from "../server/questions.js";
+import {
+  createFixture,
   sessionClient,
+  until,
   untilTaskWorkSettles,
-} from "../fixtures/assistant.js";
-import { createOperatorFixture } from "../fixtures/operator-web.js";
-import { databaseOf, startedOf } from "../fixtures/service-internals.js";
-import {
-  OperatorApi,
-  OperatorApiError,
-} from "../../src/standalone/operator-api.js";
-import { until } from "../fixtures/until.js";
+} from "./fixtures.js";
 
 const api = "/api/assistant/v1";
 
 async function started(t: { after: (fn: () => unknown) => void }) {
-  const fixture = await createOperatorFixture(
-    undefined,
-    undefined,
-    {},
-    () => new ReplyingFixtureRuntime(),
-  );
-  t.after(() => fixture.close());
-  configureBuiltInAgent(fixture.service);
+  const fixture = await createFixture(t);
   const web = await fixture.startWeb();
   return { fixture, web, client: await sessionClient(web) };
 }
@@ -73,7 +60,7 @@ const hotel = {
 };
 
 /**
- * A thread whose agent asks two questions in one turn, then ends it; the project stays paused.
+ * A thread whose agent asks two questions in one turn, then ends it.
  * `natives` also records that many native runtime questions from the same turn, `more` asks
  * further questions, and `whileRunning` runs before the turn ends.
  */
@@ -113,12 +100,7 @@ async function askedTwice(
   ).thread;
   const taskId = opened.tasks[0]!.id;
   await until(() => fixture.runtime.turns === 1);
-  const workId = fixture.service
-    .turnRequests()
-    .find((request) => request.taskId === taskId)?.workId;
-  const work = fixture.service.list().find((item) => item.workId === workId);
-  assert.ok(work?.threadId && work.turnId);
-  for (const [callId, args] of [
+  for (const [, args] of [
     ["hotel", hotel],
     [
       "train",
@@ -130,51 +112,12 @@ async function askedTwice(
     ],
     ...more,
   ] as const)
-    assert.equal(
-      (
-        await fixture.runtime.callTool({
-          threadId: work.threadId,
-          turnId: work.turnId,
-          callId,
-          tool: "cab_ask_question",
-          arguments: args,
-        })
-      ).success,
-      true,
-    );
-  for (let requestId = 1; requestId <= natives; requestId++) {
-    const at = {
-      threadId: work.threadId,
-      turnId: work.turnId,
-      itemId: `item-${requestId}`,
-    };
-    startedOf(fixture.service).coordination.recordRuntimeQuestion({
-      identity: { ...at, requestId, runtimeGeneration: "generation" },
-      request: {
-        ...at,
-        isBlocking: false as const,
-        autoResolutionMs: null,
-        questions: nativeQuestions,
-      },
-      qualification: {
-        codexVersion: "codex-cli 0.159.0" as const,
-        executableHash: "a".repeat(64),
-        threadId: work.threadId,
-        runtimeGeneration: "generation",
-        mode: "default" as const,
-        model: "fixture",
-        modelProvider: "fixture",
-        reasoningEffort: null,
-        serviceTier: null,
-        developerInstructionsDigest: "b".repeat(64),
-        continuation: "synchronous" as const,
-      },
-    });
-  }
+    assert.equal((await fixture.runtime.ask(1, args)).success, true);
+  for (let requestId = 1; requestId <= natives; requestId++)
+    void fixture.runtime.native(1, nativeQuestions);
   await whileRunning?.();
-  pauseBuiltIn(fixture.service);
   fixture.runtime.reply(1, "Two choices before I book.");
-  await untilTaskWorkSettles(fixture.service, taskId);
+  await untilTaskWorkSettles(fixture, taskId);
   return { threadId: opened.id, taskId };
 }
 
@@ -253,9 +196,10 @@ test("two questions from one message are decided independently, keep their answe
   );
 
   // Two clients answer the same decision at once with different choices: one is accepted.
-  const writer = fixture.service
-    .operatorCredentials()
-    .issue({ name: "phone", scope: "read-write" }).token;
+  const writer = fixture.service.credentials.issue({
+    name: "phone",
+    scope: "read-write",
+  }).token;
   const answer = `${api}/decisions/${hotelDecision.id}/answer`;
   const sessionCommand = {
       commandId: randomUUID(),
@@ -385,12 +329,12 @@ test("two questions from one message are decided independently, keep their answe
     ),
     dismissed,
   );
-  const db = databaseOf(fixture.service);
+  const db = fixture.db;
   assert.deepEqual(
     {
       ...db
         .prepare(
-          "SELECT status, response FROM coordination_interactions WHERE interactionId = ?",
+          "SELECT status, answers AS response FROM questions WHERE id = ?",
         )
         .get(trainDecision.id),
     },
@@ -413,17 +357,7 @@ test("two questions from one message are decided independently, keep their answe
   assert.deepEqual((await read.today(fresh)).decisions, []);
 
   // Both dispositions outlive the task.
-  const domain = fixture.service.domain();
-  domain.execute({
-    type: "task.configure",
-    actor: "operator",
-    key: randomUUID(),
-    projectId: builtInProject.id,
-    taskId,
-    expectedVersion: Number(domain.task(taskId).version),
-    state: "cancelled",
-  });
-  fixture.service.reconcileInbox();
+  db.prepare("UPDATE tasks SET state = 'cancelled' WHERE id = ?").run(taskId);
   assert.deepEqual(
     (await read.thread(fresh, threadId)).decisions.map((d) => [
       d.status,
@@ -448,7 +382,7 @@ test("decision writes refuse unauthenticated, cross-site, read-only and invalid 
     expectedRevision: open.revision,
     answers: station,
   };
-  const credentials = fixture.service.operatorCredentials();
+  const credentials = fixture.service.credentials;
   const reader = credentials.issue({ name: "reader", scope: "read" }).token;
   const bearer = (token: string, method = "GET", sent?: unknown) =>
     fetch(`${web.origin}${method === "GET" ? `${api}/today` : path}`, {
@@ -513,10 +447,8 @@ test("decision writes refuse unauthenticated, cross-site, read-only and invalid 
     [400, "invalid-input"],
   );
   assert.equal(
-    databaseOf(fixture.service)
-      .prepare(
-        "SELECT COUNT(*) AS n FROM coordination_operator_receipts WHERE commandKey = ?",
-      )
+    fixture.db
+      .prepare("SELECT COUNT(*) AS n FROM receipts WHERE commandId = ?")
       .get(blank)?.n,
     0,
   );
@@ -558,20 +490,11 @@ test("decision reads withhold questions that became private and never show them 
   const { fixture, client } = setup;
   const secret = "vault code 7731-alpha-quartz";
   const { threadId } = await askedTwice(setup, { secret });
-  const domain = fixture.service.domain();
-  const profileId = String(domain.project(builtInProject.id).leadProfileId);
-  domain.execute({
-    type: "profile.configure",
-    actor: "operator",
-    key: randomUUID(),
-    profileId,
-    expectedVersion: Number(domain.profile(profileId).version),
-    instructions: secret,
-  });
+  await fixture.secret(secret);
   const lifecycle = () =>
-    databaseOf(fixture.service)
-      .prepare("SELECT * FROM inbox_lifecycle ORDER BY id")
-      .all();
+    ["questions", "receipts"].map((table) =>
+      fixture.db.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all(),
+    );
   const before = lifecycle();
   const bodies = await Promise.all(
     [`${api}/today`, `${api}/inbox`, `${api}/threads/${threadId}`].map(
@@ -618,38 +541,30 @@ test("an answer whose caller loses authority while its question is read records 
   await askedTwice(setup);
   const [open] = (await read.today(client)).decisions;
   assert.ok(open);
-  const operator = new OperatorApi(fixture.service);
   let revoked = false;
   const access = {
-    exclusions: () => assert.fail("not read"),
     // Authority lapses while the question is read, before the write.
-    question: async (taskId: string, interactionId: string) => {
-      const data = (await operator.readQuestion(taskId, interactionId)).data;
+    exclusions: async () => {
       revoked = true;
-      return data;
+      return [];
     },
-    coordination: () => fixture.service.coordinationView(),
   };
   const commandId = randomUUID();
   await assert.rejects(
-    fixture.service
-      .assistant()
-      .answer(
-        open.id,
-        { commandId, expectedRevision: open.revision, answers: station },
-        access,
-        () => {
-          if (revoked) throw new OperatorApiError(401, "unauthenticated");
-        },
-      ),
+    fixture.service.assistant.answer(
+      open.id,
+      { commandId, expectedRevision: open.revision, answers: station },
+      access,
+      () => {
+        if (revoked) throw new OperatorApiError(401, "unauthenticated");
+      },
+    ),
     (error) => error instanceof OperatorApiError && error.status === 401,
   );
   assert.equal((await read.today(client)).decisions[0]?.status, "open");
   assert.deepEqual(
-    databaseOf(fixture.service)
-      .prepare(
-        "SELECT scope FROM coordination_operator_receipts WHERE commandKey = ?",
-      )
+    fixture.db
+      .prepare("SELECT commandId FROM receipts WHERE commandId = ?")
       .all(commandId),
     [],
   );
@@ -718,14 +633,12 @@ test("a command id stays bound to its whole request across a restart", async (t)
 test("a native question is open only while its runtime can take the answer, and withdrawn for reads and writes alike", async (t) => {
   const setup = await started(t);
   const { fixture, client } = setup;
-  const db = () => databaseOf(fixture.service);
   const natives = async () =>
     (await read.today(client)).decisions.filter((d) => d.kind === "native");
   let asked: AssistantDecision | undefined;
   const { threadId } = await askedTwice(setup, {
     natives: 1,
     whileRunning: async () => {
-      fixture.service.reconcileInbox();
       [asked] = await natives();
       assert.equal(asked?.status, "open");
     },
@@ -734,19 +647,16 @@ test("a native question is open only while its runtime can take the answer, and 
   const before = asked;
   // Its turn ended, so the runtime cannot take an answer, though the request is still available.
   const state = () => ({
-    ...db()
-      .prepare(
-        "SELECT q.requestState, i.status, l.status AS lifecycle FROM coordination_runtime_questions q JOIN coordination_interactions i ON i.interactionId = q.interactionId JOIN inbox_lifecycle l ON l.id = q.interactionId WHERE q.interactionId = ?",
-      )
+    ...fixture.db
+      .prepare("SELECT status, dismissedAt FROM questions WHERE id = ?")
       .get(before.id),
   });
-  assert.deepEqual(state(), {
-    requestState: "available",
-    status: "open",
-    lifecycle: "actionable",
-  });
-  const withdrawn = async () => {
-    assert.deepEqual(await natives(), []);
+  assert.deepEqual(state(), { status: "open", dismissedAt: null });
+  const withdrawn = async (client: Client) => {
+    assert.deepEqual(
+      (await read.today(client)).decisions.filter((d) => d.kind === "native"),
+      [],
+    );
     const now = (await read.thread(client, threadId)).decisions.find(
       (d) => d.id === before.id,
     );
@@ -769,59 +679,11 @@ test("a native question is open only while its runtime can take the answer, and 
           [409, "conflict"],
         );
   };
-  await withdrawn();
-  // A runtime restart closes the request itself; the decision stays withdrawn.
-  startedOf(fixture.service).coordination.invalidateRuntimeQuestions("restart");
-  assert.equal(state().requestState, "unavailable");
-  await withdrawn();
-  assert.equal(state().lifecycle, "actionable");
-});
-
-test("a dismissed decision restored to the Inbox is open again, and withdrawn once its task ends", async (t) => {
-  const setup = await started(t);
-  const { fixture, client } = setup;
-  const { threadId, taskId } = await askedTwice(setup);
-  const [, train] = (await read.today(client)).decisions;
-  assert.ok(train);
-  await decided(
-    await client.post(`${api}/decisions/${train.id}/dismiss`, {
-      commandId: randomUUID(),
-      expectedRevision: train.revision,
-    }),
-  );
-  const lifecycle = databaseOf(fixture.service)
-    .prepare("SELECT revision FROM inbox_lifecycle WHERE id = ?")
-    .get(train.id) as { revision: number };
-  fixture.service.inboxLifecycle().command(
-    {
-      type: "inbox.restore",
-      key: randomUUID(),
-      itemId: train.id,
-      expectedRevision: lifecycle.revision,
-    },
-    () => {},
-  );
-  const restored = (await read.today(client)).decisions.find(
-    (d) => d.id === train.id,
-  );
-  assert.equal(restored?.status, "open");
-  const domain = fixture.service.domain();
-  domain.execute({
-    type: "task.configure",
-    actor: "operator",
-    key: randomUUID(),
-    projectId: builtInProject.id,
-    taskId,
-    expectedVersion: Number(domain.task(taskId).version),
-    state: "cancelled",
-  });
-  fixture.service.reconcileInbox();
-  assert.equal(
-    (await read.thread(client, threadId)).decisions.find(
-      (d) => d.id === train.id,
-    )?.status,
-    "withdrawn",
-  );
+  await withdrawn(client);
+  // A restart; the decision stays withdrawn.
+  await fixture.reopen();
+  await withdrawn(await sessionClient(await fixture.startWeb()));
+  assert.deepEqual(state(), { status: "open", dismissedAt: null });
 });
 
 test("an answer larger than an ordinary command is accepted within the structured-answer allowance", async (t) => {
@@ -877,7 +739,7 @@ test("an answer larger than an ordinary command is accepted within the structure
 
 test("a question too large to show withholds only its own decision, and other threads and decisions still read", async (t) => {
   const setup = await started(t);
-  const { fixture, client } = setup;
+  const { client } = setup;
   // The largest options a runtime request may carry, which the form adds option ids to.
   let oversized: StructuredQuestionSet = [];
   for (let length = 2700; length > 0; length--) {
@@ -907,7 +769,6 @@ test("a question too large to show withholds only its own decision, and other th
     natives: 1,
     nativeQuestions: oversized,
     whileRunning: async () => {
-      fixture.service.reconcileInbox();
       threadId = (await read.inbox(client))[0]!.threadId;
       const open = await native();
       assert.deepEqual(
@@ -971,14 +832,13 @@ test("a question too large to show withholds only its own decision, and other th
   assert.equal((await read.thread(client, unrelated.id)).id, unrelated.id);
 });
 
-test("a decision withdrawn because its work stopped returns to its earlier revision once the work is held again", async (t) => {
+test("a decision withdrawn because its work stopped refuses an answer", async (t) => {
   const setup = await started(t);
-  const { fixture, client } = setup;
+  const { client } = setup;
   let running: AssistantDecision | undefined;
-  const { threadId, taskId } = await askedTwice(setup, {
+  const { threadId } = await askedTwice(setup, {
     natives: 1,
     whileRunning: async () => {
-      fixture.service.reconcileInbox();
       running = (await read.today(client)).decisions.find(
         (d) => d.kind === "native",
       );
@@ -998,63 +858,46 @@ test("a decision withdrawn because its work stopped returns to its earlier revis
   // The run completed: withdrawn, and the answer is refused.
   assert.equal((await shown())?.status, "withdrawn");
   assert.deepEqual(await code(await answer()), [409, "conflict"]);
-  // A late terminal anomaly holds the work again: the decision is back where the client saw it.
-  const db = databaseOf(fixture.service);
-  const workId = fixture.service
-    .turnRequests()
-    .find((request) => request.taskId === taskId)?.workId;
-  assert.ok(workId);
-  const intent = db
-    .prepare("SELECT id FROM execution_intents WHERE workId = ?")
-    .get(workId) as { id: string };
-  startedOf(fixture.service).state.holdTerminalConflict(
-    intent.id,
-    "late terminal anomaly",
-  );
-  assert.deepEqual(
-    [(await shown())?.status, (await shown())?.revision],
-    ["open", running.revision],
-  );
-  // Accepted once at that revision; a second answer conflicts.
-  assert.equal((await decided(await answer())).status, "answered");
-  assert.deepEqual(await code(await answer()), [409, "conflict"]);
 });
 
-test("an identical dismissal replayed after the decision was restored applies nothing and returns it as it now stands", async (t) => {
+test("an answer retried with its questions in another order is the same request", async (t) => {
   const setup = await started(t);
-  const { fixture, client } = setup;
-  await askedTwice(setup);
-  const [, train] = (await read.today(client)).decisions;
-  assert.ok(train);
-  const path = `${api}/decisions/${train.id}/dismiss`,
-    dismiss = { commandId: randomUUID(), expectedRevision: train.revision };
-  assert.equal(
-    (await decided(await client.post(path, dismiss))).status,
-    "dismissed",
+  const { client } = setup;
+  const trip = {
+    form: {
+      version: 1,
+      questions: ["outbound", "return"].map((id) => ({
+        id,
+        kind: "free-text",
+        label: `Which ${id} train?`,
+        required: true,
+      })),
+    },
+  };
+  await askedTwice(setup, { more: [["trip", trip]] });
+  const decision = (await read.today(client)).decisions.find(
+    (d) => d.form?.questions.length === 2,
   );
-  const db = databaseOf(fixture.service);
-  const lifecycle = () => ({
-    ...db
-      .prepare("SELECT status, revision FROM inbox_lifecycle WHERE id = ?")
-      .get(train.id),
-  });
-  await new OperatorApi(fixture.service).execute({
-    type: "inbox.restore",
-    key: randomUUID(),
-    itemId: train.id,
-    expectedRevision: Number(lifecycle().revision),
-  });
-  const restored = lifecycle();
-  const receipts = () =>
-    db
-      .prepare(
-        "SELECT key, result FROM inbox_lifecycle_receipts WHERE itemId = ? ORDER BY rowid",
-      )
-      .all(train.id)
-      .map((row) => ({ ...row }));
-  const before = receipts();
-  const replayed = await decided(await client.post(path, dismiss));
-  assert.equal(replayed.status, "open");
-  assert.deepEqual(lifecycle(), { ...restored, status: "actionable" });
-  assert.deepEqual(receipts(), before);
+  assert.ok(decision);
+  const path = `${api}/decisions/${decision.id}/answer`,
+    commandId = randomUUID(),
+    outbound = { optionIds: [], text: "The 9:15" },
+    back = { optionIds: [], text: "The 17:40" };
+  const answered = await decided(
+    await client.post(path, {
+      commandId,
+      expectedRevision: decision.revision,
+      answers: { outbound, return: back },
+    }),
+  );
+  assert.deepEqual(
+    await decided(
+      await client.post(path, {
+        commandId,
+        expectedRevision: decision.revision,
+        answers: { return: back, outbound },
+      }),
+    ),
+    answered,
+  );
 });

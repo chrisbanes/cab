@@ -1,9 +1,9 @@
 import { useCallback, useEffect } from "react";
-import type { AssistantInboxResponse } from "../../src/operator/assistant-contracts.js";
-import type { Session } from "../../src/operator/contracts.js";
+import type { AssistantInboxResponse } from "../../server/contracts.js";
+import type { Session } from "../../server/contracts.js";
 import type { AssistantClient } from "./assistant-api.js";
 import { ResourceStatus, StatusBadge } from "./components.js";
-import { useOperatorResource } from "./resource.js";
+import { useResource } from "./resource.js";
 import "./assistant.css";
 
 const pollMs = 5000;
@@ -20,7 +20,7 @@ export function ThreadInbox({
     (signal: AbortSignal) => client.readInbox(signal),
     [client],
   );
-  const { state, refresh, poll } = useOperatorResource<AssistantInboxResponse>(
+  const { state, refresh, poll } = useResource<AssistantInboxResponse>(
     session.csrfToken,
     loader,
   );

@@ -1,62 +1,23 @@
 import assert from "node:assert/strict";
 import { test as nodeTest } from "node:test";
-import { chromium, type Browser } from "playwright";
-import { builtInProject } from "../../src/core/project-names.js";
-import { AssistantClient } from "../../web/src/assistant-api.js";
-import { settleDraft } from "../../web/src/thread-composer-state.js";
+import type { Page } from "playwright";
+import { AssistantClient } from "../web/src/assistant-api.js";
+import { settleDraft } from "../web/src/thread-composer-state.js";
 import {
-  browserSuite,
-  type BrowserJourney,
-} from "../fixtures/browser-diagnostics.js";
-import {
-  configureBuiltInAgent,
-  ReplyingFixtureRuntime,
-} from "../fixtures/assistant.js";
-import { createOperatorFixture } from "../fixtures/operator-web.js";
-import { signIn } from "../fixtures/operator-settings.js";
-import { databaseOf } from "../fixtures/service-internals.js";
-import { until } from "../fixtures/until.js";
+  browserTest as test,
+  type Fixture,
+  signedInPage,
+  signIn,
+  until,
+} from "./fixtures.js";
 
-const test = browserSuite("assistant-thread-composer");
-
-async function launch(journey: BrowserJourney) {
-  const f = await journey.start("fixture.create", () =>
-    createOperatorFixture(
-      undefined,
-      undefined,
-      journey.fixtureOptions,
-      () => new ReplyingFixtureRuntime(),
-    ),
-  );
-  let browser: Browser | undefined;
-  journey.cleanup(
-    (primary) => f.close(browser, primary),
-    "fixture.close",
-    () => f.lifecycle.steps,
-  );
-  configureBuiltInAgent(f.service);
-  const web = await journey.start("fixture.web", () => f.startWeb());
-  browser = await journey.start("browser.launch", () => chromium.launch());
-  const page = await browser.newPage({
-    viewport: { width: 1366, height: 900 },
-  });
-  journey.observe(page);
-  page.setDefaultTimeout(5000);
-  await signIn(page, web, "/inbox");
-  return { f, web, page };
-}
-
-const builtInTasks = (f: Awaited<ReturnType<typeof launch>>["f"]) =>
+const builtInTasks = (f: Fixture) =>
   Number(
-    (
-      databaseOf(f.service)
-        .prepare("SELECT count(*) AS n FROM domain_tasks WHERE projectId = ?")
-        .get(builtInProject.id) as { n: number }
-    ).n,
+    (f.db.prepare("SELECT count(*) AS n FROM tasks").get() as { n: number }).n,
   );
 
-test("a message from the composer opens its thread, shows the work and then the agent's reply", async (_t, journey) => {
-  const { f, page } = await launch(journey);
+test("a message from the composer opens its thread, shows the work and then the agent's reply", async (t, browser) => {
+  const { f, page } = await signedInPage(t, browser);
   await page.getByRole("link", { name: "New thread" }).click();
   await page.getByRole("heading", { name: "New thread" }).waitFor();
   // No project or agent to choose.
@@ -89,8 +50,8 @@ test("a message from the composer opens its thread, shows the work and then the 
   assert.equal(builtInTasks(f), 1);
 });
 
-test("a reply that follows its task closing still appears without a reload", async (_t, journey) => {
-  const { f, web, page } = await launch(journey);
+test("a reply that follows its task closing still appears without a reload", async (t, browser) => {
+  const { f, web, page } = await signedInPage(t, browser);
   await page.goto(`${web.origin}/threads/new`);
   await page.getByLabel("Message").fill("Sort the receipts");
   await page.getByRole("button", { name: "Send" }).click();
@@ -102,16 +63,14 @@ test("a reply that follows its task closing still appears without a reload", asy
   await messages.first().getByText("Running").waitFor();
 
   // As a lead's completion does mid-turn: the task closes before the turn ends.
-  databaseOf(f.service)
-    .prepare("UPDATE domain_tasks SET state = 'done' WHERE projectId = ?")
-    .run(builtInProject.id);
+  f.db.prepare("UPDATE tasks SET state = 'done'").run();
   await messages.first().getByText("Done").waitFor();
   f.runtime.reply(1, "Sorted by month.");
   await messages.nth(1).getByText("Sorted by month.").waitFor();
 });
 
-test("a failed submission keeps the message, survives a reload and retries the same request once", async (_t, journey) => {
-  const { f, web, page } = await launch(journey);
+test("a failed submission keeps the message, survives a reload and retries the same request once", async (t, browser) => {
+  const { f, web, page } = await signedInPage(t, browser);
   await page.goto(`${web.origin}/threads/new`);
   await page.getByLabel("Message").fill("Renew the passport");
 
@@ -153,8 +112,8 @@ test("a failed submission keeps the message, survives a reload and retries the s
   assert.equal(await page.getByLabel("Message").inputValue(), "");
 });
 
-test("discarding an unconfirmed request makes the message editable as a new one", async (_t, journey) => {
-  const { f, web, page } = await launch(journey);
+test("discarding an unconfirmed request makes the message editable as a new one", async (t, browser) => {
+  const { f, web, page } = await signedInPage(t, browser);
   await page.goto(`${web.origin}/threads/new`);
   await page.getByLabel("Message").fill("Order the paint");
   const bodies: string[] = [];
@@ -185,8 +144,8 @@ test("discarding an unconfirmed request makes the message editable as a new one"
   assert.equal(builtInTasks(f), 1);
 });
 
-test("a retry refused for sign-in keeps the unconfirmed request, which replays once signed in again", async (_t, journey) => {
-  const { f, web, page } = await launch(journey);
+test("a retry refused for sign-in keeps the unconfirmed request, which replays once signed in again", async (t, browser) => {
+  const { f, web, page } = await signedInPage(t, browser);
   await page.goto(`${web.origin}/threads/new`);
   await page.getByLabel("Message").fill("Cancel the gym membership");
   let sent: string | undefined;
@@ -216,8 +175,8 @@ test("a retry refused for sign-in keeps the unconfirmed request, which replays o
   assert.equal(builtInTasks(f), 1);
 });
 
-test("a first send refused for sign-in after the thread was written keeps the request, which replays once signed in again", async (_t, journey) => {
-  const { f, web, page } = await launch(journey);
+test("a first send refused for sign-in after the thread was written keeps the request, which replays once signed in again", async (t, browser) => {
+  const { f, web, page } = await signedInPage(t, browser);
   await page.goto(`${web.origin}/threads/new`);
   await page.getByLabel("Message").fill("Renew the car insurance");
   let sent: string | undefined;
@@ -247,8 +206,8 @@ test("a first send refused for sign-in after the thread was written keeps the re
   assert.equal(builtInTasks(f), 1);
 });
 
-test("a message this browser cannot keep is not sent", async (_t, journey) => {
-  const { f, web, page } = await launch(journey);
+test("a message this browser cannot keep is not sent", async (t, browser) => {
+  const { f, web, page } = await signedInPage(t, browser);
   await page.goto(`${web.origin}/threads/new`);
   await page.getByLabel("Message").fill("Water the plants");
   let posts = 0;
@@ -269,7 +228,7 @@ test("a message this browser cannot keep is not sent", async (_t, journey) => {
 });
 
 /** Holds each thread request after the service answers it, until released in turn. */
-async function holdAnswers(page: Awaited<ReturnType<typeof launch>>["page"]) {
+async function holdAnswers(page: Page) {
   const held: (() => void)[] = [];
   await page.route("**/api/assistant/v1/threads", async (route) => {
     const response = await route.fetch();
@@ -282,20 +241,20 @@ async function holdAnswers(page: Awaited<ReturnType<typeof launch>>["page"]) {
 const threadPage = (origin: string) =>
   new RegExp(`^${origin}/threads/[0-9a-f-]{36}$`);
 
-test("an answer that arrives after leaving the composer leaves the request to retry, which opens its thread", async (_t, journey) => {
-  const { f, web, page } = await launch(journey);
+test("an answer that arrives after leaving the composer leaves the request to retry, which opens its thread", async (t, browser) => {
+  const { f, web, page } = await signedInPage(t, browser);
   await page.goto(`${web.origin}/threads/new`);
   await page.getByLabel("Message").fill("Find a plumber");
   const held = await holdAnswers(page);
   await page.getByRole("button", { name: "Send" }).click();
   await until(() => held.length === 1);
-  await page.getByRole("link", { name: "Inbox" }).first().click();
-  await page.waitForURL(`${web.origin}/inbox`);
+  await page.getByRole("link", { name: "Threads" }).first().click();
+  await page.waitForURL(`${web.origin}/threads`);
   const answered = page.waitForResponse("**/api/assistant/v1/threads");
   held[0]?.();
   await answered;
   await page.waitForTimeout(200);
-  assert.equal(page.url(), `${web.origin}/inbox`);
+  assert.equal(page.url(), `${web.origin}/threads`);
   assert.equal(builtInTasks(f), 1);
   await page.unroute("**/api/assistant/v1/threads");
 
@@ -309,15 +268,15 @@ test("an answer that arrives after leaving the composer leaves the request to re
 });
 
 for (const order of ["the first send", "the retry"] as const)
-  test(`a retry overlapping an unanswered send opens one thread when ${order} answers first`, async (_t, journey) => {
-    const { f, web, page } = await launch(journey);
+  test(`a retry overlapping an unanswered send opens one thread when ${order} answers first`, async (t, browser) => {
+    const { f, web, page } = await signedInPage(t, browser);
     await page.goto(`${web.origin}/threads/new`);
     await page.getByLabel("Message").fill("Fix the gutter");
     const held = await holdAnswers(page);
     await page.getByRole("button", { name: "Send" }).click();
     await until(() => held.length === 1);
-    await page.getByRole("link", { name: "Inbox" }).first().click();
-    await page.waitForURL(`${web.origin}/inbox`);
+    await page.getByRole("link", { name: "Threads" }).first().click();
+    await page.waitForURL(`${web.origin}/threads`);
     await page.getByRole("link", { name: "New thread" }).click();
     await page.getByRole("button", { name: "Retry" }).click();
     await until(() => held.length === 2);
@@ -334,8 +293,8 @@ for (const order of ["the first send", "the retry"] as const)
     assert.equal(builtInTasks(f), 1);
   });
 
-test("the tab names a thread page without its message, before and after the session ends", async (_t, journey) => {
-  const { web, page } = await launch(journey);
+test("the tab names a thread page without its message, before and after the session ends", async (t, browser) => {
+  const { web, page } = await signedInPage(t, browser);
   await page.goto(`${web.origin}/threads/new`);
   await page.getByLabel("Message").fill("Call the dentist");
   await page.getByRole("button", { name: "Send" }).click();

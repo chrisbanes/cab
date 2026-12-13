@@ -17,6 +17,12 @@ work; cab keeps track of who's responsible and what happens next.
 > routine, a mail triage routine and a Haze coding task through the Inbox. The npm release
 > and the Haze cutover are still to come.
 
+> **The assistant is now its own program.** `cab-assistant`, in [`assistant/`](assistant/),
+> is what this repository builds, tests and releases
+> ([ADR-1042](docs/adr/1042-assistant-own-modules-and-database.md)). The task service
+> described below lives on in `src/`, `web/` and `test/` as reference only; it is no
+> longer built, tested or released.
+
 [Follow the roadmap](https://github.com/chrisbanes/cab/issues/1799) ·
 [Current status](#where-it-stands) · [Development](#development)
 
@@ -114,15 +120,15 @@ owns delivery scope and status.
   composer, retained search and Settings complete it. The operator listener requires
   the built web bundle; legacy HTML pages/forms return not-found, and old `/app/*`
   addresses permanently redirect to the same path at the root.
-- **Subject threads.** New thread starts a conversation from one message without
-  choosing a project or agent: the built-in project's default agent takes it as an
-  ordinary task, and the thread shows the message, the work's status and the agent's
-  reply, and reads the same after a restart. It uses the first versioned
-  [assistant API](docs/design/assistant-api.md), which other clients can call with an
-  operator credential. Threads lists one row per thread with its count of open
-  decisions; Today shows each question an agent asked as its own decision, answered or
-  dismissed on its own, beside the latest replies to read. The task Inbox stays the
-  home page. Follow-up messages, snooze, archive and watches from
+- **Subject threads.** `cab-assistant` serves its own web app and the
+  [assistant API](docs/design/assistant-api.md) from its own data directory and
+  database. New thread starts a conversation from one message; the one configured
+  Claude or Codex agent takes it as a task, and the thread shows the message, the
+  work's status and the agent's reply, and reads the same after a restart. Other
+  clients call the API with a bearer credential. Threads lists one row per thread with
+  its count of open decisions; Today, the home page, shows each question an agent asked
+  as its own decision, answered or dismissed on its own, beside the latest replies to
+  read. Follow-up messages, snooze, archive and watches from
   [ADR-1041](docs/adr/1041-subject-threads-and-decisions.md) are not built yet.
 - **Draft with lead.** In the task composer, a rough idea goes to the project lead,
   who reads the project's linked repositories in a throwaway copy with network off
@@ -324,25 +330,19 @@ npm ci
 npm run check
 ```
 
-The checks cover types, lint, formatting, compilation and tests, including the
-operator's browser tests. `npm run test:fixture-preflight` checks writable temporary
-storage, real listeners, browser cleanup and evidence from an expected assertion
-failure. Set `CAB_TEST_EVIDENCE_DIR` to an absolute, dedicated directory to
-retain bounded synthetic screenshots, phase manifests and allowlisted diagnostic
-logs. Test deadlines end waiting; they do not prove execution termination or
-complete cleanup. Live runtime qualification is a separate, explicit step.
+The checks cover types, lint, formatting, compilation and the assistant's tests,
+including its Chromium browser tests. `npm run build` compiles `cab-assistant` and its
+web app into `dist/assistant`. To run it:
 
-`npm run build` compiles the service and the self-contained React operator assets
-into `dist/operator`. The production `operator` command serves `/` and the
-same-origin `/api/operator` JSON from its existing listener; no frontend server is
-needed. The interface uses locally owned shadcn/ui components, Dark / Neutral /
-Default tokens and self-hosted Geist and Geist Mono. The
-[foundation contract](docs/design/ui02-foundation.md) records its projection and
-receipt boundary.
+```sh
+npm run assistant -- password          # set the sign-in password, read from stdin
+npm run assistant -- serve             # http://127.0.0.1:8788
+```
 
-See the [development reference](docs/development.md) for commands and service
-contracts, or the [macOS operations guide](docs/operations/standalone-macos.md) for
-authentication, service management and backups.
+The data directory defaults to `~/.cab-assistant`. Its `config.json` names the agent,
+for example `{"agent": {"runtime": "claude"}}`, and any secrets passed to it, which
+every read redacts. `cab-assistant credential issue --name NAME --scope read-write`
+issues a bearer credential for another client.
 
 ## Read further
 

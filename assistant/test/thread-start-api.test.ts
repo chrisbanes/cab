@@ -1,38 +1,27 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
-import { builtInProject } from "../../src/core/project-names.js";
+import {
+  ApiError as OperatorApiError,
+  type AssistantAccess,
+  type TaskExclusions,
+} from "../server/assistant.js";
 import {
   assistantThreadResponseSchema,
   type AssistantThreadResponse,
-} from "../../src/operator/assistant-contracts.js";
-import type {
-  AssistantAccess,
-  TaskExclusions,
-} from "../../src/standalone/assistant.js";
-import { OperatorApiError } from "../../src/standalone/operator-api.js";
+} from "../server/contracts.js";
 import {
-  configureBuiltInAgent,
-  pauseBuiltIn,
-  ReplyingFixtureRuntime,
+  createFixture,
+  runsOf,
   sessionClient,
+  until,
   untilTaskWorkSettles,
-} from "../fixtures/assistant.js";
-import { createOperatorFixture } from "../fixtures/operator-web.js";
-import { databaseOf } from "../fixtures/service-internals.js";
-import { until } from "../fixtures/until.js";
+} from "./fixtures.js";
 
 const threads = "/api/assistant/v1/threads";
 
 async function started(t: { after: (fn: () => unknown) => void }) {
-  const fixture = await createOperatorFixture(
-    undefined,
-    undefined,
-    {},
-    () => new ReplyingFixtureRuntime(),
-  );
-  t.after(() => fixture.close());
-  configureBuiltInAgent(fixture.service);
+  const fixture = await createFixture(t);
   const web = await fixture.startWeb();
   return { fixture, web, client: await sessionClient(web) };
 }
@@ -41,18 +30,15 @@ async function thread(response: Response): Promise<AssistantThreadResponse> {
   return assistantThreadResponseSchema.parse(await response.json());
 }
 
-/** Rows a start writes: threads, messages and built-in project tasks. */
+/** Rows a start writes: threads, messages and tasks. */
 function counts(fixture: Awaited<ReturnType<typeof started>>["fixture"]) {
-  const db = databaseOf(fixture.service);
-  const count = (sql: string, ...values: string[]) =>
-    Number((db.prepare(sql).get(...values) as { n: number }).n);
+  const db = fixture.db;
+  const count = (sql: string) =>
+    Number((db.prepare(sql).get() as { n: number }).n);
   return {
-    threads: count("SELECT count(*) AS n FROM assistant_threads"),
-    messages: count("SELECT count(*) AS n FROM assistant_messages"),
-    tasks: count(
-      "SELECT count(*) AS n FROM domain_tasks WHERE projectId = ?",
-      builtInProject.id,
-    ),
+    threads: count("SELECT count(*) AS n FROM threads"),
+    messages: count("SELECT count(*) AS n FROM messages"),
+    tasks: count("SELECT count(*) AS n FROM tasks"),
   };
 }
 
@@ -89,12 +75,10 @@ test("a request sent twice starts one thread and task, and its reply reads the s
   assert.equal(opened.messages[0]?.taskId, taskId);
   assert.deepEqual(counts(fixture), { threads: 1, messages: 1, tasks: 1 });
 
-  // The built-in project's default agent runs it once, under the existing runtime rules.
+  // The configured agent runs it once.
   await until(() => fixture.runtime.turns === 1);
   assert.equal(fixture.runtime.prompts.length, 1);
-  const runId = fixture.service
-    .turnRequests()
-    .find((request) => request.taskId === taskId)?.workId;
+  const runId = runsOf(fixture, taskId)[0];
   assert.ok(runId);
   assert.equal(
     (await thread(await client.get(`${threads}/${opened.id}`))).thread.tasks[0]
@@ -114,9 +98,8 @@ test("a request sent twice starts one thread and task, and its reply reads the s
   );
   assert.deepEqual(counts(fixture), { threads: 1, messages: 1, tasks: 1 });
 
-  pauseBuiltIn(fixture.service);
   fixture.runtime.reply(1, "The Station Hotel has a room at 120.");
-  await untilTaskWorkSettles(fixture.service, taskId);
+  await untilTaskWorkSettles(fixture, taskId);
   const replied = (await thread(await client.get(`${threads}/${opened.id}`)))
     .thread;
   assert.deepEqual(
@@ -127,16 +110,12 @@ test("a request sent twice starts one thread and task, and its reply reads the s
     ],
   );
   assert.equal(new Set(replied.messages.map((m) => m.id)).size, 2);
-  // The lead's turn ended without finishing the task, so cab may queue its next run.
   assert.deepEqual(replied.tasks[0]?.runs[0], { id: runId, status: "done" });
   // Reading again records no second reply for the run.
   assert.deepEqual(
     (await thread(await client.get(`${threads}/${opened.id}`))).thread.messages,
     replied.messages,
   );
-
-  // The task stays ordinary project work.
-  assert.equal((await client.get(`/api/operator/tasks/${taskId}`)).status, 200);
 
   // Restart on the same data directory; a new session reads identical history.
   await web.close();
@@ -189,7 +168,7 @@ test("assistant operations refuse unauthenticated, cross-site, read-only and inv
     { commandId: "not-a-uuid", text: "Plan" },
     { commandId: randomUUID(), text: "   " },
     { commandId: randomUUID(), text: "x".repeat(16001) },
-    { commandId: randomUUID(), text: "Plan", projectId: builtInProject.id },
+    { commandId: randomUUID(), text: "Plan", projectId: randomUUID() },
   ])
     assert.deepEqual(await code(await client.post(threads, invalid)), [
       400,
@@ -215,7 +194,7 @@ test("assistant operations refuse unauthenticated, cross-site, read-only and inv
     ]);
 
   // Credentials: reading needs read scope, starting needs read-write.
-  const credentials = fixture.service.operatorCredentials();
+  const credentials = fixture.service.credentials;
   const bearer = (token: string) => ({ authorization: `Bearer ${token}` });
   const reader = credentials.issue({ name: "reader", scope: "read" }).token;
   const writer = credentials.issue({
@@ -254,35 +233,7 @@ test("assistant operations refuse unauthenticated, cross-site, read-only and inv
   assert.deepEqual(counts(fixture), { threads: 2, messages: 2, tasks: 2 });
 });
 
-test("a database from before subject threads gains them on start and keeps its project work", async (t) => {
-  const { fixture, web } = await started(t);
-  const taskId = randomUUID();
-  await fixture.service.domain().execute({
-    type: "task.create",
-    actor: "operator",
-    key: randomUUID(),
-    projectId: builtInProject.id,
-    taskId,
-    title: "Earlier work",
-    outcome: "Kept",
-  });
-  await web.close();
-  await fixture.reopen();
-  // As written by a release without the assistant tables.
-  databaseOf(fixture.service).exec(
-    "DROP TABLE assistant_messages; DROP TABLE assistant_threads",
-  );
-  await fixture.reopen();
-  const fresh = await sessionClient(await fixture.startWeb());
-  assert.equal((await fresh.get(`/api/operator/tasks/${taskId}`)).status, 200);
-  const created = await fresh.post(threads, {
-    commandId: randomUUID(),
-    text: "After the upgrade",
-  });
-  assert.equal(created.status, 201);
-});
-
-/** Starts a thread whose task runs once and replies `reply`, leaving the project paused. */
+/** Starts a thread whose task runs once and replies `reply`. */
 async function repliedThread(
   setup: Awaited<ReturnType<typeof started>>,
   text: string,
@@ -294,9 +245,8 @@ async function repliedThread(
     .thread;
   const taskId = opened.tasks[0]!.id;
   await until(() => fixture.runtime.turns === 1);
-  pauseBuiltIn(fixture.service);
   fixture.runtime.reply(1, reply);
-  await untilTaskWorkSettles(fixture.service, taskId);
+  await untilTaskWorkSettles(fixture, taskId);
   return { commandId, threadId: opened.id, taskId };
 }
 
@@ -308,14 +258,14 @@ test("a reply a crash kept from being recorded is recorded at the next start, ne
     "Check the train",
     "On time.",
   );
-  const db = databaseOf(fixture.service);
+  const db = fixture.db;
   const runId = (
-    db
-      .prepare("SELECT runId FROM assistant_messages WHERE author = 'agent'")
-      .get() as { runId: string }
+    db.prepare("SELECT runId FROM messages WHERE author = 'agent'").get() as {
+      runId: string;
+    }
   ).runId;
   // As if the service stopped between completing the run and recording its reply.
-  db.prepare("DELETE FROM assistant_messages WHERE author = 'agent'").run();
+  db.prepare("DELETE FROM messages WHERE author = 'agent'").run();
   const read = (await thread(await client.get(`${threads}/${threadId}`)))
     .thread;
   assert.deepEqual(
@@ -348,16 +298,7 @@ test("thread reads and replays redact with the current exclusions and withhold w
     `Opened with ${secret}.`,
   );
   // The secret becomes private only after both messages were stored.
-  const domain = fixture.service.domain();
-  const profileId = String(domain.project(builtInProject.id).leadProfileId);
-  domain.execute({
-    type: "profile.configure",
-    actor: "operator",
-    key: randomUUID(),
-    profileId,
-    expectedVersion: Number(domain.profile(profileId).version),
-    instructions: secret,
-  });
+  await fixture.secret(secret);
   const bodies = [
     await (await client.get(`${threads}/${threadId}`)).text(),
     await (
@@ -375,8 +316,8 @@ test("thread reads and replays redact with the current exclusions and withhold w
   }
 
   // Text too long to show safely is withheld, not a failed read.
-  databaseOf(fixture.service)
-    .prepare("UPDATE assistant_messages SET text = ? WHERE author = 'agent'")
+  fixture.db
+    .prepare("UPDATE messages SET text = ? WHERE author = 'agent'")
     .run("x".repeat(70000));
   const long = await client.get(`${threads}/${threadId}`);
   assert.equal(long.status, 200);
@@ -385,8 +326,8 @@ test("thread reads and replays redact with the current exclusions and withhold w
     ["Open the [redacted]", null],
   );
   // A withheld first message withholds the title it would give.
-  databaseOf(fixture.service)
-    .prepare("UPDATE assistant_messages SET text = ? WHERE author = 'operator'")
+  fixture.db
+    .prepare("UPDATE messages SET text = ? WHERE author = 'operator'")
     .run("y".repeat(70000));
   assert.equal(
     (await thread(await client.get(`${threads}/${threadId}`))).thread.title,
@@ -397,7 +338,6 @@ test("thread reads and replays redact with the current exclusions and withhold w
 test("no read shows a fragment of a value made private after a thread started", async (t) => {
   const setup = await started(t);
   const { fixture, client } = setup;
-  pauseBuiltIn(fixture.service);
   // Letters outside hex, so no identifier in a response can match a fragment by chance.
   const token = () =>
     Array.from(
@@ -435,36 +375,22 @@ test("no read shows a fragment of a value made private after a thread started", 
     ],
   );
 
-  // Each becomes private only now, as its own profile's instructions.
-  for (const { secret } of cases)
-    fixture.service.domain().execute({
-      type: "profile.create",
-      actor: "operator",
-      key: randomUUID(),
-      profileId: randomUUID(),
-      name: `Private ${secret.slice(0, 4)}`,
-      instructions: secret,
-      capabilities: "Coordination",
-    });
+  // Each becomes private only now, as a secret passed to the agent.
+  await fixture.secret(...cases.map(({ secret }) => secret));
   const fragments = [long, lineOne, lineTwo, short].flatMap((value) =>
     Array.from({ length: value.length - 7 }, (_, i) => value.slice(i, i + 8)),
   );
   const shared = await Promise.all(
-    [
-      "/api/operator/task-list",
-      "/api/operator/inbox",
-      "/api/operator/workspace",
-    ].map(async (path) => ({
-      path,
-      body: await (await client.get(path)).text(),
-    })),
+    ["/api/assistant/v1/inbox", "/api/assistant/v1/today"].map(
+      async (path) => ({
+        path,
+        body: await (await client.get(path)).text(),
+      }),
+    ),
   );
   for (const [index, { commandId, text, opened }] of opens.entries()) {
     const taskId = opened.tasks[0]?.id ?? "";
-    const task = await client.get(`/api/operator/tasks/${taskId}`);
-    assert.equal(task.status, 200);
     const bodies = [
-      { path: "task", body: await task.text() },
       {
         path: "thread",
         body: await (await client.get(`${threads}/${opened.id}`)).text(),
@@ -479,11 +405,13 @@ test("no read shows a fragment of a value made private after a thread started", 
       for (const fragment of fragments)
         assert.ok(!body.includes(fragment), `${path} of case ${index}`);
     // Only a message that is already a whole title is the task's title.
-    assert.match(
-      bodies[0]?.body ?? "",
-      index === 2
-        ? /"title":"Open gate \[redacted\]"/
-        : /"title":"Thread request"/,
+    assert.equal(
+      (
+        fixture.db
+          .prepare("SELECT title FROM tasks WHERE id = ?")
+          .get(taskId) as { title: string }
+      ).title,
+      index === 2 ? text : "Thread request",
     );
   }
 });
@@ -498,11 +426,10 @@ test("a run whose final answer was omitted adds no reply, even after an earlier 
   ).thread;
   const taskId = opened.tasks[0]?.id ?? "";
   await until(() => fixture.runtime.turns === 1);
-  pauseBuiltIn(fixture.service);
   const before = (await thread(await client.get(`${threads}/${opened.id}`)))
     .thread.tasks[0]?.status;
   fixture.runtime.reply(1, "Working on it.", { omitted: "size-limit" });
-  await untilTaskWorkSettles(fixture.service, taskId);
+  await untilTaskWorkSettles(fixture, taskId);
   const read = (await thread(await client.get(`${threads}/${opened.id}`)))
     .thread;
   assert.deepEqual(
@@ -517,8 +444,6 @@ test("a run whose final answer was omitted adds no reply, even after an earlier 
 /** Direct access for a thread that asks no questions. */
 const access = (exclusions: TaskExclusions): AssistantAccess => ({
   exclusions,
-  question: () => Promise.reject(new Error("No question was asked")),
-  coordination: () => assert.fail("No decision command runs"),
 });
 
 test("a run that completes during a read is shown with its reply or as still running, never done without it", async (t) => {
@@ -530,13 +455,12 @@ test("a run that completes during a read is shown with its reply or as still run
   ).thread;
   const taskId = opened.tasks[0]?.id ?? "";
   await until(() => fixture.runtime.turns === 1);
-  pauseBuiltIn(fixture.service);
-  const read = await fixture.service.assistant().read(
+  const read = await fixture.service.assistant.read(
     opened.id,
     access(async () => {
       // The run finishes and records its reply while the read prepares exclusions.
       fixture.runtime.reply(1, "All tidy.");
-      await untilTaskWorkSettles(fixture.service, taskId);
+      await untilTaskWorkSettles(fixture, taskId);
       return [];
     }),
   );
@@ -549,7 +473,7 @@ test("a run that completes during a read is shown with its reply or as still run
 
 test("a thread created but not shown answers outcome-unknown, and a replay returns it", async (t) => {
   const { fixture } = await started(t);
-  const assistant = fixture.service.assistant();
+  const assistant = fixture.service.assistant;
   const input = { commandId: randomUUID(), text: "Book the table" };
   const limit = async (): Promise<readonly string[]> => {
     throw new OperatorApiError(503, "redaction-limit");
@@ -574,7 +498,7 @@ test("a thread created but not shown answers outcome-unknown, and a replay retur
 
 test("a credential revoked while the request body uploads starts nothing", async (t) => {
   const { fixture, web } = await started(t);
-  const credentials = fixture.service.operatorCredentials();
+  const credentials = fixture.service.credentials;
   const issued = credentials.issue({ name: "writer", scope: "read-write" });
   const body = JSON.stringify({ commandId: randomUUID(), text: "Slow upload" });
   let finish!: () => void;

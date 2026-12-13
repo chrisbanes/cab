@@ -22,7 +22,7 @@ import {
 import { createServer } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
 const run = promisify(execFile);
@@ -32,7 +32,7 @@ const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
 export const launcher = `#!/bin/sh
 root=$(cd -- "$(dirname -- "$0")/.." && pwd -P) || exit 1
-exec "$root/node/bin/node" "$root/dist/src/cli/main.js" "$@"
+exec "$root/node/bin/node" "$root/dist/assistant/server/cli.js" "$@"
 `;
 
 /** The single SHASUMS256.txt hash for exactly `fileName`, or throw. */
@@ -244,8 +244,8 @@ async function build(commit, out) {
     const name = `${basename(pkg.name)}-${pkg.version}-${PLATFORM}`;
     const release = join(partial, name);
     for (const path of [
-      "dist/src",
-      "dist/operator",
+      "dist/assistant/server",
+      "dist/assistant/public",
       "node_modules",
       "package.json",
       "package-lock.json",
@@ -258,7 +258,9 @@ async function build(commit, out) {
     for (const path of ["bin/node", "LICENSE"])
       await cp(join(node.nodeDirectory, path), join(release, "node", path));
     await mkdir(join(release, "bin"));
-    await writeFile(join(release, "bin/cab"), launcher, { mode: 0o755 });
+    await writeFile(join(release, "bin/cab-assistant"), launcher, {
+      mode: 0o755,
+    });
     const manifest = `${JSON.stringify(
       {
         schema: "cab.release/v1",
@@ -301,9 +303,8 @@ ${
   out
     ? ""
     : `Start:
-  CAB_OPERATOR_AUTH_FILE="${root}/auth/operator-auth.json" \\
-  CAB_OPERATOR_ORIGIN=http://127.0.0.1:8787 \\
-  "${releaseRoot}/node/bin/node" "${releaseRoot}/dist/src/standalone/cli.js" operator "${root}/data" 8787
+  "${releaseRoot}/bin/cab-assistant" password --data-dir "${root}/data"
+  "${releaseRoot}/bin/cab-assistant" serve --data-dir "${root}/data"
 `
 }`);
   } catch (error) {
@@ -336,27 +337,7 @@ async function freePort() {
   return port;
 }
 
-export const fakeCodex = [
-  "import { createInterface } from 'node:readline';",
-  "const write = (message) => process.stdout.write(JSON.stringify(message) + '\\n');",
-  "for await (const line of createInterface({ input: process.stdin })) {",
-  "  const message = JSON.parse(line);",
-  "  if (message.method === 'initialize') write({ id: message.id, result: {} });",
-  "  else if (message.method === 'account/read') write({ id: message.id, result: { account: { type: 'chatgpt' } } });",
-  "  else if (message.method === 'config/read') write({ id: message.id, result: { config: { approval_policy: 'never', sandbox_mode: 'workspace-write' } } });",
-  "}",
-].join("\n");
-
-/**
- * Wait for the service to serve /, then one of its assets. Every request is
- * bounded so a stalled response cannot keep verify (and the service) alive.
- */
-export async function checkOperatorUi(
-  origin,
-  child,
-  deadline,
-  requestMs = 5000,
-) {
+export async function checkWebApp(origin, child, deadline, requestMs = 5000) {
   const html = await waitForApp(origin, child, deadline, requestMs);
   const asset = html.match(/\/assets\/[^"']+/)?.[0];
   if (
@@ -367,34 +348,8 @@ export async function checkOperatorUi(
       })
     ).status !== 200
   )
-    throw new Error(`Operator UI asset ${asset} was not served`);
-  await checkServiceWorker(origin, requestMs);
+    throw new Error(`Web app asset ${asset} was not served`);
   return asset;
-}
-
-/**
- * The push worker is optional to the service (a build without one serves a 404), so a release
- * that lost it would otherwise pass: it must be served as JavaScript, uncached, at / scope.
- */
-async function checkServiceWorker(origin, requestMs) {
-  const response = await fetch(`${origin}/service-worker.js`, {
-    signal: AbortSignal.timeout(requestMs),
-  });
-  const problem =
-    response.status !== 200
-      ? `status ${response.status}`
-      : !/^text\/javascript/.test(response.headers.get("content-type") ?? "")
-        ? "a non-JavaScript content type"
-        : response.headers.get("cache-control") !== "no-store"
-          ? "a cacheable response"
-          : ![null, "/"].includes(
-                response.headers.get("service-worker-allowed"),
-              )
-            ? "an unexpected scope"
-            : !(await response.text()).includes('addEventListener("push"')
-              ? "no push handler"
-              : undefined;
-  if (problem) throw new Error(`/service-worker.js was served with ${problem}`);
 }
 
 async function waitForApp(origin, child, deadline, requestMs) {
@@ -464,7 +419,7 @@ async function verify(tarballPath) {
       temp,
       node,
       root: release,
-      cab: join(release, "bin/cab"),
+      cab: join(release, "bin/cab-assistant"),
       version: manifest.version,
       isolatedPath: true,
     });
@@ -477,25 +432,16 @@ async function verify(tarballPath) {
 }
 
 /**
- * Run the service from `root` on `node` with a generated fake `codex`, check its operator
- * UI and `cab --version`, and stop it. `isolatedPath` also requires that no `node` is on
- * the PATH, as for a release that bundles its own.
+ * Run the assistant from `root` on `node`, check its web app and `cab-assistant --version`,
+ * and stop it. `isolatedPath` also requires that no `node` is on the PATH, as for a release
+ * that bundles its own.
  */
 async function serveAndCheck({ temp, node, root, cab, version, isolatedPath }) {
   const home = join(temp, "home");
-  const codexDir = join(temp, "codex-bin");
   const data = join(temp, "data");
-  const authFile = join(temp, "auth/operator-auth.json");
-  for (const dir of [home, codexDir, dirname(authFile)])
-    await mkdir(dir, { mode: 0o700 });
-  await writeFile(join(codexDir, "fake-codex.mjs"), fakeCodex);
-  await writeFile(
-    join(codexDir, "codex"),
-    `#!/bin/sh\nexec "${node}" "${join(codexDir, "fake-codex.mjs")}" "$@"\n`,
-    { mode: 0o755 },
-  );
+  await mkdir(home, { mode: 0o700 });
   const env = {
-    PATH: `${codexDir}${isolatedPath ? "" : `:${dirname(node)}`}:/usr/bin:/bin:/usr/sbin:/sbin`,
+    PATH: `${isolatedPath ? "" : `${dirname(node)}:`}/usr/bin:/bin:/usr/sbin:/sbin`,
     HOME: home,
   };
   if (isolatedPath) {
@@ -509,36 +455,34 @@ async function serveAndCheck({ temp, node, root, cab, version, isolatedPath }) {
       throw new Error("node must not be on the verification PATH");
   }
   const versionLine = (await run(cab, ["--version"], { env })).stdout;
-  if (versionLine !== `cab ${version}\n`)
-    throw new Error(`cab --version printed ${JSON.stringify(versionLine)}`);
+  if (versionLine !== `cab-assistant ${version}\n`)
+    throw new Error(
+      `cab-assistant --version printed ${JSON.stringify(versionLine)}`,
+    );
 
-  const password = randomBytes(24).toString("hex");
-  await run(
-    node,
-    [
-      "--input-type=module",
-      "-e",
-      `const { OperatorAuth } = await import(${JSON.stringify(pathToFileURL(join(root, "dist/src/standalone/operator-auth.js")).href)});
-await OperatorAuth.initialize(process.env.AUTH_FILE, process.env.PASSWORD);`,
-    ],
-    { env: { ...env, AUTH_FILE: authFile, PASSWORD: password } },
-  );
+  const setPassword = spawn(cab, ["password", "--data-dir", data], {
+    env,
+    stdio: ["pipe", "ignore", "inherit"],
+  });
+  setPassword.stdin.end(randomBytes(24).toString("hex"));
+  const [code] = await once(setPassword, "exit");
+  if (code !== 0) throw new Error(`cab-assistant password exited ${code}`);
   const port = await freePort();
   const origin = `http://127.0.0.1:${port}`;
   const child = spawn(
     node,
-    [join(root, "dist/src/standalone/cli.js"), "operator", data, String(port)],
-    {
-      env: {
-        ...env,
-        CAB_OPERATOR_AUTH_FILE: authFile,
-        CAB_OPERATOR_ORIGIN: origin,
-      },
-      stdio: ["ignore", "inherit", "inherit"],
-    },
+    [
+      join(root, "dist/assistant/server/cli.js"),
+      "serve",
+      "--data-dir",
+      data,
+      "--port",
+      String(port),
+    ],
+    { env, stdio: ["ignore", "inherit", "inherit"] },
   );
   try {
-    const asset = await checkOperatorUi(origin, child, Date.now() + 120_000);
+    const asset = await checkWebApp(origin, child, Date.now() + 120_000);
     return { origin, asset };
   } finally {
     if (child.exitCode === null && child.signalCode === null) {
@@ -688,7 +632,7 @@ async function verifyNpm(tarballPath) {
       temp,
       node: realpathSync(process.execPath),
       root,
-      cab: join(prefix, "bin/cab"),
+      cab: join(prefix, "bin/cab-assistant"),
       version: record.version,
       isolatedPath: false,
     });

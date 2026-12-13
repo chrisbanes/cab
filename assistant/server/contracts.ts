@@ -1,8 +1,5 @@
 import { z } from "zod";
-import {
-  questionAnswersSchema,
-  questionFormSchema,
-} from "../core/question-forms.js";
+import { questionAnswersSchema, questionFormSchema } from "./questions.js";
 
 /** Assistant API v1 (docs/design/assistant-api.md): subject threads, shared by the service and clients. */
 export const assistantApiVersion = 1;
@@ -203,3 +200,62 @@ export const assistantDecisionResponseSchema = z
 export type AssistantDecisionResponse = z.infer<
   typeof assistantDecisionResponseSchema
 >;
+
+/** The error body every refusal uses: `{error: {code, message, fieldPaths?}}`. */
+export const apiErrorCodeSchema = z.enum([
+  "unauthenticated",
+  "forbidden",
+  "not-found",
+  "method-not-allowed",
+  "invalid-input",
+  "unsupported-media",
+  "body-too-large",
+  "conflict",
+  "unavailable",
+  "redaction-limit",
+  "command-outcome-unknown",
+  "credential-invalid",
+  "insufficient-scope",
+]);
+export type ApiErrorCode = z.infer<typeof apiErrorCodeSchema>;
+export const apiErrorSchema = z
+  .object({
+    error: z
+      .object({
+        code: apiErrorCodeSchema,
+        message: z.string().max(256),
+        fieldPaths: z.array(z.string().max(128)).optional(),
+      })
+      .strict(),
+  })
+  .strict();
+
+/** The browser session a page holds: whether it is signed in, and its CSRF token. */
+export const sessionSchema = z
+  .object({
+    authenticated: z.boolean(),
+    csrfToken: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
+  })
+  .strict();
+export type Session = z.infer<typeof sessionSchema>;
+
+export const credentialScopeSchema = z.enum(["read", "read-write"]);
+export const credentialIssueRequestSchema = z
+  .object({
+    name: z
+      .string()
+      .min(1)
+      .max(64)
+      .refine(
+        (value) =>
+          ![...value].some(
+            (c) => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127,
+          ),
+      ),
+    scope: credentialScopeSchema,
+    expiresInDays: z.number().int().min(1).max(90).optional(),
+  })
+  .strict();
+/** Capture groups: credential id, secret. */
+export const CREDENTIAL_TOKEN_PATTERN =
+  /^ens_([0-9a-f-]{36})_([A-Za-z0-9_-]{43})$/;
