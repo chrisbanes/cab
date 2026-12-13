@@ -110,7 +110,8 @@ applied is indistinguishable from one Chris applied. Therefore:
 
 ## Escalation
 
-This overrides the skill's per-merge ask; every other escalation default stays. The
+This overrides the skill's per-merge ask; every other escalation default stays, except
+as [Review rounds](#review-rounds) sets out. The
 bot does not ask Chris before each merge of a PR it orchestrated. Chris's standing
 merge grant, given in the current lead thread and verified there as Chris's own
 original message, authorizes the bot to merge an orchestrated task PR at its verified
@@ -134,9 +135,41 @@ has landed for the PR's current head SHA. It has landed only when either:
 
 The summary comment exists while a review is still running and is reused across
 heads, so its presence alone does not count. Unresolved findings are review feedback
-the worker resolves before the head counts as ready.
+the worker fixes, or the bot or Chris decides, before the head counts as ready.
 
 Fallback: the 30-minute clock starts once independent `ship` and green required
 checks are both verified for that head SHA; a new head restarts the clock. After 30
 minutes without a landed Codex review, the bot may merge without it. The fallback
 waives only the Codex review, never the other merge gates.
+
+## Review rounds
+
+These extend the skill's review and tie-break rules, including Chris's rule that a
+tie-breaker decides after three counted rounds without `ship`.
+
+- If the fresh round that follows a tie-break decision is still `fix-first`, the bot
+  may allow one more bounded round rather than releasing with deferrals, rethinking or
+  asking Chris. It names the fixes, an exit rule and a fallback, and records the
+  decision in the ledger. It asks Chris only if that round fails, or if a fix would
+  change scope or a guarantee.
+- A finding that predates the PR and isn't a regression the PR introduced doesn't
+  block the merge. The reviewer defers it as non-blocking, so the head can still get
+  `ship`. The task lead lists it as a follow-up proposal. The bot files it as a
+  `needs-triage` issue under the skill's follow-ups workflow, through the follow-up
+  grant Chris gave in the lead thread and verified there as his own message. A
+  replacement lead thread needs a new grant. An
+  unresolved Codex connector finding at the final head still needs a fix, or a
+  decision from the bot or Chris.
+
+## Shared files
+
+- Tasks run at the same time only when their refined paths are disjoint. When paths
+  overlap, the bot holds the later task's `go` until the earlier one merges or is abandoned,
+  then sends a fresh base.
+- Edits to different sections of shared documentation (`docs/design/assistant-api.md`,
+  `README.md`, `CONTEXT.md`) don't count as overlap. Whichever PR merges second rebases
+  the doc.
+- A worker creates no shipped file before its path is approved. If one appears
+  early, the bot approves it after the fact only when no other active task's
+  refined paths include it. Otherwise the worker reverts it and the task lead
+  requests the path.
