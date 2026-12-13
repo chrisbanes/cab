@@ -1,0 +1,117 @@
+import { useCallback, useEffect } from "react";
+import type {
+  AssistantTaskStatus,
+  AssistantThread,
+} from "../../src/operator/assistant-contracts.js";
+import type { Session } from "../../src/operator/contracts.js";
+import type { AssistantClient } from "./assistant-api.js";
+import { ResourceStatus, StatusBadge } from "./components.js";
+import { useOperatorResource } from "./resource.js";
+import "./assistant.css";
+
+const pollMs = 2000;
+
+const statusLabels: Record<
+  AssistantTaskStatus,
+  { label: string; tone: "idle" | "warning" | "error" | "success" }
+> = {
+  queued: { label: "Queued", tone: "idle" },
+  running: { label: "Running", tone: "idle" },
+  waiting: { label: "Waiting", tone: "warning" },
+  done: { label: "Done", tone: "success" },
+  failed: { label: "Failed", tone: "error" },
+  cancelled: { label: "Cancelled", tone: "idle" },
+};
+
+/**
+ * One subject thread: each operator message, the status of the work it started and the
+ * agent's reply, in order. It rereads until the work settles, so a reply appears on its own.
+ */
+export function ThreadView({
+  client,
+  session,
+  threadId,
+  onTitle,
+}: {
+  client: AssistantClient;
+  session: Session;
+  threadId: string;
+  onTitle: (title: string | null) => void;
+}) {
+  const loader = useCallback(
+    async (signal: AbortSignal) =>
+      (await client.readThread(threadId, signal)).thread,
+    [client, threadId],
+  );
+  const { state, refresh, poll } = useOperatorResource<AssistantThread>(
+    `${session.csrfToken}:${threadId}`,
+    loader,
+  );
+  const thread = state.data;
+  // A lead can close its task before its turn ends, so a run still going may yet reply.
+  const settled = thread?.tasks.every(
+    (task) =>
+      ["done", "failed", "cancelled"].includes(task.status) &&
+      task.runs.every(
+        (run) => run.status === "done" || run.status === "failed",
+      ),
+  );
+  useEffect(() => {
+    if (settled) return;
+    const timer = setInterval(() => void poll(), pollMs);
+    return () => clearInterval(timer);
+  }, [poll, settled]);
+  useEffect(() => {
+    onTitle(thread?.title ?? null);
+  }, [onTitle, thread?.title]);
+  useEffect(() => () => onTitle(null), [onTitle]);
+
+  if (!thread)
+    return (
+      <ResourceStatus
+        state={state}
+        retry={() => void refresh()}
+        label="Thread messages"
+      />
+    );
+  const tasks = new Map(thread.tasks.map((task) => [task.id, task]));
+  // The work's status follows the message that started it.
+  const starters = new Map<string, string>();
+  for (const message of thread.messages)
+    if (message.author === "operator" && !starters.has(message.taskId))
+      starters.set(message.taskId, message.id);
+  return (
+    <ol className="thread-messages" aria-label="Messages">
+      {thread.messages.map((message) => {
+        const task = tasks.get(message.taskId);
+        const status =
+          task && starters.get(task.id) === message.id
+            ? statusLabels[task.status]
+            : undefined;
+        return (
+          <li
+            key={message.id}
+            className="thread-message"
+            data-author={message.author}
+          >
+            <p className="metadata muted">
+              {message.author === "operator" ? "You" : "Agent"}
+            </p>
+            {message.text === null ? (
+              <p className="body muted">
+                Withheld: cab can't show this message safely.
+              </p>
+            ) : (
+              <p className="body thread-message-text">{message.text}</p>
+            )}
+            {status && (
+              <p className="thread-message-status">
+                <StatusBadge tone={status.tone}>{status.label}</StatusBadge>
+              </p>
+            )}
+          </li>
+        );
+      })}
+    </ol>
+  );
+}

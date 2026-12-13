@@ -112,6 +112,31 @@ export function deletionOwnedSeedRows(i: DeletionSeedIdentity) {
     },
     {
       shared: true,
+      table: "assistant_threads",
+      values: {
+        id: "00000000-0000-4000-8000-00000000a501",
+        title: "fixture-title",
+        createdAt: 1,
+      },
+    },
+    {
+      shared: true,
+      table: "assistant_messages",
+      values: {
+        id: "00000000-0000-4000-8000-00000000a502",
+        subjectThreadId: "00000000-0000-4000-8000-00000000a501",
+        sequence: 1,
+        author: "operator",
+        text: "fixture-text",
+        taskId: "00000000-0000-4000-8000-00000000a503",
+        runId: null,
+        commandId: "00000000-0000-4000-8000-00000000a504",
+        payloadHash: "fixture-payloadHash",
+        createdAt: 1,
+      },
+    },
+    {
+      shared: true,
       table: "source_field_names",
       values: {
         provider: "github",

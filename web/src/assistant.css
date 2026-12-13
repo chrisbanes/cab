@@ -1,0 +1,41 @@
+/* Subject threads: the composer and one thread's messages, in a single reading column. */
+.thread-composer,
+.thread-messages {
+  display: grid;
+  gap: var(--space-16);
+  max-width: 720px;
+}
+
+.thread-composer-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.thread-messages {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.thread-message {
+  display: grid;
+  gap: var(--space-8);
+  padding: var(--space-16);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.thread-message[data-author="operator"] {
+  background: var(--raised);
+}
+
+.thread-message-text {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.thread-message-status {
+  margin: 0;
+}

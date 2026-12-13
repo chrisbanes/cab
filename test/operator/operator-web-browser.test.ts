@@ -227,6 +227,7 @@ for (const viewport of [
           .filter((href) => href !== `/projects/${builtInProject.id}`),
         [
           "/inbox",
+          "/threads/new",
           "/search",
           `/projects/${projectId}`,
           "/settings/projects/new",
