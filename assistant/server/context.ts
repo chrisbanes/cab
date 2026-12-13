@@ -1,5 +1,11 @@
-import { accessSync, constants, realpathSync, statSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import {
+  accessSync,
+  constants,
+  lstatSync,
+  realpathSync,
+  statSync,
+} from "node:fs";
+import { basename, dirname } from "node:path";
 import type { Database } from "./db.js";
 import { sanitizeText } from "./redaction.js";
 
@@ -30,54 +36,58 @@ export function literalPath(path: string): boolean {
 const absent = (error: unknown) =>
   (error as NodeJS.ErrnoException).code === "ENOENT";
 
-/** A directory's identity, or undefined when it does not exist; throws when it cannot be read. */
-function identity(path: string): string | undefined {
-  try {
-    const { dev, ino } = statSync(path);
-    return `${dev}:${ino}`;
-  } catch (error) {
-    if (absent(error)) return undefined;
-    throw error;
-  }
-}
-
-/** The real path of `path`, or of its nearest existing ancestor; throws on anything but absence. */
-function nearest(path: string): string {
-  for (let at = resolve(path); ; at = dirname(at))
-    try {
-      return realpathSync(at);
-    } catch (error) {
-      if (!absent(error) || dirname(at) === at) throw error;
-    }
-}
-
 /**
- * The identities of the existing directories that hold `path`, itself included: from its
- * nearest existing ancestor's real path up to the root, so links and case variants count.
+ * Where `path` is or would be once created, as a chain from the root: the identity of each
+ * directory of its nearest existing ancestor's real path, then each segment still missing.
+ * Links and case variants of existing directories resolve to the same identities. Missing
+ * segments are only names: they are compared case- and normalization-folded, so two names
+ * one case-insensitive volume would create as one directory never pass as different.
+ * Throws when the path cannot be resolved: a dangling link (a segment that exists but whose
+ * target does not), a `.` or `..` among the missing segments, or any error but absence.
  */
-function holders(path: string): Set<string> {
-  const found = new Set<string>();
-  for (let at = nearest(path); ; at = dirname(at)) {
-    const id = identity(at);
-    if (id) found.add(id);
-    if (dirname(at) === at) return found;
+function chain(path: string): string[] {
+  const missing: string[] = [];
+  let at = path;
+  let real: string;
+  for (;;)
+    try {
+      real = realpathSync(at);
+      break;
+    } catch (error) {
+      if (!absent(error)) throw error;
+      try {
+        lstatSync(at);
+      } catch (lstatError) {
+        if (!absent(lstatError)) throw lstatError;
+        const name = basename(at);
+        if (name === "." || name === ".." || dirname(at) === at) throw error;
+        missing.unshift(`/${name.normalize("NFC").toLowerCase()}`);
+        at = dirname(at);
+        continue;
+      }
+      throw new Error(`Dangling link: ${at}`);
+    }
+  const ids: string[] = [];
+  for (let dir = real; ; dir = dirname(dir)) {
+    const { dev, ino } = statSync(dir);
+    ids.unshift(`${dev}:${ino}`);
+    if (dirname(dir) === dir) break;
   }
+  return [...ids, ...missing];
 }
 
-/** Whether two directories share any: one is the other or holds it, by identity. */
+/** Whether two paths share a directory, as they are or would be: one is or holds the other. */
 function overlaps(a: string, b: string): boolean {
-  const ida = identity(a);
-  const idb = identity(b);
-  return (
-    (ida !== undefined && holders(b).has(ida)) ||
-    (idb !== undefined && holders(a).has(idb))
-  );
+  const [x, y] = [chain(a), chain(b)];
+  for (let i = 0; i < Math.min(x.length, y.length); i++)
+    if (x[i] !== y[i]) return false;
+  return true;
 }
 
 /**
- * Whether the configured wiki shares a directory with any of `dirs` by identity: it is one of
- * them, holds one or lies in one. A directory not yet created, the wiki included, is judged by
- * its nearest existing ancestor. A wiki or directory cab cannot resolve counts as overlapping.
+ * Whether the configured wiki shares a directory with any of `dirs`, as each is or would be
+ * once created: it is one of them, holds one or lies in one. A wiki or directory cab cannot
+ * resolve, a dangling link included, counts as overlapping.
  */
 export function wikiOverlaps(
   path: string | undefined,
@@ -85,8 +95,7 @@ export function wikiOverlaps(
 ): boolean {
   if (path === undefined) return false;
   try {
-    const wiki = nearest(path);
-    return dirs.some((dir) => overlaps(wiki, dir));
+    return dirs.some((dir) => overlaps(path, dir));
   } catch {
     return true;
   }

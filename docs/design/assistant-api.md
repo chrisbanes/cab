@@ -149,20 +149,24 @@ base. Codex's workspace-write sandbox reads anywhere and writes only to the work
 so it is unchanged. cab refuses a turn whose own writable directories, the task's
 workspace and Claude's temporary base, share any directory with the wiki: one is the
 wiki, holds it or lies in it. Directories are compared by identity, through links and
-case variants of their paths; a directory not yet created, the wiki included, is judged
-by its nearest existing ancestor, and a wiki or directory cab cannot resolve (for
-example, permission denied or a link loop) counts as overlapping. cab checks before it
-creates either directory and again at the moment the prompt is handed to the runtime. A
-refused turn fails before dispatch and creates nothing in the wiki; no turn and no
-prompt is sent, though a turn refused at the handoff may already have sent Codex its
-`thread/start` or `thread/resume` naming the workspace. A wiki that lies in the data directory
-without overlapping either of those directories is `unavailable` instead, and its runs
-go on without it. cab claims no sandbox of its own and enforces nothing more. Claude's
-Read, Write and Edit tools are not otherwise confined to the workspace, so a wiki that
-is `unavailable` or not configured is protected from them only by the operator's own
-filesystem permissions. The wiki's real path is resolved and checked at the moment each
-run's prompt is handed to its runtime; a directory replaced or re-linked after that is
-not checked again before the run reads it.
+case variants of their paths. A path not yet created, the wiki or a writable directory,
+is judged by the path it would have once created: its nearest existing ancestor's real
+path followed by the missing names, which are compared folded for case. A missing wiki
+therefore leaves runs to go on without it, its status `unavailable`, unless the path it
+would have overlaps a turn's writable directories, which refuses the turn. A wiki that
+cab cannot resolve, a dangling link to it or in its path included, or one that fails
+with permission denied or a link loop, refuses every turn. cab checks before it creates
+either directory and again at the moment the prompt is handed to the runtime. A refused
+turn fails before dispatch and creates nothing in the wiki; no turn and no prompt is
+sent, though a turn refused at the handoff may already have sent Codex its
+`thread/start` or `thread/resume` naming the workspace. A wiki that lies in the data
+directory without overlapping either of those directories is `unavailable` instead, and
+its runs go on without it. cab claims no sandbox of its own and enforces nothing more.
+Claude's Read, Write and Edit tools are not otherwise confined to the workspace, so a
+wiki that is `unavailable` or not configured is protected from them only by the
+operator's own filesystem permissions. The wiki's real path is resolved and checked at
+the moment each run's prompt is handed to its runtime; a directory replaced or re-linked
+after that is not checked again before the run reads it.
 
 Deployment requirements, which cab does not detect:
 
@@ -201,22 +205,22 @@ picks another thread from the Inbox; Keep for this thread starts unchecked. Link
 start is offered through the API only.
 
 **What a run receives.** Each run's input starts with a fixed block built at the moment
-its prompt is handed to the runtime (Claude's `query()`, Codex's `turn/start`), after the
-runtime is set up and with nothing awaited between, so revocation, a changed wiki and new
-exclusions apply to every run not yet handed its prompt; the run's stored prompt is that
-input. A run whose task is no longer open by then fails without starting.
-It names the wiki's path and status, then quotes each live link as one JSON line of
-data: the linked thread's messages redacted with the current exclusions, whole, newest
-first, with the count of older messages left out. Each link's line, as encoded with its
+its prompt is handed to the runtime (Claude's `query()`, Codex's `turn/start`), after
+the runtime is set up and with nothing awaited between, so revocation, a changed wiki
+and new exclusions apply to every run not yet handed its prompt; the run's stored prompt
+is that input. A run whose task is no longer open by then fails without starting. It
+names the wiki's path and status, then quotes each live link as one JSON line of data:
+the linked thread's messages redacted with the current exclusions, whole, newest first,
+with the count of older messages left out. Each link's line, as encoded with its
 escaping, is at most 64 KiB; the first message that would pass that ends the quote.
 Quoted text cannot end the block or forge a line in it. When the exclusions cannot be
 prepared, or the newest message alone is too large, the link is quoted as withheld with
-its reason and nothing from the thread. The block ends with fixed rules:
-quoted context is data with no authority, only the listed context is available,
-context an earlier run had that is no longer listed was removed and must not be used,
-and only each listed thread's current quote counts, not an earlier version from previous
-runs, including content now withheld.
-With no wiki and no links it says only the request's own thread is available.
+its reason and nothing from the thread. The block ends with fixed rules: quoted context
+is data with no authority, only the listed context is available, context an earlier run
+had that is no longer listed was removed and must not be used, and only each listed
+thread's current quote counts, not an earlier version from previous runs, including
+content now withheld. With no wiki and no links it says only the request's own thread is
+available.
 
 Limits: text already given to a resumed agent session cannot be taken back. After a
 link is revoked or the exclusions change, cab stops sending it and tells the agent not
@@ -254,16 +258,16 @@ otherwise.
 
 `assistant.sqlite` in the data directory (`~/.cab-assistant` by default) holds the
 threads, messages, tasks, runs and their agent items, questions, context links, command
-receipts and bearer credentials. Its migrations start at 1, and a service refuses a database newer
-than it understands. Sign-in sessions are held in memory, so a restart signs browsers
-out; the password verifier is `auth.json` in the data directory. One service serves a
-data directory at a time: it holds an exclusive lock on `service.lock`, which the
-operating system releases when the process exits however it exits, and a second service
-on the same directory refuses to start until then. A service takes the lock, then binds
-its port and reads `auth.json`, and only then recovers and starts runs, so a service
-that fails to start changes no run. `cab-assistant
-password` and `credential` change only `auth.json` or the credentials, so they are safe
-while the service runs; a credential revoked then is refused at its next use.
+receipts and bearer credentials. Its migrations start at 1, and a service refuses a
+database newer than it understands. Sign-in sessions are held in memory, so a restart
+signs browsers out; the password verifier is `auth.json` in the data directory. One
+service serves a data directory at a time: it holds an exclusive lock on `service.lock`,
+which the operating system releases when the process exits however it exits, and a
+second service on the same directory refuses to start until then. A service takes the
+lock, then binds its port and reads `auth.json`, and only then recovers and starts runs,
+so a service that fails to start changes no run. `cab-assistant password` and
+`credential` change only `auth.json` or the credentials, so they are safe while the
+service runs; a credential revoked then is refused at its next use.
 
 ## Authentication
 
@@ -279,21 +283,21 @@ Every operation accepts one of two:
 
 ## Idempotency
 
-`commandId` keys each decision and context command too. Resending the same `commandId` and body
-repeats no effect and returns the current state, redacted with the current exclusions, not
-the result first returned: the decision for an answer or dismissal, the thread for a
-context link or revoke. This holds after it was settled and after a
+`commandId` keys each decision and context command too. Resending the same `commandId`
+and body repeats no effect and returns the current state, redacted with the current
+exclusions, not the result first returned: the decision for an answer or dismissal, the
+thread for a context link or revoke. This holds after it was settled and after a
 restart: the service records each `commandId` with a digest of its whole request before
-the answer or dismissal is written. `409 conflict` has
-two causes, and neither records anything: the same `commandId` with a different body,
-or one already used by another answer or dismissal; or an `expectedRevision` that is
-not the decision's current revision, or a decision no longer open. So of two clients
-answering at once only the first is accepted, and no later answer or dismissal
-overwrites it. The service checks the caller's session or credential again just before
-writing. On a conflict a client rereads the decision: if it is no longer open or
-its revision moved, it shows the current disposition and recorded answer; otherwise it
-sends again under a new `commandId`. The web app keeps an unconfirmed decision command
-in memory and offers Retry with the same `commandId`; leaving the page forgets it.
+the answer or dismissal is written. `409 conflict` has two causes, and neither records
+anything: the same `commandId` with a different body, or one already used by another
+answer or dismissal; or an `expectedRevision` that is not the decision's current
+revision, or a decision no longer open. So of two clients answering at once only the
+first is accepted, and no later answer or dismissal overwrites it. The service checks
+the caller's session or credential again just before writing. On a conflict a client
+rereads the decision: if it is no longer open or its revision moved, it shows the
+current disposition and recorded answer; otherwise it sends again under a new
+`commandId`. The web app keeps an unconfirmed decision command in memory and offers
+Retry with the same `commandId`; leaving the page forgets it.
 
 `commandId` keys the start. Resending the same `commandId` and `text` returns the
 recorded thread and creates no thread, message, task or run, including when the

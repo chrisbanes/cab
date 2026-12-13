@@ -12,7 +12,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { type TestContext, test } from "node:test";
 import { PasswordAuth } from "../server/auth.js";
 import { ClaudeRuntime, permissionOptions } from "../server/claude.js";
@@ -1262,18 +1262,18 @@ test("a Claude turn whose temporary base would lie in the wiki is refused before
   );
 });
 
-test("a wiki cab cannot resolve refuses the Claude turn before query()", async (t) => {
+/** Starts a thread on a recorded Claude held at its executable lookup; `whileHeld` runs then. */
+async function heldClaudeTurn(
+  t: TestContext,
+  whileHeld: (at: { dataDir: string; workspace: string }) => Promise<unknown>,
+  options: { baseRoot?: string } = {},
+) {
   const dataDir = await dataDirectory(t);
-  const configure = (wiki?: string) =>
-    writeFile(
-      join(dataDir, "config.json"),
-      JSON.stringify({
-        agent: { runtime: "claude" },
-        ...(wiki ? { wiki } : {}),
-      }),
-    );
-  await configure();
-  const claude = recordedClaude();
+  await writeFile(
+    join(dataDir, "config.json"),
+    JSON.stringify({ agent: { runtime: "claude" } }),
+  );
+  const claude = recordedClaude(options);
   const { service, start, settled } = await serviceWith(
     t,
     dataDir,
@@ -1282,29 +1282,156 @@ test("a wiki cab cannot resolve refuses the Claude turn before query()", async (
   const held = gate();
   claude.holdNext(held.wait);
   const { taskId } = await start("Plan the trip");
-  const hidden = join(dataDir, "workspaces", taskId, "private");
+  const workspace = join(dataDir, "workspaces", taskId);
   try {
     await held.reached;
-    await mkdir(join(hidden, "wiki"), { recursive: true });
-    await configure(join(hidden, "wiki"));
-    // Resolving the wiki now fails with EACCES.
-    await chmod(hidden, 0o000);
-    held.release();
-    await settled(taskId);
+    await whileHeld({ dataDir, workspace });
   } finally {
     held.release();
-    await chmod(hidden, 0o700);
   }
-  assert.equal(claude.lookups(), 1);
-  assert.equal(claude.calls.length, 0);
-  const { state, dispatchedAt } = lastRun(service.db, taskId);
+  await settled(taskId);
+  return { claude, run: lastRun(service.db, taskId), workspace, dataDir };
+}
+
+/** Points `wiki` in the data directory's config at `path`. */
+const configureWiki = (dataDir: string, path: string) =>
+  writeFile(
+    join(dataDir, "config.json"),
+    JSON.stringify({ agent: { runtime: "claude" }, wiki: path }),
+  );
+
+test("a dangling wiki link is unresolvable: the Claude turn is refused before query(), and nothing is created at its target", async (t) => {
+  const side = await wikiDirectory(t);
+  const elsewhere = await wikiDirectory(t);
+  const cases: {
+    name: string;
+    wiki: (workspace: string) => Promise<{ path: string; target: string }>;
+  }[] = [
+    {
+      name: "a link into the task's workspace",
+      wiki: async (workspace) => {
+        const target = join(workspace, "notes");
+        await symlink(target, join(side, "wiki"));
+        return { path: join(side, "wiki"), target };
+      },
+    },
+    {
+      name: "a link as an intermediate segment",
+      wiki: async (workspace) => {
+        const target = join(workspace, "shelf");
+        await symlink(target, join(side, "shelf"));
+        return { path: join(side, "shelf", "wiki"), target };
+      },
+    },
+    {
+      name: "a link to an unrelated missing place",
+      wiki: async () => {
+        const target = join(elsewhere, "nowhere");
+        await symlink(target, join(side, "astray"));
+        return { path: join(side, "astray"), target };
+      },
+    },
+  ];
+  for (const { name, wiki } of cases) {
+    let target = "";
+    const { claude, run } = await heldClaudeTurn(
+      t,
+      async ({ dataDir, workspace }) => {
+        const made = await wiki(workspace);
+        target = made.target;
+        await configureWiki(dataDir, made.path);
+      },
+    );
+    assert.equal(claude.lookups(), 1, name);
+    assert.equal(claude.calls.length, 0, name);
+    assert.deepEqual(
+      { state: run.state, dispatchedAt: run.dispatchedAt },
+      { state: "failed", dispatchedAt: null },
+      name,
+    );
+    assert.equal(existsSync(target), false, name);
+  }
+});
+
+test("a missing wiki whose path would lie in the workspace or in Claude's base is refused before query()", async (t) => {
+  const inWorkspace = await heldClaudeTurn(t, ({ dataDir, workspace }) =>
+    configureWiki(dataDir, join(workspace, "notes", "wiki")),
+  );
+  assert.equal(inWorkspace.claude.calls.length, 0);
+  assert.equal(existsSync(join(inWorkspace.workspace, "notes")), false);
   assert.deepEqual(
-    { state, dispatchedAt },
+    {
+      state: inWorkspace.run.state,
+      dispatchedAt: inWorkspace.run.dispatchedAt,
+    },
+    { state: "failed", dispatchedAt: null },
+  );
+
+  const baseRoot = await wikiDirectory(t);
+  const inBase = await heldClaudeTurn(
+    t,
+    ({ dataDir, workspace }) =>
+      configureWiki(
+        dataDir,
+        join(
+          baseRoot,
+          `ens-${createHash("sha256").update(workspace).digest("hex").slice(0, 16)}`,
+          "wiki",
+        ),
+      ),
+    { baseRoot },
+  );
+  assert.equal(inBase.claude.lookups(), 1);
+  assert.equal(inBase.claude.calls.length, 0);
+  assert.deepEqual(await readdir(baseRoot), []);
+  assert.deepEqual(
+    { state: inBase.run.state, dispatchedAt: inBase.run.dispatchedAt },
     { state: "failed", dispatchedAt: null },
   );
 });
 
-test("a wiki not yet created is judged by its nearest existing directory: where workspaces would go it refuses runs, creating nothing; elsewhere runs go on without it", async (t) => {
+test("a wiki cab cannot resolve refuses the turn before anything reaches query()", async (t) => {
+  if (process.getuid?.() === 0) {
+    t.skip(
+      "root reads past a directory's permissions, so the wiki would resolve",
+    );
+    return;
+  }
+  // Outside every directory a turn writes: only failing to resolve it can refuse the turn.
+  const side = await wikiDirectory(t);
+  const hidden = join(side, "private");
+  await mkdir(join(hidden, "wiki"), { recursive: true });
+  const dataDir = await dataDirectory(t);
+  await configureWiki(dataDir, join(hidden, "wiki"));
+  const claude = recordedClaude();
+  const { service, start, settled } = await serviceWith(
+    t,
+    dataDir,
+    claude.runtime,
+  );
+  let locked = false;
+  try {
+    await chmod(hidden, 0o000);
+    locked = true;
+    const { threadId, taskId } = await start("Plan the trip");
+    await settled(taskId);
+    assert.equal(claude.calls.length, 0);
+    const { state, dispatchedAt } = lastRun(service.db, taskId);
+    assert.deepEqual(
+      { state, dispatchedAt },
+      { state: "failed", dispatchedAt: null },
+    );
+    assert.equal(
+      (await service.assistant.read(threadId, service.access())).thread.context
+        .wiki.status,
+      "unavailable",
+    );
+  } finally {
+    if (locked) await chmod(hidden, 0o700);
+  }
+});
+
+test("a missing wiki is judged by the path it would have: where workspaces would go it refuses runs, creating nothing; beside the data directory runs go on without it", async (t) => {
   const f = await createFixture(t);
   const wiki = join(f.dataDir, "workspaces");
   await f.configure({ agent: { runtime: "claude" }, wiki });
@@ -1328,14 +1455,18 @@ test("a wiki not yet created is judged by its nearest existing directory: where 
     "unavailable",
   );
 
-  const elsewhere = join(await wikiDirectory(t), "absent");
-  await f.configure({ agent: { runtime: "claude" }, wiki: elsewhere });
-  const later = await thread(f, "Plan the weekend");
-  const run = latest(f, later.taskId);
-  assert.ok(
-    run.prompt.includes(`Wiki: ${JSON.stringify(elsewhere)} cannot be read`),
-  );
-  assert.equal(run.wiki, undefined);
+  // A sibling of the data directory under their shared parent, as ~/wiki is beside ~/.cab.
+  const sibling = join(dirname(f.dataDir), `wiki-${randomUUID()}`);
+  for (const missing of [sibling, join(sibling, "notes")]) {
+    await f.configure({ agent: { runtime: "claude" }, wiki: missing });
+    const later = await thread(f, "Plan the weekend");
+    const run = latest(f, later.taskId);
+    assert.ok(
+      run.prompt.includes(`Wiki: ${JSON.stringify(missing)} cannot be read`),
+    );
+    assert.equal(run.wiki, undefined);
+  }
+  assert.equal(existsSync(sibling), false);
 });
 
 test("a wiki reached through a case variant of a directory a turn writes is unavailable", async (t) => {
