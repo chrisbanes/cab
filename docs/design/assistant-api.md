@@ -2,18 +2,20 @@
 
 The first versioned service operations for the
 [personal assistant](../adr/1041-subject-threads-and-decisions.md): start a subject
-thread and read it back. The web app uses them for New thread and the thread page;
-other clients use the same operations. Schemas live in
+thread, read it back, list threads, and answer or dismiss its decisions. The web app
+uses them for New thread, Threads, Today and the thread page; other clients use the
+same operations. Schemas live in
 [`src/operator/assistant-contracts.ts`](../../src/operator/assistant-contracts.ts),
 shared by the service and the web app. The service validates every request and
 parses every response against them before sending it.
 
-**Implemented:** starting a thread with one request, reading a thread, and recording
-each finished run's reply. **Planned:** follow-up messages in a thread
-([#1922](https://github.com/chrisbanes/cab/issues/1922)), Inbox rows and decisions
-([#1921](https://github.com/chrisbanes/cab/issues/1921)), listing and search
-([#1923](https://github.com/chrisbanes/cab/issues/1923)) and context links
-([#1925](https://github.com/chrisbanes/cab/issues/1925)).
+**Implemented:** starting a thread with one request, reading a thread, recording each
+finished run's reply, one Inbox row per thread, Today, and answering or dismissing
+decisions. **Planned:** follow-up messages in a thread
+([#1922](https://github.com/chrisbanes/cab/issues/1922)), paged listing and search
+([#1923](https://github.com/chrisbanes/cab/issues/1923)), archive and snooze
+([#1924](https://github.com/chrisbanes/cab/issues/1924)), approvals as decisions,
+and context links ([#1925](https://github.com/chrisbanes/cab/issues/1925)).
 
 ## Operations
 
@@ -23,18 +25,23 @@ All paths are under `/api/assistant/v1`, separate from `/api/operator`.
 | --- | --- | --- |
 | `POST /threads` | `{commandId, text}` | `201` with the new thread; `200` with the same thread on a replay |
 | `GET /threads/{threadId}` | no query | `200` with the thread |
+| `GET /inbox` | no query | `200` with one row per thread |
+| `GET /today` | no query | `200` with the open decisions and the reading list |
+| `POST /decisions/{decisionId}/answer` | `{commandId, expectedRevision, answers}` | `200` with the decision |
+| `POST /decisions/{decisionId}/dismiss` | `{commandId, expectedRevision}` | `200` with the decision |
 
 `commandId` is a client-chosen UUID. `text` is 1 to 16,000 characters with at least
 one non-space character, carried unchanged as the task's outcome. Unknown fields are
 refused.
 
-Both return `{apiVersion: 1, thread}`:
+Starting and reading a thread return `{apiVersion: 1, thread}`:
 
 ```ts
 thread = {
   id, title, createdAt,               // title: the first message's first non-empty line, at most 120 characters
   messages: [{ id, author: "operator" | "agent", text, createdAt, taskId, runId }],
   tasks: [{ id, status, runs: [{ id, status }] }],
+  decisions: [decision],              // oldest first, including answered, dismissed and withdrawn ones
 }
 ```
 
@@ -50,6 +57,47 @@ message as shown, so it is redacted the same way, and is `Untitled thread` when 
 message is withheld. A read that exceeds the installation's redaction limit fails with
 `503 redaction-limit`. A start that recorded its thread but cannot show it answers
 `503 command-outcome-unknown` instead, so a client keeps the `commandId`.
+
+## Decisions
+
+A decision is a question a thread's task asked the operator through `cab_ask_question`
+or a native runtime question. An agent raises two decisions in one message by asking
+twice in one turn. Each is answered or dismissed on its own; doing either leaves the
+others alone.
+
+```ts
+decision = {
+  id, threadId, taskId,
+  revision,                           // opaque; changes when the decision is answered, dismissed or otherwise changed
+  status: "open" | "answered" | "dismissed" | "withdrawn",
+  kind: "plain" | "form" | "native",
+  question,                           // the question as shown
+  form,                               // the questions to answer: each description is evidence, each option's description its consequence
+  answers,                            // the recorded answer, or null
+  createdAt, disposedAt,              // disposedAt: when it was answered, dismissed or withdrawn, when known
+}
+```
+
+A decision is `open` while its task is open, its question unanswered and undismissed,
+and its requesting work can still take the answer. It is `withdrawn` when the task
+closes or the question is cancelled or superseded first. An answer and a dismissal
+stay on record after the task closes. `question`, `form` and `answers` are exactly what
+the task's question read shows: `null` when the current exclusions cannot show them
+whole. Such a decision can be dismissed but not answered.
+
+`GET /inbox` returns `{apiVersion: 1, rows: [{threadId, title, updatedAt,
+openDecisions}]}`: one row per thread, newest activity first, counting its open
+decisions. `GET /today` returns `{apiVersion: 1, decisions, reading}`: every open
+decision across threads, oldest first, and a separate reading list of each thread's
+latest shown agent reply, newest first. Reading creates no decision. Both derive from
+the same stored threads, questions and Inbox items as `GET /threads/{threadId}`.
+
+`answers` uses the decision's form: for each question id, `{optionIds, text}`. A plain
+question has one free-text question, `answer`. The answer goes through the task's own
+answer command for the question's kind, so the agent receives it as it would from the
+task page. Dismissal goes through the task Inbox's dismiss command: it records the
+disposition only, with no answer, approval or delivery. The task's Inbox item for the
+question is the same item, so dismissing it in either place dismisses both.
 
 ## Execution
 
@@ -88,15 +136,26 @@ unchanged, and a thread's task remains ordinary project work under `/api/operato
 
 ## Authentication
 
-Both operations use the operator's existing boundaries:
+Every operation uses the operator's existing boundaries:
 
 - **Browser session.** The signed-in session cookie. `POST` also requires the
   service's `Origin` and the session's `x-csrf-token`.
 - **Operator credential.** `Authorization: Bearer` with a CLI credential: `GET` needs
   `read` scope and `POST` needs `read-write`. A `POST` checks the credential again
-  after reading the body, just before starting anything.
+  after reading the body, just before writing anything, and again before responding.
 
 ## Idempotency
+
+`commandId` keys each decision command too. Resending the same `commandId` and body
+returns the decision as it now stands, even after it was settled. `409 conflict` has
+two causes, and neither records anything: the same `commandId` with a different body,
+or one already used by another answer or dismissal; or an `expectedRevision` that is
+not the decision's current revision, or a decision no longer open. So of two clients
+answering at once only the first is accepted, and no later answer or dismissal
+overwrites it. On a conflict a client rereads the decision: if it is no longer open or
+its revision moved, it shows the current disposition and recorded answer; otherwise it
+sends again under a new `commandId`. The web app keeps an unconfirmed decision command
+in memory and offers Retry with the same `commandId`; leaving the page forgets it.
 
 `commandId` keys the start. Resending the same `commandId` and `text` returns the
 recorded thread and creates no thread, message, task or run, including when the
@@ -131,12 +190,13 @@ Errors use the operator API's error body, `{error: {code, message, fieldPaths?}}
 | 401 | `unauthenticated` | No signed-in session |
 | 401 | `credential-invalid` | A missing, expired or revoked credential |
 | 403 | `forbidden` | A wrong `Origin` or CSRF token |
-| 403 | `insufficient-scope` | A `read` credential starting a thread |
-| 404 | `not-found` | An unknown thread |
+| 403 | `forbidden` | Answering a decision whose question cannot be shown safely |
+| 403 | `insufficient-scope` | A `read` credential starting a thread or settling a decision |
+| 404 | `not-found` | An unknown thread or decision |
 | 405 | `method-not-allowed` | Another method on a known path |
-| 409 | `conflict` | A `commandId` reused with a different request |
+| 409 | `conflict` | A `commandId` reused with a different request; a decision that changed since `expectedRevision` or is no longer open |
 | 413 | `body-too-large` | A body over 64 KiB |
 | 415 | `unsupported-media` | A body that is not JSON |
 | 503 | `redaction-limit` | Redaction exclusions past the installation bound |
 | 503 | `unavailable` | A read the service could not complete |
-| 503 | `command-outcome-unknown` | A start whose outcome is unknown; retry with the same `commandId` |
+| 503 | `command-outcome-unknown` | A command whose outcome is unknown; retry with the same `commandId` |

@@ -67,6 +67,16 @@ const TASK_STREAM = /^\/api\/operator\/tasks\/([^/]+)\/stream$/;
 const PUSH_ACTION =
   /^\/api\/operator\/notifications\/subscriptions\/([^/]+)\/(revoke|test)$/;
 const ASSISTANT_THREADS = "/api/assistant/v1/threads";
+const ASSISTANT_DECISION =
+  /^\/api\/assistant\/v1\/decisions\/([^/]+)\/(answer|dismiss)$/;
+/** Answers or dismisses the decision a decision path names. */
+function settleDecision(web: OperatorWebBoundary, path: string, body: unknown) {
+  const [, id = "", action] = ASSISTANT_DECISION.exec(path) ?? [];
+  const decisionId = decodeSegment(id) ?? "";
+  return action === "answer"
+    ? web.api.assistant().answer(decisionId, body)
+    : web.api.assistant().dismiss(decisionId, body);
+}
 const MAX_JSON_BYTES = 64 * 1024;
 const RESPONSE_HEADERS = {
   "cache-control": "no-store",
@@ -676,6 +686,7 @@ export class LocalOperatorHttp {
                 "/api/operator/setup/verify-checkout",
                 ASSISTANT_THREADS,
               ].includes(path) ||
+              ASSISTANT_DECISION.test(path) ||
               CREDENTIAL_ACTION.test(path) ||
               path === "/api/operator/notifications/subscriptions" ||
               PUSH_ACTION.test(path)
@@ -860,6 +871,15 @@ export class LocalOperatorHttp {
             return true;
           }
           json(started.created ? 201 : 200, started.response);
+          return true;
+        }
+        if (ASSISTANT_DECISION.test(path)) {
+          const settled = await settleDecision(web, path, body);
+          if (!this.currentSession(session, context)) {
+            deny(401, "unauthenticated");
+            return true;
+          }
+          json(200, settled);
           return true;
         }
         const data =
@@ -1078,6 +1098,13 @@ export class LocalOperatorHttp {
           }
           writeJson(response, started.created ? 201 : 200, started.response);
           return;
+        } else if (ASSISTANT_DECISION.test(path)) {
+          // As for a start: the body upload can outlast the credential.
+          if (!verify()) {
+            deny(401, "credential-invalid");
+            return;
+          }
+          data = await settleDecision(web, path, body);
         } else data = await web.api.execute(body);
       } else {
         const artifact = path.match(

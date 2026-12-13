@@ -196,6 +196,8 @@ export class OperatorWebBoundary {
       path === "/tasks" ||
       path === "/tasks/new" ||
       path === "/threads/new" ||
+      path === "/threads" ||
+      path === "/today" ||
       /^\/threads\/[a-f0-9-]{36}$/.test(path) ||
       path === "/inbox" ||
       path === "/search" ||
@@ -242,6 +244,15 @@ export class OperatorWebBoundary {
     if (thread) {
       if ([...query].length) throw new OperatorApiError(400, "invalid-input");
       return this.api.assistant().read(thread[1] ?? "");
+    }
+    if (
+      path === "/api/assistant/v1/inbox" ||
+      path === "/api/assistant/v1/today"
+    ) {
+      if ([...query].length) throw new OperatorApiError(400, "invalid-input");
+      return path.endsWith("/inbox")
+        ? this.api.assistant().inbox()
+        : this.api.assistant().today();
     }
     if (path === "/api/operator/operations")
       return this.api.readOperation(query);

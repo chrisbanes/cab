@@ -1,8 +1,13 @@
 import { apiErrorSchema } from "../../src/operator/contracts.js";
+import type { z } from "zod";
 import {
   assistantApiPrefix,
+  assistantDecisionResponseSchema,
+  assistantInboxResponseSchema,
   assistantThreadResponseSchema,
-  type AssistantThreadResponse,
+  assistantTodayResponseSchema,
+  type AssistantDecisionAnswer,
+  type AssistantDecisionDismiss,
   type AssistantThreadStart,
 } from "../../src/operator/assistant-contracts.js";
 import { ClientError } from "./api.js";
@@ -18,27 +23,66 @@ export class AssistantClient {
   ) {}
 
   startThread(input: AssistantThreadStart, csrfToken: string) {
-    return this.request(`${assistantApiPrefix}/threads`, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        "x-csrf-token": csrfToken,
-      },
-      body: JSON.stringify(input),
-    });
+    return this.request(
+      assistantThreadResponseSchema,
+      `${assistantApiPrefix}/threads`,
+      post(input, csrfToken),
+    );
   }
 
   readThread(threadId: string, signal?: AbortSignal) {
     return this.request(
+      assistantThreadResponseSchema,
       `${assistantApiPrefix}/threads/${encodeURIComponent(threadId)}`,
       signal ? { signal } : {},
     );
   }
 
-  private async request(
+  readInbox(signal?: AbortSignal) {
+    return this.request(
+      assistantInboxResponseSchema,
+      `${assistantApiPrefix}/inbox`,
+      signal ? { signal } : {},
+    );
+  }
+
+  readToday(signal?: AbortSignal) {
+    return this.request(
+      assistantTodayResponseSchema,
+      `${assistantApiPrefix}/today`,
+      signal ? { signal } : {},
+    );
+  }
+
+  answerDecision(
+    decisionId: string,
+    input: AssistantDecisionAnswer,
+    csrfToken: string,
+  ) {
+    return this.request(
+      assistantDecisionResponseSchema,
+      `${assistantApiPrefix}/decisions/${encodeURIComponent(decisionId)}/answer`,
+      post(input, csrfToken),
+    );
+  }
+
+  dismissDecision(
+    decisionId: string,
+    input: AssistantDecisionDismiss,
+    csrfToken: string,
+  ) {
+    return this.request(
+      assistantDecisionResponseSchema,
+      `${assistantApiPrefix}/decisions/${encodeURIComponent(decisionId)}/dismiss`,
+      post(input, csrfToken),
+    );
+  }
+
+  private async request<T>(
+    schema: z.ZodType<T>,
     path: string,
     init: RequestInit,
-  ): Promise<AssistantThreadResponse> {
+  ): Promise<T> {
     // Without a response or a valid one, a POST may have taken effect.
     const unknown =
       init.method === "POST" ? "command-outcome-unknown" : "unavailable";
@@ -73,8 +117,19 @@ export class AssistantClient {
         error.success ? (error.data.error.fieldPaths ?? []) : [],
       );
     }
-    const value = assistantThreadResponseSchema.safeParse(body);
+    const value = schema.safeParse(body);
     if (!value.success) throw new ClientError(unknown, 503);
     return value.data;
   }
+}
+
+function post(input: unknown, csrfToken: string): RequestInit {
+  return {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "x-csrf-token": csrfToken,
+    },
+    body: JSON.stringify(input),
+  };
 }

@@ -451,7 +451,7 @@ test("desktop shell lists the designed destinations, an honest Inbox count and a
     href: "/settings/projects/new",
   });
   assert.ok(
-    labels.slice(3, -1).every((entry) => entry.href?.startsWith("/projects/")),
+    labels.slice(5, -1).every((entry) => entry.href?.startsWith("/projects/")),
   );
   assert.equal(
     await sidebar.locator('a[href="/inbox"] .nav-count').textContent(),

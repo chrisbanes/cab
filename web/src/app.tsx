@@ -20,6 +20,7 @@ import {
   type ReactNode,
 } from "react";
 import {
+  CalendarCheck,
   Check,
   CirclePause,
   Folder,
@@ -27,6 +28,7 @@ import {
   ListChecks,
   LogOut,
   MessageSquarePlus,
+  MessagesSquare,
   Plus,
   Search as SearchIcon,
   Settings,
@@ -70,7 +72,9 @@ import { useDraftReleases } from "./composer-drafting.js";
 import { TaskComposer } from "./task-composer.js";
 import { AssistantClient } from "./assistant-api.js";
 import { ThreadComposer } from "./thread-composer.js";
+import { ThreadInbox } from "./thread-inbox.js";
 import { ThreadView } from "./thread-view.js";
+import { Today } from "./today.js";
 import { AssignmentRecovery } from "./recovery.js";
 import { unavailableAlert } from "./execution-runtime.js";
 import { ConfigurationDrafts } from "./settings-state.js";
@@ -225,6 +229,18 @@ function ProjectNavigation({
                 </>
               ),
             },
+      )}
+      {link(
+        "/today",
+        pathname === "/today",
+        <CalendarCheck {...navIcon} />,
+        "Today",
+      )}
+      {link(
+        "/threads",
+        pathname === "/threads",
+        <MessagesSquare {...navIcon} />,
+        "Threads",
       )}
       {link(
         "/threads/new",
@@ -502,6 +518,8 @@ function knownRoute(pathname: string) {
     [
       "/tasks/new",
       "/threads/new",
+      "/threads",
+      "/today",
       "/inbox",
       "/search",
       "/getting-started",
@@ -1076,15 +1094,20 @@ export function App() {
           ? "Getting started"
           : pathname === "/threads/new"
             ? "New thread"
-            : /^\/threads\/[^/]+$/.test(pathname)
-              ? (threadTitle ?? "Thread")
-              : /^\/tasks\/[^/]+$/.test(pathname) && pathname !== "/tasks/new"
-                ? "Item"
-                : pathname === "/tasks/new"
-                  ? "Create an item"
-                  : pathname === "/inbox"
-                    ? "Inbox"
-                    : (project?.name ?? "Project");
+            : pathname === "/threads"
+              ? "Threads"
+              : pathname === "/today"
+                ? "Today"
+                : /^\/threads\/[^/]+$/.test(pathname)
+                  ? (threadTitle ?? "Thread")
+                  : /^\/tasks\/[^/]+$/.test(pathname) &&
+                      pathname !== "/tasks/new"
+                    ? "Item"
+                    : pathname === "/tasks/new"
+                      ? "Create an item"
+                      : pathname === "/inbox"
+                        ? "Inbox"
+                        : (project?.name ?? "Project");
   const inboxCount =
     (inboxQueue ? inboxRouteSummary : inboxSummaryOf(inboxSummary.state))
       ?.count ?? null;
@@ -1489,12 +1512,17 @@ export function App() {
                 session={session}
                 onStarted={(thread) => navigate(`/threads/${thread.id}`)}
               />
+            ) : pathname === "/threads" ? (
+              <ThreadInbox client={assistantClient} session={session} />
+            ) : pathname === "/today" ? (
+              <Today client={assistantClient} session={session} />
             ) : /^\/threads\/[^/]+$/.test(pathname) ? (
               <ThreadView
-                key={`${session.csrfToken}:${pathname}`}
+                key={`${session.csrfToken}:${pathname}${query}`}
                 client={assistantClient}
                 session={session}
                 threadId={pathname.split("/")[2] ?? ""}
+                decision={new URLSearchParams(query).get("decision")}
                 onTitle={setThreadTitle}
               />
             ) : pathname === "/inbox" && !inboxQueue ? (

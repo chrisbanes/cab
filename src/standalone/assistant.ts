@@ -1,5 +1,16 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
+  assistantCommandScopes,
+  assistantDecisionDisposedAt,
+  assistantDecisionRevision,
+  assistantDecisionRow,
+  assistantDecisionRows,
+  assistantDecisionStatus,
+  assistantRevisionParts,
+  assistantThreadIds,
+  type AssistantDecisionRow,
+} from "../core/assistant-decisions.js";
+import {
   AssistantThreadStore,
   assistantRunStatus,
   assistantTaskStatus,
@@ -9,24 +20,61 @@ import type { DomainStore } from "../core/domain.js";
 import {
   DomainConflictError,
   DomainNotFoundError,
+  DomainOperationError,
   DomainPolicyError,
 } from "../core/domain-errors.js";
+import { InboxLifecycle } from "../core/inbox-lifecycle.js";
 import { builtInProject } from "../core/project-names.js";
+import {
+  nativeQuestionAnswers,
+  nativeQuestionForm,
+  validateQuestionAnswers,
+  type QuestionAnswers,
+} from "../core/question-forms.js";
 import type { Database } from "../core/store.js";
 import {
   assistantApiVersion,
+  assistantDecisionAnswerSchema,
+  assistantDecisionDismissSchema,
+  assistantDecisionResponseSchema,
+  assistantInboxResponseSchema,
   assistantTextLimit,
   assistantThreadResponseSchema,
   assistantThreadStartSchema,
+  assistantTodayResponseSchema,
+  type AssistantDecision,
+  type AssistantDecisionResponse,
+  type AssistantInboxResponse,
   type AssistantThreadResponse,
+  type AssistantTodayResponse,
 } from "../operator/assistant-contracts.js";
+import type { QuestionRead } from "../operator/contracts.js";
 import { sanitizeConversationText } from "./conversation-history.js";
+import type { CoordinationView } from "./coordination-view.js";
 import { OperatorApiError } from "./operator-api.js";
 
 /** The task's current redaction exclusions, or undefined when they cannot be prepared safely. */
 export type TaskExclusions = (
   taskId: string,
 ) => Promise<readonly string[] | undefined>;
+
+/** What the operator API lends the assistant: the reads and commands task pages use. */
+export interface AssistantAccess {
+  exclusions: TaskExclusions;
+  /** The task question read: its exact form and answers, or null when they cannot be shown safely. */
+  question: (
+    taskId: string,
+    interactionId: string,
+  ) => Promise<QuestionRead["data"]>;
+  coordination: () => CoordinationView;
+}
+
+// The coordination receipt scope of each question kind's answer command.
+const answerScopes = {
+  plain: "answer-question",
+  cab: "answer-question-form",
+  native: "answer-runtime-question",
+} as const;
 
 /**
  * The operations behind assistant API v1: start a subject thread, read it, and record each
@@ -50,7 +98,7 @@ export class Assistant {
    */
   async start(
     input: unknown,
-    exclusions: TaskExclusions,
+    access: AssistantAccess,
   ): Promise<{ created: boolean; response: AssistantThreadResponse }> {
     const { commandId, text } = assistantThreadStartSchema.parse(input);
     const payloadHash = createHash("sha256")
@@ -62,7 +110,7 @@ export class Assistant {
         throw new OperatorApiError(409, "conflict");
       return {
         created: false,
-        response: await this.shown(prior.subjectThreadId, exclusions),
+        response: await this.shown(prior.subjectThreadId, access),
       };
     }
     const subjectThreadId = randomUUID(),
@@ -110,14 +158,14 @@ export class Assistant {
     }
     return {
       created: true,
-      response: await this.shown(subjectThreadId, exclusions),
+      response: await this.shown(subjectThreadId, access),
     };
   }
 
   /** A committed thread's response; failing to show it says nothing about the commit. */
-  private async shown(subjectThreadId: string, exclusions: TaskExclusions) {
+  private async shown(subjectThreadId: string, access: AssistantAccess) {
     try {
-      return await this.read(subjectThreadId, exclusions);
+      return await this.read(subjectThreadId, access);
     } catch {
       throw new OperatorApiError(503, "command-outcome-unknown");
     }
@@ -126,7 +174,7 @@ export class Assistant {
   /** Reads a thread without writing; message text is redacted with current exclusions. */
   async read(
     subjectThreadId: string,
-    exclusions: TaskExclusions,
+    access: AssistantAccess,
   ): Promise<AssistantThreadResponse> {
     const thread = this.threads.thread(subjectThreadId);
     if (!thread) throw new OperatorApiError(404, "not-found");
@@ -150,9 +198,10 @@ export class Assistant {
     });
     const excluded = new Map(
       await Promise.all(
-        taskIds.map(async (id) => [id, await exclusions(id)] as const),
+        taskIds.map(async (id) => [id, await access.exclusions(id)] as const),
       ),
     );
+    const decisions = await this.decisions(subjectThreadId, access);
     const messages = thread.messages.map((message) => {
       const values = excluded.get(message.taskId);
       const text =
@@ -173,11 +222,245 @@ export class Assistant {
         title: first ? assistantThreadTitle(first) : "Untitled thread",
         messages,
         tasks,
+        decisions,
       },
     });
     // Not a ZodError: a response that fails its own contract is a service fault, not bad input.
     if (!parsed.success) throw new Error("Assistant thread failed validation");
     return parsed.data;
+  }
+
+  /** A thread's decisions, oldest first; statuses come from rows read after the questions. */
+  private async decisions(
+    subjectThreadId: string,
+    access: AssistantAccess,
+  ): Promise<AssistantDecision[]> {
+    const asked = assistantDecisionRows(this.db, subjectThreadId);
+    const shown = await Promise.all(
+      asked.map((row) => access.question(row.taskId, row.id)),
+    );
+    const current = new Map(
+      assistantDecisionRows(this.db, subjectThreadId).map((row) => [
+        row.id,
+        row,
+      ]),
+    );
+    return asked.map((row, index) =>
+      decision(current.get(row.id) ?? row, shown[index]!),
+    );
+  }
+
+  /** Every thread, read as `read` shows it. */
+  private async all(access: AssistantAccess) {
+    // shortcut: reads every thread in full; list from an index once listing and search land (#1923).
+    return (
+      await Promise.all(
+        assistantThreadIds(this.db).map((id) => this.read(id, access)),
+      )
+    ).map((response) => response.thread);
+  }
+
+  /** One row per thread, newest activity first, with its count of open decisions. */
+  async inbox(access: AssistantAccess): Promise<AssistantInboxResponse> {
+    const rows = (await this.all(access))
+      .map((thread) => ({
+        threadId: thread.id,
+        title: thread.title,
+        updatedAt: Math.max(
+          thread.createdAt,
+          ...thread.messages.map((m) => m.createdAt),
+          ...thread.decisions.map((d) => d.disposedAt ?? d.createdAt),
+        ),
+        openDecisions: thread.decisions.filter((d) => d.status === "open")
+          .length,
+      }))
+      .sort(
+        (a, b) =>
+          b.updatedAt - a.updatedAt || a.threadId.localeCompare(b.threadId),
+      );
+    return validated(assistantInboxResponseSchema, {
+      apiVersion: assistantApiVersion,
+      rows,
+    });
+  }
+
+  /** Every open decision, oldest first, and each thread's latest shown reply to read. */
+  async today(access: AssistantAccess): Promise<AssistantTodayResponse> {
+    const threads = await this.all(access);
+    const decisions = threads
+      .flatMap((thread) => thread.decisions)
+      .filter((d) => d.status === "open")
+      // Stable: questions asked in the same second keep the order they were asked.
+      .sort((a, b) => a.createdAt - b.createdAt);
+    const reading = threads
+      .flatMap((thread) => {
+        const reply = thread.messages.findLast(
+          (m) => m.author === "agent" && m.text !== null,
+        );
+        return reply
+          ? [
+              {
+                threadId: thread.id,
+                title: thread.title,
+                messageId: reply.id,
+                text: reply.text!,
+                createdAt: reply.createdAt,
+              },
+            ]
+          : [];
+      })
+      .sort((a, b) => b.createdAt - a.createdAt);
+    return validated(assistantTodayResponseSchema, {
+      apiVersion: assistantApiVersion,
+      decisions,
+      reading,
+    });
+  }
+
+  /**
+   * Answers an open decision through its question's coordination command, which keys the
+   * answer by `commandId` and checks its revision. A replay returns the decision as recorded.
+   */
+  async answer(
+    decisionId: string,
+    input: unknown,
+    access: AssistantAccess,
+  ): Promise<AssistantDecisionResponse> {
+    const { commandId, expectedRevision, answers } =
+      assistantDecisionAnswerSchema.parse(input);
+    const located = this.located(decisionId);
+    const shown = await access.question(located.taskId, located.id);
+    // Nothing awaits from here to the answer's write, so no other answer or dismissal lands between.
+    const row = this.located(decisionId);
+    const replay = this.replay(commandId, answerScopes[shown.source]);
+    if (!replay) {
+      this.requireOpen(row, expectedRevision);
+      // An answer the operator could not see is refused, as on the task page.
+      if (!shown.form) throw new OperatorApiError(403, "forbidden");
+      validateQuestionAnswers(shown.form, answers);
+    }
+    try {
+      await this.record(access.coordination(), shown.source, {
+        taskId: row.taskId,
+        key: commandId,
+        interactionId: row.id,
+        expectedRevision: assistantRevisionParts(expectedRevision).interaction,
+        answers,
+      });
+    } catch (error) {
+      throw commandError(error);
+    }
+    return this.disposed(decisionId, access);
+  }
+
+  /**
+   * Dismisses an open decision through its Inbox item: no answer, approval or delivery. The
+   * Inbox command keys it by `commandId`; the question must still be unanswered at the revision.
+   */
+  async dismiss(
+    decisionId: string,
+    input: unknown,
+    access: AssistantAccess,
+  ): Promise<AssistantDecisionResponse> {
+    const { commandId, expectedRevision } =
+      assistantDecisionDismissSchema.parse(input);
+    const row = this.located(decisionId);
+    const replay = this.replay(commandId, "inbox");
+    if (!replay) this.requireOpen(row, expectedRevision);
+    const revisions = assistantRevisionParts(expectedRevision);
+    try {
+      new InboxLifecycle(this.db).command(
+        {
+          type: "inbox.dismiss",
+          key: commandId,
+          itemId: row.id,
+          expectedRevision: revisions.lifecycle,
+        },
+        () => {
+          const current = this.located(decisionId);
+          if (
+            current.interactionStatus !== "open" ||
+            current.interactionRevision !== revisions.interaction
+          )
+            throw new DomainConflictError("Decision changed");
+        },
+      );
+    } catch (error) {
+      throw commandError(error);
+    }
+    return this.disposed(decisionId, access);
+  }
+
+  private located(decisionId: string): AssistantDecisionRow {
+    const row = assistantDecisionRow(this.db, decisionId);
+    if (!row) throw new OperatorApiError(404, "not-found");
+    return row;
+  }
+
+  /** Whether `commandId` already keyed this command; a key another command used conflicts. */
+  private replay(commandId: string, scope: string): boolean {
+    const held = assistantCommandScopes(this.db, commandId);
+    if (held.some((other) => other !== scope))
+      throw new OperatorApiError(409, "conflict");
+    return held.length > 0;
+  }
+
+  private requireOpen(row: AssistantDecisionRow, expectedRevision: number) {
+    if (
+      assistantDecisionStatus(row, true) !== "open" ||
+      assistantDecisionRevision(row) !== expectedRevision
+    )
+      throw new OperatorApiError(409, "conflict");
+  }
+
+  /** Starts the answer command for the question's kind; it writes before it first awaits. */
+  private record(
+    view: CoordinationView,
+    source: QuestionRead["data"]["source"],
+    command: {
+      taskId: string;
+      key: string;
+      interactionId: string;
+      expectedRevision: number;
+      answers: QuestionAnswers;
+    },
+  ): Promise<unknown> {
+    const { answers, ...rest } = command;
+    if (source === "plain")
+      return view.answerQuestion({
+        ...rest,
+        answer: answers.answer?.text ?? "",
+      });
+    if (source === "cab") return view.answerQuestionForm(command);
+    // The stored native request, not the shown form: a replay must resend the same answers.
+    const native = view
+      .readTask(command.taskId)
+      .runtimeQuestions?.find((q) => q.interactionId === command.interactionId);
+    if (!native) throw new OperatorApiError(404, "not-found");
+    return view.answerRuntimeQuestion({
+      ...rest,
+      answers: nativeQuestionAnswers(
+        nativeQuestionForm(native.request.questions),
+        answers,
+      ),
+    });
+  }
+
+  /** A recorded command's decision; failing to show it says nothing about the record. */
+  private async disposed(
+    decisionId: string,
+    access: AssistantAccess,
+  ): Promise<AssistantDecisionResponse> {
+    try {
+      const located = this.located(decisionId);
+      const shown = await access.question(located.taskId, located.id);
+      return validated(assistantDecisionResponseSchema, {
+        apiVersion: assistantApiVersion,
+        decision: decision(this.located(decisionId), shown),
+      });
+    } catch {
+      throw new OperatorApiError(503, "command-outcome-unknown");
+    }
   }
 
   /** The completion hook: records a finished run's reply when a thread holds its task. */
@@ -217,4 +500,62 @@ export class Assistant {
         .all(taskId) as { id: string; state: string }[]
     ).map((run) => ({ id: run.id, status: assistantRunStatus(run.state) }));
   }
+}
+
+/** A decision as shown: the question read's redacted form and answers, the row's disposition. */
+function decision(
+  row: AssistantDecisionRow,
+  shown: QuestionRead["data"],
+): AssistantDecision {
+  // The question read reports withheld text as unavailable; such a decision can still be dismissed.
+  const status = assistantDecisionStatus(
+    row,
+    shown.status === "pending" || shown.status === "unavailable",
+  );
+  const first = shown.form?.questions[0];
+  return {
+    id: row.id,
+    threadId: row.threadId,
+    taskId: row.taskId,
+    revision: assistantDecisionRevision(row),
+    status,
+    kind: shown.source === "cab" ? "form" : shown.source,
+    // A plain question's text is its one field's description.
+    question:
+      (shown.source === "plain" ? first?.description : first?.label) ?? null,
+    form: shown.form,
+    answers: shown.form && shown.answers,
+    createdAt: row.createdAt,
+    disposedAt: assistantDecisionDisposedAt(row, status),
+  };
+}
+
+/** Not a ZodError: a response that fails its own contract is a service fault, not bad input. */
+function validated<T>(
+  schema: { safeParse(value: unknown): { success: boolean; data?: T } },
+  value: unknown,
+): T {
+  const parsed = schema.safeParse(value);
+  if (!parsed.success) throw new Error("Assistant response failed validation");
+  return parsed.data as T;
+}
+
+/**
+ * A refused decision command. A conflict is a key reused with a changed payload, or a
+ * decision that changed since the client read it; the client rereads to tell which.
+ */
+function commandError(error: unknown): unknown {
+  if (error instanceof DomainConflictError)
+    return new OperatorApiError(409, "conflict");
+  if (error instanceof DomainNotFoundError)
+    return new OperatorApiError(404, "not-found");
+  if (error instanceof DomainPolicyError)
+    return new OperatorApiError(
+      error.code === "forbidden" ? 403 : 400,
+      error.code,
+    );
+  // The answer was recorded, but waking its agent failed.
+  if (error instanceof DomainOperationError)
+    return new OperatorApiError(503, "command-outcome-unknown");
+  return error;
 }

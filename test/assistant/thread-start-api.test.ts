@@ -6,6 +6,10 @@ import {
   assistantThreadResponseSchema,
   type AssistantThreadResponse,
 } from "../../src/operator/assistant-contracts.js";
+import type {
+  AssistantAccess,
+  TaskExclusions,
+} from "../../src/standalone/assistant.js";
 import { OperatorApiError } from "../../src/standalone/operator-api.js";
 import {
   configureBuiltInAgent,
@@ -510,6 +514,13 @@ test("a run whose final answer was omitted adds no reply, even after an earlier 
   assert.equal(read.tasks[0]?.status, "waiting");
 });
 
+/** Direct access for a thread that asks no questions. */
+const access = (exclusions: TaskExclusions): AssistantAccess => ({
+  exclusions,
+  question: () => Promise.reject(new Error("No question was asked")),
+  coordination: () => assert.fail("No decision command runs"),
+});
+
 test("a run that completes during a read is shown with its reply or as still running, never done without it", async (t) => {
   const { fixture, client } = await started(t);
   const opened = (
@@ -520,12 +531,15 @@ test("a run that completes during a read is shown with its reply or as still run
   const taskId = opened.tasks[0]?.id ?? "";
   await until(() => fixture.runtime.turns === 1);
   pauseBuiltIn(fixture.service);
-  const read = await fixture.service.assistant().read(opened.id, async () => {
-    // The run finishes and records its reply while the read prepares exclusions.
-    fixture.runtime.reply(1, "All tidy.");
-    await untilTaskWorkSettles(fixture.service, taskId);
-    return [];
-  });
+  const read = await fixture.service.assistant().read(
+    opened.id,
+    access(async () => {
+      // The run finishes and records its reply while the read prepares exclusions.
+      fixture.runtime.reply(1, "All tidy.");
+      await untilTaskWorkSettles(fixture.service, taskId);
+      return [];
+    }),
+  );
   const replied = new Set(read.thread.messages.map((m) => m.runId));
   const runs = read.thread.tasks.flatMap((task) => task.runs);
   assert.equal(runs.length, 1);
@@ -542,14 +556,17 @@ test("a thread created but not shown answers outcome-unknown, and a replay retur
   };
   for (let attempt = 0; attempt < 2; attempt++)
     await assert.rejects(
-      assistant.start(input, limit),
+      assistant.start(input, access(limit)),
       (error: unknown) =>
         error instanceof OperatorApiError &&
         error.status === 503 &&
         error.code === "command-outcome-unknown",
     );
   assert.deepEqual(counts(fixture), { threads: 1, messages: 1, tasks: 1 });
-  const replay = await assistant.start(input, async () => []);
+  const replay = await assistant.start(
+    input,
+    access(async () => []),
+  );
   assert.equal(replay.created, false);
   assert.equal(replay.response.thread.title, "Book the table");
   assert.deepEqual(counts(fixture), { threads: 1, messages: 1, tasks: 1 });
