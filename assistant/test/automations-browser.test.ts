@@ -223,3 +223,50 @@ test("a home thread with a persistent watch gap shows it on its Inbox row, linke
   );
   await page.getByText("This watch hasn't succeeded since").waitFor();
 });
+
+test("a thread names its watch runs apart from its requests, and a request link added there binds to its own latest request", async (t, browser) => {
+  const { f, web, page } = await signedInPage(t, browser);
+  const home = await start(f, "Watch the build farm");
+  await start(f, "Capacity notes");
+  await until(() => f.runtime.turns === 2);
+  f.runtime.reply(1, "Watching.");
+  f.runtime.reply(2, "Noted.");
+  await f.service.watches.create(
+    {
+      commandId: randomUUID(),
+      homeThreadId: home,
+      instruction: "Check the build farm",
+      intervalMinutes: 60,
+    },
+    f.service.access(),
+    () => {},
+  );
+  // The watch runs now, and its run is still going: its task is the thread's latest.
+  f.db.prepare("UPDATE watches SET nextDueAt = 1").run();
+  f.service.watches.tick();
+  await until(() => f.runtime.turns === 3);
+  await page.goto(`${web.origin}/threads/${home}`);
+  const tasks = page.getByRole("region", { name: "Tasks" });
+  await tasks.getByRole("heading", { name: "Task 1" }).waitFor();
+  await tasks.getByRole("heading", { name: "Watch run" }).waitFor();
+
+  const context = page.getByRole("region", { name: "Context" });
+  await context.getByLabel("Add a thread").selectOption("Capacity notes");
+  await context.getByText("For Task 1 only.").waitFor();
+  await context.getByRole("button", { name: "Add" }).click();
+  await context
+    .getByRole("list", { name: "Linked threads" })
+    .getByText("This request only")
+    .waitFor();
+  const [first] = f.db
+    .prepare("SELECT id FROM tasks WHERE threadId = ? ORDER BY rowid")
+    .all(home) as { id: string }[];
+  assert.deepEqual(
+    (
+      f.db.prepare("SELECT taskId FROM context_links").all() as {
+        taskId: string;
+      }[]
+    ).map((row) => row.taskId),
+    [first?.id],
+  );
+});

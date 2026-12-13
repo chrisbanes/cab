@@ -246,7 +246,9 @@ The web app's Automations page lists each watch with its state, schedule, next r
 outcome, gap and creator, and opens it to edit, pause, resume or remove it (after a
 confirmation that states removal is final and history is kept), see and cancel its runs,
 open each in its home thread, and add or remove its threads. Watch this thread, on the
-thread page, creates a watch homed there. A home thread's Inbox row shows a gap with a
+thread page, creates a watch homed there. The thread page numbers only the thread's own
+requests (Task 1, Task 2, …) and names each occurrence's task Watch run, so a request link
+added there is meant for the latest own request, as the service binds it. A home thread's Inbox row shows a gap with a
 link to the watch.
 
 ## Attention
