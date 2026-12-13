@@ -324,6 +324,8 @@ export function DecisionCard({
       ? answerSummary(decision.form, decision.answers).lines
       : [];
   const frozen = sending || unconfirmed !== null;
+  // A snooze in flight or unconfirmed may move the card away, so no answer starts meanwhile.
+  const settling = sending || snooze.busy;
   const retrying = unconfirmed?.action;
   return (
     <article
@@ -370,7 +372,7 @@ export function DecisionCard({
           aria-labelledby={headingId}
           onSubmit={(event) => {
             event.preventDefault();
-            if (open && !sending && retrying !== "dismissed")
+            if (open && !settling && retrying !== "dismissed")
               void send("answered");
           }}
         >
@@ -413,13 +415,13 @@ export function DecisionCard({
           {/* An unconfirmed answer is retried even if its form is now withheld. */}
           {(retrying ? retrying === "answered" : decision.form !== null) &&
             (decision.form ? (
-              <Button type="submit" form={formId} disabled={sending}>
+              <Button type="submit" form={formId} disabled={settling}>
                 {retrying ? "Retry answer" : "Answer"}
               </Button>
             ) : (
               <Button
                 type="button"
-                disabled={sending}
+                disabled={settling}
                 onClick={() => void send("answered")}
               >
                 Retry answer
@@ -429,7 +431,7 @@ export function DecisionCard({
             <Button
               type="button"
               variant="secondary"
-              disabled={sending}
+              disabled={settling}
               onClick={() => void send("dismissed")}
             >
               {retrying ? "Retry dismiss" : "Dismiss"}

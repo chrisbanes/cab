@@ -487,3 +487,44 @@ test("End snooze leaves a completed thread's open page once its snooze expires",
   await end.waitFor({ state: "detached", timeout: 10_000 });
   await controls.locator('summary[aria-label="Snooze thread"]').waitFor();
 });
+
+test("while a decision's snooze is in flight it can't be answered or dismissed, and its draft is kept", async (t, browser) => {
+  const { f, page } = await signedInPage(t, browser);
+  const { decisionId } = await askedOnce(f);
+  await page.reload();
+  const card = page.locator(`#decision-${decisionId}`);
+  await card.getByRole("textbox").fill("The 9:15");
+  const answers: unknown[] = [];
+  await page.route(/\/decisions\/[^/]+\/(answer|dismiss)$/, (route) => {
+    answers.push(route.request().url());
+    return route.continue();
+  });
+  let release!: () => void;
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let held = false;
+  await page.route(/\/decisions\/[^/]+\/snooze$/, async (route) => {
+    held = true;
+    await released;
+    await route.continue();
+  });
+  await card.locator('summary[aria-label="Snooze decision"]').click();
+  await card.getByRole("button", { name: "For 1 hour" }).click();
+  await until(() => held);
+  assert.equal(
+    await card.getByRole("button", { name: "Answer" }).isDisabled(),
+    true,
+  );
+  assert.equal(
+    await card.getByRole("button", { name: "Dismiss" }).isDisabled(),
+    true,
+  );
+  await card
+    .locator("form")
+    .evaluate((form: HTMLFormElement) => form.requestSubmit());
+  assert.equal(await card.getByRole("textbox").inputValue(), "The 9:15");
+  release();
+  await snoozed(page).first().waitFor();
+  assert.deepEqual(answers, []);
+});
