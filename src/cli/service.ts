@@ -110,7 +110,8 @@ LAN access with --lan-ip IPV4 or --lan-ip off. Repeat --lan-origin for names; th
 origin is included unless --no-lan-ip-origin removes it. Origin options require an
 explicit enabled IP. --lan-ip any listens on every IPv4 interface, including VPN,
 Tailscale, container bridges and public Wi-Fi; it needs at least one --lan-origin
-hostname and admits no IP origin. Changing IP replaces the complete set; omission on install
+hostname and admits no IP origin. A missing hostname origin or an IP origin exits 1;
+--lan-ip 0.0.0.0 is a usage error (exit 2). Changing IP replaces the complete set; omission on install
 preserves saved settings. Output lanOrigins describes desired settings; restart
 the exact job to apply changes.
 LAN HTTP sends passwords, cookies and tokens
@@ -2357,6 +2358,8 @@ function invalidLanOptions(
   return (
     ((origins !== undefined || noIp !== undefined) &&
       (ip === undefined || ip === "off")) ||
+    // `any` is the only CLI spelling of the wildcard.
+    ip === "0.0.0.0" ||
     !!origins?.some((origin) => origin === "") ||
     (origins !== undefined && new Set(origins).size !== origins.length) ||
     (noIp !== undefined &&

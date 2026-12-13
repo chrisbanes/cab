@@ -93,16 +93,10 @@ export function lanOrigins(
   lan: OperatorNetworkSettings["lan"] | undefined,
   port: number,
 ): string[] {
-  return lan
-    ? [
-        ...(lan.origins ??
-          (lan.origin === undefined
-            ? lan.address === "0.0.0.0"
-              ? []
-              : [`http://${lan.address}:${port}`]
-            : [lan.origin])),
-      ]
-    : [];
+  if (!lan) return [];
+  if (lan.origins) return [...lan.origins];
+  if (lan.origin !== undefined) return [lan.origin];
+  return lan.address === "0.0.0.0" ? [] : [`http://${lan.address}:${port}`];
 }
 
 async function existing(path: string) {

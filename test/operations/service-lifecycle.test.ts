@@ -3290,6 +3290,11 @@ test("offline configure stores a wildcard only with hostname origins and warns o
   for (const [args, code, error] of [
     [["--lan-ip", "any"], 1, /requires at least one hostname origin/],
     [
+      ["--lan-ip", "0.0.0.0", "--lan-origin", host, "--no-lan-ip-origin"],
+      2,
+      /Usage/,
+    ],
+    [
       [
         "--lan-ip",
         "any",
@@ -3574,6 +3579,16 @@ test("install CLI accepts LAN options and retains settings when reinstall omits 
   out.stderr = "";
   assert.equal(await run("--lan-ip", "any"), 1);
   assert.match(out.stderr, /requires at least one hostname origin/);
+  assert.equal(
+    await run(
+      "--lan-ip",
+      "0.0.0.0",
+      "--lan-origin",
+      `http://cab.example.test:${f.options.port}`,
+      "--no-lan-ip-origin",
+    ),
+    2,
+  );
 });
 
 test("bundled and npm upgrades retain network settings outside the version and snapshot trees", async (t) => {

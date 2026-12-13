@@ -1667,7 +1667,8 @@ test("wildcard LAN listener admits configured hostnames and keeps loopback uncha
   (
     server as unknown as { connectionsCheckingInterval: number }
   ).connectionsCheckingInterval = 50;
-  server.emit("listening"); // re-arms Node's connection checker at the new interval
+  // Node fixes the checker interval at listen time and offers no public re-arm.
+  server.emit("listening");
   const { connect } = await import("node:net");
   for (const host of [address, "127.0.0.1"]) {
     const reply = await new Promise<string>((resolve, reject) => {
@@ -1677,8 +1678,15 @@ test("wildcard LAN listener admits configured hostnames and keeps loopback uncha
       socket.on("data", (chunk: string) => {
         data += chunk;
       });
+      const deadline = setTimeout(() => {
+        socket.destroy();
+        reject(new Error(`partial headers via ${host} did not time out`));
+      }, 3000);
       socket.on("error", reject);
-      socket.on("close", () => resolve(data));
+      socket.on("close", () => {
+        clearTimeout(deadline);
+        resolve(data);
+      });
       socket.write(`GET ${session} HTTP/1.1\r\nHost: ${named}\r\n`);
     });
     assert.match(reply, /^HTTP\/1\.1 408/, host);
@@ -1704,7 +1712,15 @@ test("wildcard LAN listener admits configured hostnames and keeps loopback uncha
   const idleClosed = new Promise((resolve) => idle.once("close", resolve));
   const stopping = Date.now();
   await http.stop();
-  await idleClosed;
+  await Promise.race([
+    idleClosed,
+    new Promise((_, reject) =>
+      setTimeout(() => {
+        idle.destroy();
+        reject(new Error("stop() left the idle keep-alive socket open"));
+      }, 3000).unref(),
+    ),
+  ]);
   assert.ok(Date.now() - stopping < 2000, "stop() waited for keep-alive");
   await close(await listen(port, "0.0.0.0"));
 
