@@ -16,6 +16,10 @@ import {
 
 const maxLineBytes = 16 * 1024 * 1024;
 const requestTimeoutMs = 60_000;
+// Bounds on a reply rebuilt from streamed deltas, as legacy capture had.
+const maxItemBytes = 64 * 1024;
+const maxItemFragments = 4096;
+const maxPendingItems = 64;
 
 const rpcSchema = z.object({
   id: z.union([z.string(), z.number()]).optional(),
@@ -50,13 +54,25 @@ const userInputSchema = turnIdentitySchema.extend({
   itemId: z.string().min(1),
   questions: structuredQuestionSetSchema,
 });
+const deltaSchema = turnIdentitySchema.extend({
+  itemId: z.string().min(1),
+  delta: z.string(),
+});
+const resolvedSchema = z.object({
+  threadId: z.string().min(1),
+  requestId: z.union([z.string(), z.number()]),
+});
+
+type RpcId = string | number;
 
 /** The turn a thread is running: its hooks and how it ends. */
 interface ActiveTurn {
   turnId: string | undefined;
   hooks: TurnHooks;
-  /** Notifications that arrived before `turn/start` answered with the turn's id. */
-  early: { method: string; params: unknown }[];
+  /** Messages that arrived before `turn/start` answered with the turn's id; requests keep theirs. */
+  early: { id?: RpcId; method: string; params: unknown }[];
+  /** Agent message text streamed so far, by item; a reply past the bounds is omitted. */
+  texts: Map<string, { chunks: string[]; bytes: number } | "size-limit">;
   settle: (outcome: TurnOutcome) => void;
 }
 
@@ -66,7 +82,9 @@ interface ActiveTurn {
  * `request_user_input` questions. Every other server request is denied.
  */
 export class CodexRuntime implements Runtime {
+  /** The App Server process, from spawn; `ready` once its handshake completed. */
   private child: ChildProcessWithoutNullStreams | undefined;
+  private ready: ChildProcessWithoutNullStreams | undefined;
   private starting: Promise<ChildProcessWithoutNullStreams> | undefined;
   private nextId = 1;
   private readonly pending = new Map<
@@ -74,7 +92,12 @@ export class CodexRuntime implements Runtime {
     { resolve: (value: unknown) => void; reject: (error: Error) => void }
   >();
   private readonly turns = new Map<string, ActiveTurn>();
+  /** Server requests awaiting cab's reply, by RPC id; a retransmission is ignored. */
+  private readonly requests = new Map<string, { resolved?: () => void }>();
   private stopped = false;
+
+  /** `executable` replaces `codex` on the PATH; tests pass a fake App Server. */
+  constructor(private readonly executable?: string) {}
 
   async runTurn(input: TurnInput, hooks: TurnHooks): Promise<TurnOutcome> {
     if (this.stopped) throw new Error("Runtime stopped");
@@ -117,7 +140,13 @@ export class CodexRuntime implements Runtime {
     const done = new Promise<TurnOutcome>((resolve) => {
       settle = resolve;
     });
-    const active: ActiveTurn = { turnId: undefined, hooks, early: [], settle };
+    const active: ActiveTurn = {
+      turnId: undefined,
+      hooks,
+      early: [],
+      texts: new Map(),
+      settle,
+    };
     this.turns.set(threadId, active);
     try {
       active.turnId = turnSchema.parse(
@@ -141,8 +170,9 @@ export class CodexRuntime implements Runtime {
       throw error;
     }
     hooks.started({ sessionId: threadId, turnId: active.turnId });
-    for (const { method, params } of active.early.splice(0))
-      this.notify(method, params);
+    for (const { id, method, params } of active.early.splice(0))
+      if (id === undefined) this.notify(method, params);
+      else this.serverRequest(id, method, params);
     try {
       return await done;
     } finally {
@@ -155,8 +185,9 @@ export class CodexRuntime implements Runtime {
     this.fail(new Error("Runtime stopped"));
   }
 
+  /** The App Server once initialized; no request but the handshake goes to it before then. */
   private ensureStarted(): Promise<ChildProcessWithoutNullStreams> {
-    if (this.child) return Promise.resolve(this.child);
+    if (this.ready) return Promise.resolve(this.ready);
     this.starting ??= this.start().finally(() => {
       this.starting = undefined;
     });
@@ -164,7 +195,7 @@ export class CodexRuntime implements Runtime {
   }
 
   private async start(): Promise<ChildProcessWithoutNullStreams> {
-    const executable = await resolveOnPath("codex");
+    const executable = this.executable ?? (await resolveOnPath("codex"));
     const child = spawn(
       executable,
       [
@@ -204,6 +235,8 @@ export class CodexRuntime implements Runtime {
       lost(error instanceof Error ? error : new Error(String(error)));
       throw error;
     }
+    if (this.child !== child) throw new Error("Codex App Server exited");
+    this.ready = child;
     return child;
   }
 
@@ -211,6 +244,8 @@ export class CodexRuntime implements Runtime {
   private fail(error: Error): void {
     const child = this.child;
     this.child = undefined;
+    this.ready = undefined;
+    this.requests.clear();
     if (child && child.exitCode === null && child.signalCode === null)
       child.kill("SIGTERM");
     for (const [id, pending] of this.pending) {
@@ -278,8 +313,15 @@ export class CodexRuntime implements Runtime {
     if (message.method) this.notify(message.method, message.params);
   }
 
-  /** The turn a message names, once its id is known; earlier messages wait for it. */
-  private turn(params: unknown, method: string): ActiveTurn | undefined {
+  /**
+   * The turn a message names, once its id is known. Earlier messages wait for it, requests with
+   * their RPC id, and are `deferred` until then.
+   */
+  private turn(
+    params: unknown,
+    method: string,
+    id?: RpcId,
+  ): ActiveTurn | "deferred" | undefined {
     const at = turnIdentitySchema.safeParse(params);
     const completed = turnCompletedSchema.safeParse(params);
     const threadId = at.success
@@ -295,29 +337,74 @@ export class CodexRuntime implements Runtime {
     const active = threadId ? this.turns.get(threadId) : undefined;
     if (!active) return undefined;
     if (active.turnId === undefined) {
-      active.early.push({ method, params });
-      return undefined;
+      active.early.push({
+        ...(id === undefined ? {} : { id }),
+        method,
+        params,
+      });
+      return "deferred";
     }
     return active.turnId === turnId ? active : undefined;
   }
 
   private notify(method: string, params: unknown): void {
+    if (method === "serverRequest/resolved") {
+      // Codex settled the request itself: cab must not answer it, and its question is withdrawn.
+      const parsed = resolvedSchema.safeParse(params);
+      const pending = parsed.success
+        ? this.requests.get(String(parsed.data.requestId))
+        : undefined;
+      if (!parsed.success || !pending) return;
+      this.requests.delete(String(parsed.data.requestId));
+      pending.resolved?.();
+      return;
+    }
+    if (method === "item/agentMessage/delta") {
+      const parsed = deltaSchema.safeParse(params);
+      const active = parsed.success ? this.turn(params, method) : undefined;
+      if (!parsed.success || typeof active !== "object") return;
+      const { itemId, delta } = parsed.data;
+      const text = active.texts.get(itemId);
+      if (text === "size-limit" || !delta) return;
+      if (!text && active.texts.size >= maxPendingItems) return;
+      const captured = text ?? { chunks: [], bytes: 0 };
+      captured.bytes += Buffer.byteLength(delta);
+      captured.chunks.push(delta);
+      active.texts.set(
+        itemId,
+        captured.bytes > maxItemBytes ||
+          captured.chunks.length > maxItemFragments
+          ? "size-limit"
+          : captured,
+      );
+      return;
+    }
     if (method === "item/completed") {
       const parsed = itemCompletedSchema.safeParse(params);
       if (!parsed.success || parsed.data.item.type !== "agentMessage") return;
       const active = this.turn(params, method);
-      if (!active) return;
+      if (typeof active !== "object") return;
       const { item } = parsed.data;
+      const streamed = active.texts.get(item.id);
+      active.texts.delete(item.id);
       active.hooks.item(
         typeof item.text === "string"
           ? { itemId: item.id, kind: "completed", text: item.text }
-          : { itemId: item.id, kind: "omitted", reason: "missing-text" },
+          : streamed === "size-limit"
+            ? { itemId: item.id, kind: "omitted", reason: "size-limit" }
+            : streamed
+              ? {
+                  itemId: item.id,
+                  kind: "completed",
+                  text: streamed.chunks.join(""),
+                }
+              : { itemId: item.id, kind: "omitted", reason: "missing-text" },
       );
     }
     if (method === "turn/completed") {
       const parsed = turnCompletedSchema.safeParse(params);
       const active = parsed.success ? this.turn(params, method) : undefined;
-      if (!parsed.success || !active) return;
+      if (!parsed.success || typeof active !== "object") return;
       this.turns.delete(parsed.data.threadId);
       active.settle(
         parsed.data.turn.status === "completed" ? "completed" : "failed",
@@ -325,34 +412,32 @@ export class CodexRuntime implements Runtime {
     }
   }
 
-  private serverRequest(
-    id: string | number,
-    method: string,
-    params: unknown,
-  ): void {
-    const reply = (result: unknown) => {
+  private serverRequest(id: RpcId, method: string, params: unknown): void {
+    const key = String(id);
+    // A retransmission of a request still awaiting cab's reply is the same request.
+    if (this.requests.has(key)) return;
+    const send = (message: object) => {
+      // Answered once, and never after Codex resolved it.
+      if (!this.requests.delete(key)) return;
       try {
-        this.send({ id, result });
+        this.send({ id, ...message });
       } catch {
         // The App Server is gone; its turns already failed.
       }
     };
-    const deny = () => {
-      try {
-        this.send({
-          id,
-          error: {
-            code: -32601,
-            message: "cab denies unexpected server request",
-          },
-        });
-      } catch {
-        // As above.
-      }
-    };
+    const reply = (result: unknown) => send({ result });
+    const deny = () =>
+      send({
+        error: {
+          code: -32601,
+          message: "cab denies unexpected server request",
+        },
+      });
     if (method === "item/tool/call") {
       const call = toolCallSchema.safeParse(params);
-      const active = call.success ? this.turn(params, method) : undefined;
+      const active = call.success ? this.turn(params, method, id) : undefined;
+      if (active === "deferred") return;
+      this.requests.set(key, {});
       if (!call.success || !active || call.data.tool !== askQuestionTool.name) {
         reply({
           contentItems: [{ type: "inputText", text: "not authorized" }],
@@ -369,22 +454,27 @@ export class CodexRuntime implements Runtime {
     }
     if (method === "item/tool/requestUserInput") {
       const request = userInputSchema.safeParse(params);
-      const active = request.success ? this.turn(params, method) : undefined;
+      const active = request.success
+        ? this.turn(params, method, id)
+        : undefined;
+      if (active === "deferred") return;
       if (!request.success || !active) {
+        this.requests.set(key, {});
         deny();
         return;
       }
-      active.hooks
-        .native({
-          itemId: request.data.itemId,
-          questions: request.data.questions,
-        })
-        .then(
-          (answers) => reply({ answers }),
-          () => deny(),
-        );
+      const { itemId, questions } = request.data;
+      this.requests.set(key, {
+        resolved: () => active.hooks.nativeResolved(itemId),
+      });
+      active.hooks.native({ itemId, questions }).then(
+        (answers) => reply({ answers }),
+        // Dismissed or no longer answerable: the turn goes on without an answer.
+        () => deny(),
+      );
       return;
     }
+    this.requests.set(key, {});
     // Approvals and every other request: cab grants nothing it did not offer.
     if (
       method === "item/commandExecution/requestApproval" ||

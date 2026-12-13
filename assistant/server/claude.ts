@@ -40,15 +40,26 @@ const resultSchema = z.object({
   is_error: z.boolean().optional(),
 });
 
-/** Native homes and login only: API keys and tokens never reach the agent. */
-function turnEnvironment(temporaryBase: string): Record<string, string> {
+/**
+ * Native homes and login only: API keys and tokens never reach the agent. Secrets are applied
+ * first, so none can override a control variable or restore a removed credential.
+ */
+export function turnEnvironment(
+  temporaryBase: string,
+  secrets: Readonly<Record<string, string>>,
+  base: NodeJS.ProcessEnv = process.env,
+): Record<string, string> {
   const env: Record<string, string> = {};
-  for (const [key, value] of Object.entries(process.env))
+  for (const [key, value] of Object.entries(base))
     if (value !== undefined) env[key] = value;
+  Object.assign(env, secrets);
   delete env.ANTHROPIC_API_KEY;
   delete env.ANTHROPIC_AUTH_TOKEN;
   delete env.CLAUDE_CODE_OAUTH_TOKEN;
   env.CLAUDE_CODE_SUBPROCESS_ENV_SCRUB = "1";
+  // Claude Code offers TodoWrite, the plan source, only with the task tools off.
+  env.CLAUDE_CODE_ENABLE_TASKS = "0";
+  env.CLAUDE_CODE_ENABLE_TODO_TOOLS = "1";
   // Moves the sandbox $TMPDIR to <base>/claude-<uid>.
   env.CLAUDE_CODE_TMPDIR = temporaryBase;
   return env;
@@ -88,7 +99,7 @@ export class ClaudeRuntime implements Runtime {
         options: {
           cwd: input.workspace,
           pathToClaudeCodeExecutable: executable,
-          env: { ...turnEnvironment(base), ...input.env },
+          env: turnEnvironment(base, input.env),
           ...(input.sessionId ? { resume: sessionId } : { sessionId }),
           ...(input.agent.model ? { model: input.agent.model } : {}),
           permissionMode: "dontAsk",
@@ -98,6 +109,8 @@ export class ClaudeRuntime implements Runtime {
           sandbox: {
             enabled: true,
             failIfUnavailable: true,
+            // The SDK allows retrying a command unsandboxed unless told not to.
+            allowUnsandboxedCommands: false,
             autoAllowBashIfSandboxed: true,
             network: { allowedDomains: [] },
             filesystem: { allowWrite: [input.workspace, base] },
@@ -133,8 +146,13 @@ export class ClaudeRuntime implements Runtime {
           stderr: () => {},
         },
       });
-      hooks.started({ sessionId, turnId: randomUUID() });
+      let started = false;
       for await (const message of stream) {
+        // The turn has its prompt once Claude Code answers.
+        if (!started) {
+          started = true;
+          hooks.started({ sessionId, turnId: randomUUID() });
+        }
         const assistant = assistantMessageSchema.safeParse(message);
         if (assistant.success && assistant.data.parent_tool_use_id === null)
           assistant.data.message.content.forEach((block, index) => {
