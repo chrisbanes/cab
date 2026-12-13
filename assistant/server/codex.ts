@@ -272,7 +272,7 @@ export class CodexRuntime implements Runtime {
     if (child) {
       const exit = this.terminate(child);
       this.exits.add(exit);
-      void exit.then(() => this.exits.delete(exit));
+      void exit.finally(() => this.exits.delete(exit));
     }
     for (const [id, pending] of this.pending) {
       this.pending.delete(id);
@@ -284,7 +284,7 @@ export class CodexRuntime implements Runtime {
     }
   }
 
-  /** SIGTERM, then SIGKILL after the grace period; resolves once the process has exited. */
+  /** SIGTERM, then SIGKILL after the grace period; resolves once the process has exited, and never rejects. */
   private terminate(child: ChildProcessWithoutNullStreams): Promise<void> {
     // No pid means the spawn failed, so there is nothing to wait for.
     if (
@@ -293,16 +293,27 @@ export class CodexRuntime implements Runtime {
       child.signalCode !== null
     )
       return Promise.resolve();
+    const grace = this.options.exitGraceMs ?? 5000;
     return new Promise((resolve) => {
-      const timer = setTimeout(
-        () => child.kill("SIGKILL"),
-        this.options.exitGraceMs ?? 5000,
-      );
-      child.once("exit", () => {
+      const signal = (name: "SIGTERM" | "SIGKILL") => {
+        try {
+          child.kill(name);
+        } catch {
+          // A process we cannot signal is waited on until the bound below.
+        }
+      };
+      // shortcut: one more grace period after SIGKILL, then give up on the exit; revisit if a process outlives SIGKILL.
+      let timer = setTimeout(() => {
+        signal("SIGKILL");
+        timer = setTimeout(done, grace);
+      }, grace);
+      const done = () => {
         clearTimeout(timer);
+        child.off("exit", done);
         resolve();
-      });
-      child.kill("SIGTERM");
+      };
+      child.once("exit", done);
+      signal("SIGTERM");
     });
   }
 

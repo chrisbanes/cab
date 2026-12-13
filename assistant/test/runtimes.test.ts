@@ -376,51 +376,75 @@ on("response:23", () => send({ method: "turn/completed", params: { threadId: "th
   assert.deepEqual(replies.get(23), replies.get(21));
 });
 
-/** A fake App Server that records its pid; the pid is killed after the test if still alive. */
-async function pidFake(t: TestContext, script: string) {
-  const pidFile = join(await mkdtemp(join(tmpdir(), "cab-fake-pid-")), "pid");
-  t.after(() => rm(join(pidFile, ".."), { recursive: true, force: true }));
+/**
+ * A fake App Server that records its pid once ready. A stubborn one ignores SIGTERM and survives
+ * stdin EOF, so only SIGKILL ends it; a watchdog ends any that a failed test leaks.
+ */
+async function pidFake(t: TestContext, options: { stubborn: boolean }) {
+  const dir = await mkdtemp(join(tmpdir(), "cab-fake-pid-"));
+  const pidFile = join(dir, "pid");
+  const termFile = join(dir, "sigterm");
+  let pid: number | undefined;
+  let dead = false;
+  // Never signal a pid already seen dead: it may have been reused.
+  t.after(async () => {
+    pid ??=
+      Number(await readFile(pidFile, "utf8").catch(() => "")) || undefined;
+    if (pid && !dead) {
+      try {
+        process.kill(pid, "SIGKILL");
+      } catch {
+        // Already gone.
+      }
+    }
+    await rm(dir, { recursive: true, force: true });
+  });
   const fake = await fakeCodex(
     t,
-    `const { writeFileSync } = await import("node:fs");
-writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));
-${script}`,
+    `const fs = await import("node:fs");
+setTimeout(() => process.exit(0), 30_000).unref();
+${
+  options.stubborn
+    ? `process.on("SIGTERM", () => fs.writeFileSync(${JSON.stringify(termFile)}, "1"));
+setInterval(() => {}, 1000);`
+    : ""
+}
+fs.writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));
+on("turn/start", (m) => send({ id: m.id, result: { turn: { id: "turn-1" } } }));`,
   );
-  let known: number | undefined;
-  const pid = async () => {
-    await until(() =>
-      readFile(pidFile, "utf8").then(
-        (v) => v !== "",
+  return {
+    fake,
+    /** Waits until the fake has installed its handlers and written its pid. */
+    ready: async () => {
+      await until(() =>
+        readFile(pidFile, "utf8").then(
+          (v) => v !== "",
+          () => false,
+        ),
+      );
+      pid = Number(await readFile(pidFile, "utf8"));
+    },
+    alive: () => {
+      if (pid === undefined) return false;
+      try {
+        process.kill(pid, 0);
+        return true;
+      } catch {
+        dead = true;
+        return false;
+      }
+    },
+    /** Whether the fake has received SIGTERM. */
+    termed: () =>
+      readFile(termFile, "utf8").then(
+        () => true,
         () => false,
       ),
-    );
-    known = Number(await readFile(pidFile, "utf8"));
-    return known;
   };
-  t.after(() => {
-    try {
-      if (known) process.kill(known, "SIGKILL");
-    } catch {
-      // Already gone.
-    }
-  });
-  const alive = async () => {
-    try {
-      process.kill(await pid(), 0);
-      return true;
-    } catch {
-      return false;
-    }
-  };
-  return { fake, alive };
 }
 
 test("a service closing while the App Server ignores SIGTERM keeps its lock until the grace period kills it", async (t) => {
-  const { fake, alive } = await pidFake(
-    t,
-    `process.on("SIGTERM", () => {});
-on("turn/start", (m) => send({ id: m.id, result: { turn: { id: "turn-1" } } }));`,
-  );
+  const app = await pidFake(t, { stubborn: true });
   const dataDir = await mkdtemp(join(tmpdir(), "cab-assistant-"));
   t.after(() => rm(dataDir, { recursive: true, force: true }));
   await writeFile(
@@ -429,29 +453,38 @@ on("turn/start", (m) => send({ id: m.id, result: { turn: { id: "turn-1" } } }));
   );
   const service = await AssistantService.open({
     dataDir,
-    runtime: () => new CodexRuntime(fake.executable, { exitGraceMs: 300 }),
+    runtime: () => new CodexRuntime(app.fake.executable, { exitGraceMs: 1500 }),
   });
   service.start();
   await service.assistant.start(
     { commandId: randomUUID(), text: "Plan the trip" },
     service.access(),
   );
-  await until(alive);
+  await app.ready();
   let closed = false;
   const closing = service.close().then(() => {
     closed = true;
   });
-  await delay(100);
-  assert.ok(await alive());
+  await until(app.termed);
+  assert.ok(app.alive());
   assert.equal(closed, false);
-  await assert.rejects(AssistantService.open({ dataDir }));
-  await closing;
-  assert.equal(await alive(), false);
+  await assert.rejects(
+    AssistantService.open({ dataDir }),
+    /Another cab-assistant is serving this data directory/,
+  );
+  // Only SIGKILL can end it, so close resolving in time shows the escalation.
+  await Promise.race([
+    closing,
+    delay(8000).then(() => assert.fail("close never escalated to SIGKILL")),
+  ]);
+  assert.equal(app.alive(), false);
 });
 
 test("stopping a cooperative App Server returns once it exits, without a kill", async (t) => {
-  const { fake, alive } = await pidFake(t, "");
-  const runtime = new CodexRuntime(fake.executable, { exitGraceMs: 10_000 });
+  const app = await pidFake(t, { stubborn: false });
+  const runtime = new CodexRuntime(app.fake.executable, {
+    exitGraceMs: 10_000,
+  });
   const workspace = await mkdtemp(join(tmpdir(), "cab-codex-workspace-"));
   t.after(() => rm(workspace, { recursive: true, force: true }));
   const turn = runtime
@@ -466,10 +499,10 @@ test("stopping a cooperative App Server returns once it exits, without a kill", 
       recordingHooks().hooks,
     )
     .catch(() => {});
-  await until(alive);
+  await app.ready();
   const started = Date.now();
   await runtime.stop();
   await turn;
-  assert.equal(await alive(), false);
+  assert.equal(app.alive(), false);
   assert.ok(Date.now() - started < 5000);
 });
