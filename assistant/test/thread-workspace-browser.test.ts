@@ -281,6 +281,25 @@ async function placeKept(
     await heading(page, name).waitFor();
     reading_ = true;
   };
+  // The position saved for `threadId` once scrolling settles: after two frames, so a scroll
+  // the caret causes is included.
+  const saved = async (threadId: string) => {
+    await page.evaluate(
+      () =>
+        new Promise((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(resolve)),
+        ),
+    );
+    const top = await scrolled();
+    await until(
+      async () =>
+        (await page.evaluate(
+          (key) => sessionStorage.getItem(key),
+          `cab.assistant.reading.v1:${threadId}`,
+        )) === String(Math.round(top)),
+    );
+    return top;
+  };
   const caret = () =>
     composer(page).evaluate((element: HTMLTextAreaElement) => [
       element.selectionStart,
@@ -314,7 +333,7 @@ async function placeKept(
   await scroll(900);
   await near(900);
   // The position is saved as the page scrolls.
-  await page.waitForTimeout(100);
+  await saved(a);
   await open("Book the dentist");
   assert.equal(await composer(page).inputValue(), "Any Tuesday");
   await open("Plan the move");
@@ -326,7 +345,7 @@ async function placeKept(
     element.focus({ preventScroll: true });
     element.setSelectionRange(4, 7);
   });
-  const before = await scrolled();
+  const before = await saved(a);
   await endSession(page);
   await page.getByText("Your session ended.").waitFor({ timeout: 15_000 });
   await page.getByLabel("Password").fill(web.password);
@@ -446,4 +465,340 @@ test("search results reread with the list, so a thread that comes to match appea
     .getByRole("link", { name: "Find a hotel near the dentist" })
     .waitFor({ timeout: 10_000 });
   assert.equal(await results.getByRole("listitem").count(), 2);
+});
+
+/** Ends the session and waits for a poll to find it ended. */
+async function expire(page: Page) {
+  await endSession(page);
+  await page.getByText("Your session ended.").waitFor({ timeout: 15_000 });
+}
+
+async function signInAgain(page: Page, web: { password: string }) {
+  await page.getByLabel("Password").fill(web.password);
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+}
+
+/** A signed-in desktop page on one long thread, its turn left running unless `settled`. */
+async function longThread(t: TestContext, browser: Browser, settled: boolean) {
+  const f = await createFixture(t);
+  const web = await f.startWeb();
+  const lines = Array.from({ length: 120 }, (_, i) => `Detail ${i}`).join("\n");
+  const a = await start(f, "Plan the move", lines);
+  if (settled) f.runtime.reply(1, "The van is booked for Friday.");
+  // A context of its own, so another tab can share its cookies.
+  const context = await browser.newContext({ viewport: desktop });
+  const page = await context.newPage();
+  page.setDefaultTimeout(5000);
+  await signIn(page, web, `/threads/${a}`);
+  await heading(page, "Plan the move").waitFor();
+  if (settled) await page.getByText("The van is booked for Friday.").waitFor();
+  return { f, web, page, a };
+}
+
+for (const settled of [false, true])
+  test(`a new sign-in keeps the caret, focus and reading position on a ${settled ? "settled" : "polling"} thread`, async (t, browser) => {
+    const { web, page, a } = await longThread(t, browser, settled);
+    await composer(page).fill("Pack the books first");
+    await composer(page).evaluate((element: HTMLTextAreaElement) => {
+      element.focus({ preventScroll: true });
+      element.setSelectionRange(4, 7);
+    });
+    await reading(page).evaluate((element) => {
+      element.scrollTop = 700;
+    });
+    await page.evaluate(
+      () =>
+        new Promise((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(resolve)),
+        ),
+    );
+    const top = await reading(page).evaluate((element) => element.scrollTop);
+    await until(
+      async () =>
+        (await page.evaluate(
+          (key) => sessionStorage.getItem(key),
+          `cab.assistant.reading.v1:${a}`,
+        )) === String(Math.round(top)),
+    );
+    await expire(page);
+    await signInAgain(page, web);
+    await heading(page, "Plan the move").waitFor();
+    await until(() => focused(composer(page)));
+    assert.equal(await composer(page).inputValue(), "Pack the books first");
+    assert.deepEqual(
+      await composer(page).evaluate((element: HTMLTextAreaElement) => [
+        element.selectionStart,
+        element.selectionEnd,
+      ]),
+      [4, 7],
+    );
+    await until(
+      async () =>
+        Math.abs(
+          (await reading(page).evaluate((element) => element.scrollTop)) - top,
+        ) <= 1,
+    );
+  });
+
+test("a second expiry is handled like the first, and the thread works after each new sign-in", async (t, browser) => {
+  const { f, web, page, a } = await longThread(t, browser, false);
+  await composer(page).fill("Pack the books first");
+  for (let round = 0; round < 2; round++) {
+    await expire(page);
+    await signInAgain(page, web);
+    await heading(page, "Plan the move").waitFor();
+    assert.equal(await composer(page).inputValue(), "Pack the books first");
+  }
+  await page
+    .getByRole("region", { name: "Follow up" })
+    .getByRole("button", { name: "Send" })
+    .click();
+  await until(() => f.runtime.turns === 2);
+  assert.equal(
+    (
+      f.db
+        .prepare(
+          "SELECT count(*) AS n FROM messages WHERE threadId = ? AND author = 'operator'",
+        )
+        .get(a) as { n: number }
+    ).n,
+    2,
+  );
+});
+
+test("a session found signed in again by another tab resumes this tab's thread in a new sign-in", async (t, browser) => {
+  const { f, web, page, a } = await longThread(t, browser, false);
+  await composer(page).fill("Pack the books first");
+  // This tab's lookup after the 401 waits until another tab has signed in.
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let looked = false;
+  await endSession(page);
+  await page.route("**/api/session", async (route) => {
+    looked = true;
+    await held;
+    await route.continue();
+  });
+  await until(() => looked, 15_000);
+  const other = await page.context().newPage();
+  await signIn(other, web, "/today");
+  release();
+  await heading(page, "Plan the move").waitFor();
+  assert.equal(await composer(page).inputValue(), "Pack the books first");
+  await page.unroute("**/api/session");
+  // The new sign-in's token sends, and a later expiry is noticed again.
+  await page
+    .getByRole("region", { name: "Follow up" })
+    .getByRole("button", { name: "Send" })
+    .click();
+  await until(() => f.runtime.turns === 2);
+  await until(async () => (await composer(page).inputValue()) === "");
+  await other.close();
+  await expire(page);
+  assert.ok(a);
+});
+
+test("a settled thread is read again in a new sign-in, showing what an exclusion now hides", async (t, browser) => {
+  const f = await createFixture(t);
+  const web = await f.startWeb();
+  const a = await start(f, "Set the alarm");
+  f.runtime.reply(1, "The alarm code is 7731-quartz.");
+  const page = await browser.newPage({ viewport: desktop });
+  page.setDefaultTimeout(5000);
+  await signIn(page, web, `/threads/${a}`);
+  await page.getByText("The alarm code is 7731-quartz.").waitFor();
+  await expire(page);
+  await f.secret("7731-quartz");
+  await signInAgain(page, web);
+  await page.getByText("The alarm code is [redacted].").waitFor();
+  assert.equal(await page.getByText("7731-quartz").count(), 0);
+});
+
+test("a thread read sent before the session ended never replaces what the new sign-in read", async (t, browser) => {
+  const { f, web, page, a } = await longThread(t, browser, false);
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let holding: (() => void) | null = null;
+  const caught = new Promise<void>((resolve) => {
+    holding = resolve;
+  });
+  let first = true;
+  await page.route(`**/api/assistant/v1/threads/${a}`, async (route) => {
+    if (!first) return route.continue();
+    first = false;
+    // Read now, answered only after the new sign-in.
+    const response = await route.fetch();
+    holding?.();
+    await held;
+    await route.fulfill({ response }).catch(() => undefined);
+  });
+  await caught;
+  f.db
+    .prepare(
+      "UPDATE messages SET text = ? WHERE threadId = ? AND author = 'operator'",
+    )
+    .run("Plan the big move", a);
+  await expire(page);
+  await signInAgain(page, web);
+  await heading(page, "Plan the big move").waitFor();
+  release();
+  // The held read had time to land if it could.
+  await page.waitForTimeout(500);
+  assert.equal(await heading(page, "Plan the big move").count(), 1);
+  assert.equal(await heading(page, "Plan the move").count(), 0);
+});
+
+test("a session that ends with the Automations dialog open closes it under sign-in", async (t, browser) => {
+  const f = await createFixture(t);
+  const web = await f.startWeb();
+  const home = await start(f, "Watch supplier prices");
+  const { watch } = (
+    await f.service.watches.create(
+      {
+        commandId: randomUUID(),
+        homeThreadId: home,
+        instruction: "Check supplier prices",
+        intervalMinutes: 60,
+      },
+      f.service.access(),
+      () => {},
+    )
+  ).response;
+  const page = await browser.newPage({ viewport: desktop });
+  page.setDefaultTimeout(5000);
+  await signIn(page, web, `/automations/${watch.id}`);
+  await page.getByRole("button", { name: "Remove watch" }).click();
+  await page.locator("dialog[open]").waitFor();
+  await expire(page);
+  // Signed out, only a thread workspace would stay: the watch page and its dialog are gone.
+  assert.equal(await page.locator("dialog").count(), 0);
+  assert.equal(await page.locator("main.page").count(), 0);
+  assert.equal(await page.locator('nav[aria-label="Main"]').count(), 0);
+  await page.getByLabel("Password").waitFor();
+  await signInAgain(page, web);
+  await page.getByRole("heading", { level: 1, name: "Watch" }).waitFor();
+  assert.equal(await page.locator("dialog[open]").count(), 0);
+});
+
+test("a search that takes longer than a poll still completes", async (t, browser) => {
+  const { page, list } = await workspace(t, browser, desktop, [
+    "Book the dentist",
+  ]);
+  await page.route("**/api/assistant/v1/search?*", async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 6000));
+    await route.continue().catch(() => undefined);
+  });
+  await list.getByRole("searchbox", { name: "Search threads" }).fill("dentist");
+  await list
+    .getByRole("list", { name: "Results" })
+    .getByRole("link", { name: "Book the dentist" })
+    .waitFor({ timeout: 15_000 });
+});
+
+test("pinning an archived search result shows it pinned at once", async (t, browser) => {
+  const { f, page, list, ids } = await workspace(t, browser, desktop, [
+    "Renew the passport",
+  ]);
+  await f.service.assistant.threadCommand(
+    ids[0]!,
+    "archive",
+    { commandId: randomUUID() },
+    f.service.access(),
+    () => {},
+  );
+  await list
+    .getByRole("searchbox", { name: "Search threads" })
+    .fill("passport");
+  const results = list.getByRole("list", { name: "Results" });
+  await results.getByRole("link", { name: "Renew the passport" }).waitFor();
+  // Rereads of the results wait, so only the pin's own answer can show it pinned.
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/api/assistant/v1/search?*", async (route) => {
+    await held;
+    await route.continue().catch(() => undefined);
+  });
+  await results
+    .getByRole("button", { name: "Pin Renew the passport", exact: true })
+    .click();
+  const unpin = results.getByRole("button", {
+    name: "Unpin Renew the passport",
+    exact: true,
+  });
+  await unpin.waitFor();
+  assert.equal(await unpin.getAttribute("aria-pressed"), "true");
+  release();
+  await page.unroute("**/api/assistant/v1/search?*");
+  assert.ok(
+    (
+      f.db
+        .prepare("SELECT pinnedAt FROM threads WHERE id = ?")
+        .get(ids[0]!) as { pinnedAt: number | null }
+    ).pinnedAt,
+  );
+});
+
+test("on a narrow screen Back brings a row that moved into view, and goes to search when it is gone", async (t, browser) => {
+  const titles = Array.from(
+    { length: 40 },
+    (_, i) => `Errand ${String(i).padStart(2, "0")}`,
+  );
+  const { f, page, list } = await workspace(t, browser, narrow, titles);
+  const rows = list.locator("a[data-thread-row]");
+  await rows.nth(39).waitFor();
+  const back = () =>
+    page.getByRole("link", { name: "Back to threads" }).click();
+
+  // New activity moves the row to the top while its thread is read.
+  const moved = rows.nth(29);
+  const movedId = (await moved.getAttribute("data-thread-row")) ?? "";
+  await moved.scrollIntoViewIfNeeded();
+  await moved.click();
+  await page.getByRole("link", { name: "Back to threads" }).waitFor();
+  await f.service.assistant.followUp(
+    movedId,
+    { commandId: randomUUID(), text: "One more thing" },
+    f.service.access(),
+  );
+  const first = page.locator("a[data-thread-row]").first();
+  await until(
+    async () => (await first.getAttribute("data-thread-row")) === movedId,
+    10_000,
+  );
+  await back();
+  await list.waitFor();
+  const row = list.locator(`a[data-thread-row="${movedId}"]`);
+  await until(() => focused(row));
+  const box = await row.boundingBox();
+  assert.ok(box && box.y >= 0 && box.y + box.height <= narrow.height);
+
+  // A row that is gone leaves focus on search.
+  const removed = rows.nth(20);
+  const removedId = (await removed.getAttribute("data-thread-row")) ?? "";
+  await removed.scrollIntoViewIfNeeded();
+  await removed.click();
+  await page.getByRole("link", { name: "Back to threads" }).waitFor();
+  await f.service.assistant.threadCommand(
+    removedId,
+    "archive",
+    { commandId: randomUUID() },
+    f.service.access(),
+    () => {},
+  );
+  await until(
+    async () =>
+      (await page.locator(`a[data-thread-row="${removedId}"]`).count()) === 0,
+    10_000,
+  );
+  await back();
+  await list.waitFor();
+  await until(() =>
+    focused(list.getByRole("searchbox", { name: "Search threads" })),
+  );
 });

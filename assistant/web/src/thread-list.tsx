@@ -63,6 +63,8 @@ const typing = (target: EventTarget | null) =>
 export function ThreadList({
   client,
   session,
+  generation,
+  signedIn,
   selected,
   visit,
   heading,
@@ -70,65 +72,77 @@ export function ThreadList({
 }: {
   client: AssistantClient;
   session: Session;
+  /** The sign-in its reads belong to: a new one discards them and reads again. */
+  generation: number;
+  /** Signed out, it reads nothing until signed in again. */
+  signedIn: boolean;
   selected: string | null;
   /** Changes with each navigation, which rereads the list. */
   visit: number;
   heading: "h1" | "h2";
   onOpen: (threadId: string) => void;
 }) {
+  // Each read notes when it started, so a pin answered after it can stand over what it shows.
   const loader = useCallback(
-    (signal: AbortSignal) => client.readInbox(signal),
+    async (signal: AbortSignal) => {
+      const startedAt = Date.now();
+      return { startedAt, ...(await client.readInbox(signal)) };
+    },
     [client],
   );
-  // Kept across a new sign-in, so the list stays as it was while it rereads.
-  const { state, refresh, poll } = useResource<AssistantInboxResponse>(
-    "inbox",
-    loader,
-  );
-  // `searches` reruns the active query: on each poll, after a pin and on Try again.
-  const [searches, setSearches] = useState(0);
-  const reread = useCallback(() => {
-    void poll();
-    setSearches((n) => n + 1);
-  }, [poll]);
-  useEffect(() => {
-    const timer = setInterval(reread, pollMs);
-    return () => clearInterval(timer);
-  }, [reread]);
-  const firstVisit = useRef(visit);
-  useEffect(() => {
-    if (visit !== firstVisit.current) reread();
-  }, [visit, reread]);
+  const inbox = useResource(`${generation}:inbox`, loader);
 
   const [query, setQuery] = useState("");
   const q = query.trim();
   const tooLong = Array.from(q).length > assistantSearchQueryLimit;
-  // Results name the query they answer; only those for the query in the field are shown.
-  const [found, setFound] = useState<{
-    q: string;
-    results: Result[] | null;
-  } | null>(null);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `searches` reruns the query.
+  // The query is sent once typing pauses; results belong to the query and sign-in they answer.
+  const [sent, setSent] = useState("");
   useEffect(() => {
-    if (!q || tooLong) return;
-    const abort = new AbortController();
-    const timer = setTimeout(() => {
-      client.search(q, abort.signal).then(
-        (response) => {
-          if (!abort.signal.aborted) setFound({ q, results: response.results });
-        },
-        () => {
-          if (!abort.signal.aborted) setFound({ q, results: null });
-        },
-      );
-    }, searchDelayMs);
-    return () => {
-      clearTimeout(timer);
-      abort.abort();
-    };
-  }, [client, q, tooLong, searches]);
-  const shown = found?.q === q ? found : null;
+    const timer = setTimeout(() => setSent(tooLong ? "" : q), searchDelayMs);
+    return () => clearTimeout(timer);
+  }, [q, tooLong]);
+  const searchLoader = useCallback(
+    async (signal: AbortSignal) => {
+      const startedAt = Date.now();
+      return { startedAt, ...(await client.search(sent, signal)) };
+    },
+    [client, sent],
+  );
+  const found = useResource(
+    sent ? `${generation}:search:${sent}` : null,
+    searchLoader,
+  );
+  const searching = q === sent && !tooLong ? found : null;
 
+  // A poll skips a read still in flight, so a slow search is never cut short.
+  const { poll: pollInbox } = inbox;
+  const { poll: pollSearch } = found;
+  const searchable = !!sent;
+  const reread = useCallback(() => {
+    void pollInbox();
+    if (searchable) void pollSearch();
+  }, [pollInbox, pollSearch, searchable]);
+  useEffect(() => {
+    if (!signedIn) return;
+    const timer = setInterval(reread, pollMs);
+    return () => clearInterval(timer);
+  }, [reread, signedIn]);
+  const firstVisit = useRef(visit);
+  useEffect(() => {
+    if (visit !== firstVisit.current && signedIn) reread();
+  }, [visit, reread, signedIn]);
+
+  // A pin's answer stands over any read that started before it, in the Inbox and in results.
+  const [receipts, setReceipts] = useState<
+    ReadonlyMap<string, { pinnedAt: number | null; at: number }>
+  >(new Map());
+  const pinned = <T extends ListRow["row"]>(rows: T[], startedAt: number) =>
+    rows.map((row) => {
+      const receipt = receipts.get(row.threadId);
+      return receipt && receipt.at > startedAt
+        ? { ...row, pinnedAt: receipt.pinnedAt }
+        : row;
+    });
   // Each thread's pin is pending from its request until the reread that shows its outcome.
   const [pinning, setPinning] = useState<ReadonlySet<string>>(new Set());
   const [pinError, setPinError] = useState<string | null>(null);
@@ -136,18 +150,27 @@ export function ThreadList({
     const pin = row.pinnedAt === null;
     setPinning((current) => new Set(current).add(row.threadId));
     setPinError(null);
+    let signedOut = false;
     try {
-      await client.setPin(row.threadId, pin, session.csrfToken);
+      const { pinnedAt } = await client.setPin(
+        row.threadId,
+        pin,
+        session.csrfToken,
+      );
+      setReceipts((current) =>
+        new Map(current).set(row.threadId, { pinnedAt, at: Date.now() }),
+      );
     } catch (error) {
-      // An unknown outcome may have applied; the reread shows whether it did.
-      if (
-        !(error instanceof ClientError) ||
-        error.code !== "command-outcome-unknown"
-      )
+      const code = error instanceof ClientError ? error.code : null;
+      signedOut = code === "unauthenticated";
+      // An unknown outcome, or one refused for sign-in after it may have applied, is
+      // unconfirmed: the next read shows whether it did.
+      if (!signedOut && code !== "command-outcome-unknown")
         setPinError(`Couldn't ${pin ? "pin" : "unpin"} “${row.title}”.`);
     }
-    setSearches((n) => n + 1);
-    await refresh();
+    // Signed out, the new sign-in reads again.
+    if (!signedOut)
+      await Promise.all([inbox.refresh(), searchable && found.refresh()]);
     setPinning((current) => {
       const next = new Set(current);
       next.delete(row.threadId);
@@ -253,45 +276,48 @@ export function ThreadList({
         Search with at most {assistantSearchQueryLimit} characters.
       </p>
     );
-  else if (q)
-    body = !shown ? (
-      <p className="body muted" role="status">
-        Searching…
-      </p>
-    ) : !shown.results ? (
+  else if (q) {
+    const results = searching?.state.data;
+    body = results ? (
+      results.results.length === 0 ? (
+        <p className="body muted" role="status">
+          No threads match.
+        </p>
+      ) : (
+        section("Results", pinned(results.results, results.startedAt).map(flat))
+      )
+    ) : searching?.state.status === "error" ? (
       <Alert variant="destructive" role="alert">
         <p className="body">Couldn't search.</p>
         <Button
           type="button"
           variant="secondary"
-          onClick={() => setSearches((n) => n + 1)}
+          onClick={() => void found.refresh()}
         >
           Try again
         </Button>
       </Alert>
-    ) : shown.results.length === 0 ? (
-      <p className="body muted" role="status">
-        No threads match.
-      </p>
     ) : (
-      section("Results", shown.results.map(flat))
+      <p className="body muted" role="status">
+        Searching…
+      </p>
     );
-  else if (!state.data)
+  } else if (!inbox.state.data)
     body = (
       <ResourceStatus
-        state={state}
-        retry={() => void refresh()}
+        state={inbox.state}
+        retry={() => void inbox.refresh()}
         label="Threads"
       />
     );
-  else if (state.data.rows.length === 0)
+  else if (inbox.state.data.rows.length === 0)
     body = (
       <p className="body muted">
         No threads here. Start one with <a href="/threads/new">New thread</a>.
       </p>
     );
   else {
-    const rows = state.data.rows;
+    const rows = pinned(inbox.state.data.rows, inbox.state.data.startedAt);
     body = (
       <>
         {section(

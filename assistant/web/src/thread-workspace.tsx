@@ -4,6 +4,7 @@ import {
   useEffect,
   useId,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -52,10 +53,14 @@ function store(storage: () => Storage, key: string, value: string) {
  * be collapsed, and stays so across reloads. Narrow screens show the list at `/threads` and
  * only the thread at `/threads/{id}`, whose Back link returns to the list where it was left,
  * on the row it came from. Each thread's reading position is kept for the tab's session.
+ * Its reads belong to the sign-in `generation`; while not `signedIn` it is kept under the
+ * sign-in form and reads nothing.
  */
 export function ThreadWorkspace({
   client,
   session,
+  generation,
+  signedIn,
   threadId,
   search,
   visit,
@@ -64,6 +69,8 @@ export function ThreadWorkspace({
 }: {
   client: AssistantClient;
   session: Session;
+  generation: number;
+  signedIn: boolean;
   threadId: string | null;
   search: string;
   visit: number;
@@ -76,6 +83,9 @@ export function ThreadWorkspace({
   );
   const collapsed = collapsedChoice && !narrow;
   const listId = useId();
+  const linked = useMemo(() => new URLSearchParams(search), [search]);
+  // A linked decision or task places and focuses the thread itself.
+  const placed = linked.has("decision") || linked.has("task");
   const reading = useRef<HTMLElement>(null);
   const scroller = useCallback(
     () => (narrow ? document.scrollingElement : reading.current),
@@ -90,17 +100,25 @@ export function ThreadWorkspace({
     returnTo.current = null;
     if (!narrow) return;
     window.scrollTo(0, from.top);
-    document
-      .querySelector<HTMLElement>(`a[data-thread-row="${from.threadId}"]`)
-      ?.focus({ preventScroll: true });
+    const row = document.querySelector<HTMLElement>(
+      `a[data-thread-row="${from.threadId}"]`,
+    );
+    // A row that moved meanwhile is brought into view; one that is gone leaves search.
+    row?.scrollIntoView({ block: "nearest" });
+    (
+      row ??
+      document.querySelector<HTMLElement>(".thread-list input[type=search]")
+    )?.focus({ preventScroll: true });
   }, [threadId, narrow]);
 
   // A thread's position is saved only once it was restored, so the scroll a switch causes is
-  // never recorded as the next thread's. A resize keeps it restored.
+  // never recorded as the next thread's. A resize keeps it restored; signing out suspends it
+  // until the thread is shown again in the new sign-in.
   const restored = useRef<string | null>(null);
-  useEffect(() => {
-    if (threadId !== restored.current) restored.current = null;
-  }, [threadId]);
+  // In layout, before the scroll a hidden or emptied thread causes can be recorded.
+  useLayoutEffect(() => {
+    if (threadId !== restored.current || !signedIn) restored.current = null;
+  }, [threadId, signedIn]);
   useEffect(() => {
     if (!threadId) return;
     const target = narrow ? window : reading.current;
@@ -119,24 +137,20 @@ export function ThreadWorkspace({
   // unless a linked decision or task takes it.
   const heading = useRef<HTMLHeadingElement>(null);
   useLayoutEffect(() => {
-    if (!threadId || !narrow) return;
-    const linked = new URLSearchParams(search);
-    if (linked.has("decision") || linked.has("task")) return;
+    if (!threadId || !narrow || placed) return;
     const active = document.activeElement;
     if (!(active instanceof HTMLElement) || !active.checkVisibility())
       heading.current?.focus({ preventScroll: true });
-  }, [threadId, narrow, search]);
+  }, [threadId, narrow, placed]);
   const shown = useCallback(() => {
     if (!threadId) return;
-    const linked = new URLSearchParams(search);
-    // A linked decision or task places the thread itself.
     const element = scroller();
-    if (element && !linked.has("decision") && !linked.has("task"))
+    if (element && !placed)
       element.scrollTop = Number(
         stored(() => sessionStorage, readingKey(threadId)) ?? 0,
       );
     restored.current = threadId;
-  }, [threadId, search, scroller]);
+  }, [threadId, placed, scroller]);
 
   return (
     <main
@@ -149,6 +163,8 @@ export function ThreadWorkspace({
           <ThreadList
             client={client}
             session={session}
+            generation={generation}
+            signedIn={signedIn}
             selected={threadId}
             visit={visit}
             heading={threadId ? "h2" : "h1"}
@@ -199,8 +215,10 @@ export function ThreadWorkspace({
             client={client}
             session={session}
             threadId={threadId}
-            decision={new URLSearchParams(search).get("decision")}
-            task={new URLSearchParams(search).get("task")}
+            generation={generation}
+            signedIn={signedIn}
+            decision={linked.get("decision")}
+            task={linked.get("task")}
             visit={visit}
             onTitle={onTitle}
             onShown={shown}

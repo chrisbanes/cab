@@ -186,63 +186,61 @@ export function App() {
   const [unavailable, setUnavailable] = useState(false);
   const [expired, setExpired] = useState(false);
   const [threadTitle, setThreadTitle] = useState<string | null>(null);
-  // Each sign-in starts a new generation; a 401 from an earlier one must not end the current.
+  // Each sign-in starts a new generation: a 401 from an earlier one must not end the current,
+  // and reads of an earlier one are discarded.
   const generation = useRef(0);
-  // The session the app was last signed in with. When a session ends, the page stays mounted
-  // under the sign-in form, so nothing on it remounts: drafts keep their caret, threads their
-  // place. Its reads wait for the new sign-in; focus returns to where it was.
+  const [signedInGeneration, setSignedInGeneration] = useState(0);
+  // The generation whose expiry was handled, so it is handled once.
+  const expiredGeneration = useRef<number | null>(null);
+  // The session the app was last signed in with, kept while signed out so the thread workspace
+  // stays as it was under the sign-in form; signing out discards it.
   const [kept, setKept] = useState<Session | null>(null);
-  const signedOut = useRef<{
-    promise: Promise<void>;
-    resolve: () => void;
-  } | null>(null);
   const refocus = useRef<Element | null>(null);
+  /** Every path to a session goes through here; an authenticated one starts a generation. */
+  const signedIn = useCallback((next: Session) => {
+    if (next.authenticated) {
+      generation.current++;
+      setSignedInGeneration(generation.current);
+      setExpired(false);
+      setKept(next);
+    }
+    setSession(next);
+  }, []);
   useEffect(() => {
     if (!session?.authenticated) return;
-    setKept(session);
     const element = refocus.current;
     refocus.current = null;
-    if (element instanceof HTMLElement && element.isConnected)
-      element.focus({ preventScroll: true });
+    if (!element) return;
+    // The element that had focus, or the thread's heading when it is gone.
+    const target =
+      element instanceof HTMLElement && element.isConnected
+        ? element
+        : document.querySelector<HTMLElement>(".thread-workspace h1");
+    target?.focus({ preventScroll: true });
   }, [session]);
   const load = useCallback(() => {
     setUnavailable(false);
-    readSession().then(setSession, () => setUnavailable(true));
-  }, []);
+    readSession().then(signedIn, () => setUnavailable(true));
+  }, [signedIn]);
   useEffect(load, [load]);
   const client = useMemo(
     () =>
       new AssistantClient(
         fetch,
         () => {
-          if (signedOut.current) return;
-          let resolve = () => {};
-          const promise = new Promise<void>((settle) => {
-            resolve = settle;
-          });
-          signedOut.current = { promise, resolve };
+          if (expiredGeneration.current === generation.current) return;
+          expiredGeneration.current = generation.current;
           refocus.current = document.activeElement;
           setExpired(true);
           setSession(null);
-          readSession().then(setSession, () => setUnavailable(true));
+          readSession().then(signedIn, () => setUnavailable(true));
         },
         () => {
           const captured = generation.current;
           return () => captured === generation.current;
         },
-        (signal) => {
-          const waiting = signedOut.current;
-          if (!waiting) return Promise.resolve();
-          return new Promise<void>((resolve, reject) => {
-            if (signal?.aborted) return reject(signal.reason);
-            signal?.addEventListener("abort", () => reject(signal.reason), {
-              once: true,
-            });
-            void waiting.promise.then(resolve);
-          });
-        },
       ),
-    [],
+    [signedIn],
   );
   const gate = !session ? (
     <main className="login">
@@ -265,12 +263,8 @@ export function App() {
     <SignIn
       session={session}
       expired={expired}
-      onSignedIn={(signedIn) => {
-        generation.current++;
-        signedOut.current?.resolve();
-        signedOut.current = null;
-        setExpired(false);
-        setSession(signedIn);
+      onSignedIn={(next) => {
+        signedIn(next);
         if (pathname === "/login") navigate("/today");
       }}
     />
@@ -339,55 +333,60 @@ export function App() {
         {!gate && (
           <DocumentTitle title={page === "thread" ? "Thread" : title} />
         )}
-        <nav className="shell-nav" aria-label="Main">
-          <span className="wordmark">cab</span>
-          <ul>
-            {nav.map(({ href, label, Icon }) => (
-              <li key={href}>
-                <a
-                  className="nav-link"
-                  href={href}
-                  aria-current={pathname === href ? "page" : undefined}
-                >
-                  <Icon aria-hidden="true" size={16} />
-                  {label}
-                </a>
-              </li>
-            ))}
-          </ul>
-          <Notifications client={client} session={active} />
-          <Button
-            variant="secondary"
-            onClick={async () => {
-              await fetch("/api/logout", {
-                method: "POST",
-                credentials: "same-origin",
-                headers: {
-                  "content-type": "application/json",
-                  "x-csrf-token": active.csrfToken,
-                },
-                body: "{}",
-              }).catch(() => undefined);
-              generation.current++;
-              setKept(null);
-              setSession(null);
-              load();
-            }}
-          >
-            Sign out
-          </Button>
-        </nav>
+        {/* Signed out, only the thread workspace stays, at the same place in the tree. */}
+        {!gate && (
+          <nav className="shell-nav" aria-label="Main">
+            <span className="wordmark">cab</span>
+            <ul>
+              {nav.map(({ href, label, Icon }) => (
+                <li key={href}>
+                  <a
+                    className="nav-link"
+                    href={href}
+                    aria-current={pathname === href ? "page" : undefined}
+                  >
+                    <Icon aria-hidden="true" size={16} />
+                    {label}
+                  </a>
+                </li>
+              ))}
+            </ul>
+            <Notifications client={client} session={active} />
+            <Button
+              variant="secondary"
+              onClick={async () => {
+                await fetch("/api/logout", {
+                  method: "POST",
+                  credentials: "same-origin",
+                  headers: {
+                    "content-type": "application/json",
+                    "x-csrf-token": active.csrfToken,
+                  },
+                  body: "{}",
+                }).catch(() => undefined);
+                generation.current++;
+                setKept(null);
+                setSession(null);
+                load();
+              }}
+            >
+              Sign out
+            </Button>
+          </nav>
+        )}
         {page === "threads" || page === "thread" ? (
           <ThreadWorkspace
             client={client}
             session={active}
+            generation={signedInGeneration}
+            signedIn={!gate}
             threadId={thread ?? null}
             search={search}
             visit={visit}
             title={threadTitle}
             onTitle={setThreadTitle}
           />
-        ) : (
+        ) : gate ? null : (
           <main className="page">
             <h1 className="page-heading">{title}</h1>
             {page === "today" ? (

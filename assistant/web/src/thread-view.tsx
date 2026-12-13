@@ -53,6 +53,8 @@ export function ThreadView({
   client,
   session,
   threadId,
+  generation,
+  signedIn,
   decision,
   task: linkedTask,
   visit,
@@ -62,12 +64,16 @@ export function ThreadView({
   client: AssistantClient;
   session: Session;
   threadId: string;
+  /** The sign-in its reads belong to: a new one discards them and reads again. */
+  generation: number;
+  /** Signed out, it reads nothing until signed in again. */
+  signedIn: boolean;
   decision: string | null;
   task: string | null;
   /** Changes with each navigation, so following the same task link again refocuses it. */
   visit: number;
   onTitle: (title: string | null) => void;
-  /** Called once, after the thread is first shown, before it is painted. */
+  /** Called once per sign-in, after the thread is first shown in it, before it is painted. */
   onShown?: () => void;
 }) {
   // Reads are numbered as they start. A confirmed context change patches the context of every
@@ -85,8 +91,10 @@ export function ThreadView({
     },
     [client, threadId],
   );
-  // Kept across a new sign-in, so the composer and the place in the thread stay as they were.
-  const { state, refresh, poll } = useResource(threadId, loader);
+  const { state, refresh, poll } = useResource(
+    `${generation}:${threadId}`,
+    loader,
+  );
   const attention = useCommand(() => void refresh());
   const [patches, setPatches] = useState<
     { confirmed: number; patch: ContextPatch }[]
@@ -115,10 +123,10 @@ export function ThreadView({
     thread?.snoozedUntil != null ||
     thread?.decisions.some((d) => d.snoozedUntil !== null);
   useEffect(() => {
-    if (settled && !snoozed) return;
+    if (!signedIn || (settled && !snoozed)) return;
     const timer = setInterval(() => void poll(), pollMs);
     return () => clearInterval(timer);
-  }, [poll, settled, snoozed]);
+  }, [poll, settled, snoozed, signedIn]);
   useEffect(() => {
     onTitle(thread?.title ?? null);
   }, [onTitle, thread?.title]);
@@ -149,12 +157,31 @@ export function ThreadView({
     setTaskTarget(linkedTask ? { id: linkedTask, visit } : null);
   }, [linkedTask, visit]);
   const shown = thread !== null;
-  const announced = useRef(false);
+  const announced = useRef<number | null>(null);
   useLayoutEffect(() => {
-    if (!shown || announced.current) return;
-    announced.current = true;
+    if (!shown || announced.current === generation) return;
+    announced.current = generation;
     onShown?.();
-  }, [shown, onShown]);
+  }, [shown, onShown, generation]);
+  // Once shown, the follow-up composer stays while the thread is read again, so what is typed
+  // there keeps its caret through a new sign-in.
+  const everShown = useRef(false);
+  if (shown) everShown.current = true;
+  const followUp = everShown.current && (
+    <section
+      key="follow-up"
+      className="thread-follow-up"
+      aria-labelledby="thread-follow-up"
+    >
+      <h2 id="thread-follow-up">Follow up</h2>
+      <ThreadComposer
+        client={client}
+        session={session}
+        threadId={threadId}
+        onStarted={() => void refresh()}
+      />
+    </section>
+  );
   useEffect(() => {
     if (!shown || !taskTarget) return;
     const item = document.getElementById(`task-${taskTarget.id}`);
@@ -166,11 +193,14 @@ export function ThreadView({
 
   if (!thread)
     return (
-      <ResourceStatus
-        state={state}
-        retry={() => void refresh()}
-        label="Thread messages"
-      />
+      <>
+        <ResourceStatus
+          state={state}
+          retry={() => void refresh()}
+          label="Thread messages"
+        />
+        {followUp}
+      </>
     );
   const tasks = new Map(thread.tasks.map((task) => [task.id, task]));
   // Only the thread's own requests are numbered; a watch's runs are named as such, and
@@ -291,15 +321,7 @@ export function ThreadView({
           );
         })}
       </ol>
-      <section className="thread-follow-up" aria-labelledby="thread-follow-up">
-        <h2 id="thread-follow-up">Follow up</h2>
-        <ThreadComposer
-          client={client}
-          session={session}
-          threadId={thread.id}
-          onStarted={() => void refresh()}
-        />
-      </section>
+      {followUp}
       <section className="thread-tasks" aria-labelledby="thread-tasks">
         <h2 id="thread-tasks">Tasks</h2>
         <ol className="task-list">
