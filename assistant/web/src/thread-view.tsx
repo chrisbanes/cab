@@ -102,11 +102,15 @@ export function ThreadView({
         (run) => run.status === "done" || run.status === "failed",
       ),
   );
+  // A snooze in force ends on its own, so a settled thread keeps polling until it has.
+  const snoozed =
+    thread?.snoozedUntil != null ||
+    thread?.decisions.some((d) => d.snoozedUntil !== null);
   useEffect(() => {
-    if (settled) return;
+    if (settled && !snoozed) return;
     const timer = setInterval(() => void poll(), pollMs);
     return () => clearInterval(timer);
-  }, [poll, settled]);
+  }, [poll, settled, snoozed]);
   useEffect(() => {
     onTitle(thread?.title ?? null);
   }, [onTitle, thread?.title]);

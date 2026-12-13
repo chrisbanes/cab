@@ -84,9 +84,17 @@ export function Notifications({
     });
     const registration = await navigator.serviceWorker.ready;
     const { publicKey } = await client.pushKey();
-    // A leftover subscription, perhaps under another key or stopped, is retired and replaced.
-    const leftover = await registration.pushManager.getSubscription();
-    if (leftover) await retire(leftover.endpoint);
+    // An existing subscription cab still sends to, perhaps from another tab, is kept as is; one
+    // it doesn't (stopped, or under another key) is retired and replaced.
+    const existing = await registration.pushManager.getSubscription();
+    if (existing) {
+      const { subscription } = await client.pushStatus(
+        existing.endpoint,
+        session.csrfToken,
+      );
+      if (subscription.active) return;
+      await retire(existing.endpoint);
+    }
     const created = await registration.pushManager.subscribe({
       userVisibleOnly: true,
       applicationServerKey: base64UrlToBytes(publicKey),

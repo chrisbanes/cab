@@ -342,3 +342,35 @@ on("response:13", () => send({ method: "turn/completed", params: { threadId: "th
     success: false,
   });
 });
+
+test("Codex answers a replayed tool call with its first result and applies it once, so a later call stands", async (t) => {
+  const { fake, runtime, input } = await codex(
+    t,
+    `const at = { threadId: "thread-1", turnId: "turn-1" };
+const call = (id, callId, args) => send({ id, method: "item/tool/call", params: { ...at, callId, tool: "cab_set_deadline", arguments: args } });
+on("turn/start", (m) => {
+  send({ id: m.id, result: { turn: { id: "turn-1" } } });
+  call(21, "a", { decisionId: "d-1", deadline: "2026-12-14T12:00:00Z" });
+  call(22, "b", { decisionId: "d-1", deadline: "2026-12-14T09:00:00Z", preparationMinutes: 30 });
+  call(23, "a", { decisionId: "d-1", deadline: "2026-12-14T12:00:00Z" });
+});
+on("response:23", () => send({ method: "turn/completed", params: { threadId: "thread-1", turn: { id: "turn-1", status: "completed" } } }));`,
+  );
+  const { hooks, recorded } = recordingHooks();
+  assert.equal(await runtime.runTurn(input, hooks), "completed");
+  assert.deepEqual(recorded.deadlines, [
+    { decisionId: "d-1", deadline: "2026-12-14T12:00:00Z" },
+    {
+      decisionId: "d-1",
+      deadline: "2026-12-14T09:00:00Z",
+      preparationMinutes: 30,
+    },
+  ]);
+  const replies = new Map(
+    fake
+      .received()
+      .filter((m) => m.method === undefined)
+      .map((m) => [m.id, m.result]),
+  );
+  assert.deepEqual(replies.get(23), replies.get(21));
+});

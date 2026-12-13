@@ -340,6 +340,25 @@ test("a revoke that lands late never removes a subscription another tab made mea
   );
 });
 
+test("Turn on in a stale tab keeps the subscription another tab turned on", async (t, browser) => {
+  const a = await alertsPage(t, browser);
+  await a.page.getByText("Alerts off", { exact: true }).waitFor();
+  const other = await a.context.newPage();
+  other.setDefaultTimeout(5000);
+  await other.goto(`${a.web.origin}/today`);
+  await other.getByRole("button", { name: "Turn on alerts" }).click();
+  await other.getByText("Alerts on").waitFor();
+  // This tab still shows Off; any replacement subscribe it sends is dropped.
+  const subscribes = await intercept(a.page, /\/push\/subscriptions$/, [
+    "drop",
+  ]);
+  await a.page.getByRole("button", { name: "Turn on alerts" }).click();
+  await a.page.getByText("Alerts on").waitFor();
+  assert.equal(subscribes.length, 0);
+  assert.deepEqual(a.rows(), [{ endpoint: a.endpoint(0), revokedAt: null }]);
+  assert.equal(await a.subscribed(), "0");
+});
+
 test("loading with a stopped subscription shows Off with why and changes nothing", async (t, browser) => {
   const a = await alertsPage(t, browser);
   await a.page.getByRole("button", { name: "Turn on alerts" }).click();
@@ -397,4 +416,30 @@ test("an unconfirmed snooze keeps Retry when a poll moves its decision to Snooze
     .prepare("SELECT snoozedUntil FROM questions WHERE id = ?")
     .get(decisionId) as { snoozedUntil: number };
   assert.equal(snoozedUntil, (bodies[0] as { until: number }).until);
+});
+
+test("End snooze leaves a completed thread's open page once its snooze expires", async (t, browser) => {
+  let now = Date.now();
+  const f = await createFixture(t, undefined, () => now);
+  const turn = f.runtime.turns + 1;
+  const { response } = await f.service.assistant.start(
+    { commandId: randomUUID(), text: "Plan the trip" },
+    f.service.access(),
+  );
+  await until(() => f.runtime.turns === turn);
+  f.runtime.reply(turn, "Booked the 9:15.");
+  await untilTaskWorkSettles(f, response.thread.tasks[0]?.id ?? "");
+  const web = await f.startWeb();
+  const page = await browser.newPage();
+  t.after(() => page.close());
+  page.setDefaultTimeout(5000);
+  await signIn(page, web, `/threads/${response.thread.id}`);
+  const controls = page.getByRole("region", { name: "Thread attention" });
+  await controls.locator('summary[aria-label="Snooze thread"]').click();
+  await controls.getByRole("button", { name: "For 1 hour" }).click();
+  const end = controls.getByRole("button", { name: "End snooze" });
+  await end.waitFor();
+  now += 2 * 60 * 60 * 1000;
+  await end.waitFor({ state: "detached", timeout: 10_000 });
+  await controls.locator('summary[aria-label="Snooze thread"]').waitFor();
 });
