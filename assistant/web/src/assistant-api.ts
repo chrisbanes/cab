@@ -6,6 +6,8 @@ import {
   assistantInboxResponseSchema,
   assistantThreadResponseSchema,
   assistantTodayResponseSchema,
+  type AssistantContextLinkCreate,
+  type AssistantContextLinkRevoke,
   type AssistantDecisionAnswer,
   type AssistantDecisionDismiss,
   type AssistantThreadStart,
@@ -26,6 +28,31 @@ export class AssistantClient {
     return this.request(
       assistantThreadResponseSchema,
       `${assistantApiPrefix}/threads`,
+      post(input, csrfToken),
+    );
+  }
+
+  linkContext(
+    threadId: string,
+    input: AssistantContextLinkCreate,
+    csrfToken: string,
+  ) {
+    return this.request(
+      assistantThreadResponseSchema,
+      `${assistantApiPrefix}/threads/${encodeURIComponent(threadId)}/context-links`,
+      post(input, csrfToken),
+    );
+  }
+
+  revokeContext(
+    threadId: string,
+    linkId: string,
+    input: AssistantContextLinkRevoke,
+    csrfToken: string,
+  ) {
+    return this.request(
+      assistantThreadResponseSchema,
+      `${assistantApiPrefix}/threads/${encodeURIComponent(threadId)}/context-links/${encodeURIComponent(linkId)}/revoke`,
       post(input, csrfToken),
     );
   }

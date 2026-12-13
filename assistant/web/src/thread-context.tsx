@@ -1,0 +1,231 @@
+import { useCallback, useState } from "react";
+import type {
+  AssistantContextLifetime,
+  AssistantThread,
+  Session,
+} from "../../server/contracts.js";
+import { ClientError } from "./api.js";
+import type { AssistantClient } from "./assistant-api.js";
+import { randomUUID } from "./browser-crypto.js";
+import { Button, StatusBadge } from "./components.js";
+import { useResource } from "./resource.js";
+
+const lifetimeLabels: Record<AssistantContextLifetime, string> = {
+  request: "This request only",
+  thread: "Kept for this thread",
+};
+
+const wikiLabels: Record<AssistantThread["context"]["wiki"]["status"], string> =
+  {
+    "not-configured": "No wiki is configured.",
+    available: "The wiki is available to read. The agent never changes it.",
+    unavailable: "The wiki can't be read, so the agent doesn't use it.",
+  };
+
+const refusalCopy: Record<string, string> = {
+  conflict: "This thread has no open request to add context for.",
+  "not-found": "That thread no longer exists.",
+  "invalid-input": "Choose another thread.",
+};
+
+type Command =
+  | {
+      kind: "link";
+      commandId: string;
+      threadId: string;
+      lifetime: AssistantContextLifetime;
+    }
+  | { kind: "revoke"; commandId: string; linkId: string };
+
+/**
+ * What the thread's next run may consult besides the thread itself: the wiki and each linked
+ * thread, with how long the link lasts and a way to remove it. Adding a link picks another
+ * thread; it covers this request only unless the operator chooses to keep it.
+ */
+export function ThreadContext({
+  client,
+  session,
+  thread,
+  onChanged,
+}: {
+  client: AssistantClient;
+  session: Session;
+  thread: AssistantThread;
+  onChanged: () => void;
+}) {
+  const loader = useCallback(
+    (signal: AbortSignal) => client.readInbox(signal),
+    [client],
+  );
+  const { state: inbox } = useResource(`${session.csrfToken}:context`, loader);
+  const [target, setTarget] = useState("");
+  const [keep, setKeep] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  // A change whose outcome is unknown: Retry resends exactly it, under its own commandId.
+  const [unconfirmed, setUnconfirmed] = useState<Command | null>(null);
+  const { links, wiki } = thread.context;
+  const linked = new Set(links.map((link) => link.threadId));
+  const choices = (inbox.data?.rows ?? []).filter(
+    (row) => row.threadId !== thread.id && !linked.has(row.threadId),
+  );
+
+  const send = async (command: Command) => {
+    setSending(true);
+    setNotice(null);
+    try {
+      if (command.kind === "link")
+        await client.linkContext(
+          thread.id,
+          {
+            commandId: command.commandId,
+            threadId: command.threadId,
+            lifetime: command.lifetime,
+          },
+          session.csrfToken,
+        );
+      else
+        await client.revokeContext(
+          thread.id,
+          command.linkId,
+          { commandId: command.commandId },
+          session.csrfToken,
+        );
+      setUnconfirmed(null);
+      if (command.kind === "link") {
+        setTarget("");
+        setKeep(false);
+      }
+      onChanged();
+    } catch (error) {
+      const code =
+        error instanceof ClientError ? error.code : "command-outcome-unknown";
+      if (code === "command-outcome-unknown") {
+        setUnconfirmed(command);
+        setNotice(
+          "We couldn't confirm this change. Retry sends the same change and never applies it twice.",
+        );
+      } else if (code !== "unauthenticated") {
+        setUnconfirmed(null);
+        setNotice(refusalCopy[code] ?? "Not changed. Try again.");
+      }
+    } finally {
+      setSending(false);
+    }
+  };
+  const frozen = sending || unconfirmed !== null;
+
+  return (
+    <section className="thread-context" aria-labelledby="thread-context">
+      <h2 id="thread-context">Context</h2>
+      <p className="body muted">
+        {links.length
+          ? "The agent uses this thread and the threads below."
+          : "The agent uses only this thread."}{" "}
+        {wikiLabels[wiki.status]}
+      </p>
+      {links.length > 0 && (
+        <ul className="context-links" aria-label="Linked threads">
+          {links.map((link) => (
+            <li key={link.id} className="context-link">
+              <a className="body" href={`/threads/${link.threadId}`}>
+                {link.title ?? "Title withheld"}
+              </a>
+              <StatusBadge>{lifetimeLabels[link.lifetime]}</StatusBadge>
+              {!link.usable && (
+                <span className="metadata muted">
+                  Not shared: cab can't redact it safely.
+                </span>
+              )}
+              <Button
+                variant="secondary"
+                disabled={frozen}
+                aria-label={`Remove ${link.title ?? "linked thread"}`}
+                onClick={() =>
+                  void send({
+                    kind: "revoke",
+                    commandId: randomUUID(),
+                    linkId: link.id,
+                  })
+                }
+              >
+                Remove
+              </Button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <form
+        className="context-add"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (frozen || !target) return;
+          void send({
+            kind: "link",
+            commandId: randomUUID(),
+            threadId: target,
+            lifetime: keep ? "thread" : "request",
+          });
+        }}
+      >
+        <label className="field body" htmlFor="context-thread">
+          Add a thread
+          <select
+            id="context-thread"
+            data-slot="native-select"
+            value={target}
+            disabled={frozen}
+            onChange={(event) => setTarget(event.target.value)}
+          >
+            <option value="">Choose a thread</option>
+            {choices.map((row) => (
+              <option key={row.threadId} value={row.threadId}>
+                {row.title}
+              </option>
+            ))}
+          </select>
+        </label>
+        <div className="context-keep">
+          <input
+            id="context-keep"
+            type="checkbox"
+            checked={keep}
+            disabled={frozen}
+            onChange={(event) => setKeep(event.target.checked)}
+          />
+          <label htmlFor="context-keep" className="body">
+            Keep for this thread
+          </label>
+        </div>
+        <div className="decision-actions">
+          <Button type="submit" disabled={frozen || !target}>
+            Add
+          </Button>
+        </div>
+      </form>
+      {notice && (
+        <p className="body" role="status">
+          {notice}
+        </p>
+      )}
+      {unconfirmed && (
+        <div className="decision-actions">
+          <Button disabled={sending} onClick={() => void send(unconfirmed)}>
+            Retry
+          </Button>
+          <Button
+            variant="secondary"
+            disabled={sending}
+            onClick={() => {
+              setUnconfirmed(null);
+              setNotice(null);
+              onChanged();
+            }}
+          >
+            Discard
+          </Button>
+        </div>
+      )}
+    </section>
+  );
+}

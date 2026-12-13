@@ -7,6 +7,7 @@ import type { Session } from "../../server/contracts.js";
 import type { AssistantClient } from "./assistant-api.js";
 import { ResourceStatus, StatusBadge } from "./components.js";
 import { useResource } from "./resource.js";
+import { ThreadContext } from "./thread-context.js";
 import { DecisionCard } from "./today.js";
 import "./assistant.css";
 
@@ -26,7 +27,8 @@ const statusLabels: Record<
 
 /**
  * One subject thread: each operator message, the status of the work it started and the
- * agent's reply, in order, then every decision its work asked with its history. It rereads
+ * agent's reply, in order, then every decision its work asked with its history, then the
+ * context its runs may consult. It rereads
  * until the work settles, so a reply appears on its own. `decision` (from `?decision=`) is
  * scrolled to and focused once it loads; opening it answers nothing.
  */
@@ -159,6 +161,12 @@ export function ThreadView({
           </ul>
         </section>
       )}
+      <ThreadContext
+        client={client}
+        session={session}
+        thread={thread}
+        onChanged={() => void refresh()}
+      />
     </>
   );
 }
