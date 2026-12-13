@@ -147,9 +147,12 @@ commands denied writing there; they write only to the task's workspace and its t
 base. Codex's workspace-write sandbox reads anywhere and writes only to the workspace,
 so it is unchanged. cab refuses a turn whose own writable directories, the task's
 workspace and Claude's temporary base, share any directory with the wiki: one is the
-wiki, holds it or lies in it. Existing directories are compared by identity, so links,
-case variants and other spellings of one directory (such as macOS's
-`/System/Volumes/Data` alias) match. A path not yet created, the wiki or a writable
+wiki, holds it or lies in it. Existing directories are compared by identity (device and
+inode) along their resolved real paths: a directory holds another when its identity is
+among the identities of the other's resolved ancestors, so links and case variants that
+resolve to one directory match. A parent reached only through a macOS firmlink
+(`/System/Volumes/Data`, `/System/Volumes`, `/System`) and a `file/..` spelling are not
+covered; see the deployment requirements. A path not yet created, the wiki or a writable
 directory, is judged by the path it would have once created: its nearest existing
 ancestor, by identity, followed by the missing names, compared after NFC normalization
 and lowercasing. That fold is best effort: it decides only before cab creates a
@@ -165,11 +168,11 @@ through links included and however its slashes are written, permission denied, a
 loop, or `.` or `..` among the names not yet created. Reads show such a wiki as
 `unavailable` while its runs fail. cab checks before it creates either directory and
 again at the moment the prompt is handed to the runtime. A refused turn fails before
-dispatch, and no turn and no prompt is sent. A turn refused before cab creates its
-directories creates nothing; one refused at the handoff may already have created its
-workspace or base, which can be the wiki's own path where the best-effort fold missed a
-case-insensitive match, though a turn refused at the handoff may already have sent Codex
-its `thread/start` or `thread/resume` naming the workspace. A wiki that lies in the data
+dispatch, and no turn and no prompt is sent, though a turn refused at the handoff may
+already have sent Codex its `thread/start` or `thread/resume` naming the workspace. A
+turn refused before cab creates its directories has created nothing; one refused at the
+handoff may already have created its workspace or base, which can be the wiki's own path
+where the best-effort fold missed a case-insensitive match. A wiki that lies in the data
 directory without overlapping either of those directories is `unavailable` instead, and
 its runs go on without it. cab claims no sandbox of its own and enforces nothing more.
 Claude's Read, Write and Edit tools are not otherwise confined to the workspace, so a
@@ -184,6 +187,9 @@ Deployment requirements, which cab does not detect:
   `CLAUDE_CONFIG_DIR` and similar).
 - Never hard-link the wiki's files, or bind-mount the wiki or any directory in it, into
   a directory a turn writes.
+- Do not put the wiki at `/System/Volumes/Data`, `/System/Volumes` or `/System`, or at a
+  spelling that reaches them through `..`. A wiki there can hold the workspace without
+  cab detecting it, and cab will still run the turn.
 - Do not replace or re-link the data directory, its `workspaces` directory, Claude's
   temporary base or any of their parents while cab runs. cab checks each path before
   creating it and again at the handoff, but does not lock it, so a swap between a check

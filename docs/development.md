@@ -90,22 +90,26 @@ cab never grants the wiki as writable: Claude gets it as an additional directory
 its Edit and Write tools denied there and its sandboxed commands denied writing there,
 and Codex's workspace-write sandbox already writes only to the workspace. cab refuses a
 turn whose workspace or Claude temporary base shares a directory with the wiki, before
-creating either and again at handoff. Existing directories are compared by identity, so
-links, case variants and other spellings of one directory match. A missing wiki is
-judged by the path it would have once created: runs go on without it unless that path
-would overlap a turn's writable directories. Missing names are compared after NFC
-normalization and lowercasing, a best-effort fold used only before cab creates a
-directory; the handoff check, by identity, is authoritative, so where that fold misses,
-a refused turn may already have created its workspace or base. A wiki at `/` refuses
-every run. If cab cannot resolve the wiki, for example through a dangling link met as
-the system resolves its path (`..` through links included) or permission denied, its
-runs are refused, while reads show it as unavailable. A refused turn sends no turn and
-no prompt, though Codex may already have received its `thread/start` or `thread/resume`
-naming the workspace. A wiki inside the data directory that overlaps neither is reported
-unavailable. cab does not detect these layouts, so avoid them: keep the wiki outside
-runtime state directories (`CODEX_HOME`, `CLAUDE_CONFIG_DIR` and similar); never
-hard-link the wiki's files, or bind-mount the wiki or any directory in it, into a
-directory a turn writes; and do not replace or re-link the data directory, its
+creating either and again at handoff. Existing directories are compared by identity
+(device and inode) along their resolved real paths, so links and case variants that
+resolve to one directory match; parents reached only through a macOS firmlink and
+`file/..` spellings are not covered. A missing wiki is judged by the path it would have
+once created: runs go on without it unless that path would overlap a turn's writable
+directories. Missing names are compared after NFC normalization and lowercasing, a
+best-effort fold used only before cab creates a directory; the handoff check, by
+identity, is authoritative, so where that fold misses, a refused turn may already have
+created its workspace or base. A wiki at `/` refuses every run. If cab cannot resolve
+the wiki, for example through a dangling link met as the system resolves its path (`..`
+through links included) or permission denied, its runs are refused, while reads show it
+as unavailable. A refused turn sends no turn and no prompt, though Codex may already
+have received its `thread/start` or `thread/resume` naming the workspace. A wiki inside
+the data directory that overlaps neither is reported unavailable. cab does not detect
+these layouts, so avoid them: keep the wiki outside runtime state directories
+(`CODEX_HOME`, `CLAUDE_CONFIG_DIR` and similar); do not put it at
+`/System/Volumes/Data`, `/System/Volumes` or `/System`, or at a spelling that reaches
+them through `..`, where it can hold the workspace undetected and cab will still run the
+turn; never hard-link the wiki's files, or bind-mount the wiki or any directory in it,
+into a directory a turn writes; and do not replace or re-link the data directory, its
 `workspaces` directory, Claude's temporary base or their parents while cab runs, since
 cab checks those paths but does not lock them. cab adds no other enforcement. The server
 listens on 127.0.0.1 only; `--origin` names the address browsers use when it is reached
