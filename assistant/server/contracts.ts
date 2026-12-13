@@ -154,7 +154,7 @@ export const assistantThreadStartSchema = z
       .string()
       .max(assistantMessageLimit)
       .refine((text) => text.trim().length > 0, "Enter a message"),
-    /** Threads to link as the thread starts; a request link binds to its first task. */
+    /** Threads to link with the message; a request link binds to the task it starts. */
     context: z
       .array(contextEntrySchema)
       .max(8)

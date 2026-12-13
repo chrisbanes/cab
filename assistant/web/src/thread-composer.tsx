@@ -13,6 +13,7 @@ import {
   nextRequest,
   saveDraft,
   settleDraft,
+  threadComposerStorageKey,
   type ThreadDraft,
 } from "./thread-composer-state.js";
 import { Alert } from "./ui/alert.js";
@@ -25,24 +26,34 @@ const storage = {
   removeItem: (key: string) => sessionStorage.removeItem(key),
 };
 
-const refusalCopy: Record<string, string> = {
+const refusalCopy = (followUp: boolean): Record<string, string> => ({
   "invalid-input": "Enter a message of at most 16,000 characters.",
-  conflict:
-    "This request was already used for a different message. Send again to start a new thread.",
+  conflict: `This request was already used for a different message. Send again to ${followUp ? "add it to this thread" : "start a new thread"}.`,
   "body-too-large": "The message is too large to send.",
-};
+});
 
-/** Starts a subject thread: no project or agent to choose; the built-in project takes the work. */
+/**
+ * Starts a subject thread: no project or agent to choose; the built-in project takes the work.
+ * Given `threadId`, it adds a message to that thread instead, kept under the thread's own key.
+ */
 export function ThreadComposer({
   client,
   session,
+  threadId,
   onStarted,
 }: {
   client: AssistantClient;
   session: Session;
+  threadId?: string;
   onStarted: (thread: AssistantThreadResponse["thread"]) => void;
 }) {
-  const [draft, setDraft] = useState<ThreadDraft>(() => loadDraft(storage));
+  const followUp = threadId !== undefined;
+  const key = followUp
+    ? `${threadComposerStorageKey}:${threadId}`
+    : threadComposerStorageKey;
+  const [draft, setDraft] = useState<ThreadDraft>(() =>
+    loadDraft(storage, key),
+  );
   const [sending, setSending] = useState(false);
   const [refusal, setRefusal] = useState<string | null>(null);
   const mounted = useRef(true);
@@ -53,7 +64,7 @@ export function ThreadComposer({
     [],
   );
   const update = (next: ThreadDraft) => {
-    saveDraft(storage, next);
+    saveDraft(storage, next, key);
     setDraft(next);
   };
   const unknown = draft.sent !== undefined;
@@ -62,7 +73,11 @@ export function ThreadComposer({
     const request = nextRequest(draft, randomUUID);
     // Kept before sending, so a reload or retry replays this exact request; never sent unkept.
     if (
-      !saveDraft(storage, { version: 1, text: request.text, sent: request })
+      !saveDraft(
+        storage,
+        { version: 1, text: request.text, sent: request },
+        key,
+      )
     ) {
       setRefusal(
         "This browser couldn't keep a copy of the message, so it wasn't sent.",
@@ -75,7 +90,11 @@ export function ThreadComposer({
     let result: Parameters<typeof settleDraft>[1];
     let thread: AssistantThreadResponse["thread"] | undefined;
     try {
-      thread = (await client.startThread(request, session.csrfToken)).thread;
+      thread = (
+        followUp
+          ? await client.sendMessage(threadId, request, session.csrfToken)
+          : await client.startThread(request, session.csrfToken)
+      ).thread;
       result = "recorded";
     } catch (error) {
       result =
@@ -88,9 +107,9 @@ export function ThreadComposer({
     if (!mounted.current) return;
     setSending(false);
     // An answer settles only its own request.
-    if (loadDraft(storage).sent?.commandId !== request.commandId) return;
+    if (loadDraft(storage, key).sent?.commandId !== request.commandId) return;
     const next = settleDraft(request, result);
-    saveDraft(storage, next);
+    saveDraft(storage, next, key);
     setDraft(next);
     if (thread) onStarted(thread);
     else if (
@@ -99,7 +118,8 @@ export function ThreadComposer({
       result.code !== "unauthenticated"
     )
       setRefusal(
-        refusalCopy[result.code] ?? "The message was not sent. Try again.",
+        refusalCopy(followUp)[result.code] ??
+          "The message was not sent. Try again.",
       );
   };
 
@@ -125,10 +145,9 @@ export function ThreadComposer({
       </label>
       {unknown && !sending && (
         <Alert variant="warning" id="thread-unknown">
-          We couldn't confirm the message was received. Retry sends the same
-          message and never starts a second thread. Discard lets you edit it,
-          but it may already have been sent: check the Inbox before sending it
-          again.
+          {followUp
+            ? "We couldn't confirm the message was received. Retry sends the same message and never adds it twice. Discard lets you edit it, but it may already have been sent: check this thread before sending it again."
+            : "We couldn't confirm the message was received. Retry sends the same message and never starts a second thread. Discard lets you edit it, but it may already have been sent: check the Inbox before sending it again."}
         </Alert>
       )}
       {refusal && (

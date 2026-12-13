@@ -101,8 +101,8 @@ const receiptSchema = z
   .strict();
 
 /**
- * The operations behind assistant API v1 (ADR-1041, ADR-1042): start a subject thread, read
- * it, list threads, Today, and answer or dismiss decisions. Clients reach storage and
+ * The operations behind assistant API v1 (ADR-1041, ADR-1042): start a subject thread, follow
+ * it up, read it, list threads, Today, and answer or dismiss decisions. Clients reach storage and
  * execution only through these.
  */
 export class Assistant {
@@ -117,14 +117,45 @@ export class Assistant {
    * task in one transaction, so a replay returns the same thread and a crash leaves everything
    * or nothing. `authorized` checks the caller's authority inside that write transaction.
    */
-  async start(
+  start(
     input: unknown,
     access: AssistantAccess,
     authorized: () => void = () => {},
   ): Promise<{ created: boolean; response: AssistantThreadResponse }> {
+    return this.message(undefined, input, access, authorized);
+  }
+
+  /**
+   * Adds an operator message to a thread. Each message starts its own task, with a fresh agent
+   * session, so it never changes the status of the thread's other tasks. Keyed like `start`.
+   */
+  followUp(
+    threadId: string,
+    input: unknown,
+    access: AssistantAccess,
+    authorized: () => void = () => {},
+  ): Promise<{ created: boolean; response: AssistantThreadResponse }> {
+    return this.message(threadId, input, access, authorized);
+  }
+
+  /** Records an operator message and the task it starts: in a new thread, or in `existing`. */
+  private async message(
+    existing: string | undefined,
+    input: unknown,
+    access: AssistantAccess,
+    authorized: () => void,
+  ): Promise<{ created: boolean; response: AssistantThreadResponse }> {
+    // Recovery records the replies a crash left unrecorded: a message before it would precede them.
+    if (!this.runner.recovered) throw new ApiError(503, "unavailable");
     const { commandId, text, context } =
       assistantThreadStartSchema.parse(input);
-    const payloadHash = digest({ text, context });
+    if (context?.some((entry) => entry.threadId === existing))
+      throw new ApiError(400, "invalid-input");
+    const payloadHash = digest(
+      existing === undefined
+        ? { text, context }
+        : { threadId: existing, text, context },
+    );
     const prior = this.db
       .prepare("SELECT threadId, payloadHash FROM messages WHERE commandId = ?")
       .get(commandId) as { threadId: string; payloadHash: string } | undefined;
@@ -136,7 +167,7 @@ export class Assistant {
         response: await this.shown(prior.threadId, access),
       };
     }
-    const threadId = randomUUID(),
+    const threadId = existing ?? randomUUID(),
       taskId = randomUUID(),
       now = this.now(),
       // Never a cut: exclusions match whole values, so a fragment of one would escape them.
@@ -153,9 +184,13 @@ export class Assistant {
           .get(commandId)
       )
         throw new ApiError(409, "conflict");
-      this.db
-        .prepare("INSERT INTO threads (id, title, createdAt) VALUES (?, ?, ?)")
-        .run(threadId, title, now);
+      if (existing === undefined)
+        this.db
+          .prepare(
+            "INSERT INTO threads (id, title, createdAt) VALUES (?, ?, ?)",
+          )
+          .run(threadId, title, now);
+      else this.existingThread(existing);
       this.db
         .prepare(
           "INSERT INTO tasks (id, threadId, title, state, runtime, sessionId, createdAt) VALUES (?, ?, ?, 'open', NULL, NULL, ?)",
@@ -163,9 +198,18 @@ export class Assistant {
         .run(taskId, threadId, title, now);
       this.db
         .prepare(
-          "INSERT INTO messages (id, threadId, sequence, author, text, taskId, runId, commandId, payloadHash, createdAt) VALUES (?, ?, 1, 'operator', ?, ?, NULL, ?, ?, ?)",
+          "INSERT INTO messages (id, threadId, sequence, author, text, taskId, runId, commandId, payloadHash, createdAt) VALUES (?, ?, (SELECT COALESCE(MAX(sequence), 0) + 1 FROM messages WHERE threadId = ?), 'operator', ?, ?, NULL, ?, ?, ?)",
         )
-        .run(randomUUID(), threadId, text, taskId, commandId, payloadHash, now);
+        .run(
+          randomUUID(),
+          threadId,
+          threadId,
+          text,
+          taskId,
+          commandId,
+          payloadHash,
+          now,
+        );
       for (const entry of context ?? [])
         this.insertLink(threadId, entry.threadId, entry.lifetime, taskId);
     });
@@ -348,15 +392,23 @@ export class Assistant {
       runId: string | null;
     }[];
     const taskIds = [...new Set(stored.map((m) => m.taskId))];
+    const rows = this.questionRows("t.threadId = ?", threadId);
+    const asking = new Set(
+      rows
+        .filter((row) => decisionStatus(row, this.askable(row)) === "open")
+        .map((row) => row.taskId),
+    );
     // Statuses come from the same synchronous snapshot as the messages: a run that completes
     // while exclusions are prepared would otherwise read as done without its reply.
-    const tasks = taskIds.map((taskId) => this.task(taskId));
+    const tasks = taskIds.map((taskId) =>
+      this.task(taskId, asking.has(taskId)),
+    );
     const excluded = new Map(
       await Promise.all(
         taskIds.map(async (id) => [id, await access.exclusions(id)] as const),
       ),
     );
-    const decisions = this.questionRows("t.threadId = ?", threadId).map((row) =>
+    const decisions = rows.map((row) =>
       decision(
         row,
         this.shownQuestion(row, excluded.get(row.taskId)),
@@ -662,7 +714,8 @@ export class Assistant {
     );
   }
 
-  private task(taskId: string) {
+  /** A task with its runs; `asking` is whether it has an open decision. */
+  private task(taskId: string, asking: boolean) {
     const runs = (
       this.db
         .prepare(
@@ -678,6 +731,7 @@ export class Assistant {
       status: taskStatus(
         task?.state ?? "cancelled",
         runs.map((run) => run.status),
+        asking,
         () => this.runner.admissible(),
       ),
       runs,
@@ -826,21 +880,23 @@ function runStatus(state: string): RunStatus {
 }
 
 /**
- * A task's status: closed tasks keep their own state; an open task follows its latest run.
- * With no run it is queued when an agent is configured, otherwise waiting; after a finished
- * run an open task waits for the operator.
+ * A task's status: closed tasks keep their own state; an open task with an open decision is
+ * waiting; otherwise it follows its latest run. With no run it is queued when an agent is
+ * configured, otherwise waiting.
  */
 function taskStatus(
   taskState: string,
   runs: readonly RunStatus[],
+  asking: boolean,
   /** Reads the configuration, so it is asked only for an open task with no run. */
   admissible: () => boolean,
 ): TaskStatus {
   if (taskState === "done") return "done";
   if (taskState === "cancelled") return "cancelled";
+  if (asking) return "waiting";
   const latest = runs.at(-1);
   if (latest === undefined) return admissible() ? "queued" : "waiting";
-  return latest === "done" ? "waiting" : latest;
+  return latest;
 }
 
 /** Not a ZodError: a response that fails its own contract is a service fault, not bad input. */

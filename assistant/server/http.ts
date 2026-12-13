@@ -33,6 +33,7 @@ const ANSWER_JSON_BYTES =
   2;
 const THREADS = `${assistantApiPrefix}/threads`;
 const THREAD = new RegExp(`^${assistantApiPrefix}/threads/([^/]+)$`);
+const MESSAGES = new RegExp(`^${assistantApiPrefix}/threads/([^/]+)/messages$`);
 const LINKS = new RegExp(
   `^${assistantApiPrefix}/threads/([^/]+)/context-links$`,
 );
@@ -344,7 +345,8 @@ export class AssistantHttp {
       return { method: "GET", kind: "session", path };
     if (path === "/api/login") return { method: "POST", kind: "login", path };
     if (path === "/api/logout") return { method: "POST", kind: "logout", path };
-    if (path === THREADS) return { method: "POST", kind: "start", path };
+    if (path === THREADS || MESSAGES.test(path))
+      return { method: "POST", kind: "start", path };
     if (DECISION.test(path) || LINKS.test(path) || REVOKE.test(path))
       return { method: "POST", kind: "command", path };
     if (THREAD.test(path) || READS.has(path))
@@ -367,6 +369,24 @@ export class AssistantHttp {
     return path.endsWith("/inbox")
       ? assistant.inbox(access)
       : assistant.today(access);
+  }
+
+  /** Starts a thread, or adds a message to the thread a messages path names. */
+  private started(
+    service: AssistantService,
+    path: string,
+    body: unknown,
+    authorized: () => void,
+  ) {
+    const thread = MESSAGES.exec(path);
+    return thread
+      ? service.assistant.followUp(
+          decodeSegment(thread[1] ?? "") ?? "",
+          body,
+          service.access(),
+          authorized,
+        )
+      : service.assistant.start(body, service.access(), authorized);
   }
 
   /**
@@ -457,14 +477,10 @@ export class AssistantHttp {
       if (!verify()) return deny(401, "credential-invalid");
       let revoked = false;
       try {
-        const started = await service.assistant.start(
-          body,
-          service.access(),
-          () => {
-            revoked = !verify();
-            if (revoked) throw new ApiError(401, "unauthenticated");
-          },
-        );
+        const started = await this.started(service, route.path, body, () => {
+          revoked = !verify();
+          if (revoked) throw new ApiError(401, "unauthenticated");
+        });
         if (!verify()) return deny(401, "credential-invalid");
         writeJson(response, started.created ? 201 : 200, started.response);
       } catch (error) {
@@ -576,13 +592,9 @@ export class AssistantHttp {
       return;
     }
     if (route.kind === "start") {
-      const started = await service.assistant.start(
-        body,
-        service.access(),
-        () => {
-          if (!current(session)) throw new ApiError(401, "unauthenticated");
-        },
-      );
+      const started = await this.started(service, route.path, body, () => {
+        if (!current(session)) throw new ApiError(401, "unauthenticated");
+      });
       // The session is checked again after the write, so a 401 can follow a recorded start.
       if (!current(session)) return deny(401, "unauthenticated");
       writeJson(response, started.created ? 201 : 200, started.response);

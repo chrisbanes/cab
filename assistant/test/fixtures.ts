@@ -156,12 +156,12 @@ export async function createFixture(
   };
   await writeConfig(config);
   const runtime = new FakeRuntime();
-  const open = async () => {
+  const open = async (recover = true) => {
     const service = await AssistantService.open({
       dataDir,
       runtime: () => runtime,
     });
-    service.start();
+    if (recover) service.start();
     return service;
   };
   const webs: AssistantHttp[] = [];
@@ -193,11 +193,14 @@ export async function createFixture(
         close: () => http.close(),
       };
     },
-    /** Stops the service and opens it again on the same data directory, as a restart does. */
-    async reopen() {
+    /**
+     * Stops the service and opens it again on the same data directory, as a restart does.
+     * Without `recover`, the service is open but not yet started, as before `service.start()`.
+     */
+    async reopen({ recover = true } = {}) {
       await Promise.allSettled(webs.splice(0).map((web) => web.close()));
       await fixture.service.close();
-      fixture.service = await open();
+      fixture.service = await open(recover);
     },
     async close() {
       await Promise.allSettled(webs.splice(0).map((web) => web.close()));

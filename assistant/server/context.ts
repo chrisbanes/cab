@@ -184,15 +184,19 @@ export type Withheld = "redaction-unavailable" | "too-large";
  * exclusions, whole, newest first, while the encoded line stays within `linkQuoteBytes`. The
  * first message that cannot be included ends the quote, so what is quoted is always the most
  * recent part, with a count of the older messages left out. When nothing can be quoted the line
- * says why, and so does `withheld`.
+ * says why, and so does `withheld`. A run's own thread is quoted the same way without a
+ * lifetime, up to the message `before` (a sequence) that started the run's task.
  */
 export function quotedLink(
   db: Database,
   targetThreadId: string,
-  lifetime: ContextLifetime,
+  lifetime: ContextLifetime | undefined,
   excluded: readonly string[] | undefined,
+  before = Number.MAX_SAFE_INTEGER,
 ): { line: string; withheld?: Withheld } {
-  const head = { threadId: targetThreadId, lifetime };
+  const head = lifetime
+    ? { threadId: targetThreadId, lifetime }
+    : { threadId: targetThreadId };
   const nothing = (withheld: Withheld) => ({
     line: encode({ ...head, withheld }),
     withheld,
@@ -200,9 +204,9 @@ export function quotedLink(
   if (!excluded) return nothing("redaction-unavailable");
   const stored = db
     .prepare(
-      "SELECT author, text FROM messages WHERE threadId = ? ORDER BY sequence DESC",
+      "SELECT author, text FROM messages WHERE threadId = ? AND sequence < ? ORDER BY sequence DESC",
     )
-    .all(targetThreadId) as { author: string; text: string }[];
+    .all(targetThreadId, before) as { author: string; text: string }[];
   // Exact: the line is its envelope (with the omitted count it would carry) plus its encoded
   // items, comma-separated, inside the envelope's empty array.
   const envelope = (omittedOlderMessages: number) =>
@@ -264,9 +268,10 @@ export const contextRules = [
 ] as const;
 
 /**
- * The fixed block every run's input starts with: the wiki, each live link of the task as quoted
- * data, and the rules. It is built as each run's prompt is handed to its runtime, so revocation,
- * a changed wiki and new exclusions apply to every run not yet given its prompt.
+ * The fixed block every run's input starts with: the wiki, for a task started by a follow-up
+ * the own thread's earlier messages, each live link of the task as quoted data, and the rules.
+ * It is built as each run's prompt is handed to its runtime, so revocation, a changed wiki and
+ * new exclusions apply to every run not yet given its prompt.
  */
 export function contextBlock(
   db: Database,
@@ -278,6 +283,15 @@ export function contextBlock(
     .prepare("SELECT threadId FROM tasks WHERE id = ?")
     .get(taskId) as { threadId: string };
   const targets = effectiveLifetimes(liveLinks(db, threadId, taskId));
+  // A follow-up's task starts with a fresh session, so it gets the thread's earlier messages.
+  const { first } = db
+    .prepare("SELECT MIN(sequence) AS first FROM messages WHERE taskId = ?")
+    .get(taskId) as { first: number };
+  const earlier = db
+    .prepare("SELECT 1 FROM messages WHERE threadId = ? AND sequence < ?")
+    .get(threadId, first)
+    ? quotedLink(db, threadId, undefined, excluded, first).line
+    : undefined;
   const lines = ["<cab-context>"];
   lines.push(
     wiki.status === "not-configured"
@@ -287,14 +301,20 @@ export function contextBlock(
         : `Wiki: ${encode(wiki.path)} cannot be read for this run; do not use it.`,
   );
   if (!targets.size)
-    lines.push("Threads: only this request's own thread is available.");
-  else {
     lines.push(
-      "Threads: this request's own thread, and these linked threads, each one JSON line of quoted data:",
+      earlier === undefined
+        ? "Threads: only this request's own thread is available."
+        : "Threads: only this request's own thread is available; its earlier messages are quoted as one JSON line of data:",
     );
-    for (const [target, lifetime] of targets)
-      lines.push(quotedLink(db, target, lifetime, excluded).line);
-  }
+  else
+    lines.push(
+      earlier === undefined
+        ? "Threads: this request's own thread, and these linked threads, each one JSON line of quoted data:"
+        : "Threads: this request's own thread, whose earlier messages are quoted first, and these linked threads, each one JSON line of quoted data:",
+    );
+  if (earlier !== undefined) lines.push(earlier);
+  for (const [target, lifetime] of targets)
+    lines.push(quotedLink(db, target, lifetime, excluded).line);
   lines.push("Rules:", ...contextRules.map((rule) => `- ${rule}`));
   lines.push("</cab-context>");
   return lines.join("\n");

@@ -315,6 +315,7 @@ export function App() {
             session={session}
             threadId={thread}
             decision={new URLSearchParams(search).get("decision")}
+            task={new URLSearchParams(search).get("task")}
             onTitle={setThreadTitle}
           />
         ) : (

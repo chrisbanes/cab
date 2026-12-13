@@ -7,6 +7,7 @@ import type { Session } from "../../server/contracts.js";
 import type { AssistantClient } from "./assistant-api.js";
 import { ResourceStatus, StatusBadge } from "./components.js";
 import { useResource } from "./resource.js";
+import { ThreadComposer } from "./thread-composer.js";
 import { type ContextPatch, ThreadContext } from "./thread-context.js";
 import { DecisionCard } from "./today.js";
 import "./assistant.css";
@@ -25,24 +26,34 @@ const statusLabels: Record<
   cancelled: { label: "Cancelled", tone: "idle" },
 };
 
+/** A message's first non-empty line, which names the task it started. */
+const firstLine = (text: string) =>
+  text
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .find(Boolean) ?? "";
+
 /**
- * One subject thread: each operator message, the status of the work it started and the
- * agent's reply, in order, then every decision its work asked with its history, then the
- * context its runs may consult. It rereads
- * until the work settles, so a reply appears on its own. `decision` (from `?decision=`) is
- * scrolled to and focused once it loads; opening it answers nothing.
+ * One subject thread: each operator message, the status of the task it started and the
+ * agent's reply, in order, then a follow-up composer, the thread's tasks, every decision its
+ * tasks asked with its history, and the context its runs may consult. Each message and
+ * decision names its task. It rereads until the work settles, so a reply appears on its own.
+ * `decision` (from `?decision=`) and `task` (from `?task=`) are scrolled to and focused once
+ * they load; opening a decision answers nothing.
  */
 export function ThreadView({
   client,
   session,
   threadId,
   decision,
+  task: linkedTask,
   onTitle,
 }: {
   client: AssistantClient;
   session: Session;
   threadId: string;
   decision: string | null;
+  task: string | null;
   onTitle: (title: string | null) => void;
 }) {
   // Reads are numbered as they start. A confirmed context change patches the context of every
@@ -112,6 +123,17 @@ export function ThreadView({
     card.focus({ preventScroll: true });
     setFocusTarget(null);
   }, [focusTarget, thread]);
+  // The linked task, focused once the thread is shown.
+  const [taskTarget, setTaskTarget] = useState(linkedTask);
+  const shown = thread !== null;
+  useEffect(() => {
+    if (!shown || !taskTarget) return;
+    const item = document.getElementById(`task-${taskTarget}`);
+    if (!item) return;
+    item.scrollIntoView({ block: "start" });
+    item.focus({ preventScroll: true });
+    setTaskTarget(null);
+  }, [taskTarget, shown]);
 
   if (!thread)
     return (
@@ -122,11 +144,17 @@ export function ThreadView({
       />
     );
   const tasks = new Map(thread.tasks.map((task) => [task.id, task]));
+  const numbers = new Map(thread.tasks.map((task, i) => [task.id, i + 1]));
   // The work's status follows the message that started it.
-  const starters = new Map<string, string>();
+  const starters = new Map<string, (typeof thread.messages)[number]>();
   for (const message of thread.messages)
     if (message.author === "operator" && !starters.has(message.taskId))
-      starters.set(message.taskId, message.id);
+      starters.set(message.taskId, message);
+  const taskLink = (taskId: string) => (
+    <a href={`/threads/${thread.id}?task=${taskId}`}>
+      Task {numbers.get(taskId)}
+    </a>
+  );
   return (
     <>
       {state.error && (
@@ -140,7 +168,7 @@ export function ThreadView({
         {thread.messages.map((message) => {
           const task = tasks.get(message.taskId);
           const status =
-            task && starters.get(task.id) === message.id
+            task && starters.get(task.id)?.id === message.id
               ? statusLabels[task.status]
               : undefined;
           return (
@@ -149,8 +177,9 @@ export function ThreadView({
               className="thread-message"
               data-author={message.author}
             >
-              <p className="metadata muted">
-                {message.author === "operator" ? "You" : "Agent"}
+              <p className="metadata muted thread-message-meta">
+                <span>{message.author === "operator" ? "You" : "Agent"}</span>
+                {taskLink(message.taskId)}
               </p>
               {message.text === null ? (
                 <p className="body muted">
@@ -168,6 +197,50 @@ export function ThreadView({
           );
         })}
       </ol>
+      <section className="thread-follow-up" aria-labelledby="thread-follow-up">
+        <h2 id="thread-follow-up">Follow up</h2>
+        <ThreadComposer
+          client={client}
+          session={session}
+          threadId={thread.id}
+          onStarted={() => void refresh()}
+        />
+      </section>
+      <section className="thread-tasks" aria-labelledby="thread-tasks">
+        <h2 id="thread-tasks">Tasks</h2>
+        <ol className="task-list">
+          {thread.tasks.map((task) => {
+            const status = statusLabels[task.status];
+            const text = starters.get(task.id)?.text;
+            return (
+              <li
+                key={task.id}
+                id={`task-${task.id}`}
+                className="task"
+                tabIndex={-1}
+                aria-labelledby={`task-${task.id}-name`}
+              >
+                <h3 id={`task-${task.id}-name`} className="task-name">
+                  Task {numbers.get(task.id)}
+                </h3>
+                <p className="body task-request">
+                  {text == null
+                    ? "Withheld: cab can't show this message safely."
+                    : firstLine(text)}
+                </p>
+                <p className="metadata task-meta">
+                  <StatusBadge tone={status.tone}>{status.label}</StatusBadge>
+                  <span className="muted">
+                    {task.runs.length === 1
+                      ? "1 run"
+                      : `${task.runs.length} runs`}
+                  </span>
+                </p>
+              </li>
+            );
+          })}
+        </ol>
+      </section>
       {thread.decisions.length > 0 && (
         <section
           className="thread-decisions"
@@ -176,7 +249,8 @@ export function ThreadView({
           <h2 id="thread-decisions">Decisions</h2>
           <ul className="decision-list">
             {thread.decisions.map((d) => (
-              <li key={`${d.id}:${d.revision}`}>
+              <li key={`${d.id}:${d.revision}`} className="thread-decision">
+                <p className="metadata muted">{taskLink(d.taskId)}</p>
                 <DecisionCard
                   decision={d}
                   client={client}

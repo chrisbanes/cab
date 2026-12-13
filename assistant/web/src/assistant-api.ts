@@ -32,6 +32,19 @@ export class AssistantClient {
     );
   }
 
+  /** Adds a message to a thread; it starts a new task there. */
+  sendMessage(
+    threadId: string,
+    input: AssistantThreadStart,
+    csrfToken: string,
+  ) {
+    return this.request(
+      assistantThreadResponseSchema,
+      `${assistantApiPrefix}/threads/${encodeURIComponent(threadId)}/messages`,
+      post(input, csrfToken),
+    );
+  }
+
   linkContext(
     threadId: string,
     input: AssistantContextLinkCreate,

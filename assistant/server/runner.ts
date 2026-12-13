@@ -81,21 +81,32 @@ export class Runner {
   recover(): void {
     this.stopped = false;
     const now = this.now();
-    this.db
-      .prepare(
-        "UPDATE runs SET state = 'failed', finishedAt = ? WHERE state IN ('queued','running')",
-      )
-      .run(now);
-    for (const { id } of this.db
-      .prepare(
-        "SELECT id FROM runs WHERE state = 'done' AND id NOT IN (SELECT runId FROM messages WHERE runId IS NOT NULL) ORDER BY rowid",
-      )
-      .all() as { id: string }[])
-      this.recordReply(id);
+    // Replies are recorded in the order their runs finished, before any run starts.
+    transaction(this.db, () => {
+      this.db
+        .prepare(
+          "UPDATE runs SET state = 'failed', finishedAt = ? WHERE state IN ('queued','running')",
+        )
+        .run(now);
+      for (const { id } of this.db
+        .prepare(
+          "SELECT id FROM runs WHERE state = 'done' AND id NOT IN (SELECT runId FROM messages WHERE runId IS NOT NULL) ORDER BY finishedAt, rowid",
+        )
+        .all() as { id: string }[])
+        this.recordReply(id);
+    });
     for (const { id } of this.db
       .prepare("SELECT id FROM tasks WHERE state = 'open' ORDER BY rowid")
       .all() as { id: string }[])
       this.schedule(id);
+  }
+
+  /**
+   * Whether recovery has run and the runner has not stopped. Before then a new message could be
+   * ordered ahead of a reply recovery has yet to record, and its task would get no run.
+   */
+  get recovered(): boolean {
+    return !this.stopped;
   }
 
   /** Whether a task with no run can get one: an agent is configured. */
