@@ -1301,7 +1301,14 @@ export function App() {
             }
           />
           <DocumentTitle
-            title={settingsPage?.documentTitle ?? (project ? "Project" : title)}
+            title={
+              settingsPage?.documentTitle ??
+              (project
+                ? "Project"
+                : /^\/threads\/[0-9a-f-]{36}$/.test(pathname)
+                  ? "Thread"
+                  : title)
+            }
           />
           <main className={inboxQueue ? "page page-inbox" : "page"}>
             {!inboxOwnsHeader && (

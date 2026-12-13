@@ -390,6 +390,126 @@ test("thread reads and replays redact with the current exclusions and withhold w
   );
 });
 
+test("no read shows a fragment of a value made private after a thread started", async (t) => {
+  const setup = await started(t);
+  const { fixture, client } = setup;
+  pauseBuiltIn(fixture.service);
+  // Letters outside hex, so no identifier in a response can match a fragment by chance.
+  const token = () =>
+    Array.from(
+      { length: 24 },
+      () => "ghjkmnpqrstuvwxyz"[Math.floor(Math.random() * 17)],
+    ).join("");
+  const long = token(),
+    lineOne = token(),
+    lineTwo = token(),
+    short = token();
+  const cases = [
+    // The value crosses character 119 of a long first line.
+    { text: `${"Plan ".repeat(22)}${long} soon`, secret: long },
+    // A multi-line value that starts on the first line.
+    {
+      text: `${lineOne}\n${lineTwo}\nand the rest`,
+      secret: `${lineOne}\n${lineTwo}`,
+    },
+    { text: `Open gate ${short}`, secret: short },
+  ];
+  const opens = [];
+  for (const { text } of cases) {
+    const commandId = randomUUID();
+    const { thread: opened } = await thread(
+      await client.post(threads, { commandId, text }),
+    );
+    opens.push({ commandId, text, opened });
+  }
+  assert.deepEqual(
+    opens.map(({ opened }) => opened.title),
+    [
+      `${"Plan ".repeat(22)}${long.slice(0, 9)}…`,
+      lineOne,
+      `Open gate ${short}`,
+    ],
+  );
+
+  // Each becomes private only now, as its own profile's instructions.
+  for (const { secret } of cases)
+    fixture.service.domain().execute({
+      type: "profile.create",
+      actor: "operator",
+      key: randomUUID(),
+      profileId: randomUUID(),
+      name: `Private ${secret.slice(0, 4)}`,
+      instructions: secret,
+      capabilities: "Coordination",
+    });
+  const fragments = [long, lineOne, lineTwo, short].flatMap((value) =>
+    Array.from({ length: value.length - 7 }, (_, i) => value.slice(i, i + 8)),
+  );
+  const shared = await Promise.all(
+    [
+      "/api/operator/task-list",
+      "/api/operator/inbox",
+      "/api/operator/workspace",
+    ].map(async (path) => ({
+      path,
+      body: await (await client.get(path)).text(),
+    })),
+  );
+  for (const [index, { commandId, text, opened }] of opens.entries()) {
+    const taskId = opened.tasks[0]?.id ?? "";
+    const task = await client.get(`/api/operator/tasks/${taskId}`);
+    assert.equal(task.status, 200);
+    const bodies = [
+      { path: "task", body: await task.text() },
+      {
+        path: "thread",
+        body: await (await client.get(`${threads}/${opened.id}`)).text(),
+      },
+      {
+        path: "replay",
+        body: await (await client.post(threads, { commandId, text })).text(),
+      },
+      ...shared,
+    ];
+    for (const { path, body } of bodies)
+      for (const fragment of fragments)
+        assert.ok(!body.includes(fragment), `${path} of case ${index}`);
+    // Only a message that is already a whole title is the task's title.
+    assert.match(
+      bodies[0]?.body ?? "",
+      index === 2
+        ? /"title":"Open gate \[redacted\]"/
+        : /"title":"Thread request"/,
+    );
+  }
+});
+
+test("a run whose final answer was omitted adds no reply, even after an earlier message", async (t) => {
+  const setup = await started(t);
+  const { fixture, client } = setup;
+  const opened = (
+    await thread(
+      await client.post(threads, { commandId: randomUUID(), text: "Sum it" }),
+    )
+  ).thread;
+  const taskId = opened.tasks[0]?.id ?? "";
+  await until(() => fixture.runtime.turns === 1);
+  pauseBuiltIn(fixture.service);
+  const before = (await thread(await client.get(`${threads}/${opened.id}`)))
+    .thread.tasks[0]?.status;
+  fixture.runtime.reply(1, "Working on it.", { omitted: "size-limit" });
+  await untilTaskWorkSettles(fixture.service, taskId);
+  const read = (await thread(await client.get(`${threads}/${opened.id}`)))
+    .thread;
+  assert.deepEqual(
+    read.messages.map((m) => m.author),
+    ["operator"],
+  );
+  assert.equal(counts(fixture).messages, 1);
+  assert.equal(before, "running");
+  assert.equal(read.tasks[0]?.status, "waiting");
+});
+
 test("a thread created but not shown answers outcome-unknown, and a replay returns it", async (t) => {
   const { fixture } = await started(t);
   const assistant = fixture.service.assistant();

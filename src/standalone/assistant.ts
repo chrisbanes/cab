@@ -67,7 +67,11 @@ export class Assistant {
     }
     const subjectThreadId = randomUUID(),
       taskId = randomUUID(),
-      title = assistantThreadTitle(text);
+      // Never a cut: exclusions match whole values, so a fragment of one would escape them.
+      title =
+        !/[\r\n]/.test(text) && text === text.trim() && [...text].length <= 120
+          ? text
+          : "Thread request";
     try {
       this.domain().execute(
         {
@@ -190,15 +194,16 @@ export class Assistant {
         if (run.status === "done") this.recordReply(taskId, run.id);
   }
 
-  /** Records the run's final captured agent text once, if it captured any. */
+  /** Records the run's final agent item once, if it completed: an omitted final answer adds none. */
   private recordReply(taskId: string, runId: string): void {
     if (this.threads.replied(runId)) return;
     const item = this.db
       .prepare(
-        "SELECT text FROM conversation_history_items WHERE workId = ? AND lifecycle = 'completed' ORDER BY sequence DESC LIMIT 1",
+        "SELECT lifecycle, text FROM conversation_history_items WHERE workId = ? ORDER BY sequence DESC LIMIT 1",
       )
-      .get(runId) as { text: string } | undefined;
-    if (item) this.threads.recordReply({ taskId, runId, text: item.text });
+      .get(runId) as { lifecycle: string; text: string | null } | undefined;
+    if (item?.lifecycle === "completed" && item.text !== null)
+      this.threads.recordReply({ taskId, runId, text: item.text });
   }
 
   private runs(taskId: string) {

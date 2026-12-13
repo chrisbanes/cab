@@ -83,12 +83,14 @@ export function ThreadComposer({
           ? { code: error.code }
           : { code: "command-outcome-unknown" };
     }
-    if (mounted.current) setSending(false);
-    // A late answer settles only its own request, and only a mounted composer reacts.
+    // Left before the answer: the request stays stored, so returning offers Retry, which
+    // replays it and opens its thread.
+    if (!mounted.current) return;
+    setSending(false);
+    // An answer settles only its own request.
     if (loadDraft(storage).sent?.commandId !== request.commandId) return;
     const next = settleDraft(request, result);
     saveDraft(storage, next);
-    if (!mounted.current) return;
     setDraft(next);
     if (thread) onStarted(thread);
     else if (

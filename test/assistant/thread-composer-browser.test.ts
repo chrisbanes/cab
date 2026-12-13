@@ -247,32 +247,84 @@ test("a message this browser cannot keep is not sent", async (_t, journey) => {
   assert.equal(builtInTasks(f), 0);
 });
 
-test("an answer that arrives after leaving the composer neither navigates nor leaves a stale request", async (_t, journey) => {
+/** Holds each thread request after the service answers it, until released in turn. */
+async function holdAnswers(page: Awaited<ReturnType<typeof launch>>["page"]) {
+  const held: (() => void)[] = [];
+  await page.route("**/api/assistant/v1/threads", async (route) => {
+    const response = await route.fetch();
+    await new Promise<void>((resolve) => held.push(resolve));
+    await route.fulfill({ response });
+  });
+  return held;
+}
+
+const threadPage = (origin: string) =>
+  new RegExp(`^${origin}/threads/[0-9a-f-]{36}$`);
+
+test("an answer that arrives after leaving the composer leaves the request to retry, which opens its thread", async (_t, journey) => {
   const { f, web, page } = await launch(journey);
   await page.goto(`${web.origin}/threads/new`);
   await page.getByLabel("Message").fill("Find a plumber");
-  let release!: () => void;
-  const released = new Promise<void>((resolve) => (release = resolve));
-  let held = false;
-  await page.route("**/api/assistant/v1/threads", async (route) => {
-    const response = await route.fetch();
-    held = true;
-    await released;
-    await route.fulfill({ response });
-  });
+  const held = await holdAnswers(page);
   await page.getByRole("button", { name: "Send" }).click();
-  await until(() => held);
+  await until(() => held.length === 1);
   await page.getByRole("link", { name: "Inbox" }).first().click();
   await page.waitForURL(`${web.origin}/inbox`);
   const answered = page.waitForResponse("**/api/assistant/v1/threads");
-  release();
+  held[0]?.();
   await answered;
   await page.waitForTimeout(200);
   assert.equal(page.url(), `${web.origin}/inbox`);
   assert.equal(builtInTasks(f), 1);
+  await page.unroute("**/api/assistant/v1/threads");
+
   await page.getByRole("link", { name: "New thread" }).click();
-  await page.getByRole("button", { name: "Send" }).waitFor();
-  assert.equal(await page.getByLabel("Message").inputValue(), "");
+  await page.getByRole("button", { name: "Retry" }).waitFor();
+  assert.equal(await page.getByLabel("Message").inputValue(), "Find a plumber");
+  await page.getByRole("button", { name: "Retry" }).click();
+  await page.waitForURL(threadPage(web.origin));
+  await page.getByRole("heading", { name: "Find a plumber" }).waitFor();
+  assert.equal(builtInTasks(f), 1);
+});
+
+for (const order of ["the first send", "the retry"] as const)
+  test(`a retry overlapping an unanswered send opens one thread when ${order} answers first`, async (_t, journey) => {
+    const { f, web, page } = await launch(journey);
+    await page.goto(`${web.origin}/threads/new`);
+    await page.getByLabel("Message").fill("Fix the gutter");
+    const held = await holdAnswers(page);
+    await page.getByRole("button", { name: "Send" }).click();
+    await until(() => held.length === 1);
+    await page.getByRole("link", { name: "Inbox" }).first().click();
+    await page.waitForURL(`${web.origin}/inbox`);
+    await page.getByRole("link", { name: "New thread" }).click();
+    await page.getByRole("button", { name: "Retry" }).click();
+    await until(() => held.length === 2);
+    const [first, second] =
+      order === "the first send" ? [held[0], held[1]] : [held[1], held[0]];
+    let answered = page.waitForResponse("**/api/assistant/v1/threads");
+    first?.();
+    await answered;
+    answered = page.waitForResponse("**/api/assistant/v1/threads");
+    second?.();
+    await answered;
+    await page.waitForURL(threadPage(web.origin));
+    await page.getByRole("heading", { name: "Fix the gutter" }).waitFor();
+    assert.equal(builtInTasks(f), 1);
+  });
+
+test("the tab names a thread page without its message, before and after the session ends", async (_t, journey) => {
+  const { web, page } = await launch(journey);
+  await page.goto(`${web.origin}/threads/new`);
+  await page.getByLabel("Message").fill("Call the dentist");
+  await page.getByRole("button", { name: "Send" }).click();
+  await page.getByRole("heading", { name: "Call the dentist" }).waitFor();
+  assert.equal(await page.title(), "Thread · cab");
+
+  // The thread view keeps polling, so its next read meets the ended session.
+  await page.context().clearCookies();
+  await page.getByRole("heading", { name: "Sign in", exact: true }).waitFor();
+  assert.ok(!(await page.title()).includes("dentist"));
 });
 
 nodeTest(

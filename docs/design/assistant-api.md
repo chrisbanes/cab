@@ -54,16 +54,20 @@ message is withheld. A read that exceeds the installation's redaction limit fail
 ## Execution
 
 Starting a thread creates one task in the built-in project through the ordinary
-`task.create` command, ready, with the message as its outcome and the title as its
-title. No project or agent is chosen: the built-in project's default agent takes the
+`task.create` command, ready, with the message as its outcome. The task's title is the
+message when it is already a whole title (one line, no surrounding space, at most 120
+characters) and `Thread request` otherwise, so no stored title holds a fragment of a value
+that redaction could miss. No project or agent is chosen: the built-in project's default agent takes the
 task under the existing runtime, ownership, permission and admission rules. Without
 an enabled default agent the task waits, and the thread shows it as `waiting`.
 
 When a run of a thread's task completes, cab records one agent message holding the
 run's final captured agent text, as redacted by conversation capture. A run replies
-at most once. Each service start records any reply that a crash kept the completion
-from recording, so the history never depends on the runtime session surviving a
-restart. Reads never write. A run that captured no text adds no reply.
+at most once. Each service start records the reply of every finished run that has none,
+so a reply a crash kept the completion from recording, or that of a run finished through
+recovery, is recorded at the following start; such a reply is appended after the
+messages already recorded. Reads never write. A run that captured no text, or whose
+final answer was omitted, adds no reply.
 
 ## Statuses
 
@@ -113,8 +117,9 @@ including a sign-in refusal: the session is checked again after the thread is wr
 so a `401` can follow a recorded start. A sign-in refusal of a request sent before
 signing in again does not end the new session. Discard forgets a kept request and makes
 its text editable again, to send under a new `commandId`; it warns that the message may
-already have been sent, to check the Inbox first. An answer that arrives
-after leaving the composer settles only its own request and does not navigate.
+already have been sent, to check the Inbox first. An answer settles only its own
+request. One that arrives after leaving the composer changes nothing and does not
+navigate: the request stays kept, so returning offers Retry, which opens its thread.
 
 ## Errors
 

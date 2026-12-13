@@ -62,7 +62,13 @@ export function ThreadView({
   useEffect(() => () => onTitle(null), [onTitle]);
 
   if (!thread)
-    return <ResourceStatus state={state} retry={() => void refresh()} />;
+    return (
+      <ResourceStatus
+        state={state}
+        retry={() => void refresh()}
+        label="Thread messages"
+      />
+    );
   const tasks = new Map(thread.tasks.map((task) => [task.id, task]));
   // The work's status follows the message that started it.
   const starters = new Map<string, string>();

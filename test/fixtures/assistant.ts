@@ -34,17 +34,33 @@ export class ReplyingFixtureRuntime extends OperatorFixtureRuntime {
     this.turnThreads.set(this.turns, thread);
     return turn;
   }
-  /** Sends the turn's final agent message, then completes the turn. */
-  reply(turn: number, text: string) {
+  /** Sends the turn's agent items in order, then completes the turn; a string is a message. */
+  reply(
+    turn: number,
+    ...items: (
+      | string
+      | {
+          omitted: Extract<
+            RuntimeConversationEvent,
+            { kind: "omitted" }
+          >["reason"];
+        }
+    )[]
+  ) {
     const threadId = this.turnThreads.get(turn);
     assert.ok(threadId, `turn ${turn} started`);
-    this.conversation?.({
-      threadId,
-      turnId: `fixture-turn-${turn}`,
-      itemId: randomUUID(),
-      kind: "completed",
-      text,
-    });
+    for (const item of items) {
+      const at = {
+        threadId,
+        turnId: `fixture-turn-${turn}`,
+        itemId: randomUUID(),
+      };
+      this.conversation?.(
+        typeof item === "object"
+          ? { ...at, kind: "omitted", reason: item.omitted }
+          : { ...at, kind: "completed", text: item },
+      );
+    }
     this.complete(turn);
   }
 }
