@@ -79,7 +79,6 @@ export class Runner {
    * crash kept from being recorded is recorded now; tasks still owed a run get one.
    */
   recover(): void {
-    this.stopped = false;
     const now = this.now();
     // Replies are recorded in the order their runs finished, before any run starts.
     transaction(this.db, () => {
@@ -95,6 +94,8 @@ export class Runner {
         .all() as { id: string }[])
         this.recordReply(id);
     });
+    // Only once recovery has committed: a failed one leaves thread writes refused.
+    this.stopped = false;
     for (const { id } of this.db
       .prepare("SELECT id FROM tasks WHERE state = 'open' ORDER BY rowid")
       .all() as { id: string }[])

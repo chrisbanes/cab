@@ -47,6 +47,7 @@ export function ThreadView({
   threadId,
   decision,
   task: linkedTask,
+  visit,
   onTitle,
 }: {
   client: AssistantClient;
@@ -54,6 +55,8 @@ export function ThreadView({
   threadId: string;
   decision: string | null;
   task: string | null;
+  /** Changes with each navigation, so following the same task link again refocuses it. */
+  visit: number;
   onTitle: (title: string | null) => void;
 }) {
   // Reads are numbered as they start. A confirmed context change patches the context of every
@@ -123,12 +126,18 @@ export function ThreadView({
     card.focus({ preventScroll: true });
     setFocusTarget(null);
   }, [focusTarget, thread]);
-  // The linked task, focused once the thread is shown.
-  const [taskTarget, setTaskTarget] = useState(linkedTask);
+  // The linked task, focused once the thread is shown, again on each visit to its link.
+  const [taskTarget, setTaskTarget] = useState<{
+    id: string;
+    visit: number;
+  } | null>(null);
+  useEffect(() => {
+    setTaskTarget(linkedTask ? { id: linkedTask, visit } : null);
+  }, [linkedTask, visit]);
   const shown = thread !== null;
   useEffect(() => {
     if (!shown || !taskTarget) return;
-    const item = document.getElementById(`task-${taskTarget}`);
+    const item = document.getElementById(`task-${taskTarget.id}`);
     if (!item) return;
     item.scrollIntoView({ block: "start" });
     item.focus({ preventScroll: true });

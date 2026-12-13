@@ -33,26 +33,32 @@ async function readSession(): Promise<Session> {
   return sessionSchema.parse(await response.json());
 }
 
-/** The current address, kept in step with history; links within the app navigate in place. */
+/**
+ * The current address, kept in step with history; links within the app navigate in place.
+ * `visit` counts navigations, so following a link to the current address is seen too.
+ */
 function useLocation() {
   const [location, setLocation] = useState(() => ({
     pathname: window.location.pathname,
     search: window.location.search,
+    visit: 0,
   }));
   const navigate = useCallback((href: string) => {
     window.history.pushState(null, "", href);
-    setLocation({
+    setLocation((current) => ({
       pathname: window.location.pathname,
       search: window.location.search,
-    });
+      visit: current.visit + 1,
+    }));
     window.scrollTo(0, 0);
   }, []);
   useEffect(() => {
     const popped = () =>
-      setLocation({
+      setLocation((current) => ({
         pathname: window.location.pathname,
         search: window.location.search,
-      });
+        visit: current.visit + 1,
+      }));
     const clicked = (event: MouseEvent) => {
       const link = (event.target as Element | null)?.closest?.("a[href]");
       if (
@@ -167,7 +173,7 @@ function SignIn({
 
 /** The assistant web app: sign-in, then Today, Threads, New thread and each thread. */
 export function App() {
-  const { pathname, search, navigate } = useLocation();
+  const { pathname, search, visit, navigate } = useLocation();
   const [session, setSession] = useState<Session | null>(null);
   const [unavailable, setUnavailable] = useState(false);
   const [expired, setExpired] = useState(false);
@@ -316,6 +322,7 @@ export function App() {
             threadId={thread}
             decision={new URLSearchParams(search).get("decision")}
             task={new URLSearchParams(search).get("task")}
+            visit={visit}
             onTitle={setThreadTitle}
           />
         ) : (

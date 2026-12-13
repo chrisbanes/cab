@@ -60,6 +60,9 @@ test("a follow-up sent from the thread page appears as its own task, and task li
   await messages.nth(3).getByRole("link", { name: "Task 2" }).click();
   await until(async () => (await focusedId(page)) === `task-${flightsTask}`);
   assert.match(page.url(), new RegExp(`\\?task=${flightsTask}$`));
+  // Following the same link again focuses the task again.
+  await messages.nth(3).getByRole("link", { name: "Task 2" }).click();
+  await until(async () => (await focusedId(page)) === `task-${flightsTask}`);
   // So does a decision's.
   await page
     .getByRole("region", { name: "Decisions" })

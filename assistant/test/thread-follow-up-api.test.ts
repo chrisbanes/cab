@@ -425,3 +425,45 @@ test("thread messages wait for recovery, so the replies it records come first, i
     ],
   );
 });
+
+test("a recovery that fails leaves thread messages refused, and one that succeeds accepts them", async (t) => {
+  const f = await createFixture(t);
+  let client = await sessionClient(await f.startWeb());
+  const hotel = await shown(
+    await client.post(threads, {
+      commandId: randomUUID(),
+      text: "Find a hotel",
+    }),
+  );
+  await until(() => f.runtime.turns === 1);
+  f.runtime.reply(1, "Hotel found.");
+  await untilTaskWorkSettles(f, hotel.tasks[0]!.id);
+  // As if the service stopped before recording the reply.
+  f.db.prepare("DELETE FROM messages WHERE author = 'agent'").run();
+
+  await f.reopen({ recover: false });
+  client = await sessionClient(await f.startWeb());
+  f.db.exec(
+    "CREATE TEMP TRIGGER failing_recovery BEFORE INSERT ON messages BEGIN SELECT RAISE(ABORT, 'forced'); END",
+  );
+  assert.throws(() => f.service.start(), /forced/);
+  f.db.exec("DROP TRIGGER failing_recovery");
+  const before = counts(f);
+  const next = { commandId: randomUUID(), text: "Book it" };
+  assert.deepEqual(await code(await client.post(messagesOf(hotel.id), next)), [
+    503,
+    "unavailable",
+  ]);
+  assert.deepEqual(counts(f), before);
+
+  f.service.start();
+  const booked = await shown(await client.post(messagesOf(hotel.id), next));
+  assert.deepEqual(
+    booked.messages.map((m) => [m.author, m.text]),
+    [
+      ["operator", "Find a hotel"],
+      ["agent", "Hotel found."],
+      ["operator", "Book it"],
+    ],
+  );
+});

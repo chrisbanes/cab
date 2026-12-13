@@ -255,7 +255,7 @@ thread. A new task starts with a fresh agent session; it learns the thread's ear
 messages only from its quoted context (see [What a run receives](#context)). Tasks in a
 thread run independently, one run at a time each: a task waiting for an answer, or
 finished, holds no other task, and an answer resumes only its decision's task, on that
-task's session. A follow-up is accepted after every task has finished. The thread page
+task's session, or on a new session if the configured runtime has changed since. A follow-up is accepted after every task has finished. The thread page
 lists the thread's tasks, each with its own status and run count, and names the task of
 each message and decision. The task's title is the message when it is already a whole title (one line, no surrounding
 space, at most 120 characters) and `Thread request` otherwise, so no stored title holds

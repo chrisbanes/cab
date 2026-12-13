@@ -392,11 +392,13 @@ export class Assistant {
       runId: string | null;
     }[];
     const taskIds = [...new Set(stored.map((m) => m.taskId))];
-    const rows = this.questionRows("t.threadId = ?", threadId);
+    // One status per decision, so a task waits on exactly the decisions this read shows open.
+    const rows = this.questionRows("t.threadId = ?", threadId).map((row) => ({
+      row,
+      status: decisionStatus(row, this.askable(row)),
+    }));
     const asking = new Set(
-      rows
-        .filter((row) => decisionStatus(row, this.askable(row)) === "open")
-        .map((row) => row.taskId),
+      rows.filter((d) => d.status === "open").map((d) => d.row.taskId),
     );
     // Statuses come from the same synchronous snapshot as the messages: a run that completes
     // while exclusions are prepared would otherwise read as done without its reply.
@@ -408,12 +410,8 @@ export class Assistant {
         taskIds.map(async (id) => [id, await access.exclusions(id)] as const),
       ),
     );
-    const decisions = rows.map((row) =>
-      decision(
-        row,
-        this.shownQuestion(row, excluded.get(row.taskId)),
-        this.runner,
-      ),
+    const decisions = rows.map(({ row, status }) =>
+      decision(row, this.shownQuestion(row, excluded.get(row.taskId)), status),
     );
     const messages = stored.map((message) => {
       const values = excluded.get(message.taskId);
@@ -694,7 +692,11 @@ export class Assistant {
       const row = this.located(decisionId);
       return validated(assistantDecisionResponseSchema, {
         apiVersion: assistantApiVersion,
-        decision: decision(row, this.shownQuestion(row, excluded), this.runner),
+        decision: decision(
+          row,
+          this.shownQuestion(row, excluded),
+          decisionStatus(row, this.askable(row)),
+        ),
       });
     } catch {
       throw new ApiError(503, "command-outcome-unknown");
@@ -798,12 +800,8 @@ export class Assistant {
 function decision(
   row: QuestionRow,
   shown: Shown,
-  runner: Runner,
+  status: DecisionStatus,
 ): AssistantDecision {
-  const status = decisionStatus(
-    row,
-    row.kind !== "native" || runner.nativeLive(row.id),
-  );
   const first = shown.form?.questions[0];
   return {
     id: row.id,
