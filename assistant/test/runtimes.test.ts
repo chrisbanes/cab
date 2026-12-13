@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
+import type { ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { once } from "node:events";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type TestContext, test } from "node:test";
-import { setTimeout as delay } from "node:timers/promises";
 import { turnEnvironment } from "../server/claude.js";
 import { CodexRuntime } from "../server/codex.js";
 import type { TurnInput } from "../server/runtime.js";
@@ -380,18 +381,23 @@ on("response:23", () => send({ method: "turn/completed", params: { threadId: "th
  * A fake App Server that records its pid once ready. A stubborn one ignores SIGTERM and survives
  * stdin EOF, so only SIGKILL ends it; a watchdog ends any that a failed test leaks.
  */
-async function pidFake(t: TestContext, options: { stubborn: boolean }) {
+async function pidFake(
+  t: TestContext,
+  options: { stubborn: boolean; settle?: () => Promise<unknown> },
+) {
   const dir = await mkdtemp(join(tmpdir(), "cab-fake-pid-"));
   const pidFile = join(dir, "pid");
   const termFile = join(dir, "sigterm");
   let pid: number | undefined;
   let dead = false;
-  // Never signal a pid already seen dead: it may have been reused.
+  // The owner settles first so the runtime reaps its own child; a pid is signalled only if still alive.
   t.after(async () => {
+    await options.settle?.();
     pid ??=
       Number(await readFile(pidFile, "utf8").catch(() => "")) || undefined;
     if (pid && !dead) {
       try {
+        process.kill(pid, 0);
         process.kill(pid, "SIGKILL");
       } catch {
         // Already gone.
@@ -444,14 +450,26 @@ on("turn/start", (m) => send({ id: m.id, result: { turn: { id: "turn-1" } } }));
 }
 
 test("a service closing while the App Server ignores SIGTERM keeps its lock until the grace period kills it", async (t) => {
-  const app = await pidFake(t, { stubborn: true });
+  let service: AssistantService | undefined;
+  let closing: Promise<void> | undefined;
+  const close = () => {
+    if (!closing) {
+      closing = service?.close();
+      closing?.catch(() => {});
+    }
+    return closing;
+  };
+  const app = await pidFake(t, {
+    stubborn: true,
+    settle: () => close()?.catch(() => {}) ?? Promise.resolve(),
+  });
   const dataDir = await mkdtemp(join(tmpdir(), "cab-assistant-"));
   t.after(() => rm(dataDir, { recursive: true, force: true }));
   await writeFile(
     join(dataDir, "config.json"),
     JSON.stringify({ agent: { runtime: "codex" } }),
   );
-  const service = await AssistantService.open({
+  service = await AssistantService.open({
     dataDir,
     runtime: () => new CodexRuntime(app.fake.executable, { exitGraceMs: 1500 }),
   });
@@ -462,7 +480,7 @@ test("a service closing while the App Server ignores SIGTERM keeps its lock unti
   );
   await app.ready();
   let closed = false;
-  const closing = service.close().then(() => {
+  const done = close()?.then(() => {
     closed = true;
   });
   await until(app.termed);
@@ -473,11 +491,66 @@ test("a service closing while the App Server ignores SIGTERM keeps its lock unti
     /Another cab-assistant is serving this data directory/,
   );
   // Only SIGKILL can end it, so close resolving in time shows the escalation.
-  await Promise.race([
-    closing,
-    delay(8000).then(() => assert.fail("close never escalated to SIGKILL")),
-  ]);
+  let deadline: NodeJS.Timeout | undefined;
+  try {
+    await Promise.race([
+      done,
+      new Promise((_, reject) => {
+        deadline = setTimeout(
+          () => reject(new Error("close never escalated to SIGKILL")),
+          8000,
+        );
+      }),
+    ]);
+  } finally {
+    clearTimeout(deadline);
+  }
   assert.equal(app.alive(), false);
+});
+
+test("a service whose App Server survives SIGKILL refuses to close and keeps its lock", async (t) => {
+  let runtime: CodexRuntime | undefined;
+  const handle = () =>
+    (runtime as unknown as { child?: ChildProcess } | undefined)?.child;
+  const app = await pidFake(t, {
+    stubborn: true,
+    settle: async () => {
+      const child = handle();
+      if (!child) return;
+      // Restore the real kill and end the child through its own handle.
+      delete (child as { kill?: unknown }).kill;
+      const exited = once(child, "exit");
+      child.kill("SIGKILL");
+      await exited;
+    },
+  });
+  const dataDir = await mkdtemp(join(tmpdir(), "cab-assistant-"));
+  t.after(() => rm(dataDir, { recursive: true, force: true }));
+  await writeFile(
+    join(dataDir, "config.json"),
+    JSON.stringify({ agent: { runtime: "codex" } }),
+  );
+  const service = await AssistantService.open({
+    dataDir,
+    runtime: () => {
+      runtime = new CodexRuntime(app.fake.executable, { exitGraceMs: 200 });
+      return runtime;
+    },
+  });
+  service.start();
+  await service.assistant.start(
+    { commandId: randomUUID(), text: "Plan the trip" },
+    service.access(),
+  );
+  await app.ready();
+  const child = handle();
+  assert.ok(child);
+  child.kill = () => false;
+  await assert.rejects(service.close(), /did not exit/);
+  await assert.rejects(
+    AssistantService.open({ dataDir }),
+    /Another cab-assistant is serving this data directory/,
+  );
 });
 
 test("stopping a cooperative App Server returns once it exits, without a kill", async (t) => {

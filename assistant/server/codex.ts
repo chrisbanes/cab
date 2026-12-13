@@ -9,8 +9,8 @@ import {
 } from "./questions.js";
 import {
   askQuestionTool,
-  setDeadlineTool,
   type Runtime,
+  setDeadlineTool,
   type TurnHooks,
   type TurnInput,
   type TurnOutcome,
@@ -99,8 +99,8 @@ export class CodexRuntime implements Runtime {
   /** Server requests awaiting cab's reply, by RPC id; a retransmission is ignored. */
   private readonly requests = new Map<string, { resolved?: () => void }>();
   private stopped = false;
-  /** Terminated App Servers that have not exited yet. */
-  private readonly exits = new Set<Promise<void>>();
+  /** Terminated App Servers not yet seen to exit; one that never exits stays. */
+  private readonly exits = new Set<Promise<boolean>>();
 
   /** `executable` replaces `codex` on the PATH; tests pass a fake App Server. */
   constructor(
@@ -204,7 +204,8 @@ export class CodexRuntime implements Runtime {
   async stop(): Promise<void> {
     this.stopped = true;
     this.fail(new Error("Runtime stopped"));
-    await Promise.all(this.exits);
+    if ((await Promise.all(this.exits)).includes(false))
+      throw new Error("Codex App Server did not exit");
   }
 
   /** The App Server once initialized; no request but the handshake goes to it before then. */
@@ -272,7 +273,7 @@ export class CodexRuntime implements Runtime {
     if (child) {
       const exit = this.terminate(child);
       this.exits.add(exit);
-      void exit.finally(() => this.exits.delete(exit));
+      void exit.then((exited) => exited && this.exits.delete(exit));
     }
     for (const [id, pending] of this.pending) {
       this.pending.delete(id);
@@ -284,15 +285,15 @@ export class CodexRuntime implements Runtime {
     }
   }
 
-  /** SIGTERM, then SIGKILL after the grace period; resolves once the process has exited, and never rejects. */
-  private terminate(child: ChildProcessWithoutNullStreams): Promise<void> {
+  /** SIGTERM, then SIGKILL after the grace period; resolves true once the process has exited, false if it outlives SIGKILL by a grace period. Never rejects. */
+  private terminate(child: ChildProcessWithoutNullStreams): Promise<boolean> {
     // No pid means the spawn failed, so there is nothing to wait for.
     if (
       child.pid === undefined ||
       child.exitCode !== null ||
       child.signalCode !== null
     )
-      return Promise.resolve();
+      return Promise.resolve(true);
     const grace = this.options.exitGraceMs ?? 5000;
     return new Promise((resolve) => {
       const signal = (name: "SIGTERM" | "SIGKILL") => {
@@ -302,17 +303,17 @@ export class CodexRuntime implements Runtime {
           // A process we cannot signal is waited on until the bound below.
         }
       };
-      // shortcut: one more grace period after SIGKILL, then give up on the exit; revisit if a process outlives SIGKILL.
+      const finish = (exited: boolean) => {
+        clearTimeout(timer);
+        child.off("exit", onExit);
+        resolve(exited);
+      };
+      const onExit = () => finish(true);
       let timer = setTimeout(() => {
         signal("SIGKILL");
-        timer = setTimeout(done, grace);
+        timer = setTimeout(() => finish(false), grace);
       }, grace);
-      const done = () => {
-        clearTimeout(timer);
-        child.off("exit", done);
-        resolve();
-      };
-      child.once("exit", done);
+      child.once("exit", onExit);
       signal("SIGTERM");
     });
   }
