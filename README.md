@@ -114,6 +114,13 @@ owns delivery scope and status.
   composer, retained search and Settings complete it. The operator listener requires
   the built web bundle; legacy HTML pages/forms return not-found, and old `/app/*`
   addresses permanently redirect to the same path at the root.
+- **Subject threads.** New thread starts a conversation from one message without
+  choosing a project or agent: the built-in project's default agent takes it as an
+  ordinary task, and the thread shows the message, the work's status and the agent's
+  reply, and reads the same after a restart. It uses the first versioned
+  [assistant API](docs/design/assistant-api.md), which other clients can call with an
+  operator credential. Follow-up messages, Inbox rows, decisions and watches from
+  [ADR-1041](docs/adr/1041-subject-threads-and-decisions.md) are not built yet.
 - **Draft with lead.** In the task composer, a rough idea goes to the project lead,
   who reads the project's linked repositories in a throwaway copy with network off
   and proposes a title and outcome. Empty fields are filled; typed text keeps its

@@ -8,7 +8,8 @@ how work proceeds; cab owns durable coordination.
 ### Personal assistant
 
 [ADR-1041](docs/adr/1041-subject-threads-and-decisions.md) defines the accepted
-target. The [current service](#current-service) still groups work by task.
+target. The [current service](#current-service) starts a **Thread** from one message
+and otherwise still groups work by task.
 
 **Thread**:
 The lasting conversation about one subject. It brings together **Messages**,

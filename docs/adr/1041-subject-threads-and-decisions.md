@@ -11,7 +11,9 @@ as one task makes a question about a hotel block unrelated work on flights.
 The [personal assistant model](../../CONTEXT.md#personal-assistant) is the target
 design. It supersedes the task-per-row Inbox, task-only snooze and message handling
 in [ADR-1039](1039-one-agent-per-task-behind-one-inbox.md) for the personal assistant.
-The current service still follows the task model. Project permissions and one
+The current service starts a thread from one message through the
+[assistant API](../design/assistant-api.md) and otherwise still follows the task
+model. Project permissions and one
 accountable agent per task remain in force.
 
 ## Keep the subject across runs
