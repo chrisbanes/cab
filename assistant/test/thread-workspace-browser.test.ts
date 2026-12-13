@@ -213,9 +213,20 @@ test("on a narrow screen the list and a thread show one at a time, and Back retu
   await target.scrollIntoViewIfNeeded();
   const offset = await page.evaluate(() => window.scrollY);
   assert.ok(offset > 0);
-  await target.click();
+  // Search and pins are at least 44px tall to touch.
+  for (const control of [
+    list.getByRole("searchbox", { name: "Search threads" }),
+    list.getByRole("button", { name: `Pin ${title}`, exact: true }),
+  ]) {
+    const box = await control.boundingBox();
+    assert.ok(box && box.height >= 44 && box.width >= 44);
+  }
+  // Opened from the keyboard, the thread takes focus from the list it hides.
+  await target.focus();
+  await page.keyboard.press("Enter");
   await heading(page, title).waitFor();
   assert.equal(await list.isVisible(), false);
+  await until(() => focused(heading(page, title)));
 
   await page.getByRole("link", { name: "Back to threads" }).click();
   await list.waitFor();
@@ -230,23 +241,54 @@ test("on a narrow screen the list and a thread show one at a time, and Back retu
   );
 });
 
-test("each thread keeps its draft and reading position while switching, polling and signing in again", async (t, browser) => {
+/**
+ * The place-kept journey at `viewport`: drafts, a reply while typing, reading position, a new
+ * sign-in, a send answered after switching, and a list refresh that renames or drops the
+ * selected thread. A narrow screen switches threads through Back.
+ */
+async function placeKept(
+  t: TestContext,
+  browser: Browser,
+  viewport: { width: number; height: number },
+) {
   const f = await createFixture(t);
   const web = await f.startWeb();
   const lines = Array.from({ length: 120 }, (_, i) => `Detail ${i}`).join("\n");
   const a = await start(f, "Plan the move", lines);
   const b = await start(f, "Book the dentist");
-  const page = await browser.newPage({ viewport: desktop });
+  const page = await browser.newPage({ viewport });
   page.setDefaultTimeout(5000);
-  await signIn(page, web, `/threads/${a}`);
+  await signIn(page, web, "/threads");
   const list = threadList(page);
+  const isNarrow = viewport === narrow;
+  const scrolled = () =>
+    isNarrow
+      ? page.evaluate(() => window.scrollY)
+      : reading(page).evaluate((element) => element.scrollTop);
+  const scroll = (top: number) =>
+    isNarrow
+      ? page.evaluate((y) => window.scrollTo(0, y), top)
+      : reading(page).evaluate((element, y) => {
+          element.scrollTop = y;
+        }, top);
+  const near = async (top: number) =>
+    until(async () => Math.abs((await scrolled()) - top) <= 1);
+  let reading_ = false;
   const open = async (name: string) => {
+    if (isNarrow && reading_)
+      await page.getByRole("link", { name: "Back to threads" }).click();
     await list.getByRole("link", { name, exact: true }).click();
     await heading(page, name).waitFor();
+    reading_ = true;
   };
-  await heading(page, "Plan the move").waitFor();
+  const caret = () =>
+    composer(page).evaluate((element: HTMLTextAreaElement) => [
+      element.selectionStart,
+      element.selectionEnd,
+    ]);
 
   // Drafts belong to their thread across switching.
+  await open("Plan the move");
   await composer(page).fill("Pack the books first");
   await open("Book the dentist");
   assert.equal(await composer(page).inputValue(), "");
@@ -255,42 +297,36 @@ test("each thread keeps its draft and reading position while switching, polling 
   assert.equal(await composer(page).inputValue(), "Pack the books first");
 
   // A reply arriving while typing keeps the text, the caret and the place.
-  await composer(page).click();
-  await composer(page).evaluate((element: HTMLTextAreaElement) =>
-    element.setSelectionRange(4, 4),
-  );
-  await reading(page).evaluate((element) => {
-    element.scrollTop = 600;
+  await composer(page).evaluate((element: HTMLTextAreaElement) => {
+    element.focus({ preventScroll: true });
+    element.setSelectionRange(4, 4);
   });
-  const top = await reading(page).evaluate((element) => element.scrollTop);
-  assert.ok(top > 0);
+  await scroll(600);
+  await near(600);
   f.runtime.reply(1, "The van is booked for Friday.");
   await page.getByText("The van is booked for Friday.").waitFor();
   assert.ok(await focused(composer(page)));
   assert.equal(await composer(page).inputValue(), "Pack the books first");
-  assert.equal(
-    await composer(page).evaluate(
-      (element: HTMLTextAreaElement) => element.selectionStart,
-    ),
-    4,
-  );
-  assert.ok(
-    (await reading(page).evaluate((element) => element.scrollTop)) >= top,
-  );
+  assert.deepEqual(await caret(), [4, 4]);
+  assert.ok((await scrolled()) >= 599);
 
   // The reading position comes back with the thread.
-  const kept = await reading(page).evaluate((element) => element.scrollTop);
+  await scroll(900);
+  await near(900);
+  // The position is saved as the page scrolls.
+  await page.waitForTimeout(100);
   await open("Book the dentist");
   assert.equal(await composer(page).inputValue(), "Any Tuesday");
   await open("Plan the move");
-  await until(
-    async () =>
-      Math.abs(
-        (await reading(page).evaluate((element) => element.scrollTop)) - kept,
-      ) <= 1,
-  );
+  await near(900);
 
-  // Signing in again after the session ended keeps the selection and both drafts.
+  // Signing in again after the session ended keeps the selection, the draft with its caret
+  // and focus, and the place in the thread.
+  await composer(page).evaluate((element: HTMLTextAreaElement) => {
+    element.focus({ preventScroll: true });
+    element.setSelectionRange(4, 7);
+  });
+  const before = await scrolled();
   await endSession(page);
   await page.getByText("Your session ended.").waitFor({ timeout: 15_000 });
   await page.getByLabel("Password").fill(web.password);
@@ -298,6 +334,9 @@ test("each thread keeps its draft and reading position while switching, polling 
   await heading(page, "Plan the move").waitFor();
   assert.match(page.url(), new RegExp(`/threads/${a}$`));
   assert.equal(await composer(page).inputValue(), "Pack the books first");
+  await until(() => focused(composer(page)));
+  assert.deepEqual(await caret(), [4, 7]);
+  await near(before);
 
   // A send from A answered after switching to B lands in A only and leaves B open.
   let release = () => {};
@@ -331,15 +370,19 @@ test("each thread keeps its draft and reading position while switching, polling 
   assert.match(page.url(), new RegExp(`/threads/${b}$`));
   assert.equal(await composer(page).inputValue(), "Any Tuesday");
 
-  // A list refresh that renames or drops the selected thread keeps it open with its draft.
+  // A list refresh that renames or drops the selected thread keeps it open with its draft. On a
+  // narrow screen the list is hidden meanwhile, so its row is found by its thread.
+  const row = page.locator(`a[data-thread-row="${b}"]`);
   f.db
     .prepare(
       "UPDATE messages SET text = ? WHERE threadId = ? AND author = 'operator'",
     )
     .run("Book the dentist and the optician", b);
-  await list
-    .getByRole("link", { name: "Book the dentist and the optician" })
-    .waitFor({ timeout: 10_000 });
+  await until(
+    async () =>
+      (await row.textContent()) === "Book the dentist and the optician",
+    10_000,
+  );
   await f.service.assistant.threadCommand(
     b,
     "archive",
@@ -347,53 +390,60 @@ test("each thread keeps its draft and reading position while switching, polling 
     f.service.access(),
     () => {},
   );
-  await list
-    .getByRole("link", { name: "Book the dentist and the optician" })
-    .waitFor({ state: "detached", timeout: 10_000 });
+  await until(async () => (await row.count()) === 0, 10_000);
   assert.match(page.url(), new RegExp(`/threads/${b}$`));
   assert.equal(await composer(page).inputValue(), "Any Tuesday");
-});
+}
 
-test("on a narrow screen each thread keeps its draft and reading position through Back and a new sign-in", async (t, browser) => {
+test("each thread keeps its draft and place while switching, polling and signing in again", (t, browser) =>
+  placeKept(t, browser, desktop));
+
+test("on a narrow screen each thread keeps its draft and place through Back, polling and signing in again", (t, browser) =>
+  placeKept(t, browser, narrow));
+
+test("a thread keeps saving its reading position after the window crosses the narrow width", async (t, browser) => {
   const f = await createFixture(t);
   const web = await f.startWeb();
-  const lines = Array.from({ length: 120 }, (_, i) => `Detail ${i}`).join("\n");
+  const lines = Array.from({ length: 200 }, (_, i) => `Detail ${i}`).join("\n");
   const a = await start(f, "Plan the move", lines);
-  await start(f, "Book the dentist");
-  const page = await browser.newPage({ viewport: narrow });
+  const page = await browser.newPage({ viewport: desktop });
   page.setDefaultTimeout(5000);
-  await signIn(page, web, "/threads");
-  const list = threadList(page);
-  const open = async (name: string) => {
-    await list.getByRole("link", { name, exact: true }).click();
-    await heading(page, name).waitFor();
-  };
-  const back = () =>
-    page.getByRole("link", { name: "Back to threads" }).click();
-
-  await open("Plan the move");
-  await composer(page).fill("Pack the books first");
-  await page.evaluate(() => window.scrollTo(0, 900));
-  await until(async () => (await page.evaluate(() => window.scrollY)) === 900);
-  // The position is saved as the page scrolls.
-  await page.waitForTimeout(100);
-  await back();
-  await open("Book the dentist");
-  assert.equal(await composer(page).inputValue(), "");
-  await composer(page).fill("Any Tuesday");
-  await back();
-  await open("Plan the move");
-  assert.equal(await composer(page).inputValue(), "Pack the books first");
-  await until(async () => (await page.evaluate(() => window.scrollY)) === 900);
-
-  await endSession(page);
-  await page.getByText("Your session ended.").waitFor({ timeout: 15_000 });
-  await page.getByLabel("Password").fill(web.password);
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await signIn(page, web, `/threads/${a}`);
   await heading(page, "Plan the move").waitFor();
-  assert.match(page.url(), new RegExp(`/threads/${a}$`));
-  assert.equal(await composer(page).inputValue(), "Pack the books first");
-  await back();
-  await open("Book the dentist");
-  assert.equal(await composer(page).inputValue(), "Any Tuesday");
+  await page.getByText("Detail 199").waitFor();
+  await page.setViewportSize(narrow);
+  await page.getByRole("link", { name: "Back to threads" }).waitFor();
+  await page.setViewportSize(desktop);
+  await page.getByRole("button", { name: "Collapse thread list" }).waitFor();
+  await reading(page).evaluate((element) => {
+    element.scrollTop = 1400;
+  });
+  await until(
+    async () =>
+      (await page.evaluate(
+        (key) => sessionStorage.getItem(key),
+        `cab.assistant.reading.v1:${a}`,
+      )) === "1400",
+  );
+});
+
+test("search results reread with the list, so a thread that comes to match appears", async (t, browser) => {
+  const { f, list, ids } = await workspace(t, browser, desktop, [
+    "Find a hotel in Lisbon",
+    "Book the dentist",
+  ]);
+  await list.getByRole("link", { name: "Book the dentist" }).waitFor();
+  await list.getByRole("searchbox", { name: "Search threads" }).fill("dentist");
+  const results = list.getByRole("list", { name: "Results" });
+  await results.getByRole("link", { name: "Book the dentist" }).waitFor();
+  assert.equal(await results.getByRole("listitem").count(), 1);
+  f.db
+    .prepare(
+      "UPDATE messages SET text = ? WHERE threadId = ? AND author = 'operator'",
+    )
+    .run("Find a hotel near the dentist", ids[0]!);
+  await results
+    .getByRole("link", { name: "Find a hotel near the dentist" })
+    .waitFor({ timeout: 10_000 });
+  assert.equal(await results.getByRole("listitem").count(), 2);
 });

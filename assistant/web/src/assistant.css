@@ -490,3 +490,27 @@
     display: none;
   }
 }
+
+/* A session that ended: sign-in covers the page, which stays as it was until signed in again. */
+.signed-out {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  overflow: auto;
+  background: var(--background);
+}
+
+.shell[data-signed-out] {
+  visibility: hidden;
+}
+
+@media (max-width: 676px) {
+  .thread-search,
+  .thread-pin {
+    min-height: 44px;
+  }
+
+  .thread-pin {
+    min-width: 44px;
+  }
+}

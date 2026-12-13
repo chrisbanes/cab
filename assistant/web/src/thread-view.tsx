@@ -85,10 +85,8 @@ export function ThreadView({
     },
     [client, threadId],
   );
-  const { state, refresh, poll } = useResource(
-    `${session.csrfToken}:${threadId}`,
-    loader,
-  );
+  // Kept across a new sign-in, so the composer and the place in the thread stay as they were.
+  const { state, refresh, poll } = useResource(threadId, loader);
   const attention = useCommand(() => void refresh());
   const [patches, setPatches] = useState<
     { confirmed: number; patch: ContextPatch }[]

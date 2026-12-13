@@ -35,6 +35,11 @@ export class AssistantClient {
     /** The shared sign-in generation: a 401 from an earlier one must not end the current. */
     private readonly authenticationScope: () => () => boolean = () => () =>
       true,
+    /**
+     * Resolves once signed in again. Given, a read refused for sign-in waits for it and is
+     * sent again, so what it reads stays shown meanwhile; a command is still refused.
+     */
+    private readonly signedIn?: (signal?: AbortSignal) => Promise<void>,
   ) {}
 
   startThread(input: AssistantThreadStart, csrfToken: string) {
@@ -323,22 +328,25 @@ export class AssistantClient {
     // Without a response or a valid one, a POST may have taken effect.
     const unknown =
       init.method === "POST" ? "command-outcome-unknown" : "unavailable";
-    const isCurrentAuthentication = this.authenticationScope();
     let response: Response;
-    try {
-      // Called unbound: window.fetch refuses another `this`.
-      const fetcher = this.fetcher;
-      response = await fetcher(path, {
-        ...init,
-        credentials: "same-origin",
-      });
-    } catch (error) {
-      if (error instanceof Error && error.name === "AbortError") throw error;
-      throw new ClientError(unknown, 503);
-    }
-    if (response.status === 401) {
+    for (;;) {
+      const isCurrentAuthentication = this.authenticationScope();
+      try {
+        // Called unbound: window.fetch refuses another `this`.
+        const fetcher = this.fetcher;
+        response = await fetcher(path, {
+          ...init,
+          credentials: "same-origin",
+        });
+      } catch (error) {
+        if (error instanceof Error && error.name === "AbortError") throw error;
+        throw new ClientError(unknown, 503);
+      }
+      if (response.status !== 401) break;
       if (isCurrentAuthentication()) this.expired();
-      throw new ClientError("unauthenticated", 401);
+      if (init.method === "POST" || !this.signedIn)
+        throw new ClientError("unauthenticated", 401);
+      await this.signedIn(init.signal ?? undefined);
     }
     let body: unknown;
     try {

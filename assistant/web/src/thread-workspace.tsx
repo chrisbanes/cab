@@ -96,10 +96,12 @@ export function ThreadWorkspace({
   }, [threadId, narrow]);
 
   // A thread's position is saved only once it was restored, so the scroll a switch causes is
-  // never recorded as the next thread's.
+  // never recorded as the next thread's. A resize keeps it restored.
   const restored = useRef<string | null>(null);
   useEffect(() => {
-    restored.current = null;
+    if (threadId !== restored.current) restored.current = null;
+  }, [threadId]);
+  useEffect(() => {
     if (!threadId) return;
     const target = narrow ? window : reading.current;
     const save = () => {
@@ -113,6 +115,17 @@ export function ThreadWorkspace({
     target?.addEventListener("scroll", save, { passive: true });
     return () => target?.removeEventListener("scroll", save);
   }, [threadId, narrow, scroller]);
+  // A narrow screen hides the list a thread was opened from, so focus moves to the thread,
+  // unless a linked decision or task takes it.
+  const heading = useRef<HTMLHeadingElement>(null);
+  useLayoutEffect(() => {
+    if (!threadId || !narrow) return;
+    const linked = new URLSearchParams(search);
+    if (linked.has("decision") || linked.has("task")) return;
+    const active = document.activeElement;
+    if (!(active instanceof HTMLElement) || !active.checkVisibility())
+      heading.current?.focus({ preventScroll: true });
+  }, [threadId, narrow, search]);
   const shown = useCallback(() => {
     if (!threadId) return;
     const linked = new URLSearchParams(search);
@@ -176,7 +189,7 @@ export function ThreadWorkspace({
           )}
         </div>
         {(threadId || collapsed) && (
-          <h1 className="page-heading">
+          <h1 ref={heading} className="page-heading" tabIndex={-1}>
             {threadId ? (title ?? "Thread") : "Threads"}
           </h1>
         )}

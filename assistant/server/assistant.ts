@@ -797,17 +797,15 @@ export class Assistant {
     const { pinned } = assistantPinSchema.parse(input);
     const pinnedAt = transaction(this.db, () => {
       authorized();
-      this.existingThread(threadId);
-      this.db
+      const row = this.db
         .prepare(
-          "UPDATE threads SET pinnedAt = CASE WHEN ? THEN coalesce(pinnedAt, ?) END WHERE id = ?",
+          "UPDATE threads SET pinnedAt = CASE WHEN ? THEN coalesce(pinnedAt, ?) END WHERE id = ? RETURNING pinnedAt",
         )
-        .run(pinned ? 1 : 0, this.now(), threadId);
-      return (
-        this.db
-          .prepare("SELECT pinnedAt FROM threads WHERE id = ?")
-          .get(threadId) as { pinnedAt: number | null }
-      ).pinnedAt;
+        .get(pinned ? 1 : 0, this.now(), threadId) as
+        | { pinnedAt: number | null }
+        | undefined;
+      if (!row) throw new ApiError(404, "not-found");
+      return row.pinnedAt;
     });
     return validated(assistantPinResponseSchema, {
       apiVersion: assistantApiVersion,
@@ -1246,8 +1244,8 @@ function newestFirst(
 }
 
 /**
- * `text` lowercased one character at a time, so matching ignores case the same way for text and
- * query, and where each character starts in the result.
+ * `text` lowercased as a whole, so context rules such as Greek final sigma apply the same way to
+ * text and query, and where each of its characters starts in the result.
  */
 function fold(text: string): {
   chars: string[];
@@ -1256,12 +1254,22 @@ function fold(text: string): {
 } {
   const chars = Array.from(text);
   const starts: number[] = [];
-  let folded = "";
+  let length = 0;
   for (const char of chars) {
-    starts.push(folded.length);
-    folded += char.toLocaleLowerCase();
+    starts.push(length);
+    length += char.toLocaleLowerCase().length;
   }
-  return { chars, starts, text: folded };
+  const folded = text.toLocaleLowerCase();
+  // Offsets hold only while lowering in context keeps each character's length; otherwise
+  // match the text lowered a character at a time, whose offsets they are.
+  return {
+    chars,
+    starts,
+    text:
+      folded.length === length
+        ? folded
+        : chars.map((char) => char.toLocaleLowerCase()).join(""),
+  };
 }
 
 /** Up to 160 characters of `text` around the first match of folded `needle`, or null without one. */

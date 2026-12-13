@@ -14,6 +14,7 @@ import {
   assistantSearchQueryLimit,
   type Session,
 } from "../../server/contracts.js";
+import { ClientError } from "./api.js";
 import type { AssistantClient } from "./assistant-api.js";
 import { Button, ResourceStatus } from "./components.js";
 import { useResource } from "./resource.js";
@@ -39,15 +40,12 @@ interface ListRow {
   parentPath: Result["parentPath"];
 }
 
-const flat = (
-  row: ListRow["row"],
-  found?: Pick<Result, "excerpt" | "parentPath">,
-): ListRow => ({
+const flat = (row: ListRow["row"] | Result): ListRow => ({
   row,
   parentId: null,
   expandable: false,
-  excerpt: found?.excerpt ?? null,
-  parentPath: found?.parentPath ?? [],
+  excerpt: "excerpt" in row ? row.excerpt : null,
+  parentPath: "parentPath" in row ? row.parentPath : [],
 });
 
 /** Whether `/` would type into the focused element rather than open search. */
@@ -82,18 +80,25 @@ export function ThreadList({
     (signal: AbortSignal) => client.readInbox(signal),
     [client],
   );
+  // Kept across a new sign-in, so the list stays as it was while it rereads.
   const { state, refresh, poll } = useResource<AssistantInboxResponse>(
-    `${session.csrfToken}:inbox`,
+    "inbox",
     loader,
   );
-  useEffect(() => {
-    const timer = setInterval(() => void poll(), pollMs);
-    return () => clearInterval(timer);
+  // `searches` reruns the active query: on each poll, after a pin and on Try again.
+  const [searches, setSearches] = useState(0);
+  const reread = useCallback(() => {
+    void poll();
+    setSearches((n) => n + 1);
   }, [poll]);
+  useEffect(() => {
+    const timer = setInterval(reread, pollMs);
+    return () => clearInterval(timer);
+  }, [reread]);
   const firstVisit = useRef(visit);
   useEffect(() => {
-    if (visit !== firstVisit.current) void poll();
-  }, [visit, poll]);
+    if (visit !== firstVisit.current) reread();
+  }, [visit, reread]);
 
   const [query, setQuery] = useState("");
   const q = query.trim();
@@ -103,8 +108,7 @@ export function ThreadList({
     q: string;
     results: Result[] | null;
   } | null>(null);
-  const [searches, setSearches] = useState(0);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `searches` reruns the query after a pin.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `searches` reruns the query.
   useEffect(() => {
     if (!q || tooLong) return;
     const abort = new AbortController();
@@ -125,20 +129,30 @@ export function ThreadList({
   }, [client, q, tooLong, searches]);
   const shown = found?.q === q ? found : null;
 
-  const [pinning, setPinning] = useState<string | null>(null);
+  // Each thread's pin is pending from its request until the reread that shows its outcome.
+  const [pinning, setPinning] = useState<ReadonlySet<string>>(new Set());
   const [pinError, setPinError] = useState<string | null>(null);
   const togglePin = async (row: ListRow["row"]) => {
     const pin = row.pinnedAt === null;
-    setPinning(row.threadId);
+    setPinning((current) => new Set(current).add(row.threadId));
     setPinError(null);
     try {
       await client.setPin(row.threadId, pin, session.csrfToken);
-    } catch {
-      setPinError(`Couldn't ${pin ? "pin" : "unpin"} “${row.title}”.`);
+    } catch (error) {
+      // An unknown outcome may have applied; the reread shows whether it did.
+      if (
+        !(error instanceof ClientError) ||
+        error.code !== "command-outcome-unknown"
+      )
+        setPinError(`Couldn't ${pin ? "pin" : "unpin"} “${row.title}”.`);
     }
-    setPinning(null);
-    void refresh();
     setSearches((n) => n + 1);
+    await refresh();
+    setPinning((current) => {
+      const next = new Set(current);
+      next.delete(row.threadId);
+      return next;
+    });
   };
 
   const nav = useRef<HTMLElement>(null);
@@ -213,7 +227,7 @@ export function ThreadList({
           aria-pressed={pinned}
           aria-label={`${pinned ? "Unpin" : "Pin"} ${row.title}`}
           title={pinned ? "Unpin" : "Pin"}
-          disabled={pinning === row.threadId}
+          disabled={pinning.has(row.threadId)}
           onClick={() => void togglePin(row)}
         >
           {pinned ? <PinOff aria-hidden="true" /> : <Pin aria-hidden="true" />}
@@ -260,10 +274,7 @@ export function ThreadList({
         No threads match.
       </p>
     ) : (
-      section(
-        "Results",
-        shown.results.map((result) => flat(result, result)),
-      )
+      section("Results", shown.results.map(flat))
     );
   else if (!state.data)
     body = (

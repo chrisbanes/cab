@@ -17,8 +17,8 @@ always match; a tab still running an older build must reload.
 **Implemented:** starting a thread, follow-up messages that each start a task in it,
 reading a thread, recording each finished run's reply, one Inbox row per thread, Today,
 answering, dismissing or snoozing decisions, archiving and snoozing threads, decision
-deadlines with push alerts, the wiki and context links, and watches. **Planned:** paged listing
-and search ([#1923](https://github.com/chrisbanes/cab/issues/1923)), filing watch findings
+deadlines with push alerts, the wiki and context links, watches, thread search and pins.
+**Planned:** paged listing, filing watch findings
 ([#1927](https://github.com/chrisbanes/cab/issues/1927)), agent-created watches
 ([#1964](https://github.com/chrisbanes/cab/issues/1964)), and approvals as decisions.
 

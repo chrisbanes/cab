@@ -24,6 +24,9 @@ async function setup(t: TestContext) {
   const client = await sessionClient(web);
   return {
     f,
+    advance: (ms: number) => {
+      now += ms;
+    },
     web,
     client,
     /** Starts a thread with `text`; its agent's turn ends, replying `reply` when one is given. */
@@ -112,6 +115,21 @@ test("search matches shown titles and replies, newest first, and never shows exc
   assert.match(hit.excerpt ?? "", /^a+ beacon b+$/);
 });
 
+test("search ignores case as whole words lower it, final sigma included", async (t) => {
+  const s = await setup(t);
+  const sigma = await s.start("ΟΣ ΚΑΙ ΚΌΣΜΟΣ", "Ο κόσμος είναι μεγάλος.");
+  // Lowered as a whole, a word-final Σ is ς, so a query typed with ς finds it.
+  assert.deepEqual(
+    (await s.search("ος")).map((h) => [h.threadId, h.excerpt]),
+    [[sigma, "ΟΣ ΚΑΙ ΚΌΣΜΟΣ"]],
+  );
+  // A query in capitals finds the lowercase word, and the excerpt is cut from the shown text.
+  assert.deepEqual(
+    (await s.search("ΚΌΣΜΟΣ ΕΊΝΑΙ")).map((h) => [h.threadId, h.excerpt]),
+    [[sigma, "Ο κόσμος είναι μεγάλος."]],
+  );
+});
+
 test("search covers archived threads and returns at most 50 results", async (t) => {
   const s = await setup(t);
   const ids: string[] = [];
@@ -133,6 +151,7 @@ test("a pin persists across a restart, repeats safely and shows on the Inbox and
   const id = await s.start("Plan the trip");
   const first = await s.pin(id, true);
   assert.ok(first);
+  s.advance(60_000);
   assert.equal(await s.pin(id, true), first, "pinning again keeps pinnedAt");
 
   await s.f.reopen();

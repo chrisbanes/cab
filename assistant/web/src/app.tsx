@@ -188,6 +188,23 @@ export function App() {
   const [threadTitle, setThreadTitle] = useState<string | null>(null);
   // Each sign-in starts a new generation; a 401 from an earlier one must not end the current.
   const generation = useRef(0);
+  // The session the app was last signed in with. When a session ends, the page stays mounted
+  // under the sign-in form, so nothing on it remounts: drafts keep their caret, threads their
+  // place. Its reads wait for the new sign-in; focus returns to where it was.
+  const [kept, setKept] = useState<Session | null>(null);
+  const signedOut = useRef<{
+    promise: Promise<void>;
+    resolve: () => void;
+  } | null>(null);
+  const refocus = useRef<Element | null>(null);
+  useEffect(() => {
+    if (!session?.authenticated) return;
+    setKept(session);
+    const element = refocus.current;
+    refocus.current = null;
+    if (element instanceof HTMLElement && element.isConnected)
+      element.focus({ preventScroll: true });
+  }, [session]);
   const load = useCallback(() => {
     setUnavailable(false);
     readSession().then(setSession, () => setUnavailable(true));
@@ -198,6 +215,13 @@ export function App() {
       new AssistantClient(
         fetch,
         () => {
+          if (signedOut.current) return;
+          let resolve = () => {};
+          const promise = new Promise<void>((settle) => {
+            resolve = settle;
+          });
+          signedOut.current = { promise, resolve };
+          refocus.current = document.activeElement;
           setExpired(true);
           setSession(null);
           readSession().then(setSession, () => setUnavailable(true));
@@ -206,41 +230,53 @@ export function App() {
           const captured = generation.current;
           return () => captured === generation.current;
         },
+        (signal) => {
+          const waiting = signedOut.current;
+          if (!waiting) return Promise.resolve();
+          return new Promise<void>((resolve, reject) => {
+            if (signal?.aborted) return reject(signal.reason);
+            signal?.addEventListener("abort", () => reject(signal.reason), {
+              once: true,
+            });
+            void waiting.promise.then(resolve);
+          });
+        },
       ),
     [],
   );
-  if (!session)
-    return (
-      <main className="login">
-        <div className="login-content">
-          {unavailable ? (
-            <>
-              <p role="alert" className="body">
-                Sign-in service unavailable.
-              </p>
-              <Button onClick={load}>Try again</Button>
-            </>
-          ) : (
-            <p role="status" className="body">
-              Loading sign-in…
+  const gate = !session ? (
+    <main className="login">
+      <div className="login-content">
+        {unavailable ? (
+          <>
+            <p role="alert" className="body">
+              Sign-in service unavailable.
             </p>
-          )}
-        </div>
-      </main>
-    );
-  if (!session.authenticated)
-    return (
-      <SignIn
-        session={session}
-        expired={expired}
-        onSignedIn={(signedIn) => {
-          generation.current++;
-          setExpired(false);
-          setSession(signedIn);
-          if (pathname === "/login") navigate("/today");
-        }}
-      />
-    );
+            <Button onClick={load}>Try again</Button>
+          </>
+        ) : (
+          <p role="status" className="body">
+            Loading sign-in…
+          </p>
+        )}
+      </div>
+    </main>
+  ) : !session.authenticated ? (
+    <SignIn
+      session={session}
+      expired={expired}
+      onSignedIn={(signedIn) => {
+        generation.current++;
+        signedOut.current?.resolve();
+        signedOut.current = null;
+        setExpired(false);
+        setSession(signedIn);
+        if (pathname === "/login") navigate("/today");
+      }}
+    />
+  ) : null;
+  const active = session?.authenticated ? session : kept;
+  if (!active) return gate;
   const thread = threadPath.exec(pathname)?.[1];
   const watch = watchPath.exec(pathname)?.[1];
   const page =
@@ -292,94 +328,104 @@ export function App() {
     { href: "/automations", label: "Automations", Icon: Repeat },
   ];
   return (
-    <div className="shell">
-      {/* The tab names a thread page without its message. */}
-      <DocumentTitle title={page === "thread" ? "Thread" : title} />
-      <nav className="shell-nav" aria-label="Main">
-        <span className="wordmark">cab</span>
-        <ul>
-          {nav.map(({ href, label, Icon }) => (
-            <li key={href}>
-              <a
-                className="nav-link"
-                href={href}
-                aria-current={pathname === href ? "page" : undefined}
-              >
-                <Icon aria-hidden="true" size={16} />
-                {label}
-              </a>
-            </li>
-          ))}
-        </ul>
-        <Notifications client={client} session={session} />
-        <Button
-          variant="secondary"
-          onClick={async () => {
-            await fetch("/api/logout", {
-              method: "POST",
-              credentials: "same-origin",
-              headers: {
-                "content-type": "application/json",
-                "x-csrf-token": session.csrfToken,
-              },
-              body: "{}",
-            }).catch(() => undefined);
-            generation.current++;
-            setSession(null);
-            load();
-          }}
-        >
-          Sign out
-        </Button>
-      </nav>
-      {page === "threads" || page === "thread" ? (
-        <ThreadWorkspace
-          client={client}
-          session={session}
-          threadId={thread ?? null}
-          search={search}
-          visit={visit}
-          title={threadTitle}
-          onTitle={setThreadTitle}
-        />
-      ) : (
-        <main className="page">
-          <h1 className="page-heading">{title}</h1>
-          {page === "today" ? (
-            <Today client={client} session={session} />
-          ) : page === "archived" || page === "snoozed" ? (
-            <ThreadInbox client={client} session={session} view={page} />
-          ) : page === "new" ? (
-            <ThreadComposer
-              key={session.csrfToken}
-              client={client}
-              session={session}
-              onStarted={(started) => navigate(`/threads/${started.id}`)}
-            />
-          ) : page === "automations" ? (
-            <Automations client={client} session={session} />
-          ) : page === "watch-new" ? (
-            <WatchCreate
-              key={`${session.csrfToken}:${search}`}
-              client={client}
-              session={session}
-              threadId={new URLSearchParams(search).get("thread")}
-              onCreated={(id) => navigate(`/automations/${id}`)}
-            />
-          ) : page === "watch" && watch ? (
-            <WatchDetail
-              key={`${session.csrfToken}:${watch}`}
-              client={client}
-              session={session}
-              watchId={watch}
-            />
-          ) : (
-            <p className="body">
-              Nothing is at this address. Go to <a href="/today">Today</a>.
-            </p>
-          )}
-        </main>
-      )}
-    </div>
+    <>
+      {gate && <div className="signed-out">{gate}</div>}
+      <div
+        className="shell"
+        inert={!!gate}
+        data-signed-out={gate ? "" : undefined}
+      >
+        {/* The tab names a thread page without its message. */}
+        {!gate && (
+          <DocumentTitle title={page === "thread" ? "Thread" : title} />
+        )}
+        <nav className="shell-nav" aria-label="Main">
+          <span className="wordmark">cab</span>
+          <ul>
+            {nav.map(({ href, label, Icon }) => (
+              <li key={href}>
+                <a
+                  className="nav-link"
+                  href={href}
+                  aria-current={pathname === href ? "page" : undefined}
+                >
+                  <Icon aria-hidden="true" size={16} />
+                  {label}
+                </a>
+              </li>
+            ))}
+          </ul>
+          <Notifications client={client} session={active} />
+          <Button
+            variant="secondary"
+            onClick={async () => {
+              await fetch("/api/logout", {
+                method: "POST",
+                credentials: "same-origin",
+                headers: {
+                  "content-type": "application/json",
+                  "x-csrf-token": active.csrfToken,
+                },
+                body: "{}",
+              }).catch(() => undefined);
+              generation.current++;
+              setKept(null);
+              setSession(null);
+              load();
+            }}
+          >
+            Sign out
+          </Button>
+        </nav>
+        {page === "threads" || page === "thread" ? (
+          <ThreadWorkspace
+            client={client}
+            session={active}
+            threadId={thread ?? null}
+            search={search}
+            visit={visit}
+            title={threadTitle}
+            onTitle={setThreadTitle}
+          />
+        ) : (
+          <main className="page">
+            <h1 className="page-heading">{title}</h1>
+            {page === "today" ? (
+              <Today client={client} session={active} />
+            ) : page === "archived" || page === "snoozed" ? (
+              <ThreadInbox client={client} session={active} view={page} />
+            ) : page === "new" ? (
+              <ThreadComposer
+                key={active.csrfToken}
+                client={client}
+                session={active}
+                onStarted={(started) => navigate(`/threads/${started.id}`)}
+              />
+            ) : page === "automations" ? (
+              <Automations client={client} session={active} />
+            ) : page === "watch-new" ? (
+              <WatchCreate
+                key={`${active.csrfToken}:${search}`}
+                client={client}
+                session={active}
+                threadId={new URLSearchParams(search).get("thread")}
+                onCreated={(id) => navigate(`/automations/${id}`)}
+              />
+            ) : page === "watch" && watch ? (
+              <WatchDetail
+                key={`${active.csrfToken}:${watch}`}
+                client={client}
+                session={active}
+                watchId={watch}
+              />
+            ) : (
+              <p className="body">
+                Nothing is at this address. Go to <a href="/today">Today</a>.
+              </p>
+            )}
+          </main>
+        )}
+      </div>
+    </>
   );
 }
