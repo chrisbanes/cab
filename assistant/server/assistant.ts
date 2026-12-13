@@ -731,7 +731,8 @@ export class Assistant {
     const runs = (
       this.db
         .prepare(
-          "SELECT id, state FROM runs WHERE taskId = ? ORDER BY createdAt, rowid",
+          // Insertion order: the clock can go back, and the latest run decides the status.
+          "SELECT id, state FROM runs WHERE taskId = ? ORDER BY rowid",
         )
         .all(taskId) as { id: string; state: string }[]
     ).map((run) => ({ id: run.id, status: runStatus(run.state) }));

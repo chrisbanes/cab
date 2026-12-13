@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type {
   AssistantContextLifetime,
   AssistantThread,
@@ -107,8 +107,15 @@ export function ThreadContext({
     chosen && !moved && choices.some((row) => row.threadId === chosen.threadId)
       ? chosen.threadId
       : "";
-  const status =
-    notice ?? (moved ? "A new request started. Choose again." : null);
+  // A new request supersedes any earlier refusal.
+  const status = moved ? "A new request started. Choose again." : notice;
+  const picker = useRef<HTMLSelectElement>(null);
+  const add = useRef<HTMLButtonElement>(null);
+  // A pick dropped while Add had focus: focus goes back to the picker, not the page.
+  useEffect(() => {
+    if (!target && document.activeElement === add.current)
+      picker.current?.focus();
+  }, [target]);
 
   const send = async (command: Command) => {
     setSending(true);
@@ -239,13 +246,16 @@ export function ThreadContext({
             data-slot="native-select"
             value={target}
             disabled={frozen}
-            onChange={(event) =>
+            ref={picker}
+            onChange={(event) => {
+              // A fresh pick clears a refusal it supersedes.
+              setNotice(null);
               setChosen(
                 event.target.value
                   ? { threadId: event.target.value, taskId: next }
                   : null,
-              )
-            }
+              );
+            }}
           >
             <option value="">Choose a thread</option>
             {choices.map((row) => (
@@ -274,7 +284,12 @@ export function ThreadContext({
               : `For ${taskName(next)} only.`}
           </p>
           <Button
+            ref={add}
             type="submit"
+            // A browser that blurs a button as it is disabled: focus the picker instead.
+            onBlur={(event) => {
+              if (event.currentTarget.disabled) picker.current?.focus();
+            }}
             variant="secondary"
             disabled={frozen || !target}
             aria-describedby="context-recipient"
@@ -283,11 +298,10 @@ export function ThreadContext({
           </Button>
         </div>
       </form>
-      {status && (
-        <p className="body" role="status">
-          {status}
-        </p>
-      )}
+      {/* Always mounted, so each new status is announced. */}
+      <p className="body" role="status">
+        {status}
+      </p>
       {unconfirmed && (
         <div className="decision-actions">
           <Button disabled={sending} onClick={() => void send(unconfirmed)}>

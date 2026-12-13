@@ -145,6 +145,8 @@ const webDir = fileURLToPath(new URL("../public", import.meta.url));
 export async function createFixture(
   t: Pick<TestContext, "after">,
   config: Config = { agent: { runtime: "claude" } },
+  /** The service's clock, when a test controls time. */
+  now?: () => number,
 ) {
   const dataDir = await mkdtemp(join(tmpdir(), "cab-assistant-"));
   const password = randomBytes(12).toString("base64url");
@@ -160,6 +162,7 @@ export async function createFixture(
     const service = await AssistantService.open({
       dataDir,
       runtime: () => runtime,
+      ...(now ? { now } : {}),
     });
     if (recover) service.start();
     return service;

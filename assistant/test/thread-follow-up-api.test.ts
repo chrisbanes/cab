@@ -602,3 +602,42 @@ test("an answer recorded while no agent is configured keeps its task owed a run,
   await f.configure({ agent: { runtime: "claude" } });
   assert.deepEqual(statuses(await read(client, opened.id)), ["queued"]);
 });
+
+test("a task resumed after the clock went back follows its newest run, not the one with the latest time", async (t) => {
+  let clock = 2_000_000_000_000;
+  const f = await createFixture(t, undefined, () => clock);
+  const client = await sessionClient(await f.startWeb());
+  const opened = await shown(
+    await client.post(threads, {
+      commandId: randomUUID(),
+      text: "Find a hotel",
+    }),
+  );
+  const taskId = opened.tasks[0]!.id;
+  await until(() => f.runtime.turns === 1);
+  f.runtime.ask(1, { question: "Which area?" });
+  f.runtime.reply(1, "Which area do you prefer?");
+  await untilTaskWorkSettles(f, taskId);
+  const [question] = (await read(client, opened.id)).decisions;
+
+  clock -= 60_000;
+  const answered = await client.post(
+    `/api/assistant/v1/decisions/${question!.id}/answer`,
+    {
+      commandId: randomUUID(),
+      expectedRevision: question!.revision,
+      answers: { answer: { optionIds: [], text: "Near the river" } },
+    },
+  );
+  assert.equal(answered.status, 200);
+  await until(() => f.runtime.turns === 2);
+  const resumed = await read(client, opened.id);
+  assert.deepEqual(statuses(resumed), ["running"]);
+  assert.deepEqual(
+    resumed.tasks[0]!.runs.map((run) => run.status),
+    ["done", "running"],
+  );
+  f.runtime.complete(2, "failed");
+  await untilTaskWorkSettles(f, taskId);
+  assert.deepEqual(statuses(await read(client, opened.id)), ["failed"]);
+});

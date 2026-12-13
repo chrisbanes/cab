@@ -278,11 +278,12 @@ run's final agent text. A run replies at most once. A run in flight when the ser
 stops is `failed` at the next start. Each start also records the reply of every
 finished run that has none, so a reply a crash kept the completion from recording is
 recorded at the following start; such replies are appended after the messages already
-recorded, in the order their runs finished, before any run starts. Until that recovery,
-and again once the service begins stopping, starting a thread or sending a message is
-refused with `503 unavailable` and records nothing, so no message is ordered ahead of a
-reply still to be recorded. Reads never write. A run that captured no text, or whose final answer was
-omitted, adds no reply.
+recorded, in the order their runs finished (runs that finished at the same time in the
+order they were created), before any run starts. Until that recovery, and again once
+the service begins stopping, starting a thread or sending a message is refused with
+`503 unavailable` and records nothing, so no message is ordered ahead of a reply still
+to be recorded. Reads never write. A run that captured no text, or whose final answer
+was omitted, adds no reply.
 
 ## Statuses
 

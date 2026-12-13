@@ -213,10 +213,31 @@ test("adding context for a request that has since changed is refused, then shows
   assert.equal(await context.getByLabel("Add a thread").inputValue(), "");
   assert.equal(linkCount(f), 0);
 
+  // Task 2 runs, so the page polls: a pick for it, with Add focused, is dropped once Task 3
+  // starts, the new status replaces the refusal and focus returns to the picker.
+  const add = context.getByRole("button", { name: "Add", exact: true });
   await context.getByLabel("Add a thread").selectOption("Household budget");
-  await context.getByRole("button", { name: "Add", exact: true }).click();
+  await add.focus();
+  await f.service.assistant.followUp(
+    trip.id,
+    { commandId: randomUUID(), text: "Book the hotel" },
+    f.service.access(),
+  );
+  const status = context.getByRole("status");
+  await status.getByText("A new request started. Choose again.").waitFor();
+  assert.equal(
+    await status.getByText("This thread's current request has changed").count(),
+    0,
+  );
+  await context.getByText("For Task 3 only.").waitFor();
+  assert.equal(await add.isDisabled(), true);
+  await until(async () => (await focusedId(page)) === "context-thread");
+  assert.equal(linkCount(f), 0);
+
+  await context.getByLabel("Add a thread").selectOption("Household budget");
+  await add.click();
   await context
-    .getByRole("button", { name: "This request only (Task 2)" })
+    .getByRole("button", { name: "This request only (Task 3)" })
     .waitFor();
   assert.equal(linkCount(f), 1);
 });
