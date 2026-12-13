@@ -33,6 +33,11 @@ const refusalCopy: Record<string, string> = {
   "invalid-input": "Choose another thread.",
 };
 
+/** A confirmed change's effect on a thread's context: only the link it added or removed. */
+export type ContextPatch = (
+  context: AssistantThread["context"],
+) => AssistantThread["context"];
+
 type Command =
   | {
       kind: "link";
@@ -56,8 +61,8 @@ export function ThreadContext({
   client: AssistantClient;
   session: Session;
   thread: AssistantThread;
-  /** After a change: the thread it returned, applied at once, then reread. */
-  onChanged: (thread?: AssistantThread) => void;
+  /** After a confirmed change: its effect on the context, applied at once, then reread. */
+  onChanged: (patch?: ContextPatch) => void;
 }) {
   const loader = useCallback(
     (signal: AbortSignal) => client.readInbox(signal),
@@ -104,7 +109,22 @@ export function ThreadContext({
         setChosen("");
         setKeep(false);
       }
-      onChanged(next);
+      if (command.kind === "revoke")
+        onChanged((context) => ({
+          ...context,
+          links: context.links.filter((l) => l.id !== command.linkId),
+        }));
+      else {
+        const added = next.context.links.find(
+          (l) =>
+            l.threadId === command.threadId && l.lifetime === command.lifetime,
+        );
+        onChanged((context) =>
+          added && !context.links.some((l) => l.id === added.id)
+            ? { ...context, links: [...context.links, added] }
+            : context,
+        );
+      }
     } catch (error) {
       const code =
         error instanceof ClientError ? error.code : "command-outcome-unknown";
