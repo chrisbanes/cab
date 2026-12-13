@@ -42,9 +42,11 @@ primitives a method needs and stay agnostic about which method uses them.
 - **The coordinator thread.** Each project has one, run by the project's default agent on
   the project's instructions. The instructions decide how it works. cab has no routing
   rules of its own.
-- **Filing.** A message sent to a project without choosing a thread goes to its
-  coordinator. The coordinator files it into an existing thread, a new one, or several,
-  when the message holds unrelated requests. A message sent inside a thread stays there.
+- **Filing.** A message sent to a project without choosing a thread starts a new thread
+  and its task at once, run by the project's default agent. The coordinator is told and
+  files it afterwards. It leaves the thread where it is, moves the message and its task
+  into an existing thread, or splits unrelated requests into threads of their own. A
+  message sent inside a thread stays there.
 - **Every message gets a thread.** A quick question also becomes a thread, so every
   exchange keeps one home and one history.
 - **What the coordinator can read.** It reads every thread in its project in full. That is
@@ -105,8 +107,8 @@ cab stores no roles.
 - **Read.** Agents can read their project's threads, tasks, runs, messages, decisions and
   registered change requests.
 - **Register a change request** with `cab_register_pr`.
-- **Ask.** An agent can ask a question (`cab_ask_question`), ask for a standing approval,
-  and read the project's approvals.
+- **Ask.** An agent can ask a question (`cab_ask_question`), ask for a standing
+  instruction, and read the project's standing instructions.
 - **Post an update for the operator.** The update goes to Today's reading list.
 - **Move** a message or task to another thread.
 - **Complete** its own task.
@@ -132,14 +134,15 @@ cab stores no roles.
   task can act on it, because the asking task has finished, failed or stopped, cab flags
   the failure once on the top-level thread's row.
 
-### Standing approvals
+### Standing instructions
 
-A standing approval is a decision an agent asks for, describing what it covers. The
-operator grants or revokes it in Today, and cab records who granted what, and when.
+A standing instruction is a decision an agent asks for, describing what it covers. The
+operator gives or withdraws it in Today, and cab records who gave what, and when.
 
-- Agents in the project can read approvals and the record of who granted them.
-- cab neither interprets an approval nor enforces it. An agent checks it before acting.
-- Dismissing an approval request grants nothing.
+- Agents in the project can read standing instructions and the record of who gave them.
+- cab neither interprets a standing instruction nor enforces it. An agent checks it
+  before acting.
+- Dismissing a request gives nothing.
 
 ### Coding work
 
@@ -168,7 +171,8 @@ operator grants or revokes it in Today, and cab records who granted what, and wh
 
 Two live runs qualify this before coding work moves to cab.
 
-1. **A plain run.** A coordinator files a coding request. A task in a writable worktree
+1. **A plain run.** A coding request sent without a thread starts at once, and the
+   coordinator files it. A task in a writable worktree
    pushes, then opens and registers a change request. Review feedback wakes it, it merges,
    and the task completes. The project's instructions say nothing more than "implement,
    open a change request, merge when green".
@@ -184,13 +188,16 @@ Coding work stays on its current runtime until both pass.
   a thread, including mail an agent quoted, can steer where the coordinator files a
   message. Keeping workers scoped limits what a misfile exposes, but it doesn't prevent
   the misfile.
-- **Approvals are intent, not enforcement.** Any agent using the service user's login can
-  merge or push whatever that login can reach, approved or not. Branch rules on each
-  repository are the guard.
+- **Standing instructions are intent, not enforcement.** Any agent using the service
+  user's login can merge or push whatever that login can reach, instructed or not. Branch
+  rules on each repository are the guard.
 - **Agents act out of sight.** Agent-created watches and tasks can run before the operator
   has looked at them, within the cap and the project's sandbox level.
 - **Filing costs a run.** The coordinator spends an agent run on every message sent
   without a thread.
+- **Work starts before filing.** A message sent without a thread is worked on before the
+  coordinator files it. Its first run lacks the history of the thread it belongs in, and
+  a later move or split can leave work in the wrong thread, or done twice.
 - **Memory is only as good as its writers.** Agents can write wrong or stale notes to
   project memory.
 
@@ -214,6 +221,9 @@ Coding work stays on its current runtime until both pass.
   product, against ADR-1001.
 - **Tools designed for one method.** Lead, worker and reviewer roles, a ledger kept in
   cab, or a merge grant tied to a lead would fit one skill and no other.
+- **Filing before work starts.** Work would begin in the right thread with its history,
+  but every unfiled message, a quick question included, would wait for a coordinator run.
+- **Calling them standing approvals.** The name reads as a guard, and cab enforces none.
 - **One coordinator for all projects.** Unfiled messages would have one place to go, but
   it would read every project, and a project's instructions couldn't shape its filing.
 - **A coordinator that reads only titles and summaries.** This would keep ADR-1041's
@@ -243,5 +253,5 @@ Coding work stays on its current runtime until both pass.
   only. Guarded delivery and delegation stay removed.
 - Legacy managed repositories, change request reading and sandbox levels are copied into
   `assistant/` and trimmed, as ADR-1042 requires.
-- The glossary gains the coordinator, parent thread, standing approval, project memory and
-  requester as they land.
+- The glossary gains the coordinator, parent thread, standing instruction, project memory
+  and requester as they land.
