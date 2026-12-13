@@ -705,14 +705,20 @@ export function Today({
     return () => document.removeEventListener("focusin", track);
   }, []);
   const today = state.data;
-  const decisions = useMemo(
-    () => today?.decisions.filter((d) => !closed.has(d.id)),
+  const listed = useMemo(
+    () =>
+      today && {
+        decisions: today.decisions.filter((d) => !closed.has(d.id)),
+        snoozed: today.snoozed.filter(
+          ({ decision }) => !closed.has(decision.id),
+        ),
+      },
     [today, closed],
   );
   useEffect(() => {
-    if (!today || !decisions) return;
+    if (!listed) return;
     const before = shown.current,
-      after = decisions.map((d) => d.id);
+      after = listed.decisions.map((d) => d.id);
     shown.current = after;
     const left = focused.current;
     if (!left || after.includes(left) || !before.includes(left)) return;
@@ -724,13 +730,13 @@ export function Today({
     )?.focus();
     // Why it left comes from where it is now, never from another decision's note.
     const note = settledNote.current;
-    const why = today.snoozed.some(({ decision }) => decision.id === left)
+    const why = listed.snoozed.some(({ decision }) => decision.id === left)
       ? "Decision snoozed."
       : (note?.id === left && note.text) || "That decision is no longer open.";
     setAnnouncement(
       `${why} ${next ? "Moved to the next decision." : "No decisions left."}`,
     );
-  }, [today, decisions]);
+  }, [listed]);
 
   return (
     <div className="today">
@@ -767,12 +773,12 @@ export function Today({
             />
           </div>
         )}
-        {decisions && decisions.length === 0 && (
+        {listed && listed.decisions.length === 0 && (
           <p className="body muted">Nothing to decide.</p>
         )}
-        {decisions && decisions.length > 0 && (
+        {listed && listed.decisions.length > 0 && (
           <ul className="decision-list">
-            {decisions.map((decision) => (
+            {listed.decisions.map((decision) => (
               <li key={`${decision.id}:${decision.revision}`}>
                 <DecisionCard
                   decision={decision}
@@ -812,13 +818,13 @@ export function Today({
           </ul>
         )}
       </section>
-      {today && today.snoozed.length > 0 && (
+      {listed && listed.snoozed.length > 0 && (
         <section aria-labelledby="today-snoozed">
           <h2 id="today-snoozed" className="today-heading">
             Snoozed
           </h2>
           <ul className="snoozed-list">
-            {today.snoozed.map(({ decision, until }) => (
+            {listed.snoozed.map(({ decision, until }) => (
               <SnoozedDecision
                 key={`${decision.id}:${decision.snoozedUntil}`}
                 decision={decision}
