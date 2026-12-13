@@ -1757,24 +1757,24 @@ test("a wiki written as `..` after a file is refused before query(), as the syst
   });
 });
 
-test("a path under a firmlink below the top level, such as /usr/local, lies in the macOS volume roots", (t) => {
-  const firmlinked = (() => {
-    try {
-      const [a, b] = [
-        statSync("/usr/local"),
-        statSync("/System/Volumes/Data/usr/local"),
-      ];
-      return a.dev === b.dev && a.ino === b.ino;
-    } catch {
-      return false;
-    }
-  })();
-  if (!firmlinked) {
-    t.skip("/usr/local is not a firmlink to the Data volume here");
-    return;
+/** Whether `path` is a firmlink: the same directory as under /System/Volumes/Data. */
+function firmlinked(path: string): boolean {
+  try {
+    const [a, b] = [statSync(path), statSync(`/System/Volumes/Data${path}`)];
+    return a.dev === b.dev && a.ino === b.ino;
+  } catch {
+    return false;
   }
-  // Not created: a missing path is judged by its nearest existing ancestor, /usr/local.
-  const inside = prospect(`/usr/local/cab-missing-${randomUUID()}/workspace`);
-  for (const root of ["/System/Volumes/Data", "/System/Volumes", "/System"])
-    assert.equal(holds(prospect(root), inside), true, root);
-});
+}
+
+for (const at of ["/usr/local", "/System/Library/Caches"])
+  test(`a path under the firmlink ${at} lies in the macOS volume roots`, (t) => {
+    if (!firmlinked(at)) {
+      t.skip(`${at} is not a firmlink to the Data volume here`);
+      return;
+    }
+    // Not created: a missing path is judged by its nearest existing ancestor, the firmlink.
+    const inside = prospect(`${at}/cab-missing-${randomUUID()}/workspace`);
+    for (const root of ["/System/Volumes/Data", "/System/Volumes", "/System"])
+      assert.equal(holds(prospect(root), inside), true, root);
+  });

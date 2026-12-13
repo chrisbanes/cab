@@ -1010,7 +1010,7 @@ for (const layout of layouts) {
       probeOverlap(dir, realpathSync(ws), token),
       probeOverlap(dir, realpathSync(c.B), token),
     ];
-    truth = o.some((x) => x && x !== "unprobed" && !x.startsWith("probe-error"))
+    truth = o.some((x) => x && x !== "unprobed" && x !== "probe-error:ENOTDIR")
       ? `overlap(${o.filter(Boolean).join(",")})`
       : o.includes("unprobed")
         ? "unprobed"

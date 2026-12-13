@@ -113,32 +113,28 @@ function* prospecting(path: string): Generator<FsCall, Prospect, unknown> {
   // `/usr/local`) is the same directory as under `dataVolume`, whose names hold it too. The
   // shallowest firmlinked ancestor decides; elsewhere `dataVolume` is absent.
   const names = real.split("/").filter(Boolean);
-  if (names[0] !== "System")
-    for (let depth = 1; depth <= names.length; depth++) {
-      let alias: Ids;
-      try {
-        alias = (yield {
-          call: "stat",
-          path: `${dataVolume}/${names.slice(0, depth).join("/")}`,
-        }) as Ids;
-      } catch (error) {
-        // Nothing deeper exists there either; any other failure leaves the path unresolved.
-        if (
-          absent(error) ||
-          (error as NodeJS.ErrnoException).code === "ENOTDIR"
-        )
-          break;
-        throw error;
-      }
-      if (`${alias.dev}:${alias.ino}` !== ids[depth]) continue;
-      const volume: string[] = [];
-      for (const name of ["/System", "/System/Volumes", dataVolume]) {
-        const { dev, ino } = (yield { call: "stat", path: name }) as Ids;
-        volume.push(`${dev}:${ino}`);
-      }
-      ids.splice(1, 0, ...volume);
-      break;
+  for (let depth = 1; depth <= names.length; depth++) {
+    let alias: Ids;
+    try {
+      alias = (yield {
+        call: "stat",
+        path: `${dataVolume}/${names.slice(0, depth).join("/")}`,
+      }) as Ids;
+    } catch (error) {
+      // Nothing deeper exists there either; any other failure leaves the path unresolved.
+      if (absent(error) || (error as NodeJS.ErrnoException).code === "ENOTDIR")
+        break;
+      throw error;
     }
+    if (`${alias.dev}:${alias.ino}` !== ids[depth]) continue;
+    const volume: string[] = [];
+    for (const name of ["/System", "/System/Volumes", dataVolume]) {
+      const { dev, ino } = (yield { call: "stat", path: name }) as Ids;
+      volume.push(`${dev}:${ino}`);
+    }
+    ids.splice(1, 0, ...volume);
+    break;
+  }
   return { ids, missing };
 }
 
