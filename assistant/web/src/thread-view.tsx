@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type {
   AssistantTaskStatus,
   AssistantThread,
@@ -50,6 +57,7 @@ export function ThreadView({
   task: linkedTask,
   visit,
   onTitle,
+  onShown,
 }: {
   client: AssistantClient;
   session: Session;
@@ -59,6 +67,8 @@ export function ThreadView({
   /** Changes with each navigation, so following the same task link again refocuses it. */
   visit: number;
   onTitle: (title: string | null) => void;
+  /** Called once, after the thread is first shown, before it is painted. */
+  onShown?: () => void;
 }) {
   // Reads are numbered as they start. A confirmed context change patches the context of every
   // read that started before it was confirmed, and is dropped once a read started after it
@@ -141,6 +151,12 @@ export function ThreadView({
     setTaskTarget(linkedTask ? { id: linkedTask, visit } : null);
   }, [linkedTask, visit]);
   const shown = thread !== null;
+  const announced = useRef(false);
+  useLayoutEffect(() => {
+    if (!shown || announced.current) return;
+    announced.current = true;
+    onShown?.();
+  }, [shown, onShown]);
   useEffect(() => {
     if (!shown || !taskTarget) return;
     const item = document.getElementById(`task-${taskTarget.id}`);

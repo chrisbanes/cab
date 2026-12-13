@@ -1,4 +1,4 @@
-import { useCallback, useEffect } from "react";
+import { type ReactNode, useCallback, useEffect } from "react";
 import type { AssistantInboxResponse } from "../../server/contracts.js";
 import type { Session } from "../../server/contracts.js";
 import type { AssistantClient } from "./assistant-api.js";
@@ -75,27 +75,55 @@ export function ThreadInbox({
         }
       >
         {state.data.rows.map((row) => (
-          <li key={row.threadId} className="thread-row">
-            <a className="body" href={`/threads/${row.threadId}`}>
-              {row.title}
-            </a>
-            <StatusBadge tone={row.openDecisions > 0 ? "warning" : "neutral"}>
-              {row.openDecisions === 1
-                ? "1 decision"
-                : `${row.openDecisions} decisions`}
-            </StatusBadge>
-            {row.watchGap && (
-              <a href={`/automations/${row.watchGap.watchId}`}>
-                <StatusBadge tone="error">Watch not succeeding</StatusBadge>
-              </a>
-            )}
-            <span className="metadata muted">
-              {new Date(row.updatedAt).toLocaleString()}
-            </span>
-          </li>
+          <InboxRow key={row.threadId} row={row} />
         ))}
       </ul>
       {other}
     </>
+  );
+}
+
+/**
+ * One thread's row: its title linking to it, its open decisions, a watch gap and its latest
+ * activity. `current` marks the thread being read; `before` precedes the title and
+ * `children` follow the row's own parts.
+ */
+export function InboxRow({
+  row,
+  current = false,
+  before,
+  children,
+}: {
+  row: AssistantInboxResponse["rows"][number];
+  current?: boolean;
+  before?: ReactNode;
+  children?: ReactNode;
+}) {
+  return (
+    <li className="thread-row">
+      {before}
+      <a
+        className="body"
+        href={`/threads/${row.threadId}`}
+        data-thread-row={row.threadId}
+        aria-current={current ? "page" : undefined}
+      >
+        {row.title}
+      </a>
+      <StatusBadge tone={row.openDecisions > 0 ? "warning" : "neutral"}>
+        {row.openDecisions === 1
+          ? "1 decision"
+          : `${row.openDecisions} decisions`}
+      </StatusBadge>
+      {row.watchGap && (
+        <a href={`/automations/${row.watchGap.watchId}`}>
+          <StatusBadge tone="error">Watch not succeeding</StatusBadge>
+        </a>
+      )}
+      <span className="metadata muted">
+        {new Date(row.updatedAt).toLocaleString()}
+      </span>
+      {children}
+    </li>
   );
 }

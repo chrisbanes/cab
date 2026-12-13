@@ -118,7 +118,7 @@ test("a thread is archived and restored from its page, and the Archived list sho
   await controls.getByRole("status").getByText("Archived").waitFor();
   await page.getByRole("link", { name: "Threads" }).click();
   await page.getByText("No threads here.").waitFor();
-  await page.getByRole("link", { name: "Archived threads" }).click();
+  await page.getByRole("link", { name: "Archived", exact: true }).click();
   await page.getByRole("heading", { name: "Archived threads" }).waitFor();
   await row.click();
   await controls.getByRole("button", { name: "Restore" }).click();
@@ -168,7 +168,7 @@ test("a decision is snoozed and woken in Today, and its thread's snooze hides it
   // Found again through Threads, which lists it under Snoozed meanwhile.
   await page.getByRole("link", { name: "Threads" }).click();
   await page.getByText("No threads here.").waitFor();
-  await page.getByRole("link", { name: "Snoozed threads" }).click();
+  await page.getByRole("link", { name: "Snoozed", exact: true }).click();
   await page
     .getByRole("list", { name: "Snoozed threads" })
     .locator(`a[href="/threads/${threadId}"]`)

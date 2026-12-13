@@ -126,7 +126,10 @@ owns delivery scope and status.
   Claude or Codex agent takes it as a task, and the thread shows the message, the
   work's status and the agent's reply, and reads the same after a restart. Other
   clients call the API with a bearer credential. Threads lists one row per thread with
-  its count of open decisions; Today, the home page, shows each question an agent asked
+  its count of open decisions, pinned threads first, beside the thread being read; it
+  searches every thread's shown text and works from the keyboard, and on a narrow screen
+  shows the list or one thread. Each thread keeps its draft and reading place while you
+  move between them. Today, the home page, shows each question an agent asked
   as its own decision, answered or dismissed on its own, beside the latest replies to
   read. Each run may also read the configured wiki in place, and any thread the
   operator linked for one request or kept for the thread; the thread page shows that

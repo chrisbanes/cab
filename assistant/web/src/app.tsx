@@ -20,7 +20,7 @@ import { Button } from "./components.js";
 import { Notifications } from "./notifications.js";
 import { ThreadComposer } from "./thread-composer.js";
 import { ThreadInbox } from "./thread-inbox.js";
-import { ThreadView } from "./thread-view.js";
+import { ThreadWorkspace } from "./thread-workspace.js";
 import { Today } from "./today.js";
 import { Alert } from "./ui/alert.js";
 
@@ -332,57 +332,54 @@ export function App() {
           Sign out
         </Button>
       </nav>
-      <main className="page">
-        <h1 className="page-heading">{title}</h1>
-        {page === "today" ? (
-          <Today client={client} session={session} />
-        ) : page === "threads" || page === "archived" || page === "snoozed" ? (
-          <ThreadInbox
-            client={client}
-            session={session}
-            view={page === "threads" ? "inbox" : page}
-          />
-        ) : page === "new" ? (
-          <ThreadComposer
-            key={session.csrfToken}
-            client={client}
-            session={session}
-            onStarted={(started) => navigate(`/threads/${started.id}`)}
-          />
-        ) : page === "thread" && thread ? (
-          <ThreadView
-            key={`${session.csrfToken}:${pathname}${search}`}
-            client={client}
-            session={session}
-            threadId={thread}
-            decision={new URLSearchParams(search).get("decision")}
-            task={new URLSearchParams(search).get("task")}
-            visit={visit}
-            onTitle={setThreadTitle}
-          />
-        ) : page === "automations" ? (
-          <Automations client={client} session={session} />
-        ) : page === "watch-new" ? (
-          <WatchCreate
-            key={`${session.csrfToken}:${search}`}
-            client={client}
-            session={session}
-            threadId={new URLSearchParams(search).get("thread")}
-            onCreated={(id) => navigate(`/automations/${id}`)}
-          />
-        ) : page === "watch" && watch ? (
-          <WatchDetail
-            key={`${session.csrfToken}:${watch}`}
-            client={client}
-            session={session}
-            watchId={watch}
-          />
-        ) : (
-          <p className="body">
-            Nothing is at this address. Go to <a href="/today">Today</a>.
-          </p>
-        )}
-      </main>
+      {page === "threads" || page === "thread" ? (
+        <ThreadWorkspace
+          client={client}
+          session={session}
+          threadId={thread ?? null}
+          search={search}
+          visit={visit}
+          title={threadTitle}
+          onTitle={setThreadTitle}
+        />
+      ) : (
+        <main className="page">
+          <h1 className="page-heading">{title}</h1>
+          {page === "today" ? (
+            <Today client={client} session={session} />
+          ) : page === "archived" || page === "snoozed" ? (
+            <ThreadInbox client={client} session={session} view={page} />
+          ) : page === "new" ? (
+            <ThreadComposer
+              key={session.csrfToken}
+              client={client}
+              session={session}
+              onStarted={(started) => navigate(`/threads/${started.id}`)}
+            />
+          ) : page === "automations" ? (
+            <Automations client={client} session={session} />
+          ) : page === "watch-new" ? (
+            <WatchCreate
+              key={`${session.csrfToken}:${search}`}
+              client={client}
+              session={session}
+              threadId={new URLSearchParams(search).get("thread")}
+              onCreated={(id) => navigate(`/automations/${id}`)}
+            />
+          ) : page === "watch" && watch ? (
+            <WatchDetail
+              key={`${session.csrfToken}:${watch}`}
+              client={client}
+              session={session}
+              watchId={watch}
+            />
+          ) : (
+            <p className="body">
+              Nothing is at this address. Go to <a href="/today">Today</a>.
+            </p>
+          )}
+        </main>
+      )}
     </div>
   );
 }

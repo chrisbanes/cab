@@ -380,7 +380,7 @@ test("a home thread with a persistent watch gap shows it on its Inbox row, linke
   }
   await page.goto(`${web.origin}/threads`);
   const row = page
-    .getByRole("list", { name: "Threads" })
+    .getByRole("list", { name: "Recent" })
     .getByRole("listitem")
     .filter({ hasText: "Watch the status page" });
   await row.getByRole("link", { name: "Watch not succeeding" }).click();
