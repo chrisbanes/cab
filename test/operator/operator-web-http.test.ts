@@ -1711,16 +1711,20 @@ test("wildcard LAN listener admits configured hostnames and keeps loopback uncha
   );
   const idleClosed = new Promise((resolve) => idle.once("close", resolve));
   const stopping = Date.now();
-  await http.stop();
-  await Promise.race([
-    idleClosed,
-    new Promise((_, reject) =>
-      setTimeout(() => {
-        idle.destroy();
-        reject(new Error("stop() left the idle keep-alive socket open"));
-      }, 3000).unref(),
-    ),
-  ]);
+  let deadline: NodeJS.Timeout | undefined;
+  try {
+    await Promise.race([
+      Promise.all([http.stop(), idleClosed]),
+      new Promise((_, reject) => {
+        deadline = setTimeout(() => {
+          idle.destroy();
+          reject(new Error("stop() did not close the idle keep-alive socket"));
+        }, 3000);
+      }),
+    ]);
+  } finally {
+    clearTimeout(deadline);
+  }
   assert.ok(Date.now() - stopping < 2000, "stop() waited for keep-alive");
   await close(await listen(port, "0.0.0.0"));
 

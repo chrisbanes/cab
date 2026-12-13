@@ -78,7 +78,8 @@ not depend on whatever address DHCP assigns. It requires at least one `--lan-ori
 hostname and refuses IP origins; `--no-lan-ip-origin` is accepted and changes nothing.
 A missing hostname origin or an IP origin is a settings error (exit 1, with the reason
 on stderr); `--lan-ip 0.0.0.0` is a usage error (exit 2), since `any` is the only spelling.
-Requests whose Host is not a configured origin are denied. The trade-off is exposure:
+LAN requests whose Host is not a configured origin are denied; requests to `127.0.0.1`
+on the shared listener keep loopback handling. The trade-off is exposure:
 the plain-HTTP login becomes reachable on every interface the Mac has, including VPN,
 Tailscale, container bridges and public Wi-Fi. Prefer a single address unless the
 address changes too often to manage.

@@ -604,6 +604,7 @@ test("wildcard LAN settings require hostname origins and keep existing refusals"
     [{ address }, /requires at least one hostname origin/],
     [{ address, origin: "http://192.0.2.10:8787" }, /only hostname origins/],
     [{ address, origins: [host, "http://0.0.0.0:8787"] }, /only hostname/],
+    [{ address, origin: "http://[::1]:8787" }, /only hostname origins/],
     [{ address, origin: "http://cab.local" }, /port 80/, 80],
     [{ address, origins: [host, host] }, /Duplicate/],
     [{ address, origin: host, origins: [host] }, /Conflicting/],

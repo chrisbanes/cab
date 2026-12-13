@@ -66,7 +66,10 @@ export function validateNetworkSettings(
       } catch {
         throw new Error("Invalid operator network origin");
       }
-      if (wildcard && isIP(url.hostname) !== 0)
+      if (
+        wildcard &&
+        (isIP(url.hostname) !== 0 || url.hostname.startsWith("["))
+      )
         throw new Error("Wildcard LAN access accepts only hostname origins");
       if (
         url.origin !== origin ||
