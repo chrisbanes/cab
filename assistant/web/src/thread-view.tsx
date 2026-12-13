@@ -5,13 +5,11 @@ import type {
 } from "../../server/contracts.js";
 import type { Session } from "../../server/contracts.js";
 import type { AssistantClient } from "./assistant-api.js";
-import { randomUUID } from "./browser-crypto.js";
 import { Button, ResourceStatus, StatusBadge } from "./components.js";
 import { useResource } from "./resource.js";
 import { ThreadComposer } from "./thread-composer.js";
 import { type ContextPatch, ThreadContext } from "./thread-context.js";
 import { DecisionCard, SnoozeMenu, useCommand } from "./today.js";
-import { Alert } from "./ui/alert.js";
 import "./assistant.css";
 
 const pollMs = 2000;
@@ -169,24 +167,20 @@ export function ThreadView({
     </a>
   );
   const archive = (action: "archive" | "restore") =>
-    void attention.run(
-      () =>
+    attention.run(
+      (commandId) =>
         client.archiveThread(
           thread.id,
           action,
-          { commandId: randomUUID() },
+          { commandId },
           session.csrfToken,
         ),
       action === "archive" ? "Couldn't archive." : "Couldn't restore.",
     );
   const snooze = (until: number | null) =>
-    void attention.run(
-      () =>
-        client.snoozeThread(
-          thread.id,
-          { commandId: randomUUID(), until },
-          session.csrfToken,
-        ),
+    attention.run(
+      (commandId) =>
+        client.snoozeThread(thread.id, { commandId, until }, session.csrfToken),
       until === null ? "Couldn't end the snooze." : "Couldn't snooze.",
     );
   return (
@@ -214,7 +208,7 @@ export function ThreadView({
           <Button
             type="button"
             variant="secondary"
-            disabled={attention.pending}
+            disabled={attention.busy}
             onClick={() =>
               archive(thread.archivedAt === null ? "archive" : "restore")
             }
@@ -224,25 +218,21 @@ export function ThreadView({
           {thread.snoozedUntil === null ? (
             <SnoozeMenu
               label="Snooze thread"
-              disabled={attention.pending}
+              disabled={attention.busy}
               onSnooze={snooze}
             />
           ) : (
             <Button
               type="button"
               variant="secondary"
-              disabled={attention.pending}
+              disabled={attention.busy}
               onClick={() => snooze(null)}
             >
               End snooze
             </Button>
           )}
         </div>
-        {attention.failed && (
-          <Alert variant="destructive" role="alert">
-            {attention.failed}
-          </Alert>
-        )}
+        {attention.notice}
       </section>
       <ol className="thread-messages" aria-label="Messages">
         {thread.messages.map((message) => {

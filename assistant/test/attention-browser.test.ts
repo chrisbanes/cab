@@ -12,6 +12,20 @@ import {
   untilTaskWorkSettles,
 } from "./fixtures.js";
 
+/** Lets the next POST to a path matching `pattern` reach the service, then loses its response. */
+async function loseNextResponse(page: Page, pattern: RegExp) {
+  const bodies: unknown[] = [];
+  let lost = false;
+  await page.route(pattern, async (route) => {
+    bodies.push(route.request().postDataJSON());
+    if (lost) return route.continue();
+    lost = true;
+    await route.fetch();
+    await route.abort();
+  });
+  return bodies;
+}
+
 /** A thread whose agent asks one question, with a deadline when given, then replies. */
 async function askedOnce(f: Fixture, deadline?: string) {
   const turn = f.runtime.turns + 1;
@@ -116,7 +130,10 @@ test("a decision is snoozed and woken in Today, and its thread's snooze hides it
     .click();
   await decisions(page).first().waitFor();
 
-  await page.goto(`${new URL(page.url()).origin}/threads/${threadId}`);
+  await decisions(page)
+    .first()
+    .getByRole("link", { name: "Open in thread" })
+    .click();
   const controls = page.getByRole("region", { name: "Thread attention" });
   await controls.locator('summary[aria-label="Snooze thread"]').click();
   await controls.getByRole("button", { name: "Until tomorrow" }).click();
@@ -130,7 +147,14 @@ test("a decision is snoozed and woken in Today, and its thread's snooze hides it
     .getByText(/^Its thread is snoozed until /)
     .waitFor();
   assert.equal(await decisions(page).count(), 0);
-  await page.goto(`${new URL(page.url()).origin}/threads/${threadId}`);
+  // Found again through Threads, which lists it under Snoozed meanwhile.
+  await page.getByRole("link", { name: "Threads" }).click();
+  await page.getByText("No threads here.").waitFor();
+  await page.getByRole("link", { name: "Snoozed threads" }).click();
+  await page
+    .getByRole("list", { name: "Snoozed threads" })
+    .locator(`a[href="/threads/${threadId}"]`)
+    .click();
   await controls.getByRole("button", { name: "End snooze" }).click();
   await controls.locator('summary[aria-label="Snooze thread"]').waitFor();
   await page.getByRole("link", { name: "Today" }).click();
@@ -181,8 +205,16 @@ test("alerts are turned on and off for this browser, recording and revoking its 
   const page = await context.newPage();
   page.setDefaultTimeout(5000);
   await signIn(page, web, "/today");
+  // The first subscription is recorded but its answer is lost: the browser keeps its
+  // subscription and the request, and the next load resends the same command.
+  const bodies = await loseNextResponse(page, /\/push\/subscriptions$/);
   await page.getByRole("button", { name: "Turn on alerts" }).click();
+  await page.getByText(/^Couldn't turn alerts on/).waitFor();
+  await page.getByText("Alerts off").waitFor();
+  await page.reload();
   await page.getByText("Alerts on").waitFor();
+  assert.equal(bodies.length, 2);
+  assert.deepEqual(bodies[1], bodies[0]);
   const active = () =>
     f.db
       .prepare(
@@ -199,4 +231,23 @@ test("alerts are turned on and off for this browser, recording and revoking its 
     await page.evaluate(() => localStorage.getItem("stub-push-subscription")),
     null,
   );
+});
+
+test("Retry after an unconfirmed snooze resends the same command and wake time", async (t, browser) => {
+  const { f, page } = await signedInPage(t, browser);
+  const { decisionId } = await askedOnce(f);
+  await page.reload();
+  const bodies = await loseNextResponse(page, /\/decisions\/[^/]+\/snooze$/);
+  await page.locator('summary[aria-label="Snooze decision"]').click();
+  await page.getByRole("button", { name: "For 1 hour" }).click();
+  const card = page.locator(`#decision-${decisionId}`);
+  await card.getByText(/couldn't confirm/).waitFor();
+  await card.getByRole("button", { name: "Retry" }).click();
+  await snoozed(page).first().waitFor();
+  assert.equal(bodies.length, 2);
+  assert.deepEqual(bodies[1], bodies[0]);
+  const { snoozedUntil } = f.db
+    .prepare("SELECT snoozedUntil FROM questions WHERE id = ?")
+    .get(decisionId) as { snoozedUntil: number };
+  assert.equal(snoozedUntil, (bodies[0] as { until: number }).until);
 });

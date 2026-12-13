@@ -83,11 +83,14 @@ export class AssistantClient {
     );
   }
 
-  /** The Inbox, or with `archived`, the archived threads. */
-  readInbox(signal?: AbortSignal, view: "inbox" | "archived" = "inbox") {
+  /** The Inbox, or the archived or snoozed threads. */
+  readInbox(
+    signal?: AbortSignal,
+    view: "inbox" | "archived" | "snoozed" = "inbox",
+  ) {
     return this.request(
       assistantInboxResponseSchema,
-      `${assistantApiPrefix}/inbox${view === "archived" ? "?view=archived" : ""}`,
+      `${assistantApiPrefix}/inbox${view === "inbox" ? "" : `?view=${view}`}`,
       signal ? { signal } : {},
     );
   }

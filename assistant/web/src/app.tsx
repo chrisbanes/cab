@@ -244,11 +244,13 @@ export function App() {
           ? "threads"
           : pathname === "/threads/archived"
             ? "archived"
-            : pathname === "/threads/new"
-              ? "new"
-              : thread
-                ? "thread"
-                : "missing";
+            : pathname === "/threads/snoozed"
+              ? "snoozed"
+              : pathname === "/threads/new"
+                ? "new"
+                : thread
+                  ? "thread"
+                  : "missing";
   const title =
     page === "today"
       ? "Today"
@@ -256,11 +258,13 @@ export function App() {
         ? "Threads"
         : page === "archived"
           ? "Archived threads"
-          : page === "new"
-            ? "New thread"
-            : page === "thread"
-              ? (threadTitle ?? "Thread")
-              : "Page not found";
+          : page === "snoozed"
+            ? "Snoozed threads"
+            : page === "new"
+              ? "New thread"
+              : page === "thread"
+                ? (threadTitle ?? "Thread")
+                : "Page not found";
   const nav = [
     { href: "/today", label: "Today", Icon: CalendarCheck },
     { href: "/threads", label: "Threads", Icon: MessagesSquare },
@@ -311,11 +315,11 @@ export function App() {
         <h1 className="page-heading">{title}</h1>
         {page === "today" ? (
           <Today client={client} session={session} />
-        ) : page === "threads" || page === "archived" ? (
+        ) : page === "threads" || page === "archived" || page === "snoozed" ? (
           <ThreadInbox
             client={client}
             session={session}
-            view={page === "archived" ? "archived" : "inbox"}
+            view={page === "threads" ? "inbox" : page}
           />
         ) : page === "new" ? (
           <ThreadComposer

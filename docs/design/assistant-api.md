@@ -10,7 +10,9 @@ same operations. `cab-assistant` serves them and the web app from its own proces
 data directory ([ADR-1042](../adr/1042-assistant-own-modules-and-database.md)).
 Schemas live in [`assistant/server/contracts.ts`](../../assistant/server/contracts.ts),
 shared by the service and the web app. The service validates every request and
-parses every response against them before sending it.
+parses every response against them before sending it. Version 1 responses gain fields
+additively as features land. The service serves the web app bundled with it, so the two
+always match; a tab still running an older build must reload.
 
 **Implemented:** starting a thread, follow-up messages that each start a task in it,
 reading a thread, recording each finished run's reply, one Inbox row per thread, Today,
@@ -29,7 +31,7 @@ and `/api/logout`.
 | `POST /threads` | `{commandId, text, context?}` | `201` with the new thread; `200` with the same thread on a replay |
 | `POST /threads/{threadId}/messages` | `{commandId, text, context?}` | `201` with the thread; `200` with the same thread on a replay |
 | `GET /threads/{threadId}` | no query | `200` with the thread |
-| `GET /inbox` | no query, or `view=archived` | `200` with one row per Inbox thread, or per archived thread |
+| `GET /inbox` | no query, `view=archived` or `view=snoozed` | `200` with one row per Inbox thread, or per archived or snoozed thread |
 | `GET /today` | no query | `200` with the open decisions and the reading list |
 | `POST /decisions/{decisionId}/answer` | `{commandId, expectedRevision, answers}` | `200` with the decision |
 | `POST /decisions/{decisionId}/dismiss` | `{commandId, expectedRevision}` | `200` with the decision |
@@ -124,7 +126,8 @@ be dismissed but not answered.
 
 `GET /inbox` returns `{apiVersion: 1, rows: [{threadId, title, updatedAt,
 openDecisions}]}`: one row per thread neither archived nor snoozed, newest activity first,
-counting its open decisions; `view=archived` lists the archived threads instead. `GET /today`
+counting its open decisions; `view=archived` lists the archived threads and `view=snoozed` the
+threads whose snooze is in force instead. `GET /today`
 returns `{apiVersion: 1, decisions, snoozed, reading}`: every open decision across threads,
 archived ones included, oldest first, that no snooze hides or that is at risk despite one;
 then `snoozed: [{decision, until}]`, the open decisions a snooze hides, each with when it
@@ -149,7 +152,7 @@ dismissing a native question releases the waiting turn without an answer.
 ## Attention
 
 Archiving a thread removes it from the Inbox and lists it under `view=archived`; restoring
-returns it. A snooze sets when attention resumes (`until`, later than now) or ends it
+returns it. A snoozed thread is listed under `view=snoozed` until it wakes. A snooze sets when attention resumes (`until`, later than now) or ends it
 (`until: null`). A thread's snooze hides its Inbox row and its open decisions from Today; a
 decision's snooze hides that decision. The two are independent: ending or outliving one
 leaves the other, and a decision stays hidden while either is in force. Snoozes wake by the
@@ -160,7 +163,7 @@ decision can be snoozed. A follow-up into an archived or snoozed thread neither 
 wakes it.
 
 An agent gives a decision a deadline with `cab_ask_question`'s optional `deadline` (ISO 8601
-with a UTC offset) and `preparationMinutes` (0 to 10,080, default 0), or moves or clears it
+with a UTC offset, after 1970) and `preparationMinutes` (0 to 10,080, default 0), or moves or clears it
 with `cab_set_deadline {decisionId, deadline | null, preparationMinutes?}`. The ask result
 names the decision's id. `cab_set_deadline` accepts only an open plain or form decision of
 the calling task, keeps the preparation time when it is omitted and resets it when the
@@ -180,7 +183,8 @@ keyed by decision, deadline and preparation time before anything is sent, then p
 every active subscription; an unchanged risk alerts at most once, including across restarts,
 and a moved deadline or preparation time is a new risk. With no active subscription nothing
 is recorded, so a later subscription still gets the alert. A send that fails is not retried;
-a `404` or `410` from the push service revokes that subscription.
+a `404` or `410` from the push service revokes that subscription, unless it was renewed with
+new keys since the send.
 
 Each alert is Web Push with an RFC 8291 encrypted payload and RFC 8292 VAPID authorization.
 The payload holds only a fixed title and the same-origin link
@@ -416,8 +420,11 @@ revocation each record its `commandId` and a digest of the whole request with it
 one transaction with the session or credential check. A replay applies
 nothing more and returns the thread, decision or subscription as it now stands; the same
 `commandId` with another request is `409 conflict`. The web app keeps an unconfirmed context
-change in memory and offers Retry with the same `commandId`, or Discard. It sends each archive,
-restore or snooze under a new `commandId`: each sets a value, so sending one again is harmless.
+change, archive, restore or snooze in memory and offers Retry, which resends the same
+`commandId` and body (a snooze keeps the wake time chosen when it was first sent), or Discard.
+It keeps an unconfirmed push subscription in local storage and resends it under the same
+`commandId` on the next try or page load, so a lost answer never leaves a second subscription;
+a refusal drops the browser's subscription too.
 
 The web app stores the message and its `commandId` in the tab's session storage before
 sending: New thread under one key, and each thread's follow-up composer under its own, so

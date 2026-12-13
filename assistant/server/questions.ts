@@ -215,8 +215,10 @@ export function validateQuestionAnswers(
   if (errors.length) throw new z.ZodError(errors);
   return answers;
 }
-/** A deadline as the agent gives it: ISO 8601 with a UTC offset. */
-const deadlineSchema = z.iso.datetime({ offset: true });
+/** A deadline as the agent gives it: ISO 8601 with a UTC offset, after 1970 as reads require. */
+const deadlineSchema = z.iso
+  .datetime({ offset: true })
+  .refine((value) => Date.parse(value) > 0, "Deadline must be after 1970");
 const preparationMinutesSchema = z.number().int().min(0).max(10080);
 /** Optional on a question: when it must be settled by, and how long the operator needs first. */
 const deadlineFields = {

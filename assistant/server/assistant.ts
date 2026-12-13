@@ -362,7 +362,7 @@ export class Assistant {
       action === "snooze"
         ? assistantSnoozeSchema.parse(input)
         : assistantThreadCommandSchema.parse(input);
-    this.receipted(
+    const { applied } = this.receipted(
       request.commandId,
       { threadId, action, request },
       authorized,
@@ -382,7 +382,7 @@ export class Assistant {
         return {};
       },
     );
-    if (action === "snooze") this.options.attentionChanged?.();
+    if (applied && action === "snooze") this.options.attentionChanged?.();
     return this.shown(threadId, access);
   }
 
@@ -397,7 +397,7 @@ export class Assistant {
     authorized: () => void,
   ): Promise<AssistantDecisionResponse> {
     const request = assistantSnoozeSchema.parse(input);
-    this.receipted(
+    const { applied } = this.receipted(
       request.commandId,
       { decisionId, action: "snooze", request },
       authorized,
@@ -411,7 +411,7 @@ export class Assistant {
         return {};
       },
     );
-    this.options.attentionChanged?.();
+    if (applied) this.options.attentionChanged?.();
     return this.disposed(decisionId, access);
   }
 
@@ -480,7 +480,7 @@ export class Assistant {
     authorized: () => void,
   ): AssistantPushSubscriptionResponse {
     const request = assistantThreadCommandSchema.parse(input);
-    this.receipted(
+    const { applied } = this.receipted(
       request.commandId,
       { subscriptionId, action: "revoke-subscription", request },
       authorized,
@@ -494,6 +494,7 @@ export class Assistant {
         return { subscriptionId };
       },
     );
+    if (applied) this.options.attentionChanged?.();
     return this.subscription(subscriptionId);
   }
 
@@ -732,19 +733,22 @@ export class Assistant {
 
   /**
    * One row per thread in the Inbox, newest activity first, with its count of open decisions;
-   * with `archived`, the archived threads instead.
+   * with `archived` or `snoozed`, the archived or snoozed threads instead.
    */
   async inbox(
     access: AssistantAccess,
-    view: "inbox" | "archived" = "inbox",
+    view: "inbox" | "archived" | "snoozed" = "inbox",
   ): Promise<AssistantInboxResponse> {
     const now = this.now();
-    const rows = (await this.all(access))
-      .filter((thread) =>
+    const rows = (
+      await this.all(access, (thread) =>
         view === "archived"
           ? thread.archivedAt !== null
-          : inboxVisible(thread, now),
+          : view === "snoozed"
+            ? snoozing(thread.snoozedUntil, now)
+            : inboxVisible(thread, now),
       )
+    )
       .map((thread) => ({
         threadId: thread.id,
         title: thread.title,
@@ -973,13 +977,28 @@ export class Assistant {
   }
 
   /** Every thread, read as `read` shows it. */
-  private async all(access: AssistantAccess) {
-    // shortcut: reads every thread in full; list from an index once listing and search land (#1923).
+  /** Every thread `keep` selects by its archive and snooze, read as `read` shows it. */
+  private async all(
+    access: AssistantAccess,
+    keep: (thread: {
+      archivedAt: number | null;
+      snoozedUntil: number | null;
+    }) => boolean = () => true,
+  ) {
+    // shortcut: reads every kept thread in full; list from an index once listing and search land (#1923).
     const ids = (
       this.db
-        .prepare("SELECT id FROM threads ORDER BY createdAt, rowid")
-        .all() as { id: string }[]
-    ).map((row) => row.id);
+        .prepare(
+          "SELECT id, archivedAt, snoozedUntil FROM threads ORDER BY createdAt, rowid",
+        )
+        .all() as {
+        id: string;
+        archivedAt: number | null;
+        snoozedUntil: number | null;
+      }[]
+    )
+      .filter(keep)
+      .map((row) => row.id);
     return (await Promise.all(ids.map((id) => this.read(id, access)))).map(
       (response) => response.thread,
     );

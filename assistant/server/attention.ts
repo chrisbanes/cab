@@ -162,6 +162,8 @@ export class Attention {
           FROM questions q JOIN tasks t ON t.id = q.taskId JOIN threads th ON th.id = t.threadId
           WHERE q.deadline IS NOT NULL AND q.status = 'open' AND q.dismissedAt IS NULL
             AND t.state = 'open' AND q.kind != 'native'
+            AND NOT EXISTS (SELECT 1 FROM alerts a WHERE a.decisionId = q.id
+              AND a.deadline = q.deadline AND a.preparationMs = q.preparationMs)
           ORDER BY q.createdAt, q.rowid`,
         )
         .all() as unknown as Risk[];
@@ -178,8 +180,9 @@ export class Attention {
       return { fresh, subscriptions };
     });
     // Nothing is awaited between reading the subscriptions and starting the sends, so a
-    // subscription revoked before then is not sent to.
-    await Promise.all(
+    // subscription revoked before then is not sent to. Every send settles before the next
+    // evaluation or `stop`, so nothing writes after the service closes.
+    await Promise.allSettled(
       fresh.flatMap((risk) =>
         subscriptions.map(async (subscription) => {
           const status = await this.options.transport(
@@ -194,11 +197,16 @@ export class Attention {
             ),
             AbortSignal.timeout(sendTimeoutMs),
           );
-          // The push service no longer knows this subscription.
+          // The push service no longer knows these keys; a renewal since then keeps its new ones.
           if (status === 404 || status === 410)
             db.prepare(
-              "UPDATE push_subscriptions SET revokedAt = ? WHERE id = ? AND revokedAt IS NULL",
-            ).run(this.options.now(), subscription.id);
+              "UPDATE push_subscriptions SET revokedAt = ? WHERE id = ? AND revokedAt IS NULL AND p256dh = ? AND auth = ?",
+            ).run(
+              this.options.now(),
+              subscription.id,
+              subscription.p256dh,
+              subscription.auth,
+            );
         }),
       ),
     );

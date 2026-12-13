@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { type TestContext, test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { alertTitle } from "../server/attention.js";
 import {
   assistantDecisionResponseSchema,
@@ -160,7 +161,7 @@ test("archiving a thread moves it from the Inbox to Archived and changes nothing
   });
   assert.equal(reused.status, 409);
   // Unknown queries and threads are refused.
-  assert.equal((await s.client.get(`${api}/inbox?view=snoozed`)).status, 400);
+  assert.equal((await s.client.get(`${api}/inbox?view=other`)).status, 400);
   assert.equal(
     (await s.command(`/threads/${randomUUID()}/archive`, {})).status,
     404,
@@ -183,6 +184,17 @@ test("a follow-up neither restores nor unsnoozes a thread", async (t) => {
   assert.equal(thread.archivedAt, start);
   assert.equal(thread.snoozedUntil, start + hour);
   assert.equal(thread.tasks.length, 2);
+});
+
+test("a snoozed thread is listed under Snoozed, even with no reply or decision", async (t) => {
+  const s = await setup(t);
+  const { threadId } = await s.asked([]);
+  await s.command(`/threads/${threadId}/snooze`, { until: s.now + hour });
+  assert.deepEqual(await s.inbox(), []);
+  assert.deepEqual(await s.inbox("?view=snoozed"), [threadId]);
+  s.advance(hour);
+  assert.deepEqual(await s.inbox("?view=snoozed"), []);
+  assert.deepEqual(await s.inbox(), [threadId]);
 });
 
 test("a decision's and its thread's snoozes overlap independently: ending or outliving one leaves the other", async (t) => {
@@ -585,6 +597,15 @@ test("the question tools take a deadline only on the asking task's own open deci
     ask({ question: "Which hotel?", deadline: "next Tuesday" }).success,
     false,
   );
+  // A deadline before 1970 could not be read back, so neither tool takes one.
+  assert.match(
+    ask({ question: "Which hotel?", deadline: "1969-12-31T23:59:59Z" }).text,
+    /Deadline must be after 1970/,
+  );
+  assert.match(
+    set({ decisionId: own, deadline: "1969-12-31T23:59:59Z" }).text,
+    /Deadline must be after 1970/,
+  );
   assert.equal(
     ask({
       question: "Which hotel?",
@@ -774,5 +795,78 @@ test("push routes serve a signed-in browser only, renew a known endpoint, refuse
       })
     ).status,
     200,
+  );
+});
+
+test("a late 404 or 410 for a subscription's old keys leaves it renewed", async (t) => {
+  const s = await setup(t);
+  await s.subscribe();
+  let release!: (status: number) => void;
+  s.push.respond = () =>
+    new Promise((resolve) => {
+      release = resolve;
+    });
+  await s.asked([
+    { question: "Which train should I take?", deadline: iso(start + hour) },
+  ]);
+  const evaluating = s.evaluate();
+  await until(() => s.push.sent.length === 1);
+  // The browser renews the same endpoint with new keys while the old send is in flight.
+  const [held] = s.push.sent;
+  assert.ok(held);
+  assert.equal(
+    (
+      await s.client.post(`${api}/push/subscriptions`, {
+        commandId: randomUUID(),
+        ...s.push.subscription(held.endpoint),
+      })
+    ).status,
+    201,
+  );
+  release(410);
+  await evaluating;
+  assert.deepEqual(
+    s.f.db
+      .prepare("SELECT revokedAt FROM push_subscriptions")
+      .all()
+      .map((row) => ({ ...row })),
+    [{ revokedAt: null }],
+  );
+});
+
+test("stopping waits for every send to settle, even when one rejects, and writes nothing after", async (t) => {
+  const s = await setup(t);
+  await s.subscribe();
+  await s.subscribe();
+  let release!: (status: number) => void;
+  s.push.respond = (request) =>
+    request.endpoint === s.push.sent[0]?.endpoint
+      ? Promise.reject(new Error("transport failed"))
+      : new Promise((resolve) => {
+          release = resolve;
+        });
+  await s.asked([
+    { question: "Which train should I take?", deadline: iso(start + hour) },
+  ]);
+  void s.evaluate();
+  await until(() => s.push.sent.length === 2);
+  let stopped = false;
+  const stopping = s.f.service.attention.stop().then(() => {
+    stopped = true;
+  });
+  await delay(50);
+  assert.equal(stopped, false);
+  release(410);
+  await stopping;
+  // The held send's revocation landed before `stop` resolved.
+  assert.equal(
+    (
+      s.f.db
+        .prepare(
+          "SELECT COUNT(*) AS n FROM push_subscriptions WHERE revokedAt IS NOT NULL",
+        )
+        .get() as { n: number }
+    ).n,
+    1,
   );
 });

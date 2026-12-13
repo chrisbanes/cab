@@ -10,7 +10,7 @@ const pollMs = 5000;
 
 /**
  * The assistant's Inbox: one row per thread neither archived nor snoozed, newest activity
- * first, with its open decisions; or with `archived`, the archived threads.
+ * first, with its open decisions; or with `archived` or `snoozed`, those threads.
  */
 export function ThreadInbox({
   client,
@@ -19,7 +19,7 @@ export function ThreadInbox({
 }: {
   client: AssistantClient;
   session: Session;
-  view?: "inbox" | "archived";
+  view?: "inbox" | "archived" | "snoozed";
 }) {
   const loader = useCallback(
     (signal: AbortSignal) => client.readInbox(signal, view),
@@ -34,12 +34,10 @@ export function ThreadInbox({
     return () => clearInterval(timer);
   }, [poll]);
   const other = (
-    <p className="body">
-      {view === "inbox" ? (
-        <a href="/threads/archived">Archived threads</a>
-      ) : (
-        <a href="/threads">Back to threads</a>
-      )}
+    <p className="body thread-views">
+      {view !== "inbox" && <a href="/threads">Back to threads</a>}
+      {view !== "snoozed" && <a href="/threads/snoozed">Snoozed threads</a>}
+      {view !== "archived" && <a href="/threads/archived">Archived threads</a>}
     </p>
   );
   if (!state.data)
@@ -53,8 +51,8 @@ export function ThreadInbox({
   if (state.data.rows.length === 0)
     return (
       <>
-        {view === "archived" ? (
-          <p className="body muted">No archived threads.</p>
+        {view !== "inbox" ? (
+          <p className="body muted">No {view} threads.</p>
         ) : (
           <p className="body muted">
             No threads here. Start one with{" "}
@@ -68,7 +66,13 @@ export function ThreadInbox({
     <>
       <ul
         className="thread-rows"
-        aria-label={view === "archived" ? "Archived threads" : "Threads"}
+        aria-label={
+          view === "archived"
+            ? "Archived threads"
+            : view === "snoozed"
+              ? "Snoozed threads"
+              : "Threads"
+        }
       >
         {state.data.rows.map((row) => (
           <li key={row.threadId} className="thread-row">

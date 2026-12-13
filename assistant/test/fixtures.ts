@@ -453,19 +453,30 @@ export function recordingPush() {
     string,
     { ecdh: ReturnType<typeof createECDH>; auth: Buffer }
   >();
+  let respond:
+    | ((request: PushRequest) => Promise<number | undefined>)
+    | undefined;
   return {
     sent,
     status,
+    /** Answers each send in place of `status` when set: it can hold or reject one. */
+    set respond(answer: typeof respond) {
+      respond = answer;
+    },
     transport: (async (request) => {
       sent.push(request);
-      return status.get(request.endpoint) ?? 201;
+      return respond ? respond(request) : (status.get(request.endpoint) ?? 201);
     }) satisfies PushTransport,
-    /** A new browser subscription's endpoint and keys, as `PushSubscription.toJSON()` has them. */
-    subscription() {
+    /**
+     * A new browser subscription's endpoint and keys, as `PushSubscription.toJSON()` has them;
+     * with `endpoint`, new keys for that endpoint, as a renewed subscription has.
+     */
+    subscription(
+      endpoint = `https://fcm.googleapis.com/fcm/send/${randomUUID()}`,
+    ) {
       const ecdh = createECDH("prime256v1");
       ecdh.generateKeys();
       const auth = randomBytes(16);
-      const endpoint = `https://fcm.googleapis.com/fcm/send/${randomUUID()}`;
       browsers.set(endpoint, { ecdh, auth });
       return {
         endpoint,

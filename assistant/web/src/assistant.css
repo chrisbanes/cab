@@ -309,3 +309,14 @@
 .notifications > p {
   margin: 0;
 }
+
+.thread-views,
+.command-retry {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-12);
+}
+
+.command-retry {
+  margin-top: var(--space-8);
+}

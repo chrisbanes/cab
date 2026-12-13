@@ -60,7 +60,7 @@ const READS = new Set([
 ]);
 /** The pages the web app renders; any other address gets the app with 404. */
 const PAGE =
-  /^\/(?:|login|today|threads|threads\/new|threads\/archived|threads\/[0-9a-f-]{36})$/;
+  /^\/(?:|login|today|threads|threads\/new|threads\/archived|threads\/snoozed|threads\/[0-9a-f-]{36})$/;
 /** The push service worker: served from the root so its scope is the whole app, never cached. */
 const WORKER = "/service-worker.js";
 
@@ -379,20 +379,22 @@ export class AssistantHttp {
   }
 
   /**
-   * A GET read: one thread, the Inbox (or with `view=archived`, the archived threads), Today, or
-   * the push key. No other query is accepted.
+   * A GET read: one thread, the Inbox (or with `view=archived` or `view=snoozed`, those threads),
+   * Today, or the push key. No other query is accepted.
    */
   private async read(
     service: AssistantService,
     path: string,
     query: URLSearchParams,
   ) {
-    const archived =
+    const view = query.get("view");
+    const listed =
       path.endsWith("/inbox") &&
       [...query].length === 1 &&
-      query.get("view") === "archived";
-    if ([...query].length && !archived)
-      throw new ApiError(400, "invalid-input");
+      (view === "archived" || view === "snoozed")
+        ? view
+        : undefined;
+    if ([...query].length && !listed) throw new ApiError(400, "invalid-input");
     if (path === PUSH_KEY)
       return assistantPushKeyResponseSchema.parse({
         apiVersion: assistantApiVersion,
@@ -404,7 +406,7 @@ export class AssistantHttp {
     if (thread)
       return assistant.read(decodeSegment(thread[1] ?? "") ?? "", access);
     return path.endsWith("/inbox")
-      ? assistant.inbox(access, archived ? "archived" : "inbox")
+      ? assistant.inbox(access, listed ?? "inbox")
       : assistant.today(access);
   }
 

@@ -51,32 +51,82 @@ type Settled = "answered" | "dismissed";
 
 const shownTime = (at: number) => new Date(at).toLocaleString();
 
+/** A keyed snooze, archive or restore request: `send` puts its fixed body under `commandId`. */
+interface Command {
+  send: (commandId: string) => Promise<unknown>;
+  commandId: string;
+  failure: string;
+}
+
 /**
- * Runs one snooze, archive or restore request at a time. Each sets a value, so a retry after
- * an unknown outcome is a new request; a failure shows its notice until the next try.
+ * Runs one snooze, archive or restore request at a time. After an unknown outcome it keeps the
+ * request and offers Retry, which resends exactly it under the same command id (so a replay
+ * changes nothing more), or Discard; other actions wait meanwhile. `notice` shows the outcome.
  */
 export function useCommand(onDone: () => void) {
   const [pending, setPending] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
-  const run = async (action: () => Promise<unknown>, failure: string) => {
+  const [unconfirmed, setUnconfirmed] = useState<Command | null>(null);
+  const send = async (command: Command) => {
     setPending(true);
     setFailed(null);
     try {
-      await action();
+      await command.send(command.commandId);
+      setUnconfirmed(null);
       onDone();
     } catch (error) {
-      if (!(error instanceof ClientError && error.code === "unauthenticated"))
+      const code =
+        error instanceof ClientError ? error.code : "command-outcome-unknown";
+      if (code === "command-outcome-unknown") {
+        setUnconfirmed(command);
         setFailed(
-          error instanceof ClientError && error.code === "conflict"
-            ? `${failure} It changed meanwhile; showing the latest.`
-            : `${failure} Try again.`,
+          "We couldn't confirm this was recorded. Retry sends the same request.",
         );
-      if (error instanceof ClientError && error.code === "conflict") onDone();
+        return;
+      }
+      setUnconfirmed(null);
+      if (code !== "unauthenticated")
+        setFailed(
+          code === "conflict"
+            ? `${command.failure} It changed meanwhile; showing the latest.`
+            : `${command.failure} Try again.`,
+        );
+      if (code === "conflict") onDone();
     } finally {
       setPending(false);
     }
   };
-  return { run, pending, failed };
+  const run = (command: Command["send"], failure: string) =>
+    void send({ send: command, commandId: randomUUID(), failure });
+  const notice = failed && (
+    <Alert variant={unconfirmed ? "warning" : "destructive"} role="alert">
+      {failed}
+      {unconfirmed && (
+        <span className="command-retry">
+          <Button
+            type="button"
+            disabled={pending}
+            onClick={() => void send(unconfirmed)}
+          >
+            Retry
+          </Button>
+          <Button
+            type="button"
+            variant="secondary"
+            disabled={pending}
+            onClick={() => {
+              setUnconfirmed(null);
+              setFailed(null);
+              onDone();
+            }}
+          >
+            Discard
+          </Button>
+        </span>
+      )}
+    </Alert>
+  );
+  return { run, busy: pending || unconfirmed !== null, notice };
 }
 
 /** Snooze choices behind one Snooze disclosure; `label` names what is snoozed. */
@@ -96,7 +146,7 @@ export function SnoozeMenu({
         Snooze
       </summary>
       <div className="snooze-choices">
-        {snoozeChoices(new Date()).map((choice) => (
+        {snoozeChoices(new Date()).map((choice, index) => (
           <Button
             key={choice.label}
             type="button"
@@ -104,7 +154,9 @@ export function SnoozeMenu({
             disabled={disabled}
             onClick={() => {
               if (menu.current) menu.current.open = false;
-              onSnooze(choice.until);
+              // From the time of the click: the page may have been open a while.
+              const until = snoozeChoices(new Date())[index]?.until;
+              if (until !== undefined) onSnooze(until);
             }}
           >
             {choice.label}
@@ -146,11 +198,11 @@ export function DecisionCard({
 }) {
   const snooze = useCommand(onSnoozed);
   const snoozeUntil = (until: number | null) =>
-    void snooze.run(
-      () =>
+    snooze.run(
+      (commandId) =>
         client.snoozeDecision(
           decision.id,
-          { commandId: randomUUID(), until },
+          { commandId, until },
           session.csrfToken,
         ),
       until === null ? "Couldn't end the snooze." : "Couldn't snooze.",
@@ -344,14 +396,14 @@ export function DecisionCard({
           {decision.snoozedUntil === null ? (
             <SnoozeMenu
               label="Snooze decision"
-              disabled={snooze.pending}
+              disabled={snooze.busy}
               onSnooze={snoozeUntil}
             />
           ) : (
             <Button
               type="button"
               variant="secondary"
-              disabled={snooze.pending}
+              disabled={snooze.busy}
               onClick={() => snoozeUntil(null)}
             >
               End snooze
@@ -359,11 +411,7 @@ export function DecisionCard({
           )}
         </div>
       )}
-      {snooze.failed && (
-        <Alert variant="destructive" role="alert">
-          {snooze.failed}
-        </Alert>
-      )}
+      {snooze.notice}
     </article>
   );
 }
@@ -534,13 +582,13 @@ function SnoozedDecision({
         <Button
           type="button"
           variant="secondary"
-          disabled={command.pending}
+          disabled={command.busy}
           onClick={() =>
-            void command.run(
-              () =>
+            command.run(
+              (commandId) =>
                 client.snoozeDecision(
                   decision.id,
-                  { commandId: randomUUID(), until: null },
+                  { commandId, until: null },
                   session.csrfToken,
                 ),
               "Couldn't end the snooze.",
@@ -550,11 +598,7 @@ function SnoozedDecision({
           End snooze
         </Button>
       )}
-      {command.failed && (
-        <Alert variant="destructive" role="alert">
-          {command.failed}
-        </Alert>
-      )}
+      {command.notice}
     </li>
   );
 }
