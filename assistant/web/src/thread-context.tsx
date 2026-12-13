@@ -64,7 +64,7 @@ export function ThreadContext({
     [client],
   );
   const { state: inbox } = useResource(`${session.csrfToken}:context`, loader);
-  const [target, setTarget] = useState("");
+  const [chosen, setChosen] = useState("");
   const [keep, setKeep] = useState(false);
   const [sending, setSending] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -75,6 +75,8 @@ export function ThreadContext({
   const choices = (inbox.data?.rows ?? []).filter(
     (row) => row.threadId !== thread.id && !linked.has(row.threadId),
   );
+  // A pick linked since, from elsewhere, is no longer a choice: nothing is selected or sent.
+  const target = choices.some((row) => row.threadId === chosen) ? chosen : "";
 
   const send = async (command: Command) => {
     setSending(true);
@@ -99,7 +101,7 @@ export function ThreadContext({
             );
       setUnconfirmed(null);
       if (command.kind === "link") {
-        setTarget("");
+        setChosen("");
         setKeep(false);
       }
       onChanged(next);
@@ -182,7 +184,7 @@ export function ThreadContext({
             data-slot="native-select"
             value={target}
             disabled={frozen}
-            onChange={(event) => setTarget(event.target.value)}
+            onChange={(event) => setChosen(event.target.value)}
           >
             <option value="">Choose a thread</option>
             {choices.map((row) => (
