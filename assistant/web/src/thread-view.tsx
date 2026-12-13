@@ -54,15 +54,16 @@ export function ThreadView({
     `${session.csrfToken}:${threadId}`,
     loader,
   );
-  // A context change returns the thread as it now stands: shown at once, until a read that
-  // started after it lands, so a failed reread never brings back what was just removed.
+  // A context change returns the thread as it now stands. Its context is shown at once, until a
+  // read that started after it lands, so a failed reread never brings back what was removed;
+  // only the context, so a late response never replaces newer messages or decisions.
   const [changed, setChanged] = useState<{
     thread: AssistantThread;
     at: number;
   } | null>(null);
   const thread =
-    changed && changed.at > (state.fetchedAt ?? 0)
-      ? changed.thread
+    state.data && changed && changed.at > (state.fetchedAt ?? 0)
+      ? { ...state.data, context: changed.thread.context }
       : state.data;
   // A lead can close its task before its turn ends, so a run still going may yet reply.
   const settled = thread?.tasks.every(
