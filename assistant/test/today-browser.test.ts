@@ -237,35 +237,54 @@ test("a decision stays locked until Today refreshes after a snooze, and unlocks 
   const [hotel, train] = await askedThree(f, page);
   assert.ok(hotel && train);
   await page.getByRole("link", { name: "Today" }).click();
+  const snoozeResponse = (id: string) =>
+    page.waitForResponse(
+      (r) =>
+        r.request().method() === "POST" && r.url().endsWith(`/${id}/snooze`),
+    );
   const card = page.locator(`#decision-${train}`);
   await card.getByLabel("Answer").fill("The 9:15");
-  // Hold every read of Today from here on, polls included.
+
+  // Reads of Today wait at the gate, polls included; only those after the snooze count.
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let snoozed = false;
   let held = 0;
-  await page.route("**/today", () => void held++);
+  await page.route("**/today", async (route) => {
+    if (snoozed) held++;
+    await gate;
+    await route.fallback();
+  });
+  const response = snoozeResponse(train);
   await card.locator('summary[aria-label="Snooze decision"]').click();
   await card.getByRole("button", { name: "For 1 hour" }).click();
+  await response;
+  snoozed = true;
   await until(() => held > 0);
   assert.equal(await card.getByLabel("Answer").inputValue(), "The 9:15");
   assert.ok(await card.getByRole("button", { name: "Answer" }).isDisabled());
   assert.ok(await card.getByRole("button", { name: /Dismiss/ }).isDisabled());
-  // Unrouting lets the held reads through.
-  await page.unroute("**/today");
+  release();
   await page
     .getByRole("region", { name: "Snoozed" })
     .locator(".snoozed-decision")
     .filter({ hasText: "Which train" })
     .waitFor();
+  await page.unroute("**/today");
 
   // A refresh that never settles must not lock the card for good.
   const other = page.locator(`#decision-${hotel}`);
-  await page.route("**/today", () => {});
+  // Left pending on purpose: the page's read of Today never answers.
+  await page.route("**/today", () => new Promise<void>(() => {}));
+  const hung = snoozeResponse(hotel);
   await other.locator('summary[aria-label="Snooze decision"]').click();
   await other.getByRole("button", { name: "For 1 hour" }).click();
-  await until(
-    async () =>
-      !(await other.getByRole("button", { name: "Answer" }).isDisabled()),
-    10_000,
-  );
+  await hung;
+  const answer = other.getByRole("button", { name: "Answer" });
+  assert.ok(await answer.isDisabled());
+  await until(async () => !(await answer.isDisabled()), 10_000);
 });
 
 test("a thread link opens and focuses the exact decision without answering it", async (t, browser) => {
