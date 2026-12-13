@@ -8,6 +8,8 @@ import {
   assistantPushSubscriptionResponseSchema,
   assistantThreadResponseSchema,
   assistantTodayResponseSchema,
+  assistantWatchListResponseSchema,
+  assistantWatchResponseSchema,
   type AssistantContextLinkCreate,
   type AssistantContextLinkRevoke,
   type AssistantDecisionAnswer,
@@ -16,6 +18,10 @@ import {
   type AssistantSnooze,
   type AssistantThreadCommand,
   type AssistantThreadStart,
+  type AssistantWatchCreate,
+  type AssistantWatchLink,
+  type AssistantWatchRemove,
+  type AssistantWatchUpdate,
 } from "../../server/contracts.js";
 import { ClientError } from "./api.js";
 
@@ -191,6 +197,85 @@ export class AssistantClient {
     return this.request(
       assistantDecisionResponseSchema,
       `${assistantApiPrefix}/decisions/${encodeURIComponent(decisionId)}/dismiss`,
+      post(input, csrfToken),
+    );
+  }
+
+  readWatches(signal?: AbortSignal) {
+    return this.request(
+      assistantWatchListResponseSchema,
+      `${assistantApiPrefix}/watches`,
+      signal ? { signal } : {},
+    );
+  }
+
+  readWatch(watchId: string, signal?: AbortSignal) {
+    return this.request(
+      assistantWatchResponseSchema,
+      `${assistantApiPrefix}/watches/${encodeURIComponent(watchId)}`,
+      signal ? { signal } : {},
+    );
+  }
+
+  createWatch(input: AssistantWatchCreate, csrfToken: string) {
+    return this.request(
+      assistantWatchResponseSchema,
+      `${assistantApiPrefix}/watches`,
+      post(input, csrfToken),
+    );
+  }
+
+  /** Edits, pauses or resumes a watch. */
+  updateWatch(watchId: string, input: AssistantWatchUpdate, csrfToken: string) {
+    return this.request(
+      assistantWatchResponseSchema,
+      `${assistantApiPrefix}/watches/${encodeURIComponent(watchId)}`,
+      post(input, csrfToken),
+    );
+  }
+
+  removeWatch(watchId: string, input: AssistantWatchRemove, csrfToken: string) {
+    return this.request(
+      assistantWatchResponseSchema,
+      `${assistantApiPrefix}/watches/${encodeURIComponent(watchId)}/remove`,
+      post(input, csrfToken),
+    );
+  }
+
+  cancelOccurrence(
+    watchId: string,
+    occurrenceId: string,
+    input: AssistantThreadCommand,
+    csrfToken: string,
+  ) {
+    return this.request(
+      assistantWatchResponseSchema,
+      `${assistantApiPrefix}/watches/${encodeURIComponent(watchId)}/occurrences/${encodeURIComponent(occurrenceId)}/cancel`,
+      post(input, csrfToken),
+    );
+  }
+
+  linkWatchContext(
+    watchId: string,
+    input: AssistantWatchLink,
+    csrfToken: string,
+  ) {
+    return this.request(
+      assistantWatchResponseSchema,
+      `${assistantApiPrefix}/watches/${encodeURIComponent(watchId)}/context-links`,
+      post(input, csrfToken),
+    );
+  }
+
+  revokeWatchContext(
+    watchId: string,
+    linkId: string,
+    input: AssistantThreadCommand,
+    csrfToken: string,
+  ) {
+    return this.request(
+      assistantWatchResponseSchema,
+      `${assistantApiPrefix}/watches/${encodeURIComponent(watchId)}/context-links/${encodeURIComponent(linkId)}/revoke`,
       post(input, csrfToken),
     );
   }

@@ -84,6 +84,11 @@ export function ThreadInbox({
                 ? "1 decision"
                 : `${row.openDecisions} decisions`}
             </StatusBadge>
+            {row.watchGap && (
+              <a href={`/automations/${row.watchGap.watchId}`}>
+                <StatusBadge tone="error">Watch not succeeding</StatusBadge>
+              </a>
+            )}
             <span className="metadata muted">
               {new Date(row.updatedAt).toLocaleString()}
             </span>

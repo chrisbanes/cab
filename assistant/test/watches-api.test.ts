@@ -1,0 +1,547 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { type TestContext, test } from "node:test";
+import {
+  assistantInboxResponseSchema,
+  assistantThreadResponseSchema,
+  assistantTodayResponseSchema,
+  assistantWatchListResponseSchema,
+  assistantWatchResponseSchema,
+} from "../server/contracts.js";
+import { openDatabase, schemaVersion } from "../server/db.js";
+import {
+  createFixture,
+  sessionClient,
+  until,
+  untilTaskWorkSettles,
+} from "./fixtures.js";
+
+const api = "/api/assistant/v1";
+const minute = 60_000;
+const hour = 60 * minute;
+const start = Date.parse("2026-12-14T09:00:00Z");
+
+/** A signed-in client on a service whose clock and watch scheduler the test drives. */
+async function setup(t: TestContext) {
+  let now = start;
+  const f = await createFixture(t, { agent: { runtime: "claude" } }, () => now);
+  let client = await sessionClient(await f.startWeb());
+  const s = {
+    f,
+    get now() {
+      return now;
+    },
+    advance: (ms: number) => {
+      now += ms;
+    },
+    /** Starts every due watch, as the scheduler's timer does. */
+    tick: () => f.service.watches.tick(),
+    async restart() {
+      await f.reopen();
+      client = await sessionClient(await f.startWeb());
+    },
+    post: (path: string, body: Record<string, unknown>) =>
+      client.post(`${api}${path}`, { commandId: randomUUID(), ...body }),
+    get: (path: string) => client.get(`${api}${path}`),
+    /** Starts a thread whose agent replies, and returns its id. */
+    async thread(text: string, reply = `Noted: ${text}`) {
+      const turn = f.runtime.turns + 1;
+      const response = await s.post("/threads", { text });
+      assert.equal(response.status, 201);
+      const { thread } = assistantThreadResponseSchema.parse(
+        await response.json(),
+      );
+      await until(() => f.runtime.turns === turn);
+      f.runtime.reply(turn, reply);
+      await untilTaskWorkSettles(f, thread.tasks[0]!.id);
+      return thread.id;
+    },
+    async create(
+      homeThreadId: string,
+      intervalMinutes = 60,
+      instruction = "Check the release status",
+    ) {
+      const response = await s.post("/watches", {
+        homeThreadId,
+        instruction,
+        intervalMinutes,
+      });
+      assert.equal(response.status, 201);
+      return assistantWatchResponseSchema.parse(await response.json()).watch;
+    },
+    async watch(id: string) {
+      const response = await s.get(`/watches/${id}`);
+      assert.equal(response.status, 200);
+      return assistantWatchResponseSchema.parse(await response.json()).watch;
+    },
+    /** Posts a watch command and returns its status and, when it succeeded, the watch. */
+    async command(path: string, body: Record<string, unknown>) {
+      const response = await s.post(path, body);
+      const json = await response.json();
+      return {
+        status: response.status,
+        watch: response.ok
+          ? assistantWatchResponseSchema.parse(json).watch
+          : undefined,
+        code: response.ok
+          ? undefined
+          : (json as { error: { code: string } }).error.code,
+      };
+    },
+    async inbox() {
+      return assistantInboxResponseSchema.parse(
+        await (await s.get("/inbox")).json(),
+      ).rows;
+    },
+    /** Advances one interval, starts the due occurrence and waits for its turn. */
+    async occur(watchId: string, ms: number) {
+      const turn = f.runtime.turns + 1;
+      now += ms;
+      s.tick();
+      await until(() => f.runtime.turns === turn);
+      const watch = await s.watch(watchId);
+      return { turn, taskId: watch.occurrences[0]!.taskId };
+    },
+  };
+  return s;
+}
+
+const outcomes = (watch: { occurrences: { outcome: string }[] }) =>
+  watch.occurrences.map((o) => o.outcome);
+
+/** The JSON line a run's context block quotes for `threadId`, if any. */
+function quoted(prompt: string, threadId: string) {
+  const line = prompt
+    .split("\n")
+    .find((l) => l.startsWith(`{"threadId":"${threadId}"`));
+  return line === undefined
+    ? undefined
+    : (JSON.parse(line) as { lifetime?: string });
+}
+
+test("a watch is created by the operator, inspected, edited, paused, resumed and removed, keeping its history", async (t) => {
+  const s = await setup(t);
+  const home = await s.thread("Track the 2.0 release");
+  const commandId = randomUUID();
+  const body = {
+    commandId,
+    homeThreadId: home,
+    instruction: "Check the release status",
+    intervalMinutes: 60,
+  };
+  const created = await s.post("/watches", body);
+  assert.equal(created.status, 201);
+  const watch = assistantWatchResponseSchema.parse(await created.json()).watch;
+  assert.equal(watch.createdBy, "operator");
+  assert.equal(watch.state, "active");
+  assert.equal(watch.homeThreadTitle, "Track the 2.0 release");
+  assert.equal(watch.nextDueAt, start + hour);
+  assert.deepEqual(watch.occurrences, []);
+  assert.equal(watch.gap, null);
+
+  // A replay returns the same watch; the same key with another request conflicts.
+  const replay = await s.post("/watches", body);
+  assert.equal(replay.status, 200);
+  assert.equal(
+    assistantWatchResponseSchema.parse(await replay.json()).watch.id,
+    watch.id,
+  );
+  assert.equal(
+    (await s.post("/watches", { ...body, intervalMinutes: 30 })).status,
+    409,
+  );
+  assert.equal(
+    (
+      await s.post("/watches", {
+        ...body,
+        commandId: randomUUID(),
+        homeThreadId: randomUUID(),
+      })
+    ).status,
+    404,
+  );
+  assert.equal(
+    (
+      await s.post("/watches", {
+        ...body,
+        commandId: randomUUID(),
+        intervalMinutes: 4,
+      })
+    ).status,
+    400,
+  );
+  const listed = assistantWatchListResponseSchema.parse(
+    await (await s.get("/watches")).json(),
+  ).watches;
+  assert.deepEqual(
+    listed.map((w) => [w.id, w.createdBy]),
+    [[watch.id, "operator"]],
+  );
+
+  // Nothing runs before its slot; at the slot, one occurrence runs the instruction once.
+  s.tick();
+  assert.equal(s.f.runtime.turns, 1);
+  const first = await s.occur(watch.id, hour);
+  s.tick();
+  assert.equal((await s.watch(watch.id)).occurrences.length, 1);
+  assert.ok(s.f.runtime.prompts[1]!.endsWith("\n\nCheck the release status"));
+  assert.deepEqual(outcomes(await s.watch(watch.id)), ["pending"]);
+  s.f.runtime.reply(first.turn, "Nothing new.");
+  await untilTaskWorkSettles(s.f, first.taskId);
+  const quiet = await s.watch(watch.id);
+  assert.deepEqual(outcomes(quiet), ["quiet"]);
+  assert.equal(quiet.occurrences[0]!.occurrenceAt, start + hour);
+  assert.equal(quiet.occurrences[0]!.missedSlots, 0);
+  // The occurrence is a task in the home thread, closed once its run finished.
+  const thread = assistantThreadResponseSchema.parse(
+    await (await s.get(`/threads/${home}`)).json(),
+  ).thread;
+  assert.deepEqual(
+    thread.tasks.map((task) => task.status),
+    ["done", "done"],
+  );
+  assert.equal(thread.tasks[1]!.id, first.taskId);
+
+  // Edits carry the revision read; a stale one conflicts and changes nothing.
+  const edited = await s.command(`/watches/${watch.id}`, {
+    revision: quiet.revision,
+    intervalMinutes: 30,
+    instruction: "Check the release and its blockers",
+  });
+  assert.equal(edited.status, 200);
+  assert.equal(edited.watch?.revision, quiet.revision + 1);
+  assert.equal(edited.watch?.intervalMinutes, 30);
+  assert.equal(edited.watch?.nextDueAt, start + hour + 30 * minute);
+  assert.equal(edited.watch?.instruction, "Check the release and its blockers");
+  const stale = await s.command(`/watches/${watch.id}`, {
+    revision: quiet.revision,
+    intervalMinutes: 120,
+  });
+  assert.deepEqual([stale.status, stale.code], [409, "conflict"]);
+  assert.equal((await s.watch(watch.id)).intervalMinutes, 30);
+
+  // Paused, it runs nothing; resumed, it runs at once for the slot it is past.
+  const paused = await s.command(`/watches/${watch.id}`, {
+    revision: edited.watch!.revision,
+    state: "paused",
+  });
+  assert.equal(paused.watch?.state, "paused");
+  assert.equal(paused.watch?.nextDueAt, null);
+  s.advance(3 * hour);
+  s.tick();
+  assert.equal((await s.watch(watch.id)).occurrences.length, 1);
+  const resumed = await s.command(`/watches/${watch.id}`, {
+    revision: paused.watch!.revision,
+    state: "active",
+  });
+  assert.equal(resumed.watch?.nextDueAt, s.now);
+  const second = await s.occur(watch.id, 0);
+  assert.ok(
+    s.f.runtime.prompts[2]!.endsWith("\n\nCheck the release and its blockers"),
+  );
+  assert.equal((await s.watch(watch.id)).occurrences[0]!.missedSlots, 0);
+
+  // Removal is final: the pending occurrence is cancelled, nothing runs again, history is kept.
+  assert.equal(
+    (
+      await s.command(`/watches/${watch.id}/remove`, {
+        revision: paused.watch!.revision,
+      })
+    ).status,
+    409,
+  );
+  const removed = await s.command(`/watches/${watch.id}/remove`, {
+    revision: resumed.watch!.revision,
+  });
+  assert.equal(removed.watch?.state, "removed");
+  assert.equal(removed.watch?.removedAt, s.now);
+  assert.equal(removed.watch?.nextDueAt, null);
+  assert.deepEqual(outcomes(removed.watch!), ["cancelled", "quiet"]);
+  // A turn already dispatched runs to its end; its result is kept, still cancelled.
+  s.f.runtime.reply(second.turn, "Late result.");
+  await untilTaskWorkSettles(s.f, second.taskId);
+  assert.deepEqual(outcomes(await s.watch(watch.id)), ["cancelled", "quiet"]);
+  s.advance(5 * hour);
+  s.tick();
+  assert.equal(s.f.runtime.turns, 3);
+  assert.equal(
+    (
+      await s.command(`/watches/${watch.id}`, {
+        revision: removed.watch!.revision,
+        state: "active",
+      })
+    ).status,
+    409,
+  );
+  assert.deepEqual(
+    assistantWatchListResponseSchema
+      .parse(await (await s.get("/watches")).json())
+      .watches.map((w) => [w.state, w.occurrences.length]),
+    [["removed", 2]],
+  );
+});
+
+test("a missed wake-up runs one occurrence for the latest slot, and a restart mid-run starts no duplicate", async (t) => {
+  const s = await setup(t);
+  const home = await s.thread("Watch the nightly build");
+  const watch = await s.create(home, 60);
+  // Asleep for five slots: one occurrence, for the latest slot, counting the four skipped.
+  const { taskId } = await s.occur(watch.id, 5 * hour + 10 * minute);
+  const missed = await s.watch(watch.id);
+  assert.equal(missed.occurrences.length, 1);
+  assert.equal(missed.occurrences[0]!.occurrenceAt, start + 5 * hour);
+  assert.equal(missed.occurrences[0]!.missedSlots, 4);
+  assert.equal(missed.nextDueAt, start + 6 * hour);
+  assert.equal(missed.gap, null);
+
+  // Stopped mid-run and started again at the same instant: the run failed, the slot ran once.
+  await s.restart();
+  s.tick();
+  const recovered = await s.watch(watch.id);
+  assert.deepEqual(outcomes(recovered), ["failed"]);
+  assert.equal(recovered.occurrences[0]!.taskId, taskId);
+  assert.equal(s.f.runtime.turns, 2);
+  const tasks = assistantThreadResponseSchema
+    .parse(await (await s.get(`/threads/${home}`)).json())
+    .thread.tasks.map((task) => task.status);
+  assert.deepEqual(tasks, ["done", "done"]);
+  // The next slot is its recovery.
+  const next = await s.occur(watch.id, 50 * minute);
+  s.f.runtime.reply(next.turn, "All green.");
+  await untilTaskWorkSettles(s.f, next.taskId);
+  assert.deepEqual(outcomes(await s.watch(watch.id)), ["quiet", "failed"]);
+});
+
+test("cancelling a pending occurrence fails a run not yet handed its prompt, and only a pending one can be cancelled", async (t) => {
+  const s = await setup(t);
+  const home = await s.thread("Watch the queue");
+  const watch = await s.create(home, 15);
+  let release!: () => void;
+  s.f.runtime.beforeDispatch = () =>
+    new Promise<void>((resolve) => {
+      release = resolve;
+    });
+  s.advance(15 * minute);
+  s.tick();
+  await until(() => release !== undefined);
+  const pending = await s.watch(watch.id);
+  const occurrence = pending.occurrences[0]!;
+  const cancelled = await s.command(
+    `/watches/${watch.id}/occurrences/${occurrence.id}/cancel`,
+    {},
+  );
+  assert.equal(cancelled.status, 200);
+  assert.deepEqual(outcomes(cancelled.watch!), ["cancelled"]);
+  release();
+  await untilTaskWorkSettles(s.f, occurrence.taskId);
+  // The prompt was never handed over.
+  assert.equal(s.f.runtime.turns, 1);
+  assert.deepEqual(outcomes(await s.watch(watch.id)), ["cancelled"]);
+  const again = await s.command(
+    `/watches/${watch.id}/occurrences/${occurrence.id}/cancel`,
+    {},
+  );
+  assert.deepEqual([again.status, again.code], [409, "conflict"]);
+  assert.equal(
+    (
+      await s.command(
+        `/watches/${watch.id}/occurrences/${randomUUID()}/cancel`,
+        {},
+      )
+    ).status,
+    404,
+  );
+});
+
+test("a persistent gap returns an archived home thread to the Inbox once, a snooze hides it, and a quiet run clears it for good while failures stay listed", async (t) => {
+  const s = await setup(t);
+  const home = await s.thread("Watch the deploy");
+  await s.thread("Another subject");
+  const watch = await s.create(home, 60);
+  assert.equal((await s.post(`/threads/${home}/archive`, {})).status, 200);
+  const visible = async () => (await s.inbox()).map((row) => row.threadId);
+  assert.ok(!(await visible()).includes(home));
+
+  const fail = async () => {
+    const { turn, taskId } = await s.occur(watch.id, hour);
+    s.f.runtime.complete(turn, "failed");
+    await untilTaskWorkSettles(s.f, taskId);
+  };
+  await fail();
+  await fail();
+  // Two failures are routine: no gap, still archived.
+  assert.equal((await s.watch(watch.id)).gap, null);
+  assert.ok(!(await visible()).includes(home));
+  await fail();
+  const gapped = await s.watch(watch.id);
+  assert.equal(gapped.gap?.since, s.now);
+  const row = (await s.inbox()).find((r) => r.threadId === home);
+  assert.deepEqual(row?.watchGap, { watchId: watch.id, since: s.now });
+  assert.equal(row?.updatedAt, s.now);
+
+  // A snooze still hides it; when the snooze ends it is back while the gap holds.
+  assert.equal(
+    (await s.post(`/threads/${home}/snooze`, { until: s.now + hour })).status,
+    200,
+  );
+  assert.ok(!(await visible()).includes(home));
+  assert.equal(
+    (await s.post(`/threads/${home}/snooze`, { until: null })).status,
+    200,
+  );
+  assert.ok((await visible()).includes(home));
+  // Archiving during the gap keeps it archived, even as failures go on.
+  assert.equal((await s.post(`/threads/${home}/archive`, {})).status, 200);
+  assert.ok(!(await visible()).includes(home));
+  await fail();
+  assert.equal((await s.watch(watch.id)).gap?.since, gapped.gap?.since);
+  assert.ok(!(await visible()).includes(home));
+
+  // A quiet run clears the gap; the thread stays archived and the failures stay listed.
+  const { turn, taskId } = await s.occur(watch.id, hour);
+  s.f.runtime.reply(turn, "Deploy healthy.");
+  await untilTaskWorkSettles(s.f, taskId);
+  const cleared = await s.watch(watch.id);
+  assert.equal(cleared.gap, null);
+  assert.deepEqual(outcomes(cleared), [
+    "quiet",
+    "failed",
+    "failed",
+    "failed",
+    "failed",
+  ]);
+  assert.ok(!(await visible()).includes(home));
+});
+
+test("occurrences that overrun their interval make a gap, and missed slots alone do not", async (t) => {
+  const s = await setup(t);
+  const home = await s.thread("Watch the mirror");
+  const watch = await s.create(home, 60);
+  // A day asleep is one occurrence, not a gap.
+  await s.occur(watch.id, 24 * hour);
+  assert.equal((await s.watch(watch.id)).gap, null);
+  // Three turns that never finish: each is late an interval after it started.
+  await s.occur(watch.id, hour);
+  await s.occur(watch.id, hour);
+  assert.equal((await s.watch(watch.id)).gap, null);
+  s.advance(hour);
+  const late = await s.watch(watch.id);
+  assert.equal(late.gap?.since, s.now);
+  assert.deepEqual(outcomes(late), ["pending", "pending", "pending"]);
+});
+
+test("a watch's quiet runs neither move its home thread's Inbox row nor add Today reading", async (t) => {
+  const s = await setup(t);
+  const home = await s.thread("Watch the invoices", "Watching the invoices.");
+  const before = (await s.inbox()).find((r) => r.threadId === home);
+  const watch = await s.create(home, 60);
+  const { turn, taskId } = await s.occur(watch.id, hour);
+  s.f.runtime.reply(turn, "No new invoices.");
+  await untilTaskWorkSettles(s.f, taskId);
+  assert.deepEqual(
+    (await s.inbox()).find((r) => r.threadId === home),
+    before,
+  );
+  const today = assistantTodayResponseSchema.parse(
+    await (await s.get("/today")).json(),
+  );
+  assert.deepEqual(
+    today.reading.filter((r) => r.threadId === home).map((r) => r.text),
+    ["Watching the invoices."],
+  );
+});
+
+test("a watch run gets its home thread, the wiki status and only its own live links", async (t) => {
+  const s = await setup(t);
+  const home = await s.thread("Watch supplier prices");
+  const kept = await s.thread("Household budget");
+  const requested = await s.thread("Holiday plans");
+  const own = await s.thread("Price sources");
+  const others = await s.thread("Other watch notes");
+  // The home thread's own links: one kept for the thread, one for its open request.
+  for (const [threadId, lifetime] of [
+    [kept, "thread"],
+    [requested, "request"],
+  ] as const)
+    assert.equal(
+      (await s.post(`/threads/${home}/context-links`, { threadId, lifetime }))
+        .status,
+      201,
+    );
+  const watch = await s.create(home, 60, "Check supplier prices");
+  const other = await s.create(home, 180, "Check other things");
+  const linked = await s.command(`/watches/${watch.id}/context-links`, {
+    threadId: own,
+  });
+  assert.equal(linked.status, 201);
+  const [link] = linked.watch!.context.links;
+  assert.deepEqual(
+    [link?.threadId, link?.title, link?.usable],
+    [own, "Price sources", true],
+  );
+  assert.equal(
+    (
+      await s.command(`/watches/${other.id}/context-links`, {
+        threadId: others,
+      })
+    ).status,
+    201,
+  );
+  assert.equal(
+    (await s.command(`/watches/${watch.id}/context-links`, { threadId: home }))
+      .status,
+    400,
+  );
+
+  const first = await s.occur(watch.id, hour);
+  const prompt = s.f.runtime.prompts[first.turn - 1]!;
+  assert.match(prompt, /^<cab-context>\nWiki: none\./);
+  assert.ok(quoted(prompt, home), "the home thread is quoted");
+  assert.equal(quoted(prompt, home)?.lifetime, undefined);
+  assert.equal(quoted(prompt, own)?.lifetime, "watch");
+  assert.equal(quoted(prompt, kept), undefined);
+  assert.equal(quoted(prompt, requested), undefined);
+  assert.equal(quoted(prompt, others), undefined);
+  s.f.runtime.reply(first.turn, "Prices unchanged.");
+  await untilTaskWorkSettles(s.f, first.taskId);
+
+  // Revoked, the link is gone from the next run, and from the watch's read.
+  const revoked = await s.command(
+    `/watches/${watch.id}/context-links/${link!.id}/revoke`,
+    {},
+  );
+  assert.deepEqual(revoked.watch?.context.links, []);
+  const second = await s.occur(watch.id, hour);
+  const next = s.f.runtime.prompts[second.turn - 1]!;
+  assert.equal(quoted(next, own), undefined);
+  assert.match(next, /Threads: only this request's own thread is available/);
+});
+
+test("a database from before watches gains them on open, keeping what it held", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "cab-watch-migration-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = join(dir, "assistant.sqlite");
+  const old = openDatabase(file);
+  old.exec(`DROP TABLE watch_context_links; DROP TABLE watch_occurrences; DROP TABLE watches;
+    INSERT INTO threads (id, title, createdAt) VALUES ('${randomUUID()}', 'Kept', 1);
+    PRAGMA user_version = 3;`);
+  old.close();
+  const db = openDatabase(file);
+  t.after(() => db.close());
+  assert.equal(
+    (db.prepare("PRAGMA user_version").get() as { user_version: number })
+      .user_version,
+    schemaVersion,
+  );
+  assert.deepEqual(
+    db
+      .prepare("SELECT title FROM threads")
+      .all()
+      .map((r) => r.title),
+    ["Kept"],
+  );
+  assert.deepEqual(db.prepare("SELECT * FROM watches").all(), []);
+});

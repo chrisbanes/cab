@@ -18,14 +18,21 @@ export const snoozing = (until: number | null, now: number) =>
   until !== null && until > now;
 
 /**
- * Whether a thread has a row in the Inbox: it is not archived and no snooze is in force. The
- * one place Inbox visibility is decided, so later rules extend it here.
+ * Whether a thread has a row in the Inbox: no snooze is in force, and it is not archived, or a
+ * persistent gap of a watch homed there began (`gapSince`) after it was archived. Archiving
+ * again during the gap, or the gap clearing, hides it again. The one place Inbox visibility is
+ * decided, so later rules extend it here.
  */
 export function inboxVisible(
   thread: { archivedAt: number | null; snoozedUntil: number | null },
   now: number,
+  gapSince: number | null = null,
 ): boolean {
-  return thread.archivedAt === null && !snoozing(thread.snoozedUntil, now);
+  return (
+    !snoozing(thread.snoozedUntil, now) &&
+    (thread.archivedAt === null ||
+      (gapSince !== null && gapSince > thread.archivedAt))
+  );
 }
 
 /** An open decision's attention state: its own and its thread's snooze, and its deadline. */

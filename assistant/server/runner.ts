@@ -53,6 +53,8 @@ export interface RunnerOptions {
   now?: () => number;
   /** A decision's deadline was set or moved: its attention needs evaluating. */
   deadlineChanged?: () => void;
+  /** A task's run finished and its state committed, after any next run was started. */
+  finished?: (taskId: string) => void;
 }
 
 /** The turn waiting on a native question; a retransmitted request adds a waiter. */
@@ -317,6 +319,7 @@ export class Runner {
       .prepare("SELECT dispatchedAt FROM runs WHERE id = ?")
       .get(runId) as { dispatchedAt: number | null };
     if (outcome === "completed" || dispatchedAt !== null) this.schedule(taskId);
+    this.options.finished?.(taskId);
   }
 
   private hooks(

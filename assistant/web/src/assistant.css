@@ -320,3 +320,57 @@
 .command-retry {
   margin-top: var(--space-8);
 }
+
+/* Automations: the watch list, one watch's controls, its runs and the remove confirmation. */
+.watch-row,
+.watch-summary,
+.watch-form,
+.watch-controls,
+.watch-runs {
+  display: grid;
+  gap: var(--space-8);
+  max-width: 720px;
+}
+
+.watch-row > p,
+.watch-summary > p {
+  margin: 0;
+}
+
+.watch-controls,
+.watch-runs {
+  margin-top: var(--space-24);
+}
+
+.watch-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-8);
+}
+
+.watch-instruction {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.watch-form input[type="number"] {
+  max-width: 12ch;
+}
+
+.thread-attention-actions > a {
+  align-self: center;
+}
+
+.watch-confirm {
+  max-width: 480px;
+  padding: var(--space-16);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--foreground);
+}
+
+.watch-confirm::backdrop {
+  background: rgb(0 0 0 / 0.4);
+}

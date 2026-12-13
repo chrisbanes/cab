@@ -235,6 +235,9 @@ export function ThreadView({
               End snooze
             </Button>
           )}
+          <a className="body" href={`/automations/new?thread=${thread.id}`}>
+            Watch this thread
+          </a>
         </div>
         {attention.notice}
       </section>

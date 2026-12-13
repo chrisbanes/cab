@@ -134,8 +134,14 @@ owns delivery scope and status.
   with its own status. A thread can be archived (Today keeps its decisions) and snoozed,
   and each decision snoozed on its own. An agent can give a decision a deadline; cab then
   sends a content-free push alert to the browsers that turned alerts on, only when the
-  operator's next routine check would come too late. Watches from
-  [ADR-1041](docs/adr/1041-subject-threads-and-decisions.md) are not built yet.
+  operator's next routine check would come too late. A watch runs an instruction from
+  its home thread on a fixed interval (every 5 minutes to once a week), each run a new
+  request in that thread; Automations lists every watch with its runs, failures and
+  recoveries, and edits, pauses, resumes or removes it. Quiet runs stay out of the Inbox
+  and Today; a watch that keeps failing brings its thread back to the Inbox once. Filing
+  a watch's findings in other threads
+  ([#1927](https://github.com/chrisbanes/cab/issues/1927)) and agent-created watches
+  ([#1964](https://github.com/chrisbanes/cab/issues/1964)) are not built yet.
 - **Draft with lead.** In the task composer, a rough idea goes to the project lead,
   who reads the project's linked repositories in a throwaway copy with network off
   and proposes a title and outcome. Empty fields are filled; typed text keeps its

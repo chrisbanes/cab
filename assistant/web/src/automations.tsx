@@ -1,0 +1,793 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  type AssistantWatch,
+  type AssistantWatchDetail,
+  type AssistantWatchOutcome,
+  type AssistantWatchState,
+  assistantMessageLimit,
+  type Session,
+  watchIntervalLimits,
+} from "../../server/contracts.js";
+import { ClientError } from "./api.js";
+import type { AssistantClient } from "./assistant-api.js";
+import { randomUUID } from "./browser-crypto.js";
+import { Button, ResourceStatus, StatusBadge } from "./components.js";
+import { useResource } from "./resource.js";
+import { useCommand } from "./today.js";
+import { Alert } from "./ui/alert.js";
+import { Textarea } from "./ui/textarea.js";
+import "./assistant.css";
+
+const pollMs = 5000;
+
+const outcomeLabels: Record<
+  AssistantWatchOutcome,
+  { label: string; tone: "idle" | "error" | "success" }
+> = {
+  pending: { label: "Pending", tone: "idle" },
+  quiet: { label: "Quiet", tone: "success" },
+  failed: { label: "Failed", tone: "error" },
+  cancelled: { label: "Cancelled", tone: "idle" },
+};
+
+const stateLabels: Record<
+  AssistantWatchState,
+  { label: string; tone: "success" | "idle" | "neutral" }
+> = {
+  active: { label: "Active", tone: "success" },
+  paused: { label: "Paused", tone: "idle" },
+  removed: { label: "Removed", tone: "neutral" },
+};
+
+const wikiLabels: Record<
+  AssistantWatchDetail["context"]["wiki"]["status"],
+  string
+> = {
+  "not-configured": "No wiki is configured.",
+  available: "The wiki is available to read. The agent never changes it.",
+  unavailable: "The wiki can't be read, so the agent doesn't use it.",
+};
+
+/** How often a watch runs, in words. */
+export function scheduleLabel(minutes: number): string {
+  const [count, unit] =
+    minutes % 1440 === 0
+      ? [minutes / 1440, "day"]
+      : minutes % 60 === 0
+        ? [minutes / 60, "hour"]
+        : [minutes, "minute"];
+  return count === 1 ? `Every ${unit}` : `Every ${count} ${unit}s`;
+}
+
+const createdByLabel = (watch: AssistantWatch) =>
+  watch.createdBy === "operator" ? "Created by you" : "Created by an agent";
+
+const instructionLine = (watch: AssistantWatch) =>
+  watch.instruction
+    ?.split(/\r?\n/)
+    .map((line) => line.trim())
+    .find(Boolean) ?? "Instruction withheld";
+
+const when = (at: number) => new Date(at).toLocaleString();
+
+/** The badge a watch in a persistent gap carries: it has not succeeded for several runs. */
+function GapBadge({ since }: { since: number }) {
+  return (
+    <StatusBadge tone="error">Not succeeding since {when(since)}</StatusBadge>
+  );
+}
+
+/**
+ * Automations: every watch, newest first, with its state, schedule, next run, last outcome,
+ * any persistent gap and who created it. Each opens its watch.
+ */
+export function Automations({
+  client,
+  session,
+}: {
+  client: AssistantClient;
+  session: Session;
+}) {
+  const loader = useCallback(
+    (signal: AbortSignal) => client.readWatches(signal),
+    [client],
+  );
+  const { state, refresh, poll } = useResource(
+    `${session.csrfToken}:watches`,
+    loader,
+  );
+  useEffect(() => {
+    const timer = setInterval(() => void poll(), pollMs);
+    return () => clearInterval(timer);
+  }, [poll]);
+  if (!state.data)
+    return (
+      <ResourceStatus
+        state={state}
+        retry={() => void refresh()}
+        label="Watches"
+      />
+    );
+  if (state.data.watches.length === 0)
+    return (
+      <p className="body muted">
+        No watches yet. Open a thread and choose Watch this thread.
+      </p>
+    );
+  return (
+    <ul className="thread-rows watch-rows" aria-label="Watches">
+      {state.data.watches.map((watch) => {
+        const last = watch.occurrences[0];
+        const status = stateLabels[watch.state];
+        return (
+          <li key={watch.id} className="watch-row">
+            <a className="body" href={`/automations/${watch.id}`}>
+              {instructionLine(watch)}
+            </a>
+            <p className="metadata watch-meta">
+              <StatusBadge tone={status.tone}>{status.label}</StatusBadge>
+              <span className="muted">
+                {scheduleLabel(watch.intervalMinutes)}
+              </span>
+              {watch.nextDueAt !== null && (
+                <span className="muted">Next run {when(watch.nextDueAt)}</span>
+              )}
+              {last ? (
+                <StatusBadge tone={outcomeLabels[last.outcome].tone}>
+                  Last run: {outcomeLabels[last.outcome].label}
+                </StatusBadge>
+              ) : (
+                <span className="muted">No runs yet</span>
+              )}
+              {watch.gap && <GapBadge since={watch.gap.since} />}
+              <span className="muted">{createdByLabel(watch)}</span>
+            </p>
+            <p className="metadata muted">
+              Home thread:{" "}
+              <a href={`/threads/${watch.homeThreadId}`}>
+                {watch.homeThreadTitle ?? "Title withheld"}
+              </a>
+            </p>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+/** The fields a watch is created or edited with. */
+function WatchFields({
+  instruction,
+  intervalMinutes,
+  disabled,
+  onChange,
+}: {
+  instruction: string;
+  intervalMinutes: string;
+  disabled: boolean;
+  onChange: (fields: { instruction: string; intervalMinutes: string }) => void;
+}) {
+  return (
+    <>
+      <label className="field body" htmlFor="watch-instruction">
+        Instruction
+        <Textarea
+          id="watch-instruction"
+          autoGrow
+          value={instruction}
+          readOnly={disabled}
+          maxLength={assistantMessageLimit}
+          required
+          onChange={(event) =>
+            onChange({ instruction: event.target.value, intervalMinutes })
+          }
+        />
+      </label>
+      <label className="field body" htmlFor="watch-interval">
+        Run every (minutes)
+        <input
+          id="watch-interval"
+          type="number"
+          inputMode="numeric"
+          min={watchIntervalLimits.min}
+          max={watchIntervalLimits.max}
+          step={1}
+          value={intervalMinutes}
+          readOnly={disabled}
+          required
+          aria-describedby="watch-interval-hint"
+          onChange={(event) =>
+            onChange({ instruction, intervalMinutes: event.target.value })
+          }
+        />
+      </label>
+      <p id="watch-interval-hint" className="metadata muted">
+        From 5 minutes to 10,080 (a week).
+      </p>
+    </>
+  );
+}
+
+const validInterval = (value: string) => {
+  const minutes = Number(value);
+  return Number.isInteger(minutes) &&
+    minutes >= watchIntervalLimits.min &&
+    minutes <= watchIntervalLimits.max
+    ? minutes
+    : null;
+};
+
+/**
+ * Creates a watch homed in `threadId`: each run is a new request in that thread. An unknown
+ * outcome keeps the request, and Retry resends it under the same command id.
+ */
+export function WatchCreate({
+  client,
+  session,
+  threadId,
+  onCreated,
+}: {
+  client: AssistantClient;
+  session: Session;
+  threadId: string | null;
+  onCreated: (watchId: string) => void;
+}) {
+  const loader = useCallback(
+    (signal: AbortSignal) => client.readThread(threadId ?? "", signal),
+    [client, threadId],
+  );
+  const { state } = useResource(
+    threadId && `${session.csrfToken}:${threadId}`,
+    loader,
+  );
+  const [fields, setFields] = useState({
+    instruction: "",
+    intervalMinutes: "60",
+  });
+  const [sending, setSending] = useState(false);
+  const [unconfirmed, setUnconfirmed] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  if (!threadId)
+    return (
+      <p className="body">
+        Choose a thread first: open it and choose Watch this thread.
+      </p>
+    );
+  const minutes = validInterval(fields.intervalMinutes);
+  const send = async (commandId: string) => {
+    if (minutes === null) return;
+    setSending(true);
+    setNotice(null);
+    try {
+      const { watch } = await client.createWatch(
+        {
+          commandId,
+          homeThreadId: threadId,
+          instruction: fields.instruction,
+          intervalMinutes: minutes,
+        },
+        session.csrfToken,
+      );
+      onCreated(watch.id);
+    } catch (error) {
+      const code =
+        error instanceof ClientError ? error.code : "command-outcome-unknown";
+      if (code === "command-outcome-unknown") {
+        setUnconfirmed(commandId);
+        setNotice(
+          "We couldn't confirm the watch was created. Retry sends the same request and never creates it twice.",
+        );
+      } else if (code !== "unauthenticated") {
+        setUnconfirmed(null);
+        setNotice(
+          code === "not-found"
+            ? "That thread no longer exists."
+            : "The watch was not created. Check the fields and try again.",
+        );
+      }
+    } finally {
+      setSending(false);
+    }
+  };
+  return (
+    <form
+      className="watch-form"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (!sending) void send(unconfirmed ?? randomUUID());
+      }}
+    >
+      <p className="body">
+        Home thread:{" "}
+        <a href={`/threads/${threadId}`}>
+          {state.data?.thread.title ?? "Loading…"}
+        </a>
+      </p>
+      <p className="metadata muted">
+        Each run is a new request in this thread, with the thread's messages as
+        context.
+      </p>
+      <WatchFields
+        {...fields}
+        disabled={sending || unconfirmed !== null}
+        onChange={setFields}
+      />
+      {notice && (
+        <Alert variant={unconfirmed ? "warning" : "destructive"} role="alert">
+          {notice}
+        </Alert>
+      )}
+      <div className="decision-actions">
+        <Button
+          type="submit"
+          disabled={sending || !fields.instruction.trim() || minutes === null}
+        >
+          {unconfirmed ? "Retry" : "Create watch"}
+        </Button>
+        {unconfirmed && !sending && (
+          <Button
+            type="button"
+            variant="secondary"
+            onClick={() => {
+              setUnconfirmed(null);
+              setNotice(null);
+            }}
+          >
+            Discard
+          </Button>
+        )}
+      </div>
+    </form>
+  );
+}
+
+/**
+ * One watch: its instruction, schedule and state with edit, pause or resume and removal; every
+ * run, newest first, with a way to cancel a pending one and open it in the home thread; and
+ * the threads retained for its runs.
+ */
+export function WatchDetail({
+  client,
+  session,
+  watchId,
+}: {
+  client: AssistantClient;
+  session: Session;
+  watchId: string;
+}) {
+  const loader = useCallback(
+    (signal: AbortSignal) => client.readWatch(watchId, signal),
+    [client, watchId],
+  );
+  const { state, refresh, poll } = useResource(
+    `${session.csrfToken}:watch:${watchId}`,
+    loader,
+  );
+  useEffect(() => {
+    const timer = setInterval(() => void poll(), pollMs);
+    return () => clearInterval(timer);
+  }, [poll]);
+  const command = useCommand(() => void refresh());
+  const confirm = useRef<HTMLDialogElement>(null);
+  const removeButton = useRef<HTMLButtonElement>(null);
+  const watch = state.data?.watch;
+  if (!watch)
+    return (
+      <ResourceStatus
+        state={state}
+        retry={() => void refresh()}
+        label="Watch"
+      />
+    );
+  const status = stateLabels[watch.state];
+  const removed = watch.state === "removed";
+  const update = (
+    change: {
+      instruction?: string;
+      intervalMinutes?: number;
+      state?: "active" | "paused";
+    },
+    failure: string,
+  ) =>
+    command.run(
+      (commandId) =>
+        client.updateWatch(
+          watch.id,
+          { commandId, revision: watch.revision, ...change },
+          session.csrfToken,
+        ),
+      failure,
+    );
+  return (
+    <>
+      {state.error && (
+        <ResourceStatus
+          state={state}
+          retry={() => void refresh()}
+          label="Watch"
+        />
+      )}
+      <section className="watch-summary" aria-label="Watch">
+        <p className="body watch-instruction">
+          {watch.instruction ??
+            "Withheld: cab can't show this instruction safely."}
+        </p>
+        <p className="metadata watch-meta">
+          <StatusBadge tone={status.tone}>{status.label}</StatusBadge>
+          <span className="muted">{scheduleLabel(watch.intervalMinutes)}</span>
+          {watch.nextDueAt !== null && (
+            <span className="muted">Next run {when(watch.nextDueAt)}</span>
+          )}
+          <span className="muted">{createdByLabel(watch)}</span>
+        </p>
+        <p className="metadata muted">
+          Home thread:{" "}
+          <a href={`/threads/${watch.homeThreadId}`}>
+            {watch.homeThreadTitle ?? "Title withheld"}
+          </a>
+        </p>
+        {watch.gap && (
+          <Alert variant="destructive">
+            This watch hasn't succeeded since {when(watch.gap.since)}. Its
+            failed runs are listed below.
+          </Alert>
+        )}
+        {removed && watch.removedAt !== null && (
+          <p className="body muted" role="status">
+            Removed {when(watch.removedAt)}. It won't run again; its runs and
+            their messages are kept.
+          </p>
+        )}
+        {command.notice}
+      </section>
+      {!removed && (
+        <section className="watch-controls" aria-labelledby="watch-edit">
+          <h2 id="watch-edit">Edit</h2>
+          <WatchEdit
+            key={watch.revision}
+            watch={watch}
+            busy={command.busy}
+            onSave={(change) => update(change, "Couldn't save.")}
+          />
+          <div className="decision-actions">
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={command.busy}
+              onClick={() =>
+                watch.state === "active"
+                  ? update({ state: "paused" }, "Couldn't pause.")
+                  : update({ state: "active" }, "Couldn't resume.")
+              }
+            >
+              {watch.state === "active" ? "Pause" : "Resume"}
+            </Button>
+            <Button
+              ref={removeButton}
+              type="button"
+              variant="destructive"
+              disabled={command.busy}
+              onClick={() => confirm.current?.showModal()}
+            >
+              Remove watch
+            </Button>
+          </div>
+          <dialog
+            ref={confirm}
+            className="watch-confirm"
+            aria-labelledby="watch-confirm-title"
+            aria-describedby="watch-confirm-body"
+            onClose={() => removeButton.current?.focus()}
+          >
+            <h2 id="watch-confirm-title">Remove this watch?</h2>
+            <p id="watch-confirm-body" className="body">
+              It will never run again, and a pending run is cancelled. Its runs
+              and their messages in the home thread are kept. To stop it for a
+              while instead, pause it.
+            </p>
+            <div className="decision-actions">
+              <Button
+                type="button"
+                variant="secondary"
+                // The safe choice has focus first.
+                autoFocus
+                onClick={() => confirm.current?.close()}
+              >
+                Keep watch
+              </Button>
+              <Button
+                type="button"
+                variant="destructive"
+                onClick={() => {
+                  confirm.current?.close();
+                  command.run(
+                    (commandId) =>
+                      client.removeWatch(
+                        watch.id,
+                        { commandId, revision: watch.revision },
+                        session.csrfToken,
+                      ),
+                    "Couldn't remove.",
+                  );
+                }}
+              >
+                Remove
+              </Button>
+            </div>
+          </dialog>
+        </section>
+      )}
+      <WatchRuns
+        watch={watch}
+        busy={command.busy}
+        onCancel={(occurrenceId) =>
+          command.run(
+            (commandId) =>
+              client.cancelOccurrence(
+                watch.id,
+                occurrenceId,
+                { commandId },
+                session.csrfToken,
+              ),
+            "Couldn't cancel.",
+          )
+        }
+      />
+      <WatchContext
+        client={client}
+        session={session}
+        watch={watch}
+        busy={command.busy}
+        onLink={(threadId) =>
+          command.run(
+            (commandId) =>
+              client.linkWatchContext(
+                watch.id,
+                { commandId, threadId },
+                session.csrfToken,
+              ),
+            "Couldn't add the thread.",
+          )
+        }
+        onRevoke={(linkId) =>
+          command.run(
+            (commandId) =>
+              client.revokeWatchContext(
+                watch.id,
+                linkId,
+                { commandId },
+                session.csrfToken,
+              ),
+            "Couldn't remove the thread.",
+          )
+        }
+      />
+    </>
+  );
+}
+
+/** The edit form, reset whenever the watch's revision changes. */
+function WatchEdit({
+  watch,
+  busy,
+  onSave,
+}: {
+  watch: AssistantWatchDetail;
+  busy: boolean;
+  onSave: (change: { instruction?: string; intervalMinutes?: number }) => void;
+}) {
+  const [fields, setFields] = useState({
+    instruction: watch.instruction ?? "",
+    intervalMinutes: String(watch.intervalMinutes),
+  });
+  const minutes = validInterval(fields.intervalMinutes);
+  const change = {
+    ...(watch.instruction !== null && fields.instruction !== watch.instruction
+      ? { instruction: fields.instruction }
+      : {}),
+    ...(minutes !== null && minutes !== watch.intervalMinutes
+      ? { intervalMinutes: minutes }
+      : {}),
+  };
+  return (
+    <form
+      className="watch-form"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (!busy && Object.keys(change).length) onSave(change);
+      }}
+    >
+      <WatchFields {...fields} disabled={busy} onChange={setFields} />
+      <div className="decision-actions">
+        <Button
+          type="submit"
+          disabled={
+            busy ||
+            !fields.instruction.trim() ||
+            minutes === null ||
+            !Object.keys(change).length
+          }
+        >
+          Save
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+/** Every run, newest first: its outcome, missed slots and recovery, linked to its task. */
+function WatchRuns({
+  watch,
+  busy,
+  onCancel,
+}: {
+  watch: AssistantWatchDetail;
+  busy: boolean;
+  onCancel: (occurrenceId: string) => void;
+}) {
+  const settled = watch.occurrences.filter((o) => o.outcome !== "cancelled");
+  return (
+    <section className="watch-runs" aria-labelledby="watch-runs">
+      <h2 id="watch-runs">Runs</h2>
+      {watch.occurrences.length === 0 ? (
+        <p className="body muted">No runs yet.</p>
+      ) : (
+        <ol className="task-list" aria-label="Runs">
+          {watch.occurrences.map((o) => {
+            const outcome = outcomeLabels[o.outcome];
+            // A quiet run straight after a failed one is the watch's recovery.
+            const before = settled[settled.indexOf(o) + 1];
+            return (
+              <li key={o.id} className="task">
+                <p className="body">{when(o.occurrenceAt)}</p>
+                <p className="metadata task-meta">
+                  <StatusBadge tone={outcome.tone}>{outcome.label}</StatusBadge>
+                  {o.outcome === "quiet" && before?.outcome === "failed" && (
+                    <StatusBadge tone="success">Recovered</StatusBadge>
+                  )}
+                  {o.missedSlots > 0 && (
+                    <span className="muted">
+                      {o.missedSlots === 1
+                        ? "1 missed run skipped"
+                        : `${o.missedSlots} missed runs skipped`}
+                    </span>
+                  )}
+                  <a href={`/threads/${watch.homeThreadId}?task=${o.taskId}`}>
+                    Open in thread
+                  </a>
+                  {o.outcome === "pending" && (
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      disabled={busy}
+                      aria-label={`Cancel the run of ${when(o.occurrenceAt)}`}
+                      onClick={() => onCancel(o.id)}
+                    >
+                      Cancel
+                    </Button>
+                  )}
+                </p>
+              </li>
+            );
+          })}
+        </ol>
+      )}
+      <p className="metadata muted">
+        Cancelling stops a run that hasn't started; one already started
+        finishes, and its result is kept as cancelled.
+      </p>
+    </section>
+  );
+}
+
+/** What the watch's runs may consult besides the home thread: the wiki and its own threads. */
+function WatchContext({
+  client,
+  session,
+  watch,
+  busy,
+  onLink,
+  onRevoke,
+}: {
+  client: AssistantClient;
+  session: Session;
+  watch: AssistantWatchDetail;
+  busy: boolean;
+  onLink: (threadId: string) => void;
+  onRevoke: (linkId: string) => void;
+}) {
+  const loader = useCallback(
+    (signal: AbortSignal) => client.readInbox(signal),
+    [client],
+  );
+  const { state: inbox } = useResource(
+    `${session.csrfToken}:watch-context`,
+    loader,
+  );
+  const [target, setTarget] = useState("");
+  const { links, wiki } = watch.context;
+  const linked = new Set(links.map((link) => link.threadId));
+  const choices = (inbox.data?.rows ?? []).filter(
+    (row) => row.threadId !== watch.homeThreadId && !linked.has(row.threadId),
+  );
+  return (
+    <section className="thread-context" aria-labelledby="watch-context">
+      <h2 id="watch-context">Context</h2>
+      <p className="body muted">
+        {links.length
+          ? "Each run uses its home thread and the threads below."
+          : "Each run uses only its home thread."}{" "}
+        {wikiLabels[wiki.status]} The home thread's own linked threads aren't
+        shared with this watch.
+      </p>
+      {links.length > 0 && (
+        <ul className="context-links" aria-label="Threads for this watch">
+          {links.map((link) => (
+            <li key={link.id} className="context-link">
+              <a className="body" href={`/threads/${link.threadId}`}>
+                {link.title ?? "Title withheld"}
+              </a>
+              <StatusBadge>Kept for this watch</StatusBadge>
+              {!link.usable && (
+                <span className="metadata muted">
+                  {link.reason === "too-large"
+                    ? "Not shared: its latest message is too large to include."
+                    : "Not shared: cab can't redact it safely."}
+                </span>
+              )}
+              <Button
+                variant="secondary"
+                disabled={busy}
+                aria-label={`Remove ${link.title ?? "linked thread"}`}
+                onClick={() => onRevoke(link.id)}
+              >
+                Remove
+              </Button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {watch.state !== "removed" && (
+        <form
+          className="context-add"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (busy || !target) return;
+            onLink(target);
+            setTarget("");
+          }}
+        >
+          <label className="field body" htmlFor="watch-context-thread">
+            Add a thread
+            <select
+              id="watch-context-thread"
+              data-slot="native-select"
+              value={target}
+              disabled={busy}
+              onChange={(event) => setTarget(event.target.value)}
+            >
+              <option value="">Choose a thread</option>
+              {choices.map((row) => (
+                <option key={row.threadId} value={row.threadId}>
+                  {row.title}
+                </option>
+              ))}
+            </select>
+          </label>
+          <div className="decision-actions">
+            <p className="metadata muted">
+              For every run of this watch, until removed.
+            </p>
+            <Button
+              type="submit"
+              variant="secondary"
+              disabled={busy || !target}
+            >
+              Add
+            </Button>
+          </div>
+        </form>
+      )}
+    </section>
+  );
+}

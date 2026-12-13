@@ -16,6 +16,8 @@ import { sanitizeText } from "./redaction.js";
  */
 
 export type ContextLifetime = "request" | "thread";
+/** How a run's quote names a link: a thread's lifetime, or retained for the run's watch. */
+export type QuotedLifetime = ContextLifetime | "watch";
 
 /** The configured wiki as a run or read finds it now. */
 export type WikiState =
@@ -176,6 +178,25 @@ export function liveLinks(
     ) as unknown as ContextLink[];
 }
 
+/** A watch's live links, oldest first: unrevoked, to a thread that exists. */
+export function watchLinks(
+  db: Database,
+  watchId: string,
+): { id: string; targetThreadId: string; createdAt: number }[] {
+  return db
+    .prepare(
+      `SELECT l.id, l.targetThreadId, l.createdAt FROM watch_context_links l
+      JOIN threads target ON target.id = l.targetThreadId
+      WHERE l.watchId = ? AND l.revokedAt IS NULL
+      ORDER BY l.createdAt, l.rowid`,
+    )
+    .all(watchId) as {
+    id: string;
+    targetThreadId: string;
+    createdAt: number;
+  }[];
+}
+
 /** Why a live link quotes nothing: its text cannot be redacted, or its newest message alone is past the bound. */
 export type Withheld = "redaction-unavailable" | "too-large";
 
@@ -190,7 +211,7 @@ export type Withheld = "redaction-unavailable" | "too-large";
 export function quotedLink(
   db: Database,
   targetThreadId: string,
-  lifetime: ContextLifetime | undefined,
+  lifetime: QuotedLifetime | undefined,
   excluded: readonly string[] | undefined,
   before = Number.MAX_SAFE_INTEGER,
 ): { line: string; withheld?: Withheld } {
@@ -270,6 +291,7 @@ export const contextRules = [
 /**
  * The fixed block every run's input starts with: the wiki, for a task started by a follow-up
  * the own thread's earlier messages, each live link of the task as quoted data, and the rules.
+ * A watch occurrence's task gets only its watch's live links, never its home thread's links.
  * It is built as each run's prompt is handed to its runtime, so revocation, a changed wiki and
  * new exclusions apply to every run not yet given its prompt.
  */
@@ -282,7 +304,14 @@ export function contextBlock(
   const { threadId } = db
     .prepare("SELECT threadId FROM tasks WHERE id = ?")
     .get(taskId) as { threadId: string };
-  const targets = effectiveLifetimes(liveLinks(db, threadId, taskId));
+  const watch = db
+    .prepare("SELECT watchId FROM watch_occurrences WHERE taskId = ?")
+    .get(taskId) as { watchId: string } | undefined;
+  const targets: Map<string, QuotedLifetime> = watch
+    ? new Map(
+        watchLinks(db, watch.watchId).map((l) => [l.targetThreadId, "watch"]),
+      )
+    : effectiveLifetimes(liveLinks(db, threadId, taskId));
   // A follow-up's task starts with a fresh session, so it gets the thread's earlier messages.
   const { first } = db
     .prepare("SELECT MIN(sequence) AS first FROM messages WHERE taskId = ?")

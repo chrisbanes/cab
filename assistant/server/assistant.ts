@@ -34,6 +34,7 @@ import {
 } from "./attention.js";
 import {
   type ContextLifetime,
+  type QuotedLifetime,
   effectiveLifetimes,
   liveLinks,
   quotedLink,
@@ -126,6 +127,14 @@ export interface AssistantOptions {
   checkIntervalMs?: () => number;
   /** A snooze or push subscription changed: attention needs evaluating. */
   attentionChanged?: () => void;
+  /** Each home thread with a watch in a persistent gap at `now`: which watch, and since when. */
+  watchGaps?: (now: number) => ReadonlyMap<string, WatchGap>;
+}
+
+/** A watch's persistent gap, as its home thread's Inbox row carries it. */
+export interface WatchGap {
+  watchId: string;
+  since: number;
 }
 
 /** A decision's question as shown: its kind, form and recorded answers. */
@@ -221,14 +230,8 @@ export class Assistant {
       };
     }
     const threadId = existing ?? randomUUID(),
-      taskId = randomUUID(),
-      now = this.now(),
-      // Never a cut: exclusions match whole values, so a fragment of one would escape them.
-      title =
-        !/[\r\n]/.test(text) && text === text.trim() && [...text].length <= 120
-          ? text
-          : "Thread request";
-    transaction(this.db, () => {
+      now = this.now();
+    const taskId = transaction(this.db, () => {
       authorized();
       // A start and the commands in `receipts` share one key space.
       if (
@@ -242,29 +245,18 @@ export class Assistant {
           .prepare(
             "INSERT INTO threads (id, title, createdAt) VALUES (?, ?, ?)",
           )
-          .run(threadId, title, now);
+          .run(threadId, taskTitle(text), now);
       else this.existingThread(existing);
-      this.db
-        .prepare(
-          "INSERT INTO tasks (id, threadId, title, state, runtime, sessionId, createdAt) VALUES (?, ?, ?, 'open', NULL, NULL, ?)",
-        )
-        .run(taskId, threadId, title, now);
-      this.db
-        .prepare(
-          "INSERT INTO messages (id, threadId, sequence, author, text, taskId, runId, commandId, payloadHash, createdAt) VALUES (?, ?, (SELECT COALESCE(MAX(sequence), 0) + 1 FROM messages WHERE threadId = ?), 'operator', ?, ?, NULL, ?, ?, ?)",
-        )
-        .run(
-          randomUUID(),
-          threadId,
-          threadId,
-          text,
-          taskId,
-          commandId,
-          payloadHash,
-          now,
-        );
+      const taskId = insertTask(this.db, {
+        threadId,
+        text,
+        commandId,
+        payloadHash,
+        now,
+      });
       for (const entry of context ?? [])
         this.insertLink(threadId, entry.threadId, entry.lifetime, taskId);
+      return taskId;
     });
     this.runner.schedule(taskId);
     return { created: true, response: await this.shown(threadId, access) };
@@ -379,12 +371,16 @@ export class Assistant {
           this.db
             .prepare("UPDATE threads SET snoozedUntil = ? WHERE id = ?")
             .run(until, threadId);
-        } else
+        } else {
+          const now = this.now();
+          // Archiving a thread a watch gap brought back hides it again: archived from now.
+          const gap = this.options.watchGaps?.(now).get(threadId);
           this.db
             .prepare(
-              "UPDATE threads SET archivedAt = CASE WHEN ? THEN COALESCE(archivedAt, ?) END WHERE id = ?",
+              "UPDATE threads SET archivedAt = CASE WHEN ? THEN CASE WHEN archivedAt IS NULL OR archivedAt < ? THEN ? ELSE archivedAt END END WHERE id = ?",
             )
-            .run(action === "archive" ? 1 : 0, this.now(), threadId);
+            .run(action === "archive" ? 1 : 0, gap?.since ?? -1, now, threadId);
+        }
         return {};
       },
     );
@@ -526,25 +522,8 @@ export class Assistant {
     authorized: () => void,
     effect: () => Record<string, string>,
   ): boolean {
-    const payloadHash = digest(request);
-    return transaction(this.db, () => {
-      authorized();
-      const prior = this.db
-        .prepare("SELECT payloadHash FROM receipts WHERE commandId = ?")
-        .get(commandId) as { payloadHash: string } | undefined;
-      if (prior || this.startedBy(commandId)) {
-        if (prior?.payloadHash !== payloadHash)
-          throw new ApiError(409, "conflict");
-        return false;
-      }
-      const result = effect();
-      this.db
-        .prepare(
-          "INSERT INTO receipts (commandId, payloadHash, result, createdAt) VALUES (?, ?, ?, ?)",
-        )
-        .run(commandId, payloadHash, JSON.stringify(result), this.now());
-      return true;
-    });
+    return receipted(this.db, this.now, commandId, request, authorized, effect)
+      .applied;
   }
 
   /** Whether a thread start used `commandId`, which no other command may reuse. */
@@ -711,9 +690,9 @@ export class Assistant {
    * A linked thread's title, shown as its own read shows it, or null when it cannot be; and why
    * the next run would quote nothing from it, by the same rule the run applies.
    */
-  private async linkedThread(
+  async linkedThread(
     threadId: string,
-    lifetime: ContextLifetime,
+    lifetime: QuotedLifetime,
     access: AssistantAccess,
   ): Promise<{ title: string | null; withheld?: Withheld }> {
     const first = this.db
@@ -742,26 +721,41 @@ export class Assistant {
     view: "inbox" | "archived" | "snoozed" = "inbox",
   ): Promise<AssistantInboxResponse> {
     const clock = this.clock();
+    const gaps =
+      this.options.watchGaps?.(clock.now) ?? new Map<string, WatchGap>();
+    const routine = this.occurrenceTasks();
     const rows = (
       await this.all(access, clock, (thread) =>
         view === "archived"
           ? thread.archivedAt !== null
           : view === "snoozed"
             ? snoozing(thread.snoozedUntil, clock.now)
-            : inboxVisible(thread, clock.now),
+            : inboxVisible(
+                thread,
+                clock.now,
+                gaps.get(thread.id)?.since ?? null,
+              ),
       )
     )
-      .map((thread) => ({
-        threadId: thread.id,
-        title: thread.title,
-        updatedAt: Math.max(
-          thread.createdAt,
-          ...thread.messages.map((m) => m.createdAt),
-          ...thread.decisions.map((d) => d.disposedAt ?? d.createdAt),
-        ),
-        openDecisions: thread.decisions.filter((d) => d.status === "open")
-          .length,
-      }))
+      .map((thread) => {
+        const gap = gaps.get(thread.id);
+        return {
+          threadId: thread.id,
+          title: thread.title,
+          // A watch's routine runs never move a row; only its persistent gap does.
+          updatedAt: Math.max(
+            thread.createdAt,
+            ...thread.messages
+              .filter((m) => !routine.has(m.taskId))
+              .map((m) => m.createdAt),
+            ...thread.decisions.map((d) => d.disposedAt ?? d.createdAt),
+            gap?.since ?? 0,
+          ),
+          openDecisions: thread.decisions.filter((d) => d.status === "open")
+            .length,
+          ...(gap ? { watchGap: gap } : {}),
+        };
+      })
       .sort(
         (a, b) =>
           b.updatedAt - a.updatedAt || a.threadId.localeCompare(b.threadId),
@@ -814,10 +808,13 @@ export class Assistant {
     const snoozed = open.flatMap(({ decision, until }) =>
       until !== null && !decision.atRisk ? [{ decision, until }] : [],
     );
+    const routine = this.occurrenceTasks();
     const reading = threads
       .flatMap((thread) => {
+        // A watch's routine replies are read in Automations, not Today.
         const reply = thread.messages.findLast(
-          (m) => m.author === "agent" && m.text !== null,
+          (m) =>
+            m.author === "agent" && m.text !== null && !routine.has(m.taskId),
         );
         return reply
           ? [
@@ -998,11 +995,23 @@ export class Assistant {
     }
   }
 
+  /** The tasks watch occurrences started: routine work, kept out of Inbox activity and Today reading. */
+  private occurrenceTasks(): Set<string> {
+    return new Set(
+      (
+        this.db.prepare("SELECT taskId FROM watch_occurrences").all() as {
+          taskId: string;
+        }[]
+      ).map((row) => row.taskId),
+    );
+  }
+
   /** Every thread `keep` selects by its archive and snooze, read as `read` shows it. */
   private async all(
     access: AssistantAccess,
     clock: Clock,
     keep: (thread: {
+      id: string;
       archivedAt: number | null;
       snoozedUntil: number | null;
     }) => boolean = () => true,
@@ -1245,8 +1254,89 @@ function taskStatus(
   return latest;
 }
 
+/** A task's stored title: the text when it is already a whole title, never a cut of it. */
+function taskTitle(text: string): string {
+  // Never a cut: exclusions match whole values, so a fragment of one would escape them.
+  return !/[\r\n]/.test(text) && text === text.trim() && [...text].length <= 120
+    ? text
+    : "Thread request";
+}
+
+/**
+ * Records an operator message in an existing thread and the open task it starts, keyed by
+ * `commandId`: the one way a task begins, for a start, a follow-up and a watch occurrence.
+ * Runs inside the caller's transaction; the caller hands the task to the runner once it commits.
+ */
+export function insertTask(
+  db: Database,
+  message: {
+    threadId: string;
+    text: string;
+    commandId: string;
+    payloadHash: string;
+    now: number;
+  },
+): string {
+  const taskId = randomUUID();
+  db.prepare(
+    "INSERT INTO tasks (id, threadId, title, state, runtime, sessionId, createdAt) VALUES (?, ?, ?, 'open', NULL, NULL, ?)",
+  ).run(taskId, message.threadId, taskTitle(message.text), message.now);
+  db.prepare(
+    "INSERT INTO messages (id, threadId, sequence, author, text, taskId, runId, commandId, payloadHash, createdAt) VALUES (?, ?, (SELECT COALESCE(MAX(sequence), 0) + 1 FROM messages WHERE threadId = ?), 'operator', ?, ?, NULL, ?, ?, ?)",
+  ).run(
+    randomUUID(),
+    message.threadId,
+    message.threadId,
+    message.text,
+    taskId,
+    message.commandId,
+    message.payloadHash,
+    message.now,
+  );
+  return taskId;
+}
+
+/**
+ * Applies a command once: `commandId` and a digest of the whole request go in `receipts`
+ * with the effect's result, in one transaction with the authority check. A replay applies
+ * nothing and returns the recorded result; the same key with another request, or a key a
+ * message used, conflicts.
+ */
+export function receipted(
+  db: Database,
+  now: () => number,
+  commandId: string,
+  request: unknown,
+  authorized: () => void,
+  effect: () => Record<string, string>,
+): { applied: boolean; result: Record<string, string> } {
+  const payloadHash = digest(request);
+  return transaction(db, () => {
+    authorized();
+    const prior = db
+      .prepare("SELECT payloadHash, result FROM receipts WHERE commandId = ?")
+      .get(commandId) as { payloadHash: string; result: string } | undefined;
+    if (
+      prior ||
+      db.prepare("SELECT 1 FROM messages WHERE commandId = ?").get(commandId)
+    ) {
+      if (!prior || prior.payloadHash !== payloadHash)
+        throw new ApiError(409, "conflict");
+      return {
+        applied: false,
+        result: JSON.parse(prior.result) as Record<string, string>,
+      };
+    }
+    const result = effect();
+    db.prepare(
+      "INSERT INTO receipts (commandId, payloadHash, result, createdAt) VALUES (?, ?, ?, ?)",
+    ).run(commandId, payloadHash, JSON.stringify(result), now());
+    return { applied: true, result };
+  });
+}
+
 /** Not a ZodError: a response that fails its own contract is a service fault, not bad input. */
-function validated<T>(
+export function validated<T>(
   schema: { safeParse(value: unknown): { success: boolean; data?: T } },
   value: unknown,
 ): T {
@@ -1256,7 +1346,7 @@ function validated<T>(
 }
 
 /** A digest of `value` independent of key order, so a retry with reordered keys is the same request. */
-function digest(value: unknown): string {
+export function digest(value: unknown): string {
   return createHash("sha256").update(canonical(value)).digest("hex");
 }
 
