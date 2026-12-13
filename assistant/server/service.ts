@@ -104,6 +104,7 @@ export class AssistantService {
           console.warn("cab-assistant: a watch run could not be settled");
         }
       },
+      failed: (taskId) => this.watches.closeFailed(taskId),
     });
     this.assistant = new Assistant(db, this.runner, {
       now,

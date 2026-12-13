@@ -1159,11 +1159,19 @@ test("a dismissal replayed after a failure past its commit settles the watch run
   assert.deepEqual(outcomes(await s.watch(watch.id)), ["quiet"]);
 });
 
-test("a run whose settlement failed is settled by the next scheduler check", async (t) => {
+test("a failed watch run closes with its failure: when settling it throws, its decisions still can't be answered and nothing runs again", async (t) => {
   const s = await setup(t);
   const home = await s.thread("Watch the price feed");
   const watch = await s.create(home, 60);
   const { turn, taskId } = await s.occur(watch.id, hour);
+  assert.equal(
+    s.f.runtime.ask(turn, { question: "Pause the feed?" }).success,
+    true,
+  );
+  assert.equal(
+    s.f.runtime.ask(turn, { question: "Notify the desk?" }).success,
+    true,
+  );
   t.mock.method(
     Watches.prototype,
     "finished",
@@ -1174,12 +1182,52 @@ test("a run whose settlement failed is settled by the next scheduler check", asy
   );
   s.f.runtime.complete(turn, "failed");
   await untilTaskWorkSettles(s.f, taskId);
-  assert.equal(taskState(s, taskId), "open");
-  s.tick();
   assert.equal(taskState(s, taskId), "done");
+  const turns = s.f.runtime.turns;
+  const decisions = (await s.readThread(home)).decisions.filter(
+    (d) => d.taskId === taskId,
+  );
+  assert.equal(decisions.length, 2);
+  for (const decision of decisions)
+    assert.equal((await answer(s, decision)).status, 409);
+  await settle();
+  assert.equal(s.f.runtime.turns, turns);
+  s.tick();
+  await settle();
+  assert.equal(s.f.runtime.turns, turns);
+  assert.equal(runsOf(s.f, taskId).length, 1);
   assert.deepEqual(outcomes(await s.watch(watch.id)), ["failed"]);
 });
 
+test("a watch run whose failure committed but whose task a crash left open is closed at the next start before any run, so its owed answer never runs", async (t) => {
+  const s = await setup(t);
+  const home = await s.thread("Watch the vendor portal");
+  const watch = await s.create(home, 60);
+  const { turn, taskId } = await s.occur(watch.id, hour);
+  assert.equal(
+    s.f.runtime.ask(turn, { question: "Log in again?" }).success,
+    true,
+  );
+  s.f.runtime.reply(turn, "Waiting on you.");
+  await untilTaskWorkSettles(s.f, taskId);
+  // The answer's run fails before its prompt is handed over.
+  s.f.runtime.refuseNext = true;
+  assert.equal((await answer(s, await s.decision(home, taskId))).status, 200);
+  await until(() => runsOf(s.f, taskId).length === 2);
+  await untilTaskWorkSettles(s.f, taskId);
+  assert.deepEqual(outcomes(await s.watch(watch.id)), ["failed"]);
+  const turns = s.f.runtime.turns;
+  // The process died after the failure committed, before its task was closed.
+  await s.restart(() => {
+    s.f.db.prepare("UPDATE tasks SET state = 'open' WHERE id = ?").run(taskId);
+  });
+  s.tick();
+  await settle();
+  assert.equal(s.f.runtime.turns, turns);
+  assert.equal(runsOf(s.f, taskId).length, 2);
+  assert.equal(taskState(s, taskId), "done");
+  assert.deepEqual(outcomes(await s.watch(watch.id)), ["failed"]);
+});
 test("an answer recorded while a watch run was in flight at a crash never runs: the run fails at the next start and is final", async (t) => {
   const s = await setup(t);
   const home = await s.thread("Watch the invoice queue");

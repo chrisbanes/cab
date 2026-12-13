@@ -238,6 +238,22 @@ export class Watches {
     });
   }
 
+  /**
+   * Closes a failed occurrence's task, in the transaction that records its run's failure, so
+   * no answer or restart can run it again before it settles. Other tasks are left alone; the
+   * rest of settling follows in `finished`.
+   */
+  closeFailed(taskId: string): void {
+    this.db
+      .prepare(
+        `UPDATE tasks SET state = 'done' WHERE id = ? AND state = 'open'
+          AND id IN (SELECT taskId FROM watch_occurrences)
+          AND NOT EXISTS (SELECT 1 FROM runs WHERE taskId = tasks.id AND state IN ('queued','running'))
+          AND (SELECT state FROM runs WHERE taskId = tasks.id ORDER BY rowid DESC LIMIT 1) = 'failed'`,
+      )
+      .run(taskId);
+  }
+
   /** Each home thread with an active watch in a persistent gap: the latest gap to begin. */
   gaps(): Map<string, WatchGap> {
     const gaps = new Map<string, WatchGap>();
