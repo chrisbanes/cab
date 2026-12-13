@@ -114,8 +114,7 @@ jobs:
           name: evidence-${{ matrix.lane }}-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/cab-test-evidence
           retention-days: 3
-          # An allowed empty selection runs no tests and records no evidence.
-          if-no-files-found: warn
+          if-no-files-found: error
   # The legacy suites cover the behaviour ADR-1039 replaces. They run only on a manual
   # dispatch with legacy or webkit set.
   suites:
@@ -135,10 +134,10 @@ jobs:
           - { lane: operator, suite: operator, shard: 2, shards: 4 }
           - { lane: operator, suite: operator, shard: 3, shards: 4 }
           - { lane: operator, suite: operator, shard: 4, shards: 4 }
-          - { lane: service, suite: all, shard: 1, shards: 4, profile: service }
-          - { lane: service, suite: all, shard: 2, shards: 4, profile: service }
-          - { lane: service, suite: all, shard: 3, shards: 4, profile: service }
-          - { lane: service, suite: all, shard: 4, shards: 4, profile: service }
+          - { lane: service, suite: "coordination,execution,sources,delivery,workspaces,operator,operations,infrastructure", shard: 1, shards: 4, profile: service }
+          - { lane: service, suite: "coordination,execution,sources,delivery,workspaces,operator,operations,infrastructure", shard: 2, shards: 4, profile: service }
+          - { lane: service, suite: "coordination,execution,sources,delivery,workspaces,operator,operations,infrastructure", shard: 3, shards: 4, profile: service }
+          - { lane: service, suite: "coordination,execution,sources,delivery,workspaces,operator,operations,infrastructure", shard: 4, shards: 4, profile: service }
     env:
       TEST_PROFILE: ${{ matrix.profile || (inputs.webkit == true && 'all' || 'chromium') }}
     steps:

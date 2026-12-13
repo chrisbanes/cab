@@ -60,7 +60,7 @@ behaviour that only CI exercises, such as WebKit on Linux. With them, `check` al
 requires the `suites` job. It runs nine test jobs. Browser jobs run only the test
 files that register browser cases (`--browser-files-only`): one lane for every suite
 except operator and assistant, and four operator shards. Four service jobs run every
-test file without browser executables, so each non-browser case runs once. Logical
+legacy test file without browser executables, so each non-browser case runs once. Logical
 suites remain separate directories even when they share a CI lane. Runtime retention
 tests are split by terminal events, threads and native input so the expensive
 workloads can run on different service shards.
@@ -134,11 +134,11 @@ browser-dependent cases while retaining service assertions in mixed test files.
 Browser cases use `browserSuite` or `browserTest`; engine-specific cases declare
 their engine. Missing compiled tests, unknown suites/options and empty shards
 fail explicitly. `--allow-empty` lets a selection of no tests pass, with
-`files=0 (no tests yet; allowed by --allow-empty)` on the selection line and, in
-GitHub Actions, a `::notice`. It cannot be combined with `--fixture-preflight` or a
-shard other than `1/1`, and it still fails when the selected suites hold files that
-look like tests but are not discovered, such as `*.spec.ts` or `*.test.tsx`: name
-tests `*.test.ts`. `--suite=all` includes the assistant suite. Each normal test run writes `file-timings.ndjson` in its test evidence
+`files=0 (no tests yet; allowed by --allow-empty)` on the selection line, a
+`manifest.json` evidence record and, in GitHub Actions, a `::notice`. It cannot be
+combined with `--fixture-preflight` or a shard other than `1/1`. With it, the run
+fails whenever the selected suites hold files that look like tests but are not
+discovered, such as `*.spec.ts` or `*.test.tsx`: name tests `*.test.ts`. `--suite=all` includes the assistant suite. Each normal test run writes `file-timings.ndjson` in its test evidence
 directory (set `CAB_TEST_EVIDENCE_DIR` to keep it after the run); CI uploads these with
 the synthetic evidence. Refresh a profile from the evidence of a run, or any of
 its shards, using:

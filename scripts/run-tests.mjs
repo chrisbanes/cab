@@ -479,16 +479,16 @@ export function selectTestFiles(files, options, timings = {}, root = ".") {
           .some((suite) => file.startsWith(`dist/test/${suite}/`))) &&
       (!options.browserFilesOnly || hasBrowserCases(file, root)),
   );
-  if (!selected.length) {
-    if (!options.allowEmpty)
-      throw Error(`No tests selected for suite ${options.suite}`);
+  if (options.allowEmpty) {
     const undiscovered = undiscoveredTestSources(options.suite, root);
     if (undiscovered.length)
       throw Error(
-        `No tests selected for suite ${options.suite}, but these files look like tests and are not discovered (name tests *.test.ts): ${undiscovered.join(", ")}`,
+        `Suite ${options.suite} has files that look like tests but are not discovered (name tests *.test.ts): ${undiscovered.join(", ")}`,
       );
-    return [];
+    if (!selected.length) return [];
   }
+  if (!selected.length)
+    throw Error(`No tests selected for suite ${options.suite}`);
   if (options.shards === 1) return selected;
   const measured = Object.values(timings)
     .filter((value) => Number.isFinite(value) && value > 0)
@@ -736,6 +736,27 @@ async function runSelected(root, operatorCodexHome) {
       process.stdout.write(
         `::notice title=No tests selected::Suite ${options.suite} (${options.profile}${options.browserFilesOnly ? ", browser files only" : ""}) has no tests yet\n`,
       );
+    // CI requires every lane to upload evidence, including one that ran no tests.
+    const directory = await createTestEvidenceDirectory(
+      "test-runner",
+      `${options.suite} ${options.profile} empty selection`,
+    );
+    await writeTestEvidence(
+      directory,
+      "manifest.json",
+      JSON.stringify(
+        {
+          suite: options.suite,
+          profile: options.profile,
+          browserFilesOnly: options.browserFilesOnly,
+          files: 0,
+          allowedEmpty: true,
+        },
+        null,
+        2,
+      ),
+    );
+    process.stdout.write(`Test evidence: ${directory}\n`);
     return;
   }
   if (!files.length) throw Error("No compiled test files found");
