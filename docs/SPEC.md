@@ -1715,7 +1715,27 @@ At every other level a listed call runs without review.
   granular policy with `mcp_elicitations: true` as well as `sandbox_approval: true` (rules, skill
   approval and permission requests stay false), so each call goes to `auto_review`. A thread
   loaded for the other setting is unloaded and resumed once. This is qualified on
-  `codex-cli 0.173.0`. A review of an `mcpToolCall` action is recorded like a command review,
+  `codex-cli 0.173.0`. Only a legacy `managed_config.toml` (its file or its MDM preference)
+  outranks a thread's configuration. Just before each `thread/start` or `thread/resume` of a
+  thread with reviewed connector calls, the reload's included, cab reads Codex's configuration
+  layers (`config/read` with `includeLayers`). It works out each granted server's effective
+  default and per-tool approval mode among the layers that outrank the thread's: where two set a
+  key the higher wins, and a layer from a source cab doesn't know is ranked above and hides
+  nothing. If one of those modes is anything but `prompt`, or such a layer can't be read, cab
+  refuses the turn before that thread request. A Codex conversation archived earlier may
+  already have been restored by then. The refusal is recorded as a definite refusal naming those
+  servers (at most 500 characters of names). A granted server the listing shows without tools,
+  such as one a requirements allowlist switched off, is switched off for the thread and isn't
+  checked. A thread Codex already loaded may keep a server an allowlist disabled later, because
+  Codex doesn't apply new requirements to a loaded session. That server's calls still go to the
+  reviewer. A listing that offers a server or tool named `__proto__` is refused, since cab can't
+  scope that name. A change to the managed layer after that read is not detected, whether it comes
+  before the thread loads or while the thread stays loaded. Managed requirements that forbid
+  `auto_review` or the granular policy make Codex reject the turn's start. A managed layer that
+  re-enables a server, plugin, apps or tool is caught by the check of the thread's servers
+  below. These are checked against the source of `codex-cli 0.177.3`
+  ([record](evidence/2026-12-13-codex-managed-config-connector-review.md)).
+  A review of an `mcpToolCall` action is recorded like a command review,
   with `server/tool` as its subject, the workspace root as its working directory and no exit
   code; one without a target item takes its review id as its target. Its denial offers the
   same advisory overrule, unproven for connector calls too.
