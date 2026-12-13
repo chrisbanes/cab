@@ -61,8 +61,8 @@ interface OccurrenceRow {
   cancelledAt: number | null;
   recovered: number;
   taskState: string;
-  /** Whether any run of its task ever started. */
-  ran: number;
+  /** Whether any run of its task was handed its prompt. */
+  dispatched: number;
   runState: string | null;
   finishedAt: number | null;
 }
@@ -94,18 +94,9 @@ export class Watches {
     return this.options.db;
   }
 
-  /**
-   * Startup, after the runner's recovery: closes the occurrence tasks recovery left finished,
-   * starts every due watch, then checks again every 30 seconds until `stop`.
-   */
+  /** Startup, after the runner's recovery: checks at once, then every 30 seconds until `stop`. */
   start(): void {
     this.stopped = false;
-    for (const { taskId } of this.db
-      .prepare(
-        "SELECT o.taskId FROM watch_occurrences o JOIN tasks t ON t.id = o.taskId WHERE t.state = 'open'",
-      )
-      .all() as { taskId: string }[])
-      this.finished(taskId);
     this.tick();
     this.timer = setInterval(() => this.tick(), tickEveryMs);
     this.timer.unref();
@@ -117,15 +108,26 @@ export class Watches {
   }
 
   /**
-   * Starts one occurrence for each active watch that is due, at its latest slot not after now:
-   * slots missed while the service was stopped or asleep are counted, never replayed. Then
-   * checks every watch's gap, as a pending occurrence overruns with time alone.
+   * Closes every occurrence task whose work is over, as recovery or a failed settlement left
+   * it. Then starts one occurrence for each active watch that is due, at its latest slot not
+   * after now: slots missed while the service was stopped or asleep are counted, never
+   * replayed. Then checks every watch's gap, as a pending occurrence overruns with time alone.
    */
   tick(): void {
     if (this.stopped || !this.options.runner.recovered) return;
     // Called from a timer: a failure is reported, and the next tick tries again.
     try {
       const now = this.options.now();
+      for (const { taskId } of this.db
+        .prepare(
+          "SELECT o.taskId FROM watch_occurrences o JOIN tasks t ON t.id = o.taskId WHERE t.state = 'open'",
+        )
+        .all() as { taskId: string }[])
+        try {
+          this.finished(taskId);
+        } catch {
+          console.warn("cab-assistant: a watch run could not be settled");
+        }
       for (const { id } of this.db
         .prepare(
           "SELECT id FROM watches WHERE state = 'active' AND nextDueAt <= ? ORDER BY nextDueAt, rowid",
@@ -198,10 +200,12 @@ export class Watches {
   }
 
   /**
-   * Closes an occurrence's task once its work is over: a run finished, none is in flight, and
-   * no plain or form decision is open and no answer is owed. A question keeps it open, as
-   * Today shows it. Closing quiet fixes whether it was a recovery; either way the watch's gap
-   * is checked. Repeating it changes nothing, so a replayed dismissal can call it again.
+   * Closes an occurrence's task once its work is over, with no run in flight: at once when its
+   * latest run failed, so a failed occurrence is final and its open decisions are withdrawn;
+   * otherwise once a run finished with no plain or form decision open and no answer owed. A
+   * question keeps a run that succeeded open, as Today shows it. Closing quiet fixes whether
+   * it was a recovery; either way the watch's gap is checked. Repeating it changes nothing,
+   * so a replayed dismissal or the next tick can call it again.
    */
   finished(taskId: string): void {
     const now = this.options.now();
@@ -215,8 +219,9 @@ export class Watches {
           `UPDATE tasks SET state = 'done' WHERE id = ? AND state = 'open'
             AND EXISTS (SELECT 1 FROM runs WHERE taskId = tasks.id)
             AND NOT EXISTS (SELECT 1 FROM runs WHERE taskId = tasks.id AND state IN ('queued','running'))
-            AND NOT EXISTS (SELECT 1 FROM questions WHERE taskId = tasks.id
-              AND ((kind != 'native' AND status = 'open' AND dismissedAt IS NULL) OR (${owedAnswers})))`,
+            AND ((SELECT state FROM runs WHERE taskId = tasks.id ORDER BY rowid DESC LIMIT 1) = 'failed'
+              OR NOT EXISTS (SELECT 1 FROM questions WHERE taskId = tasks.id
+                AND ((kind != 'native' AND status = 'open' AND dismissedAt IS NULL) OR (${owedAnswers}))))`,
         )
         .run(taskId);
       if (closed.changes) {
@@ -340,8 +345,8 @@ export class Watches {
   /**
    * Edits, pauses or resumes a watch at `revision`. A changed interval, or resuming, moves the
    * next slot to one interval after the latest occurrence, or now if that has passed. Pausing
-   * cancels occurrences whose run has not started, so none starts later, as after a restart;
-   * one already started goes on. A gap is kept while paused, unshown, so resuming never
+   * cancels occurrences whose prompt was never handed to the agent, so none starts later, as
+   * after a restart (a queued run then fails before dispatch); one already dispatched goes on. A gap is kept while paused, unshown, so resuming never
    * moves its start.
    */
   async update(
@@ -379,7 +384,8 @@ export class Watches {
               : watch.nextDueAt,
             watchId,
           );
-        if (state === "paused") this.cancelPending(watchId, now, (o) => !o.ran);
+        if (state === "paused")
+          this.cancelPending(watchId, now, (o) => !o.dispatched);
         this.evaluate(watchId, now);
         return { watchId };
       },
@@ -658,7 +664,7 @@ export class Watches {
       .prepare(
         `SELECT o.id, o.occurrenceAt, o.missedSlots, o.intervalMinutes, o.taskId, o.createdAt,
           o.cancelledAt, o.recovered, t.state AS taskState, r.state AS runState, r.finishedAt,
-          r.id IS NOT NULL AS ran
+          EXISTS (SELECT 1 FROM runs WHERE taskId = o.taskId AND dispatchedAt IS NOT NULL) AS dispatched
         FROM watch_occurrences o JOIN tasks t ON t.id = o.taskId
         LEFT JOIN runs r ON r.rowid = (SELECT MAX(rowid) FROM runs WHERE taskId = o.taskId)
         WHERE o.watchId = ? ORDER BY o.occurrenceAt DESC, o.rowid DESC LIMIT ?`,

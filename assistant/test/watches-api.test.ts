@@ -99,11 +99,14 @@ async function setup(t: TestContext) {
           : (json as { error: { code: string } }).error.code,
       };
     },
-    /** The thread's decision its task `taskId` asked. */
-    async decision(threadId: string, taskId: string) {
-      const { decisions } = assistantThreadResponseSchema.parse(
+    async readThread(threadId: string) {
+      return assistantThreadResponseSchema.parse(
         await (await s.get(`/threads/${threadId}`)).json(),
       ).thread;
+    },
+    /** The thread's first decision its task `taskId` asked. */
+    async decision(threadId: string, taskId: string) {
+      const { decisions } = await s.readThread(threadId);
       return decisions.find((d) => d.taskId === taskId)!;
     },
     async inbox() {
@@ -135,6 +138,46 @@ function quoted(prompt: string, threadId: string) {
   return line === undefined
     ? undefined
     : (JSON.parse(line) as { lifetime?: string });
+}
+
+/** Answers a plain decision as it was last read. */
+const answer = (
+  s: Awaited<ReturnType<typeof setup>>,
+  decision: { id: string; revision: number },
+) =>
+  s.post(`/decisions/${decision.id}/answer`, {
+    expectedRevision: decision.revision,
+    answers: { answer: { optionIds: [], text: "Yes" } },
+  });
+
+const taskState = (s: Awaited<ReturnType<typeof setup>>, taskId: string) =>
+  (
+    s.f.db.prepare("SELECT state FROM tasks WHERE id = ?").get(taskId) as {
+      state: string;
+    }
+  ).state;
+
+/** Lets any run a tick could have started begin. */
+const settle = () => new Promise((resolve) => setTimeout(resolve, 50));
+
+/** Holds a turn just before its prompt is handed over, until released. */
+function gate() {
+  let arrive = () => {};
+  let release = () => {};
+  const reached = new Promise<void>((resolve) => {
+    arrive = resolve;
+  });
+  const opened = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return {
+    reached,
+    release,
+    wait: () => {
+      arrive();
+      return opened;
+    },
+  };
 }
 
 test("a watch is created by the operator, inspected, edited, paused, resumed and removed, keeping its history", async (t) => {
@@ -790,7 +833,29 @@ test("pausing cancels an occurrence whose run never started, so a restart starts
   assert.deepEqual(outcomes(await s.watch(watch.id)), ["cancelled"]);
 });
 
-test("a failed occurrence with an open decision is history: it cannot be cancelled, and removal closes it failed so no answer or restart runs it again", async (t) => {
+test("pausing cancels an occurrence whose run started but was never handed its prompt, which then never reaches the agent", async (t) => {
+  const s = await setup(t);
+  const home = await s.thread("Watch the mailing list");
+  const watch = await s.create(home, 60);
+  const held = gate();
+  s.f.runtime.beforeDispatch = held.wait;
+  s.advance(hour);
+  s.tick();
+  await held.reached;
+  const waiting = await s.watch(watch.id);
+  assert.deepEqual(outcomes(waiting), ["pending"]);
+  const paused = await s.command(`/watches/${watch.id}`, {
+    revision: waiting.revision,
+    state: "paused",
+  });
+  assert.deepEqual(outcomes(paused.watch!), ["cancelled"]);
+  held.release();
+  await untilTaskWorkSettles(s.f, waiting.occurrences[0]!.taskId);
+  assert.equal(s.f.runtime.turns, 1);
+  assert.deepEqual(outcomes(await s.watch(watch.id)), ["cancelled"]);
+});
+
+test("a failed occurrence closes at once: its decisions are withdrawn, an answer owed it never runs, and removal leaves it failed", async (t) => {
   const s = await setup(t);
   const home = await s.thread("Watch the certificates");
   const watch = await s.create(home, 60);
@@ -800,38 +865,51 @@ test("a failed occurrence with an open decision is history: it cannot be cancell
     s.f.runtime.ask(turn, { question: "Which certificate first?" }).success,
     true,
   );
+  // One is answered while the turn runs: owed to the agent, but no agent can take it now.
+  const owed = await s.decision(home, taskId);
+  assert.equal((await answer(s, owed)).status, 200);
+  await s.f.configure({});
   s.f.runtime.complete(turn, "failed");
   await untilTaskWorkSettles(s.f, taskId);
   const failed = await s.watch(watch.id);
   assert.deepEqual(outcomes(failed), ["failed"]);
+  assert.equal(taskState(s, taskId), "done");
+  const [open] = (await s.readThread(home)).decisions.filter(
+    (d) => d.taskId === taskId && d.id !== owed.id,
+  );
+  assert.equal(open?.status, "withdrawn");
+  assert.equal((await answer(s, open!)).status, 409);
   const cancel = await s.command(
     `/watches/${watch.id}/occurrences/${failed.occurrences[0]!.id}/cancel`,
     {},
   );
   assert.deepEqual([cancel.status, cancel.code], [409, "conflict"]);
 
-  // One answer is recorded while no agent can take it: it is owed at the next start.
-  const { decisions } = assistantThreadResponseSchema.parse(
-    await (await s.get(`/threads/${home}`)).json(),
-  ).thread;
-  const [owed, open] = decisions.filter((d) => d.taskId === taskId);
-  await s.f.configure({});
-  const answer = (id: string, revision: number) =>
-    s.post(`/decisions/${id}/answer`, {
-      expectedRevision: revision,
-      answers: { answer: { optionIds: [], text: "Yes" } },
-    });
-  assert.equal((await answer(owed!.id, owed!.revision)).status, 200);
-
+  await s.f.configure({ agent: { runtime: "claude" } });
+  s.tick();
   const removed = await s.command(`/watches/${watch.id}/remove`, {
     revision: failed.revision,
   });
   assert.deepEqual(outcomes(removed.watch!), ["failed"]);
-  assert.equal((await answer(open!.id, open!.revision)).status, 409);
+  await settle();
+  assert.equal(s.f.runtime.turns, 2);
+  assert.equal(runsOf(s.f, taskId).length, 1);
+});
+
+test("a failed occurrence with an answer owed starts no turn after a restart", async (t) => {
+  const s = await setup(t);
+  const home = await s.thread("Watch the domain renewals");
+  const watch = await s.create(home, 60);
+  const { turn, taskId } = await s.occur(watch.id, hour);
+  assert.equal(s.f.runtime.ask(turn, { question: "Renew now?" }).success, true);
+  assert.equal((await answer(s, await s.decision(home, taskId))).status, 200);
+  await s.f.configure({});
+  s.f.runtime.complete(turn, "failed");
+  await untilTaskWorkSettles(s.f, taskId);
   await s.f.configure({ agent: { runtime: "claude" } });
   await s.restart();
   s.tick();
-  await new Promise((resolve) => setTimeout(resolve, 50));
+  await settle();
   assert.equal(s.f.runtime.turns, 2);
   assert.equal(runsOf(s.f, taskId).length, 1);
   assert.deepEqual(outcomes(await s.watch(watch.id)), ["failed"]);
@@ -870,28 +948,25 @@ test("a quiet occurrence after unsuccessful ones is a recovery, even with a pend
   );
 });
 
-test("an occurrence keeps every attempt: a failed turn stays listed after the answer's turn succeeds", async (t) => {
+test("an occurrence keeps every attempt: a run that succeeded stays listed after its answer's run fails, which is final", async (t) => {
   const s = await setup(t);
   const home = await s.thread("Watch the renewals");
   const watch = await s.create(home, 60);
   const { turn, taskId } = await s.occur(watch.id, hour);
   assert.equal(s.f.runtime.ask(turn, { question: "Renew now?" }).success, true);
-  s.f.runtime.complete(turn, "failed");
+  s.f.runtime.reply(turn, "Waiting on you.");
   await untilTaskWorkSettles(s.f, taskId);
-  const decision = await s.decision(home, taskId);
-  const answered = await s.post(`/decisions/${decision.id}/answer`, {
-    expectedRevision: decision.revision,
-    answers: { answer: { optionIds: [], text: "Yes" } },
-  });
-  assert.equal(answered.status, 200);
+  assert.equal((await answer(s, await s.decision(home, taskId))).status, 200);
   await until(() => s.f.runtime.turns === turn + 1);
-  s.f.runtime.reply(turn + 1, "Renewed.");
+  s.f.runtime.complete(turn + 1, "failed");
   await untilTaskWorkSettles(s.f, taskId);
+  s.tick();
   const [occurrence] = (await s.watch(watch.id)).occurrences;
-  assert.equal(occurrence?.outcome, "quiet");
+  assert.equal(occurrence?.outcome, "failed");
+  assert.equal(taskState(s, taskId), "done");
   assert.deepEqual(
     occurrence?.attempts.map((a) => a.state),
-    ["failed", "done"],
+    ["done", "failed"],
   );
   const listed = assistantWatchListResponseSchema.parse(
     await (await s.get("/watches")).json(),
@@ -940,7 +1015,7 @@ test("a held gap never moves: an older occurrence settling quiet after newer fai
   );
 });
 
-test("a held gap never moves while its third failure's answer runs and fails again", async (t) => {
+test("a held gap never moves: the third failure's decision is withdrawn, so answering it starts nothing", async (t) => {
   const s = await setup(t);
   const home = await s.thread("Watch the payroll export");
   const watch = await s.create(home, 60);
@@ -959,27 +1034,60 @@ test("a held gap never moves while its third failure's answer runs and fails aga
   assert.equal((await s.post(`/threads/${home}/archive`, {})).status, 200);
 
   s.advance(minute);
-  const decision = await s.decision(home, taskId);
-  const answered = await s.post(`/decisions/${decision.id}/answer`, {
-    expectedRevision: decision.revision,
-    answers: { answer: { optionIds: [], text: "Yes" } },
-  });
-  assert.equal(answered.status, 200);
-  await until(() => s.f.runtime.turns === turn + 1);
-  const running = await s.watch(watch.id);
-  assert.equal(running.occurrences[0]?.outcome, "pending");
-  assert.equal(running.gap?.since, gapped.gap?.since);
+  assert.equal((await answer(s, await s.decision(home, taskId))).status, 409);
+  s.tick();
+  await settle();
+  assert.equal(s.f.runtime.turns, turn);
+  const held = await s.watch(watch.id);
+  assert.equal(held.gap?.since, gapped.gap?.since);
+  assert.deepEqual(outcomes(held), ["failed", "failed", "failed"]);
   assert.ok(!(await visible()).includes(home));
+});
 
+test("a held gap never moves while failures that asked decisions come under edited intervals and their answers are refused", async (t) => {
+  const s = await setup(t);
+  const home = await s.thread("Watch the ticket queue");
+  const watch = await s.create(home, 60);
+  const visible = async () => (await s.inbox()).map((row) => row.threadId);
+  const quiet = await s.occur(watch.id, hour);
+  s.f.runtime.reply(quiet.turn, "Queue is empty.");
+  await untilTaskWorkSettles(s.f, quiet.taskId);
+  const asked: string[] = [];
+  for (const [ms, next] of [
+    [hour, 30],
+    [30 * minute, 5],
+    [5 * minute, undefined],
+  ] as const) {
+    const { turn, taskId } = await s.occur(watch.id, ms);
+    assert.equal(
+      s.f.runtime.ask(turn, { question: "Escalate the oldest ticket?" })
+        .success,
+      true,
+    );
+    s.f.runtime.complete(turn, "failed");
+    await untilTaskWorkSettles(s.f, taskId);
+    asked.push(taskId);
+    if (next !== undefined) {
+      const edited = await s.command(`/watches/${watch.id}`, {
+        revision: (await s.watch(watch.id)).revision,
+        intervalMinutes: next,
+      });
+      assert.equal(edited.status, 200);
+    }
+  }
+  const gapped = await s.watch(watch.id);
+  assert.deepEqual(outcomes(gapped), ["failed", "failed", "failed", "quiet"]);
+  assert.equal(gapped.gap?.since, s.now);
+  assert.equal((await s.post(`/threads/${home}/archive`, {})).status, 200);
+
+  const turns = s.f.runtime.turns;
   s.advance(minute);
-  s.f.runtime.complete(turn + 1, "failed");
-  await untilTaskWorkSettles(s.f, taskId);
-  const failed = await s.watch(watch.id);
-  assert.equal(failed.gap?.since, gapped.gap?.since);
-  assert.deepEqual(
-    failed.occurrences[0]?.attempts.map((a) => a.state),
-    ["failed", "failed"],
-  );
+  for (const taskId of asked)
+    assert.equal((await answer(s, await s.decision(home, taskId))).status, 409);
+  s.tick();
+  await settle();
+  assert.equal(s.f.runtime.turns, turns);
+  assert.equal((await s.watch(watch.id)).gap?.since, gapped.gap?.since);
   assert.ok(!(await visible()).includes(home));
 });
 
@@ -1049,4 +1157,25 @@ test("a dismissal replayed after a failure past its commit settles the watch run
   assert.deepEqual(outcomes(await s.watch(watch.id)), ["pending"]);
   assert.equal((await s.post(path, body)).status, 200);
   assert.deepEqual(outcomes(await s.watch(watch.id)), ["quiet"]);
+});
+
+test("a run whose settlement failed is settled by the next scheduler check", async (t) => {
+  const s = await setup(t);
+  const home = await s.thread("Watch the price feed");
+  const watch = await s.create(home, 60);
+  const { turn, taskId } = await s.occur(watch.id, hour);
+  t.mock.method(
+    Watches.prototype,
+    "finished",
+    () => {
+      throw new Error("Injected failure");
+    },
+    { times: 1 },
+  );
+  s.f.runtime.complete(turn, "failed");
+  await untilTaskWorkSettles(s.f, taskId);
+  assert.equal(taskState(s, taskId), "open");
+  s.tick();
+  assert.equal(taskState(s, taskId), "done");
+  assert.deepEqual(outcomes(await s.watch(watch.id)), ["failed"]);
 });

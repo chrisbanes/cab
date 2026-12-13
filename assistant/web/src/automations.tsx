@@ -325,6 +325,13 @@ export function WatchCreate({
   );
   const [sending, setSending] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   if (!threadId)
     return (
       <p className="body">
@@ -353,30 +360,38 @@ export function WatchCreate({
     setDraft({ ...draft, sent });
     setSending(true);
     setNotice(null);
+    let result: { watchId: string } | { code: string };
     try {
       const { watch } = await client.createWatch(
         { ...sent, homeThreadId: threadId },
         session.csrfToken,
       );
-      saveCreateDraft(key, null);
-      onCreated(watch.id);
+      result = { watchId: watch.id };
     } catch (error) {
-      const code =
-        error instanceof ClientError ? error.code : "command-outcome-unknown";
-      if (noCommitCodes.has(code)) {
-        update({
-          instruction: sent.instruction,
-          intervalMinutes: draft.intervalMinutes,
-        });
-        setNotice(
-          code === "not-found"
-            ? "That thread no longer exists."
-            : "The watch was not created. Check the fields and try again.",
-        );
-      } else setNotice(unconfirmedNotice);
-    } finally {
-      setSending(false);
+      result = {
+        code:
+          error instanceof ClientError ? error.code : "command-outcome-unknown",
+      };
     }
+    // Left before the answer: the request stays stored, so returning offers Retry.
+    if (!mounted.current) return;
+    setSending(false);
+    // An answer settles only its own request, not one discarded or replaced meanwhile.
+    if (loadCreateDraft(key).sent?.commandId !== sent.commandId) return;
+    if ("watchId" in result) {
+      saveCreateDraft(key, null);
+      onCreated(result.watchId);
+    } else if (noCommitCodes.has(result.code)) {
+      update({
+        instruction: sent.instruction,
+        intervalMinutes: draft.intervalMinutes,
+      });
+      setNotice(
+        result.code === "not-found"
+          ? "That thread no longer exists."
+          : "The watch was not created. Check the fields and try again.",
+      );
+    } else setNotice(unconfirmedNotice);
   };
   const unconfirmed = draft.sent !== undefined;
   const shownNotice = notice ?? (unconfirmed ? unconfirmedNotice : null);
@@ -463,6 +478,8 @@ export function WatchDetail({
     return () => clearInterval(timer);
   }, [poll]);
   const command = useCommand(() => void refresh());
+  // Bumped only when the operator's own save succeeds, so the form keeps typed text otherwise.
+  const [saves, setSaves] = useState(0);
   const confirm = useRef<HTMLDialogElement>(null);
   const removeButton = useRef<HTMLButtonElement>(null);
   const watch = state.data?.watch;
@@ -523,8 +540,8 @@ export function WatchDetail({
         </p>
         {watch.gap && (
           <Alert variant="destructive">
-            This watch hasn't succeeded since {when(watch.gap.since)}. Its
-            failed runs are listed below.
+            This watch hasn't succeeded since {when(watch.gap.since)}. Its runs
+            that failed or overran are listed below.
           </Alert>
         )}
         {removed && watch.removedAt !== null && (
@@ -539,10 +556,20 @@ export function WatchDetail({
         <section className="watch-controls" aria-labelledby="watch-edit">
           <h2 id="watch-edit">Edit</h2>
           <WatchEdit
-            key={watch.revision}
+            key={saves}
             watch={watch}
             busy={command.busy}
-            onSave={(change) => update(change, "Couldn't save.")}
+            onSave={(change) =>
+              command.run(async (commandId) => {
+                const saved = await client.updateWatch(
+                  watch.id,
+                  { commandId, revision: watch.revision, ...change },
+                  session.csrfToken,
+                );
+                setSaves((n) => n + 1);
+                return saved;
+              }, "Couldn't save.")
+            }
           />
           <div className="decision-actions">
             <Button
@@ -661,7 +688,45 @@ export function WatchDetail({
   );
 }
 
-/** The edit form, reset whenever the watch's revision changes. */
+/** What the operator typed in the edit form; a field not typed in shows the watch's own. */
+interface WatchEdited {
+  instruction?: string;
+  intervalMinutes?: string;
+}
+
+/**
+ * The change a save sends: only fields typed and different from the watch as now shown, so
+ * a poll that changes what is shown never sends text the operator did not type. A withheld
+ * instruction is replaced only by non-blank text. Null when a typed field is invalid.
+ */
+function watchEditChange(
+  watch: Pick<AssistantWatch, "instruction" | "intervalMinutes">,
+  edited: WatchEdited,
+): { instruction?: string; intervalMinutes?: number } | null {
+  const minutes =
+    edited.intervalMinutes === undefined
+      ? watch.intervalMinutes
+      : validInterval(edited.intervalMinutes);
+  if (minutes === null) return null;
+  const instruction = edited.instruction;
+  if (
+    instruction !== undefined &&
+    watch.instruction !== null &&
+    !instruction.trim()
+  )
+    return null;
+  const replaced =
+    instruction !== undefined &&
+    (watch.instruction === null
+      ? instruction.trim() !== ""
+      : instruction !== watch.instruction);
+  return {
+    ...(replaced ? { instruction } : {}),
+    ...(minutes !== watch.intervalMinutes ? { intervalMinutes: minutes } : {}),
+  };
+}
+
+/** The edit form: keeps typed text until the operator's own save succeeds. */
 function WatchEdit({
   watch,
   busy,
@@ -671,46 +736,41 @@ function WatchEdit({
   busy: boolean;
   onSave: (change: { instruction?: string; intervalMinutes?: number }) => void;
 }) {
-  const [fields, setFields] = useState({
-    instruction: watch.instruction ?? "",
-    intervalMinutes: String(watch.intervalMinutes),
-  });
-  const minutes = validInterval(fields.intervalMinutes);
+  const [edited, setEdited] = useState<WatchEdited>({});
   const withheld = watch.instruction === null;
-  // A withheld instruction is replaced only by text typed for it; the schedule saves on its own.
-  const replaced = withheld
-    ? fields.instruction.trim() !== ""
-    : fields.instruction !== watch.instruction;
-  const change = {
-    ...(replaced ? { instruction: fields.instruction } : {}),
-    ...(minutes !== null && minutes !== watch.intervalMinutes
-      ? { intervalMinutes: minutes }
-      : {}),
-  };
+  const change = watchEditChange(watch, edited);
+  const changed = change !== null && Object.keys(change).length > 0;
   return (
     <form
       className="watch-form"
       onSubmit={(event) => {
         event.preventDefault();
-        if (!busy && Object.keys(change).length) onSave(change);
+        if (!busy && change && changed) onSave(change);
       }}
     >
       <WatchFields
-        {...fields}
+        instruction={edited.instruction ?? watch.instruction ?? ""}
+        intervalMinutes={
+          edited.intervalMinutes ?? String(watch.intervalMinutes)
+        }
         disabled={busy}
         withheld={withheld}
-        onChange={setFields}
+        onChange={(fields) =>
+          setEdited((prior) => ({
+            ...prior,
+            ...(fields.instruction !==
+            (prior.instruction ?? watch.instruction ?? "")
+              ? { instruction: fields.instruction }
+              : {}),
+            ...(fields.intervalMinutes !==
+            (prior.intervalMinutes ?? String(watch.intervalMinutes))
+              ? { intervalMinutes: fields.intervalMinutes }
+              : {}),
+          }))
+        }
       />
       <div className="decision-actions">
-        <Button
-          type="submit"
-          disabled={
-            busy ||
-            (!withheld && !fields.instruction.trim()) ||
-            minutes === null ||
-            !Object.keys(change).length
-          }
-        >
+        <Button type="submit" disabled={busy || !changed}>
           Save
         </Button>
       </div>

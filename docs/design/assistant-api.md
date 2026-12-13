@@ -202,15 +202,19 @@ context (see [Context](#context)). The occurrence, its task and message and the 
 `nextDueAt` commit in one transaction keyed by watch and slot, so a restart or a second
 check never runs a slot twice. A run in flight when the service stops is `failed` at the
 next start, as any run is; the next slot is its recovery, and a failed occurrence is not
-retried. Once a run finishes, or its last open plain or form decision is dismissed, with
-no decision open, no answer owed and no run in flight, the occurrence's task closes as
-`done`. Its task carries `watchId` in the home thread's `tasks`. An occurrence's `outcome` is derived on every read: `cancelled`
+retried. A failed occurrence is final: once its latest run has failed and no run is in
+flight, its task closes as `done` at once, its open decisions are withdrawn (answering one
+is `409 conflict`) and an answer still owed to it never runs. Otherwise, once a run
+finishes, or its last open plain or form decision is dismissed, with no decision open, no
+answer owed and no run in flight, the task closes as `done`. An answer recorded while a run
+is in flight is carried by the next run, and the occurrence stays `pending` meanwhile. The
+service also closes any occurrence task left open with its work over at every scheduler
+check. Its task carries `watchId` in the home thread's `tasks`. An occurrence's `outcome` is derived on every read: `cancelled`
 once its task is, `failed` when its latest run failed, `quiet` once its latest run is
 `done` and its task closed, and `pending` otherwise, including while a decision it asked
-is open. A watch's question is a decision like any other and follows Today's rules: while
-the watch is not removed, answering a failed occurrence's decision runs its task again.
-`attempts` lists every run of the occurrence's task, so a failed attempt stays listed after
-a later one succeeds. `recovered` marks a quiet occurrence whose nearest older occurrence
+is open. A watch's question is a decision like any other and follows Today's rules.
+`attempts` lists every run of the occurrence's task, so an earlier attempt stays listed
+whatever its latest run did. `recovered` marks a quiet occurrence whose nearest older occurrence
 that was quiet or unsuccessful (see Gaps) was unsuccessful; it is fixed when the occurrence
 settles quiet, and later events never change it.
 
@@ -240,11 +244,12 @@ still hides it. A gap sends no push alert.
 
 **Commands.** Edits, pauses (`state: "paused"`) and resumes (`state: "active"`) carry the
 `revision` last read and at least one change; a stale revision, or a removed watch, is
-`409 conflict`. Pausing cancels occurrences whose run never started (as when no agent is
-configured), so none starts later after a restart; one already running goes on. Removing is
-final: the watch never runs again, its pending occurrences are cancelled, and any other
-occurrence task still open, as a failed one with an open decision, closes with its outcome
-kept, so its decisions are withdrawn and no answer, owed answer or restart runs it again.
+`409 conflict`. Pausing cancels occurrences whose prompt was never handed to the agent (as
+when no agent is configured, or a run is still being set up), so none starts later after a
+restart and a run already started then fails before dispatch; one already dispatched goes
+on. Removing is final: the watch never runs again, its pending occurrences are cancelled,
+and any other occurrence task still open closes with its outcome kept, so its decisions are
+withdrawn and no answer, owed answer or restart runs it again.
 Every occurrence, task and message is kept; pause and resume are the reversible control.
 Cancelling an occurrence closes its task as `cancelled`; only a pending occurrence can be
 cancelled, and a failed or quiet one is `409 conflict`, so cancelling or removing never

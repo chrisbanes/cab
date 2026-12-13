@@ -168,6 +168,135 @@ test("a watch created as the session ends keeps its request, which replays once 
   assert.equal(watches(), 1);
 });
 
+test("a create answered after the form was left and its request discarded leaves the new draft and the page alone", async (t, browser) => {
+  const { f, web, page } = await signedInPage(t, browser);
+  const home = await start(f, "Watch the ferry timetable");
+  const path = `/automations/new?thread=${home}`;
+  await page.goto(web.origin + path);
+  await page.getByLabel("Instruction").fill("Check the ferry timetable");
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let answered = () => {};
+  const done = new Promise<void>((resolve) => {
+    answered = resolve;
+  });
+  await page.route("**/api/assistant/v1/watches", async (route) => {
+    if (route.request().method() !== "POST") return route.continue();
+    const response = await route.fetch();
+    await held;
+    await route.fulfill({ response });
+    answered();
+  });
+  const sent = page.waitForRequest(
+    (r) =>
+      r.url().endsWith("/api/assistant/v1/watches") && r.method() === "POST",
+  );
+  await page.getByRole("button", { name: "Create watch" }).click();
+  await sent;
+  await page
+    .getByRole("navigation", { name: "Main" })
+    .getByRole("link", { name: "Automations" })
+    .click();
+  await page.getByRole("heading", { level: 1, name: "Automations" }).waitFor();
+  await page.goBack();
+  await page.getByRole("button", { name: "Discard" }).click();
+  await page.getByLabel("Instruction").fill("Check the ferry fares");
+  release();
+  await done;
+  await page.getByRole("button", { name: "Create watch" }).waitFor();
+  assert.equal(
+    await page.getByLabel("Instruction").inputValue(),
+    "Check the ferry fares",
+  );
+  assert.equal(new URL(page.url()).pathname, "/automations/new");
+});
+
+test("a schedule edit sends only what was typed, even after a poll changed the shown instruction", async (t, browser) => {
+  const { f, web, page } = await signedInPage(t, browser);
+  const home = await start(f, "Watch the key rotation");
+  await f.secret("vault-7731");
+  const { response } = await f.service.watches.create(
+    {
+      commandId: randomUUID(),
+      homeThreadId: home,
+      instruction: "Rotate vault-7731 if it is older than a month",
+      intervalMinutes: 60,
+    },
+    f.service.access(),
+    () => {},
+  );
+  await page.clock.install();
+  await page.goto(`${web.origin}/automations/${response.watch.id}`);
+  const instruction = page.getByLabel("Instruction");
+  await page
+    .getByRole("region", { name: "Watch" })
+    .getByText("Rotate [redacted] if it is older than a month")
+    .waitFor();
+  // The secret is no longer excluded: the next poll shows the whole instruction.
+  await f.secret();
+  await page.clock.runFor(5000);
+  await page
+    .getByRole("region", { name: "Watch" })
+    .getByText("Rotate vault-7731 if it is older than a month")
+    .waitFor();
+  assert.equal(
+    await instruction.inputValue(),
+    "Rotate vault-7731 if it is older than a month",
+  );
+  await page.getByLabel("Run every (minutes)").fill("30");
+  const saved = page.waitForRequest(
+    (r) =>
+      r.url().endsWith(`/watches/${response.watch.id}`) &&
+      r.method() === "POST",
+  );
+  await page.getByRole("button", { name: "Save" }).click();
+  const body = JSON.parse((await saved).postData() ?? "{}");
+  assert.equal(body.intervalMinutes, 30);
+  assert.equal("instruction" in body, false);
+  await page
+    .getByRole("region", { name: "Watch" })
+    .getByText("Every 30 minutes")
+    .waitFor();
+  assert.equal(
+    (
+      f.db.prepare("SELECT instruction FROM watches").get() as {
+        instruction: string;
+      }
+    ).instruction,
+    "Rotate vault-7731 if it is older than a month",
+  );
+});
+
+test("an instruction typed but not saved survives pausing the watch", async (t, browser) => {
+  const { f, web, page } = await signedInPage(t, browser);
+  const home = await start(f, "Watch the newsletter");
+  const { response } = await f.service.watches.create(
+    {
+      commandId: randomUUID(),
+      homeThreadId: home,
+      instruction: "Check the newsletter queue",
+      intervalMinutes: 60,
+    },
+    f.service.access(),
+    () => {},
+  );
+  await page.goto(`${web.origin}/automations/${response.watch.id}`);
+  const instruction = page.getByLabel("Instruction");
+  await instruction.fill("Check the newsletter queue and bounces");
+  await page.getByRole("button", { name: "Pause" }).click();
+  await page.getByRole("button", { name: "Resume" }).waitFor();
+  await page
+    .getByRole("region", { name: "Watch" })
+    .getByText("Paused", { exact: true })
+    .waitFor();
+  assert.equal(
+    await instruction.inputValue(),
+    "Check the newsletter queue and bounces",
+  );
+});
+
 test("a watch whose instruction can't be shown keeps it on a schedule edit and takes a typed replacement", async (t, browser) => {
   const { f, web, page } = await signedInPage(t, browser);
   const home = await start(f, "Watch the mailing list");
