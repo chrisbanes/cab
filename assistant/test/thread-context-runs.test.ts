@@ -74,6 +74,16 @@ async function nextRun(
   }: { between?: () => Promise<unknown>; restart?: boolean } = {},
 ) {
   const before = inputs(f, taskId).length;
+  const turn = await answerWhileRunning(f, taskId);
+  await between?.();
+  if (restart) await f.reopen();
+  else f.runtime.complete(turn);
+  await until(() => inputs(f, taskId).length === before + 1);
+  return latest(f, taskId);
+}
+
+/** The agent asks in the task's current turn and the operator answers; returns that turn. */
+async function answerWhileRunning(f: Fixture, taskId: string) {
   const turn = latest(f, taskId).n;
   assert.equal(f.runtime.ask(turn, { question: "Which day?" }).success, true);
   const decision = (
@@ -90,11 +100,7 @@ async function nextRun(
     f.service.access(),
     () => {},
   );
-  await between?.();
-  if (restart) await f.reopen();
-  else f.runtime.complete(turn);
-  await until(() => inputs(f, taskId).length === before + 1);
-  return latest(f, taskId);
+  return turn;
 }
 
 /** The context block's lines and the request after it. */
@@ -435,6 +441,7 @@ test("a revoked link is gone from the next run and the next after a restart, and
       ),
     );
     assert.ok(run.prompt.includes(`- ${contextRules[2]}`));
+    assert.ok(run.prompt.includes(`- ${contextRules[3]}`));
   }
   assert.deepEqual(
     (await f.service.assistant.read(trip.threadId, f.service.access())).thread
@@ -776,4 +783,130 @@ test("links to one thread both ways report usability by the lifetime runs quote 
   const [quoted] = parsed(run.prompt).quoted;
   assert.equal(quoted?.lifetime, "thread");
   assert.equal(quoted?.messagesNewestFirst?.length, 1);
+});
+
+/**
+ * Holds the runner's next run between its schedule and its start, before it creates the
+ * workspace. `release` lets it go on.
+ */
+function holdNextRun(f: Fixture) {
+  const runner = runnerOf(f) as unknown as {
+    execute: (...args: unknown[]) => Promise<void>;
+  };
+  const execute = runner.execute.bind(runner);
+  let held = false;
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  runner.execute = async (...args) => {
+    runner.execute = execute;
+    held = true;
+    await gate;
+    return execute(...args);
+  };
+  return { held: () => held, release };
+}
+
+const lastRun = (f: Fixture, taskId: string) =>
+  ({
+    ...f.db
+      .prepare(
+        "SELECT state, prompt, dispatchedAt FROM runs WHERE taskId = ? ORDER BY rowid DESC LIMIT 1",
+      )
+      .get(taskId),
+  }) as { state: string; prompt: string; dispatchedAt: number | null };
+
+test("a link revoked and a value made private after a run is scheduled and before it starts are not given to it", async (t) => {
+  const f = await createFixture(t);
+  const budget = await thread(f, "Budget card PIN vault-5521", {
+    reply: "Stored.",
+  });
+  const errands = await thread(f, "Errands: pick up the passports", {
+    reply: "Noted.",
+  });
+  const trip = await thread(f, "Plan the holiday", {
+    context: [
+      { threadId: budget.threadId, lifetime: "thread" },
+      { threadId: errands.threadId, lifetime: "request" },
+    ],
+  });
+  const first = latest(f, trip.taskId).prompt;
+  assert.deepEqual(quotedIds(first), [budget.threadId, errands.threadId]);
+  assert.ok(first.includes("vault-5521"));
+  const [, errandsLink] = (
+    await f.service.assistant.read(trip.threadId, f.service.access())
+  ).thread.context.links;
+  assert.ok(errandsLink);
+
+  const run = await nextRun(f, trip.taskId, {
+    between: async () => {
+      const hold = holdNextRun(f);
+      void (async () => {
+        await until(hold.held);
+        assert.equal(lastRun(f, trip.taskId).state, "queued");
+        await f.service.assistant.unlink(
+          trip.threadId,
+          errandsLink.id,
+          { commandId: randomUUID() },
+          f.service.access(),
+          () => {},
+        );
+        await f.secret("vault-5521");
+        hold.release();
+      })();
+    },
+  });
+  assert.deepEqual(quotedIds(run.prompt), [budget.threadId]);
+  assert.ok(!run.prompt.includes("passports"));
+  assert.ok(!run.prompt.includes("vault-5521"));
+  assert.match(
+    parsed(run.prompt).request,
+    /^The operator answered your question:\n\n.*Friday/s,
+  );
+  assert.equal(lastRun(f, trip.taskId).prompt, run.prompt);
+});
+
+test("a run whose task closes after it is scheduled fails before it starts, with nothing sent", async (t) => {
+  const f = await createFixture(t);
+  const { taskId } = await thread(f, "Plan the trip");
+  const turns = f.runtime.turns;
+  const turn = await answerWhileRunning(f, taskId);
+  const hold = holdNextRun(f);
+  f.runtime.complete(turn);
+  await until(hold.held);
+  f.db.prepare("UPDATE tasks SET state = 'done' WHERE id = ?").run(taskId);
+  hold.release();
+  await untilTaskWorkSettles(f, taskId);
+  assert.equal(f.runtime.turns, turns);
+  const { state, dispatchedAt } = lastRun(f, taskId);
+  assert.deepEqual(
+    { state, dispatchedAt },
+    { state: "failed", dispatchedAt: null },
+  );
+});
+
+test("a wiki that is, holds or lies in the data directory is unavailable and not given to runs", async (t) => {
+  const f = await createFixture(t);
+  const data = await realpath(f.dataDir);
+  const inside = join(data, "wiki");
+  await mkdir(inside);
+  const { threadId, taskId } = await thread(f, "Plan the trip");
+  for (const wiki of [data, inside, join(data, "..")]) {
+    const run = await nextRun(f, taskId, {
+      between: () => f.configure({ agent: { runtime: "claude" }, wiki }),
+    });
+    assert.match(
+      run.prompt,
+      new RegExp(
+        `^<cab-context>\\nWiki: ${JSON.stringify(wiki).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} cannot be read for this run; do not use it\\.\\n`,
+      ),
+    );
+    assert.equal(run.wiki, undefined);
+    assert.equal(
+      (await f.service.assistant.read(threadId, f.service.access())).thread
+        .context.wiki.status,
+      "unavailable",
+    );
+  }
 });

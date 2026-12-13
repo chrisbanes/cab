@@ -86,7 +86,7 @@ because Claude Code's subprocess scrub strips them, as in the legacy service.
 `wiki` is optional: a directory every run may read in place and must not change. Each run
 resolves it to its real path and checks that it is a readable directory; a real path with
 a glob or rule character (`*?[]{}()!\`) is reported unavailable, so rename such a
-directory. Claude gets it as an additional directory with its Edit and Write tools denied
+directory. A wiki that is, holds or lies in the data directory is unavailable too. Claude gets it as an additional directory with its Edit and Write tools denied
 there and its sandboxed commands denied writing there; they still write only to the task's
 workspace and its temporary base. Codex's workspace-write sandbox already reads anywhere and writes only
 to the workspace. cab adds no other enforcement. The server listens on 127.0.0.1 only;
