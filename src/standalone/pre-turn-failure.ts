@@ -18,14 +18,14 @@ export class McpGrantRefusedError extends Error {
 
 /**
  * cab refused a thread with reviewed connector calls: Codex configuration that outranks the
- * thread's own (a legacy `managed_config.toml`) sets a granted server's approval mode, so its
- * calls could skip the reviewer. No thread request was sent. Recorded like a grant refusal.
+ * thread's own (a legacy `managed_config.toml`) sets a granted server's approval mode, or cab
+ * can't read it, so its calls could skip the reviewer. No thread request was sent. Recorded like a grant refusal.
  */
 export class McpReviewOverriddenError extends Error {
   constructor(readonly servers: readonly string[]) {
     const names = servers.join(", ");
     super(
-      `cab refused the thread: the runtime's managed configuration (managed_config.toml) sets the approval mode of granted MCP servers, so their calls could skip connector review (${names.length > 500 ? `${names.slice(0, 500)}…` : names}). Remove that setting, or the servers from the agent's connector list`,
+      `cab refused the thread: the runtime's managed configuration (managed_config.toml) sets, or cab can't read, the approval mode of granted MCP servers, so their calls could skip connector review (${names.length > 500 ? `${names.slice(0, 500)}…` : names}). Remove that setting, or the servers from the agent's connector list`,
     );
   }
 }

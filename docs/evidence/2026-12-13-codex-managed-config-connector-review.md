@@ -119,12 +119,21 @@ without tools, so cab switches it off for the thread and none of its tools is of
 ## Outcome
 
 Question 1 is a bypass. When connector calls are reviewed, cab reads `config/read` with
-`includeLayers: true` before each thread start or resume. If a layer from a source it doesn't
-know to rank below thread config sets a granted server's `default_tools_approval_mode`, or any
-of its tools' `approval_mode`, to anything but `prompt`, cab refuses the turn before any thread
-request. The App Server lists that layer as `legacyManagedConfigTomlFromFile` or
+`includeLayers: true` just before each `thread/start` or `thread/resume`, the reload after an
+unload included. The App Server lists the legacy layers as `legacyManagedConfigTomlFromFile` and
 `legacyManagedConfigTomlFromMdm`
 ([`app-server/src/config_manager_service.rs:192`](https://github.com/openai/codex/blob/58a34cdec07973026e933ce8ee6d436df11d22b9/codex-rs/app-server/src/config_manager_service.rs#L192)).
-Turns without review, and reviewed turns with no such setting, run as before. A change to the
-managed layer after that read, while the thread is loaded, isn't detected. Questions 2 and 3
-need no change.
+For each granted server the thread enables, cab works out the effective
+`default_tools_approval_mode` and each tool's `approval_mode` among the layers that outrank thread
+config. Where two set a key the higher precedence wins, and a layer from a source cab doesn't know
+is ranked above and hides nothing. If one is anything but `prompt`, cab refuses the turn before
+that thread request. A layer Codex can't serialize is listed with `null` config
+([`config/src/state.rs:221`](https://github.com/openai/codex/blob/58a34cdec07973026e933ce8ee6d436df11d22b9/codex-rs/config/src/state.rs#L221)).
+Such a layer above thread config, or one whose `mcp_servers` entries aren't tables, refuses every
+checked server. A granted server the listing shows without tools, as after a requirements
+allowlist, is switched off and not checked (question 3). Turns without review, and reviewed turns
+with no such setting, run as before.
+
+Not detected: a change to the managed layer after cab's read, either before Codex loads the thread
+(each load reads the layers again) or while the thread stays loaded. When an archived Codex
+conversation is resumed, cab restores it before this check. Questions 2 and 3 need no change.

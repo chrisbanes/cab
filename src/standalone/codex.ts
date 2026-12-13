@@ -178,58 +178,82 @@ const belowThreadConfig = new Set([
   "project",
   "sessionFlags",
 ]);
-const layerMcpServers = z
-  .object({
-    mcp_servers: z
-      .record(
-        z.string(),
-        z
-          .object({
-            default_tools_approval_mode: z.unknown().optional(),
-            tools: z
-              .record(
-                z.string(),
-                z
-                  .object({ approval_mode: z.unknown().optional() })
-                  .passthrough(),
-              )
-              .optional(),
-          })
-          .passthrough(),
-      )
-      .optional(),
-  })
-  .passthrough();
+/** Codex's precedence for the layers it ranks above thread config: the higher one wins. */
+const aboveThreadConfig: Record<string, number> = {
+  legacyManagedConfigTomlFromFile: 40,
+  legacyManagedConfigTomlFromMdm: 50,
+};
+
+type Table = Record<string, unknown>;
+const isTable = (value: unknown): value is Table =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+/** A table's own key only, so a name such as `__proto__` is read like any other. */
+const own = (table: Table, key: string): unknown =>
+  Object.hasOwn(table, key) ? table[key] : undefined;
 
 /**
- * Granted servers whose approval mode a layer that outranks thread config sets to anything but
- * the reviewed mode: such a layer (a legacy `managed_config.toml`, from its file or MDM) would let
- * their calls skip the reviewer. A layer of a source not known to rank below counts as above.
+ * Granted servers whose calls a layer that outranks thread config could let skip the reviewer:
+ * the effective `default_tools_approval_mode` or a tool's `approval_mode` among those layers (a
+ * legacy `managed_config.toml`, from its file or MDM) is anything but the reviewed mode. Where
+ * two such layers set a key the higher one wins. A layer of a source cab doesn't know is ranked
+ * above everything and never hides another's value; one cab can't read affects every server.
  */
 export function managedApprovalOverrides(
   layers: z.infer<typeof configLayers>["layers"],
-  granted: readonly string[],
+  servers: readonly string[],
 ): string[] {
-  const overridden = new Set<string>();
-  for (const layer of layers) {
-    if (belowThreadConfig.has(layer.name.type)) continue;
-    const servers = layerMcpServers.parse(layer.config ?? {}).mcp_servers;
-    for (const name of granted) {
-      const server = servers?.[name];
-      if (!server) continue;
-      const modes = [
-        server.default_tools_approval_mode,
-        ...Object.values(server.tools ?? {}).map((tool) => tool.approval_mode),
-      ];
+  const above = layers
+    .filter((layer) => !belowThreadConfig.has(layer.name.type))
+    .map((layer) => ({
+      rank: Object.hasOwn(aboveThreadConfig, layer.name.type)
+        ? aboveThreadConfig[layer.name.type]
+        : undefined,
+      config: layer.config,
+    }));
+  // Each key's value from the highest known layer, and every unknown layer's value.
+  type Setting = { rank: number | undefined; value: unknown };
+  const deciding = (settings: Setting[]) => {
+    let top: Setting | undefined;
+    for (const setting of settings)
       if (
-        modes.some(
-          (mode) => mode !== undefined && mode !== connectorReviewApprovalMode,
-        )
+        setting.rank !== undefined &&
+        (top === undefined || setting.rank > (top.rank ?? 0))
       )
-        overridden.add(name);
+        top = setting;
+    return settings
+      .filter((setting) => setting === top || setting.rank === undefined)
+      .map((setting) => setting.value);
+  };
+  return servers.filter((name) => {
+    const defaults: Setting[] = [];
+    const tools = new Map<string, Setting[]>();
+    for (const { rank, config } of above) {
+      if (!isTable(config)) return true;
+      const table = own(config, "mcp_servers");
+      if (table === undefined) continue;
+      if (!isTable(table)) return true;
+      const server = own(table, name);
+      if (server === undefined) continue;
+      if (!isTable(server)) return true;
+      const mode = own(server, "default_tools_approval_mode");
+      if (mode !== undefined) defaults.push({ rank, value: mode });
+      const toolTable = own(server, "tools");
+      if (toolTable === undefined) continue;
+      if (!isTable(toolTable)) return true;
+      for (const [tool, settings] of Object.entries(toolTable)) {
+        if (!isTable(settings)) return true;
+        const toolMode = own(settings, "approval_mode");
+        if (toolMode === undefined) continue;
+        tools.set(tool, [
+          ...(tools.get(tool) ?? []),
+          { rank, value: toolMode },
+        ]);
+      }
     }
-  }
-  return [...overridden];
+    return [defaults, ...tools.values()].some((values) =>
+      deciding(values).some((mode) => mode !== connectorReviewApprovalMode),
+    );
+  });
 }
 
 /**
@@ -2923,7 +2947,6 @@ export class CodexRuntime implements Runtime {
     const definitions = registeredTools(tools);
     const granted = settings?.mcpServers ?? [];
     const review = settings?.mcpReview === true;
-    await this.requireReviewedMcpServers(granted, review);
     const inventory = await this.mcpServers();
     const config = {
       ...mcpServerConfig(inventory, granted, review),
@@ -2939,6 +2962,7 @@ export class CodexRuntime implements Runtime {
         ? { model_reasoning_effort: settings.reasoningEffort }
         : {}),
     };
+    await this.requireReviewedMcpServers(inventory, granted, review);
     const response = thread.parse(
       await this.request(
         "thread/start",
@@ -3059,18 +3083,30 @@ export class CodexRuntime implements Runtime {
   }
 
   /**
-   * Fails closed before any thread request: with reviewed connector calls, no granted server's
-   * approval mode may be set by configuration that outranks the thread's own.
+   * Fails closed just before a thread request: with reviewed connector calls, configuration that
+   * outranks the thread's own may not set the approval mode of a granted server this thread
+   * enables. A server the listing shows without tools (switched off, for example by a
+   * requirements allowlist) gets none and can't bypass review.
    */
   private async requireReviewedMcpServers(
+    inventory: McpServerInventory,
     granted: readonly string[],
     review: boolean,
   ): Promise<void> {
-    if (!review || granted.length === 0) return;
+    if (!review) return;
+    const enabled = inventory
+      .filter(
+        (server) =>
+          !ungrantable(server) &&
+          granted.includes(server.name) &&
+          allowedTools(server).length > 0,
+      )
+      .map((server) => server.name);
+    if (enabled.length === 0) return;
     const { layers } = configLayers.parse(
       await this.request("config/read", { includeLayers: true }),
     );
-    const overridden = managedApprovalOverrides(layers, granted);
+    const overridden = managedApprovalOverrides(layers, enabled);
     if (overridden.length > 0) throw new McpReviewOverriddenError(overridden);
   }
 
@@ -3138,7 +3174,6 @@ export class CodexRuntime implements Runtime {
       snapshot === undefined || snapshot.mcpReview === "unknown"
         ? granted.length > 0
         : (snapshot.mcpReview === true) !== review;
-    await this.requireReviewedMcpServers(granted, review);
     const inventory = await this.mcpServers();
     const config = {
       ...mcpServerConfig(inventory, granted, review),
@@ -3151,8 +3186,10 @@ export class CodexRuntime implements Runtime {
     let applied = !reviewChanged && snapshot?.mcpReview !== "unknown";
     const recordedReview = (): { mcpReview?: true | "unknown" } =>
       !applied ? { mcpReview: "unknown" } : review ? { mcpReview: true } : {};
-    const resume = () =>
-      this.request(
+    // Checked just before each resume, the reload's included.
+    const resume = async () => {
+      await this.requireReviewedMcpServers(inventory, granted, review);
+      return this.request(
         "thread/resume",
         {
           threadId,
@@ -3195,6 +3232,7 @@ export class CodexRuntime implements Runtime {
           this.captureNativeQualification(threadId, raw);
         },
       );
+    };
     const known = this.threadSnapshots.get(threadId);
     if (!applied && known)
       this.threadSnapshots.set(threadId, { ...known, mcpReview: "unknown" });

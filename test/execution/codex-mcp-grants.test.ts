@@ -36,7 +36,8 @@ test.after(closeRuntimeSafetyFixtures);
  * server the global listing never showed) and `resume-malformed-once` (the next resume that loads
  * a thread answers with a result the client refuses). `managed` holds a legacy managed layer's
  * JSON: as in Codex, `config/read` lists it above the user's layer, and it merges over a thread's
- * own config when the thread loads.
+ * own config when the thread loads. `managed-on-resume` becomes `managed` at the next resume,
+ * and `arr-disabled` lists arr without tools, as a requirements allowlist leaves it.
  */
 function fakeAppServer(
   root: string,
@@ -48,7 +49,7 @@ function fakeAppServer(
   writeFileSync(
     executable,
     String.raw`#!/usr/bin/env node
-import { appendFileSync, existsSync, readFileSync, unlinkSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, renameSync, unlinkSync } from "node:fs";
 import { createInterface } from "node:readline";
 const all = [
   { name: "arr", pluginId: null, tools: Object.fromEntries(${JSON.stringify(arrTools)}.map((tool) => [tool, {}])) },
@@ -60,7 +61,9 @@ const loaded = new Map();
 const flag = (name) => existsSync(${JSON.stringify(root)} + "/" + name);
 const inventoryNow = () =>
   all.map((server) =>
-    flag("shrink") && server.name === "arr"
+    flag("arr-disabled") && server.name === "arr"
+      ? { ...server, tools: {} }
+      : flag("shrink") && server.name === "arr"
       ? { ...server, tools: Object.fromEntries(Object.entries(server.tools).filter(([tool]) => tool !== "radarr_get_queue")) }
       : server,
   );
@@ -83,13 +86,14 @@ const offered = (config = {}) =>
       return { ...server, tools };
     });
 const managed = () => flag("managed") ? JSON.parse(readFileSync(${JSON.stringify(root)} + "/managed", "utf8")) : undefined;
+const isObject = (value) => value !== null && typeof value === "object";
 const merge = (low, high) =>
   high && typeof high === "object" && !Array.isArray(high) && low && typeof low === "object" && !Array.isArray(low)
     ? Object.fromEntries([...new Set([...Object.keys(low), ...Object.keys(high)])].map((key) => [key, key in high ? merge(low[key], high[key]) : low[key]]))
     : high === undefined ? low : high;
 // The user's own per-tool approve ranks below thread config, so it never refuses review.
 const layers = () => [
-  ...(managed() ? [{ name: { type: "legacyManagedConfigTomlFromMdm" }, version: "1", config: managed() }] : []),
+  ...(flag("managed") ? [{ name: { type: "legacyManagedConfigTomlFromMdm" }, version: "1", config: managed() }] : []),
   { name: { type: "user", file: "/home/u/.codex/config.toml", profile: null }, version: "1", config: { mcp_servers: { arr: { tools: { radarr_search: { approval_mode: "approve" } } } } } },
 ];
 const write = (message) => process.stdout.write(JSON.stringify(message) + "\n");
@@ -99,7 +103,7 @@ for await (const line of createInterface({ input: process.stdin })) {
   if (m.id === undefined) continue;
   appendFileSync(${JSON.stringify(log)}, JSON.stringify({ method: m.method, params: m.params }) + "\n");
   const own = ${JSON.stringify(mode)} === "apply" && !flag("ignore") ? m.params?.config : undefined;
-  const config = managed() ? merge(own ?? {}, managed()) : own;
+  const config = isObject(managed()) ? merge(own ?? {}, managed()) : own;
   if (m.method === "mcpServerStatus/list" && flag("list-error"))
     write({ id: m.id, error: { code: -32603, message: "listing failed" } });
   else if (m.method === "mcpServerStatus/list" && flag("list-malformed"))
@@ -124,8 +128,11 @@ for await (const line of createInterface({ input: process.stdin })) {
     unlinkSync(${JSON.stringify(root)} + "/resume-malformed-once");
     write({ id: m.id, result: { thread: { id: 7 } } });
   } else if (m.method === "thread/resume") {
+    if (flag("managed-on-resume")) renameSync(${JSON.stringify(root)} + "/managed-on-resume", ${JSON.stringify(root)} + "/managed");
     if (!loaded.has(m.params.threadId)) loaded.set(m.params.threadId, offered(config));
     write({ id: m.id, result: thread(m.params.threadId) });
+  } else if (m.method === "turn/start") {
+    write({ id: m.id, result: { turn: { id: "turn-" + ++started } } });
   } else if (m.method === "thread/unsubscribe") {
     loaded.delete(m.params.threadId);
     write({ id: m.id, result: { status: "unsubscribed" } });
@@ -638,6 +645,29 @@ test("a grant refusal bounds its server list", () => {
   );
 });
 
+const reviewTurn = {
+  networkAccess: false,
+  sandboxEscalation: "auto-review" as const,
+};
+const approve = {
+  mcp_servers: {
+    arr: { tools: { radarr_search: { approval_mode: "approve" } } },
+  },
+};
+const threadRequests = (
+  requests: ReturnType<typeof fakeAppServer>["requests"],
+  from: number,
+) =>
+  requests()
+    .slice(from)
+    .map((r) => r.method)
+    .filter(
+      (method) => method.startsWith("thread/") || method === "turn/start",
+    );
+const reviewRefused = (servers: string[]) => (error: unknown) =>
+  error instanceof McpReviewOverriddenError &&
+  JSON.stringify(error.servers) === JSON.stringify(servers);
+
 test("a managed layer that sets a granted server's approval mode refuses reviewed threads before any thread request", async () => {
   await withRuntime("apply", async (runtime, root, requests) => {
     const threadId = await runtime.startThread(
@@ -645,40 +675,66 @@ test("a managed layer that sets a granted server's approval mode refuses reviewe
       [],
       settings(["arr"], true),
     );
-    writeFileSync(
-      join(root, "managed"),
-      JSON.stringify({
-        mcp_servers: {
-          arr: { tools: { radarr_search: { approval_mode: "approve" } } },
-        },
-      }),
-    );
+    writeFileSync(join(root, "managed"), JSON.stringify(approve));
     const before = requests().length;
-    const refused = (error: unknown) =>
-      error instanceof McpReviewOverriddenError &&
-      JSON.stringify(error.servers) === '["arr"]';
     await assert.rejects(
       runtime.startThread(root, [], settings(["arr"], true)),
-      refused,
+      reviewRefused(["arr"]),
     );
     await assert.rejects(
       runtime.resumeThread(threadId, [], settings(["arr"], true), root),
-      refused,
+      reviewRefused(["arr"]),
     );
-    assert.deepEqual(
-      requests()
-        .slice(before)
-        .map((r) => r.method),
-      ["config/read", "config/read"],
-    );
+    assert.deepEqual(threadRequests(requests, before), []);
     // Unaffected: a turn without review, where the grant is the approval anyway.
-    await runtime.startThread(root, [], settings(["arr"]));
-    await runtime.resumeThread(threadId, [], settings(["arr"]), root);
+    const unreviewed = await runtime.startThread(root, [], settings(["arr"]));
+    await runtime.startTurn(unreviewed, root, "plain", settings(["arr"]));
+    // Once the setting is gone a reviewed turn starts again.
+    rmSync(join(root, "managed"));
+    await runtime.resumeThread(threadId, [], settings(["arr"], true), root);
+    await runtime.startTurn(
+      threadId,
+      root,
+      "plain",
+      settings(["arr"], true),
+      reviewTurn,
+    );
+    assert.equal(requests().filter((r) => r.method === "turn/start").length, 2);
   });
 });
 
-test("a managed layer that leaves review in place still lets a reviewed thread run", async () => {
-  await withRuntime("apply", async (runtime, root) => {
+test("a managed layer cab can't read refuses a reviewed thread before any thread request", async () => {
+  await withRuntime("apply", async (runtime, root, requests) => {
+    // Codex answers null for a layer it can't serialize.
+    writeFileSync(join(root, "managed"), "null");
+    const before = requests().length;
+    await assert.rejects(
+      runtime.startThread(root, [], settings(["arr"], true)),
+      reviewRefused(["arr"]),
+    );
+    assert.deepEqual(threadRequests(requests, before), []);
+  });
+});
+
+test("the reload of a reviewed thread is checked again just before it resumes", async () => {
+  await withRuntime("apply", async (runtime, root, requests) => {
+    const threadId = await runtime.startThread(root, [], settings(["arr"]));
+    // The managed setting arrives after the first resume, before the reload's.
+    writeFileSync(join(root, "managed-on-resume"), JSON.stringify(approve));
+    const before = requests().length;
+    await assert.rejects(
+      runtime.resumeThread(threadId, [], settings(["arr"], true), root),
+      reviewRefused(["arr"]),
+    );
+    assert.deepEqual(threadRequests(requests, before), [
+      "thread/resume",
+      "thread/unsubscribe",
+    ]);
+  });
+});
+
+test("a managed layer that leaves review in place still lets a reviewed turn start", async () => {
+  await withRuntime("apply", async (runtime, root, requests) => {
     writeFileSync(
       join(root, "managed"),
       JSON.stringify({
@@ -688,7 +744,33 @@ test("a managed layer that leaves review in place still lets a reviewed thread r
         },
       }),
     );
+    const threadId = await runtime.startThread(
+      root,
+      [],
+      settings(["arr"], true),
+    );
+    await runtime.startTurn(
+      threadId,
+      root,
+      "plain",
+      settings(["arr"], true),
+      reviewTurn,
+    );
+    assert.equal(requests().at(-1)?.method, "turn/start");
+  });
+});
+
+test("a granted server a requirements allowlist switched off is no review bypass", async () => {
+  await withRuntime("apply", async (runtime, root, requests) => {
+    writeFileSync(join(root, "arr-disabled"), "");
+    writeFileSync(join(root, "managed"), JSON.stringify(approve));
     await runtime.startThread(root, [], settings(["arr"], true));
+    const start = requests().find((r) => r.method === "thread/start");
+    // Listed without tools, so the thread switches it off rather than granting it.
+    assert.deepEqual(
+      (start?.params.config?.mcp_servers as { arr?: unknown } | undefined)?.arr,
+      { enabled: false },
+    );
   });
 });
 
@@ -716,50 +798,107 @@ test("a managed layer that re-enables what a reviewed thread switched off is ref
   });
 });
 
-test("only layers above thread config that set a granted server's mode to anything but prompt count", () => {
+test("the effective approval mode among layers above thread config decides", () => {
   const layer = (type: string, config: unknown) => ({
     name: { type },
     config,
   });
-  const approve = (mode: string) => ({
-    mcp_servers: { arr: { default_tools_approval_mode: mode } },
+  const mode = (value: string) => ({
+    mcp_servers: { arr: { default_tools_approval_mode: value } },
   });
-  assert.deepEqual(
-    managedApprovalOverrides(
+  const toolMode = (value: string) => ({
+    mcp_servers: {
+      arr: { tools: { radarr_search: { approval_mode: value } } },
+    },
+  });
+  const file = "legacyManagedConfigTomlFromFile";
+  const mdm = "legacyManagedConfigTomlFromMdm";
+  const cases: Array<[ReturnType<typeof layer>[], string[]]> = [
+    [[layer(file, mode("auto"))], ["arr"]],
+    [[layer(file, toolMode("writes"))], ["arr"]],
+    [[layer(file, mode("prompt")), layer(mdm, {})], []],
+    // MDM outranks the file, whichever order they are listed in.
+    [[layer(file, toolMode("approve")), layer(mdm, toolMode("prompt"))], []],
+    [[layer(mdm, toolMode("prompt")), layer(file, toolMode("approve"))], []],
+    [[layer(mdm, mode("approve")), layer(file, mode("prompt"))], ["arr"]],
+    // Ranked below thread config: overridden by cab's own settings.
+    [
       [
-        layer("legacyManagedConfigTomlFromFile", approve("auto")),
-        layer("legacyManagedConfigTomlFromMdm", {
+        "user",
+        "system",
+        "mdm",
+        "enterpriseManaged",
+        "project",
+        "sessionFlags",
+      ].map((type) => layer(type, mode("approve"))),
+      [],
+    ],
+    // A source cab doesn't know ranks above and hides nothing.
+    [[layer("future", mode("approve"))], ["arr"]],
+    [[layer("constructor", mode("approve"))], ["arr"]],
+    [[layer(mdm, mode("prompt")), layer("future", mode("approve"))], ["arr"]],
+    // One cab can't read affects every server.
+    [[layer(file, null)], ["arr"]],
+    [[layer(mdm, { mcp_servers: [] })], ["arr"]],
+    [
+      [
+        layer(mdm, {
+          mcp_servers: { arr: { tools: { radarr_search: "approve" } } },
+        }),
+      ],
+      ["arr"],
+    ],
+    // Another server's setting doesn't count.
+    [
+      [
+        layer(file, {
           mcp_servers: {
-            homeassistant: {
-              tools: { ha_get_state: { approval_mode: "writes" } },
-            },
+            homeassistant: { default_tools_approval_mode: "approve" },
           },
         }),
-        // Ranked below thread config: overridden by cab's own settings.
-        layer("user", approve("approve")),
-        layer("system", approve("approve")),
-        layer("mdm", approve("approve")),
-        layer("enterpriseManaged", approve("approve")),
       ],
-      ["arr", "homeassistant", "unlisted"],
+      [],
+    ],
+  ];
+  for (const [layers, expected] of cases)
+    assert.deepEqual(
+      managedApprovalOverrides(layers, ["arr"]),
+      expected,
+      JSON.stringify(layers),
+    );
+});
+
+test("a server or tool named __proto__ is checked like any other", () => {
+  const layers = (config: string) => [
+    {
+      name: { type: "legacyManagedConfigTomlFromMdm" },
+      config: JSON.parse(config),
+    },
+  ];
+  assert.deepEqual(
+    managedApprovalOverrides(
+      layers(
+        '{"mcp_servers":{"__proto__":{"default_tools_approval_mode":"approve"}}}',
+      ),
+      ["__proto__"],
     ),
-    ["arr", "homeassistant"],
+    ["__proto__"],
   );
   assert.deepEqual(
     managedApprovalOverrides(
-      [
-        layer("legacyManagedConfigTomlFromFile", approve("prompt")),
-        layer("legacyManagedConfigTomlFromMdm", {}),
-        layer("legacyManagedConfigTomlFromMdm", approve("approve")),
-      ],
-      ["homeassistant"],
+      layers(
+        '{"mcp_servers":{"arr":{"tools":{"__proto__":{"approval_mode":"approve"}}}}}',
+      ),
+      ["arr"],
     ),
-    [],
-  );
-  // A source cab doesn't know ranks above until shown otherwise.
-  assert.deepEqual(
-    managedApprovalOverrides([layer("future", approve("approve"))], ["arr"]),
     ["arr"],
+  );
+  assert.deepEqual(
+    managedApprovalOverrides(layers('{"mcp_servers":{}}'), [
+      "__proto__",
+      "toString",
+    ]),
+    [],
   );
 });
 
