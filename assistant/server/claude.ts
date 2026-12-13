@@ -2,11 +2,12 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import {
   createSdkMcpServer,
+  type HookCallback,
   query,
   tool,
 } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
-import { literalPath } from "./context.js";
+import { literalPath, within } from "./context.js";
 import { resolveOnPath } from "./executable.js";
 import {
   questionToolArgumentsSchema,
@@ -22,7 +23,9 @@ import {
 } from "./runtime.js";
 
 const mcpServerName = "cab";
-const builtInTools = ["Read", "Glob", "Grep", "Write", "Edit", "Bash"];
+const readTools = new Set(["Read", "Glob", "Grep"]);
+const writeTools = new Set(["Write", "Edit"]);
+const builtInTools = [...readTools, ...writeTools, "Bash"];
 const turnTools = [...builtInTools, "Agent", "TodoWrite", "Skill"];
 const disallowedTools = [
   "AskUserQuestion",
@@ -45,19 +48,23 @@ const resultSchema = z.object({
   is_error: z.boolean().optional(),
 });
 
+/** The wiki a turn may read, when a permission rule and sandbox path would read it literally. */
+const grantedWiki = (readOnly: string | undefined) =>
+  readOnly && literalPath(readOnly) ? readOnly : undefined;
+
 /**
  * What a turn may read and write. Sandboxed commands write only to the workspace and the
- * temporary base. The bare Read, Write and Edit allow rules are not confined to the workspace,
- * so a read-only directory (the wiki) is kept read-only by its Edit and Write deny rules and
- * the sandbox's denyWrite; it is also added as a working directory to name it as one to read.
- * A path a rule would read as a pattern is not granted at all.
+ * temporary base. The file tools are confined by `fileAccessHook`; the wiki is also kept
+ * read-only by its Edit and Write deny rules and the sandbox's denyWrite, and is added as a
+ * working directory to name it as one to read. A path a rule would read as a pattern is not
+ * granted at all.
  */
 export function permissionOptions(
   workspace: string,
   base: string,
   readOnly: string | undefined,
 ) {
-  const wiki = readOnly && literalPath(readOnly) ? readOnly : undefined;
+  const wiki = grantedWiki(readOnly);
   // `//` starts an absolute path in a permission rule.
   const rule = wiki && `/${wiki}/**`;
   return {
@@ -79,6 +86,77 @@ export function permissionOptions(
       },
     },
   };
+}
+
+/**
+ * cab's action policy for Claude's file tools, and for subagents' calls, which reach the same hook: Read, Glob and Grep
+ * stay within the workspace, the base or the granted wiki, and Write and Edit within the
+ * workspace or the base. Paths are judged as the system resolves them (`within`), never
+ * lexically. Allowing returns no decision, so the wiki's deny rules still apply; anything that
+ * cannot be judged is refused.
+ */
+function fileAccessHook(
+  workspace: string,
+  base: string,
+  wiki: string | undefined,
+): HookCallback {
+  const writable = [workspace, base];
+  const readable = wiki ? [...writable, wiki] : writable;
+  return async (input, _toolUseId, { signal }) => {
+    if (input.hook_event_name !== "PreToolUse") return {};
+    const tool = input.tool_name;
+    const writes = writeTools.has(tool);
+    if (!writes && !readTools.has(tool)) return {};
+    const dirs = writes ? writable : readable;
+    try {
+      signal.throwIfAborted();
+      if (
+        await fileAccessAllowed(tool, input.tool_input, input.cwd, dirs, signal)
+      )
+        return {};
+    } catch {
+      // Fails closed.
+    }
+    return {
+      hookSpecificOutput: {
+        hookEventName: "PreToolUse",
+        permissionDecision: "deny",
+        permissionDecisionReason: `${tool} is limited to ${dirs.join(", ")}.`,
+      },
+    };
+  };
+}
+
+async function fileAccessAllowed(
+  tool: string,
+  input: unknown,
+  cwd: unknown,
+  dirs: readonly string[],
+  signal: AbortSignal,
+): Promise<boolean> {
+  // Claude Code resolves a relative path, and runs a search without one, from the session's
+  // current directory, which a Bash `cd` moves; the hook input carries it.
+  if (typeof cwd !== "string") return false;
+  const args =
+    typeof input === "object" && input !== null
+      ? (input as Record<string, unknown>)
+      : {};
+  const searches = tool === "Glob" || tool === "Grep";
+  if (tool === "Glob") {
+    const { pattern } = args;
+    // Absolute, home-relative or `..` patterns, brace alternatives included.
+    if (
+      typeof pattern !== "string" ||
+      /(^|[{,])[/~]/.test(pattern) ||
+      /(^|[/{,])\.\.($|[/},])/.test(pattern)
+    )
+      return false;
+  }
+  const path = args[searches ? "path" : "file_path"];
+  if (searches && path === undefined) return within(cwd, dirs, signal);
+  if (typeof path !== "string" || !path || path.startsWith("~")) return false;
+  // Joined, not resolved: the system resolves `..` through links.
+  return within(path.startsWith("/") ? path : `${cwd}/${path}`, dirs, signal);
 }
 
 /**
@@ -178,6 +256,15 @@ export class ClaudeRuntime implements Runtime {
           tools: [...turnTools],
           allowedTools: [...turnTools, `mcp__${mcpServerName}__*`],
           ...permissionOptions(input.workspace, base, wiki),
+          hooks: {
+            PreToolUse: [
+              {
+                hooks: [
+                  fileAccessHook(input.workspace, base, grantedWiki(wiki)),
+                ],
+              },
+            ],
+          },
           mcpServers: {
             [mcpServerName]: createSdkMcpServer({
               name: mcpServerName,
