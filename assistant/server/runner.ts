@@ -53,7 +53,10 @@ export interface RunnerOptions {
   now?: () => number;
   /** A decision's deadline was set or moved: its attention needs evaluating. */
   deadlineChanged?: () => void;
-  /** A task's run finished and its state committed, after any next run was started. */
+  /**
+   * A task's run finished and its state committed, after any next run was started; at
+   * startup, for each run recovery failed, before any run starts.
+   */
   finished?: (taskId: string) => void;
 }
 
@@ -92,8 +95,16 @@ export class Runner {
    */
   recover(): void {
     const now = this.now();
+    let interrupted: string[] = [];
     // Replies are recorded in the order their runs finished, before any run starts.
     transaction(this.db, () => {
+      interrupted = (
+        this.db
+          .prepare(
+            "SELECT DISTINCT taskId FROM runs WHERE state IN ('queued','running')",
+          )
+          .all() as { taskId: string }[]
+      ).map((row) => row.taskId);
       this.db
         .prepare(
           "UPDATE runs SET state = 'failed', finishedAt = ? WHERE state IN ('queued','running')",
@@ -106,6 +117,9 @@ export class Runner {
         .all() as { id: string }[])
         this.recordReply(id);
     });
+    // Each interrupted run has finished, failed: its task settles before any run starts, so a
+    // task that closes on failure is not run again for answers it was owed.
+    for (const taskId of interrupted) this.options.finished?.(taskId);
     // Only once recovery has committed: a failed one leaves thread writes refused.
     this.stopped = false;
     for (const { id } of this.db

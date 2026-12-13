@@ -1179,3 +1179,41 @@ test("a run whose settlement failed is settled by the next scheduler check", asy
   assert.equal(taskState(s, taskId), "done");
   assert.deepEqual(outcomes(await s.watch(watch.id)), ["failed"]);
 });
+
+test("an answer recorded while a watch run was in flight at a crash never runs: the run fails at the next start and is final", async (t) => {
+  const s = await setup(t);
+  const home = await s.thread("Watch the invoice queue");
+  const watch = await s.create(home, 60);
+  for (let i = 0; i < 2; i++) {
+    const { turn, taskId } = await s.occur(watch.id, hour);
+    s.f.runtime.complete(turn, "failed");
+    await untilTaskWorkSettles(s.f, taskId);
+  }
+  const { turn, taskId } = await s.occur(watch.id, hour);
+  assert.equal(
+    s.f.runtime.ask(turn, { question: "Pay it now?" }).success,
+    true,
+  );
+  assert.equal((await answer(s, await s.decision(home, taskId))).status, 200);
+  assert.equal((await s.watch(watch.id)).gap, null);
+  const run = runsOf(s.f, taskId)[0]!;
+  const turns = s.f.runtime.turns;
+  // The process died mid-turn, with the answer recorded and owed to the agent.
+  await s.restart(() => {
+    s.f.db
+      .prepare(
+        "UPDATE runs SET state = 'running', finishedAt = NULL WHERE id = ?",
+      )
+      .run(run);
+    s.f.db.prepare("UPDATE tasks SET state = 'open' WHERE id = ?").run(taskId);
+  });
+  s.tick();
+  await settle();
+  assert.equal(s.f.runtime.turns, turns);
+  assert.equal(runsOf(s.f, taskId).length, 1);
+  assert.equal(taskState(s, taskId), "done");
+  const restarted = await s.watch(watch.id);
+  assert.deepEqual(outcomes(restarted), ["failed", "failed", "failed"]);
+  // The crashed run is one failure, as any other: the third makes the gap.
+  assert.equal(restarted.gap?.since, s.now);
+});
