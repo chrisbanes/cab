@@ -146,7 +146,9 @@ writing there; they still write only to the task's workspace. Codex's workspace-
 sandbox reads anywhere and writes only to the workspace, so it is unchanged. cab
 enforces nothing more. Claude's Read, Write and Edit tools are not otherwise confined to
 the workspace, so a wiki that is `unavailable` or not configured is protected from them
-only by the operator's own filesystem permissions.
+only by the operator's own filesystem permissions. The wiki's real path is resolved and
+checked when each run is scheduled; a directory replaced or re-linked after that is not
+checked again before the run reads it.
 
 **Context links.** A link lets one thread's runs read another thread. A `request` link
 binds to the thread's latest open task and lasts while that task is open, across all its
@@ -248,8 +250,9 @@ Every operation accepts one of two:
 ## Idempotency
 
 `commandId` keys each decision and context command too. Resending the same `commandId` and body
-repeats no effect and returns the decision's current state, redacted with the current
-exclusions, not the result first returned. This holds after it was settled and after a
+repeats no effect and returns the current state, redacted with the current exclusions, not
+the result first returned: the decision for an answer or dismissal, the thread for a
+context link or revoke. This holds after it was settled and after a
 restart: the service records each `commandId` with a digest of its whole request before
 the answer or dismissal is written. `409 conflict` has
 two causes, and neither records anything: the same `commandId` with a different body,
