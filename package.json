@@ -55,7 +55,7 @@
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
     "npm-run-all2": "9.1.0",
-    "playwright": "1.65.2",
+    "playwright": "1.66.0",
     "tailwindcss": "4.3.5",
     "typescript": "7.0.2",
     "vite": "8.4.2"
