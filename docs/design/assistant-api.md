@@ -87,7 +87,8 @@ undismissed. A native question is open only while the runtime turn that asked it
 still waiting for the answer. A decision is `withdrawn` when its task closes, its
 question is cancelled, or, for a native question, its turn ends or the service
 restarts; a withdrawn decision can be neither answered nor dismissed. Dismissal is
-final: a dismissed decision cannot be restored. An answer and a dismissal stay on
+final: a dismissed decision cannot be restored, a deliberate change (3) in
+[ADR-1042](../adr/1042-assistant-own-modules-and-database.md). An answer and a dismissal stay on
 record after the task closes.
 `question`, `form` and `answers` are exactly what the task's question read shows:
 `null` when the current exclusions cannot show them whole, or when the question cannot
@@ -104,7 +105,7 @@ the same stored threads and questions as `GET /threads/{threadId}`.
 `answers` uses the decision's form: for each question id, `{optionIds, text}`. A plain
 question has one free-text question, `answer`. An answer to a native question goes to
 the runtime turn waiting for it. An answer to a plain or form question reaches the
-agent as a new run on the task's session, which appears in the task's `runs`; answers
+agent as a new run on the task's session, which appears in the thread's `tasks[].runs`; answers
 recorded while a run is in flight go in the next run. Dismissal records the disposition
 only, with no answer or approval, and wakes no agent.
 
