@@ -340,3 +340,53 @@ test("answers to two questions with the same label reach the agent told apart by
     /Question: Book the hotel\?\nContext: Bath\nAnswer: yes\n\nQuestion: Book the hotel\?\nContext: Bristol\nAnswer: no/,
   );
 });
+
+test("an answer names the chosen option's id, so options with the same label read apart", async (t) => {
+  const fixture = await createFixture(t);
+  const taskId = await started(fixture);
+  assert.equal(
+    fixture.runtime.ask(1, {
+      form: {
+        version: 1,
+        questions: [
+          {
+            id: "departure",
+            kind: "single-choice",
+            label: "Which departure?",
+            required: true,
+            customAllowed: false,
+            options: [
+              { id: "bath", label: "09:15", description: "from Bath Spa" },
+              {
+                id: "bristol",
+                label: "09:15",
+                description: "from Bristol Temple Meads",
+              },
+            ],
+          },
+        ],
+      },
+    }).success,
+    true,
+  );
+  fixture.runtime.reply(1, "One departure to pick.");
+  await untilTaskWorkSettles(fixture, taskId);
+  const open = (await fixture.service.assistant.today(fixture.service.access()))
+    .decisions[0];
+  assert.ok(open);
+  await fixture.service.assistant.answer(
+    open.id,
+    {
+      commandId: randomUUID(),
+      expectedRevision: open.revision,
+      answers: { departure: { optionIds: ["bath"], text: "" } },
+    },
+    fixture.service.access(),
+    () => {},
+  );
+  await until(() => fixture.runtime.turns === 2);
+  assert.match(
+    fixture.runtime.prompts[1] ?? "",
+    /Question: Which departure\?\nAnswer: 09:15 \[bath: from Bath Spa\]$/,
+  );
+});

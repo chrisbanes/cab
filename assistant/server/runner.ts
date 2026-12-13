@@ -503,9 +503,12 @@ function answerText(form: QuestionForm, answers: QuestionAnswers): string {
       const chosen = [
         ...(q.kind === "free-text"
           ? []
-          : (answer?.optionIds ?? []).map(
-              (id) => q.options.find((o) => o.id === id)?.label ?? id,
-            )),
+          : (answer?.optionIds ?? []).map((id) => {
+              // Options may share a label, so each names its id and description too.
+              const option = q.options.find((o) => o.id === id);
+              if (!option) return id;
+              return `${option.label} [${id}${option.description ? `: ${option.description}` : ""}]`;
+            })),
         ...(answer?.text ? [answer.text] : []),
       ];
       const asked =
