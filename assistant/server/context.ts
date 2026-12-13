@@ -385,3 +385,13 @@ export function contextBlock(
   lines.push("</cab-context>");
   return lines.join("\n");
 }
+
+/** Whether absolute `path` is, or would be once created, one of `dirs` or inside one; false when it cannot be resolved. */
+export function within(path: string, dirs: readonly string[]): boolean {
+  try {
+    const p = prospect(path);
+    return dirs.some((d) => holds(prospect(d), p));
+  } catch {
+    return false;
+  }
+}
