@@ -130,7 +130,8 @@ owns delivery scope and status.
   as its own decision, answered or dismissed on its own, beside the latest replies to
   read. Each run may also read the configured wiki in place, and any thread the
   operator linked for one request or kept for the thread; the thread page shows that
-  context and removes a link. Follow-up messages, snooze, archive and watches from
+  context and removes a link. Each message in a thread starts its own task with its
+  own status. Snooze, archive and watches from
   [ADR-1041](docs/adr/1041-subject-threads-and-decisions.md) are not built yet.
 - **Draft with lead.** In the task composer, a rough idea goes to the project lead,
   who reads the project's linked repositories in a throwaway copy with network off
