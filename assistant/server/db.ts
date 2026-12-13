@@ -154,7 +154,10 @@ const migrations: readonly string[] = [
     nextDueAt INTEGER NOT NULL,
     createdAt INTEGER NOT NULL,
     removedAt INTEGER,
-    CHECK ((state = 'removed') = (removedAt IS NOT NULL))
+    -- When its persistent gap was found; null while it has none. Kept while paused.
+    gapSince INTEGER,
+    CHECK ((state = 'removed') = (removedAt IS NOT NULL)),
+    CHECK (state != 'removed' OR gapSince IS NULL)
   );
   CREATE INDEX watches_home ON watches(homeThreadId);
   -- One per slot run: its task is the occurrence's task in the home thread.
@@ -170,6 +173,8 @@ const migrations: readonly string[] = [
     createdAt INTEGER NOT NULL,
     -- When it was cancelled; null unless it was.
     cancelledAt INTEGER,
+    -- Whether it ended a run of unsuccessful ones, fixed when it settled quiet.
+    recovered INTEGER NOT NULL DEFAULT 0 CHECK(recovered IN (0,1)),
     UNIQUE(watchId, occurrenceAt)
   );
   -- Threads retained for one watch's runs only; revoked links are kept for audit.

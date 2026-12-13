@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { z } from "zod";
 import {
   type AssistantWatch,
   type AssistantWatchDetail,
@@ -227,9 +228,77 @@ const validInterval = (value: string) => {
     : null;
 };
 
+/** A new watch's draft for one home thread is under `<key>:<threadId>`. */
+const watchCreateStorageKey = "cab.assistant.watch-create.v1";
+
 /**
- * Creates a watch homed in `threadId`: each run is a new request in that thread. An unknown
- * outcome keeps the request, and Retry resends it under the same command id.
+ * The form's fields, and the request in flight once one is sent. A sent request keeps its
+ * command id until the service answers, so a retry after an unknown outcome or a sign-in
+ * replays exactly what was sent and can never create a second watch.
+ */
+const createDraftSchema = z
+  .object({
+    instruction: z.string(),
+    intervalMinutes: z.string(),
+    sent: z
+      .object({
+        commandId: z.string().uuid(),
+        instruction: z.string(),
+        intervalMinutes: z.number().int(),
+      })
+      .strict()
+      .optional(),
+  })
+  .strict();
+type CreateDraft = z.infer<typeof createDraftSchema>;
+const emptyCreateDraft: CreateDraft = {
+  instruction: "",
+  intervalMinutes: "60",
+};
+
+function loadCreateDraft(key: string): CreateDraft {
+  try {
+    const raw = sessionStorage.getItem(key);
+    const parsed =
+      raw === null ? undefined : createDraftSchema.safeParse(JSON.parse(raw));
+    if (parsed?.success) return parsed.data;
+  } catch {
+    // Unreadable storage starts empty.
+  }
+  return emptyCreateDraft;
+}
+
+/** Writes the draft and reads it back; false when this browser could not keep it. */
+function saveCreateDraft(key: string, draft: CreateDraft | null): boolean {
+  try {
+    if (!draft) {
+      sessionStorage.removeItem(key);
+      return sessionStorage.getItem(key) === null;
+    }
+    const bytes = JSON.stringify(draft);
+    sessionStorage.setItem(key, bytes);
+    return sessionStorage.getItem(key) === bytes;
+  } catch {
+    return false;
+  }
+}
+
+/** Refusals the service gives before it writes, which alone prove no watch was created. */
+const noCommitCodes = new Set([
+  "invalid-input",
+  "body-too-large",
+  "unsupported-media",
+  "conflict",
+  "not-found",
+]);
+
+const unconfirmedNotice =
+  "We couldn't confirm the watch was created. Retry sends the same request and never creates it twice.";
+
+/**
+ * Creates a watch homed in `threadId`: each run is a new request in that thread. The draft is
+ * kept in this browser's session; an answer that may follow a commit, sign-in included, keeps
+ * the request, and Retry resends it under the same command id.
  */
 export function WatchCreate({
   client,
@@ -250,12 +319,11 @@ export function WatchCreate({
     threadId && `${session.csrfToken}:${threadId}`,
     loader,
   );
-  const [fields, setFields] = useState({
-    instruction: "",
-    intervalMinutes: "60",
-  });
+  const key = `${watchCreateStorageKey}:${threadId}`;
+  const [draft, setDraft] = useState(() =>
+    threadId ? loadCreateDraft(key) : emptyCreateDraft,
+  );
   const [sending, setSending] = useState(false);
-  const [unconfirmed, setUnconfirmed] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   if (!threadId)
     return (
@@ -263,48 +331,61 @@ export function WatchCreate({
         Choose a thread first: open it and choose Watch this thread.
       </p>
     );
-  const minutes = validInterval(fields.intervalMinutes);
-  const send = async (commandId: string) => {
+  const update = (next: CreateDraft) => {
+    setDraft(next);
+    // Best effort while editing; sending checks that the request was kept.
+    saveCreateDraft(key, next.instruction || next.sent ? next : null);
+  };
+  const minutes = validInterval(draft.intervalMinutes);
+  const send = async () => {
     if (minutes === null) return;
+    const sent = draft.sent ?? {
+      commandId: randomUUID(),
+      instruction: draft.instruction,
+      intervalMinutes: minutes,
+    };
+    if (!saveCreateDraft(key, { ...draft, sent })) {
+      setNotice(
+        "This browser couldn't keep a copy of the request, so it wasn't sent. Free up storage for this site, then try again.",
+      );
+      return;
+    }
+    setDraft({ ...draft, sent });
     setSending(true);
     setNotice(null);
     try {
       const { watch } = await client.createWatch(
-        {
-          commandId,
-          homeThreadId: threadId,
-          instruction: fields.instruction,
-          intervalMinutes: minutes,
-        },
+        { ...sent, homeThreadId: threadId },
         session.csrfToken,
       );
+      saveCreateDraft(key, null);
       onCreated(watch.id);
     } catch (error) {
       const code =
         error instanceof ClientError ? error.code : "command-outcome-unknown";
-      if (code === "command-outcome-unknown") {
-        setUnconfirmed(commandId);
-        setNotice(
-          "We couldn't confirm the watch was created. Retry sends the same request and never creates it twice.",
-        );
-      } else if (code !== "unauthenticated") {
-        setUnconfirmed(null);
+      if (noCommitCodes.has(code)) {
+        update({
+          instruction: sent.instruction,
+          intervalMinutes: draft.intervalMinutes,
+        });
         setNotice(
           code === "not-found"
             ? "That thread no longer exists."
             : "The watch was not created. Check the fields and try again.",
         );
-      }
+      } else setNotice(unconfirmedNotice);
     } finally {
       setSending(false);
     }
   };
+  const unconfirmed = draft.sent !== undefined;
+  const shownNotice = notice ?? (unconfirmed ? unconfirmedNotice : null);
   return (
     <form
       className="watch-form"
       onSubmit={(event) => {
         event.preventDefault();
-        if (!sending) void send(unconfirmed ?? randomUUID());
+        if (!sending) void send();
       }}
     >
       <p className="body">
@@ -318,19 +399,20 @@ export function WatchCreate({
         context.
       </p>
       <WatchFields
-        {...fields}
-        disabled={sending || unconfirmed !== null}
-        onChange={setFields}
+        instruction={draft.instruction}
+        intervalMinutes={draft.intervalMinutes}
+        disabled={sending || unconfirmed}
+        onChange={(fields) => update({ ...draft, ...fields })}
       />
-      {notice && (
+      {shownNotice && (
         <Alert variant={unconfirmed ? "warning" : "destructive"} role="alert">
-          {notice}
+          {shownNotice}
         </Alert>
       )}
       <div className="decision-actions">
         <Button
           type="submit"
-          disabled={sending || !fields.instruction.trim() || minutes === null}
+          disabled={sending || !draft.instruction.trim() || minutes === null}
         >
           {unconfirmed ? "Retry" : "Create watch"}
         </Button>
@@ -339,7 +421,10 @@ export function WatchCreate({
             type="button"
             variant="secondary"
             onClick={() => {
-              setUnconfirmed(null);
+              update({
+                instruction: draft.instruction,
+                intervalMinutes: draft.intervalMinutes,
+              });
               setNotice(null);
             }}
           >
@@ -659,6 +744,11 @@ function WatchRuns({
                   <StatusBadge tone={outcome.tone}>{outcome.label}</StatusBadge>
                   {o.recovered && (
                     <StatusBadge tone="success">Recovered</StatusBadge>
+                  )}
+                  {o.attempts.length > 1 && (
+                    <span className="muted">
+                      {`${o.attempts.length} attempts, ${o.attempts.filter((a) => a.state === "failed").length} failed`}
+                    </span>
                   )}
                   {o.missedSlots > 0 && (
                     <span className="muted">

@@ -127,10 +127,10 @@ export interface AssistantOptions {
   checkIntervalMs?: () => number;
   /** A snooze or push subscription changed: attention needs evaluating. */
   attentionChanged?: () => void;
-  /** A decision was dismissed: its task may have no work left to settle. */
+  /** A decision was dismissed, or its dismissal replayed: its task may have no work left to settle. */
   dismissed?: (taskId: string) => void;
-  /** Each home thread with a watch in a persistent gap at `now`: which watch, and since when. */
-  watchGaps?: (now: number) => ReadonlyMap<string, WatchGap>;
+  /** Each home thread with an active watch in a persistent gap: which watch, and since when. */
+  watchGaps?: () => ReadonlyMap<string, WatchGap>;
 }
 
 /** A watch's persistent gap, as its home thread's Inbox row carries it. */
@@ -377,7 +377,7 @@ export class Assistant {
         } else {
           const now = this.now();
           // Archiving a thread a watch gap brought back hides it again: archived from now.
-          const gap = this.options.watchGaps?.(now).get(threadId);
+          const gap = this.options.watchGaps?.().get(threadId);
           this.db
             .prepare(
               "UPDATE threads SET archivedAt = CASE WHEN ? THEN CASE WHEN archivedAt IS NULL OR archivedAt < ? THEN ? ELSE archivedAt END END WHERE id = ?",
@@ -724,8 +724,7 @@ export class Assistant {
     view: "inbox" | "archived" | "snoozed" = "inbox",
   ): Promise<AssistantInboxResponse> {
     const clock = this.clock();
-    const gaps =
-      this.options.watchGaps?.(clock.now) ?? new Map<string, WatchGap>();
+    const gaps = this.options.watchGaps?.() ?? new Map<string, WatchGap>();
     const routine = this.occurrenceTasks();
     const rows = (
       await this.all(access, clock, (thread) =>
@@ -904,7 +903,7 @@ export class Assistant {
     authorized: () => void,
   ): Promise<AssistantDecisionResponse> {
     const request = assistantDecisionDismissSchema.parse(input);
-    const applied = this.command(
+    this.command(
       decisionId,
       "dismiss",
       request,
@@ -916,11 +915,10 @@ export class Assistant {
           )
           .run(this.now(), decisionId, revision),
     );
-    // A native turn waiting on it goes on without an answer.
-    if (applied) {
-      this.runner.releaseNative(decisionId);
-      this.options.dismissed?.(this.located(decisionId).taskId);
-    }
+    // A native turn waiting on it goes on without an answer. Both follow the dismissal on every
+    // apply and replay, so a failure after the commit is repaired by retrying; both are idempotent.
+    this.runner.releaseNative(decisionId);
+    this.options.dismissed?.(this.located(decisionId).taskId);
     return this.disposed(decisionId, access);
   }
 

@@ -401,7 +401,20 @@ const watchOccurrenceSchema = z
     createdAt: timestamp,
     /** When its latest run finished; null while none has. */
     finishedAt: timestamp.nullable(),
-    /** A quiet occurrence that ended a run of unsuccessful ones. */
+    /**
+     * Every run of its task, oldest first: its first turn, then one per answer carried, so an
+     * attempt that failed stays listed after a later one succeeds.
+     */
+    attempts: z.array(
+      z
+        .object({
+          state: z.enum(["queued", "running", "done", "failed"]),
+          createdAt: timestamp,
+          finishedAt: timestamp.nullable(),
+        })
+        .strict(),
+    ),
+    /** A quiet occurrence that ended a run of unsuccessful ones, as it stood when it settled. */
     recovered: z.boolean(),
   })
   .strict();
@@ -424,7 +437,7 @@ const watchSchema = z
     nextDueAt: timestamp.nullable(),
     createdAt: timestamp,
     removedAt: timestamp.nullable(),
-    /** Present while it has a persistent gap: since when. */
+    /** Present while it is active with a persistent gap: since when the gap was found. */
     gap: z.object({ since: timestamp }).strict().nullable(),
     /** Newest first: the latest 10 in a list, every one in a watch's own read. */
     occurrences: z.array(watchOccurrenceSchema),

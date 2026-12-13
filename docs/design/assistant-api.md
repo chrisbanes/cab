@@ -177,8 +177,10 @@ watch = {
   revision,                           // changes with every edit, pause, resume or removal
   nextDueAt,                          // when it next runs; null unless active
   createdAt, removedAt,
-  gap,                                // { since } while it has a persistent gap, else null
-  occurrences: [{ id, occurrenceAt, missedSlots, taskId, outcome, createdAt, finishedAt, recovered }],  // newest first
+  gap,                                // { since } while active with a persistent gap, else null
+  occurrences: [{ id, occurrenceAt, missedSlots, taskId, outcome, createdAt, finishedAt,
+    attempts: [{ state, createdAt, finishedAt }],  // every run of its task, oldest first
+    recovered }],                     // newest first
   context: { wiki: { status }, links: [{ id, threadId, title, createdAt, usable, reason? }] },
 }
 ```
@@ -205,19 +207,28 @@ no decision open, no answer owed and no run in flight, the occurrence's task clo
 `done`. Its task carries `watchId` in the home thread's `tasks`. An occurrence's `outcome` is derived on every read: `cancelled`
 once its task is, `failed` when its latest run failed, `quiet` once its latest run is
 `done` and its task closed, and `pending` otherwise, including while a decision it asked
-is open. A watch's question is a decision like any other and follows Today's rules.
-`recovered` marks a quiet occurrence whose nearest older occurrence that was quiet or
-unsuccessful (see Gaps) was unsuccessful.
+is open. A watch's question is a decision like any other and follows Today's rules: while
+the watch is not removed, answering a failed occurrence's decision runs its task again.
+`attempts` lists every run of the occurrence's task, so a failed attempt stays listed after
+a later one succeeds. `recovered` marks a quiet occurrence whose nearest older occurrence
+that was quiet or unsuccessful (see Gaps) was unsuccessful; it is fixed when the occurrence
+settles quiet, and later events never change it.
 
-**Gaps.** An occurrence becomes unsuccessful when its latest run fails, or when it is still
-pending one interval (the watch's interval when the occurrence started) after it started,
-whichever comes first; that moment is fixed. A pending occurrence within its interval does
-not count either way. A cancelled occurrence counts only if it had already overrun when it
-was cancelled, at its overrun time. A watch has a persistent gap while it is active and at
-least 3 of its occurrences since its latest quiet one are unsuccessful. `gap.since` is the
-moment the third of them became unsuccessful, so later occurrences, cancellations and
-interval changes never move it while the gap holds. A quiet occurrence clears it; the
-failed ones stay listed. Missed slots never count, so sleep or downtime alone is no gap.
+**Gaps.** An occurrence is unsuccessful when its latest run failed, or when it is still
+pending one interval (the watch's interval when the occurrence started) after it started.
+A pending occurrence within its interval does not count either way. A cancelled occurrence
+counts only if it had already overrun when it was cancelled. The service checks a watch's
+gap whenever one of its runs finishes, a decision of its is dismissed, it is edited, paused
+or resumed, an occurrence is cancelled, and at every scheduler check. A gap is found once
+at least 3 of its occurrences since its latest quiet one are unsuccessful, and `since` is
+stored as the moment it was found: nothing later moves it, neither newer failures,
+cancellations, interval changes, a restart nor a failed occurrence's decision being
+answered and its task running again. It ends only when the latest occurrence with an
+outcome (newest by slot, skipping those pending within their interval) is quiet, so an older
+occurrence settling quiet after newer ones failed leaves it, and when the watch is removed.
+A paused watch keeps its gap unshown, so resuming shows it with the same `since`. The
+failed occurrences stay listed. Missed slots never count, so sleep or downtime alone is no
+gap.
 
 **Inbox and Today.** A watch's occurrence messages never move its home thread's Inbox
 `updatedAt` and never add Today reading: quiet runs and routine recovery stay in
@@ -231,8 +242,10 @@ still hides it. A gap sends no push alert.
 `revision` last read and at least one change; a stale revision, or a removed watch, is
 `409 conflict`. Pausing cancels occurrences whose run never started (as when no agent is
 configured), so none starts later after a restart; one already running goes on. Removing is
-final: the watch never runs again, its pending occurrences are cancelled, and every
-occurrence, task and message is kept; pause and resume are the reversible control.
+final: the watch never runs again, its pending occurrences are cancelled, and any other
+occurrence task still open, as a failed one with an open decision, closes with its outcome
+kept, so its decisions are withdrawn and no answer, owed answer or restart runs it again.
+Every occurrence, task and message is kept; pause and resume are the reversible control.
 Cancelling an occurrence closes its task as `cancelled`; only a pending occurrence can be
 cancelled, and a failed or quiet one is `409 conflict`, so cancelling or removing never
 rewrites history. A cancelled run's turn can ask no new native question, and only that
@@ -547,7 +560,12 @@ A context link or revoke, an archive, restore or snooze, and every watch command
 its `commandId` and a digest of the whole request with its effect, in one transaction with the session or credential
 check. A replay applies nothing more and returns the thread or decision as it now stands; the
 same `commandId` with another request is `409 conflict`. A replayed watch create returns the
-watch it created. The web app keeps an unconfirmed
+watch it created. What follows a committed cancel, pause, removal or dismissal, releasing
+native questions waiting in the closed tasks and settling the dismissed decision's watch
+run, is read from stored state and done again on every replay, so retrying after a failure
+past the commit completes it. The web app keeps a new watch's fields and, once sent, its
+request in the browser session, so an unknown outcome or a sign-in keeps Retry, which
+resends the same `commandId` and body. The web app keeps an unconfirmed
 context change, archive, restore or snooze in memory and offers Retry, which resends the same
 `commandId` and body (a snooze keeps the wake time chosen when it was first sent), or Discard.
 Today keeps a decision's unconfirmed snooze above its lists, so a poll that moves the decision

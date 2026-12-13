@@ -12,6 +12,7 @@ import {
 import {
   type AssistantWatch,
   type AssistantWatchListResponse,
+  type AssistantWatchOccurrence,
   type AssistantWatchOutcome,
   type AssistantWatchResponse,
   assistantApiVersion,
@@ -46,6 +47,7 @@ interface WatchRow {
   nextDueAt: number;
   createdAt: number;
   removedAt: number | null;
+  gapSince: number | null;
 }
 
 /** An occurrence with its task's state and its latest run, newest first as read. */
@@ -57,6 +59,7 @@ interface OccurrenceRow {
   taskId: string;
   createdAt: number;
   cancelledAt: number | null;
+  recovered: number;
   taskState: string;
   /** Whether any run of its task ever started. */
   ran: number;
@@ -77,8 +80,9 @@ export interface WatchesOptions {
  * Each due slot becomes one occurrence: a fresh task in the home thread, started like a
  * follow-up and handed to the runner, so watches have no execution path of their own. The
  * occurrence, its task and message, and the watch's next slot commit together, keyed by
- * slot, so no restart or second tick starts a slot twice. Outcomes and gaps are derived on
- * every read from the occurrence's task and runs.
+ * slot, so no restart or second tick starts a slot twice. Outcomes are derived on every read
+ * from the occurrence's task and runs; a gap's start and a recovery are stored as they happen,
+ * so later events never move them.
  */
 export class Watches {
   private timer: NodeJS.Timeout | undefined;
@@ -114,7 +118,8 @@ export class Watches {
 
   /**
    * Starts one occurrence for each active watch that is due, at its latest slot not after now:
-   * slots missed while the service was stopped or asleep are counted, never replayed.
+   * slots missed while the service was stopped or asleep are counted, never replayed. Then
+   * checks every watch's gap, as a pending occurrence overruns with time alone.
    */
   tick(): void {
     if (this.stopped || !this.options.runner.recovered) return;
@@ -130,6 +135,14 @@ export class Watches {
           this.occur(id, now);
         } catch {
           console.warn("cab-assistant: a watch occurrence could not start");
+        }
+      for (const { id } of this.db
+        .prepare("SELECT id FROM watches WHERE state != 'removed'")
+        .all() as { id: string }[])
+        try {
+          transaction(this.db, () => this.evaluate(id, now));
+        } catch {
+          console.warn("cab-assistant: a watch's gap could not be checked");
         }
     } catch {
       console.warn("cab-assistant: due watches could not be checked");
@@ -187,51 +200,60 @@ export class Watches {
   /**
    * Closes an occurrence's task once its work is over: a run finished, none is in flight, and
    * no plain or form decision is open and no answer is owed. A question keeps it open, as
-   * Today shows it.
+   * Today shows it. Closing quiet fixes whether it was a recovery; either way the watch's gap
+   * is checked. Repeating it changes nothing, so a replayed dismissal can call it again.
    */
   finished(taskId: string): void {
-    this.db
-      .prepare(
-        `UPDATE tasks SET state = 'done' WHERE id = ? AND state = 'open'
-          AND id IN (SELECT taskId FROM watch_occurrences)
-          AND EXISTS (SELECT 1 FROM runs WHERE taskId = tasks.id)
-          AND NOT EXISTS (SELECT 1 FROM runs WHERE taskId = tasks.id AND state IN ('queued','running'))
-          AND NOT EXISTS (SELECT 1 FROM questions WHERE taskId = tasks.id
-            AND ((kind != 'native' AND status = 'open' AND dismissedAt IS NULL) OR (${owedAnswers})))`,
-      )
-      .run(taskId);
+    const now = this.options.now();
+    transaction(this.db, () => {
+      const occurrence = this.db
+        .prepare("SELECT watchId FROM watch_occurrences WHERE taskId = ?")
+        .get(taskId) as { watchId: string } | undefined;
+      if (!occurrence) return;
+      const closed = this.db
+        .prepare(
+          `UPDATE tasks SET state = 'done' WHERE id = ? AND state = 'open'
+            AND EXISTS (SELECT 1 FROM runs WHERE taskId = tasks.id)
+            AND NOT EXISTS (SELECT 1 FROM runs WHERE taskId = tasks.id AND state IN ('queued','running'))
+            AND NOT EXISTS (SELECT 1 FROM questions WHERE taskId = tasks.id
+              AND ((kind != 'native' AND status = 'open' AND dismissedAt IS NULL) OR (${owedAnswers})))`,
+        )
+        .run(taskId);
+      if (closed.changes) {
+        const occurrences = this.occurrences(occurrence.watchId);
+        const index = occurrences.findIndex((o) => o.taskId === taskId);
+        if (recovers(occurrences, index, now))
+          this.db
+            .prepare(
+              "UPDATE watch_occurrences SET recovered = 1 WHERE taskId = ?",
+            )
+            .run(taskId);
+      }
+      this.evaluate(occurrence.watchId, now);
+    });
   }
 
   /** Each home thread with an active watch in a persistent gap: the latest gap to begin. */
-  gaps(now: number): Map<string, WatchGap> {
+  gaps(): Map<string, WatchGap> {
     const gaps = new Map<string, WatchGap>();
-    for (const watch of this.db
-      .prepare("SELECT * FROM watches WHERE state = 'active'")
-      .all() as unknown as WatchRow[]) {
-      const since = gapSince(watch, this.occurrences(watch.id), now);
-      const prior = gaps.get(watch.homeThreadId);
-      if (since !== null && (!prior || since > prior.since))
-        gaps.set(watch.homeThreadId, { watchId: watch.id, since });
-    }
+    for (const { id, homeThreadId, gapSince } of this.db
+      .prepare(
+        "SELECT id, homeThreadId, gapSince FROM watches WHERE state = 'active' AND gapSince IS NOT NULL ORDER BY gapSince, rowid",
+      )
+      .all() as { id: string; homeThreadId: string; gapSince: number }[])
+      gaps.set(homeThreadId, { watchId: id, since: gapSince });
     return gaps;
   }
 
   /** Every watch, newest first, each with its latest occurrences. */
   async list(access: AssistantAccess): Promise<AssistantWatchListResponse> {
-    const now = this.options.now();
     const rows = this.db
       .prepare("SELECT * FROM watches ORDER BY createdAt DESC, rowid DESC")
       .all() as unknown as WatchRow[];
     return validated(assistantWatchListResponseSchema, {
       apiVersion: assistantApiVersion,
       watches: await Promise.all(
-        rows.map(async (row) => {
-          const shown = await this.shownWatch(row, access, now);
-          return {
-            ...shown,
-            occurrences: shown.occurrences.slice(0, listedOccurrences),
-          };
-        }),
+        rows.map((row) => this.shownWatch(row, access, listedOccurrences)),
       ),
     });
   }
@@ -243,7 +265,7 @@ export class Watches {
   ): Promise<AssistantWatchResponse> {
     const row = this.row(watchId);
     const links = watchLinks(this.db, watchId);
-    const watch = await this.shownWatch(row, access, this.options.now());
+    const watch = await this.shownWatch(row, access);
     return validated(assistantWatchResponseSchema, {
       apiVersion: assistantApiVersion,
       watch: {
@@ -296,7 +318,7 @@ export class Watches {
           now = this.options.now();
         this.db
           .prepare(
-            "INSERT INTO watches (id, homeThreadId, instruction, intervalMinutes, state, createdBy, revision, nextDueAt, createdAt, removedAt) VALUES (?, ?, ?, ?, 'active', 'operator', 1, ?, ?, NULL)",
+            "INSERT INTO watches (id, homeThreadId, instruction, intervalMinutes, state, createdBy, revision, nextDueAt, createdAt, removedAt, gapSince) VALUES (?, ?, ?, ?, 'active', 'operator', 1, ?, ?, NULL, NULL)",
           )
           .run(
             id,
@@ -319,7 +341,8 @@ export class Watches {
    * Edits, pauses or resumes a watch at `revision`. A changed interval, or resuming, moves the
    * next slot to one interval after the latest occurrence, or now if that has passed. Pausing
    * cancels occurrences whose run has not started, so none starts later, as after a restart;
-   * one already started goes on.
+   * one already started goes on. A gap is kept while paused, unshown, so resuming never
+   * moves its start.
    */
   async update(
     watchId: string,
@@ -328,7 +351,6 @@ export class Watches {
     authorized: () => void,
   ): Promise<AssistantWatchResponse> {
     const request = assistantWatchUpdateSchema.parse(input);
-    let cancelled: string[] = [];
     receipted(
       this.db,
       this.options.now,
@@ -357,18 +379,21 @@ export class Watches {
               : watch.nextDueAt,
             watchId,
           );
-        if (state === "paused")
-          cancelled = this.cancelPending(watchId, now, (o) => !o.ran);
+        if (state === "paused") this.cancelPending(watchId, now, (o) => !o.ran);
+        this.evaluate(watchId, now);
         return { watchId };
       },
     );
-    this.release(cancelled);
+    // On every apply and replay: what a failure after the commit left waiting goes on now.
+    this.release(watchId);
     return this.shown(watchId, access);
   }
 
   /**
-   * Removes a watch for good: it never runs again and its pending occurrences are cancelled.
-   * Every occurrence, task and message is kept.
+   * Removes a watch for good: it never runs again, its pending occurrences are cancelled, and
+   * every other task of its still open, as a failed one with an open decision, closes with its
+   * outcome kept, so no answer or restart starts another turn. Its gap ends. Every occurrence,
+   * task and message is kept.
    */
   async remove(
     watchId: string,
@@ -377,7 +402,6 @@ export class Watches {
     authorized: () => void,
   ): Promise<AssistantWatchResponse> {
     const request = assistantWatchRemoveSchema.parse(input);
-    let cancelled: string[] = [];
     receipted(
       this.db,
       this.options.now,
@@ -389,14 +413,19 @@ export class Watches {
         const now = this.options.now();
         this.db
           .prepare(
-            "UPDATE watches SET state = 'removed', removedAt = ?, revision = revision + 1 WHERE id = ?",
+            "UPDATE watches SET state = 'removed', removedAt = ?, gapSince = NULL, revision = revision + 1 WHERE id = ?",
           )
           .run(now, watchId);
-        cancelled = this.cancelPending(watchId, now, () => true);
+        this.cancelPending(watchId, now, () => true);
+        this.db
+          .prepare(
+            "UPDATE tasks SET state = 'done' WHERE state = 'open' AND id IN (SELECT taskId FROM watch_occurrences WHERE watchId = ?)",
+          )
+          .run(watchId);
         return { watchId };
       },
     );
-    this.release(cancelled);
+    this.release(watchId);
     return this.shown(watchId, access);
   }
 
@@ -412,7 +441,6 @@ export class Watches {
     authorized: () => void,
   ): Promise<AssistantWatchResponse> {
     const request = assistantThreadCommandSchema.parse(input);
-    let cancelled: string[] = [];
     receipted(
       this.db,
       this.options.now,
@@ -429,17 +457,15 @@ export class Watches {
             .get(occurrenceId, watchId)
         )
           throw new ApiError(404, "not-found");
-        cancelled = this.cancelPending(
-          watchId,
-          this.options.now(),
-          (o) => o.id === occurrenceId,
-        );
+        const now = this.options.now();
         // Only a pending occurrence can be cancelled.
-        if (!cancelled.length) throw new ApiError(409, "conflict");
+        if (!this.cancelPending(watchId, now, (o) => o.id === occurrenceId))
+          throw new ApiError(409, "conflict");
+        this.evaluate(watchId, now);
         return { occurrenceId };
       },
     );
-    this.release(cancelled);
+    this.release(watchId, occurrenceId);
     return this.shown(watchId, access);
   }
 
@@ -536,13 +562,13 @@ export class Watches {
   /**
    * Cancels the watch's pending occurrences `which` selects: each task closes as cancelled and
    * the occurrence records when. Failed and quiet ones are history and never change. Returns
-   * the cancelled tasks.
+   * how many it cancelled.
    */
   private cancelPending(
     watchId: string,
     now: number,
     which: (o: OccurrenceRow) => boolean,
-  ): string[] {
+  ): number {
     const tasks = this.occurrences(watchId)
       .filter((o) => outcomeOf(o) === "pending" && which(o))
       .map((o) => o.taskId);
@@ -556,18 +582,53 @@ export class Watches {
         )
         .run(now, taskId);
     }
-    return tasks;
+    return tasks.length;
   }
 
-  /** Lets turns waiting on a native question of these cancelled tasks go on without an answer. */
-  private release(taskIds: readonly string[]): void {
-    for (const taskId of taskIds)
-      for (const { id } of this.db
-        .prepare(
-          "SELECT id FROM questions WHERE taskId = ? AND kind = 'native' AND status = 'open'",
-        )
-        .all(taskId) as { id: string }[])
-        this.options.runner.releaseNative(id, "Cancelled");
+  /**
+   * Lets turns waiting on a native question of the watch's closed occurrence tasks go on
+   * without an answer: of one occurrence, or of every one. Read from what is stored, so a
+   * replay releases what a failure after the commit left waiting; an open task's are kept.
+   */
+  private release(watchId: string, occurrenceId?: string): void {
+    for (const { id } of this.db
+      .prepare(
+        `SELECT q.id FROM questions q JOIN tasks t ON t.id = q.taskId
+          JOIN watch_occurrences o ON o.taskId = q.taskId
+          WHERE o.watchId = ? AND (o.id = ? OR ? IS NULL) AND t.state != 'open'
+            AND q.kind = 'native' AND q.status = 'open'`,
+      )
+      .all(watchId, occurrenceId ?? null, occurrenceId ?? null) as {
+      id: string;
+    }[])
+      this.options.runner.releaseNative(id, "Cancelled");
+  }
+
+  /**
+   * Holds the watch's gap (CONTEXT.md). It begins, at `now`, once the gap rule holds: since
+   * the latest quiet occurrence, `gapAfter` have been unsuccessful (see `missed`). It ends
+   * only when the latest occurrence with an outcome is quiet, so an older one settling quiet
+   * after newer ones failed leaves it, and on removal. Nothing else moves its start.
+   */
+  private evaluate(watchId: string, now: number): void {
+    const watch = this.row(watchId);
+    if (watch.state === "removed") return;
+    let misses = 0;
+    let healthy: boolean | undefined;
+    for (const o of this.newestOccurrences(watchId)) {
+      if (outcomeOf(o) === "quiet") {
+        healthy ??= true;
+        break;
+      }
+      if (missed(o, now)) {
+        misses++;
+        healthy ??= false;
+      }
+    }
+    if (watch.gapSince === null ? misses >= gapAfter : healthy === true)
+      this.db
+        .prepare("UPDATE watches SET gapSince = ? WHERE id = ?")
+        .run(watch.gapSince === null ? now : null, watchId);
   }
 
   private row(watchId: string): WatchRow {
@@ -586,17 +647,23 @@ export class Watches {
     return watch;
   }
 
-  private occurrences(watchId: string): OccurrenceRow[] {
+  /** The watch's occurrences, newest first: the latest `limit`, or every one. */
+  private occurrences(watchId: string, limit = -1): OccurrenceRow[] {
+    return [...this.newestOccurrences(watchId, limit)];
+  }
+
+  /** Read lazily, so a caller that stops early reads no older ones. */
+  private newestOccurrences(watchId: string, limit = -1) {
     return this.db
       .prepare(
         `SELECT o.id, o.occurrenceAt, o.missedSlots, o.intervalMinutes, o.taskId, o.createdAt,
-          o.cancelledAt, t.state AS taskState, r.state AS runState, r.finishedAt,
+          o.cancelledAt, o.recovered, t.state AS taskState, r.state AS runState, r.finishedAt,
           r.id IS NOT NULL AS ran
         FROM watch_occurrences o JOIN tasks t ON t.id = o.taskId
         LEFT JOIN runs r ON r.rowid = (SELECT MAX(rowid) FROM runs WHERE taskId = o.taskId)
-        WHERE o.watchId = ? ORDER BY o.occurrenceAt DESC, o.rowid DESC`,
+        WHERE o.watchId = ? ORDER BY o.occurrenceAt DESC, o.rowid DESC LIMIT ?`,
       )
-      .all(watchId) as unknown as OccurrenceRow[];
+      .iterate(watchId, limit) as Iterable<OccurrenceRow>;
   }
 
   /** A committed watch's response; failing to show it says nothing about the commit. */
@@ -611,9 +678,20 @@ export class Watches {
   private async shownWatch(
     row: WatchRow,
     access: AssistantAccess,
-    now: number,
+    limit?: number,
   ): Promise<AssistantWatch> {
-    const occurrences = this.occurrences(row.id);
+    const occurrences = this.occurrences(row.id, limit);
+    const attempts = new Map<string, AssistantWatchOccurrence["attempts"]>();
+    for (const { taskId, ...run } of this.db
+      .prepare(
+        `SELECT r.taskId, r.state, r.createdAt, r.finishedAt FROM runs r
+          JOIN watch_occurrences o ON o.taskId = r.taskId
+          WHERE o.watchId = ? AND o.occurrenceAt >= ? ORDER BY r.rowid`,
+      )
+      .all(row.id, occurrences.at(-1)?.occurrenceAt ?? 0) as unknown as ({
+      taskId: string;
+    } & AssistantWatchOccurrence["attempts"][number])[])
+      attempts.set(taskId, [...(attempts.get(taskId) ?? []), run]);
     // Exclusions are the installation's: a watch has no task of its own to name.
     const excluded = await access.exclusions(row.id);
     const instruction = excluded && sanitizeText(row.instruction, excluded);
@@ -622,7 +700,6 @@ export class Watches {
       "watch",
       access,
     );
-    const since = gapSince(row, occurrences, now);
     return {
       id: row.id,
       homeThreadId: row.homeThreadId,
@@ -638,8 +715,11 @@ export class Watches {
       nextDueAt: row.state === "active" ? row.nextDueAt : null,
       createdAt: row.createdAt,
       removedAt: row.removedAt,
-      gap: since === null ? null : { since },
-      occurrences: occurrences.map((o, i) => ({
+      gap:
+        row.state === "active" && row.gapSince !== null
+          ? { since: row.gapSince }
+          : null,
+      occurrences: occurrences.map((o) => ({
         id: o.id,
         occurrenceAt: o.occurrenceAt,
         missedSlots: o.missedSlots,
@@ -650,7 +730,8 @@ export class Watches {
           o.runState === "done" || o.runState === "failed"
             ? o.finishedAt
             : null,
-        recovered: recovered(occurrences, i, now),
+        attempts: attempts.get(o.taskId) ?? [],
+        recovered: o.recovered === 1,
       })),
     };
   }
@@ -669,50 +750,30 @@ function outcomeOf(o: OccurrenceRow): AssistantWatchOutcome {
 }
 
 /**
- * When an occurrence became unsuccessful, or null while it is not: when it failed, or when it
- * overran the interval it started under still pending, whichever came first. A cancelled one
- * counts only if it had overrun before it was cancelled. The time is fixed once set.
+ * Whether an occurrence was unsuccessful: it failed, or it overran the interval it started
+ * under still pending. A cancelled one counts only if it had overrun before it was cancelled.
  */
-function missAt(o: OccurrenceRow, now: number): number | null {
-  const overran = o.createdAt + o.intervalMinutes * 60_000;
+function missed(o: OccurrenceRow, now: number): boolean {
   const outcome = outcomeOf(o);
-  if (outcome === "quiet") return null;
-  if (outcome === "failed") return Math.min(o.finishedAt ?? overran, overran);
+  if (outcome === "quiet") return false;
+  if (outcome === "failed") return true;
   const until = outcome === "cancelled" ? (o.cancelledAt ?? now) : now;
-  return until >= overran ? overran : null;
+  return until >= o.createdAt + o.intervalMinutes * 60_000;
 }
 
 /**
- * When an active watch's persistent gap began, or null when it has none. Since its last quiet
- * occurrence, 3 occurrences have become unsuccessful (see `missAt`): the gap began when the
- * third did, so later occurrences, cancellations and interval changes never move it. One quiet
- * occurrence clears it. Missed slots never count, so sleep or downtime alone is no gap.
+ * Whether the occurrence at `index`, settling quiet now, ends an unsuccessful run: the
+ * nearest older one with an outcome was unsuccessful. Stored when it settles, never redone.
  */
-function gapSince(
-  watch: WatchRow,
-  occurrences: readonly OccurrenceRow[],
-  now: number,
-): number | null {
-  if (watch.state !== "active") return null;
-  const misses: number[] = [];
-  for (const o of occurrences) {
-    if (outcomeOf(o) === "quiet") break;
-    const at = missAt(o, now);
-    if (at !== null) misses.push(at);
-  }
-  return misses.sort((a, b) => a - b)[gapAfter - 1] ?? null;
-}
-
-/** Whether the quiet occurrence at `index` ended an unsuccessful run: the nearest older settled one was unsuccessful. */
-function recovered(
+function recovers(
   occurrences: readonly OccurrenceRow[],
   index: number,
   now: number,
 ): boolean {
-  if (outcomeOf(occurrences[index]!) !== "quiet") return false;
+  if (index < 0 || outcomeOf(occurrences[index]!) !== "quiet") return false;
   for (const o of occurrences.slice(index + 1)) {
     if (outcomeOf(o) === "quiet") return false;
-    if (missAt(o, now) !== null) return true;
+    if (missed(o, now)) return true;
   }
   return false;
 }

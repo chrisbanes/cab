@@ -96,14 +96,21 @@ export class AssistantService {
       wiki: () => this.config()?.wiki,
       now,
       deadlineChanged: attentionChanged,
-      finished: (taskId) => this.watches.finished(taskId),
+      finished: (taskId) => {
+        // After a run: a failure here is reported, and the next start settles the task.
+        try {
+          this.watches.finished(taskId);
+        } catch {
+          console.warn("cab-assistant: a watch run could not be settled");
+        }
+      },
     });
     this.assistant = new Assistant(db, this.runner, {
       now,
       checkIntervalMs,
       attentionChanged,
       dismissed: (taskId) => this.watches.finished(taskId),
-      watchGaps: (at) => this.watches.gaps(at),
+      watchGaps: () => this.watches.gaps(),
     });
     this.watches = new Watches({
       db,

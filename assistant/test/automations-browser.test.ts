@@ -4,6 +4,7 @@ import {
   browserTest as test,
   type Fixture,
   signedInPage,
+  signIn,
   until,
 } from "./fixtures.js";
 
@@ -127,6 +128,44 @@ test("a watch is created from its thread, then edited, paused, resumed and remov
       .state,
     "removed",
   );
+});
+
+test("a watch created as the session ends keeps its request, which replays once signed in again and creates one watch", async (t, browser) => {
+  const { f, web, page } = await signedInPage(t, browser);
+  const home = await start(f, "Watch the train times");
+  const path = `/automations/new?thread=${home}`;
+  await page.goto(web.origin + path);
+  await page.getByLabel("Instruction").fill("Check the train times");
+  const watches = () =>
+    (f.db.prepare("SELECT count(*) AS n FROM watches").get() as { n: number })
+      .n;
+  let sent: string | undefined;
+  // The session ends while the service creates the watch, so its answer is sign-in.
+  await page.route("**/api/assistant/v1/watches", async (route) => {
+    sent = route.request().postData() ?? undefined;
+    await route.fetch();
+    await page.context().clearCookies();
+    await route.fulfill({
+      status: 401,
+      json: { error: { code: "unauthenticated", message: "Sign in." } },
+    });
+  });
+  await page.getByRole("button", { name: "Create watch" }).click();
+  await page.getByRole("heading", { name: "Sign in", exact: true }).waitFor();
+  await page.unroute("**/api/assistant/v1/watches");
+  assert.equal(watches(), 1);
+
+  await signIn(page, web, path);
+  await page.getByRole("button", { name: "Retry" }).waitFor();
+  assert.equal(
+    await page.getByLabel("Instruction").inputValue(),
+    "Check the train times",
+  );
+  const retried = page.waitForRequest("**/api/assistant/v1/watches");
+  await page.getByRole("button", { name: "Retry" }).click();
+  assert.equal((await retried).postData(), sent);
+  await page.getByRole("heading", { level: 1, name: "Watch" }).waitFor();
+  assert.equal(watches(), 1);
 });
 
 test("a watch whose instruction can't be shown keeps it on a schedule edit and takes a typed replacement", async (t, browser) => {

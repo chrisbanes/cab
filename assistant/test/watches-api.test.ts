@@ -12,6 +12,8 @@ import {
   assistantWatchResponseSchema,
 } from "../server/contracts.js";
 import { openDatabase, schemaVersion } from "../server/db.js";
+import { Runner } from "../server/runner.js";
+import { Watches } from "../server/watches.js";
 import {
   createFixture,
   runsOf,
@@ -96,6 +98,13 @@ async function setup(t: TestContext) {
           ? undefined
           : (json as { error: { code: string } }).error.code,
       };
+    },
+    /** The thread's decision its task `taskId` asked. */
+    async decision(threadId: string, taskId: string) {
+      const { decisions } = assistantThreadResponseSchema.parse(
+        await (await s.get(`/threads/${threadId}`)).json(),
+      ).thread;
+      return decisions.find((d) => d.taskId === taskId)!;
     },
     async inbox() {
       return assistantInboxResponseSchema.parse(
@@ -433,10 +442,16 @@ test("occurrences that overrun their interval make a gap, and missed slots alone
   await s.occur(watch.id, hour);
   await s.occur(watch.id, hour);
   assert.equal((await s.watch(watch.id)).gap, null);
-  s.advance(hour);
+  // The next tick finds the third overrun as it starts a fourth.
+  await s.occur(watch.id, hour);
   const late = await s.watch(watch.id);
   assert.equal(late.gap?.since, s.now);
-  assert.deepEqual(outcomes(late), ["pending", "pending", "pending"]);
+  assert.deepEqual(outcomes(late), [
+    "pending",
+    "pending",
+    "pending",
+    "pending",
+  ]);
 });
 
 test("a watch's quiet runs neither move its home thread's Inbox row nor add Today reading", async (t) => {
@@ -697,6 +712,25 @@ test("a gap's start holds while the gap does: cancelling an overrun occurrence o
   });
   assert.equal(edited.watch?.gap?.since, gapped.gap?.since);
   assert.ok(!(await visible()).includes(home));
+
+  // Paused, the gap is unshown; it survives a restart and resuming shows it unmoved.
+  const paused = await s.command(`/watches/${watch.id}`, {
+    revision: edited.watch!.revision,
+    state: "paused",
+  });
+  assert.equal(paused.watch?.gap, null);
+  assert.equal(
+    (await s.inbox()).find((r) => r.threadId === home)?.watchGap,
+    undefined,
+  );
+  await s.restart();
+  s.advance(minute);
+  const resumed = await s.command(`/watches/${watch.id}`, {
+    revision: paused.watch!.revision,
+    state: "active",
+  });
+  assert.equal(resumed.watch?.gap?.since, gapped.gap?.since);
+  assert.ok(!(await visible()).includes(home));
 });
 
 test("a request link never binds to a watch occurrence's task, which the thread names", async (t) => {
@@ -756,12 +790,16 @@ test("pausing cancels an occurrence whose run never started, so a restart starts
   assert.deepEqual(outcomes(await s.watch(watch.id)), ["cancelled"]);
 });
 
-test("a failed occurrence with an open decision is history: it cannot be cancelled and removal leaves it failed", async (t) => {
+test("a failed occurrence with an open decision is history: it cannot be cancelled, and removal closes it failed so no answer or restart runs it again", async (t) => {
   const s = await setup(t);
   const home = await s.thread("Watch the certificates");
   const watch = await s.create(home, 60);
   const { turn, taskId } = await s.occur(watch.id, hour);
   assert.equal(s.f.runtime.ask(turn, { question: "Renew now?" }).success, true);
+  assert.equal(
+    s.f.runtime.ask(turn, { question: "Which certificate first?" }).success,
+    true,
+  );
   s.f.runtime.complete(turn, "failed");
   await untilTaskWorkSettles(s.f, taskId);
   const failed = await s.watch(watch.id);
@@ -771,10 +809,32 @@ test("a failed occurrence with an open decision is history: it cannot be cancell
     {},
   );
   assert.deepEqual([cancel.status, cancel.code], [409, "conflict"]);
+
+  // One answer is recorded while no agent can take it: it is owed at the next start.
+  const { decisions } = assistantThreadResponseSchema.parse(
+    await (await s.get(`/threads/${home}`)).json(),
+  ).thread;
+  const [owed, open] = decisions.filter((d) => d.taskId === taskId);
+  await s.f.configure({});
+  const answer = (id: string, revision: number) =>
+    s.post(`/decisions/${id}/answer`, {
+      expectedRevision: revision,
+      answers: { answer: { optionIds: [], text: "Yes" } },
+    });
+  assert.equal((await answer(owed!.id, owed!.revision)).status, 200);
+
   const removed = await s.command(`/watches/${watch.id}/remove`, {
     revision: failed.revision,
   });
   assert.deepEqual(outcomes(removed.watch!), ["failed"]);
+  assert.equal((await answer(open!.id, open!.revision)).status, 409);
+  await s.f.configure({ agent: { runtime: "claude" } });
+  await s.restart();
+  s.tick();
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal(s.f.runtime.turns, 2);
+  assert.equal(runsOf(s.f, taskId).length, 1);
+  assert.deepEqual(outcomes(await s.watch(watch.id)), ["failed"]);
 });
 
 test("a quiet occurrence after unsuccessful ones is a recovery, even with a pending one between", async (t) => {
@@ -784,7 +844,7 @@ test("a quiet occurrence after unsuccessful ones is a recovery, even with a pend
   const first = await s.occur(watch.id, hour);
   s.f.runtime.complete(first.turn, "failed");
   await untilTaskWorkSettles(s.f, first.taskId);
-  await s.occur(watch.id, hour);
+  const second = await s.occur(watch.id, hour);
   const third = await s.occur(watch.id, 30 * minute + hour);
   s.f.runtime.reply(third.turn, "Back to normal.");
   await untilTaskWorkSettles(s.f, third.taskId);
@@ -797,4 +857,196 @@ test("a quiet occurrence after unsuccessful ones is a recovery, even with a pend
       ["failed", false],
     ],
   );
+  // The pending one settling quiet later never takes the recovery back.
+  s.f.runtime.reply(second.turn, "All clear.");
+  await untilTaskWorkSettles(s.f, second.taskId);
+  assert.deepEqual(
+    (await s.watch(watch.id)).occurrences.map((o) => [o.outcome, o.recovered]),
+    [
+      ["quiet", true],
+      ["quiet", true],
+      ["failed", false],
+    ],
+  );
+});
+
+test("an occurrence keeps every attempt: a failed turn stays listed after the answer's turn succeeds", async (t) => {
+  const s = await setup(t);
+  const home = await s.thread("Watch the renewals");
+  const watch = await s.create(home, 60);
+  const { turn, taskId } = await s.occur(watch.id, hour);
+  assert.equal(s.f.runtime.ask(turn, { question: "Renew now?" }).success, true);
+  s.f.runtime.complete(turn, "failed");
+  await untilTaskWorkSettles(s.f, taskId);
+  const decision = await s.decision(home, taskId);
+  const answered = await s.post(`/decisions/${decision.id}/answer`, {
+    expectedRevision: decision.revision,
+    answers: { answer: { optionIds: [], text: "Yes" } },
+  });
+  assert.equal(answered.status, 200);
+  await until(() => s.f.runtime.turns === turn + 1);
+  s.f.runtime.reply(turn + 1, "Renewed.");
+  await untilTaskWorkSettles(s.f, taskId);
+  const [occurrence] = (await s.watch(watch.id)).occurrences;
+  assert.equal(occurrence?.outcome, "quiet");
+  assert.deepEqual(
+    occurrence?.attempts.map((a) => a.state),
+    ["failed", "done"],
+  );
+  const listed = assistantWatchListResponseSchema.parse(
+    await (await s.get("/watches")).json(),
+  ).watches[0]!.occurrences[0];
+  assert.deepEqual(listed?.attempts, occurrence?.attempts);
+});
+
+test("a held gap never moves: an older occurrence settling quiet after newer failures leaves it, and an archived thread stays archived", async (t) => {
+  const s = await setup(t);
+  const home = await s.thread("Watch the build farm");
+  const watch = await s.create(home, 60);
+  const visible = async () => (await s.inbox()).map((row) => row.threadId);
+  const fail = async () => {
+    const { turn, taskId } = await s.occur(watch.id, hour);
+    s.f.runtime.complete(turn, "failed");
+    await untilTaskWorkSettles(s.f, taskId);
+  };
+  // The first never finishes and overruns; then two fail.
+  const overdue = await s.occur(watch.id, hour);
+  await fail();
+  await fail();
+  const gapped = await s.watch(watch.id);
+  assert.equal(gapped.gap?.since, s.now);
+  assert.ok((await visible()).includes(home));
+  assert.equal((await s.post(`/threads/${home}/archive`, {})).status, 200);
+  assert.ok(!(await visible()).includes(home));
+
+  await fail();
+  s.advance(minute);
+  s.f.runtime.reply(overdue.turn, "Finally done.");
+  await untilTaskWorkSettles(s.f, overdue.taskId);
+  s.tick();
+  const held = await s.watch(watch.id);
+  assert.deepEqual(outcomes(held), ["failed", "failed", "failed", "quiet"]);
+  assert.equal(held.gap?.since, gapped.gap?.since);
+  assert.equal(held.occurrences.at(-1)?.recovered, false);
+  assert.ok(!(await visible()).includes(home));
+  assert.ok(
+    (
+      assistantInboxResponseSchema.parse(
+        await (await s.get("/inbox?view=archived")).json(),
+      ).rows as { threadId: string; watchGap?: { since: number } }[]
+    ).some(
+      (r) => r.threadId === home && r.watchGap?.since === gapped.gap?.since,
+    ),
+  );
+});
+
+test("a held gap never moves while its third failure's answer runs and fails again", async (t) => {
+  const s = await setup(t);
+  const home = await s.thread("Watch the payroll export");
+  const watch = await s.create(home, 60);
+  const visible = async () => (await s.inbox()).map((row) => row.threadId);
+  for (let i = 0; i < 2; i++) {
+    const { turn, taskId } = await s.occur(watch.id, hour);
+    s.f.runtime.complete(turn, "failed");
+    await untilTaskWorkSettles(s.f, taskId);
+  }
+  const { turn, taskId } = await s.occur(watch.id, hour);
+  assert.equal(s.f.runtime.ask(turn, { question: "Retry now?" }).success, true);
+  s.f.runtime.complete(turn, "failed");
+  await untilTaskWorkSettles(s.f, taskId);
+  const gapped = await s.watch(watch.id);
+  assert.equal(gapped.gap?.since, s.now);
+  assert.equal((await s.post(`/threads/${home}/archive`, {})).status, 200);
+
+  s.advance(minute);
+  const decision = await s.decision(home, taskId);
+  const answered = await s.post(`/decisions/${decision.id}/answer`, {
+    expectedRevision: decision.revision,
+    answers: { answer: { optionIds: [], text: "Yes" } },
+  });
+  assert.equal(answered.status, 200);
+  await until(() => s.f.runtime.turns === turn + 1);
+  const running = await s.watch(watch.id);
+  assert.equal(running.occurrences[0]?.outcome, "pending");
+  assert.equal(running.gap?.since, gapped.gap?.since);
+  assert.ok(!(await visible()).includes(home));
+
+  s.advance(minute);
+  s.f.runtime.complete(turn + 1, "failed");
+  await untilTaskWorkSettles(s.f, taskId);
+  const failed = await s.watch(watch.id);
+  assert.equal(failed.gap?.since, gapped.gap?.since);
+  assert.deepEqual(
+    failed.occurrences[0]?.attempts.map((a) => a.state),
+    ["failed", "failed"],
+  );
+  assert.ok(!(await visible()).includes(home));
+});
+
+test("a cancel replayed after a failure past its commit releases the native question the failure left waiting", async (t) => {
+  const s = await setup(t);
+  const home = await s.thread("Watch the boarding gate");
+  const watch = await s.create(home, 60);
+  const { turn } = await s.occur(watch.id, hour);
+  const asked = s.f.runtime.native(turn, seat);
+  let settled = false;
+  void asked.then(() => {
+    settled = true;
+  });
+  await until(() =>
+    Boolean(
+      s.f.db.prepare("SELECT 1 FROM questions WHERE kind = 'native'").get(),
+    ),
+  );
+  const occurrence = (await s.watch(watch.id)).occurrences[0]!;
+  t.mock.method(
+    Runner.prototype,
+    "releaseNative",
+    () => {
+      throw new Error("Injected failure");
+    },
+    { times: 1 },
+  );
+  const commandId = randomUUID();
+  const path = `/watches/${watch.id}/occurrences/${occurrence.id}/cancel`;
+  const first = await s.command(path, { commandId });
+  assert.deepEqual(
+    [first.status, first.code],
+    [503, "command-outcome-unknown"],
+  );
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal(settled, false);
+  const replayed = await s.command(path, { commandId });
+  assert.equal(replayed.status, 200);
+  assert.deepEqual(outcomes(replayed.watch!), ["cancelled"]);
+  assert.ok((await asked) instanceof Error);
+});
+
+test("a dismissal replayed after a failure past its commit settles the watch run", async (t) => {
+  const s = await setup(t);
+  const home = await s.thread("Watch the subscriptions");
+  const watch = await s.create(home, 60);
+  const { turn, taskId } = await s.occur(watch.id, hour);
+  assert.equal(
+    s.f.runtime.ask(turn, { question: "Cancel the trial?" }).success,
+    true,
+  );
+  s.f.runtime.reply(turn, "Waiting on you.");
+  await untilTaskWorkSettles(s.f, taskId);
+  const decision = await s.decision(home, taskId);
+  t.mock.method(
+    Watches.prototype,
+    "finished",
+    () => {
+      throw new Error("Injected failure");
+    },
+    { times: 1 },
+  );
+  const commandId = randomUUID();
+  const path = `/decisions/${decision.id}/dismiss`;
+  const body = { commandId, expectedRevision: decision.revision };
+  assert.equal((await s.post(path, body)).status, 503);
+  assert.deepEqual(outcomes(await s.watch(watch.id)), ["pending"]);
+  assert.equal((await s.post(path, body)).status, 200);
+  assert.deepEqual(outcomes(await s.watch(watch.id)), ["quiet"]);
 });
