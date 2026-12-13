@@ -83,8 +83,11 @@ test("a decision's deadline note says whether it is at risk and how long it need
 
 test("snoozing offers an hour from now or 9:00 tomorrow", () => {
   const now = new Date(2026, 11, 14, 22, 30);
-  assert.deepEqual(snoozeChoices(now), [
-    { label: "For 1 hour", until: new Date(2026, 11, 14, 23, 30).getTime() },
-    { label: "Until tomorrow", until: new Date(2026, 11, 15, 9, 0).getTime() },
-  ]);
+  assert.deepEqual(
+    snoozeChoices.map(({ label, until }) => [label, until(now)]),
+    [
+      ["For 1 hour", new Date(2026, 11, 14, 23, 30).getTime()],
+      ["Until tomorrow", new Date(2026, 11, 15, 9, 0).getTime()],
+    ],
+  );
 });

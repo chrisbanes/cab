@@ -48,13 +48,17 @@ export function deadlineNote(
   return `${decision.atRisk ? "At risk: due" : "Due"} ${format(decision.deadline)}${preparation}`;
 }
 
-/** The snooze choices: an hour from now, or 9:00 tomorrow in the browser's time zone. */
-export function snoozeChoices(now: Date): { label: string; until: number }[] {
-  const tomorrow = new Date(now);
-  tomorrow.setDate(tomorrow.getDate() + 1);
-  tomorrow.setHours(9, 0, 0, 0);
-  return [
-    { label: "For 1 hour", until: now.getTime() + 60 * 60 * 1000 },
-    { label: "Until tomorrow", until: tomorrow.getTime() },
+/** The snooze choices, each ending a snooze from `now`: in an hour, or 9:00 tomorrow locally. */
+export const snoozeChoices: { label: string; until: (now: Date) => number }[] =
+  [
+    { label: "For 1 hour", until: (now) => now.getTime() + 60 * 60 * 1000 },
+    {
+      label: "Until tomorrow",
+      until: (now) => {
+        const tomorrow = new Date(now);
+        tomorrow.setDate(tomorrow.getDate() + 1);
+        tomorrow.setHours(9, 0, 0, 0);
+        return tomorrow.getTime();
+      },
+    },
   ];
-}

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import type { Page } from "playwright";
+import type { TestContext } from "node:test";
+import type { Browser, Page } from "playwright";
 import {
   browserTest as test,
   createFixture,
@@ -12,16 +13,33 @@ import {
   untilTaskWorkSettles,
 } from "./fixtures.js";
 
-/** Lets the next POST to a path matching `pattern` reach the service, then loses its response. */
-async function loseNextResponse(page: Page, pattern: RegExp) {
+/**
+ * What happens to the next requests to a path matching `pattern`, in turn: `lose` lets one reach
+ * the service and loses its response, `drop` fails it before it does, and a status refuses it.
+ * Later ones go through. Returns every request body, in order.
+ */
+async function intercept(
+  page: Page,
+  pattern: RegExp,
+  steps: ("lose" | "drop" | 403)[],
+) {
   const bodies: unknown[] = [];
-  let lost = false;
   await page.route(pattern, async (route) => {
     bodies.push(route.request().postDataJSON());
-    if (lost) return route.continue();
-    lost = true;
-    await route.fetch();
-    await route.abort();
+    const step = steps.shift();
+    if (step === undefined) return route.continue();
+    if (step === "drop") return route.abort();
+    if (step === "lose") {
+      await route.fetch();
+      return route.abort();
+    }
+    return route.fulfill({
+      status: step,
+      contentType: "application/json",
+      body: JSON.stringify({
+        error: { code: "forbidden", message: "Refused" },
+      }),
+    });
   });
   return bodies;
 }
@@ -161,18 +179,20 @@ test("a decision is snoozed and woken in Today, and its thread's snooze hides it
   await decisions(page).first().waitFor();
 });
 
-test("alerts are turned on and off for this browser, recording and revoking its subscription", async (t, browser) => {
+/**
+ * A signed-in page on Today whose browser can subscribe to push. Headless Chromium has no push
+ * service, so the registration and its push manager are stubbed; the stub keeps its
+ * subscription across reloads, as a real browser does.
+ */
+async function alertsPage(t: TestContext, browser: Browser) {
   const push = recordingPush();
   const f = await createFixture(t, undefined, undefined, push.transport);
   const web = await f.startWeb();
-  const worker = await fetch(`${web.origin}/service-worker.js`);
-  assert.equal(worker.status, 200);
-  assert.match(worker.headers.get("content-type") ?? "", /^text\/javascript/);
+  const subscription = push.subscription();
   const context = await browser.newContext();
+  t.after(() => context.close());
   await context.grantPermissions(["notifications"], { origin: web.origin });
-  // Headless Chromium has no push service: the registration and its push manager are stubbed.
   await context.addInitScript((subscription) => {
-    // The browser keeps its subscription across reloads, as a real one does.
     const key = "stub-push-subscription";
     const current = () =>
       localStorage.getItem(key)
@@ -201,51 +221,118 @@ test("alerts are turned on and off for this browser, recording and revoking its 
         getRegistration: async () => registration,
       },
     });
-  }, push.subscription());
+  }, subscription);
   const page = await context.newPage();
   page.setDefaultTimeout(5000);
   await signIn(page, web, "/today");
-  // The first subscription is recorded but its answer is lost: the browser keeps its
-  // subscription and the request, and the next load resends the same command.
-  const bodies = await loseNextResponse(page, /\/push\/subscriptions$/);
-  await page.getByRole("button", { name: "Turn on alerts" }).click();
-  await page.getByText(/^Couldn't turn alerts on/).waitFor();
-  await page.getByText("Alerts off").waitFor();
-  await page.reload();
-  await page.getByText("Alerts on").waitFor();
-  assert.equal(bodies.length, 2);
-  assert.deepEqual(bodies[1], bodies[0]);
-  const active = () =>
-    f.db
-      .prepare(
-        "SELECT COUNT(*) AS n FROM push_subscriptions WHERE revokedAt IS NULL",
-      )
-      .get() as { n: number };
-  assert.equal(active().n, 1);
-  // Still on after a reload.
-  await page.reload();
-  await page.getByRole("button", { name: "Turn off alerts" }).click();
-  await page.getByText("Alerts off").waitFor();
-  assert.equal(active().n, 0);
-  assert.equal(
-    await page.evaluate(() => localStorage.getItem("stub-push-subscription")),
-    null,
+  return {
+    f,
+    web,
+    push,
+    page,
+    endpoint: subscription.endpoint,
+    /** cab's push rows, active or not. */
+    rows: () =>
+      f.db
+        .prepare("SELECT endpoint, p256dh, revokedAt FROM push_subscriptions")
+        .all()
+        .map((row) => ({ ...row })) as {
+        endpoint: string;
+        p256dh: string;
+        revokedAt: number | null;
+      }[],
+    subscribed: () =>
+      page.evaluate(() => localStorage.getItem("stub-push-subscription")),
+  };
+}
+
+test("alerts confirmed after a lost answer and a refused check, then turned off, leave nothing behind", async (t, browser) => {
+  const a = await alertsPage(t, browser);
+  const worker = await fetch(`${a.web.origin}/service-worker.js`);
+  assert.equal(worker.status, 200);
+  assert.match(worker.headers.get("content-type") ?? "", /^text\/javascript/);
+  // cab records the subscription but its answer is lost, and the check that follows is refused.
+  await intercept(a.page, /\/push\/subscriptions$/, ["lose"]);
+  await intercept(a.page, /\/push\/subscriptions\/status$/, [403]);
+  await a.page.getByRole("button", { name: "Turn on alerts" }).click();
+  await a.page.getByText(/^Couldn't turn alerts on/).waitFor();
+  await a.page.getByText("Alerts off").waitFor();
+  // The browser kept its subscription, so the next load finds cab's and shows it.
+  assert.equal(await a.subscribed(), "1");
+  await a.page.reload();
+  await a.page.getByText("Alerts on").waitFor();
+  assert.deepEqual(
+    a.rows().map((row) => row.revokedAt),
+    [null],
   );
+  await a.page.reload();
+  await a.page.getByRole("button", { name: "Turn off alerts" }).click();
+  await a.page.getByText("Alerts off").waitFor();
+  assert.notEqual(a.rows()[0]?.revokedAt, null);
+  assert.equal(await a.subscribed(), null);
 });
 
-test("Retry after an unconfirmed snooze resends the same command and wake time", async (t, browser) => {
+test("a lost revocation is never replayed over a renewal made meanwhile", async (t, browser) => {
+  const a = await alertsPage(t, browser);
+  await a.page.getByRole("button", { name: "Turn on alerts" }).click();
+  await a.page.getByText("Alerts on").waitFor();
+  // The revocation lands but its answer is lost, and the retry that follows never arrives.
+  const revokes = await intercept(a.page, /\/push\/subscriptions\/revoke$/, [
+    "lose",
+    "drop",
+  ]);
+  await a.page.getByRole("button", { name: "Turn off alerts" }).click();
+  await a.page.getByText(/^Couldn't turn alerts off/).waitFor();
+  assert.equal(revokes.length, 2);
+  // Another tab of this browser turns alerts back on, renewing the endpoint with new keys.
+  const renewal = a.push.subscription(a.endpoint);
+  a.f.service.assistant.subscribe(renewal, () => {});
+  await a.page.evaluate(() =>
+    localStorage.setItem("cab-assistant.alerts", "on"),
+  );
+  await a.page.reload();
+  await a.page.getByText("Alerts on").waitFor();
+  assert.equal(revokes.length, 2);
+  assert.deepEqual(a.rows(), [
+    { endpoint: a.endpoint, p256dh: renewal.keys.p256dh, revokedAt: null },
+  ]);
+});
+
+test("a subscription its push service refused shows Off after a reload, with why", async (t, browser) => {
+  const a = await alertsPage(t, browser);
+  await a.page.getByRole("button", { name: "Turn on alerts" }).click();
+  await a.page.getByText("Alerts on").waitFor();
+  a.push.status.set(a.endpoint, 410);
+  await askedOnce(a.f, new Date(Date.now() + 60_000).toISOString());
+  await until(() => a.rows()[0]?.revokedAt !== null);
+  await a.page.reload();
+  await a.page.getByText("Alerts off").waitFor();
+  await a.page.getByText(/^Alerts stopped for this browser/).waitFor();
+  assert.equal(await a.subscribed(), null);
+});
+
+test("an unconfirmed snooze keeps Retry when a poll moves its decision to Snoozed, and Retry resends the same command", async (t, browser) => {
   const { f, page } = await signedInPage(t, browser);
   const { decisionId } = await askedOnce(f);
   await page.reload();
-  const bodies = await loseNextResponse(page, /\/decisions\/[^/]+\/snooze$/);
+  const bodies = await intercept(page, /\/decisions\/[^/]+\/snooze$/, ["lose"]);
   await page.locator('summary[aria-label="Snooze decision"]').click();
   await page.getByRole("button", { name: "For 1 hour" }).click();
-  const card = page.locator(`#decision-${decisionId}`);
-  await card.getByText(/couldn't confirm/).waitFor();
-  await card.getByRole("button", { name: "Retry" }).click();
-  await snoozed(page).first().waitFor();
-  assert.equal(bodies.length, 2);
+  await page
+    .locator(`#decision-${decisionId}`)
+    .getByText(/couldn't confirm/)
+    .waitFor();
+  // The snooze was recorded, so the next poll moves the decision, and why is announced.
+  const row = snoozed(page).first();
+  await row.getByText(/couldn't confirm/).waitFor({ timeout: 10_000 });
+  await page
+    .getByRole("status")
+    .getByText("Decision snoozed. No decisions left.")
+    .waitFor();
+  await row.getByRole("button", { name: "Retry" }).click();
+  await until(() => bodies.length === 2);
   assert.deepEqual(bodies[1], bodies[0]);
+  await until(async () => (await row.getByRole("alert").count()) === 0);
   const { snoozedUntil } = f.db
     .prepare("SELECT snoozedUntil FROM questions WHERE id = ?")
     .get(decisionId) as { snoozedUntil: number };

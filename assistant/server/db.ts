@@ -127,8 +127,7 @@ const migrations: readonly string[] = [
   ALTER TABLE questions ADD COLUMN deadline INTEGER;
   ALTER TABLE questions ADD COLUMN preparationMs INTEGER NOT NULL DEFAULT 0 CHECK(preparationMs >= 0);
   CREATE TABLE push_subscriptions (
-    id TEXT PRIMARY KEY,
-    endpoint TEXT NOT NULL UNIQUE,
+    endpoint TEXT PRIMARY KEY,
     p256dh TEXT NOT NULL,
     auth TEXT NOT NULL,
     createdAt INTEGER NOT NULL,

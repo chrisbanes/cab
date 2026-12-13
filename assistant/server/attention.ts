@@ -37,7 +37,10 @@ export interface Attended {
 }
 
 /** When a snooze covering the decision ends (the later of the two), or null when none does. */
-export function wakesAt(decision: Attended, now: number): number | null {
+export function wakesAt(
+  decision: Pick<Attended, "snoozedUntil" | "threadSnoozedUntil">,
+  now: number,
+): number | null {
   const covering = [decision.snoozedUntil, decision.threadSnoozedUntil].filter(
     (until): until is number => snoozing(until, now),
   );
@@ -139,10 +142,9 @@ export class Attention {
     const active = () =>
       db
         .prepare(
-          "SELECT id, endpoint, p256dh, auth FROM push_subscriptions WHERE revokedAt IS NULL ORDER BY createdAt, rowid",
+          "SELECT endpoint, p256dh, auth FROM push_subscriptions WHERE revokedAt IS NULL ORDER BY createdAt, endpoint",
         )
         .all() as {
-        id: string;
         endpoint: string;
         p256dh: string;
         auth: string;
@@ -200,10 +202,10 @@ export class Attention {
           // The push service no longer knows these keys; a renewal since then keeps its new ones.
           if (status === 404 || status === 410)
             db.prepare(
-              "UPDATE push_subscriptions SET revokedAt = ? WHERE id = ? AND revokedAt IS NULL AND p256dh = ? AND auth = ?",
+              "UPDATE push_subscriptions SET revokedAt = ? WHERE endpoint = ? AND revokedAt IS NULL AND p256dh = ? AND auth = ?",
             ).run(
               this.options.now(),
-              subscription.id,
+              subscription.endpoint,
               subscription.p256dh,
               subscription.auth,
             );

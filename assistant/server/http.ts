@@ -51,9 +51,8 @@ const THREAD_COMMAND = new RegExp(
 /** Push routes serve a signed-in browser only. */
 const PUSH_KEY = `${assistantApiPrefix}/push/key`;
 const PUSH_SUBSCRIPTIONS = `${assistantApiPrefix}/push/subscriptions`;
-const PUSH_REVOKE = new RegExp(
-  `^${assistantApiPrefix}/push/subscriptions/([^/]+)/revoke$`,
-);
+const PUSH_REVOKE = `${PUSH_SUBSCRIPTIONS}/revoke`;
+const PUSH_STATUS = `${PUSH_SUBSCRIPTIONS}/status`;
 const READS = new Set([
   `${assistantApiPrefix}/inbox`,
   `${assistantApiPrefix}/today`,
@@ -358,7 +357,11 @@ export class AssistantHttp {
     | undefined {
     if (path === PUSH_KEY)
       return { method: "GET", kind: "read", path, sessionOnly: true };
-    if (path === PUSH_SUBSCRIPTIONS || PUSH_REVOKE.test(path))
+    if (
+      path === PUSH_SUBSCRIPTIONS ||
+      path === PUSH_REVOKE ||
+      path === PUSH_STATUS
+    )
       return { method: "POST", kind: "command", path, sessionOnly: true };
     if (path === "/api/session")
       return { method: "GET", kind: "session", path };
@@ -430,8 +433,8 @@ export class AssistantHttp {
 
   /**
    * Answers, dismisses or snoozes the decision a decision path names; archives, restores or
-   * snoozes a thread; links or revokes a thread's context; or records or revokes a push
-   * subscription. `authorized` runs inside its write transaction. Returns the status and body.
+   * snoozes a thread; links or revokes a thread's context; or makes a push endpoint active,
+   * revokes it or reports whether it is active. `authorized` runs inside its write transaction. Returns the status and body.
    */
   private async command(
     service: AssistantService,
@@ -476,23 +479,15 @@ export class AssistantHttp {
           authorized,
         ),
       };
-    if (path === PUSH_SUBSCRIPTIONS) {
-      const subscribed = assistant.subscribe(body, authorized);
-      return {
-        status: subscribed.created ? 201 : 200,
-        body: subscribed.response,
-      };
-    }
-    const revokePush = PUSH_REVOKE.exec(path);
-    if (revokePush)
+    if (path === PUSH_SUBSCRIPTIONS)
+      return { status: 200, body: assistant.subscribe(body, authorized) };
+    if (path === PUSH_REVOKE)
       return {
         status: 200,
-        body: assistant.revokeSubscription(
-          segment(revokePush[1]),
-          body,
-          authorized,
-        ),
+        body: assistant.revokeSubscription(body, authorized),
       };
+    if (path === PUSH_STATUS)
+      return { status: 200, body: assistant.subscriptionStatus(body) };
     const [, id, action] = DECISION.exec(path) ?? [];
     return {
       status: 200,

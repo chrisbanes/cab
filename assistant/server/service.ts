@@ -171,12 +171,13 @@ export class AssistantService {
   }
 
   async close(): Promise<void> {
-    await this.attention.stop();
-    // The runner stops starting turns before the runtimes end the ones in flight.
+    // The runner stops starting turns first; then alert sends settle and the runtimes end the
+    // turns in flight, all before the database closes.
     const stopping = this.runner.stop();
-    await Promise.allSettled(
-      [...this.runtimes.values()].map((runtime) => runtime.stop()),
-    );
+    await Promise.allSettled([
+      this.attention.stop(),
+      ...[...this.runtimes.values()].map((runtime) => runtime.stop()),
+    ]);
     await stopping;
     this.db.close();
     this.lock.close();

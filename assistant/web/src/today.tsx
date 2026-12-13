@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import {
   canSupplyCustomText,
   type QuestionAnswers,
@@ -58,75 +64,108 @@ interface Command {
   failure: string;
 }
 
+interface CommandState {
+  pending: boolean;
+  failed: string | null;
+  unconfirmed: Command | null;
+}
+
+const idle: CommandState = { pending: false, failed: null, unconfirmed: null };
+
+/** One subject's commands: `run` sends one, `busy` holds others, `notice` shows the outcome. */
+export interface CommandHandle {
+  run: (send: Command["send"], failure: string) => void;
+  busy: boolean;
+  notice: ReactNode;
+}
+
 /**
- * Runs one snooze, archive or restore request at a time. After an unknown outcome it keeps the
- * request and offers Retry, which resends exactly it under the same command id (so a replay
- * changes nothing more), or Discard; other actions wait meanwhile. `notice` shows the outcome.
+ * Runs snooze, archive or restore requests, one at a time for each subject key. After an
+ * unknown outcome it keeps the request and offers Retry, which resends exactly it under the same
+ * command id (so a replay changes nothing more), or Discard; that subject's other actions wait
+ * meanwhile. Kept above the lists that show a subject, so it survives a move between them.
  */
-export function useCommand(onDone: () => void) {
-  const [pending, setPending] = useState(false);
-  const [failed, setFailed] = useState<string | null>(null);
-  const [unconfirmed, setUnconfirmed] = useState<Command | null>(null);
-  const send = async (command: Command) => {
-    setPending(true);
-    setFailed(null);
+export function useCommands(
+  onDone: (key: string) => void,
+): (key: string) => CommandHandle {
+  const [states, setStates] = useState<ReadonlyMap<string, CommandState>>(
+    () => new Map(),
+  );
+  const update = (key: string, change: Partial<CommandState>) =>
+    setStates((prior) =>
+      new Map(prior).set(key, { ...(prior.get(key) ?? idle), ...change }),
+    );
+  const send = async (key: string, command: Command) => {
+    update(key, { pending: true, failed: null });
     try {
       await command.send(command.commandId);
-      setUnconfirmed(null);
-      onDone();
+      update(key, { unconfirmed: null });
+      onDone(key);
     } catch (error) {
       const code =
         error instanceof ClientError ? error.code : "command-outcome-unknown";
       if (code === "command-outcome-unknown") {
-        setUnconfirmed(command);
-        setFailed(
-          "We couldn't confirm this was recorded. Retry sends the same request.",
-        );
+        update(key, {
+          unconfirmed: command,
+          failed:
+            "We couldn't confirm this was recorded. Retry sends the same request.",
+        });
         return;
       }
-      setUnconfirmed(null);
-      if (code !== "unauthenticated")
-        setFailed(
-          code === "conflict"
-            ? `${command.failure} It changed meanwhile; showing the latest.`
-            : `${command.failure} Try again.`,
-        );
-      if (code === "conflict") onDone();
+      update(key, {
+        unconfirmed: null,
+        failed:
+          code === "unauthenticated"
+            ? null
+            : code === "conflict"
+              ? `${command.failure} It changed meanwhile; showing the latest.`
+              : `${command.failure} Try again.`,
+      });
+      if (code === "conflict") onDone(key);
     } finally {
-      setPending(false);
+      update(key, { pending: false });
     }
   };
-  const run = (command: Command["send"], failure: string) =>
-    void send({ send: command, commandId: randomUUID(), failure });
-  const notice = failed && (
-    <Alert variant={unconfirmed ? "warning" : "destructive"} role="alert">
-      {failed}
-      {unconfirmed && (
-        <span className="command-retry">
-          <Button
-            type="button"
-            disabled={pending}
-            onClick={() => void send(unconfirmed)}
-          >
-            Retry
-          </Button>
-          <Button
-            type="button"
-            variant="secondary"
-            disabled={pending}
-            onClick={() => {
-              setUnconfirmed(null);
-              setFailed(null);
-              onDone();
-            }}
-          >
-            Discard
-          </Button>
-        </span>
-      )}
-    </Alert>
-  );
-  return { run, busy: pending || unconfirmed !== null, notice };
+  return (key) => {
+    const { pending, failed, unconfirmed } = states.get(key) ?? idle;
+    return {
+      run: (command, failure) =>
+        void send(key, { send: command, commandId: randomUUID(), failure }),
+      busy: pending || unconfirmed !== null,
+      notice: failed && (
+        <Alert variant={unconfirmed ? "warning" : "destructive"} role="alert">
+          {failed}
+          {unconfirmed && (
+            <span className="command-retry">
+              <Button
+                type="button"
+                disabled={pending}
+                onClick={() => void send(key, unconfirmed)}
+              >
+                Retry
+              </Button>
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={pending}
+                onClick={() => {
+                  update(key, { unconfirmed: null, failed: null });
+                  onDone(key);
+                }}
+              >
+                Discard
+              </Button>
+            </span>
+          )}
+        </Alert>
+      ),
+    };
+  };
+}
+
+/** Commands for one subject, kept with the component that calls it. */
+export function useCommand(onDone: () => void): CommandHandle {
+  return useCommands(onDone)("");
 }
 
 /** Snooze choices behind one Snooze disclosure; `label` names what is snoozed. */
@@ -146,7 +185,7 @@ export function SnoozeMenu({
         Snooze
       </summary>
       <div className="snooze-choices">
-        {snoozeChoices(new Date()).map((choice, index) => (
+        {snoozeChoices.map((choice) => (
           <Button
             key={choice.label}
             type="button"
@@ -155,8 +194,7 @@ export function SnoozeMenu({
             onClick={() => {
               if (menu.current) menu.current.open = false;
               // From the time of the click: the page may have been open a while.
-              const until = snoozeChoices(new Date())[index]?.until;
-              if (until !== undefined) onSnooze(until);
+              onSnooze(choice.until(new Date()));
             }}
           >
             {choice.label}
@@ -178,6 +216,7 @@ export function DecisionCard({
   session,
   onSettled,
   onSnoozed,
+  snoozing,
   threadLink,
   highlighted,
 }: {
@@ -191,12 +230,15 @@ export function DecisionCard({
   ) => void;
   /** The decision's snooze changed; the caller rereads it. */
   onSnoozed: () => void;
+  /** Snooze commands kept by the caller, when the card may unmount while one is unconfirmed. */
+  snoozing?: CommandHandle;
   /** Today links each decision to its place in the thread. */
   threadLink?: boolean;
   /** The decision a link opened, marked until the page is left. */
   highlighted?: boolean;
 }) {
-  const snooze = useCommand(onSnoozed);
+  const own = useCommand(onSnoozed);
+  const snooze = snoozing ?? own;
   const snoozeUntil = (until: number | null) =>
     snooze.run(
       (commandId) =>
@@ -558,15 +600,14 @@ function SnoozedDecision({
   until,
   client,
   session,
-  onChanged,
+  command,
 }: {
   decision: AssistantDecision;
   until: number;
   client: AssistantClient;
   session: Session;
-  onChanged: () => void;
+  command: CommandHandle;
 }) {
-  const command = useCommand(onChanged);
   const link = `/threads/${decision.threadId}?decision=${decision.id}`;
   return (
     <li className="snoozed-decision">
@@ -630,7 +671,10 @@ export function Today({
   // The decision holding focus, and the order shown, so a departure knows where focus goes.
   const focused = useRef<string | null>(null);
   const shown = useRef<string[]>([]);
-  const settledNote = useRef<string | null>(null);
+  // What this page recorded for one decision, announced only if that decision leaves.
+  const settledNote = useRef<{ id: string; text: string | null } | null>(null);
+  // Snoozes by decision id, above both lists: a poll that moves a decision keeps its Retry.
+  const snoozes = useCommands(() => void refresh());
   // A decision another client settled first, shown with its accepted answer.
   const [elsewhere, setElsewhere] = useState<AssistantDecision | null>(null);
   useEffect(() => {
@@ -645,11 +689,11 @@ export function Today({
     document.addEventListener("focusin", track);
     return () => document.removeEventListener("focusin", track);
   }, []);
-  const decisions = state.data?.decisions;
+  const today = state.data;
   useEffect(() => {
-    if (!decisions) return;
+    if (!today) return;
     const before = shown.current,
-      after = decisions.map((d) => d.id);
+      after = today.decisions.map((d) => d.id);
     shown.current = after;
     const left = focused.current;
     if (!left || after.includes(left) || !before.includes(left)) return;
@@ -659,15 +703,16 @@ export function Today({
       ? document.getElementById(`decision-${next}`)
       : heading.current
     )?.focus();
+    // Why it left comes from where it is now, never from another decision's note.
+    const note = settledNote.current;
+    const why = today.snoozed.some(({ decision }) => decision.id === left)
+      ? "Decision snoozed."
+      : (note?.id === left && note.text) || "That decision is no longer open.";
     setAnnouncement(
-      `${settledNote.current ?? "That decision is no longer open."} ${
-        next ? "Moved to the next decision." : "No decisions left."
-      }`,
+      `${why} ${next ? "Moved to the next decision." : "No decisions left."}`,
     );
-    settledNote.current = null;
-  }, [decisions]);
+  }, [today]);
 
-  const today = state.data;
   return (
     <div className="today">
       <p className="sr-only" role="status">
@@ -715,15 +760,16 @@ export function Today({
                   client={client}
                   session={session}
                   threadLink
-                  onSnoozed={() => {
-                    settledNote.current = "Decision snoozed.";
-                    void refresh();
-                  }}
+                  onSnoozed={() => void refresh()}
+                  snoozing={snoozes(decision.id)}
                   onSettled={async (settled, action) => {
                     settledNote.current =
                       action === "conflict"
                         ? null
-                        : settledAnnouncement(settled.status);
+                        : {
+                            id: settled.id,
+                            text: settledAnnouncement(settled.status),
+                          };
                     if (action === "conflict") {
                       const current = (
                         await client
@@ -732,7 +778,10 @@ export function Today({
                       )?.thread.decisions.find((d) => d.id === settled.id);
                       if (current && current.status !== "open") {
                         setElsewhere(current);
-                        settledNote.current = settledElsewhereNote(current);
+                        settledNote.current = {
+                          id: current.id,
+                          text: settledElsewhereNote(current),
+                        };
                       }
                     }
                     void refresh();
@@ -756,7 +805,7 @@ export function Today({
                 until={until}
                 client={client}
                 session={session}
-                onChanged={() => void refresh()}
+                command={snoozes(decision.id)}
               />
             ))}
           </ul>

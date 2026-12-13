@@ -65,15 +65,30 @@ async function setup(
       });
       return { status: response.status, body: await response.json() };
     },
+    /** Turns alerts on for a new browser endpoint, and returns that endpoint. */
     async subscribe() {
-      const response = await client.post(`${api}/push/subscriptions`, {
-        commandId: randomUUID(),
-        ...push.subscription(),
+      const subscription = push.subscription();
+      const response = await client.post(
+        `${api}/push/subscriptions`,
+        subscription,
+      );
+      assert.equal(response.status, 200);
+      assert.deepEqual(
+        assistantPushSubscriptionResponseSchema.parse(await response.json())
+          .subscription,
+        { active: true },
+      );
+      return subscription.endpoint;
+    },
+    /** Whether cab reports an endpoint active. */
+    async active(endpoint: string) {
+      const response = await client.post(`${api}/push/subscriptions/status`, {
+        endpoint,
       });
-      assert.equal(response.status, 201);
+      assert.equal(response.status, 200);
       return assistantPushSubscriptionResponseSchema.parse(
         await response.json(),
-      ).subscription.id;
+      ).subscription.active;
     },
     /** The decisions alerted so far, by the link each alert's decrypted payload carries. */
     alerted: () =>
@@ -483,26 +498,15 @@ test("a revoked subscription, or one its push service no longer knows, is sent n
   const s = await setup(t);
   const kept = await s.subscribe();
   const revoked = await s.subscribe();
-  const revokeId = randomUUID();
-  const revoke = await s.client.post(
-    `${api}/push/subscriptions/${revoked}/revoke`,
-    { commandId: revokeId },
-  );
-  assert.equal(revoke.status, 200);
-  assert.equal(
-    assistantPushSubscriptionResponseSchema.parse(await revoke.json())
-      .subscription.revokedAt,
-    s.now,
-  );
-  // A replay is the same revocation.
-  assert.equal(
-    (
-      await s.client.post(`${api}/push/subscriptions/${revoked}/revoke`, {
-        commandId: revokeId,
-      })
-    ).status,
-    200,
-  );
+  // Revoking is safe to repeat, and an unknown endpoint is already inactive.
+  for (const endpoint of [revoked, revoked, `${revoked}-unknown`]) {
+    const revoke = await s.client.post(`${api}/push/subscriptions/revoke`, {
+      endpoint,
+    });
+    assert.equal(revoke.status, 200);
+    assert.deepEqual((await revoke.json()).subscription, { active: false });
+  }
+  assert.equal(await s.active(revoked), false);
   await s.asked([
     { question: "Which train should I take?", deadline: iso(start + hour) },
   ]);
@@ -518,23 +522,12 @@ test("a revoked subscription, or one its push service no longer knows, is sent n
   ]);
   await s.evaluate();
   assert.equal(s.push.sent.length, 2);
-  assert.notEqual(
-    (
-      s.f.db
-        .prepare("SELECT revokedAt FROM push_subscriptions WHERE id = ?")
-        .get(kept) as { revokedAt: number | null }
-    ).revokedAt,
-    null,
-  );
+  assert.equal(await s.active(kept), false);
   await s.asked([
     { question: "Which day should I return?", deadline: iso(start + hour) },
   ]);
   await s.evaluate();
   assert.equal(s.push.sent.length, 2);
-  assert.equal(
-    (await s.command(`/push/subscriptions/${randomUUID()}/revoke`, {})).status,
-    404,
-  );
 });
 
 test("a risk found with no subscription is alerted once one is added", async (t) => {
@@ -695,7 +688,7 @@ test("the question tools take a deadline only on the asking task's own open deci
   );
 });
 
-test("push routes serve a signed-in browser only, renew a known endpoint, refuse a non-push endpoint and cap active subscriptions", async (t) => {
+test("push routes serve a signed-in browser only, make an endpoint active idempotently, refuse a non-push endpoint and cap active subscriptions", async (t) => {
   const s = await setup(t);
   const key = await s.client.get(`${api}/push/key`);
   assert.equal(key.status, 200);
@@ -711,26 +704,32 @@ test("push routes serve a signed-in browser only, renew a known endpoint, refuse
   });
 
   const subscription = s.push.subscription();
-  const commandId = randomUUID();
   const post = (body: unknown) =>
     client.post(`${api}/push/subscriptions`, body);
-  const first = await post({ commandId, ...subscription });
-  assert.equal(first.status, 201);
-  const { id } = assistantPushSubscriptionResponseSchema.parse(
-    await first.json(),
-  ).subscription;
-  // A replay returns the same subscription.
-  const replay = await post({ commandId, ...subscription });
-  assert.equal(replay.status, 200);
-  assert.equal((await replay.json()).subscription.id, id);
-  // The same endpoint again, after a revoke, is renewed under its id.
-  await client.post(`${api}/push/subscriptions/${id}/revoke`, {
-    commandId: randomUUID(),
+  const rows = () =>
+    s.f.db
+      .prepare("SELECT endpoint, revokedAt FROM push_subscriptions")
+      .all()
+      .map((row) => ({ ...row }));
+  // Repeating it, or making it active again after a revoke, leaves one active row.
+  for (const _ of [1, 2]) {
+    const response = await post(subscription);
+    assert.deepEqual(
+      [response.status, (await response.json()).subscription],
+      [200, { active: true }],
+    );
+  }
+  await client.post(`${api}/push/subscriptions/revoke`, {
+    endpoint: subscription.endpoint,
   });
-  const renewed = await post({ commandId: randomUUID(), ...subscription });
-  assert.deepEqual(
-    [renewed.status, (await renewed.json()).subscription],
-    [201, { id, createdAt: start, revokedAt: null }],
+  assert.equal((await post(subscription)).status, 200);
+  assert.deepEqual(rows(), [
+    { endpoint: subscription.endpoint, revokedAt: null },
+  ]);
+  // Push requests carry no command id.
+  assert.equal(
+    (await post({ commandId: randomUUID(), ...subscription })).status,
+    400,
   );
 
   for (const endpoint of [
@@ -738,21 +737,15 @@ test("push routes serve a signed-in browser only, renew a known endpoint, refuse
     "https://evil.example/fcm/send/x",
     "https://fcm.googleapis.com:8443/fcm/send/x",
   ])
-    assert.equal(
-      (await post({ commandId: randomUUID(), ...subscription, endpoint }))
-        .status,
-      400,
-    );
+    assert.equal((await post({ ...subscription, endpoint })).status, 400);
 
   for (let i = 1; i < 20; i++)
-    assert.equal(
-      (await post({ commandId: randomUUID(), ...s.push.subscription() }))
-        .status,
-      201,
-    );
+    assert.equal((await post(s.push.subscription())).status, 200);
+  assert.equal((await post(s.push.subscription())).status, 409);
+  // An endpoint already active is renewed at the cap.
   assert.equal(
-    (await post({ commandId: randomUUID(), ...s.push.subscription() })).status,
-    409,
+    (await post(s.push.subscription(subscription.endpoint))).status,
+    200,
   );
 
   // A bearer credential reaches no push route.
@@ -773,11 +766,21 @@ test("push routes serve a signed-in browser only, renew a known endpoint, refuse
     (
       await bearer("/push/subscriptions", {
         method: "POST",
-        body: JSON.stringify({ commandId: randomUUID(), ...subscription }),
+        body: JSON.stringify(subscription),
       })
     ).status,
     403,
   );
+  for (const path of ["revoke", "status"])
+    assert.equal(
+      (
+        await bearer(`/push/subscriptions/${path}`, {
+          method: "POST",
+          body: JSON.stringify({ endpoint: subscription.endpoint }),
+        })
+      ).status,
+      403,
+    );
   // Archive and snooze accept one.
   const threadId = assistantThreadResponseSchema.parse(
     await (
@@ -816,12 +819,12 @@ test("a late 404 or 410 for a subscription's old keys leaves it renewed", async 
   assert.ok(held);
   assert.equal(
     (
-      await s.client.post(`${api}/push/subscriptions`, {
-        commandId: randomUUID(),
-        ...s.push.subscription(held.endpoint),
-      })
+      await s.client.post(
+        `${api}/push/subscriptions`,
+        s.push.subscription(held.endpoint),
+      )
     ).status,
-    201,
+    200,
   );
   release(410);
   await evaluating;
@@ -868,5 +871,77 @@ test("stopping waits for every send to settle, even when one rejects, and writes
         .get() as { n: number }
     ).n,
     1,
+  );
+});
+
+test("closing stops new turns before it waits for a held alert send", async (t) => {
+  const s = await setup(t);
+  await s.subscribe();
+  // The alert the decision's deadline raises is held until closing has begun.
+  let release!: (status: number) => void;
+  s.push.respond = () =>
+    new Promise((resolve) => {
+      release = resolve;
+    });
+  const {
+    threadId,
+    taskId,
+    turn,
+    ids: [decisionId = ""],
+  } = await s.asked([
+    { question: "Which train should I take?", deadline: iso(start + hour) },
+  ]);
+  s.f.runtime.reply(turn, "One choice before I book.");
+  await untilTaskWorkSettles(s.f, taskId);
+  const revision = (await s.thread(threadId)).decisions[0]?.revision;
+  await until(() => s.push.sent.length === 1);
+  const { service } = s.f;
+  let closingBegan = false;
+  const close = service.close.bind(service);
+  service.close = () => {
+    closingBegan = true;
+    return close();
+  };
+  const closing = s.f.reopen({ recover: false });
+  await until(() => closingBegan);
+  // An answer now owes the agent a turn, but none starts once closing has begun.
+  try {
+    await service.assistant.answer(
+      decisionId,
+      {
+        commandId: randomUUID(),
+        expectedRevision: revision,
+        answers: { answer: { optionIds: [], text: "The 9:15" } },
+      },
+      service.access(),
+      () => {},
+    );
+  } catch {
+    // Refusing it is as good.
+  }
+  await delay(50);
+  release(200);
+  await closing;
+  assert.equal(s.f.runtime.turns, turn);
+});
+
+test("Today lists decisions asked in the same millisecond in the order they were asked, across threads", async (t) => {
+  const s = await setup(t);
+  // The first thread asks last: thread order must not decide.
+  const first = await s.asked([], "Plan the trip");
+  const {
+    ids: [hotel = ""],
+  } = await s.asked(
+    [{ question: "Which hotel should I book?" }],
+    "Book a stay",
+  );
+  const asked = s.f.runtime.ask(first.turn, {
+    question: "Which train should I take?",
+  });
+  assert.equal(asked.success, true, asked.text);
+  const train = /decision ([0-9a-f-]{36})/.exec(asked.text)?.[1];
+  assert.deepEqual(
+    (await s.today()).decisions.map((d) => d.id),
+    [hotel, train],
   );
 });

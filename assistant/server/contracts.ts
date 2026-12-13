@@ -314,11 +314,15 @@ export const assistantPushKeyResponseSchema = z
   })
   .strict();
 
-/** A browser's push subscription, as `PushSubscription.toJSON()` gives it. */
+const pushEndpoint = z.string().min(1).max(2048);
+
+/**
+ * A browser's push subscription, as `PushSubscription.toJSON()` gives it. Push requests are
+ * keyed by endpoint and safe to repeat, so they carry no `commandId`.
+ */
 export const assistantPushSubscribeSchema = z
   .object({
-    commandId: uuid,
-    endpoint: z.string().min(1).max(2048),
+    endpoint: pushEndpoint,
     keys: z
       .object({
         p256dh: z.string().min(1).max(128),
@@ -331,17 +335,17 @@ export type AssistantPushSubscribe = z.infer<
   typeof assistantPushSubscribeSchema
 >;
 
-/** Metadata only: never the endpoint or keys. */
+/** Names a browser's push subscription, to revoke it or ask whether it is active. */
+export const assistantPushEndpointSchema = z
+  .object({ endpoint: pushEndpoint })
+  .strict();
+export type AssistantPushEndpoint = z.infer<typeof assistantPushEndpointSchema>;
+
+/** Whether alerts go to that endpoint: never the endpoint or keys themselves. */
 export const assistantPushSubscriptionResponseSchema = z
   .object({
     apiVersion: z.literal(assistantApiVersion),
-    subscription: z
-      .object({
-        id: uuid,
-        createdAt: timestamp,
-        revokedAt: timestamp.nullable(),
-      })
-      .strict(),
+    subscription: z.object({ active: z.boolean() }).strict(),
   })
   .strict();
 export type AssistantPushSubscriptionResponse = z.infer<

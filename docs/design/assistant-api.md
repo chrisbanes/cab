@@ -40,8 +40,9 @@ and `/api/logout`.
 | `POST /threads/{threadId}/restore` | `{commandId}` | `200` with the thread |
 | `POST /threads/{threadId}/snooze` | `{commandId, until}` | `200` with the thread |
 | `GET /push/key` | no query | `200` with `{apiVersion: 1, publicKey}` |
-| `POST /push/subscriptions` | `{commandId, endpoint, keys: {p256dh, auth}}` | `201` with the subscription; `200` on a replay |
-| `POST /push/subscriptions/{subscriptionId}/revoke` | `{commandId}` | `200` with the subscription |
+| `POST /push/subscriptions` | `{endpoint, keys: {p256dh, auth}}` | `200` with `{apiVersion: 1, subscription: {active: true}}` |
+| `POST /push/subscriptions/revoke` | `{endpoint}` | `200` with `{apiVersion: 1, subscription: {active: false}}` |
+| `POST /push/subscriptions/status` | `{endpoint}` | `200` with `{apiVersion: 1, subscription: {active}}` |
 | `POST /threads/{threadId}/context-links` | `{commandId, threadId, lifetime, taskId?}` | `201` with the thread; `200` with it on a replay |
 | `POST /threads/{threadId}/context-links/{linkId}/revoke` | `{commandId}` | `200` with the thread |
 
@@ -191,8 +192,11 @@ The payload holds only a fixed title and the same-origin link
 `/threads/{threadId}?decision={decisionId}`: never a title, question or answer. Opening the
 link signs in if needed, shows the thread with that decision marked and its current state, and
 takes no action. A subscription's `endpoint` must be `https` on a browser vendor's push service
-with no port, credentials or fragment; at most 20 are active at once. A subscription for a
-known endpoint renews it under the same id. Push routes accept a browser session only.
+with no port, credentials or fragment. Subscriptions are keyed by endpoint: subscribing makes
+that endpoint active with the keys given, whether it is new, revoked or renewed; at most 20
+are active at once, and an endpoint already active never counts against that. Revoking an
+endpoint stops alerts to it, and status reports whether alerts go to it. No response carries
+an endpoint or keys. Push routes accept a browser session only.
 
 ## Context
 
@@ -415,16 +419,23 @@ start, message or command used. The thread (on a start), the message, its task a
 links commit in one transaction, so a crash leaves all of them or none, and a retry after
 an unknown outcome is always safe.
 
-A context link or revoke, an archive, restore or snooze, and a push subscription or its
-revocation each record its `commandId` and a digest of the whole request with its effect, in
-one transaction with the session or credential check. A replay applies
-nothing more and returns the thread, decision or subscription as it now stands; the same
-`commandId` with another request is `409 conflict`. The web app keeps an unconfirmed context
-change, archive, restore or snooze in memory and offers Retry, which resends the same
+A context link or revoke, an archive, restore or snooze each record its `commandId` and a
+digest of the whole request with its effect, in one transaction with the session or credential
+check. A replay applies nothing more and returns the thread or decision as it now stands; the
+same `commandId` with another request is `409 conflict`. The web app keeps an unconfirmed
+context change, archive, restore or snooze in memory and offers Retry, which resends the same
 `commandId` and body (a snooze keeps the wake time chosen when it was first sent), or Discard.
-It keeps an unconfirmed push subscription in local storage and resends it under the same
-`commandId` on the next try or page load, so a lost answer never leaves a second subscription;
-a refusal drops the browser's subscription too.
+Today keeps a decision's unconfirmed snooze above its lists, so a poll that moves the decision
+between Decisions and Snoozed keeps Retry and Discard with it.
+
+Push requests carry no `commandId`: each sets or reads the state of one endpoint, so
+repeating one is safe. The web app keeps only whether alerts are wanted on this browser. On
+load, and after any failure, it converges cab to that: wanted, with a browser subscription,
+it asks status and shows alerts on only when cab reports the endpoint active; if cab does not
+(its push service refused it, or the subscription never arrived), alerts turn off on the
+browser too and it says so. Unwanted, it revokes the browser's endpoint before unsubscribing.
+A lost response is settled by that next reconcile; no earlier request is replayed, so a lost
+revocation never undoes a renewal made since.
 
 The web app stores the message and its `commandId` in the tab's session storage before
 sending: New thread under one key, and each thread's follow-up composer under its own, so
@@ -454,7 +465,7 @@ Errors use the body `{error: {code, message, fieldPaths?}}`.
 | 403 | `forbidden` | Answering a decision whose question cannot be shown safely |
 | 403 | `insufficient-scope` | A `read` credential sending any `POST` |
 | 403 | `forbidden` | A bearer credential on a push route |
-| 404 | `not-found` | An unknown thread, decision, link or push subscription, or a context link to an unknown thread |
+| 404 | `not-found` | An unknown thread, decision or link, or a context link to an unknown thread |
 | 405 | `method-not-allowed` | Another method on a known path |
 | 409 | `conflict` | A `commandId` reused with a different request; a decision that changed since `expectedRevision` or is no longer open; a `request` link with no open task, or meant for a task it would no longer bind to; snoozing a decision that is not open; a 21st active push subscription |
 | 413 | `body-too-large` | A body over 64 KiB; for `POST /decisions/{decisionId}/answer`, over the structured-answer allowance (256 KiB of answers plus the command fields) |

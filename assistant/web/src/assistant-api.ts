@@ -147,11 +147,19 @@ export class AssistantClient {
     );
   }
 
-  revokePush(subscriptionId: string, commandId: string, csrfToken: string) {
+  revokePush(endpoint: string, csrfToken: string) {
     return this.request(
       assistantPushSubscriptionResponseSchema,
-      `${assistantApiPrefix}/push/subscriptions/${encodeURIComponent(subscriptionId)}/revoke`,
-      post({ commandId }, csrfToken),
+      `${assistantApiPrefix}/push/subscriptions/revoke`,
+      post({ endpoint }, csrfToken),
+    );
+  }
+
+  pushStatus(endpoint: string, csrfToken: string) {
+    return this.request(
+      assistantPushSubscriptionResponseSchema,
+      `${assistantApiPrefix}/push/subscriptions/status`,
+      post({ endpoint }, csrfToken),
     );
   }
 
