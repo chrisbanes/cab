@@ -49,7 +49,7 @@ type Command =
 
 /**
  * What the thread's next run may consult besides the thread itself: the wiki and each linked
- * thread, with how long the link lasts and a way to remove it. Adding a link picks another
+ * thread, with how long the link lasts (and, for one request, its task) and a way to remove it. Adding a link picks another
  * thread; it covers this request only unless the operator chooses to keep it.
  */
 export function ThreadContext({
@@ -76,7 +76,16 @@ export function ThreadContext({
   // A change whose outcome is unknown: Retry resends exactly it, under its own commandId.
   const [unconfirmed, setUnconfirmed] = useState<Command | null>(null);
   const { links, wiki } = thread.context;
-  const linked = new Set(links.map((link) => link.threadId));
+  // A request link binds to the latest task, so only links the next request already has hide
+  // a thread: another task's request link to it does not.
+  const latest = thread.tasks.at(-1)?.id;
+  const linked = new Set(
+    links
+      .filter((link) => link.lifetime === "thread" || link.taskId === latest)
+      .map((link) => link.threadId),
+  );
+  const taskName = (taskId: string | null) =>
+    taskId && `Task ${thread.tasks.findIndex((t) => t.id === taskId) + 1}`;
   const choices = (inbox.data?.rows ?? []).filter(
     (row) => row.threadId !== thread.id && !linked.has(row.threadId),
   );
@@ -160,6 +169,9 @@ export function ThreadContext({
                 {link.title ?? "Title withheld"}
               </a>
               <StatusBadge>{lifetimeLabels[link.lifetime]}</StatusBadge>
+              {link.taskId && (
+                <span className="metadata muted">{taskName(link.taskId)}</span>
+              )}
               {!link.usable && (
                 <span className="metadata muted">
                   {withheldCopy[link.reason ?? "redaction-unavailable"]}
@@ -168,8 +180,8 @@ export function ThreadContext({
               <Button
                 variant="secondary"
                 disabled={frozen}
-                // Two links to one thread differ by lifetime, so each Remove names its own.
-                aria-label={`Remove ${link.title ?? "linked thread"}, ${lifetimeLabels[link.lifetime]}`}
+                // Links to one thread differ by lifetime and task, so each Remove names its own.
+                aria-label={`Remove ${link.title ?? "linked thread"}, ${lifetimeLabels[link.lifetime]}${link.taskId ? ` (${taskName(link.taskId)})` : ""}`}
                 onClick={() =>
                   void send({
                     kind: "revoke",

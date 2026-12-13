@@ -99,3 +99,49 @@ test("each thread keeps its own follow-up draft across navigation, apart from Ne
   await page.getByRole("heading", { name: "Find a hotel" }).waitFor();
   assert.equal(await message.inputValue(), "Near the station, please");
 });
+
+test("each request in a thread can link the same thread for itself, and each Remove names its task", async (t, browser) => {
+  const { f, web, page } = await signedInPage(t, browser);
+  const budget = await start(f, "Household budget");
+  const trip = (
+    await f.service.assistant.start(
+      {
+        commandId: randomUUID(),
+        text: "Plan the holiday",
+        context: [{ threadId: budget.id, lifetime: "request" }],
+      },
+      f.service.access(),
+    )
+  ).response.thread;
+  await f.service.assistant.followUp(
+    trip.id,
+    { commandId: randomUUID(), text: "Book the flights" },
+    f.service.access(),
+  );
+  await page.goto(`${web.origin}/threads/${trip.id}`);
+  const context = page.getByRole("region", { name: "Context" });
+  const linked = context.getByRole("list", { name: "Linked threads" });
+  await linked
+    .getByRole("button", {
+      name: "Remove Household budget, This request only (Task 1)",
+    })
+    .waitFor();
+
+  // Task 1's link does not apply to Task 2, so the budget is still offered for it.
+  await context.getByLabel("Add a thread").selectOption("Household budget");
+  await context.getByRole("button", { name: "Add" }).click();
+  await linked
+    .getByRole("button", {
+      name: "Remove Household budget, This request only (Task 2)",
+    })
+    .waitFor();
+  assert.equal(await linked.getByRole("listitem").count(), 2);
+  // Now it applies to the next request, so it is no longer offered.
+  assert.equal(
+    await context
+      .getByLabel("Add a thread")
+      .getByRole("option", { name: "Household budget" })
+      .count(),
+    0,
+  );
+});
