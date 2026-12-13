@@ -17,7 +17,13 @@ import { type TestContext, test } from "node:test";
 import { PasswordAuth } from "../server/auth.js";
 import { ClaudeRuntime, permissionOptions } from "../server/claude.js";
 import { CodexRuntime } from "../server/codex.js";
-import { contextRules, wikiOverlaps, wikiState } from "../server/context.js";
+import {
+  contextRules,
+  holds,
+  prospect,
+  wikiOverlaps,
+  wikiState,
+} from "../server/context.js";
 import type { AssistantContextLifetime } from "../server/contracts.js";
 import type { Runtime } from "../server/runtime.js";
 import { AssistantService } from "../server/service.js";
@@ -1723,3 +1729,52 @@ test("a wiki in the data directory is unavailable to runs; one that is or holds 
     );
   }
 });
+
+test("a wiki at a macOS volume root that holds the workspace, or a `..` spelling of one, is refused before query()", async (t) => {
+  if (process.platform !== "darwin" || !dataVolumeAlias(tmpdir())) {
+    t.skip(noAlias);
+    return;
+  }
+  // Claude's base lies on the Data volume too, and is only made once the wiki is cleared.
+  for (const path of [
+    "/System/Volumes/Data",
+    "/System/Volumes",
+    "/System",
+    "/System/Volumes/Data/Users/..",
+    "/System/Volumes/Data/..",
+    "/System/Volumes/..",
+  ])
+    await refusedWiki(t, async ({ base }) => ({ path, untouched: base }));
+});
+
+test("a wiki written as `..` after a file is refused before query(), as the system refuses it", async (t) => {
+  await refusedWiki(t, async ({ side, base }) => {
+    await writeFile(join(side, "file"), "");
+    await mkdir(join(side, "wiki"));
+    const path = `${join(side, "file")}/../wiki`;
+    assert.throws(() => prospect(path), { code: "ENOTDIR" });
+    return { path, untouched: base };
+  });
+});
+
+/** Whether `path` is a firmlink: the same directory as under /System/Volumes/Data. */
+function firmlinked(path: string): boolean {
+  try {
+    const [a, b] = [statSync(path), statSync(`/System/Volumes/Data${path}`)];
+    return a.dev === b.dev && a.ino === b.ino;
+  } catch {
+    return false;
+  }
+}
+
+for (const at of ["/usr/local", "/System/Library/Caches"])
+  test(`a path under the firmlink ${at} lies in the macOS volume roots`, (t) => {
+    if (!firmlinked(at)) {
+      t.skip(`${at} is not a firmlink to the Data volume here`);
+      return;
+    }
+    // Not created: a missing path is judged by its nearest existing ancestor, the firmlink.
+    const inside = prospect(`${at}/cab-missing-${randomUUID()}/workspace`);
+    for (const root of ["/System/Volumes/Data", "/System/Volumes", "/System"])
+      assert.equal(holds(prospect(root), inside), true, root);
+  });

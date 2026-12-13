@@ -56,12 +56,31 @@ interface Prospect {
  * before directories are created; at the handoff the workspace and base exist, so identity
  * decides. Throws when the path cannot be resolved: a tried path that exists as the system
  * resolves it (lstat) but whose real path does not, which is a dangling link; a `.` or `..`
- * among the missing names; or any error but absence.
+ * after a non-directory (ENOTDIR) or among the missing names; or any error but absence. On
+ * macOS, a path on the Data volume reached through a firmlink also counts the volume's
+ * `/System/Volumes/Data`, `/System/Volumes` and `/System` among its ancestors.
  */
 function* prospecting(path: string): Generator<FsCall, Prospect, unknown> {
   if (!path.startsWith("/")) throw new Error(`Not absolute: ${path}`);
   const missing: string[] = [];
-  let at = `/${path.split("/").filter(Boolean).join("/")}`;
+  const segments = path.split("/").filter(Boolean);
+  // The system refuses `.` or `..` after a non-directory, which realpath would collapse.
+  for (let i = 1; i < segments.length; i++) {
+    if (segments[i] !== "." && segments[i] !== "..") continue;
+    const before = `/${segments.slice(0, i).join("/")}`;
+    let stats: { isDirectory(): boolean };
+    try {
+      stats = (yield { call: "stat", path: before }) as typeof stats;
+    } catch (error) {
+      if (absent(error)) continue;
+      throw error;
+    }
+    if (!stats.isDirectory())
+      throw Object.assign(new Error(`Not a directory: ${before}`), {
+        code: "ENOTDIR",
+      });
+  }
+  let at = `/${segments.join("/")}`;
   let real: string;
   for (;;)
     try {
@@ -90,7 +109,40 @@ function* prospecting(path: string): Generator<FsCall, Prospect, unknown> {
     ids.unshift(`${dev}:${ino}`);
     if (dirname(dir) === dir) break;
   }
+  // On macOS, a directory on the Data volume reached through a firmlink (`/Users`, `/private`,
+  // `/usr/local`) is the same directory as under `dataVolume`, whose names hold it too. The
+  // shallowest firmlinked ancestor decides; elsewhere `dataVolume` is absent.
+  const names = real.split("/").filter(Boolean);
+  for (let depth = 1; depth <= names.length; depth++) {
+    let alias: Ids;
+    try {
+      alias = (yield {
+        call: "stat",
+        path: `${dataVolume}/${names.slice(0, depth).join("/")}`,
+      }) as Ids;
+    } catch (error) {
+      // Nothing deeper exists there either; any other failure leaves the path unresolved.
+      if (absent(error) || (error as NodeJS.ErrnoException).code === "ENOTDIR")
+        break;
+      throw error;
+    }
+    if (`${alias.dev}:${alias.ino}` !== ids[depth]) continue;
+    const volume: string[] = [];
+    for (const name of ["/System", "/System/Volumes", dataVolume]) {
+      const { dev, ino } = (yield { call: "stat", path: name }) as Ids;
+      volume.push(`${dev}:${ino}`);
+    }
+    ids.splice(1, 0, ...volume);
+    break;
+  }
   return { ids, missing };
+}
+
+const dataVolume = "/System/Volumes/Data";
+
+interface Ids {
+  dev: number;
+  ino: number;
 }
 
 /** One filesystem call `prospecting` needs; a driver performs it, sync or async. */
@@ -102,8 +154,8 @@ interface FsCall {
 const syncCalls = { realpath: realpathSync, lstat: lstatSync, stat: statSync };
 const asyncCalls = { realpath, lstat, stat };
 
-/** `prospecting` driven with synchronous calls, for the checks made before a turn. */
-function prospect(path: string): Prospect {
+/** `prospecting` driven with synchronous calls, for the checks made before a turn. Exported for `scripts/wiki-paths`. */
+export function prospect(path: string): Prospect {
   const steps = prospecting(path);
   let step = steps.next();
   while (!step.done) {
@@ -140,8 +192,8 @@ async function prospectAsync(
   return step.value;
 }
 
-/** Whether `p` is or would be `q` or one of its ancestors, by identity and then by name. */
-function holds(p: Prospect, q: Prospect): boolean {
+/** Whether `p` is or would be `q` or one of its ancestors, by identity and then by name. Exported for `scripts/wiki-paths`. */
+export function holds(p: Prospect, q: Prospect): boolean {
   return p.missing.length
     ? p.ids.at(-1) === q.ids.at(-1) &&
         p.missing.every((name, i) => name === q.missing[i])
@@ -182,6 +234,7 @@ export function wikiState(
 ): WikiState {
   if (path === undefined) return { status: "not-configured" };
   try {
+    prospect(path);
     const real = realpathSync(path);
     if (
       !statSync(real).isDirectory() ||

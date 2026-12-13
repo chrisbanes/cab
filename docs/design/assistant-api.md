@@ -378,23 +378,25 @@ workspace and Claude's temporary base, share any directory with the wiki: one is
 wiki, holds it or lies in it. Existing directories are compared by identity (device and
 inode) along their resolved real paths: a directory holds another when its identity is
 among the identities of the other's resolved ancestors, so links and case variants that
-resolve to one directory match. A parent reached only through a macOS firmlink
-(`/System/Volumes/Data`, `/System/Volumes`, `/System`) and a `file/..` spelling are not
-covered; see the deployment requirements. A path not yet created, the wiki or a writable
-directory, is judged by the path it would have once created: its nearest existing
+resolve to one directory match. On macOS, a directory on the Data volume reached through
+a firmlink, such as `/Users`, `/private` or `/usr/local`, also has `/System/Volumes/Data`,
+`/System/Volumes` and `/System` among its ancestors. A path not yet created, the wiki or a
+writable directory, is judged by the path it would have once created: its nearest existing
 ancestor, by identity, followed by the missing names, compared after NFC normalization
 and lowercasing. That fold is best effort: it decides only before cab creates a
 directory, and it does not match every folding a case-insensitive volume applies. The
 check at the handoff, when the workspace and the base exist, compares by identity and is
 authoritative. Empty segments in the configured path (a trailing or doubled slash) are
-ignored, while `.` and `..` are left for the system to resolve through links. A missing
-wiki therefore leaves runs to go on without it, its status `unavailable`, unless the
+ignored, while `.` and `..` are left for the system to resolve through links; a `.` or
+`..` after a file is refused, as the system refuses it. A missing wiki therefore
+leaves runs to go on without it, its status `unavailable`, unless the
 path it would have overlaps a turn's writable directories, which refuses the turn. A
 wiki at `/` holds every workspace, so it refuses every turn. A wiki that cab cannot
 resolve refuses every turn: a dangling link met as the system resolves its path, `..`
 through links included and however its slashes are written, permission denied, a link
-loop, or `.` or `..` among the names not yet created. Reads show such a wiki as
-`unavailable` while its runs fail. cab checks before it creates either directory and
+loop, `.` or `..` after a file, or `.` or `..` among the names not yet created. Reads
+show such a wiki as `unavailable` while its runs fail. cab checks before it creates
+either directory and
 again at the moment the prompt is handed to the runtime. A refused turn fails before
 dispatch, and no turn and no prompt is sent, though a turn refused at the handoff may
 already have sent Codex its `thread/start` or `thread/resume` naming the workspace. A
@@ -427,9 +429,6 @@ Deployment requirements, which cab does not detect:
   `CLAUDE_CONFIG_DIR` and similar).
 - Never hard-link the wiki's files, or bind-mount the wiki or any directory in it, into
   a directory a turn writes.
-- Do not put the wiki at `/System/Volumes/Data`, `/System/Volumes` or `/System`, or at a
-  spelling that reaches them through `..`. A wiki there can hold the workspace without
-  cab detecting it, and cab will still run the turn.
 - Do not replace or re-link the data directory, its `workspaces` directory, Claude's
   temporary base or any of their parents while cab runs. cab checks each path before
   creating it and again at the handoff, but does not lock it, so a swap between a check
