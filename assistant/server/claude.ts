@@ -6,6 +6,7 @@ import {
   tool,
 } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
+import { literalPath } from "./context.js";
 import { resolveOnPath } from "./executable.js";
 import { questionToolArgumentsSchema } from "./questions.js";
 import {
@@ -41,19 +42,37 @@ const resultSchema = z.object({
 });
 
 /**
- * Claude Code reads only its working directories, so a read-only directory is added as one, with
- * its file edits denied. Sandboxed commands still write only where `allowWrite` lets them.
+ * What a turn may read and write. Claude Code reads only its working directories, so a read-only
+ * directory (the wiki) is added as one with its file edits denied, and sandboxed commands are
+ * denied writing to it as well as limited to the workspace and the temporary base. A path a
+ * rule would read as a pattern is not granted at all.
  */
-export function readOnlyDirectory(path: string | undefined): {
-  additionalDirectories?: string[];
-  disallowedTools: string[];
-} {
-  if (!path) return { disallowedTools: [...disallowedTools] };
+export function permissionOptions(
+  workspace: string,
+  base: string,
+  readOnly: string | undefined,
+) {
+  const wiki = readOnly && literalPath(readOnly) ? readOnly : undefined;
   // `//` starts an absolute path in a permission rule.
-  const rule = `/${path.replace(/\/+$/, "")}/**`;
+  const rule = wiki && `/${wiki}/**`;
   return {
-    additionalDirectories: [path],
-    disallowedTools: [...disallowedTools, `Edit(${rule})`, `Write(${rule})`],
+    ...(wiki ? { additionalDirectories: [wiki] } : {}),
+    disallowedTools: [
+      ...disallowedTools,
+      ...(rule ? [`Edit(${rule})`, `Write(${rule})`] : []),
+    ],
+    sandbox: {
+      enabled: true,
+      failIfUnavailable: true,
+      // The SDK allows retrying a command unsandboxed unless told not to.
+      allowUnsandboxedCommands: false,
+      autoAllowBashIfSandboxed: true,
+      network: { allowedDomains: [] },
+      filesystem: {
+        allowWrite: [workspace, base],
+        ...(wiki ? { denyWrite: [wiki] } : {}),
+      },
+    },
   };
 }
 
@@ -125,16 +144,7 @@ export class ClaudeRuntime implements Runtime {
           permissionMode: "dontAsk",
           tools: [...turnTools],
           allowedTools: [...turnTools, `mcp__${mcpServerName}__*`],
-          ...readOnlyDirectory(input.wiki),
-          sandbox: {
-            enabled: true,
-            failIfUnavailable: true,
-            // The SDK allows retrying a command unsandboxed unless told not to.
-            allowUnsandboxedCommands: false,
-            autoAllowBashIfSandboxed: true,
-            network: { allowedDomains: [] },
-            filesystem: { allowWrite: [input.workspace, base] },
-          },
+          ...permissionOptions(input.workspace, base, input.wiki),
           mcpServers: {
             [mcpServerName]: createSdkMcpServer({
               name: mcpServerName,

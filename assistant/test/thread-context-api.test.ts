@@ -346,3 +346,92 @@ test("context changes refuse read-only credentials and cross-site requests, and 
   assert.equal(written.status, 200);
   assert.deepEqual((await shown(written)).thread.context.links, []);
 });
+
+test("a start and a context command never share a commandId, in either order", async (t) => {
+  const { fixture, client } = await started(t);
+  const budget = (
+    await shown(
+      await client.post(threads, {
+        commandId: randomUUID(),
+        text: "Household budget",
+      }),
+    )
+  ).thread;
+  const startId = randomUUID();
+  const trip = (
+    await shown(
+      await client.post(threads, {
+        commandId: startId,
+        text: "Plan the holiday",
+      }),
+    )
+  ).thread;
+  const before = rows(fixture);
+  assert.deepEqual(
+    await code(
+      await client.post(linksOf(trip.id), {
+        commandId: startId,
+        threadId: budget.id,
+        lifetime: "thread",
+      }),
+    ),
+    [409, "conflict"],
+  );
+  assert.deepEqual(rows(fixture), before);
+
+  const linkId = randomUUID();
+  const linked = await client.post(linksOf(trip.id), {
+    commandId: linkId,
+    threadId: budget.id,
+    lifetime: "thread",
+  });
+  assert.equal(linked.status, 201);
+  const after = rows(fixture);
+  assert.deepEqual(
+    await code(
+      await client.post(threads, { commandId: linkId, text: "Another plan" }),
+    ),
+    [409, "conflict"],
+  );
+  assert.deepEqual(rows(fixture), after);
+  // Nor does a decision command reuse a start's key.
+  await until(() => fixture.runtime.turns === 2);
+  assert.equal(
+    fixture.runtime.ask(2, { question: "Which day?" }).success,
+    true,
+  );
+  const decision = (
+    await fixture.service.assistant.today(fixture.service.access())
+  ).decisions[0]!;
+  assert.deepEqual(
+    await code(
+      await client.post(`/api/assistant/v1/decisions/${decision.id}/answer`, {
+        commandId: startId,
+        expectedRevision: decision.revision,
+        answers: { answer: { optionIds: [], text: "Friday" } },
+      }),
+    ),
+    [409, "conflict"],
+  );
+  assert.deepEqual(rows(fixture), after);
+  // A replay of each still returns its own result.
+  assert.equal(
+    (
+      await client.post(threads, {
+        commandId: startId,
+        text: "Plan the holiday",
+      })
+    ).status,
+    200,
+  );
+  assert.equal(
+    (
+      await client.post(linksOf(trip.id), {
+        commandId: linkId,
+        threadId: budget.id,
+        lifetime: "thread",
+      })
+    ).status,
+    200,
+  );
+});

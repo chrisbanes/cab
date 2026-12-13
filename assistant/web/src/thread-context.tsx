@@ -22,6 +22,11 @@ const wikiLabels: Record<AssistantThread["context"]["wiki"]["status"], string> =
     unavailable: "The wiki can't be read, so the agent doesn't use it.",
   };
 
+const withheldCopy: Record<string, string> = {
+  "redaction-unavailable": "Not shared: cab can't redact it safely.",
+  "too-large": "Not shared: its latest message is too large to include.",
+};
+
 const refusalCopy: Record<string, string> = {
   conflict: "This thread has no open request to add context for.",
   "not-found": "That thread no longer exists.",
@@ -134,13 +139,14 @@ export function ThreadContext({
               <StatusBadge>{lifetimeLabels[link.lifetime]}</StatusBadge>
               {!link.usable && (
                 <span className="metadata muted">
-                  Not shared: cab can't redact it safely.
+                  {withheldCopy[link.reason ?? "redaction-unavailable"]}
                 </span>
               )}
               <Button
                 variant="secondary"
                 disabled={frozen}
-                aria-label={`Remove ${link.title ?? "linked thread"}`}
+                // Two links to one thread differ by lifetime, so each Remove names its own.
+                aria-label={`Remove ${link.title ?? "linked thread"}, ${lifetimeLabels[link.lifetime]}`}
                 onClick={() =>
                   void send({
                     kind: "revoke",

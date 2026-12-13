@@ -34,7 +34,9 @@ test("a thread added as context lasts for this request by default, and Remove ta
     .all() as { id: string; lifetime: string; revokedAt: number | null }[];
   assert.equal(row?.lifetime, "request");
 
-  await linked.getByRole("button", { name: "Remove Household budget" }).click();
+  await linked
+    .getByRole("button", { name: "Remove Household budget, This request only" })
+    .click();
   await linked.waitFor({ state: "detached" });
   await context.getByText("The agent uses only this thread.").waitFor();
   await page.reload();

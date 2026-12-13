@@ -106,7 +106,8 @@ const assistantThreadContextSchema = z
           createdAt: timestamp,
           /** Whether the next run gets the thread quoted; `reason` says why not. */
           usable: z.boolean(),
-          reason: z.literal("redaction-unavailable").optional(),
+          /** `too-large`: its newest message alone is past the quote bound. */
+          reason: z.enum(["redaction-unavailable", "too-large"]).optional(),
         })
         .strict(),
     ),

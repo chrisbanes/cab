@@ -19,7 +19,12 @@ import {
   assistantThreadStartSchema,
   assistantTodayResponseSchema,
 } from "./contracts.js";
-import { type ContextLifetime, liveLinks } from "./context.js";
+import {
+  type ContextLifetime,
+  liveLinks,
+  quotedLink,
+  type Withheld,
+} from "./context.js";
 import { type Database, transaction } from "./db.js";
 import {
   nativeQuestionAnswers,
@@ -140,6 +145,13 @@ export class Assistant {
           : "Thread request";
     transaction(this.db, () => {
       authorized();
+      // A start and the commands in `receipts` share one key space.
+      if (
+        this.db
+          .prepare("SELECT 1 FROM receipts WHERE commandId = ?")
+          .get(commandId)
+      )
+        throw new ApiError(409, "conflict");
       this.db
         .prepare("INSERT INTO threads (id, title, createdAt) VALUES (?, ?, ?)")
         .run(threadId, title, now);
@@ -249,8 +261,8 @@ export class Assistant {
       const prior = this.db
         .prepare("SELECT payloadHash FROM receipts WHERE commandId = ?")
         .get(commandId) as { payloadHash: string } | undefined;
-      if (prior) {
-        if (prior.payloadHash !== payloadHash)
+      if (prior || this.startedBy(commandId)) {
+        if (prior?.payloadHash !== payloadHash)
           throw new ApiError(409, "conflict");
         return false;
       }
@@ -262,6 +274,13 @@ export class Assistant {
         .run(commandId, payloadHash, JSON.stringify({ linkId }), this.now());
       return true;
     });
+  }
+
+  /** Whether a thread start used `commandId`, which no other command may reuse. */
+  private startedBy(commandId: string): boolean {
+    return !!this.db
+      .prepare("SELECT 1 FROM messages WHERE commandId = ?")
+      .get(commandId);
   }
 
   private existingThread(threadId: string): void {
@@ -357,7 +376,11 @@ export class Assistant {
     const first = messages.find((m) => m.author === "operator")?.text;
     const links = await Promise.all(
       liveLinks(this.db, threadId).map(async (link) => {
-        const target = await this.linkedThread(link.targetThreadId, access);
+        const target = await this.linkedThread(
+          link.targetThreadId,
+          link.lifetime,
+          access,
+        );
         return {
           id: link.id,
           threadId: link.targetThreadId,
@@ -365,10 +388,8 @@ export class Assistant {
           lifetime: link.lifetime,
           taskId: link.taskId,
           createdAt: link.createdAt,
-          usable: target.usable,
-          ...(target.usable
-            ? {}
-            : { reason: "redaction-unavailable" as const }),
+          usable: !target.withheld,
+          ...(target.withheld ? { reason: target.withheld } : {}),
         };
       }),
     );
@@ -389,13 +410,14 @@ export class Assistant {
   }
 
   /**
-   * A linked thread's title, shown as its own read shows it, or null when it cannot be; and
-   * whether the current exclusions let a run quote it.
+   * A linked thread's title, shown as its own read shows it, or null when it cannot be; and why
+   * the next run would quote nothing from it, by the same rule the run applies.
    */
   private async linkedThread(
     threadId: string,
+    lifetime: ContextLifetime,
     access: AssistantAccess,
-  ): Promise<{ title: string | null; usable: boolean }> {
+  ): Promise<{ title: string | null; withheld?: Withheld }> {
     const first = this.db
       .prepare(
         "SELECT text, taskId FROM messages WHERE threadId = ? AND author = 'operator' ORDER BY sequence LIMIT 1",
@@ -403,12 +425,13 @@ export class Assistant {
       .get(threadId) as { text: string; taskId: string } | undefined;
     const excluded = first && (await access.exclusions(first.taskId));
     const text = excluded && sanitizeText(first.text, excluded);
+    const { withheld } = quotedLink(this.db, threadId, lifetime, excluded);
     return {
       title:
         text && text.length <= assistantTextLimit
           ? threadTitle(text) || null
           : null,
-      usable: excluded !== undefined,
+      ...(withheld ? { withheld } : {}),
     };
   }
 
@@ -573,6 +596,8 @@ export class Assistant {
         .get(request.commandId) as
         | { payloadHash: string; result: string }
         | undefined;
+      if (this.startedBy(request.commandId))
+        throw new ApiError(409, "conflict");
       if (prior) {
         if (prior.payloadHash !== payloadHash)
           throw new ApiError(409, "conflict");

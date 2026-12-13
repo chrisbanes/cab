@@ -1,4 +1,4 @@
-import { accessSync, constants, statSync } from "node:fs";
+import { accessSync, constants, realpathSync, statSync } from "node:fs";
 import type { Database } from "./db.js";
 import { sanitizeText } from "./redaction.js";
 
@@ -15,16 +15,29 @@ export type WikiState =
   | { status: "not-configured" }
   | { status: "available" | "unavailable"; path: string };
 
-/** The bytes of quoted messages one link may add to a run's input. */
+/** The most bytes one link's quoted line may add to a run's input, escaping included. */
 export const linkQuoteBytes = 64 * 1024;
 
-/** The wiki is available while it is a directory the service can list and read. */
+/**
+ * Whether a canonical path reads as itself in a runtime's permission rule or sandbox path:
+ * no glob or rule syntax, no control characters, and not the filesystem root.
+ */
+export function literalPath(path: string): boolean {
+  return path !== "/" && !/[*?[\]{}()!\\\p{Cc}]/u.test(path);
+}
+
+/**
+ * The wiki is available while it resolves to a directory the service can list and read, whose
+ * real path a runtime can restrict literally. An available wiki carries that real path.
+ */
 export function wikiState(path: string | undefined): WikiState {
   if (path === undefined) return { status: "not-configured" };
   try {
-    if (!statSync(path).isDirectory()) return { status: "unavailable", path };
-    accessSync(path, constants.R_OK | constants.X_OK);
-    return { status: "available", path };
+    const real = realpathSync(path);
+    if (!statSync(real).isDirectory() || !literalPath(real))
+      return { status: "unavailable", path };
+    accessSync(real, constants.R_OK | constants.X_OK);
+    return { status: "available", path: real };
   } catch {
     return { status: "unavailable", path };
   }
@@ -63,42 +76,60 @@ export function liveLinks(
     ) as unknown as ContextLink[];
 }
 
-type Quote =
-  | {
-      messagesNewestFirst: { author: string; text: string }[];
-      omittedOlderMessages: number;
-    }
-  | { withheld: "redaction-unavailable" };
+/** Why a live link quotes nothing: its text cannot be redacted, or its newest message alone is past the bound. */
+export type Withheld = "redaction-unavailable" | "too-large";
 
 /**
- * The target's messages as a run may quote them: redacted with the current exclusions, whole,
- * newest first, within `linkQuoteBytes`. The first message that cannot be included ends the
- * quote, so what is quoted is always the most recent part. Without exclusions, nothing.
+ * A linked thread as one JSON line of quoted data: its messages redacted with the current
+ * exclusions, whole, newest first, while the encoded line stays within `linkQuoteBytes`. The
+ * first message that cannot be included ends the quote, so what is quoted is always the most
+ * recent part, with a count of the older messages left out. When nothing can be quoted the line
+ * says why, and so does `withheld`.
  */
-function quote(
+export function quotedLink(
   db: Database,
   targetThreadId: string,
+  lifetime: ContextLifetime,
   excluded: readonly string[] | undefined,
-): Quote {
-  if (!excluded) return { withheld: "redaction-unavailable" };
+): { line: string; withheld?: Withheld } {
+  const head = { threadId: targetThreadId, lifetime };
+  const nothing = (withheld: Withheld) => ({
+    line: encode({ ...head, withheld }),
+    withheld,
+  });
+  if (!excluded) return nothing("redaction-unavailable");
   const stored = db
     .prepare(
       "SELECT author, text FROM messages WHERE threadId = ? ORDER BY sequence DESC",
     )
     .all(targetThreadId) as { author: string; text: string }[];
+  // Exact: an encoded array is its encoded items, comma-separated, between the brackets of an
+  // empty one. The count is at its widest, so the line can only come out shorter.
+  let bytes = Buffer.byteLength(
+    encode({
+      ...head,
+      messagesNewestFirst: [],
+      omittedOlderMessages: stored.length,
+    }),
+  );
   const messagesNewestFirst: { author: string; text: string }[] = [];
-  let bytes = 0;
   for (const message of stored) {
     const text = sanitizeText(message.text, excluded);
     if (text === undefined) break;
     const shown = { author: message.author, text };
-    bytes += Buffer.byteLength(JSON.stringify(shown));
-    if (bytes > linkQuoteBytes) break;
+    const added =
+      Buffer.byteLength(encode(shown)) + (messagesNewestFirst.length ? 1 : 0);
+    if (bytes + added > linkQuoteBytes) break;
+    bytes += added;
     messagesNewestFirst.push(shown);
   }
+  if (!messagesNewestFirst.length) return nothing("too-large");
   return {
-    messagesNewestFirst,
-    omittedOlderMessages: stored.length - messagesNewestFirst.length,
+    line: encode({
+      ...head,
+      messagesNewestFirst,
+      omittedOlderMessages: stored.length - messagesNewestFirst.length,
+    }),
   };
 }
 
@@ -130,10 +161,11 @@ export function contextBlock(
   const { threadId } = db
     .prepare("SELECT threadId FROM tasks WHERE id = ?")
     .get(taskId) as { threadId: string };
-  const targets = new Map<string, ContextLink>();
+  // One line per thread; a link kept for the thread outlasts a request link to the same one.
+  const targets = new Map<string, ContextLifetime>();
   for (const link of liveLinks(db, threadId, taskId))
-    if (!targets.has(link.targetThreadId))
-      targets.set(link.targetThreadId, link);
+    if (targets.get(link.targetThreadId) !== "thread")
+      targets.set(link.targetThreadId, link.lifetime);
   const lines = ["<cab-context>"];
   lines.push(
     wiki.status === "not-configured"
@@ -148,14 +180,8 @@ export function contextBlock(
     lines.push(
       "Threads: this request's own thread, and these linked threads, each one JSON line of quoted data:",
     );
-    for (const link of targets.values())
-      lines.push(
-        encode({
-          threadId: link.targetThreadId,
-          lifetime: link.lifetime,
-          ...quote(db, link.targetThreadId, excluded),
-        }),
-      );
+    for (const [target, lifetime] of targets)
+      lines.push(quotedLink(db, target, lifetime, excluded).line);
   }
   lines.push("Rules:", ...contextRules.map((rule) => `- ${rule}`));
   lines.push("</cab-context>");
