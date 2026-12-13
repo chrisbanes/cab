@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type TestContext, test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { turnEnvironment } from "../server/claude.js";
 import { CodexRuntime } from "../server/codex.js";
 import type { TurnInput } from "../server/runtime.js";
@@ -373,4 +374,102 @@ on("response:23", () => send({ method: "turn/completed", params: { threadId: "th
       .map((m) => [m.id, m.result]),
   );
   assert.deepEqual(replies.get(23), replies.get(21));
+});
+
+/** A fake App Server that records its pid; the pid is killed after the test if still alive. */
+async function pidFake(t: TestContext, script: string) {
+  const pidFile = join(await mkdtemp(join(tmpdir(), "cab-fake-pid-")), "pid");
+  t.after(() => rm(join(pidFile, ".."), { recursive: true, force: true }));
+  const fake = await fakeCodex(
+    t,
+    `const { writeFileSync } = await import("node:fs");
+writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));
+${script}`,
+  );
+  let known: number | undefined;
+  const pid = async () => {
+    await until(() =>
+      readFile(pidFile, "utf8").then(
+        (v) => v !== "",
+        () => false,
+      ),
+    );
+    known = Number(await readFile(pidFile, "utf8"));
+    return known;
+  };
+  t.after(() => {
+    try {
+      if (known) process.kill(known, "SIGKILL");
+    } catch {
+      // Already gone.
+    }
+  });
+  const alive = async () => {
+    try {
+      process.kill(await pid(), 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  return { fake, alive };
+}
+
+test("a service closing while the App Server ignores SIGTERM keeps its lock until the grace period kills it", async (t) => {
+  const { fake, alive } = await pidFake(
+    t,
+    `process.on("SIGTERM", () => {});
+on("turn/start", (m) => send({ id: m.id, result: { turn: { id: "turn-1" } } }));`,
+  );
+  const dataDir = await mkdtemp(join(tmpdir(), "cab-assistant-"));
+  t.after(() => rm(dataDir, { recursive: true, force: true }));
+  await writeFile(
+    join(dataDir, "config.json"),
+    JSON.stringify({ agent: { runtime: "codex" } }),
+  );
+  const service = await AssistantService.open({
+    dataDir,
+    runtime: () => new CodexRuntime(fake.executable, { exitGraceMs: 300 }),
+  });
+  service.start();
+  await service.assistant.start(
+    { commandId: randomUUID(), text: "Plan the trip" },
+    service.access(),
+  );
+  await until(alive);
+  let closed = false;
+  const closing = service.close().then(() => {
+    closed = true;
+  });
+  await delay(100);
+  assert.ok(await alive());
+  assert.equal(closed, false);
+  await assert.rejects(AssistantService.open({ dataDir }));
+  await closing;
+  assert.equal(await alive(), false);
+});
+
+test("stopping a cooperative App Server returns once it exits, without a kill", async (t) => {
+  const { fake, alive } = await pidFake(t, "");
+  const runtime = new CodexRuntime(fake.executable, { exitGraceMs: 10_000 });
+  const workspace = await mkdtemp(join(tmpdir(), "cab-codex-workspace-"));
+  t.after(() => rm(workspace, { recursive: true, force: true }));
+  const turn = runtime
+    .runTurn(
+      {
+        sessionId: null,
+        workspace,
+        prompt: () => ({ text: "Plan the trip" }),
+        agent: { runtime: "codex" },
+        env: {},
+      },
+      recordingHooks().hooks,
+    )
+    .catch(() => {});
+  await until(alive);
+  const started = Date.now();
+  await runtime.stop();
+  await turn;
+  assert.equal(await alive(), false);
+  assert.ok(Date.now() - started < 5000);
 });
