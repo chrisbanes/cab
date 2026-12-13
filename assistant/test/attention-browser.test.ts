@@ -181,21 +181,23 @@ test("a decision is snoozed and woken in Today, and its thread's snooze hides it
 
 /**
  * A signed-in page on Today whose browser can subscribe to push. Headless Chromium has no push
- * service, so the registration and its push manager are stubbed; the stub keeps its
- * subscription across reloads, as a real browser does.
+ * service, so the registration and its push manager are stubbed. As a real browser does, the
+ * stub keeps its subscription across reloads and tabs, and each `subscribe()` mints a new
+ * endpoint. `stub-push-reject` makes the subscription lookup fail.
  */
 async function alertsPage(t: TestContext, browser: Browser) {
   const push = recordingPush();
   const f = await createFixture(t, undefined, undefined, push.transport);
   const web = await f.startWeb();
-  const subscription = push.subscription();
+  const minted = Array.from({ length: 4 }, () => push.subscription());
   const context = await browser.newContext();
   t.after(() => context.close());
   await context.grantPermissions(["notifications"], { origin: web.origin });
-  await context.addInitScript((subscription) => {
+  await context.addInitScript((minted) => {
     const key = "stub-push-subscription";
-    const current = () =>
-      localStorage.getItem(key)
+    const current = () => {
+      const subscription = minted[Number(localStorage.getItem(key) ?? -1)];
+      return subscription
         ? {
             endpoint: subscription.endpoint,
             toJSON: () => subscription,
@@ -205,11 +207,14 @@ async function alertsPage(t: TestContext, browser: Browser) {
             },
           }
         : null;
+    };
     const registration = {
       pushManager: {
         getSubscription: async () => current(),
         subscribe: async () => {
-          localStorage.setItem(key, "1");
+          const next = Number(localStorage.getItem("stub-push-minted") ?? 0);
+          localStorage.setItem("stub-push-minted", String(next + 1));
+          localStorage.setItem(key, String(next));
           return current();
         },
       },
@@ -218,10 +223,14 @@ async function alertsPage(t: TestContext, browser: Browser) {
       value: {
         register: async () => registration,
         ready: Promise.resolve(registration),
-        getRegistration: async () => registration,
+        getRegistration: async () => {
+          if (localStorage.getItem("stub-push-reject"))
+            throw new Error("Lookup failed");
+          return registration;
+        },
       },
     });
-  }, subscription);
+  }, minted);
   const page = await context.newPage();
   page.setDefaultTimeout(5000);
   await signIn(page, web, "/today");
@@ -229,86 +238,137 @@ async function alertsPage(t: TestContext, browser: Browser) {
     f,
     web,
     push,
+    context,
     page,
-    endpoint: subscription.endpoint,
-    /** cab's push rows, active or not. */
+    /** The endpoint the stub's nth `subscribe()` returns. */
+    endpoint: (n: number) => minted[n]?.endpoint ?? "",
+    /** cab's push rows, active or not, oldest first. */
     rows: () =>
       f.db
-        .prepare("SELECT endpoint, p256dh, revokedAt FROM push_subscriptions")
+        .prepare(
+          "SELECT endpoint, revokedAt FROM push_subscriptions ORDER BY createdAt, rowid",
+        )
         .all()
         .map((row) => ({ ...row })) as {
         endpoint: string;
-        p256dh: string;
         revokedAt: number | null;
       }[],
-    subscribed: () =>
-      page.evaluate(() => localStorage.getItem("stub-push-subscription")),
+    /** Which minted subscription the browser holds, or null. */
+    subscribed: (on: Page = page) =>
+      on.evaluate(() => localStorage.getItem("stub-push-subscription")),
   };
 }
 
-test("alerts confirmed after a lost answer and a refused check, then turned off, leave nothing behind", async (t, browser) => {
+const active = (rows: { revokedAt: number | null }[]) =>
+  rows.filter((row) => row.revokedAt === null).length;
+
+test("a subscribe whose answer is lost is retired, and alerts then turn on and off leaving nothing behind", async (t, browser) => {
   const a = await alertsPage(t, browser);
   const worker = await fetch(`${a.web.origin}/service-worker.js`);
   assert.equal(worker.status, 200);
   assert.match(worker.headers.get("content-type") ?? "", /^text\/javascript/);
-  // cab records the subscription but its answer is lost, and the check that follows is refused.
   await intercept(a.page, /\/push\/subscriptions$/, ["lose"]);
-  await intercept(a.page, /\/push\/subscriptions\/status$/, [403]);
   await a.page.getByRole("button", { name: "Turn on alerts" }).click();
   await a.page.getByText(/^Couldn't turn alerts on/).waitFor();
   await a.page.getByText("Alerts off").waitFor();
-  // The browser kept its subscription, so the next load finds cab's and shows it.
-  assert.equal(await a.subscribed(), "1");
-  await a.page.reload();
+  // cab recorded it, but unconfirmed it was revoked and the browser unsubscribed.
+  assert.deepEqual(a.rows(), [
+    { endpoint: a.endpoint(0), revokedAt: a.rows()[0]?.revokedAt ?? null },
+  ]);
+  assert.equal(active(a.rows()), 0);
+  assert.equal(await a.subscribed(), null);
+  await a.page.getByRole("button", { name: "Turn on alerts" }).click();
   await a.page.getByText("Alerts on").waitFor();
-  assert.deepEqual(
-    a.rows().map((row) => row.revokedAt),
-    [null],
-  );
+  assert.equal(await a.subscribed(), "1");
   await a.page.reload();
   await a.page.getByRole("button", { name: "Turn off alerts" }).click();
   await a.page.getByText("Alerts off").waitFor();
-  assert.notEqual(a.rows()[0]?.revokedAt, null);
+  assert.equal(active(a.rows()), 0);
   assert.equal(await a.subscribed(), null);
 });
 
-test("a lost revocation is never replayed over a renewal made meanwhile", async (t, browser) => {
+test("a lost revoke answer settles to Off with no second revoke", async (t, browser) => {
   const a = await alertsPage(t, browser);
   await a.page.getByRole("button", { name: "Turn on alerts" }).click();
   await a.page.getByText("Alerts on").waitFor();
-  // The revocation lands but its answer is lost, and the retry that follows never arrives.
   const revokes = await intercept(a.page, /\/push\/subscriptions\/revoke$/, [
     "lose",
-    "drop",
   ]);
   await a.page.getByRole("button", { name: "Turn off alerts" }).click();
   await a.page.getByText(/^Couldn't turn alerts off/).waitFor();
-  assert.equal(revokes.length, 2);
-  // Another tab of this browser turns alerts back on, renewing the endpoint with new keys.
-  const renewal = a.push.subscription(a.endpoint);
-  a.f.service.assistant.subscribe(renewal, () => {});
-  await a.page.evaluate(() =>
-    localStorage.setItem("cab-assistant.alerts", "on"),
-  );
+  await a.page.getByText("Alerts off", { exact: true }).waitFor();
   await a.page.reload();
-  await a.page.getByText("Alerts on").waitFor();
-  assert.equal(revokes.length, 2);
-  assert.deepEqual(a.rows(), [
-    { endpoint: a.endpoint, p256dh: renewal.keys.p256dh, revokedAt: null },
-  ]);
+  await a.page.getByText("Alerts off", { exact: true }).waitFor();
+  assert.equal(revokes.length, 1);
+  assert.equal(active(a.rows()), 0);
 });
 
-test("a subscription its push service refused shows Off after a reload, with why", async (t, browser) => {
+test("a revoke that lands late never removes a subscription another tab made meanwhile", async (t, browser) => {
   const a = await alertsPage(t, browser);
   await a.page.getByRole("button", { name: "Turn on alerts" }).click();
   await a.page.getByText("Alerts on").waitFor();
-  a.push.status.set(a.endpoint, 410);
+  // This tab's revoke reaches cab, but its answer is held.
+  let release!: () => void;
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let held = false;
+  await a.page.route(/\/push\/subscriptions\/revoke$/, async (route) => {
+    const response = await route.fetch();
+    held = true;
+    await released;
+    await route.fulfill({ response });
+  });
+  await a.page.getByRole("button", { name: "Turn off alerts" }).click();
+  await until(() => held);
+  // Another tab finds the revoked endpoint and turns alerts on afresh.
+  const other = await a.context.newPage();
+  other.setDefaultTimeout(5000);
+  await other.goto(`${a.web.origin}/today`);
+  await other.getByText(/^Alerts stopped for this browser/).waitFor();
+  await other.getByRole("button", { name: "Turn on alerts" }).click();
+  await other.getByText("Alerts on").waitFor();
+  release();
+  await a.page.getByText("Alerts on").waitFor();
+  assert.equal(await a.subscribed(), "1");
+  assert.deepEqual(
+    a.rows().map((row) => [row.endpoint, row.revokedAt === null]),
+    [
+      [a.endpoint(0), false],
+      [a.endpoint(1), true],
+    ],
+  );
+});
+
+test("loading with a stopped subscription shows Off with why and changes nothing", async (t, browser) => {
+  const a = await alertsPage(t, browser);
+  await a.page.getByRole("button", { name: "Turn on alerts" }).click();
+  await a.page.getByText("Alerts on").waitFor();
+  a.push.status.set(a.endpoint(0), 410);
   await askedOnce(a.f, new Date(Date.now() + 60_000).toISOString());
   await until(() => a.rows()[0]?.revokedAt !== null);
+  const before = a.rows();
+  const requests = await intercept(
+    a.page,
+    /\/push\/subscriptions(\/revoke)?$/,
+    [],
+  );
   await a.page.reload();
   await a.page.getByText("Alerts off").waitFor();
   await a.page.getByText(/^Alerts stopped for this browser/).waitFor();
-  assert.equal(await a.subscribed(), null);
+  assert.equal(await a.subscribed(), "0");
+  assert.deepEqual(a.rows(), before);
+  assert.equal(requests.length, 0);
+});
+
+test("a failed subscription lookup shows that alerts couldn't be checked", async (t, browser) => {
+  const a = await alertsPage(t, browser);
+  await a.page.evaluate(() => localStorage.setItem("stub-push-reject", "1"));
+  await a.page.reload();
+  await a.page
+    .getByText("Couldn't check alerts. Reload to try again.")
+    .waitFor();
+  assert.equal(await a.page.getByRole("button", { name: /alerts/ }).count(), 0);
 });
 
 test("an unconfirmed snooze keeps Retry when a poll moves its decision to Snoozed, and Retry resends the same command", async (t, browser) => {

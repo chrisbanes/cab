@@ -438,14 +438,15 @@ export function DecisionCard({
           {decision.snoozedUntil === null ? (
             <SnoozeMenu
               label="Snooze decision"
-              disabled={snooze.busy}
+              // An answer or dismissal in flight or unconfirmed keeps its card in place.
+              disabled={snooze.busy || frozen}
               onSnooze={snoozeUntil}
             />
           ) : (
             <Button
               type="button"
               variant="secondary"
-              disabled={snooze.busy}
+              disabled={snooze.busy || frozen}
               onClick={() => snoozeUntil(null)}
             >
               End snooze

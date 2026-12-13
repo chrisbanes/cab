@@ -50,7 +50,11 @@ import {
   structuredQuestionSetSchema,
   validateQuestionAnswers,
 } from "./questions.js";
-import { InvalidSubscription, validateSubscription } from "./push.js";
+import {
+  canonicalEndpoint,
+  InvalidSubscription,
+  validateSubscription,
+} from "./push.js";
 import { intact, sanitizeText } from "./redaction.js";
 import { owedAnswers, plainForm, type Runner } from "./runner.js";
 
@@ -418,9 +422,10 @@ export class Assistant {
   }
 
   /**
-   * Makes this browser's push endpoint active with the keys given, whether it is new, revoked
-   * or renewed. At most 20 are active at once; an endpoint already active never counts against
-   * that. Safe to repeat.
+   * Makes this browser's push endpoint active with the keys given, or renews its keys. An
+   * endpoint once revoked stays revoked: a browser subscribing afresh gets a new endpoint, so a
+   * delayed subscribe for a revoked one changes nothing and answers inactive. At most 20 are
+   * active at once; only a new endpoint counts against that. Safe to repeat.
    */
   subscribe(
     input: unknown,
@@ -438,20 +443,25 @@ export class Assistant {
         throw new ApiError(400, "invalid-input");
       throw error;
     }
-    const activated = transaction(this.db, () => {
+    const active = transaction(this.db, () => {
       authorized();
-      const { active, already } = this.db
-        .prepare(
-          "SELECT COUNT(*) AS active, COALESCE(SUM(endpoint = ?), 0) AS already FROM push_subscriptions WHERE revokedAt IS NULL",
-        )
-        .get(subscription.endpoint) as { active: number; already: number };
-      if (!already && active >= maxPushSubscriptions)
-        throw new ApiError(409, "conflict");
+      const known = this.db
+        .prepare("SELECT revokedAt FROM push_subscriptions WHERE endpoint = ?")
+        .get(subscription.endpoint) as { revokedAt: number | null } | undefined;
+      if (known && known.revokedAt !== null) return false;
+      if (!known) {
+        const { count } = this.db
+          .prepare(
+            "SELECT COUNT(*) AS count FROM push_subscriptions WHERE revokedAt IS NULL",
+          )
+          .get() as { count: number };
+        if (count >= maxPushSubscriptions) throw new ApiError(409, "conflict");
+      }
       this.db
         .prepare(
           `INSERT INTO push_subscriptions (endpoint, p256dh, auth, createdAt, revokedAt)
           VALUES (?, ?, ?, ?, NULL)
-          ON CONFLICT(endpoint) DO UPDATE SET p256dh = excluded.p256dh, auth = excluded.auth, revokedAt = NULL`,
+          ON CONFLICT(endpoint) DO UPDATE SET p256dh = excluded.p256dh, auth = excluded.auth`,
         )
         .run(
           subscription.endpoint,
@@ -459,26 +469,33 @@ export class Assistant {
           subscription.auth,
           this.now(),
         );
-      return !already;
+      return true;
     });
-    if (activated) this.options.attentionChanged?.();
-    return pushState(true);
+    if (active) this.options.attentionChanged?.();
+    return pushState(active);
   }
 
-  /** Stops alerts to this endpoint. Safe to repeat; an unknown endpoint is already inactive. */
+  /**
+   * Stops alerts to this endpoint for good, recording one cab has not seen so a delayed
+   * subscribe for it is refused. Safe to repeat; an endpoint that is not a push endpoint is
+   * already inactive and writes nothing.
+   */
   revokeSubscription(
     input: unknown,
     authorized: () => void,
   ): AssistantPushSubscriptionResponse {
-    const { endpoint } = assistantPushEndpointSchema.parse(input);
+    const endpoint = pushEndpointOf(input);
+    if (endpoint === null) return pushState(false);
     const revoked = transaction(this.db, () => {
       authorized();
+      const now = this.now();
       return Number(
         this.db
           .prepare(
-            "UPDATE push_subscriptions SET revokedAt = ? WHERE endpoint = ? AND revokedAt IS NULL",
+            `INSERT INTO push_subscriptions (endpoint, p256dh, auth, createdAt, revokedAt) VALUES (?, '', '', ?, ?)
+            ON CONFLICT(endpoint) DO UPDATE SET revokedAt = excluded.revokedAt WHERE push_subscriptions.revokedAt IS NULL`,
           )
-          .run(this.now(), endpoint).changes,
+          .run(endpoint, now, now).changes,
       );
     });
     if (revoked) this.options.attentionChanged?.();
@@ -487,13 +504,14 @@ export class Assistant {
 
   /** Whether alerts go to this endpoint: false once revoked here or refused by its push service. */
   subscriptionStatus(input: unknown): AssistantPushSubscriptionResponse {
-    const { endpoint } = assistantPushEndpointSchema.parse(input);
+    const endpoint = pushEndpointOf(input);
     return pushState(
-      !!this.db
-        .prepare(
-          "SELECT 1 FROM push_subscriptions WHERE endpoint = ? AND revokedAt IS NULL",
-        )
-        .get(endpoint),
+      endpoint !== null &&
+        !!this.db
+          .prepare(
+            "SELECT 1 FROM push_subscriptions WHERE endpoint = ? AND revokedAt IS NULL",
+          )
+          .get(endpoint),
     );
   }
 
@@ -1137,6 +1155,17 @@ function snoozeEnd(request: { until: number | null }, now: number) {
 }
 
 /** A subscription command's recorded id; malformed stored data is a service fault. */
+/** The canonical endpoint a revoke or status names, or null when it is no push endpoint. */
+function pushEndpointOf(input: unknown): string | null {
+  const { endpoint } = assistantPushEndpointSchema.parse(input);
+  try {
+    return canonicalEndpoint(endpoint);
+  } catch (error) {
+    if (error instanceof InvalidSubscription) return null;
+    throw error;
+  }
+}
+
 function pushState(active: boolean): AssistantPushSubscriptionResponse {
   return validated(assistantPushSubscriptionResponseSchema, {
     apiVersion: assistantApiVersion,

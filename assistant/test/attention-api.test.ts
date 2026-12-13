@@ -711,21 +711,59 @@ test("push routes serve a signed-in browser only, make an endpoint active idempo
       .prepare("SELECT endpoint, revokedAt FROM push_subscriptions")
       .all()
       .map((row) => ({ ...row }));
-  // Repeating it, or making it active again after a revoke, leaves one active row.
-  for (const _ of [1, 2]) {
-    const response = await post(subscription);
-    assert.deepEqual(
-      [response.status, (await response.json()).subscription],
-      [200, { active: true }],
-    );
-  }
-  await client.post(`${api}/push/subscriptions/revoke`, {
-    endpoint: subscription.endpoint,
-  });
-  assert.equal((await post(subscription)).status, 200);
+  const subscribed = async (body: unknown) => {
+    const response = await post(body);
+    assert.equal(response.status, 200);
+    return (await response.json()).subscription.active as boolean;
+  };
+  const revoke = (endpoint: string) =>
+    client.post(`${api}/push/subscriptions/revoke`, { endpoint });
+  const active = async (endpoint: string) =>
+    (
+      await (
+        await client.post(`${api}/push/subscriptions/status`, { endpoint })
+      ).json()
+    ).subscription.active as boolean;
+  // Repeating it leaves one active row.
+  assert.equal(await subscribed(subscription), true);
+  assert.equal(await subscribed(subscription), true);
   assert.deepEqual(rows(), [
     { endpoint: subscription.endpoint, revokedAt: null },
   ]);
+  // A revoked endpoint stays revoked: subscribing it again, as a delayed request would,
+  // changes nothing. So does subscribing one revoked before cab first saw it.
+  await revoke(subscription.endpoint);
+  assert.equal(await subscribed(subscription), false);
+  const unseen = s.push.subscription();
+  await revoke(unseen.endpoint);
+  assert.equal(await subscribed(unseen), false);
+  assert.deepEqual(
+    rows().map((row) => row.revokedAt),
+    [start, start],
+  );
+  // A mixed-case host names the same endpoint on every route.
+  const mixed = s.push.subscription();
+  const shouted = mixed.endpoint.replace(
+    "fcm.googleapis.com",
+    "FCM.googleapis.com",
+  );
+  assert.equal(await subscribed({ ...mixed, endpoint: shouted }), true);
+  assert.equal(await active(mixed.endpoint), true);
+  assert.equal(await active(shouted), true);
+  await revoke(shouted);
+  assert.equal(await active(mixed.endpoint), false);
+  // A revoke or status for something that is no push endpoint is inactive and writes nothing.
+  const before = rows();
+  for (const path of ["revoke", "status"]) {
+    const response = await client.post(`${api}/push/subscriptions/${path}`, {
+      endpoint: "https://evil.example/fcm/send/x",
+    });
+    assert.deepEqual(
+      [response.status, (await response.json()).subscription],
+      [200, { active: false }],
+    );
+  }
+  assert.deepEqual(rows(), before);
   // Push requests carry no command id.
   assert.equal(
     (await post({ commandId: randomUUID(), ...subscription })).status,
@@ -739,14 +777,13 @@ test("push routes serve a signed-in browser only, make an endpoint active idempo
   ])
     assert.equal((await post({ ...subscription, endpoint })).status, 400);
 
+  const capped = s.push.subscription();
+  assert.equal(await subscribed(capped), true);
   for (let i = 1; i < 20; i++)
-    assert.equal((await post(s.push.subscription())).status, 200);
+    assert.equal(await subscribed(s.push.subscription()), true);
   assert.equal((await post(s.push.subscription())).status, 409);
   // An endpoint already active is renewed at the cap.
-  assert.equal(
-    (await post(s.push.subscription(subscription.endpoint))).status,
-    200,
-  );
+  assert.equal(await subscribed(s.push.subscription(capped.endpoint)), true);
 
   // A bearer credential reaches no push route.
   const { token } = s.f.service.credentials.issue({

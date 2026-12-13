@@ -40,7 +40,7 @@ and `/api/logout`.
 | `POST /threads/{threadId}/restore` | `{commandId}` | `200` with the thread |
 | `POST /threads/{threadId}/snooze` | `{commandId, until}` | `200` with the thread |
 | `GET /push/key` | no query | `200` with `{apiVersion: 1, publicKey}` |
-| `POST /push/subscriptions` | `{endpoint, keys: {p256dh, auth}}` | `200` with `{apiVersion: 1, subscription: {active: true}}` |
+| `POST /push/subscriptions` | `{endpoint, keys: {p256dh, auth}}` | `200` with `{apiVersion: 1, subscription: {active}}`: `false` for a revoked endpoint |
 | `POST /push/subscriptions/revoke` | `{endpoint}` | `200` with `{apiVersion: 1, subscription: {active: false}}` |
 | `POST /push/subscriptions/status` | `{endpoint}` | `200` with `{apiVersion: 1, subscription: {active}}` |
 | `POST /threads/{threadId}/context-links` | `{commandId, threadId, lifetime, taskId?}` | `201` with the thread; `200` with it on a replay |
@@ -130,7 +130,8 @@ openDecisions}]}`: one row per thread neither archived nor snoozed, newest activ
 counting its open decisions; `view=archived` lists the archived threads and `view=snoozed` the
 threads whose snooze is in force instead. `GET /today`
 returns `{apiVersion: 1, decisions, snoozed, reading}`: every open decision across threads,
-archived ones included, oldest first, that no snooze hides or that is at risk despite one;
+archived ones included, oldest first (by when it was asked, and questions asked in the same
+millisecond in the order they were recorded), that no snooze hides or that is at risk despite one;
 then `snoozed: [{decision, until}]`, the open decisions a snooze hides, each with when it
 wakes; and a separate reading list of each thread's latest shown agent reply, newest first.
 Reading creates no decision. All derive from the same stored threads and questions as
@@ -192,11 +193,25 @@ The payload holds only a fixed title and the same-origin link
 `/threads/{threadId}?decision={decisionId}`: never a title, question or answer. Opening the
 link signs in if needed, shows the thread with that decision marked and its current state, and
 takes no action. A subscription's `endpoint` must be `https` on a browser vendor's push service
-with no port, credentials or fragment. Subscriptions are keyed by endpoint: subscribing makes
-that endpoint active with the keys given, whether it is new, revoked or renewed; at most 20
-are active at once, and an endpoint already active never counts against that. Revoking an
-endpoint stops alerts to it, and status reports whether alerts go to it. No response carries
-an endpoint or keys. Push routes accept a browser session only.
+with no port, credentials or fragment; every push route compares endpoints in that canonical
+form. Subscriptions are keyed by endpoint, and a revoked endpoint stays revoked: a browser
+subscribing afresh gets a new endpoint. Subscribing makes a new endpoint active, or renews an
+active one's keys; for a revoked endpoint it changes nothing and answers `active: false`. At
+most 20 are active at once, and only a new endpoint counts against that. Revoking stops alerts
+to an endpoint for good, and records one cab has not seen, so a subscribe for it arriving late
+is refused. Status reports whether alerts go to an endpoint. A revoke or status for something
+that is no push endpoint answers `active: false` and writes nothing. No response carries an
+endpoint or keys. Push routes accept a browser session only.
+
+Known limits:
+
+- A page shows alerts as of its load or its last action there; another tab's change, or a
+  push service's later refusal, shows after a reload.
+- Two tabs acting within one request's round trip may leave an endpoint the browser no longer
+  holds active; its push service's first `404` or `410` revokes it.
+- An alert sent only to endpoints their push services refuse is not sent again to a later
+  subscription: each risk alerts at most once.
+- Revoked endpoints are kept, and never pruned.
 
 ## Context
 
@@ -428,14 +443,15 @@ context change, archive, restore or snooze in memory and offers Retry, which res
 Today keeps a decision's unconfirmed snooze above its lists, so a poll that moves the decision
 between Decisions and Snoozed keeps Retry and Discard with it.
 
-Push requests carry no `commandId`: each sets or reads the state of one endpoint, so
-repeating one is safe. The web app keeps only whether alerts are wanted on this browser. On
-load, and after any failure, it converges cab to that: wanted, with a browser subscription,
-it asks status and shows alerts on only when cab reports the endpoint active; if cab does not
-(its push service refused it, or the subscription never arrived), alerts turn off on the
-browser too and it says so. Unwanted, it revokes the browser's endpoint before unsubscribing.
-A lost response is settled by that next reconcile; no earlier request is replayed, so a lost
-revocation never undoes a renewal made since.
+Push requests carry no `commandId`: each sets or reads the state of one endpoint, and
+revocation is permanent for it, so repeating one is safe and a late one cannot undo a later
+opt-in. The web app remembers nothing about alerts. It reads their state, on load and after
+each action, from the browser's subscription and cab's status for its endpoint, and loading
+changes nothing. Alerts show on only when cab reports that endpoint active; a subscription cab
+sends nothing to shows off, saying alerts stopped; and when either read fails the page says it
+couldn't check. Turning alerts off revokes the endpoint and only then unsubscribes the browser,
+and only if it still holds that endpoint. A subscription not confirmed active, including one
+whose answer was lost, is revoked and dropped the same way.
 
 The web app stores the message and its `commandId` in the tab's session storage before
 sending: New thread under one key, and each thread's follow-up composer under its own, so

@@ -60,12 +60,12 @@ export interface Subscription {
 }
 
 /**
- * The only door an endpoint passes through before it is stored and later fetched: https on a
- * vendor host, nothing else; no port, userinfo, fragment or IP literal. The raw text is matched
- * before URL parsing because parsing hides an explicit default port.
+ * The only door an endpoint passes through before it is stored, fetched or looked up: https on a
+ * vendor host, nothing else; no port, userinfo, fragment or IP literal. Returns the stored
+ * spelling, so every route finds the same row. The raw text is matched before URL parsing
+ * because parsing hides an explicit default port.
  */
-export function validateSubscription(input: Subscription): Subscription {
-  const { endpoint } = input;
+export function canonicalEndpoint(endpoint: string): string {
   const shape =
     /^https:\/\/([A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?)(\/[A-Za-z0-9\-._~!$&'()*+,;=:@%/]*)?(\?[A-Za-z0-9\-._~!$&'()*+,;=:@%/?]*)?$/.exec(
       endpoint,
@@ -95,6 +95,12 @@ export function validateSubscription(input: Subscription): Subscription {
     !pushHostAllowed(url.hostname)
   )
     throw new InvalidSubscription();
+  return url.href;
+}
+
+/** A subscription with its endpoint canonical and its keys a P-256 point and 16-byte secret. */
+export function validateSubscription(input: Subscription): Subscription {
+  const endpoint = canonicalEndpoint(input.endpoint);
   const p256dh = decodeKey(input.p256dh, 65);
   const auth = decodeKey(input.auth, 16);
   if (p256dh[0] !== 4) throw new InvalidSubscription();
@@ -106,7 +112,7 @@ export function validateSubscription(input: Subscription): Subscription {
   } catch {
     throw new InvalidSubscription();
   }
-  return { endpoint: url.href, p256dh: b64(p256dh), auth: b64(auth) };
+  return { endpoint, p256dh: b64(p256dh), auth: b64(auth) };
 }
 
 const hkdf = (ikm: Buffer, salt: Buffer, info: Buffer, length: number) =>
