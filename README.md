@@ -119,7 +119,10 @@ owns delivery scope and status.
   ordinary task, and the thread shows the message, the work's status and the agent's
   reply, and reads the same after a restart. It uses the first versioned
   [assistant API](docs/design/assistant-api.md), which other clients can call with an
-  operator credential. Follow-up messages, Inbox rows, decisions and watches from
+  operator credential. Threads lists one row per thread with its count of open
+  decisions; Today shows each question an agent asked as its own decision, answered or
+  dismissed on its own, beside the latest replies to read. The task Inbox stays the
+  home page. Follow-up messages, snooze, archive and watches from
   [ADR-1041](docs/adr/1041-subject-threads-and-decisions.md) are not built yet.
 - **Draft with lead.** In the task composer, a rough idea goes to the project lead,
   who reads the project's linked repositories in a throwaway copy with network off

@@ -1410,3 +1410,66 @@ test("deletion prunes only the deleted project's tasks from the maintenance Inbo
     [f.taskB],
   );
 });
+
+test("assistant decision command intents never block deleting another project and go with their own question", async (t) => {
+  const f = await projectDeletionFixture(t);
+  const question = (
+    taskId: string,
+    assignmentId: string,
+    workId: string,
+    status: string,
+  ) => {
+    const interactionId = randomUUID();
+    f.db
+      .prepare(
+        "INSERT INTO coordination_interactions (interactionId,taskId,requestingAssignmentId,requestingWorkId,requestingWorkRevision,requestingAssignmentVersion,conversationRevision,kind,status,prompt,revision,createdAt,updatedAt) VALUES (?,?,?,?,1,1,1,'question',?,'Which one?',1,1,1)",
+      )
+      .run(interactionId, taskId, assignmentId, workId, status);
+    return interactionId;
+  };
+  const intent = (decisionId: string) => {
+    const key = randomUUID();
+    f.db
+      .prepare(
+        "INSERT INTO coordination_operator_receipts (scope,commandKey,payloadHash,result) VALUES ('assistant-decision',?,?,?)",
+      )
+      .run(
+        key,
+        "a".repeat(64),
+        JSON.stringify({ decisionId, interaction: 1, lifecycle: 1 }),
+      );
+    return key;
+  };
+  // An archived project holds no open question.
+  const kept = question(f.taskB, f.assignmentB, f.workB, "open"),
+    deleted = question(f.taskId, f.assignmentId, f.workId, "answered");
+  // A completed dismissal on the surviving project: its intent and the Inbox command's receipt.
+  const completed = intent(kept);
+  f.db
+    .prepare(
+      "INSERT INTO inbox_lifecycle_receipts (key,taskId,itemId,payloadHash,result) VALUES (?,?,?,?,?)",
+    )
+    .run(
+      completed,
+      f.taskB,
+      kept,
+      "a".repeat(64),
+      JSON.stringify({ status: "dismissed" }),
+    );
+  // Intents whose effect never followed, on both projects.
+  const pending = intent(kept);
+  intent(deleted);
+  assert.equal(
+    (await f.service.deleteProject(await f.command())).kind,
+    "project-deleted",
+  );
+  assert.deepEqual(
+    f.db
+      .prepare(
+        "SELECT commandKey FROM coordination_operator_receipts WHERE scope='assistant-decision' ORDER BY commandKey",
+      )
+      .all()
+      .map((row) => row.commandKey),
+    [completed, pending].sort(),
+  );
+});

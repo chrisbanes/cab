@@ -13,6 +13,10 @@ import {
 } from "../core/delivery.js";
 import { runtimeAnswerReceiptSchema } from "../core/coordination.js";
 import {
+  assistantDecisionIntentSchema,
+  assistantDecisionIntentScope,
+} from "../core/assistant-decisions.js";
+import {
   taskCommentReceiptSchema,
   taskCommentReceiptScope,
 } from "../core/task-comments.js";
@@ -220,6 +224,19 @@ function readReceipts(db: Database, owner: OwnershipParameters) {
       )
         throw new Error("Native receipt parent is unavailable");
       owned = interactions.has(result.interactionId);
+    } else if (scope === assistantDecisionIntentScope) {
+      // An assistant decision command's intent belongs to its question, whether or not its
+      // answer or dismissal followed.
+      const result = assistantDecisionIntentSchema.parse(json(row.result));
+      if (
+        !db
+          .prepare(
+            "SELECT 1 FROM coordination_interactions WHERE interactionId=?",
+          )
+          .get(result.decisionId)
+      )
+        throw new Error("Assistant decision receipt parent is unavailable");
+      owned = interactions.has(result.decisionId);
     } else if (scope === "result-review-response") {
       const result = z
         .object({ reviewId: uuid, eventId: uuid.nullable() })

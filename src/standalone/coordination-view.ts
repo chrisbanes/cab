@@ -607,6 +607,9 @@ export class CoordinationView {
   ownQuestionEligibility(interactionId: string) {
     return this.coordination.ownQuestionEligibility(interactionId);
   }
+  runtimeQuestionEligibility(interactionId: string) {
+    return this.coordination.runtimeQuestionEligibility(interactionId);
+  }
   recordedQuestionFormAnswer(
     input: Parameters<CoordinationStore["recordedQuestionFormAnswer"]>[0] & {
       taskId: string;

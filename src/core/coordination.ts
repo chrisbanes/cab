@@ -3194,32 +3194,11 @@ export class CoordinationStore {
         );
       }
       assertOwnedTaskWritable(this.db, command.taskId);
-      if (
-        this.domain.task(command.taskId).state !== "open" ||
-        this.inboxLifecycle().obsolete(command.interactionId)
-      )
-        throw new DomainConflictError("Native question is obsolete");
-      const question = this.runtimeQuestionByInteractionId(
+      const question = this.requireRuntimeQuestionEligibility(
         command.interactionId,
         command.taskId,
+        command.expectedRevision,
       );
-      if (
-        question?.requestState !== "available" ||
-        question.answers ||
-        question.revision !== command.expectedRevision
-      )
-        throw new DomainConflictError(
-          "Native question unavailable, already answered or stale",
-        );
-      if (
-        !this.one(
-          `SELECT binding.workId FROM task_execution_bindings binding JOIN execution_intents intent ON intent.workId=binding.workId JOIN task_work_revisions revision ON revision.workId=binding.workId JOIN domain_assignments assignment ON assignment.id=binding.assignmentId JOIN assignment_conversations conversation ON conversation.assignmentId=binding.assignmentId JOIN coordination_interactions interaction ON interaction.requestingWorkId=binding.workId WHERE interaction.interactionId=? AND intent.threadId=? AND intent.turnId=? AND intent.state IN ('running','held') AND assignment.version=binding.assignmentVersion AND conversation.revision=binding.conversationRevision AND revision.workRevision=interaction.requestingWorkRevision AND NOT EXISTS(SELECT 1 FROM task_work_revisions newer WHERE newer.assignmentId=revision.assignmentId AND newer.conversationRevision=revision.conversationRevision AND newer.workRevision>revision.workRevision) AND NOT EXISTS(SELECT 1 FROM task_work_revision_ambiguities ambiguous WHERE ambiguous.assignmentId=binding.assignmentId AND ambiguous.conversationRevision=binding.conversationRevision)`,
-          question.interactionId,
-          question.identity.threadId,
-          question.identity.turnId,
-        )
-      )
-        throw new DomainConflictError("Native requesting work is stale");
       const answers = validateStructuredAnswers(
         question.request.questions,
         command.answers,
@@ -3482,6 +3461,57 @@ export class CoordinationStore {
       interactionId: String(row.interactionId),
       requestState: String(row.requestState),
     }));
+  }
+  /**
+   * Whether an operator answer to a native question would be accepted now: its task open, the
+   * question current, available and unanswered, and its requesting work still running or held
+   * on the turn that asked it, at current assignment, conversation and work revisions.
+   */
+  runtimeQuestionEligibility(interactionId: string): boolean {
+    try {
+      const interaction = this.required(
+        "SELECT taskId FROM coordination_interactions WHERE interactionId=?",
+        interactionId,
+      );
+      this.requireRuntimeQuestionEligibility(
+        interactionId,
+        String(interaction.taskId),
+      );
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  /** Throws as `answerRuntimeQuestion` refuses; `expectedRevision` also checks the question's revision. */
+  private requireRuntimeQuestionEligibility(
+    interactionId: string,
+    taskId: string,
+    expectedRevision?: number,
+  ) {
+    if (
+      this.domain.task(taskId).state !== "open" ||
+      this.inboxLifecycle().obsolete(interactionId)
+    )
+      throw new DomainConflictError("Native question is obsolete");
+    const question = this.runtimeQuestionByInteractionId(interactionId, taskId);
+    if (
+      question?.requestState !== "available" ||
+      question.answers ||
+      (expectedRevision !== undefined && question.revision !== expectedRevision)
+    )
+      throw new DomainConflictError(
+        "Native question unavailable, already answered or stale",
+      );
+    if (
+      !this.one(
+        `SELECT binding.workId FROM task_execution_bindings binding JOIN execution_intents intent ON intent.workId=binding.workId JOIN task_work_revisions revision ON revision.workId=binding.workId JOIN domain_assignments assignment ON assignment.id=binding.assignmentId JOIN assignment_conversations conversation ON conversation.assignmentId=binding.assignmentId JOIN coordination_interactions interaction ON interaction.requestingWorkId=binding.workId WHERE interaction.interactionId=? AND intent.threadId=? AND intent.turnId=? AND intent.state IN ('running','held') AND assignment.version=binding.assignmentVersion AND conversation.revision=binding.conversationRevision AND revision.workRevision=interaction.requestingWorkRevision AND NOT EXISTS(SELECT 1 FROM task_work_revisions newer WHERE newer.assignmentId=revision.assignmentId AND newer.conversationRevision=revision.conversationRevision AND newer.workRevision>revision.workRevision) AND NOT EXISTS(SELECT 1 FROM task_work_revision_ambiguities ambiguous WHERE ambiguous.assignmentId=binding.assignmentId AND ambiguous.conversationRevision=binding.conversationRevision)`,
+        question.interactionId,
+        question.identity.threadId,
+        question.identity.turnId,
+      )
+    )
+      throw new DomainConflictError("Native requesting work is stale");
+    return question;
   }
   ownQuestionEligibility(interactionId: string): boolean {
     try {

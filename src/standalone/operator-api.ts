@@ -817,11 +817,24 @@ export class OperatorApi {
   assistant() {
     const assistant = this.service.assistant();
     // The same current exclusions a task read applies to its prose.
-    const exclusions = (taskId: string) =>
-      this.exclusions(String(this.requireTask(taskId).projectId), taskId);
+    const access = {
+      exclusions: (taskId: string) =>
+        this.exclusions(String(this.requireTask(taskId).projectId), taskId),
+      // Decisions show exactly what the task's question read shows.
+      question: async (taskId: string, interactionId: string) =>
+        (await this.readQuestion(taskId, interactionId)).data,
+      coordination: this.coordination,
+    };
     return {
-      start: (input: unknown) => assistant.start(input, exclusions),
-      read: (threadId: string) => assistant.read(threadId, exclusions),
+      start: (input: unknown) => assistant.start(input, access),
+      read: (threadId: string) => assistant.read(threadId, access),
+      inbox: () => assistant.inbox(access),
+      today: () => assistant.today(access),
+      // `authorized` re-checks the caller just before the write.
+      answer: (decisionId: string, input: unknown, authorized: () => void) =>
+        assistant.answer(decisionId, input, access, authorized),
+      dismiss: (decisionId: string, input: unknown, authorized: () => void) =>
+        assistant.dismiss(decisionId, input, access, authorized),
     };
   }
   private domain() {

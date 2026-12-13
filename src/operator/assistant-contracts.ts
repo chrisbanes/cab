@@ -1,4 +1,8 @@
 import { z } from "zod";
+import {
+  questionAnswersSchema,
+  questionFormSchema,
+} from "../core/question-forms.js";
 
 /** Assistant API v1 (docs/design/assistant-api.md): subject threads, shared by the service and clients. */
 export const assistantApiVersion = 1;
@@ -44,12 +48,48 @@ export const assistantMessageSchema = z
   .strict();
 export type AssistantMessage = z.infer<typeof assistantMessageSchema>;
 
+/** Where a decision stands: open in Today, or disposed and kept as history. */
+export const assistantDecisionStatusSchema = z.enum([
+  "open",
+  "answered",
+  "dismissed",
+  "withdrawn",
+]);
+export type AssistantDecisionStatus = z.infer<
+  typeof assistantDecisionStatusSchema
+>;
+
+/**
+ * A question a thread's task asked the operator. Its form carries the evidence (each question's
+ * description) and each option's consequence (the option's description).
+ */
+export const assistantDecisionSchema = z
+  .object({
+    id: uuid,
+    threadId: uuid,
+    taskId: uuid,
+    /** Opaque; changes whenever the decision is answered, dismissed or otherwise changed. */
+    revision: z.number().int().positive().safe(),
+    status: assistantDecisionStatusSchema,
+    kind: z.enum(["plain", "form", "native"]),
+    /** Redacted at read time: the question, form and answers are null when they cannot be shown safely. */
+    question: z.string().min(1).max(assistantTextLimit).nullable(),
+    form: questionFormSchema.nullable(),
+    answers: questionAnswersSchema.nullable(),
+    createdAt: timestamp,
+    disposedAt: timestamp.nullable(),
+  })
+  .strict();
+export type AssistantDecision = z.infer<typeof assistantDecisionSchema>;
+
 export const assistantThreadSchema = z
   .object({
     id: uuid,
     title: z.string().min(1).max(512),
     createdAt: timestamp,
     messages: z.array(assistantMessageSchema),
+    /** Every decision the thread's tasks asked, oldest first, including disposed ones. */
+    decisions: z.array(assistantDecisionSchema),
     tasks: z.array(
       z
         .object({
@@ -89,4 +129,77 @@ export const assistantThreadResponseSchema = z
   .strict();
 export type AssistantThreadResponse = z.infer<
   typeof assistantThreadResponseSchema
+>;
+
+/** One Inbox row per thread, newest activity first. */
+export const assistantInboxResponseSchema = z
+  .object({
+    apiVersion: z.literal(assistantApiVersion),
+    rows: z.array(
+      z
+        .object({
+          threadId: uuid,
+          title: z.string().min(1).max(512),
+          updatedAt: timestamp,
+          openDecisions: z.number().int().nonnegative(),
+        })
+        .strict(),
+    ),
+  })
+  .strict();
+export type AssistantInboxResponse = z.infer<
+  typeof assistantInboxResponseSchema
+>;
+
+/** Today: every open decision, oldest first, and a separate reading list that asks nothing. */
+export const assistantTodayResponseSchema = z
+  .object({
+    apiVersion: z.literal(assistantApiVersion),
+    decisions: z.array(assistantDecisionSchema),
+    reading: z.array(
+      z
+        .object({
+          threadId: uuid,
+          title: z.string().min(1).max(512),
+          messageId: uuid,
+          text: z.string().max(assistantTextLimit),
+          createdAt: timestamp,
+        })
+        .strict(),
+    ),
+  })
+  .strict();
+export type AssistantTodayResponse = z.infer<
+  typeof assistantTodayResponseSchema
+>;
+
+export const assistantDecisionAnswerSchema = z
+  .object({
+    commandId: uuid,
+    expectedRevision: z.number().int().positive().safe(),
+    answers: questionAnswersSchema,
+  })
+  .strict();
+export type AssistantDecisionAnswer = z.infer<
+  typeof assistantDecisionAnswerSchema
+>;
+
+export const assistantDecisionDismissSchema = z
+  .object({
+    commandId: uuid,
+    expectedRevision: z.number().int().positive().safe(),
+  })
+  .strict();
+export type AssistantDecisionDismiss = z.infer<
+  typeof assistantDecisionDismissSchema
+>;
+
+export const assistantDecisionResponseSchema = z
+  .object({
+    apiVersion: z.literal(assistantApiVersion),
+    decision: assistantDecisionSchema,
+  })
+  .strict();
+export type AssistantDecisionResponse = z.infer<
+  typeof assistantDecisionResponseSchema
 >;

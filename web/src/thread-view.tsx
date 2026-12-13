@@ -1,4 +1,4 @@
-import { useCallback, useEffect } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type {
   AssistantTaskStatus,
   AssistantThread,
@@ -7,6 +7,7 @@ import type { Session } from "../../src/operator/contracts.js";
 import type { AssistantClient } from "./assistant-api.js";
 import { ResourceStatus, StatusBadge } from "./components.js";
 import { useOperatorResource } from "./resource.js";
+import { DecisionCard } from "./today.js";
 import "./assistant.css";
 
 const pollMs = 2000;
@@ -25,17 +26,21 @@ const statusLabels: Record<
 
 /**
  * One subject thread: each operator message, the status of the work it started and the
- * agent's reply, in order. It rereads until the work settles, so a reply appears on its own.
+ * agent's reply, in order, then every decision its work asked with its history. It rereads
+ * until the work settles, so a reply appears on its own. `decision` (from `?decision=`) is
+ * scrolled to and focused once it loads; opening it answers nothing.
  */
 export function ThreadView({
   client,
   session,
   threadId,
+  decision,
   onTitle,
 }: {
   client: AssistantClient;
   session: Session;
   threadId: string;
+  decision: string | null;
   onTitle: (title: string | null) => void;
 }) {
   const loader = useCallback(
@@ -65,6 +70,23 @@ export function ThreadView({
     onTitle(thread?.title ?? null);
   }, [onTitle, thread?.title]);
   useEffect(() => () => onTitle(null), [onTitle]);
+  // The decision to focus once it is shown: the linked one, then whichever was just settled,
+  // once a read shows it past the revision it was settled from.
+  const [focusTarget, setFocusTarget] = useState<{
+    id: string;
+    from?: number;
+  } | null>(decision ? { id: decision } : null);
+  useEffect(() => {
+    if (!focusTarget) return;
+    const shown = thread?.decisions.find((d) => d.id === focusTarget.id);
+    if (focusTarget.from !== undefined && shown?.revision === focusTarget.from)
+      return;
+    const card = document.getElementById(`decision-${focusTarget.id}`);
+    if (!card) return;
+    card.scrollIntoView({ block: "start" });
+    card.focus({ preventScroll: true });
+    setFocusTarget(null);
+  }, [focusTarget, thread]);
 
   if (!thread)
     return (
@@ -81,37 +103,65 @@ export function ThreadView({
     if (message.author === "operator" && !starters.has(message.taskId))
       starters.set(message.taskId, message.id);
   return (
-    <ol className="thread-messages" aria-label="Messages">
-      {thread.messages.map((message) => {
-        const task = tasks.get(message.taskId);
-        const status =
-          task && starters.get(task.id) === message.id
-            ? statusLabels[task.status]
-            : undefined;
-        return (
-          <li
-            key={message.id}
-            className="thread-message"
-            data-author={message.author}
-          >
-            <p className="metadata muted">
-              {message.author === "operator" ? "You" : "Agent"}
-            </p>
-            {message.text === null ? (
-              <p className="body muted">
-                Withheld: cab can't show this message safely.
+    <>
+      <ol className="thread-messages" aria-label="Messages">
+        {thread.messages.map((message) => {
+          const task = tasks.get(message.taskId);
+          const status =
+            task && starters.get(task.id) === message.id
+              ? statusLabels[task.status]
+              : undefined;
+          return (
+            <li
+              key={message.id}
+              className="thread-message"
+              data-author={message.author}
+            >
+              <p className="metadata muted">
+                {message.author === "operator" ? "You" : "Agent"}
               </p>
-            ) : (
-              <p className="body thread-message-text">{message.text}</p>
-            )}
-            {status && (
-              <p className="thread-message-status">
-                <StatusBadge tone={status.tone}>{status.label}</StatusBadge>
-              </p>
-            )}
-          </li>
-        );
-      })}
-    </ol>
+              {message.text === null ? (
+                <p className="body muted">
+                  Withheld: cab can't show this message safely.
+                </p>
+              ) : (
+                <p className="body thread-message-text">{message.text}</p>
+              )}
+              {status && task && (
+                <p className="thread-message-status">
+                  {/* The task page keeps its approvals and full history. */}
+                  <a href={`/tasks/${task.id}`}>
+                    <StatusBadge tone={status.tone}>{status.label}</StatusBadge>
+                  </a>
+                </p>
+              )}
+            </li>
+          );
+        })}
+      </ol>
+      {thread.decisions.length > 0 && (
+        <section
+          className="thread-decisions"
+          aria-labelledby="thread-decisions"
+        >
+          <h2 id="thread-decisions">Decisions</h2>
+          <ul className="decision-list">
+            {thread.decisions.map((d) => (
+              <li key={`${d.id}:${d.revision}`}>
+                <DecisionCard
+                  decision={d}
+                  client={client}
+                  session={session}
+                  onSettled={(settled) => {
+                    setFocusTarget({ id: settled.id, from: d.revision });
+                    void refresh();
+                  }}
+                />
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+    </>
   );
 }
