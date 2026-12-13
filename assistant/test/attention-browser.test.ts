@@ -183,7 +183,8 @@ test("a decision is snoozed and woken in Today, and its thread's snooze hides it
  * A signed-in page on Today whose browser can subscribe to push. Headless Chromium has no push
  * service, so the registration and its push manager are stubbed. As a real browser does, the
  * stub keeps its subscription across reloads and tabs, and each `subscribe()` mints a new
- * endpoint. `stub-push-reject` makes the subscription lookup fail.
+ * endpoint, bound to the key it was given (`stub-push-key`, a JSON byte array).
+ * `stub-push-reject` makes the subscription lookup fail.
  */
 async function alertsPage(t: TestContext, browser: Browser) {
   const push = recordingPush();
@@ -197,9 +198,15 @@ async function alertsPage(t: TestContext, browser: Browser) {
     const key = "stub-push-subscription";
     const current = () => {
       const subscription = minted[Number(localStorage.getItem(key) ?? -1)];
+      const bound = localStorage.getItem("stub-push-key");
       return subscription
         ? {
             endpoint: subscription.endpoint,
+            options: {
+              applicationServerKey: bound
+                ? new Uint8Array(JSON.parse(bound) as number[]).buffer
+                : null,
+            },
             toJSON: () => subscription,
             unsubscribe: async () => {
               localStorage.removeItem(key);
@@ -211,7 +218,11 @@ async function alertsPage(t: TestContext, browser: Browser) {
     const registration = {
       pushManager: {
         getSubscription: async () => current(),
-        subscribe: async () => {
+        subscribe: async (options: { applicationServerKey: Uint8Array }) => {
+          localStorage.setItem(
+            "stub-push-key",
+            JSON.stringify(Array.from(options.applicationServerKey)),
+          );
           const next = Number(localStorage.getItem("stub-push-minted") ?? 0);
           localStorage.setItem("stub-push-minted", String(next + 1));
           localStorage.setItem(key, String(next));
@@ -240,6 +251,7 @@ async function alertsPage(t: TestContext, browser: Browser) {
     push,
     context,
     page,
+    minted,
     /** The endpoint the stub's nth `subscribe()` returns. */
     endpoint: (n: number) => minted[n]?.endpoint ?? "",
     /** cab's push rows, active or not, oldest first. */
@@ -357,6 +369,38 @@ test("Turn on in a stale tab keeps the subscription another tab turned on", asyn
   assert.equal(subscribes.length, 0);
   assert.deepEqual(a.rows(), [{ endpoint: a.endpoint(0), revokedAt: null }]);
   assert.equal(await a.subscribed(), "0");
+});
+
+test("Turn on replaces a subscription cab still sends to when it is bound to an old key", async (t, browser) => {
+  const a = await alertsPage(t, browser);
+  await a.page.getByText("Alerts off", { exact: true }).waitFor();
+  // Meanwhile this browser holds endpoint 0, active at cab but bound to a key cab no longer uses.
+  a.f.service.assistant.subscribe(a.minted[0], () => {});
+  await a.page.evaluate(() => {
+    localStorage.setItem("stub-push-minted", "1");
+    localStorage.setItem("stub-push-subscription", "0");
+    localStorage.setItem("stub-push-key", JSON.stringify(Array(65).fill(4)));
+  });
+  await a.page.getByRole("button", { name: "Turn on alerts" }).click();
+  await a.page.getByText("Alerts on").waitFor();
+  assert.equal(await a.subscribed(), "1");
+  assert.deepEqual(
+    a.rows().map((row) => [row.endpoint, row.revokedAt === null]),
+    [
+      [a.endpoint(0), false],
+      [a.endpoint(1), true],
+    ],
+  );
+  const { publicKey } = (await (
+    await a.page.request.get(`${a.web.origin}/api/assistant/v1/push/key`)
+  ).json()) as { publicKey: string };
+  assert.deepEqual(
+    JSON.parse(
+      (await a.page.evaluate(() => localStorage.getItem("stub-push-key"))) ??
+        "[]",
+    ),
+    Array.from(Buffer.from(publicKey, "base64url")),
+  );
 });
 
 test("loading with a stopped subscription shows Off with why and changes nothing", async (t, browser) => {

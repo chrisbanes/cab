@@ -17,6 +17,13 @@ function base64UrlToBytes(value: string): Uint8Array<ArrayBuffer> {
   return Uint8Array.from(text, (c) => c.charCodeAt(0));
 }
 
+function sameBytes(bound: ArrayBuffer | null, key: Uint8Array): boolean {
+  const view = bound ? new Uint8Array(bound) : null;
+  return (
+    view?.length === key.length && view.every((byte, i) => byte === key[i])
+  );
+}
+
 async function browserSubscription() {
   const registration = await navigator.serviceWorker.getRegistration("/");
   return (await registration?.pushManager.getSubscription()) ?? null;
@@ -84,20 +91,23 @@ export function Notifications({
     });
     const registration = await navigator.serviceWorker.ready;
     const { publicKey } = await client.pushKey();
-    // An existing subscription cab still sends to, perhaps from another tab, is kept as is; one
-    // it doesn't (stopped, or under another key) is retired and replaced.
+    const key = base64UrlToBytes(publicKey);
+    // An existing subscription bound to cab's key that cab still sends to, perhaps from another
+    // tab, is kept as is; any other (stopped, or under another key) is retired and replaced.
     const existing = await registration.pushManager.getSubscription();
     if (existing) {
-      const { subscription } = await client.pushStatus(
-        existing.endpoint,
-        session.csrfToken,
-      );
-      if (subscription.active) return;
+      if (sameBytes(existing.options.applicationServerKey, key)) {
+        const { subscription } = await client.pushStatus(
+          existing.endpoint,
+          session.csrfToken,
+        );
+        if (subscription.active) return;
+      }
       await retire(existing.endpoint);
     }
     const created = await registration.pushManager.subscribe({
       userVisibleOnly: true,
-      applicationServerKey: base64UrlToBytes(publicKey),
+      applicationServerKey: key,
     });
     const json = created.toJSON();
     let active = false;
