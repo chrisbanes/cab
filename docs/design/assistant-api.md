@@ -291,7 +291,8 @@ A run is `queued`, `running`, `done` or `failed`.
 A task's status is `done` or `cancelled` once closed. An open task with an open
 decision is `waiting` for the operator. Otherwise it follows its latest run, so it is
 `done` once that run is, unless an answer is still owed to its agent. With no run, or
-owed an answer, it is `queued` when an agent is configured and `waiting` otherwise. Each task's status is its own: no task's status changes another's.
+with a latest `done` run and an answer still owed, it is `queued` when an agent is
+configured and `waiting` otherwise; a latest `failed` run stays `failed`. Each task's status is its own: no task's status changes another's.
 
 ## Storage
 

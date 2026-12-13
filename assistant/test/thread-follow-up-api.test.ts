@@ -500,6 +500,8 @@ test("a request link names the task it is for: once a follow-up starts another t
     }),
   );
   const task2 = followed.tasks[1]!.id;
+  // The later request binds even when its task was stamped earlier: order is by start.
+  f.db.prepare("UPDATE tasks SET createdAt = 0 WHERE id = ?").run(task2);
   const receipts = () =>
     Number(
       (
@@ -543,16 +545,29 @@ test("a request link names the task it is for: once a follow-up starts another t
     await code(await client.post(linksOf, { ...forTask1, taskId: task2 })),
     [409, "conflict"],
   );
-  const forTask2 = await shown(
+  const forTask2 = await client.post(linksOf, {
+    ...pending,
+    commandId: randomUUID(),
+    taskId: task2,
+  });
+  assert.equal(forTask2.status, 201);
+  assert.deepEqual(
+    (await shown(forTask2)).context.links.map((l) => l.taskId),
+    [task1, task2],
+  );
+  const weather = await shown(
+    await client.post(threads, { commandId: randomUUID(), text: "Weather" }),
+  );
+  const unnamed = await shown(
     await client.post(linksOf, {
-      ...pending,
       commandId: randomUUID(),
-      taskId: task2,
+      threadId: weather.id,
+      lifetime: "request",
     }),
   );
-  assert.deepEqual(
-    forTask2.context.links.map((l) => l.taskId),
-    [task1, task2],
+  assert.equal(
+    unnamed.context.links.find((l) => l.threadId === weather.id)?.taskId,
+    task2,
   );
 });
 

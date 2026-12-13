@@ -145,3 +145,78 @@ test("each request in a thread can link the same thread for itself, and each Rem
     0,
   );
 });
+
+const linkCount = (f: Fixture) =>
+  Number(
+    (
+      f.db.prepare("SELECT count(*) AS n FROM context_links").get() as {
+        n: number;
+      }
+    ).n,
+  );
+
+test("a thread picked for a request is dropped once a new request starts, and nothing is added", async (t, browser) => {
+  const { f, web, page } = await signedInPage(t, browser);
+  await start(f, "Household budget");
+  await until(() => f.runtime.turns === 1);
+  const trip = await start(f, "Plan the holiday");
+  await until(() => f.runtime.turns === 2);
+  // An open question keeps the thread page polling.
+  f.runtime.ask(2, { question: "Which month?" });
+  f.runtime.reply(2, "Which month suits you?");
+  await page.goto(`${web.origin}/threads/${trip.id}`);
+  const context = page.getByRole("region", { name: "Context" });
+  const add = context.getByRole("button", { name: "Add", exact: true });
+  await context.getByText("For Task 1 only.").waitFor();
+  await context.getByLabel("Add a thread").selectOption("Household budget");
+  assert.equal(await add.isEnabled(), true);
+
+  await f.service.assistant.followUp(
+    trip.id,
+    { commandId: randomUUID(), text: "Book the flights" },
+    f.service.access(),
+  );
+  await context.getByText("A new request started. Choose again.").waitFor();
+  await context.getByText("For Task 2 only.").waitFor();
+  assert.equal(await context.getByLabel("Add a thread").inputValue(), "");
+  assert.equal(await add.isDisabled(), true);
+  assert.equal(linkCount(f), 0);
+});
+
+test("adding context for a request that has since changed is refused, then shows the new request to add for", async (t, browser) => {
+  const { f, web, page } = await signedInPage(t, browser);
+  await start(f, "Household budget");
+  await until(() => f.runtime.turns === 1);
+  const trip = await start(f, "Plan the holiday");
+  await until(() => f.runtime.turns === 2);
+  f.runtime.reply(2, "Planned.");
+  await page.goto(`${web.origin}/threads/${trip.id}`);
+  const tasks = page
+    .getByRole("region", { name: "Tasks" })
+    .getByRole("listitem");
+  await tasks.first().getByText("Done").waitFor();
+
+  // Settled, so the page does not see the follow-up until it rereads.
+  await f.service.assistant.followUp(
+    trip.id,
+    { commandId: randomUUID(), text: "Book the flights" },
+    f.service.access(),
+  );
+  const context = page.getByRole("region", { name: "Context" });
+  await context.getByLabel("Add a thread").selectOption("Household budget");
+  await context.getByRole("button", { name: "Add", exact: true }).click();
+  await context
+    .getByText("This thread's current request has changed, or none is open.")
+    .waitFor();
+  await tasks.nth(1).getByText("Book the flights").waitFor();
+  await context.getByText("For Task 2 only.").waitFor();
+  assert.equal(await context.getByLabel("Add a thread").inputValue(), "");
+  assert.equal(linkCount(f), 0);
+
+  await context.getByLabel("Add a thread").selectOption("Household budget");
+  await context.getByRole("button", { name: "Add", exact: true }).click();
+  await context
+    .getByRole("button", { name: "This request only (Task 2)" })
+    .waitFor();
+  assert.equal(linkCount(f), 1);
+});

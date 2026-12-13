@@ -77,7 +77,11 @@ export function ThreadContext({
     [client],
   );
   const { state: inbox } = useResource(`${session.csrfToken}:context`, loader);
-  const [chosen, setChosen] = useState("");
+  // A pick belongs to the request shown when it was made.
+  const [chosen, setChosen] = useState<{
+    threadId: string;
+    taskId: string | null;
+  } | null>(null);
   const [keep, setKeep] = useState(false);
   const [sending, setSending] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -95,8 +99,16 @@ export function ThreadContext({
   const choices = (inbox.data?.rows ?? []).filter(
     (row) => row.threadId !== thread.id && !linked.has(row.threadId),
   );
-  // A pick linked since, from elsewhere, is no longer a choice: nothing is selected or sent.
-  const target = choices.some((row) => row.threadId === chosen) ? chosen : "";
+  const next = nextRequestTask(thread);
+  // A pick made for an earlier request, or linked since from elsewhere, is no longer a choice:
+  // nothing is selected or sent.
+  const moved = chosen !== null && chosen.taskId !== next;
+  const target =
+    chosen && !moved && choices.some((row) => row.threadId === chosen.threadId)
+      ? chosen.threadId
+      : "";
+  const status =
+    notice ?? (moved ? "A new request started. Choose again." : null);
 
   const send = async (command: Command) => {
     setSending(true);
@@ -122,7 +134,7 @@ export function ThreadContext({
             );
       setUnconfirmed(null);
       if (command.kind === "link") {
-        setChosen("");
+        setChosen(null);
         setKeep(false);
       }
       if (command.kind === "revoke")
@@ -149,6 +161,11 @@ export function ThreadContext({
       } else if (code !== "unauthenticated") {
         setUnconfirmed(null);
         setNotice(refusalCopy[code] ?? "Not changed. Try again.");
+        // The request it was for has changed: reread, as Discard does, and pick again.
+        if (code === "conflict") {
+          setChosen(null);
+          onChanged();
+        }
       }
     } finally {
       setSending(false);
@@ -211,7 +228,7 @@ export function ThreadContext({
             threadId: target,
             lifetime: keep ? "thread" : "request",
             // Sent with the request, so a retry never binds it to a later task.
-            taskId: keep ? null : nextRequestTask(thread),
+            taskId: keep ? null : next,
           });
         }}
       >
@@ -222,7 +239,13 @@ export function ThreadContext({
             data-slot="native-select"
             value={target}
             disabled={frozen}
-            onChange={(event) => setChosen(event.target.value)}
+            onChange={(event) =>
+              setChosen(
+                event.target.value
+                  ? { threadId: event.target.value, taskId: next }
+                  : null,
+              )
+            }
           >
             <option value="">Choose a thread</option>
             {choices.map((row) => (
@@ -245,14 +268,24 @@ export function ThreadContext({
           </label>
         </div>
         <div className="decision-actions">
-          <Button type="submit" disabled={frozen || !target}>
+          <p id="context-recipient" className="metadata muted">
+            {keep
+              ? "For every request in this thread, until removed."
+              : `For ${taskName(next)} only.`}
+          </p>
+          <Button
+            type="submit"
+            variant="secondary"
+            disabled={frozen || !target}
+            aria-describedby="context-recipient"
+          >
             Add
           </Button>
         </div>
       </form>
-      {notice && (
+      {status && (
         <p className="body" role="status">
-          {notice}
+          {status}
         </p>
       )}
       {unconfirmed && (

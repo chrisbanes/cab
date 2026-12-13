@@ -242,7 +242,8 @@ export class Assistant {
           throw new ApiError(400, "invalid-input");
         const task = this.db
           .prepare(
-            "SELECT id FROM tasks WHERE threadId = ? AND state = 'open' ORDER BY createdAt DESC, rowid DESC LIMIT 1",
+            // A task and its starter message commit together, so rowid order is starter order, as reads and clients show it.
+            "SELECT id FROM tasks WHERE threadId = ? AND state = 'open' ORDER BY rowid DESC LIMIT 1",
           )
           .get(threadId) as { id: string } | undefined;
         // A request link meant for another task, or with none to bind to, would land elsewhere.
