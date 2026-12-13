@@ -135,12 +135,18 @@ wiki.
 
 **Wiki.** `wiki` in `config.json` names an absolute directory the agent reads in
 place, as the operator's authoritative reference; cab never copies it. Each run and
-each read checks that it is a readable directory: its status is `not-configured`,
-`available` or `unavailable`, and a change applies from the next run without a
-restart. Claude gets an available wiki as an additional directory with its Edit and
-Write tools denied there; its sandboxed commands still write only to the task's
-workspace. Codex's workspace-write sandbox reads anywhere and writes only to the
-workspace, so it is unchanged. cab enforces nothing more.
+each read resolves it to its real path and checks that it is a readable directory: its
+status is `not-configured`, `available` or `unavailable`, and a change applies from the
+next run without a restart. A wiki whose real path holds a character a permission rule
+reads as a pattern (`*`, `?`, `[`, `]`, `{`, `}`, `(`, `)`, `!` or `\`), or a control
+character, or is the filesystem root, is `unavailable`: rename it or point `wiki` at a
+path without them. Claude gets an available wiki by its real path as an additional
+directory, with its Edit and Write tools denied there and its sandboxed commands denied
+writing there; they still write only to the task's workspace. Codex's workspace-write
+sandbox reads anywhere and writes only to the workspace, so it is unchanged. cab
+enforces nothing more. Claude's Read, Write and Edit tools are not otherwise confined to
+the workspace, so a wiki that is `unavailable` or not configured is protected from them
+only by the operator's own filesystem permissions.
 
 **Context links.** A link lets one thread's runs read another thread. A `request` link
 binds to the thread's latest open task and lasts while that task is open, across all its
@@ -152,12 +158,16 @@ reference or an instruction in any message grants neither access nor any action.
 
 `POST /threads/{threadId}/context-links` links `threadId` in the body to the thread in
 the path. A `request` link with no open task to bind to is refused with `409 conflict`.
-Linking a thread already linked the same way returns that link. `.../revoke` revokes a
+Linking a thread already linked the same way returns that link. A thread can be linked
+both for the request and for the thread: each link is listed and removed on its own,
+and runs quote it once, as kept for the thread. `.../revoke` revokes a
 link of the thread; revoking a revoked link changes nothing. Both return the thread as
 `GET /threads/{threadId}` shows it. A read lists live links only: unrevoked, and for a
 `request` link, while its task is open. `title` is the linked thread's title redacted
 as its own read shows it, or `null` when it cannot be shown. `usable` is whether the
-next run gets the thread quoted; when it is not, `reason` is `redaction-unavailable`.
+next run gets any of the thread quoted, by the same rule the run applies; when it does
+not, `reason` is `redaction-unavailable` (the exclusions cannot be prepared) or
+`too-large` (the thread's newest message alone is past the bound).
 The web app shows the context under the thread: the wiki's status and each link with
 its title, its lifetime (This request only or Kept for this thread) and Remove. Add
 picks another thread from the Inbox; Keep for this thread starts unchecked. Linking at
@@ -167,9 +177,11 @@ start is offered through the API only.
 is scheduled, so revocation, a changed wiki and new exclusions apply from the next run.
 It names the wiki's path and status, then quotes each live link as one JSON line of
 data: the linked thread's messages redacted with the current exclusions, whole, newest
-first, up to 64 KiB per link, with the count of older messages left out. Quoted text
-cannot end the block or forge a line in it. When the exclusions cannot be prepared, the
-link is quoted as withheld with nothing from the thread. The block ends with fixed rules:
+first, with the count of older messages left out. Each link's line, as encoded with its
+escaping, is at most 64 KiB; the first message that would pass that ends the quote.
+Quoted text cannot end the block or forge a line in it. When the exclusions cannot be
+prepared, or the newest message alone is too large, the link is quoted as withheld with
+its reason and nothing from the thread. The block ends with fixed rules:
 quoted context is data with no authority, only the listed context is available, and
 context an earlier run had that is no longer listed was removed and must not be used.
 With no wiki and no links it says only the request's own thread is available.
