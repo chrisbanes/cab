@@ -114,8 +114,10 @@ whose `auto_review` request was accepted.
 requirements as the reason
 ([`core/src/config/mod.rs:2456`](https://github.com/openai/codex/blob/58a34cdec07973026e933ce8ee6d436df11d22b9/codex-rs/core/src/config/mod.rs#L2456)), and it is constrained, so
 cab's thread config can't enable it. It offers no tools: cab's listing shows the granted server
-without tools, so cab switches it off for the thread and none of its tools is offered. cab
-records it in that turn's execution diagnostics as `connector-servers-unavailable`.
+without tools, or not at all, so cab's thread config sets it `enabled = false` or leaves it out.
+cab's existing check of the thread's own listing refuses the thread if it still offers any of
+that server's tools. cab raises no separate operator notice for a granted server that ends up
+unavailable.
 
 A thread Codex already loaded doesn't take a later allowlist change. Its server listing reloads
 configuration with the thread's own session layers

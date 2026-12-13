@@ -1725,10 +1725,8 @@ At every other level a listed call runs without review.
   already have been restored by then. The refusal is recorded as a definite refusal naming those
   servers (at most 500 characters of names). A granted server the listing shows without tools,
   such as one a requirements allowlist switched off, is switched off for the thread and isn't
-  checked. The turn's execution diagnostics record each granted server the thread got none of,
-  whether it was missing, switched off or left with no tool, as
-  `connector-servers-unavailable`. A thread Codex already loaded may keep a server an allowlist
-  disabled later, because Codex doesn't apply new requirements to a loaded session. That server's calls still go to the
+  checked. A thread Codex already loaded may keep a server an allowlist disabled later, because
+  Codex doesn't apply new requirements to a loaded session. That server's calls still go to the
   reviewer. A listing that offers a server or tool named `__proto__` is refused, since cab can't
   scope that name. A change to the managed layer after that read is not detected, whether it comes
   before the thread loads or while the thread stays loaded. Managed requirements that forbid

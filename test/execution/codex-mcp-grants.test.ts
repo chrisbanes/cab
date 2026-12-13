@@ -95,8 +95,8 @@ const merge = (low, high) =>
     ? Object.fromEntries([...new Set([...Object.keys(low), ...Object.keys(high)])].map((key) => [key, key in high ? merge(low[key], high[key]) : low[key]]))
     : high === undefined ? low : high;
 // The user's own per-tool approve ranks below thread config, so it never refuses review.
-const layers = () => [
-  ...(flag("managed") ? [{ name: { type: "legacyManagedConfigTomlFromMdm" }, version: "1", config: managed() }] : []),
+const layers = (layer) => [
+  ...(layer.present ? [{ name: { type: "legacyManagedConfigTomlFromMdm" }, version: "1", config: layer.config }] : []),
   { name: { type: "user", file: "/home/u/.codex/config.toml", profile: null }, version: "1", config: { mcp_servers: { arr: { tools: { radarr_search: { approval_mode: "approve" } } } } } },
 ];
 const write = (message) => process.stdout.write(JSON.stringify(message) + "\n");
@@ -106,8 +106,9 @@ for await (const line of createInterface({ input: process.stdin })) {
   if (m.id === undefined) continue;
   appendFileSync(${JSON.stringify(log)}, JSON.stringify({ method: m.method, params: m.params }) + "\n");
   const own = ${JSON.stringify(mode)} === "apply" && !flag("ignore") ? m.params?.config : undefined;
-  // The managed layer is read only where Codex reads it: listed layers and thread loads.
-  const config = (m.method === "thread/start" || m.method === "thread/resume") && isObject(managed()) ? merge(own ?? {}, managed()) : own;
+  // Read once per request, for the thread config merge and the listed layers alike.
+  const layer = { present: flag("managed"), config: managed() };
+  const config = (m.method === "thread/start" || m.method === "thread/resume") && isObject(layer.config) ? merge(own ?? {}, layer.config) : own;
   if (m.method === "mcpServerStatus/list" && flag("list-error"))
     write({ id: m.id, error: { code: -32603, message: "listing failed" } });
   else if (m.method === "mcpServerStatus/list" && flag("list-malformed"))
@@ -119,7 +120,7 @@ for await (const line of createInterface({ input: process.stdin })) {
     write({ id: m.id, error: { code: -32603, message: "listing failed" } });
   else if (m.method === "mcpServerStatus/list" && m.params.threadId && flag("thread-list-hang")) {}
   else if (m.method === "account/read") write({ id: m.id, result: { account: { type: "chatgpt" } } });
-  else if (m.method === "config/read") write({ id: m.id, result: { config: { approval_policy: "never", sandbox_mode: "workspace-write" }, origins: {}, ...(m.params?.includeLayers ? { layers: layers() } : {}) } });
+  else if (m.method === "config/read") write({ id: m.id, result: { config: { approval_policy: "never", sandbox_mode: "workspace-write" }, origins: {}, ...(m.params?.includeLayers ? { layers: layers(layer) } : {}) } });
   else if (m.method === "mcpServerStatus/list")
     write({ id: m.id, result: { data: m.params.threadId ? [...loaded.get(m.params.threadId), ...(flag("late") ? [{ name: "late", pluginId: null, tools: { late_read: {} } }] : [])] : inventoryNow(), nextCursor: null } });
   else if (m.method === "thread/start") {
@@ -802,25 +803,6 @@ test("a granted server a requirements allowlist switched off is no review bypass
       (start?.params.config?.mcp_servers as { arr?: unknown } | undefined)?.arr,
       { enabled: false },
     );
-  });
-});
-
-test("a granted server the thread got none of is reported once, on start and on resume", async () => {
-  await withRuntime("apply", async (runtime, root) => {
-    writeFileSync(join(root, "arr-disabled"), "");
-    const threadId = await runtime.startThread(
-      root,
-      [],
-      settings(["arr", "homeassistant", "gone"], true),
-    );
-    assert.deepEqual(runtime.takeUnavailableMcpGrants(threadId), [
-      "arr",
-      "gone",
-    ]);
-    assert.equal(runtime.takeUnavailableMcpGrants(threadId), undefined);
-    rmSync(join(root, "arr-disabled"));
-    await runtime.resumeThread(threadId, [], settings(["arr"], true), root);
-    assert.equal(runtime.takeUnavailableMcpGrants(threadId), undefined);
   });
 });
 
