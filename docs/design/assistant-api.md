@@ -33,6 +33,8 @@ and `/api/logout`.
 | `POST /threads/{threadId}/messages` | `{commandId, text, context?}` | `201` with the thread; `200` with the same thread on a replay |
 | `GET /threads/{threadId}` | no query | `200` with the thread |
 | `GET /inbox` | no query, `view=archived` or `view=snoozed` | `200` with one row per Inbox thread, or per archived or snoozed thread |
+| `GET /search` | `q` only | `200` with the threads whose shown title or text holds `q`, newest activity first |
+| `POST /threads/{threadId}/pin` | `{pinned}` | `200` with `{apiVersion: 1, threadId, pinnedAt}` |
 | `GET /today` | no query | `200` with the open decisions and the reading list |
 | `POST /decisions/{decisionId}/answer` | `{commandId, expectedRevision, answers}` | `200` with the decision |
 | `POST /decisions/{decisionId}/dismiss` | `{commandId, expectedRevision}` | `200` with the decision |
@@ -69,6 +71,7 @@ thread = {
   id, title, createdAt,               // title: the first message's first non-empty line, at most 120 characters
   archivedAt,                         // when it was archived, or null
   snoozedUntil,                       // when its snooze ends, or null when none is in force
+  pinnedAt,                           // when the operator pinned it, or null
   messages: [{ id, author: "operator" | "agent", text, createdAt, taskId, runId }],
   tasks: [{ id, status, watchId?, runs: [{ id, status }] }],   // in the order their messages started them; watchId on a watch occurrence's task
   decisions: [decision],              // oldest first, including answered, dismissed and withdrawn ones
@@ -137,7 +140,7 @@ be shown as a form at all (an agent's question too large for one), and always wh
 its turn's secrets or the exclusions when captured (or those could not be prepared). Such a decision can
 be dismissed but not answered.
 
-`GET /inbox` returns `{apiVersion: 1, rows: [{threadId, title, updatedAt,
+`GET /inbox` returns `{apiVersion: 1, rows: [{threadId, title, updatedAt, pinnedAt,
 openDecisions, watchGap?}]}`: one row per thread neither archived nor snoozed (or archived
 and brought back by a watch gap, see [Watches](#watches)), newest activity first,
 counting its open decisions; `view=archived` lists the archived threads and `view=snoozed` the
@@ -150,6 +153,27 @@ wakes; and a separate reading list of each thread's latest shown agent reply tha
 run gave, newest first.
 Reading creates no decision. All derive from the same stored threads and questions as
 `GET /threads/{threadId}`.
+
+`GET /search?q=` finds threads by what a read shows. `q` is required and is the only
+query key; it is trimmed and must then be 1 to 200 characters, otherwise `400
+invalid-input`. It matches, ignoring case, the shown title or any shown message text of
+every thread, archived and snoozed ones included. The response is `{apiVersion: 1,
+results: [{threadId, title, updatedAt, pinnedAt, openDecisions, watchGap?, excerpt,
+parentPath}]}`, newest activity first, at most 50: each result has its Inbox row's fields,
+`excerpt`, up to 160 characters of shown text around the first message match (`null` when
+only the title matches), and `parentPath`, the thread's parents outermost first as
+`[{threadId, title}]`, which is empty until threads nest (#1964). Search reads the
+redacted text: a withheld text (`null`) never matches, and an excluded value never makes a
+thread match or appears in an excerpt. The assistant has no projects, so any signed-in
+session or credential with `read` scope searches every thread.
+
+`POST /threads/{threadId}/pin` with `{pinned: true}` pins a thread and `{pinned: false}`
+unpins it, answering with its `pinnedAt`. It sets a state, so it carries no `commandId`
+and repeating it is safe: pinning a pinned thread keeps when it was first pinned, and
+unpinning an unpinned one succeeds. Pins are stored in `assistant.sqlite` and survive a
+restart; a pin changes nothing else about the thread, which stays where its archive or
+snooze puts it. An unknown thread is `404 not-found`. The web app lists pinned Inbox
+threads above the rest, most recently pinned first.
 
 `answers` uses the decision's form: for each question id, `{optionIds, text}`. A plain
 question has one free-text question, `answer`. An answer to a native question goes to

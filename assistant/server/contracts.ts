@@ -135,6 +135,8 @@ export const assistantThreadSchema = z
     archivedAt: timestamp.nullable(),
     /** When the thread's snooze ends; null when it has none in force. */
     snoozedUntil: timestamp.nullable(),
+    /** When the operator pinned the thread; null when it is not pinned. */
+    pinnedAt: timestamp.nullable(),
     messages: z.array(assistantMessageSchema),
     /** Every decision the thread's tasks asked, oldest first, including disposed ones. */
     decisions: z.array(assistantDecisionSchema),
@@ -192,30 +194,81 @@ export type AssistantThreadResponse = z.infer<
   typeof assistantThreadResponseSchema
 >;
 
+const inboxRow = {
+  threadId: uuid,
+  title: z.string().min(1).max(512),
+  updatedAt: timestamp,
+  /** When the operator pinned the thread; null when it is not pinned. */
+  pinnedAt: timestamp.nullable(),
+  openDecisions: z.number().int().nonnegative(),
+  /** Present while a watch homed here has a persistent gap: which, and since when. */
+  watchGap: z.object({ watchId: uuid, since: timestamp }).strict().optional(),
+};
+
 /** One Inbox row per thread, newest activity first. */
 export const assistantInboxResponseSchema = z
   .object({
     apiVersion: z.literal(assistantApiVersion),
-    rows: z.array(
-      z
-        .object({
-          threadId: uuid,
-          title: z.string().min(1).max(512),
-          updatedAt: timestamp,
-          openDecisions: z.number().int().nonnegative(),
-          /** Present while a watch homed here has a persistent gap: which, and since when. */
-          watchGap: z
-            .object({ watchId: uuid, since: timestamp })
-            .strict()
-            .optional(),
-        })
-        .strict(),
-    ),
+    rows: z.array(z.object(inboxRow).strict()),
   })
   .strict();
 export type AssistantInboxResponse = z.infer<
   typeof assistantInboxResponseSchema
 >;
+
+/** The longest search query, in characters after trimming. */
+export const assistantSearchQueryLimit = 200;
+/** The most search results one query returns. */
+export const assistantSearchResultLimit = 50;
+/** The longest search excerpt, in characters. */
+export const assistantSearchExcerptLimit = 160;
+
+/**
+ * Threads whose shown title or message text holds the query, newest activity first. Each
+ * carries its Inbox row's fields, the shown text around its first message match (null for a
+ * title-only match) and its parent threads, outermost first; that path is empty until threads
+ * nest (#1964).
+ */
+export const assistantSearchResponseSchema = z
+  .object({
+    apiVersion: z.literal(assistantApiVersion),
+    results: z
+      .array(
+        z
+          .object({
+            ...inboxRow,
+            excerpt: z
+              .string()
+              .min(1)
+              .max(2 * assistantSearchExcerptLimit)
+              .nullable(),
+            parentPath: z.array(
+              z
+                .object({ threadId: uuid, title: z.string().min(1).max(512) })
+                .strict(),
+            ),
+          })
+          .strict(),
+      )
+      .max(assistantSearchResultLimit),
+  })
+  .strict();
+export type AssistantSearchResponse = z.infer<
+  typeof assistantSearchResponseSchema
+>;
+
+/** Pins or unpins a thread: a state, safe to repeat, so it carries no `commandId`. */
+export const assistantPinSchema = z.object({ pinned: z.boolean() }).strict();
+export type AssistantPin = z.infer<typeof assistantPinSchema>;
+
+export const assistantPinResponseSchema = z
+  .object({
+    apiVersion: z.literal(assistantApiVersion),
+    threadId: uuid,
+    pinnedAt: timestamp.nullable(),
+  })
+  .strict();
+export type AssistantPinResponse = z.infer<typeof assistantPinResponseSchema>;
 
 /**
  * Today: every open decision no snooze hides, oldest first, then those a snooze hides with

@@ -14,6 +14,7 @@ import {
   assistantApiPrefix,
   assistantApiVersion,
   assistantPushKeyResponseSchema,
+  assistantSearchQueryLimit,
   sessionSchema,
 } from "./contracts.js";
 import { PasswordAuth, type Session } from "./auth.js";
@@ -48,6 +49,8 @@ const DECISION = new RegExp(
 const THREAD_COMMAND = new RegExp(
   `^${assistantApiPrefix}/threads/([^/]+)/(archive|restore|snooze)$`,
 );
+const PIN = new RegExp(`^${assistantApiPrefix}/threads/([^/]+)/pin$`);
+const SEARCH = `${assistantApiPrefix}/search`;
 /** `/watches` and one watch are read with GET and written with POST. */
 const WATCHES = `${assistantApiPrefix}/watches`;
 const WATCH = new RegExp(`^${assistantApiPrefix}/watches/([^/]+)$`);
@@ -75,6 +78,7 @@ const PUSH_STATUS = `${PUSH_SUBSCRIPTIONS}/status`;
 const READS = new Set([
   `${assistantApiPrefix}/inbox`,
   `${assistantApiPrefix}/today`,
+  SEARCH,
 ]);
 /** The pages the web app renders; any other address gets the app with 404. */
 const PAGE =
@@ -394,6 +398,7 @@ export class AssistantHttp {
     if (
       DECISION.test(path) ||
       THREAD_COMMAND.test(path) ||
+      PIN.test(path) ||
       LINKS.test(path) ||
       REVOKE.test(path)
     )
@@ -417,13 +422,24 @@ export class AssistantHttp {
 
   /**
    * A GET read: one thread, the Inbox (or with `view=archived` or `view=snoozed`, those threads),
-   * Today, the watches or one watch, or the push key. No other query is accepted.
+   * Today, a search (`q` only), the watches or one watch, or the push key. No other query is
+   * accepted.
    */
   private async read(
     service: AssistantService,
     path: string,
     query: URLSearchParams,
   ) {
+    if (path === SEARCH) {
+      const q = query.get("q")?.trim() ?? "";
+      if (
+        [...query].length !== 1 ||
+        !q ||
+        Array.from(q).length > assistantSearchQueryLimit
+      )
+        throw new ApiError(400, "invalid-input");
+      return service.assistant.search(q, service.access());
+    }
     const view = query.get("view");
     const listed =
       path.endsWith("/inbox") &&
@@ -471,7 +487,7 @@ export class AssistantHttp {
 
   /**
    * Answers, dismisses or snoozes the decision a decision path names; archives, restores or
-   * snoozes a thread; links or revokes a thread's context; creates, edits, removes or links a
+   * snoozes a thread; pins or unpins it; links or revokes a thread's context; creates, edits, removes or links a
    * watch or cancels its occurrence; or makes a push endpoint active,
    * revokes it or reports whether it is active. `authorized` runs inside its write transaction. Returns the status and body.
    */
@@ -574,6 +590,12 @@ export class AssistantHttp {
           access,
           authorized,
         ),
+      };
+    const pin = PIN.exec(path);
+    if (pin)
+      return {
+        status: 200,
+        body: assistant.pin(segment(pin[1]), body, authorized),
       };
     const threadCommand = THREAD_COMMAND.exec(path);
     if (threadCommand)
