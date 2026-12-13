@@ -1405,3 +1405,61 @@ test("an ordinary task never reaches the watch failure hook: its failed run is r
   );
   assert.equal((await s.get("/inbox")).status, 200);
 });
+
+test("an occurrence whose run could not be started is started by the next scheduler check, once", async (t) => {
+  const s = await setup(t);
+  const home = await s.thread("Watch the build queue");
+  const watch = await s.create(home, 60);
+  const turns = s.f.runtime.turns;
+  t.mock.method(
+    Runner.prototype,
+    "schedule",
+    () => {
+      throw new Error("Injected failure");
+    },
+    { times: 1 },
+  );
+  s.advance(hour);
+  s.tick();
+  const [occurrence] = (await s.watch(watch.id)).occurrences;
+  assert.equal(occurrence?.outcome, "pending");
+  assert.equal(runsOf(s.f, occurrence!.taskId).length, 0);
+  await settle();
+  assert.equal(s.f.runtime.turns, turns);
+
+  s.tick();
+  await until(() => s.f.runtime.turns === turns + 1);
+  assert.equal(runsOf(s.f, occurrence!.taskId).length, 1);
+  s.tick();
+  await settle();
+  assert.equal(runsOf(s.f, occurrence!.taskId).length, 1);
+  assert.equal(s.f.runtime.turns, turns + 1);
+});
+
+test("a scheduler check right after an occurrence started starts no second run", async (t) => {
+  const s = await setup(t);
+  const home = await s.thread("Watch the release notes");
+  const watch = await s.create(home, 60);
+  const { taskId } = await s.occur(watch.id, hour);
+  s.tick();
+  s.tick();
+  await settle();
+  assert.equal(runsOf(s.f, taskId).length, 1);
+});
+
+test("an occurrence queued with no agent configured starts at the next scheduler check once one is, without a restart", async (t) => {
+  const s = await setup(t);
+  const home = await s.thread("Watch the status board");
+  await s.f.configure({});
+  const watch = await s.create(home, 60);
+  s.advance(hour);
+  s.tick();
+  const [occurrence] = (await s.watch(watch.id)).occurrences;
+  assert.equal(runsOf(s.f, occurrence!.taskId).length, 0);
+  const turns = s.f.runtime.turns;
+  await s.f.configure({ agent: { runtime: "claude" } });
+  s.tick();
+  await until(() => s.f.runtime.turns === turns + 1);
+  assert.equal(runsOf(s.f, occurrence!.taskId).length, 1);
+  assert.deepEqual(outcomes(await s.watch(watch.id)), ["pending"]);
+});

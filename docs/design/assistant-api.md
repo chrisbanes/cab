@@ -206,7 +206,10 @@ follow-up message does, with the instruction as its operator message: it runs on
 configured agent with a fresh session and gets the thread's earlier messages as quoted
 context (see [Context](#context)). The occurrence, its task and message and the moved
 `nextDueAt` commit in one transaction keyed by watch and slot, so a restart or a second
-check never runs a slot twice. A run in flight when the service stops is `failed` at the
+check never runs a slot twice. A committed occurrence whose run never started, as after a
+failure to start it or while no agent is configured, is started at the next check, including
+the first check after an agent is configured; one with any run, finished or not, is never
+started again by a check. A run in flight when the service stops is `failed` at the
 next start, as any run is; the next slot is its recovery, and a failed occurrence is not
 retried. A failed occurrence is final: once its latest run has failed and no run is in
 flight, its task closes as `done` at once, its open decisions are withdrawn (answering one

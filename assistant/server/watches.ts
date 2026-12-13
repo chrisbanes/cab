@@ -109,7 +109,7 @@ export class Watches {
 
   /**
    * Closes every occurrence task whose work is over, as recovery or a failed settlement left
-   * it. Then starts one occurrence for each active watch that is due, at its latest slot not
+   * it, and starts each occurrence that has no run yet. Then starts one occurrence for each active watch that is due, at its latest slot not
    * after now: slots missed while the service was stopped or asleep are counted, never
    * replayed. Then checks every watch's gap, as a pending occurrence overruns with time alone.
    */
@@ -127,6 +127,18 @@ export class Watches {
           this.finished(taskId);
         } catch {
           console.warn("cab-assistant: a watch run could not be settled");
+        }
+      // A committed occurrence whose run never started, as after a scheduling failure or while
+      // no agent was configured; one with any run, finished or not, is never started again.
+      for (const { taskId } of this.db
+        .prepare(
+          "SELECT o.taskId FROM watch_occurrences o JOIN tasks t ON t.id = o.taskId WHERE t.state = 'open' AND NOT EXISTS (SELECT 1 FROM runs WHERE taskId = o.taskId)",
+        )
+        .all() as { taskId: string }[])
+        try {
+          this.options.runner.schedule(taskId);
+        } catch {
+          console.warn("cab-assistant: a watch run could not be started");
         }
       for (const { id } of this.db
         .prepare(
