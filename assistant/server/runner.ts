@@ -345,11 +345,21 @@ export class Runner {
         this.options.failed?.(taskId);
     });
     // Answers that arrived during the run go to the agent next. A run that failed before
-    // dispatching keeps its answers owed until the next answer or restart, not in a loop.
+    // dispatching keeps its own answers owed, not retried in a loop; only an answer no run
+    // carried yet (it arrived mid-run) schedules one, which then carries every owed answer.
     const { dispatchedAt } = this.db
       .prepare("SELECT dispatchedAt FROM runs WHERE id = ?")
       .get(runId) as { dispatchedAt: number | null };
-    if (outcome === "completed" || dispatchedAt !== null) this.schedule(taskId);
+    if (
+      outcome === "completed" ||
+      dispatchedAt !== null ||
+      this.db
+        .prepare(
+          `SELECT 1 FROM questions WHERE taskId = ? AND deliveredRunId IS NULL AND ${owedAnswers}`,
+        )
+        .get(taskId)
+    )
+      this.schedule(taskId);
     this.options.finished?.(taskId);
   }
 

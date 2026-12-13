@@ -165,6 +165,67 @@ test("an answer whose run failed before its turn started reaches the agent at th
   assert.equal(runsOf(fixture, taskId).length, 3);
 });
 
+/** Two answers, the second arriving while a run that then fails before dispatch is held. */
+async function answersAroundPreDispatchFailure(
+  t: Parameters<typeof createFixture>[0],
+  followUpRefused: boolean,
+) {
+  const fixture = await createFixture(t);
+  const taskId = await started(fixture);
+  fixture.runtime.ask(1, { question: "Which train should I take?" });
+  fixture.runtime.ask(1, { question: "Which hotel should I book?" });
+  fixture.runtime.reply(1, "Two questions first.");
+  await untilTaskWorkSettles(fixture, taskId);
+  const open = (await fixture.service.assistant.today(fixture.service.access()))
+    .decisions;
+  assert.equal(open.length, 2);
+  const answer = (decision: (typeof open)[number], text: string) =>
+    fixture.service.assistant.answer(
+      decision.id,
+      {
+        commandId: randomUUID(),
+        expectedRevision: decision.revision,
+        answers: { answer: { optionIds: [], text } },
+      },
+      fixture.service.access(),
+      () => {},
+    );
+  let held = false;
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  fixture.runtime.beforeDispatch = async () => {
+    held = true;
+    await gate;
+    fixture.runtime.refuseNext = followUpRefused;
+    throw new Error("Runtime could not start");
+  };
+  try {
+    await answer(open[0]!, "The 9:15");
+    await until(() => held);
+    await answer(open[1]!, "The Grand");
+  } finally {
+    release();
+  }
+  await until(() => runsOf(fixture, taskId).length === 3);
+  // A follow-up that starts stays running until its turn ends.
+  if (followUpRefused) await untilTaskWorkSettles(fixture, taskId);
+  return { fixture, taskId };
+}
+
+test("an answer that arrived during a run that failed before dispatch reaches the agent at a later run without a restart", async (t) => {
+  const { fixture, taskId } = await answersAroundPreDispatchFailure(t, false);
+  await until(() => fixture.runtime.turns === 2);
+  assert.match(fixture.runtime.prompts[1] ?? "", /The 9:15/);
+  assert.match(fixture.runtime.prompts[1] ?? "", /The Grand/);
+  assert.equal(runsOf(fixture, taskId).length, 3);
+});
+
+test("answers carried only by runs that failed before dispatch schedule no further run", async (t) => {
+  const { fixture, taskId } = await answersAroundPreDispatchFailure(t, true);
+  assert.equal(runsOf(fixture, taskId).length, 3);
+  assert.equal(fixture.runtime.turns, 1);
+});
+
 test("a secret rotated away mid-turn is still redacted from that turn's text", async (t) => {
   const fixture = await createFixture(t);
   await fixture.secret("vault-7731-alpha");
