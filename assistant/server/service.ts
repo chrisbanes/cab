@@ -196,15 +196,12 @@ export class AssistantService {
     // closes.
     this.watches.stop();
     const stopping = this.runner.stop();
-    const [, ...stops] = await Promise.allSettled([
+    await Promise.allSettled([
       this.attention.stop(),
       ...[...this.runtimes.values()].map((runtime) => runtime.stop()),
     ]);
     await stopping;
     this.db.close();
-    // A runtime that could not end its process keeps the lock; the OS releases it at exit.
-    const failed = stops.find((stop) => stop.status === "rejected");
-    if (failed) throw failed.reason;
     this.lock.close();
   }
 

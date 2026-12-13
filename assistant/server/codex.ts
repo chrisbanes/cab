@@ -9,8 +9,8 @@ import {
 } from "./questions.js";
 import {
   askQuestionTool,
-  type Runtime,
   setDeadlineTool,
+  type Runtime,
   type TurnHooks,
   type TurnInput,
   type TurnOutcome,
@@ -99,8 +99,8 @@ export class CodexRuntime implements Runtime {
   /** Server requests awaiting cab's reply, by RPC id; a retransmission is ignored. */
   private readonly requests = new Map<string, { resolved?: () => void }>();
   private stopped = false;
-  /** Terminated App Servers not yet seen to exit; one that never exits stays. */
-  private readonly exits = new Set<Promise<boolean>>();
+  /** Terminated App Servers that have not exited yet. */
+  private readonly exits = new Set<Promise<void>>();
 
   /** `executable` replaces `codex` on the PATH; tests pass a fake App Server. */
   constructor(
@@ -204,8 +204,7 @@ export class CodexRuntime implements Runtime {
   async stop(): Promise<void> {
     this.stopped = true;
     this.fail(new Error("Runtime stopped"));
-    if ((await Promise.all(this.exits)).includes(false))
-      throw new Error("Codex App Server did not exit");
+    await Promise.all(this.exits);
   }
 
   /** The App Server once initialized; no request but the handshake goes to it before then. */
@@ -273,7 +272,7 @@ export class CodexRuntime implements Runtime {
     if (child) {
       const exit = this.terminate(child);
       this.exits.add(exit);
-      void exit.then((exited) => exited && this.exits.delete(exit));
+      void exit.finally(() => this.exits.delete(exit));
     }
     for (const [id, pending] of this.pending) {
       this.pending.delete(id);
@@ -285,36 +284,25 @@ export class CodexRuntime implements Runtime {
     }
   }
 
-  /** SIGTERM, then SIGKILL after the grace period; resolves true once the process has exited, false if it outlives SIGKILL by a grace period. Never rejects. */
-  private terminate(child: ChildProcessWithoutNullStreams): Promise<boolean> {
+  /** SIGTERM, then SIGKILL after the grace period; resolves once the process has exited. */
+  private terminate(child: ChildProcessWithoutNullStreams): Promise<void> {
     // No pid means the spawn failed, so there is nothing to wait for.
     if (
       child.pid === undefined ||
       child.exitCode !== null ||
       child.signalCode !== null
     )
-      return Promise.resolve(true);
-    const grace = this.options.exitGraceMs ?? 5000;
+      return Promise.resolve();
     return new Promise((resolve) => {
-      const signal = (name: "SIGTERM" | "SIGKILL") => {
-        try {
-          child.kill(name);
-        } catch {
-          // A process we cannot signal is waited on until the bound below.
-        }
-      };
-      const finish = (exited: boolean) => {
+      const timer = setTimeout(
+        () => child.kill("SIGKILL"),
+        this.options.exitGraceMs ?? 5000,
+      );
+      child.once("exit", () => {
         clearTimeout(timer);
-        child.off("exit", onExit);
-        resolve(exited);
-      };
-      const onExit = () => finish(true);
-      let timer = setTimeout(() => {
-        signal("SIGKILL");
-        timer = setTimeout(() => finish(false), grace);
-      }, grace);
-      child.once("exit", onExit);
-      signal("SIGTERM");
+        resolve();
+      });
+      child.kill("SIGTERM");
     });
   }
 
