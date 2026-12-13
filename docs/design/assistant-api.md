@@ -498,6 +498,8 @@ space, at most 120 characters) and `Thread request` otherwise, so no stored titl
 a fragment of a value that redaction could miss. No agent is chosen per thread: the one
 agent named by `agent` in `config.json` (Claude or Codex, with an optional model and
 instructions) runs the task in its own workspace directory under the data directory.
+A task keeps the agent its session started on until it finishes; a change to `agent`
+applies to tasks started after it.
 Without a configured agent the task waits, and the thread shows it as `waiting`; it
 starts once an agent is configured and the service restarts.
 

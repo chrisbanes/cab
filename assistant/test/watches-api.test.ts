@@ -693,6 +693,7 @@ test("a database from before watches gains them on open, keeping what it held", 
   const old = openDatabase(file);
   old.exec(`DROP TABLE watch_link_exclusions; DROP TABLE watch_context_links;
     DROP TABLE watch_occurrences; DROP TABLE watches;
+    ALTER TABLE tasks DROP COLUMN agent;
     INSERT INTO threads (id, title, createdAt) VALUES ('${randomUUID()}', 'Kept', 1);
     PRAGMA user_version = 3;`);
   old.close();
