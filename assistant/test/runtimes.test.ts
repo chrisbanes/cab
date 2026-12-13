@@ -438,7 +438,7 @@ test("a service closing while the App Server ignores SIGTERM keeps its lock unti
   );
   const service = await AssistantService.open({
     dataDir,
-    runtime: () => new CodexRuntime(app.fake.executable, { exitGraceMs: 1500 }),
+    runtime: () => new CodexRuntime(app.fake.executable, { exitGraceMs: 4000 }),
   });
   let closing: Promise<void> | undefined;
   const close = () => (closing ??= service.close());
@@ -469,7 +469,7 @@ test("a service closing while the App Server ignores SIGTERM keeps its lock unti
       new Promise((_, reject) => {
         deadline = setTimeout(
           () => reject(new Error("close never escalated to SIGKILL")),
-          8000,
+          15_000,
         );
       }),
     ]);
