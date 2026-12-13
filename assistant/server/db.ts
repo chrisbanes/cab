@@ -73,6 +73,8 @@ const migrations: readonly string[] = [
     request TEXT,
     -- native: the runtime's item for the request, so a retransmission is the same question.
     requestItemId TEXT,
+    -- 1 when the question held a secret as it was captured: it is never shown, only dismissed.
+    withheld INTEGER NOT NULL DEFAULT 0 CHECK(withheld IN (0, 1)),
     status TEXT NOT NULL CHECK(status IN ('open','answered','cancelled')),
     answers TEXT,
     revision INTEGER NOT NULL CHECK(revision > 0),

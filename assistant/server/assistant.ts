@@ -64,6 +64,7 @@ interface QuestionRow {
   prompt: string | null;
   form: string | null;
   request: string | null;
+  withheld: number;
   status: "open" | "answered" | "cancelled";
   answers: string | null;
   revision: number;
@@ -74,7 +75,7 @@ interface QuestionRow {
 }
 
 const questionSelect = `SELECT q.id, t.threadId, q.taskId, t.state AS taskState, q.kind, q.prompt,
-    q.form, q.request, q.status, q.answers, q.revision, q.createdAt, q.answeredAt,
+    q.form, q.request, q.withheld, q.status, q.answers, q.revision, q.createdAt, q.answeredAt,
     q.dismissedAt, q.cancelledAt
   FROM questions q JOIN tasks t ON t.id = q.taskId`;
 
@@ -494,6 +495,8 @@ export class Assistant {
     excluded: readonly string[] | undefined,
   ): Shown {
     const withheld = { source: row.kind, form: null, answers: null };
+    // It held a secret when it was captured, whatever the exclusions are now.
+    if (row.withheld) return withheld;
     let form: QuestionForm;
     let answers: QuestionAnswers | null;
     try {

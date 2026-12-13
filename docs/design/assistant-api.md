@@ -97,7 +97,8 @@ final: a dismissed decision cannot be restored, a deliberate change (3) in
 record after the task closes.
 `question`, `form` and `answers` are exactly what the task's question read shows:
 `null` when the current exclusions cannot show them whole, or when the question cannot
-be shown as a form at all (an agent's question too large for one). Such a decision can
+be shown as a form at all (an agent's question too large for one), and always when it held
+its turn's secrets or the exclusions when captured (or those could not be prepared). Such a decision can
 be dismissed but not answered.
 
 `GET /inbox` returns `{apiVersion: 1, rows: [{threadId, title, updatedAt,

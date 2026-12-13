@@ -390,3 +390,62 @@ test("an answer names the chosen option's id, so options with the same label rea
     /Question: Which departure\?\nAnswer: 09:15 \[bath: from Bath Spa\]$/,
   );
 });
+
+test("a question holding a secret rotated away mid-turn is withheld from every read and can only be dismissed", async (t) => {
+  const fixture = await createFixture(t);
+  await fixture.secret("vault-7731-alpha");
+  const taskId = await started(fixture);
+  await fixture.secret("vault-8842-beta");
+  assert.equal(
+    fixture.runtime.ask(1, {
+      question: "Use the door code?",
+      context: "The code is vault-7731-alpha.",
+    }).success,
+    true,
+  );
+  const waiting = fixture.runtime.native(
+    1,
+    [{ ...seat[0]!, question: "Seat near vault-7731-alpha?" }],
+    "item-1",
+  );
+  const access = fixture.service.access();
+  const today = await fixture.service.assistant.today(access);
+  const { threadId } = fixture.db
+    .prepare("SELECT threadId FROM tasks WHERE id = ?")
+    .get(taskId) as { threadId: string };
+  const { thread } = await fixture.service.assistant.read(threadId, access);
+  assert.doesNotMatch(JSON.stringify([today, thread]), /vault-7731-alpha/);
+  assert.equal(thread.decisions.length, 2);
+  for (const decision of thread.decisions) {
+    assert.equal(decision.status, "open");
+    assert.equal(decision.form, null);
+    assert.equal(decision.question, null);
+  }
+  const [plain, native] = thread.decisions;
+  await assert.rejects(
+    fixture.service.assistant.answer(
+      plain!.id,
+      {
+        commandId: randomUUID(),
+        expectedRevision: plain!.revision,
+        answers: { answer: { optionIds: [], text: "yes" } },
+      },
+      access,
+      () => {},
+    ),
+    { status: 403 },
+  );
+  for (const decision of [plain!, native!])
+    assert.equal(
+      (
+        await fixture.service.assistant.dismiss(
+          decision.id,
+          { commandId: randomUUID(), expectedRevision: decision.revision },
+          access,
+          () => {},
+        )
+      ).decision.status,
+      "dismissed",
+    );
+  assert.ok((await waiting) instanceof Error);
+});

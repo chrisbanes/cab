@@ -14,7 +14,7 @@ import {
   type StructuredQuestionAnswers,
   structuredQuestionSetSchema,
 } from "./questions.js";
-import { sanitizeText } from "./redaction.js";
+import { intact, sanitizeText } from "./redaction.js";
 import type {
   Agent,
   Runtime,
@@ -262,6 +262,11 @@ export class Runner {
     /** The secret values the turn was given, redacted even after they are rotated away. */
     given: readonly string[],
   ): TurnHooks {
+    // The turn's secrets and those now in force; undefined when they cannot be prepared.
+    const capturing = () => {
+      const current = this.options.exclusions();
+      return current && [...new Set([...current, ...given.filter(Boolean)])];
+    };
     return {
       dispatched: () => {
         this.db
@@ -280,10 +285,7 @@ export class Runner {
       },
       item: (captured) => {
         // Redacted as captured, with the turn's secrets and those now in force; reads redact again.
-        const current = this.options.exclusions();
-        const excluded = current && [
-          ...new Set([...current, ...given.filter(Boolean)]),
-        ];
+        const excluded = capturing();
         const text =
           captured.kind === "completed" && excluded
             ? sanitizeText(captured.text, excluded)
@@ -340,11 +342,14 @@ export class Runner {
                   ],
                 }
               : undefined;
+        const prompt = "question" in args && !form ? args.question : null;
         this.insertQuestion(taskId, runId, {
           kind: form ? "form" : "plain",
-          prompt: "question" in args && !form ? args.question : null,
+          prompt,
           form: form ? JSON.stringify(form) : null,
           request: null,
+          // Fail closed: a question holding a secret, or captured without exclusions, is withheld.
+          withheld: !intact({ prompt, form }, capturing()),
         });
         return {
           success: true,
@@ -393,6 +398,7 @@ export class Runner {
             form: null,
             request,
             requestItemId: itemId,
+            withheld: !intact(questions, capturing()),
           });
         return new Promise((resolve, reject) => {
           const native = this.natives.get(id) ?? { runId, waiters: [] };
@@ -426,12 +432,13 @@ export class Runner {
       form: string | null;
       request: string | null;
       requestItemId?: string;
+      withheld: boolean;
     },
   ): string {
     const id = randomUUID();
     this.db
       .prepare(
-        "INSERT INTO questions (id, taskId, runId, kind, prompt, form, request, requestItemId, status, answers, revision, deliveredRunId, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'open', NULL, 1, NULL, ?)",
+        "INSERT INTO questions (id, taskId, runId, kind, prompt, form, request, requestItemId, withheld, status, answers, revision, deliveredRunId, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', NULL, 1, NULL, ?)",
       )
       .run(
         id,
@@ -442,6 +449,7 @@ export class Runner {
         question.form,
         question.request,
         question.requestItemId ?? null,
+        question.withheld ? 1 : 0,
         this.now(),
       );
     return id;
