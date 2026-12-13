@@ -100,7 +100,9 @@ Locally, run only the suites that cover the change after `npm run build`, for ex
 changed. Do not run WebKit (`--profile=all`) on a macOS host, where its startup
 intermittently crashes; when the change affects WebKit-specific cases or behaviour,
 run it in a cloud session or dispatch CI on the pushed branch with
-`gh workflow run ci.yml --ref BRANCH -f legacy=true -f webkit=true`. Run the full `npm run check` only for changes to shared test
+`gh workflow run ci.yml --ref BRANCH -f legacy=true -f webkit=true`. That dispatch covers
+the legacy suites' WebKit cases only: the assistant browser lane runs Chromium, so
+validate assistant WebKit cases in a cloud session; CI has no WebKit path for them. Run the full `npm run check` only for changes to shared test
 infrastructure, fixtures, store migrations or cross-suite contracts. The required
 `check` CI context runs the static checks and build once, then the assistant lanes,
 and must pass at the final head before merge. CI runs the legacy suites only on a

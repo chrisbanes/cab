@@ -99,8 +99,9 @@ jobs:
         if: matrix.profile != 'service'
         timeout-minutes: 6
         run: |
-          # Same rule as hasBrowserCases in scripts/run-tests.mjs.
-          if grep -rqE --include='*.test.ts' '\bbrowser(Suite|Test)\b' test/assistant 2>/dev/null; then
+          # The runner's own selection decides, so the install and the lane cannot drift.
+          has_browser_files="$(node --input-type=module -e 'const { hasBrowserTestFiles } = await import("./scripts/run-tests.mjs"); console.log(hasBrowserTestFiles(process.argv[1]))' "${{ matrix.suite }}")"
+          if [ "$has_browser_files" = true ]; then
             npx playwright install chromium
           else
             echo "No assistant test registers browser cases; skipping the browser install"

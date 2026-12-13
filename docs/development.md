@@ -40,7 +40,9 @@ once) and two `assistant` lanes: `assistant-api` runs the assistant suite withou
 browser executables, and `assistant-browser` runs, in Chromium, the assistant files
 that register browser cases. Both lanes pass `--allow-empty`, so while the suite has
 no tests, or no browser tests, they pass and print a `No tests selected` notice. The
-browser lane installs Chromium only when an assistant test registers browser cases.
+browser lane installs Chromium only when the runner's own selection finds a browser
+file. The assistant lanes have no WebKit path: run assistant WebKit cases with
+`--profile=all` in a cloud session.
 The required `check` context aggregates these jobs: it fails when any applicable job,
 including its failure evidence upload, is missing, failed, cancelled or unexpectedly
 skipped. Superseded PR runs are cancelled.
@@ -52,7 +54,8 @@ gh workflow run ci.yml --ref BRANCH -f legacy=true                # Chromium and
 gh workflow run ci.yml --ref BRANCH -f legacy=true -f webkit=true # adds WebKit
 ```
 
-`webkit` alone also runs them. Release calls declare no inputs and never run them.
+`webkit` adds WebKit to the legacy browser lanes only, and alone also runs the legacy
+suites. Release calls declare no inputs and never run them.
 Pull requests, pushes to `main` and releases therefore do not test existing (legacy)
 behaviour: it is covered only by local runs and these manual dispatches. Run the legacy
 suites that cover a change locally, and dispatch them when a change could affect

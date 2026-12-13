@@ -51,6 +51,7 @@ const runner = (await import(
     allowEmpty: boolean;
   };
   hasBrowserCases(file: string, root?: string): boolean;
+  hasBrowserTestFiles(suite: string, root?: string): boolean;
   selectTestFiles(
     files: string[],
     options: {
@@ -208,11 +209,17 @@ test("the assistant suite allows an empty selection only when no test could have
       "dist/test/assistant/reply.test.js",
     ]);
     assert.ok(select("all").includes("dist/test/assistant/reply.test.js"));
-    // The browser lane has nothing to run until an assistant test registers browser cases.
+    // The browser lane has nothing to run, and CI installs no browser, until an assistant
+    // test registers browser cases in code; mentions in comments and literals do not count.
+    await writeTests(directory, {
+      "test/assistant/comment.test.ts": `// browserTest is intentionally absent here.\n/* browserSuite("x") */\n${passingTest}`,
+      "test/assistant/literal.test.ts": `const a = "browserTest(";\nconst b = 'browserSuite';\nconst c = \`\${a} browserTest(\`;\n${passingTest}`,
+    });
     assert.deepEqual(
       select("assistant", { allowEmpty: true, browserFilesOnly: true }),
       [],
     );
+    assert.equal(runner.hasBrowserTestFiles("assistant", directory), false);
     await writeTests(directory, {
       "test/assistant/inbox.test.ts": `browserTest("inbox", () => {});`,
     });
@@ -220,15 +227,20 @@ test("the assistant suite allows an empty selection only when no test could have
       select("assistant", { allowEmpty: true, browserFilesOnly: true }),
       ["dist/test/assistant/inbox.test.js"],
     );
-    // An aliased helper import registers browser cases too.
+    assert.equal(runner.hasBrowserTestFiles("assistant", directory), true);
+    // Aliased helper imports, and helpers used inside a template interpolation, count too.
     await writeTests(directory, {
       "test/assistant/thread.test.ts": `import { browserTest as test } from "../fixtures/browser-engines.js";\ntest("thread", () => {});`,
+      "test/assistant/threads.test.ts": `import { browserSuite as suite } from "../fixtures/browser-engines.js";\nsuite("threads", () => {});`,
+      "test/assistant/title.test.ts": `const name = \`\${browserTest("title", () => {})}\`;`,
     });
     assert.deepEqual(
       select("assistant", { allowEmpty: true, browserFilesOnly: true }),
       [
         "dist/test/assistant/inbox.test.js",
         "dist/test/assistant/thread.test.js",
+        "dist/test/assistant/threads.test.js",
+        "dist/test/assistant/title.test.js",
       ],
     );
 
@@ -402,7 +414,7 @@ test("CI lanes partition every test file once per profile, assistant tests inclu
         recursive: true,
       });
     await writeTests(root, {
-      "test/assistant/synthetic-api.test.ts": passingTest,
+      "test/assistant/synthetic-api.test.ts": `// Not a browserTest.\nconst note = "browserSuite";\n${passingTest}`,
       "test/assistant/synthetic-browser.test.ts": `browserTest("x", () => {});`,
       "test/assistant/synthetic-aliased.test.ts": `import { browserSuite as suite } from "../fixtures/browser-engines.js";\nsuite("x", () => {});`,
     });
@@ -441,14 +453,26 @@ test("CI lanes partition every test file once per profile, assistant tests inclu
               ...syntheticBrowser,
             ].sort(),
       );
-      if (!service)
-        assert.ok(
-          selected.includes(
-            "dist/test/workspaces/operator-pdf-render-browser.test.js",
-          ),
-          "aliased browserTest import runs in a browser lane",
-        );
     }
+    // Against the earlier rule (a direct call anywhere in the text), the browser lanes gain
+    // the file that imports `browserTest as test` and drop this file, whose helper names
+    // appear only in fixture strings.
+    const directCall = (file: string) =>
+      /\bbrowser(Suite|Test)\(/.test(
+        readFileSync(
+          file.replace(/^dist\//, "").replace(/\.js$/, ".ts"),
+          "utf8",
+        ),
+      );
+    assert.deepEqual(
+      real
+        .filter((file) => directCall(file) !== runner.hasBrowserCases(file))
+        .map((file) => `${runner.hasBrowserCases(file) ? "+" : "-"} ${file}`),
+      [
+        "- dist/test/infrastructure/test-runner.test.js",
+        "+ dist/test/workspaces/operator-pdf-render-browser.test.js",
+      ],
+    );
   } finally {
     await rm(root, { recursive: true, force: true });
   }

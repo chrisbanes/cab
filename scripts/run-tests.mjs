@@ -442,16 +442,83 @@ export function parseTestOptions(args) {
 }
 
 /**
- * Whether a compiled test's source registers browser cases, as AGENTS.md requires them to.
- * Any reference to the helpers counts, so an aliased import (`browserTest as test`) does too.
+ * The source with comments and string and template literal text blanked, so only code
+ * remains. Template interpolations stay code.
+ * shortcut: regex literals are scanned as code; a quote or `//` inside one blanks at most the
+ * rest of its line, and a backtick could blank further. Upgrade to a tokenizer if that bites.
+ */
+export function codeOnly(text) {
+  let out = "",
+    i = 0,
+    depth = 0;
+  // The brace depth at which each open `${` returns to its template.
+  const interpolations = [];
+  const template = () => {
+    while (i < text.length)
+      if (text[i] === "\\") i += 2;
+      else if (text[i] === "`") {
+        i++;
+        return;
+      } else if (text[i] === "$" && text[i + 1] === "{") {
+        i += 2;
+        interpolations.push(depth);
+        return;
+      } else i++;
+  };
+  while (i < text.length) {
+    const c = text[i];
+    if (c === "/" && text[i + 1] === "/")
+      while (i < text.length && text[i] !== "\n") i++;
+    else if (c === "/" && text[i + 1] === "*") {
+      const end = text.indexOf("*/", i + 2);
+      i = end < 0 ? text.length : end + 2;
+    } else if (c === '"' || c === "'") {
+      i++;
+      while (i < text.length && text[i] !== c && text[i] !== "\n")
+        i += text[i] === "\\" ? 2 : 1;
+      i++;
+    } else if (c === "`") {
+      i++;
+      template();
+    } else if (c === "}" && interpolations.at(-1) === depth) {
+      interpolations.pop();
+      i++;
+      template();
+    } else {
+      if (c === "{") depth++;
+      else if (c === "}") depth--;
+      out += c;
+      i++;
+      continue;
+    }
+    out += " ";
+  }
+  return out;
+}
+
+/**
+ * Whether a compiled test's source registers browser cases, as AGENTS.md requires them to:
+ * `browserSuite` or `browserTest` used in code, directly or through an aliased import
+ * (`browserTest as test`), not only mentioned in a comment or string.
  */
 export const hasBrowserCases = (file, root = ".") =>
   /\bbrowser(Suite|Test)\b/.test(
-    readFileSync(
-      resolve(root, file.replace(/^dist\//, "").replace(/\.js$/, ".ts")),
-      "utf8",
+    codeOnly(
+      readFileSync(
+        resolve(root, file.replace(/^dist\//, "").replace(/\.js$/, ".ts")),
+        "utf8",
+      ),
     ),
   );
+
+/** Whether the browser lane for `suite` has files to run; CI installs browsers only then. */
+export const hasBrowserTestFiles = (suite, root = ".") =>
+  selectTestFiles(
+    discoverTestFiles(root),
+    { suite, shard: 1, shards: 1, browserFilesOnly: true, allowEmpty: true },
+    {},
+    root,
+  ).length > 0;
 
 /**
  * Sources under the selected suites that look like tests but that discovery, which takes only
