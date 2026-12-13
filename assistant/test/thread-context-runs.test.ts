@@ -1785,39 +1785,45 @@ test("a quoted thread's older messages past the 64 KiB bound are counted but nev
   for (let i = 2; i < 40; i++) addMessage(f, notes.threadId, `Notes ${i}`);
   // Forty messages: the newest fits exactly only with thirty-nine omitted.
   addMessage(f, notes.threadId, exactFill(notes.threadId, "request", 39));
+  const { quotedLink } = await import("../server/context.js");
+  // Count every row carrying message text that any statement returns, whatever its SQL or method.
+  let messagesRead = 0;
+  const seen = (row: unknown) => {
+    if (typeof (row as { text?: unknown } | undefined)?.text === "string")
+      messagesRead++;
+  };
   const prepare = f.db.prepare.bind(f.db);
-  const rowsRead: number[] = [];
-  t.mock.method(f.db, "prepare", (sql: string) => {
+  const mock = t.mock.method(f.db, "prepare", (sql: string) => {
     const statement = prepare(sql);
-    if (!sql.includes("SELECT author, text FROM messages")) return statement;
-    const iterate = statement.iterate.bind(statement);
-    const walk = function* (...args: never[]) {
-      const count = rowsRead.push(0) - 1;
-      for (const row of iterate(...args)) {
-        rowsRead[count]!++;
+    const { all, get, iterate } = statement;
+    statement.all = ((...args: Parameters<typeof all>) => {
+      const rows = all.apply(statement, args);
+      rows.forEach(seen);
+      return rows;
+    }) as typeof statement.all;
+    statement.get = ((...args: Parameters<typeof all>) => {
+      const row = get.apply(statement, args);
+      seen(row);
+      return row;
+    }) as typeof statement.get;
+    statement.iterate = function* (...args: Parameters<typeof all>) {
+      for (const row of iterate.apply(statement, args)) {
+        seen(row);
         yield row;
       }
-    };
-    statement.iterate = walk as unknown as typeof statement.iterate;
+    } as unknown as typeof statement.iterate;
     return statement;
   });
-  const trip = await thread(f, "Plan the holiday", {
-    context: [{ threadId: notes.threadId, lifetime: "request" }],
-  });
-  const line = parsed(latest(f, trip.taskId).prompt).lines.find((l) =>
-    l.startsWith("{"),
-  );
-  assert.equal(Buffer.byteLength(line ?? ""), 64 * 1024);
-  const quoted = JSON.parse(line ?? "{}") as {
+  const { line, withheld } = quotedLink(f.db, notes.threadId, "request", []);
+  mock.mock.restore();
+  assert.equal(withheld, undefined);
+  assert.equal(Buffer.byteLength(line), 64 * 1024);
+  const quoted = JSON.parse(line) as {
     messagesNewestFirst?: unknown[];
     omittedOlderMessages?: number;
   };
   assert.equal(quoted.messagesNewestFirst?.length, 1);
   assert.equal(quoted.omittedOlderMessages, 39);
-  // Each quote read the newest message, which fits, and the one after it, which ends the quote.
-  assert.ok(rowsRead.length > 0, "the quote walked the thread's messages");
-  assert.deepEqual(
-    rowsRead.filter((n) => n > 2),
-    [],
-  );
+  // The newest message fits; the one after it ends the quote; nothing older is read.
+  assert.equal(messagesRead, 2);
 });
