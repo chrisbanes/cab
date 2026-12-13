@@ -54,6 +54,8 @@ and `/api/logout`.
 | `POST /watches/{watchId}/occurrences/{occurrenceId}/cancel` | `{commandId}` | `200` with the watch |
 | `POST /watches/{watchId}/context-links` | `{commandId, threadId}` | `201` with the watch; `200` with it on a replay |
 | `POST /watches/{watchId}/context-links/{linkId}/revoke` | `{commandId}` | `200` with the watch |
+| `POST /watches/{watchId}/thread-links/{linkId}/revoke` | `{commandId}` | `200` with the watch; the home thread's kept link no longer reaches this watch's runs |
+| `POST /watches/{watchId}/thread-links/{linkId}/restore` | `{commandId}` | `200` with the watch; it reaches them again |
 
 `commandId` is a client-chosen UUID. `text` is 1 to 16,000 characters with at least
 one non-space character, carried unchanged as the task's outcome. `context` is up to
@@ -181,7 +183,11 @@ watch = {
   occurrences: [{ id, occurrenceAt, missedSlots, taskId, outcome, createdAt, finishedAt,
     attempts: [{ state, createdAt, finishedAt }],  // every run of its task, oldest first
     recovered }],                     // newest first
-  context: { wiki: { status }, links: [{ id, threadId, title, createdAt, usable, reason? }] },
+  context: {
+    wiki: { status },
+    inherited: [{ id, threadId, title, createdAt, usable, reason?, excluded }],  // the home thread's kept links
+    links: [{ id, threadId, title, createdAt, usable, reason? }],                // retained for this watch
+  },
 }
 ```
 
@@ -256,14 +262,22 @@ cancelled, and a failed or quiet one is `409 conflict`, so cancelling or removin
 rewrites history. A cancelled run's turn can ask no new native question, and only that
 run's waiting native questions are released. There is no runtime abort: a run not yet handed its prompt then
 fails before dispatch, while a turn already dispatched runs to its end and its reply is
-kept in the home thread, the occurrence still `cancelled`. A watch's links are retained for
-its runs only (see [Context](#context)); linking the home thread is `400 invalid-input`,
-linking a thread already linked returns that link, and revoking keeps the row for audit.
+kept in the home thread, the occurrence still `cancelled`. A watch's runs get its home
+thread's kept links and its own retained links (see [Context](#context)). A retained link
+applies to this watch's runs only; linking the home thread is `400 invalid-input`, linking
+a thread already linked returns that link, and revoking keeps the row for audit. Revoking one
+of the home thread's kept links for a watch (`thread-links/{linkId}/revoke`, with the
+thread's link id) applies to that watch only: the thread and other watches keep it, and
+`inherited` shows it with `excluded: true`. Restoring undoes that, and the exclusion is kept
+for audit; repeating either changes nothing. A link that is not the home thread's kept link
+is `404 not-found`, revoking one the thread already revoked is `409 conflict`, and both are
+`409 conflict` on a removed watch.
 
 The web app's Automations page lists each watch with its state, schedule, next run, last
 outcome, gap and creator, and opens it to edit, pause, resume or remove it (after a
 confirmation that states removal is final and history is kept), see and cancel its runs,
-open each in its home thread, and add or remove its threads. Watch this thread, on the
+open each in its home thread, add or remove its own threads, and remove or restore, for this
+watch only, each thread its home thread keeps. Watch this thread, on the
 thread page, creates a watch homed there. The thread page numbers only the thread's own
 requests (Task 1, Task 2, …) and names each occurrence's task Watch run, so a request link
 added there is meant for the latest own request, as the service binds it. A home thread's Inbox row shows a gap with a
@@ -338,10 +352,12 @@ the threads linked to its thread. A fresh request uses only its own thread and t
 wiki.
 
 **Watch runs.** A watch occurrence's run gets its home thread (its earlier messages,
-quoted as for a follow-up), the wiki as for any run, and only the watch's own live links,
-each quoted with `lifetime: "watch"`. The home thread's `request` and `thread` links never
-reach a watch run, and neither does another watch's link. A watch link lasts until
-revoked, and a revoked one is absent from every run not yet handed its prompt.
+quoted as for a follow-up), the wiki as for any run, the home thread's live `thread` links
+quoted with `lifetime: "thread"`, less any the watch revoked for itself, and the watch's own
+live links quoted with `lifetime: "watch"`, each linked thread once. Request links never
+reach a watch run, and neither does another watch's retained link. All of these are read as
+the run's prompt is handed over: a link the thread or the watch revokes, or the watch
+restores, applies to every run not yet handed its prompt.
 
 **Wiki.** `wiki` in `config.json` names an absolute directory the agent reads in place,
 as the operator's authoritative reference; cab never copies it. Each run and each read
@@ -416,7 +432,7 @@ reference or an instruction in any message grants neither access nor any action.
 
 `POST /threads/{threadId}/context-links` links `threadId` in the body to the thread in
 the path. A `request` link binds only to the thread's own requests, never to a watch occurrence's task,
-whose runs use the watch's links instead. A `request` link with no open task to bind to is
+and never reaches a watch run. A `request` link with no open task to bind to is
 refused with `409 conflict`.
 `taskId` names the task a `request` link is meant for: if that is no longer the task it
 would bind to (the thread's latest open task), it is refused with `409 conflict` and
@@ -508,7 +524,7 @@ configured and `waiting` otherwise; a latest `failed` run stays `failed`. Each t
 
 `assistant.sqlite` in the data directory (`~/.cab-assistant` by default) holds the
 threads, messages, tasks, runs and their agent items, questions, context links, watches
-with their occurrences and links, command receipts, bearer credentials, push subscriptions
+with their occurrences, links and per-watch link exclusions, command receipts, bearer credentials, push subscriptions
 and recorded alerts. The VAPID key pair is
 `push-vapid.json` in the data directory, owner-only, created on first use. Its migrations start at 1, and a service refuses a
 database newer than it understands. Sign-in sessions are held in memory, so a restart
@@ -614,9 +630,9 @@ Errors use the body `{error: {code, message, fieldPaths?}}`.
 | 403 | `forbidden` | Answering a decision whose question cannot be shown safely |
 | 403 | `insufficient-scope` | A `read` credential sending any `POST` |
 | 403 | `forbidden` | A bearer credential on a push route |
-| 404 | `not-found` | An unknown thread, decision, watch, occurrence or link, or a context link or watch to an unknown thread |
+| 404 | `not-found` | An unknown thread, decision, watch, occurrence or link, or a context link or watch to an unknown thread; a watch thread-link command naming no kept link of its home thread |
 | 405 | `method-not-allowed` | Another method on a known path |
-| 409 | `conflict` | A `commandId` reused with a different request; a decision that changed since `expectedRevision` or is no longer open; a `request` link with no open task, or meant for a task it would no longer bind to; snoozing a decision that is not open; a 21st active push subscription; a watch edit or removal at a stale `revision` or on a removed watch; cancelling an occurrence no longer pending; linking a removed watch |
+| 409 | `conflict` | A `commandId` reused with a different request; a decision that changed since `expectedRevision` or is no longer open; a `request` link with no open task, or meant for a task it would no longer bind to; snoozing a decision that is not open; a 21st active push subscription; a watch edit or removal at a stale `revision` or on a removed watch; cancelling an occurrence no longer pending; linking a removed watch, or revoking or restoring a thread link for one; revoking for a watch a kept link the thread already revoked |
 | 413 | `body-too-large` | A body over 64 KiB; for `POST /decisions/{decisionId}/answer`, over the structured-answer allowance (256 KiB of answers plus the command fields) |
 | 415 | `unsupported-media` | A body that is not JSON |
 | 503 | `redaction-limit` | Redaction exclusions past the installation bound |

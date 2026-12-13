@@ -280,6 +280,21 @@ export class AssistantClient {
     );
   }
 
+  /** Revokes one of the home thread's kept links for this watch only, or restores it. */
+  setWatchThreadLink(
+    watchId: string,
+    linkId: string,
+    action: "revoke" | "restore",
+    input: AssistantThreadCommand,
+    csrfToken: string,
+  ) {
+    return this.request(
+      assistantWatchResponseSchema,
+      `${assistantApiPrefix}/watches/${encodeURIComponent(watchId)}/thread-links/${encodeURIComponent(linkId)}/${action}`,
+      post(input, csrfToken),
+    );
+  }
+
   private async request<T>(
     schema: z.ZodType<T>,
     path: string,

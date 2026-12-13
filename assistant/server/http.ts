@@ -63,6 +63,10 @@ const WATCH_LINKS = new RegExp(
 const WATCH_REVOKE = new RegExp(
   `^${assistantApiPrefix}/watches/([^/]+)/context-links/([^/]+)/revoke$`,
 );
+/** One of the home thread's kept links, revoked or restored for one watch. */
+const WATCH_THREAD_LINK = new RegExp(
+  `^${assistantApiPrefix}/watches/([^/]+)/thread-links/([^/]+)/(revoke|restore)$`,
+);
 /** Push routes serve a signed-in browser only. */
 const PUSH_KEY = `${assistantApiPrefix}/push/key`;
 const PUSH_SUBSCRIPTIONS = `${assistantApiPrefix}/push/subscriptions`;
@@ -402,7 +406,8 @@ export class AssistantHttp {
       WATCH_REMOVE.test(path) ||
       WATCH_CANCEL.test(path) ||
       WATCH_LINKS.test(path) ||
-      WATCH_REVOKE.test(path)
+      WATCH_REVOKE.test(path) ||
+      WATCH_THREAD_LINK.test(path)
     )
       return { method: "POST", kind: "command", path };
     if (THREAD.test(path) || READS.has(path))
@@ -530,6 +535,19 @@ export class AssistantHttp {
         body: await watches.unlink(
           segment(watchRevoke[1]),
           segment(watchRevoke[2]),
+          body,
+          access,
+          authorized,
+        ),
+      };
+    const threadLink = WATCH_THREAD_LINK.exec(path);
+    if (threadLink)
+      return {
+        status: 200,
+        body: await watches.exclude(
+          segment(threadLink[1]),
+          segment(threadLink[2]),
+          threadLink[3] === "revoke",
           body,
           access,
           authorized,

@@ -518,7 +518,7 @@ test("a watch's quiet runs neither move its home thread's Inbox row nor add Toda
   );
 });
 
-test("a watch run gets its home thread, the wiki status and only its own live links", async (t) => {
+test("a watch run gets its home thread, the wiki status, the home thread's kept links and its own links, never a request link or another watch's", async (t) => {
   const s = await setup(t);
   const home = await s.thread("Watch supplier prices");
   const kept = await s.thread("Household budget");
@@ -526,17 +526,25 @@ test("a watch run gets its home thread, the wiki status and only its own live li
   const own = await s.thread("Price sources");
   const others = await s.thread("Other watch notes");
   // The home thread's own links: one kept for the thread, one for its open request.
+  const homeLinks: Record<string, string> = {};
   for (const [threadId, lifetime] of [
     [kept, "thread"],
     [requested, "request"],
-  ] as const)
-    assert.equal(
-      (await s.post(`/threads/${home}/context-links`, { threadId, lifetime }))
-        .status,
-      201,
+  ] as const) {
+    const response = await s.post(`/threads/${home}/context-links`, {
+      threadId,
+      lifetime,
+    });
+    assert.equal(response.status, 201);
+    const { thread } = assistantThreadResponseSchema.parse(
+      await response.json(),
     );
+    homeLinks[lifetime] = thread.context.links.find(
+      (l) => l.threadId === threadId,
+    )!.id;
+  }
   const watch = await s.create(home, 60, "Check supplier prices");
-  const other = await s.create(home, 180, "Check other things");
+  const other = await s.create(home, 600, "Check other things");
   const linked = await s.command(`/watches/${watch.id}/context-links`, {
     threadId: own,
   });
@@ -545,6 +553,10 @@ test("a watch run gets its home thread, the wiki status and only its own live li
   assert.deepEqual(
     [link?.threadId, link?.title, link?.usable],
     [own, "Price sources", true],
+  );
+  assert.deepEqual(
+    linked.watch!.context.inherited.map((l) => [l.threadId, l.excluded]),
+    [[kept, false]],
   );
   assert.equal(
     (
@@ -565,31 +577,122 @@ test("a watch run gets its home thread, the wiki status and only its own live li
   assert.match(prompt, /^<cab-context>\nWiki: none\./);
   assert.ok(quoted(prompt, home), "the home thread is quoted");
   assert.equal(quoted(prompt, home)?.lifetime, undefined);
+  assert.equal(quoted(prompt, kept)?.lifetime, "thread");
   assert.equal(quoted(prompt, own)?.lifetime, "watch");
-  assert.equal(quoted(prompt, kept), undefined);
   assert.equal(quoted(prompt, requested), undefined);
   assert.equal(quoted(prompt, others), undefined);
   s.f.runtime.reply(first.turn, "Prices unchanged.");
   await untilTaskWorkSettles(s.f, first.taskId);
 
-  // Revoked, the link is gone from the next run, and from the watch's read.
+  // Revoked for this watch only: its next run lacks it; the thread and the other watch keep it.
+  const keptPath = `/watches/${watch.id}/thread-links/${homeLinks.thread}`;
+  const excluded = await s.command(`${keptPath}/revoke`, {});
+  assert.equal(excluded.status, 200);
+  assert.deepEqual(
+    excluded.watch!.context.inherited.map((l) => [l.threadId, l.excluded]),
+    [[kept, true]],
+  );
+  assert.equal(
+    (
+      await s.command(
+        `/watches/${other.id}/thread-links/${homeLinks.request}/revoke`,
+        {},
+      )
+    ).status,
+    404,
+  );
+  const second = await s.occur(watch.id, hour);
+  const next = s.f.runtime.prompts[second.turn - 1]!;
+  assert.equal(quoted(next, kept), undefined);
+  assert.equal(quoted(next, own)?.lifetime, "watch");
+  s.f.runtime.reply(second.turn, "Prices unchanged.");
+  await untilTaskWorkSettles(s.f, second.taskId);
+  // The other watch runs once now, then pauses, so only this watch runs below.
+  s.f.db
+    .prepare("UPDATE watches SET nextDueAt = ? WHERE id = ?")
+    .run(s.now, other.id);
+  const otherRun = await s.occur(other.id, 0);
+  const otherPrompt = s.f.runtime.prompts[otherRun.turn - 1]!;
+  assert.equal(quoted(otherPrompt, kept)?.lifetime, "thread");
+  assert.equal(quoted(otherPrompt, others)?.lifetime, "watch");
+  assert.equal(quoted(otherPrompt, own), undefined);
+  s.f.runtime.reply(otherRun.turn, "Other things fine.");
+  await untilTaskWorkSettles(s.f, otherRun.taskId);
+  assert.equal(
+    (
+      await s.command(`/watches/${other.id}`, {
+        revision: (await s.watch(other.id)).revision,
+        state: "paused",
+      })
+    ).status,
+    200,
+  );
+  const turn = s.f.runtime.turns + 1;
+  assert.equal(
+    (await s.post(`/threads/${home}/messages`, { text: "Any news?" })).status,
+    201,
+  );
+  await until(() => s.f.runtime.turns === turn);
+  assert.equal(
+    quoted(s.f.runtime.prompts[turn - 1]!, kept)?.lifetime,
+    "thread",
+  );
+  s.f.runtime.reply(turn, "None.");
+  await until(
+    () =>
+      !s.f.db
+        .prepare("SELECT 1 FROM runs WHERE state IN ('queued','running')")
+        .get(),
+  );
+
+  // Restored, it reaches this watch's runs again; once the thread revokes it, no watch gets it.
+  const restored = await s.command(`${keptPath}/restore`, {});
+  assert.deepEqual(
+    restored.watch!.context.inherited.map((l) => [l.threadId, l.excluded]),
+    [[kept, false]],
+  );
+  const third = await s.occur(watch.id, 8 * hour);
+  assert.equal(
+    quoted(s.f.runtime.prompts[third.turn - 1]!, kept)?.lifetime,
+    "thread",
+  );
+  s.f.runtime.reply(third.turn, "Prices unchanged.");
+  await untilTaskWorkSettles(s.f, third.taskId);
+  assert.equal(
+    (
+      await s.post(
+        `/threads/${home}/context-links/${homeLinks.thread}/revoke`,
+        {},
+      )
+    ).status,
+    200,
+  );
+  assert.equal((await s.command(`${keptPath}/revoke`, {})).code, "conflict");
+  const fourth = await s.occur(watch.id, hour);
+  const last = s.f.runtime.prompts[fourth.turn - 1]!;
+  assert.equal(quoted(last, kept), undefined);
+  assert.deepEqual((await s.watch(watch.id)).context.inherited, []);
+  s.f.runtime.reply(fourth.turn, "Prices unchanged.");
+  await untilTaskWorkSettles(s.f, fourth.taskId);
+
+  // Revoked, the watch's own link is gone from the next run, and from the watch's read.
   const revoked = await s.command(
     `/watches/${watch.id}/context-links/${link!.id}/revoke`,
     {},
   );
   assert.deepEqual(revoked.watch?.context.links, []);
-  const second = await s.occur(watch.id, hour);
-  const next = s.f.runtime.prompts[second.turn - 1]!;
-  assert.equal(quoted(next, own), undefined);
-  assert.match(next, /Threads: only this request's own thread is available/);
+  const fifth = await s.occur(watch.id, hour);
+  const after = s.f.runtime.prompts[fifth.turn - 1]!;
+  assert.equal(quoted(after, own), undefined);
+  assert.match(after, /Threads: only this request's own thread is available/);
 });
-
 test("a database from before watches gains them on open, keeping what it held", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "cab-watch-migration-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const file = join(dir, "assistant.sqlite");
   const old = openDatabase(file);
-  old.exec(`DROP TABLE watch_context_links; DROP TABLE watch_occurrences; DROP TABLE watches;
+  old.exec(`DROP TABLE watch_link_exclusions; DROP TABLE watch_context_links;
+    DROP TABLE watch_occurrences; DROP TABLE watches;
     INSERT INTO threads (id, title, createdAt) VALUES ('${randomUUID()}', 'Kept', 1);
     PRAGMA user_version = 3;`);
   old.close();

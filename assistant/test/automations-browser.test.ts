@@ -438,3 +438,48 @@ test("a thread names its watch runs apart from its requests, and a request link 
     [first?.id],
   );
 });
+
+test("a watch lists the threads its home thread keeps, and removes one for itself only, then restores it", async (t, browser) => {
+  const { f, web, page } = await signedInPage(t, browser);
+  const home = await start(f, "Watch the supplier invoices");
+  const budget = await start(f, "Household budget");
+  await f.service.assistant.link(
+    home,
+    { commandId: randomUUID(), threadId: budget, lifetime: "thread" },
+    f.service.access(),
+    () => {},
+  );
+  const { response } = await f.service.watches.create(
+    {
+      commandId: randomUUID(),
+      homeThreadId: home,
+      instruction: "Check the invoices",
+      intervalMinutes: 60,
+    },
+    f.service.access(),
+    () => {},
+  );
+  await page.goto(`${web.origin}/automations/${response.watch.id}`);
+  const inherited = page
+    .getByRole("list", { name: "Threads from the home thread" })
+    .getByRole("listitem");
+  await inherited.getByText("Kept by the home thread").waitFor();
+  await inherited
+    .getByRole("button", { name: "Remove Household budget for this watch" })
+    .click();
+  await inherited.getByText("Removed for this watch").waitFor();
+  await inherited
+    .getByRole("button", { name: "Restore Household budget for this watch" })
+    .click();
+  await inherited.getByText("Kept by the home thread").waitFor();
+  assert.equal(
+    (
+      f.db
+        .prepare(
+          "SELECT count(*) AS n FROM watch_link_exclusions WHERE restoredAt IS NOT NULL",
+        )
+        .get() as { n: number }
+    ).n,
+    1,
+  );
+});

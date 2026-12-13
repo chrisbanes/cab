@@ -467,7 +467,26 @@ export const assistantWatchResponseSchema = z
               status: z.enum(["not-configured", "available", "unavailable"]),
             })
             .strict(),
-          /** Live links only: unrevoked. */
+          /**
+           * The home thread's live kept links, which its runs get unless revoked for this watch
+           * (`excluded`).
+           */
+          inherited: z.array(
+            z
+              .object({
+                id: uuid,
+                threadId: uuid,
+                title: z.string().min(1).max(512).nullable(),
+                createdAt: timestamp,
+                usable: z.boolean(),
+                reason: z
+                  .enum(["redaction-unavailable", "too-large"])
+                  .optional(),
+                excluded: z.boolean(),
+              })
+              .strict(),
+          ),
+          /** Links kept for this watch's runs only; live ones: unrevoked. */
           links: z.array(
             z
               .object({

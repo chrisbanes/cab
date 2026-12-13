@@ -185,7 +185,16 @@ const migrations: readonly string[] = [
     createdAt INTEGER NOT NULL,
     revokedAt INTEGER
   );
-  CREATE INDEX watch_context_links_watch ON watch_context_links(watchId);`,
+  CREATE INDEX watch_context_links_watch ON watch_context_links(watchId);
+  -- A home thread's kept link revoked for one watch's runs only; a restored one is kept for audit.
+  CREATE TABLE watch_link_exclusions (
+    id TEXT PRIMARY KEY,
+    watchId TEXT NOT NULL REFERENCES watches(id),
+    linkId TEXT NOT NULL REFERENCES context_links(id),
+    createdAt INTEGER NOT NULL,
+    restoredAt INTEGER
+  );
+  CREATE INDEX watch_link_exclusions_watch ON watch_link_exclusions(watchId);`,
 ];
 
 /** The newest schema this build writes. */

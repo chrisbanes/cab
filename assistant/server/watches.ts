@@ -25,7 +25,7 @@ import {
   assistantWatchResponseSchema,
   assistantWatchUpdateSchema,
 } from "./contracts.js";
-import { watchLinks } from "./context.js";
+import { inheritedLinks, watchLinks } from "./context.js";
 import { type Database, transaction } from "./db.js";
 import { sanitizeText } from "./redaction.js";
 import { owedAnswers, type Runner } from "./runner.js";
@@ -285,30 +285,43 @@ export class Watches {
     access: AssistantAccess,
   ): Promise<AssistantWatchResponse> {
     const row = this.row(watchId);
-    const links = watchLinks(this.db, watchId);
     const watch = await this.shownWatch(row, access);
+    const shownLink = async (
+      link: { id: string; targetThreadId: string; createdAt: number },
+      lifetime: "thread" | "watch",
+    ) => {
+      const target = await this.options.assistant.linkedThread(
+        link.targetThreadId,
+        lifetime,
+        access,
+      );
+      return {
+        id: link.id,
+        threadId: link.targetThreadId,
+        title: target.title,
+        createdAt: link.createdAt,
+        usable: !target.withheld,
+        ...(target.withheld ? { reason: target.withheld } : {}),
+      };
+    };
     return validated(assistantWatchResponseSchema, {
       apiVersion: assistantApiVersion,
       watch: {
         ...watch,
         context: {
           wiki: { status: this.options.runner.wiki().status },
+          inherited: await Promise.all(
+            inheritedLinks(this.db, watchId, row.homeThreadId).map(
+              async (link) => ({
+                ...(await shownLink(link, "thread")),
+                excluded: link.excluded,
+              }),
+            ),
+          ),
           links: await Promise.all(
-            links.map(async (link) => {
-              const target = await this.options.assistant.linkedThread(
-                link.targetThreadId,
-                "watch",
-                access,
-              );
-              return {
-                id: link.id,
-                threadId: link.targetThreadId,
-                title: target.title,
-                createdAt: link.createdAt,
-                usable: !target.withheld,
-                ...(target.withheld ? { reason: target.withheld } : {}),
-              };
-            }),
+            watchLinks(this.db, watchId).map((link) =>
+              shownLink(link, "watch"),
+            ),
           ),
         },
       },
@@ -564,6 +577,69 @@ export class Watches {
             "UPDATE watch_context_links SET revokedAt = ? WHERE id = ? AND revokedAt IS NULL",
           )
           .run(this.options.now(), linkId);
+        return { linkId };
+      },
+    );
+    return this.shown(watchId, access);
+  }
+
+  /**
+   * Revokes one of the home thread's kept links for this watch's runs only (`excluded`), or
+   * undoes that: the thread and other watches keep it either way. The exclusion is kept for
+   * audit once undone.
+   */
+  async exclude(
+    watchId: string,
+    linkId: string,
+    excluded: boolean,
+    input: unknown,
+    access: AssistantAccess,
+    authorized: () => void,
+  ): Promise<AssistantWatchResponse> {
+    const request = assistantThreadCommandSchema.parse(input);
+    receipted(
+      this.db,
+      this.options.now,
+      request.commandId,
+      {
+        watchId,
+        linkId,
+        action: excluded ? "watch-exclude" : "watch-restore",
+        request,
+      },
+      authorized,
+      () => {
+        const watch = this.row(watchId);
+        if (watch.state === "removed") throw new ApiError(409, "conflict");
+        const link = this.db
+          .prepare(
+            "SELECT revokedAt FROM context_links WHERE id = ? AND threadId = ? AND lifetime = 'thread'",
+          )
+          .get(linkId, watch.homeThreadId) as
+          | { revokedAt: number | null }
+          | undefined;
+        if (!link) throw new ApiError(404, "not-found");
+        const now = this.options.now();
+        const live = this.db
+          .prepare(
+            "SELECT 1 FROM watch_link_exclusions WHERE watchId = ? AND linkId = ? AND restoredAt IS NULL",
+          )
+          .get(watchId, linkId);
+        if (excluded) {
+          // The thread revoked it: there is nothing left for this watch to revoke.
+          if (link.revokedAt !== null) throw new ApiError(409, "conflict");
+          if (!live)
+            this.db
+              .prepare(
+                "INSERT INTO watch_link_exclusions (id, watchId, linkId, createdAt, restoredAt) VALUES (?, ?, ?, ?, NULL)",
+              )
+              .run(randomUUID(), watchId, linkId, now);
+        } else
+          this.db
+            .prepare(
+              "UPDATE watch_link_exclusions SET restoredAt = ? WHERE watchId = ? AND linkId = ? AND restoredAt IS NULL",
+            )
+            .run(now, watchId, linkId);
         return { linkId };
       },
     );

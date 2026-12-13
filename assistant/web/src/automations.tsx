@@ -683,6 +683,21 @@ export function WatchDetail({
             "Couldn't remove the thread.",
           )
         }
+        onThreadLink={(linkId, action) =>
+          command.run(
+            (commandId) =>
+              client.setWatchThreadLink(
+                watch.id,
+                linkId,
+                action,
+                { commandId },
+                session.csrfToken,
+              ),
+            action === "revoke"
+              ? "Couldn't remove the thread for this watch."
+              : "Couldn't restore the thread.",
+          )
+        }
       />
     </>
   );
@@ -853,6 +868,7 @@ function WatchContext({
   busy,
   onLink,
   onRevoke,
+  onThreadLink,
 }: {
   client: AssistantClient;
   session: Session;
@@ -860,6 +876,7 @@ function WatchContext({
   busy: boolean;
   onLink: (threadId: string) => void;
   onRevoke: (linkId: string) => void;
+  onThreadLink: (linkId: string, action: "revoke" | "restore") => void;
 }) {
   const loader = useCallback(
     (signal: AbortSignal) => client.readInbox(signal),
@@ -870,8 +887,20 @@ function WatchContext({
     loader,
   );
   const [target, setTarget] = useState("");
-  const { links, wiki } = watch.context;
-  const linked = new Set(links.map((link) => link.threadId));
+  const { inherited, links, wiki } = watch.context;
+  const linked = new Set([
+    ...links.map((link) => link.threadId),
+    ...inherited.filter((l) => !l.excluded).map((l) => l.threadId),
+  ]);
+  const shared = inherited.some((l) => !l.excluded) || links.length > 0;
+  const unusable = (link: { usable: boolean; reason?: string | undefined }) =>
+    !link.usable && (
+      <span className="metadata muted">
+        {link.reason === "too-large"
+          ? "Not shared: its latest message is too large to include."
+          : "Not shared: cab can't redact it safely."}
+      </span>
+    );
   const choices = (inbox.data?.rows ?? []).filter(
     (row) => row.threadId !== watch.homeThreadId && !linked.has(row.threadId),
   );
@@ -879,12 +908,41 @@ function WatchContext({
     <section className="thread-context" aria-labelledby="watch-context">
       <h2 id="watch-context">Context</h2>
       <p className="body muted">
-        {links.length
+        {shared
           ? "Each run uses its home thread and the threads below."
           : "Each run uses only its home thread."}{" "}
-        {wikiLabels[wiki.status]} The home thread's own linked threads aren't
-        shared with this watch.
+        {wikiLabels[wiki.status]} Threads the home thread keeps are shared
+        unless removed for this watch; threads linked for one request never are.
       </p>
+      {inherited.length > 0 && (
+        <ul className="context-links" aria-label="Threads from the home thread">
+          {inherited.map((link) => (
+            <li key={link.id} className="context-link">
+              <a className="body" href={`/threads/${link.threadId}`}>
+                {link.title ?? "Title withheld"}
+              </a>
+              <StatusBadge>
+                {link.excluded
+                  ? "Removed for this watch"
+                  : "Kept by the home thread"}
+              </StatusBadge>
+              {!link.excluded && unusable(link)}
+              {watch.state !== "removed" && (
+                <Button
+                  variant="secondary"
+                  disabled={busy}
+                  aria-label={`${link.excluded ? "Restore" : "Remove"} ${link.title ?? "linked thread"} for this watch`}
+                  onClick={() =>
+                    onThreadLink(link.id, link.excluded ? "restore" : "revoke")
+                  }
+                >
+                  {link.excluded ? "Restore" : "Remove for this watch"}
+                </Button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
       {links.length > 0 && (
         <ul className="context-links" aria-label="Threads for this watch">
           {links.map((link) => (
@@ -893,13 +951,7 @@ function WatchContext({
                 {link.title ?? "Title withheld"}
               </a>
               <StatusBadge>Kept for this watch</StatusBadge>
-              {!link.usable && (
-                <span className="metadata muted">
-                  {link.reason === "too-large"
-                    ? "Not shared: its latest message is too large to include."
-                    : "Not shared: cab can't redact it safely."}
-                </span>
-              )}
+              {unusable(link)}
               <Button
                 variant="secondary"
                 disabled={busy}
