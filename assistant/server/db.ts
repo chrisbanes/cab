@@ -69,16 +69,20 @@ const migrations: readonly string[] = [
     prompt TEXT,
     form TEXT,
     request TEXT,
+    -- native: the runtime's item for the request, so a retransmission is the same question.
+    requestItemId TEXT,
     status TEXT NOT NULL CHECK(status IN ('open','answered','cancelled')),
     answers TEXT,
     revision INTEGER NOT NULL CHECK(revision > 0),
-    -- The run that carried a plain or form answer to the agent; null until one does.
+    -- The run carrying a plain or form answer to the agent. The answer is owed again while
+    -- that run failed before its turn started (its turnId is null).
     deliveredRunId TEXT,
     createdAt INTEGER NOT NULL,
     answeredAt INTEGER,
     dismissedAt INTEGER,
     cancelledAt INTEGER,
-    CHECK ((status = 'answered') = (answers IS NOT NULL AND answeredAt IS NOT NULL))
+    CHECK ((status = 'answered') = (answers IS NOT NULL AND answeredAt IS NOT NULL)),
+    UNIQUE (runId, requestItemId)
   );
   CREATE INDEX questions_task ON questions(taskId);
   CREATE TABLE receipts (

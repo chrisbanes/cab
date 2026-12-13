@@ -1,7 +1,7 @@
-import type { QuestionForm } from "../server/questions.js";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { readFileSync } from "node:fs";
+import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type TestContext, test } from "node:test";
@@ -11,6 +11,7 @@ import { type Browser, chromium, type Page } from "playwright";
 import { PasswordAuth } from "../server/auth.js";
 import { AssistantHttp } from "../server/http.js";
 import type {
+  QuestionForm,
   StructuredQuestionAnswers,
   StructuredQuestionSet,
 } from "../server/questions.js";
@@ -45,6 +46,8 @@ interface FakeTurn {
 /** A runtime whose turns the test drives: it says things, asks questions and ends turns. */
 export class FakeRuntime implements Runtime {
   readonly prompts: string[] = [];
+  /** Fails the next turn before it starts, as a runtime that cannot launch does. */
+  refuseNext = false;
   private readonly started: FakeTurn[] = [];
 
   get turns(): number {
@@ -52,6 +55,10 @@ export class FakeRuntime implements Runtime {
   }
 
   runTurn(input: TurnInput, hooks: TurnHooks): Promise<TurnOutcome> {
+    if (this.refuseNext) {
+      this.refuseNext = false;
+      return Promise.reject(new Error("Runtime could not start"));
+    }
     return new Promise((settle) => {
       const turn = {
         input,
@@ -98,14 +105,23 @@ export class FakeRuntime implements Runtime {
     return this.turn(turn).hooks.ask(args);
   }
 
-  /** The runtime asks a native question during the turn; resolves with the delivered answer. */
+  /**
+   * The runtime asks a native question during the turn; resolves with the delivered answer, or
+   * the error that released the turn without one. Reusing `itemId` retransmits the request.
+   */
   native(
     turn: number,
     questions: StructuredQuestionSet,
+    itemId: string = randomUUID(),
   ): Promise<StructuredQuestionAnswers | Error> {
     return this.turn(turn)
-      .hooks.native({ itemId: randomUUID(), questions })
+      .hooks.native({ itemId, questions })
       .catch((error: Error) => error);
+  }
+
+  /** The runtime resolves a native request itself. */
+  nativeResolved(turn: number, itemId: string): void {
+    this.turn(turn).hooks.nativeResolved(itemId);
   }
 }
 
@@ -306,3 +322,77 @@ export const choiceForm: QuestionForm = {
     },
   ],
 };
+
+/**
+ * A scripted Codex App Server for `CodexRuntime`: `script` is module code run after these
+ * helpers. `on(method, handler)` handles a request or notification from cab (a reply to a
+ * server request is `response:<id>`), `send(message)` writes one, and initialize and
+ * thread/start answer by default. Every line cab sends is kept for `received()`.
+ */
+export async function fakeCodex(t: Pick<TestContext, "after">, script: string) {
+  const dir = await mkdtemp(join(tmpdir(), "cab-fake-codex-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const log = join(dir, "received.jsonl");
+  const executable = join(dir, "codex.mjs");
+  await writeFile(log, "");
+  await writeFile(
+    executable,
+    `#!${process.execPath}
+import { appendFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+const send = (message) => process.stdout.write(JSON.stringify(message) + "\\n");
+const handlers = new Map();
+const on = (method, handler) => handlers.set(method, handler);
+on("initialize", (m) => send({ id: m.id, result: {} }));
+on("thread/start", (m) => send({ id: m.id, result: { thread: { id: "thread-1" } } }));
+createInterface({ input: process.stdin }).on("line", (line) => {
+  appendFileSync(${JSON.stringify(log)}, line + "\\n");
+  const message = JSON.parse(line);
+  handlers.get(message.method ?? \`response:\${message.id}\`)?.(message);
+});
+${script}
+`,
+  );
+  await chmod(executable, 0o755);
+  return {
+    executable,
+    received: (): { id?: unknown; method?: string; [key: string]: unknown }[] =>
+      readFileSync(log, "utf8")
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => JSON.parse(line)),
+  };
+}
+
+/** Hooks that record what a runtime reports; `native` waits for `answerNative`. */
+export function recordingHooks() {
+  const recorded = {
+    started: [] as { sessionId: string; turnId: string }[],
+    items: [] as Parameters<TurnHooks["item"]>[0][],
+    asked: [] as unknown[],
+    natives: [] as {
+      itemId: string;
+      answer: (a: StructuredQuestionAnswers) => void;
+      release: () => void;
+    }[],
+    resolved: [] as string[],
+  };
+  const hooks: TurnHooks = {
+    started: (at) => void recorded.started.push(at),
+    item: (item) => void recorded.items.push(item),
+    ask: (args) => {
+      recorded.asked.push(args);
+      return { text: "Question recorded.", success: true };
+    },
+    native: ({ itemId }) =>
+      new Promise((resolve, reject) =>
+        recorded.natives.push({
+          itemId,
+          answer: resolve,
+          release: () => reject(new Error("Dismissed")),
+        }),
+      ),
+    nativeResolved: (itemId) => void recorded.resolved.push(itemId),
+  };
+  return { hooks, recorded };
+}

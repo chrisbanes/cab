@@ -859,3 +859,45 @@ test("a decision withdrawn because its work stopped refuses an answer", async (t
   assert.equal((await shown())?.status, "withdrawn");
   assert.deepEqual(await code(await answer()), [409, "conflict"]);
 });
+
+test("an answer retried with its questions in another order is the same request", async (t) => {
+  const setup = await started(t);
+  const { client } = setup;
+  const trip = {
+    form: {
+      version: 1,
+      questions: ["outbound", "return"].map((id) => ({
+        id,
+        kind: "free-text",
+        label: `Which ${id} train?`,
+        required: true,
+      })),
+    },
+  };
+  await askedTwice(setup, { more: [["trip", trip]] });
+  const decision = (await read.today(client)).decisions.find(
+    (d) => d.form?.questions.length === 2,
+  );
+  assert.ok(decision);
+  const path = `${api}/decisions/${decision.id}/answer`,
+    commandId = randomUUID(),
+    outbound = { optionIds: [], text: "The 9:15" },
+    back = { optionIds: [], text: "The 17:40" };
+  const answered = await decided(
+    await client.post(path, {
+      commandId,
+      expectedRevision: decision.revision,
+      answers: { outbound, return: back },
+    }),
+  );
+  assert.deepEqual(
+    await decided(
+      await client.post(path, {
+        commandId,
+        expectedRevision: decision.revision,
+        answers: { return: back, outbound },
+      }),
+    ),
+    answered,
+  );
+});

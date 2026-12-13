@@ -1,10 +1,13 @@
 #!/usr/bin/env node
 import { readFileSync } from "node:fs";
+import { mkdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { PasswordAuth } from "./auth.js";
+import { CredentialStore } from "./credentials.js";
+import { openDatabase } from "./db.js";
 import { AssistantHttp } from "./http.js";
 import { AssistantService } from "./service.js";
 
@@ -55,29 +58,32 @@ async function main(argv: string[]): Promise<number> {
     values["data-dir"] ?? join(homedir(), ".cab-assistant"),
   );
   const [command, action] = positionals;
+  // Maintenance commands touch only what they change: never the runner or its recovery,
+  // so they are safe while `serve` runs.
   if (command === "password") {
-    const service = await AssistantService.open({ dataDir });
-    await service.close();
+    await mkdir(dataDir, { recursive: true, mode: 0o700 });
     await PasswordAuth.initialize(join(dataDir, "auth.json"), await stdin());
     console.log("Password set.");
     return 0;
   }
   if (command === "credential" && (action === "issue" || action === "revoke")) {
-    const service = await AssistantService.open({ dataDir });
+    await mkdir(dataDir, { recursive: true, mode: 0o700 });
+    const db = openDatabase(join(dataDir, "assistant.sqlite"));
     try {
+      const credentials = new CredentialStore(db);
       if (action === "issue") {
-        const issued = service.credentials.issue({
+        const issued = credentials.issue({
           name: values.name,
           scope: values.scope,
         });
         console.log(issued.token);
-      } else if (!service.credentials.revoke(values.id ?? "")) {
+      } else if (!credentials.revoke(values.id ?? "")) {
         console.error("No such credential.");
         return 1;
       }
       return 0;
     } finally {
-      await service.close();
+      db.close();
     }
   }
   if (command === "serve") {

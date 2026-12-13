@@ -104,17 +104,15 @@ export class Assistant {
   /**
    * Starts a thread with one task. The command id keys the thread, its first message and its
    * task in one transaction, so a replay returns the same thread and a crash leaves everything
-   * or nothing. Every write happens before the first await, so callers check authority
-   * immediately before calling.
+   * or nothing. `authorized` checks the caller's authority inside that write transaction.
    */
   async start(
     input: unknown,
     access: AssistantAccess,
+    authorized: () => void = () => {},
   ): Promise<{ created: boolean; response: AssistantThreadResponse }> {
     const { commandId, text } = assistantThreadStartSchema.parse(input);
-    const payloadHash = createHash("sha256")
-      .update(JSON.stringify({ text }))
-      .digest("hex");
+    const payloadHash = digest({ text });
     const prior = this.db
       .prepare("SELECT threadId, payloadHash FROM messages WHERE commandId = ?")
       .get(commandId) as { threadId: string; payloadHash: string } | undefined;
@@ -135,6 +133,7 @@ export class Assistant {
           ? text
           : "Thread request";
     transaction(this.db, () => {
+      authorized();
       this.db
         .prepare("INSERT INTO threads (id, title, createdAt) VALUES (?, ?, ?)")
         .run(threadId, title, now);
@@ -298,27 +297,31 @@ export class Assistant {
       located,
       await access.exclusions(located.taskId),
     );
-    authorized();
-    // Nothing awaits from here to the answer's write, so no other command or revocation lands between.
-    const applied = this.command(decisionId, "answer", request, () => {
-      // An answer the operator could not see is refused.
-      if (!shown.form) throw new ApiError(403, "forbidden");
-      validateQuestionAnswers(shown.form, request.answers);
-      if (shown.source === "plain" && !request.answers.answer?.text.trim())
-        throw new ApiError(400, "invalid-input");
-      // The recorded answers carry the revision; the native turn gets them once committed.
-      return (revision) =>
-        this.db
-          .prepare(
-            "UPDATE questions SET status = 'answered', answers = ?, answeredAt = ?, revision = revision + 1 WHERE id = ? AND status = 'open' AND dismissedAt IS NULL AND revision = ?",
-          )
-          .run(
-            JSON.stringify(request.answers),
-            this.now(),
-            decisionId,
-            revision,
-          );
-    });
+    const applied = this.command(
+      decisionId,
+      "answer",
+      request,
+      authorized,
+      () => {
+        // An answer the operator could not see is refused.
+        if (!shown.form) throw new ApiError(403, "forbidden");
+        validateQuestionAnswers(shown.form, request.answers);
+        if (shown.source === "plain" && !request.answers.answer?.text.trim())
+          throw new ApiError(400, "invalid-input");
+        // The recorded answers carry the revision; the native turn gets them once committed.
+        return (revision) =>
+          this.db
+            .prepare(
+              "UPDATE questions SET status = 'answered', answers = ?, answeredAt = ?, revision = revision + 1 WHERE id = ? AND status = 'open' AND dismissedAt IS NULL AND revision = ?",
+            )
+            .run(
+              JSON.stringify(request.answers),
+              this.now(),
+              decisionId,
+              revision,
+            );
+      },
+    );
     if (applied)
       try {
         if (shown.source === "native")
@@ -342,11 +345,11 @@ export class Assistant {
     authorized: () => void,
   ): Promise<AssistantDecisionResponse> {
     const request = assistantDecisionDismissSchema.parse(input);
-    authorized();
-    this.command(
+    const applied = this.command(
       decisionId,
       "dismiss",
       request,
+      authorized,
       () => (revision) =>
         this.db
           .prepare(
@@ -354,6 +357,8 @@ export class Assistant {
           )
           .run(this.now(), decisionId, revision),
     );
+    // A native turn waiting on it goes on without an answer.
+    if (applied) this.runner.releaseNative(decisionId);
     return this.disposed(decisionId, access);
   }
 
@@ -361,18 +366,20 @@ export class Assistant {
    * Binds `commandId` to the whole request and applies its effect in one transaction, so a replay
    * repeats nothing. A changed request under the key, a key another command used, or a decision
    * not open at `expectedRevision` conflicts. `prepare` runs only for a fresh command: it checks
-   * the request and returns the effect. Returns whether the effect was applied now.
+   * the request and returns the effect. `authorized` checks the caller's authority inside the
+   * write transaction, so no revocation commits between the check and the write. Returns
+   * whether the effect was applied now.
    */
   private command(
     decisionId: string,
     action: "answer" | "dismiss",
     request: { commandId: string; expectedRevision: number },
+    authorized: () => void,
     prepare: () => (revision: number) => { changes: number | bigint },
   ): boolean {
-    const payloadHash = createHash("sha256")
-      .update(JSON.stringify({ decisionId, action, request }))
-      .digest("hex");
+    const payloadHash = digest({ decisionId, action, request });
     return transaction(this.db, () => {
+      authorized();
       const prior = this.db
         .prepare("SELECT payloadHash, result FROM receipts WHERE commandId = ?")
         .get(request.commandId) as
@@ -622,4 +629,20 @@ function validated<T>(
   const parsed = schema.safeParse(value);
   if (!parsed.success) throw new Error("Assistant response failed validation");
   return parsed.data as T;
+}
+
+/** A digest of `value` independent of key order, so a retry with reordered keys is the same request. */
+function digest(value: unknown): string {
+  return createHash("sha256").update(canonical(value)).digest("hex");
+}
+
+function canonical(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
+  if (value && typeof value === "object")
+    return `{${Object.entries(value)
+      .filter(([, field]) => field !== undefined)
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(([key, field]) => `${JSON.stringify(key)}:${canonical(field)}`)
+      .join(",")}}`;
+  return JSON.stringify(value);
 }

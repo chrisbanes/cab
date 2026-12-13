@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
@@ -55,21 +55,38 @@ export class AssistantService {
       dataDir: options.dataDir,
       agent: () => this.config()?.agent,
       secrets: () => this.config()?.secrets ?? {},
+      exclusions: () => {
+        try {
+          return this.exclusions();
+        } catch {
+          return undefined;
+        }
+      },
       runtime: (name) => this.runtime(name),
       ...(options.now ? { now: options.now } : {}),
     });
     this.assistant = new Assistant(db, this.runner, options.now);
   }
 
-  /** Opens the data directory and recovers: in-flight runs failed, finished replies recorded. */
+  /**
+   * Opens the data directory as its only service and recovers: in-flight runs failed, finished
+   * replies recorded. Maintenance commands open the database alone and never run this.
+   */
   static async open(options: ServiceOptions): Promise<AssistantService> {
     await mkdir(options.dataDir, { recursive: true, mode: 0o700 });
-    const service = new AssistantService(
-      openDatabase(join(options.dataDir, "assistant.sqlite")),
-      options,
-    );
-    service.runner.recover();
-    return service;
+    const lock = join(options.dataDir, "service.lock");
+    acquire(lock);
+    try {
+      const service = new AssistantService(
+        openDatabase(join(options.dataDir, "assistant.sqlite")),
+        options,
+      );
+      service.runner.recover();
+      return service;
+    } catch (error) {
+      release(lock);
+      throw error;
+    }
   }
 
   /** The current configuration, or undefined when `config.json` is unreadable or invalid. */
@@ -91,25 +108,25 @@ export class AssistantService {
 
   /** What every operation reads exclusions through: the configured secret values. */
   access(): AssistantAccess {
-    return {
-      exclusions: async () => {
-        const config = this.config();
-        if (!config) return undefined;
-        const values = [
-          ...new Set(Object.values(config.secrets ?? {}).filter(Boolean)),
-        ];
-        // A value past the per-value bound withholds text rather than failing the read.
-        if (
-          values.some(
-            (v) => Buffer.byteLength(v) > redactionExclusionLimits.valueBytes,
-          )
-        )
-          return undefined;
-        if (!withinRedactionLimits(values))
-          throw new ApiError(503, "redaction-limit");
-        return values;
-      },
-    };
+    return { exclusions: async () => this.exclusions() };
+  }
+
+  private exclusions(): string[] | undefined {
+    const config = this.config();
+    if (!config) return undefined;
+    const values = [
+      ...new Set(Object.values(config.secrets ?? {}).filter(Boolean)),
+    ];
+    // A value past the per-value bound withholds text rather than failing the read.
+    if (
+      values.some(
+        (v) => Buffer.byteLength(v) > redactionExclusionLimits.valueBytes,
+      )
+    )
+      return undefined;
+    if (!withinRedactionLimits(values))
+      throw new ApiError(503, "redaction-limit");
+    return values;
   }
 
   async close(): Promise<void> {
@@ -120,6 +137,7 @@ export class AssistantService {
     );
     await stopping;
     this.db.close();
+    release(join(this.options.dataDir, "service.lock"));
   }
 
   private runtime(name: Agent["runtime"]): Runtime {
@@ -131,5 +149,40 @@ export class AssistantService {
       this.runtimes.set(name, runtime);
     }
     return runtime;
+  }
+}
+
+/** Takes `file` for this process, replacing a lock whose process has exited. */
+function acquire(file: string): void {
+  for (;;) {
+    try {
+      writeFileSync(file, String(process.pid), { flag: "wx", mode: 0o600 });
+      return;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    }
+    const pid = Number(readFileSync(file, "utf8"));
+    if (Number.isInteger(pid) && pid > 0 && alive(pid))
+      throw new Error(
+        `Another cab-assistant (pid ${pid}) is serving this data directory`,
+      );
+    rmSync(file, { force: true });
+  }
+}
+
+function release(file: string): void {
+  try {
+    if (readFileSync(file, "utf8") === String(process.pid)) rmSync(file);
+  } catch {
+    // Already gone.
+  }
+}
+
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
   }
 }

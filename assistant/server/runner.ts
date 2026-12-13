@@ -3,14 +3,25 @@ import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { type Database, transaction } from "./db.js";
 import {
+  nativeQuestionAnswers,
+  nativeQuestionForm,
   type QuestionAnswers,
   type QuestionForm,
+  questionAnswersSchema,
   questionFormSchema,
   questionToolArgumentsSchema,
   questionToolRefusal,
   type StructuredQuestionAnswers,
+  structuredQuestionSetSchema,
 } from "./questions.js";
-import type { Agent, Runtime, TurnHooks, TurnOutcome } from "./runtime.js";
+import { sanitizeText } from "./redaction.js";
+import type {
+  Agent,
+  Runtime,
+  TurnHooks,
+  TurnItem,
+  TurnOutcome,
+} from "./runtime.js";
 
 export interface RunnerOptions {
   db: Database;
@@ -20,14 +31,19 @@ export interface RunnerOptions {
   agent: () => Agent | undefined;
   /** Secret values passed to the agent as environment variables. */
   secrets: () => Readonly<Record<string, string>>;
+  /** The values redacted from agent text as it is captured; undefined when unavailable. */
+  exclusions: () => readonly string[] | undefined;
   runtime: (name: Agent["runtime"]) => Runtime;
   now?: () => number;
 }
 
+/** The turn waiting on a native question; a retransmitted request adds a waiter. */
 interface NativeWaiter {
   runId: string;
-  resolve: (answers: StructuredQuestionAnswers) => void;
-  reject: (error: Error) => void;
+  waiters: {
+    resolve: (answers: StructuredQuestionAnswers) => void;
+    reject: (error: Error) => void;
+  }[];
 }
 
 /**
@@ -82,10 +98,18 @@ export class Runner {
 
   /** Hands a recorded native answer to the turn waiting for it. */
   deliverNative(questionId: string, answers: StructuredQuestionAnswers): void {
-    const waiter = this.natives.get(questionId);
-    if (!waiter) throw new Error("Native question is no longer waiting");
+    const native = this.natives.get(questionId);
+    if (!native) throw new Error("Native question is no longer waiting");
     this.natives.delete(questionId);
-    waiter.resolve(answers);
+    for (const waiter of native.waiters) waiter.resolve(answers);
+  }
+
+  /** Lets the turn waiting on a native question go on without an answer, as a dismissal does. */
+  releaseNative(questionId: string, reason = "Dismissed"): void {
+    const native = this.natives.get(questionId);
+    this.natives.delete(questionId);
+    for (const waiter of native?.waiters ?? [])
+      waiter.reject(new Error(reason));
   }
 
   /**
@@ -126,7 +150,8 @@ export class Runner {
         answered = (
           this.db
             .prepare(
-              "SELECT id, kind, prompt, form, answers FROM questions WHERE taskId = ? AND kind != 'native' AND status = 'answered' AND deliveredRunId IS NULL ORDER BY createdAt, rowid",
+              // Owed: never carried, or carried by a run that failed before its turn started.
+              "SELECT id, kind, prompt, form, answers FROM questions WHERE taskId = ? AND kind != 'native' AND status = 'answered' AND (deliveredRunId IS NULL OR deliveredRunId IN (SELECT id FROM runs WHERE state = 'failed' AND turnId IS NULL)) ORDER BY createdAt, rowid",
             )
             .all(taskId) as {
             id: string;
@@ -141,7 +166,7 @@ export class Runner {
             row.form === null
               ? plainForm(row.prompt ?? "")
               : questionFormSchema.parse(JSON.parse(row.form)),
-            JSON.parse(row.answers) as QuestionAnswers,
+            questionAnswersSchema.parse(JSON.parse(row.answers)),
           ),
         }));
         if (!answered.length) return undefined;
@@ -169,10 +194,8 @@ export class Runner {
   /** Stops starting turns and waits for runs in flight; the caller then stops the runtimes. */
   async stop(): Promise<void> {
     this.stopped = true;
-    for (const [id, waiter] of this.natives) {
-      this.natives.delete(id);
-      waiter.reject(new Error("Service stopped"));
-    }
+    for (const id of [...this.natives.keys()])
+      this.releaseNative(id, "Service stopped");
     await Promise.allSettled([...this.running]);
   }
 
@@ -209,11 +232,8 @@ export class Runner {
     } catch {
       outcome = "failed";
     }
-    for (const [id, waiter] of this.natives)
-      if (waiter.runId === runId) {
-        this.natives.delete(id);
-        waiter.reject(new Error("Turn ended"));
-      }
+    for (const [id, native] of [...this.natives])
+      if (native.runId === runId) this.releaseNative(id, "Turn ended");
     transaction(this.db, () => {
       this.db
         .prepare(
@@ -222,8 +242,13 @@ export class Runner {
         .run(outcome === "completed" ? "done" : "failed", this.now(), runId);
       if (outcome === "completed") this.recordReply(runId);
     });
-    // Answers that arrived during the run go to the agent next.
-    this.schedule(taskId);
+    // Answers that arrived during the run go to the agent next. A run that failed before its
+    // turn started keeps its answers owed until the next answer or restart, not in a loop.
+    const started = this.db
+      .prepare("SELECT turnId FROM runs WHERE id = ?")
+      .get(runId) as { turnId: string | null };
+    if (outcome === "completed" || started.turnId !== null)
+      this.schedule(taskId);
   }
 
   private hooks(runId: string, taskId: string, agent: Agent): TurnHooks {
@@ -238,7 +263,23 @@ export class Runner {
             .run(turnId, runId);
         });
       },
-      item: (item) => {
+      item: (captured) => {
+        // Redacted as captured, with the exclusions in force; reads redact again.
+        const excluded = this.options.exclusions();
+        const text =
+          captured.kind === "completed" && excluded
+            ? sanitizeText(captured.text, excluded)
+            : undefined;
+        const item: TurnItem =
+          captured.kind === "omitted"
+            ? captured
+            : text === undefined
+              ? {
+                  itemId: captured.itemId,
+                  kind: "omitted",
+                  reason: "redaction-unavailable",
+                }
+              : { ...captured, text };
         this.db
           .prepare(
             "INSERT INTO run_items (runId, itemId, lifecycle, text, omissionReason, createdAt) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(runId, itemId) DO NOTHING",
@@ -292,16 +333,59 @@ export class Runner {
           text: "Question recorded. The operator's answer arrives in a later message; end your turn when you have nothing else to do.",
         };
       },
-      native: ({ questions }) => {
-        const id = this.insertQuestion(taskId, runId, {
-          kind: "native",
-          prompt: null,
-          form: null,
-          request: JSON.stringify(questions),
+      native: ({ itemId, questions }) => {
+        const prior = this.db
+          .prepare(
+            "SELECT id, status, answers, dismissedAt FROM questions WHERE runId = ? AND requestItemId = ?",
+          )
+          .get(runId, itemId) as
+          | {
+              id: string;
+              status: string;
+              answers: string | null;
+              dismissedAt: number | null;
+            }
+          | undefined;
+        // A retransmitted request: the answer already recorded, or the same question again.
+        if (prior?.status === "answered" && prior.answers !== null)
+          return Promise.resolve(
+            nativeQuestionAnswers(
+              nativeQuestionForm(questions),
+              questionAnswersSchema.parse(JSON.parse(prior.answers)),
+            ),
+          );
+        if (prior && (prior.status !== "open" || prior.dismissedAt !== null))
+          return Promise.reject(new Error("Question settled without answer"));
+        const id =
+          prior?.id ??
+          this.insertQuestion(taskId, runId, {
+            kind: "native",
+            prompt: null,
+            form: null,
+            request: JSON.stringify(
+              structuredQuestionSetSchema.parse(questions),
+            ),
+            requestItemId: itemId,
+          });
+        return new Promise((resolve, reject) => {
+          const native = this.natives.get(id) ?? { runId, waiters: [] };
+          native.waiters.push({ resolve, reject });
+          this.natives.set(id, native);
         });
-        return new Promise((resolve, reject) =>
-          this.natives.set(id, { runId, resolve, reject }),
-        );
+      },
+      nativeResolved: (itemId) => {
+        const row = this.db
+          .prepare(
+            "SELECT id FROM questions WHERE runId = ? AND requestItemId = ?",
+          )
+          .get(runId, itemId) as { id: string } | undefined;
+        if (!row) return;
+        this.db
+          .prepare(
+            "UPDATE questions SET status = 'cancelled', cancelledAt = ? WHERE id = ? AND status = 'open' AND dismissedAt IS NULL",
+          )
+          .run(this.now(), row.id);
+        this.releaseNative(row.id, "Resolved by the runtime");
       },
     };
   }
@@ -314,12 +398,13 @@ export class Runner {
       prompt: string | null;
       form: string | null;
       request: string | null;
+      requestItemId?: string;
     },
   ): string {
     const id = randomUUID();
     this.db
       .prepare(
-        "INSERT INTO questions (id, taskId, runId, kind, prompt, form, request, status, answers, revision, deliveredRunId, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, 'open', NULL, 1, NULL, ?)",
+        "INSERT INTO questions (id, taskId, runId, kind, prompt, form, request, requestItemId, status, answers, revision, deliveredRunId, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'open', NULL, 1, NULL, ?)",
       )
       .run(
         id,
@@ -329,6 +414,7 @@ export class Runner {
         question.prompt,
         question.form,
         question.request,
+        question.requestItemId ?? null,
         this.now(),
       );
     return id;

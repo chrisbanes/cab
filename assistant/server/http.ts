@@ -362,7 +362,7 @@ export class AssistantHttp {
       : assistant.today(access);
   }
 
-  /** Answers or dismisses the decision a decision path names; `authorized` runs just before the write. */
+  /** Answers or dismisses the decision a decision path names; `authorized` runs inside its write transaction. */
   private settle(
     service: AssistantService,
     path: string,
@@ -420,11 +420,25 @@ export class AssistantHttp {
       return deny(403, "insufficient-scope");
     const body = await readJson(request, this.bodyLimit(route.path));
     if (route.kind === "start") {
-      // The body upload can outlast the credential; check it again just before writing.
+      // The body upload can outlast the credential; check it again, the last time inside the
+      // write transaction.
       if (!verify()) return deny(401, "credential-invalid");
-      const started = await service.assistant.start(body, service.access());
-      if (!verify()) return deny(401, "credential-invalid");
-      writeJson(response, started.created ? 201 : 200, started.response);
+      let revoked = false;
+      try {
+        const started = await service.assistant.start(
+          body,
+          service.access(),
+          () => {
+            revoked = !verify();
+            if (revoked) throw new ApiError(401, "unauthenticated");
+          },
+        );
+        if (!verify()) return deny(401, "credential-invalid");
+        writeJson(response, started.created ? 201 : 200, started.response);
+      } catch (error) {
+        if (!revoked) throw error;
+        deny(401, "credential-invalid");
+      }
       return;
     }
     // The body upload and the question read can outlast the credential.
@@ -530,7 +544,13 @@ export class AssistantHttp {
       return;
     }
     if (route.kind === "start") {
-      const started = await service.assistant.start(body, service.access());
+      const started = await service.assistant.start(
+        body,
+        service.access(),
+        () => {
+          if (!current(session)) throw new ApiError(401, "unauthenticated");
+        },
+      );
       // The session is checked again after the write, so a 401 can follow a recorded start.
       if (!current(session)) return deny(401, "unauthenticated");
       writeJson(response, started.created ? 201 : 200, started.response);

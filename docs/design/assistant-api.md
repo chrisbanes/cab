@@ -53,8 +53,10 @@ the epoch.
 
 Each read redacts message text with the current exclusions: the secret values the
 assistant passes to its agent, from `secrets` in the data directory's `config.json`
-(none by default). The configuration is read on every use, so a value made private
-after a message was stored is redacted from then on.
+(none by default). Agent text is redacted as it is captured as well, so a stored
+reply never holds a value that was secret when it arrived; text captured while the
+exclusions cannot be prepared is stored as omitted. The configuration is read on every
+use, so a value made private after a message was stored is redacted from then on.
 `text` is `null` when it cannot be shown safely: the exclusions cannot be prepared,
 or the redacted text is longer than 65,536 characters. The title comes from the first
 message as shown, so it is redacted the same way, and is `Untitled thread` when that
@@ -85,8 +87,8 @@ decision = {
 A decision is `open` while its task is open and its question unanswered and
 undismissed. A native question is open only while the runtime turn that asked it is
 still waiting for the answer. A decision is `withdrawn` when its task closes, its
-question is cancelled, or, for a native question, its turn ends or the service
-restarts; a withdrawn decision can be neither answered nor dismissed. Dismissal is
+question is cancelled, or, for a native question, its turn ends, the runtime settles
+the request itself, or the service restarts; a withdrawn decision can be neither answered nor dismissed. Dismissal is
 final: a dismissed decision cannot be restored, a deliberate change (3) in
 [ADR-1042](../adr/1042-assistant-own-modules-and-database.md). An answer and a dismissal stay on
 record after the task closes.
@@ -104,10 +106,13 @@ the same stored threads and questions as `GET /threads/{threadId}`.
 
 `answers` uses the decision's form: for each question id, `{optionIds, text}`. A plain
 question has one free-text question, `answer`. An answer to a native question goes to
-the runtime turn waiting for it. An answer to a plain or form question reaches the
-agent as a new run on the task's session, which appears in the thread's `tasks[].runs`; answers
-recorded while a run is in flight go in the next run. Dismissal records the disposition
-only, with no answer or approval, and wakes no agent.
+the runtime turn waiting for it; a runtime that sends the same request again asks it
+once. An answer to a plain or form question reaches the agent as a new run on the task's
+session, which appears in the thread's `tasks[].runs`; answers recorded while a run is in
+flight go in the next run. An answer counts as delivered once a run's turn has started
+with it: if that run fails before its turn starts, the answer goes in the next run.
+Dismissal records the disposition only, with no answer or approval, and wakes no agent;
+dismissing a native question releases the waiting turn without an answer.
 
 ## Execution
 
@@ -143,7 +148,11 @@ otherwise.
 threads, messages, tasks, runs and their agent items, questions, command receipts and
 bearer credentials. Its migrations start at 1, and a service refuses a database newer
 than it understands. Sign-in sessions are held in memory, so a restart signs browsers
-out; the password verifier is `auth.json` in the data directory.
+out; the password verifier is `auth.json` in the data directory. One service serves a
+data directory at a time: `service.lock` holds its process id, and a second service on
+the same directory refuses to start until that process has exited. `cab-assistant
+password` and `credential` change only `auth.json` or the credentials, so they are safe
+while the service runs; a credential revoked then is refused at its next use.
 
 ## Authentication
 

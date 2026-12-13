@@ -40,13 +40,16 @@ export interface TurnHooks {
   /** `cab_ask_question`: records the question and returns the tool's result text. */
   ask(args: unknown): { text: string; success: boolean };
   /**
-   * A native runtime question (Codex `request_user_input`). Resolves with the operator's
-   * answer; rejects once the question can no longer be answered in this turn.
+   * A native runtime question (Codex `request_user_input`), identified by its item: a
+   * retransmitted request is the same question. Resolves with the operator's answer; rejects,
+   * supplying no answer, once the question is dismissed or can no longer be answered.
    */
   native(request: {
     itemId: string;
     questions: StructuredQuestionSet;
   }): Promise<StructuredQuestionAnswers>;
+  /** The runtime resolved a native request itself, so its question is withdrawn. */
+  nativeResolved(itemId: string): void;
 }
 
 export type TurnOutcome = "completed" | "failed";
