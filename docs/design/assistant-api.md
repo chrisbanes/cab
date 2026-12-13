@@ -68,7 +68,7 @@ others alone.
 ```ts
 decision = {
   id, threadId, taskId,
-  revision,                           // opaque and only increases; changes when the decision is answered, dismissed or otherwise changed
+  revision,                           // opaque; compare for equality. Changes whenever the decision is answered, dismissed, restored or withdrawn
   status: "open" | "answered" | "dismissed" | "withdrawn",
   kind: "plain" | "form" | "native",
   question,                           // the question as shown
@@ -201,7 +201,7 @@ Errors use the operator API's error body, `{error: {code, message, fieldPaths?}}
 | 404 | `not-found` | An unknown thread or decision |
 | 405 | `method-not-allowed` | Another method on a known path |
 | 409 | `conflict` | A `commandId` reused with a different request; a decision that changed since `expectedRevision` or is no longer open |
-| 413 | `body-too-large` | A body over 64 KiB |
+| 413 | `body-too-large` | A body over 64 KiB; for `POST /decisions/{decisionId}/answer`, over the structured-answer allowance (256 KiB of answers plus the command fields) |
 | 415 | `unsupported-media` | A body that is not JSON |
 | 503 | `redaction-limit` | Redaction exclusions past the installation bound |
 | 503 | `unavailable` | A read the service could not complete |

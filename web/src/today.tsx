@@ -72,42 +72,44 @@ export function DecisionCard({
   /** Today links each decision to its place in the thread. */
   threadLink?: boolean;
 }) {
-  // A settled decision shows what was recorded, never the form's preselection.
   const [answers, setAnswers] = useState<QuestionAnswers>(() =>
-    decision.status !== "open"
-      ? (decision.answers ?? {})
-      : decision.form
-        ? initialAnswers(decision.form)
-        : {},
+    decision.form ? initialAnswers(decision.form) : {},
   );
   const [sending, setSending] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
-  // The command whose outcome is unknown: a retry resends exactly this.
+  // The whole request whose outcome is unknown: only its own retry is offered, and it resends
+  // exactly this, whatever the decision now shows.
   const [unconfirmed, setUnconfirmed] = useState<{
     action: Settled;
     commandId: string;
-    answers?: QuestionAnswers;
+    expectedRevision: number;
+    answers: QuestionAnswers;
   } | null>(null);
   const headingId = `decision-${decision.id}-question`;
+  const formId = `decision-${decision.id}-form`;
   const open = decision.status === "open";
   const status = statusLabels[decision.status];
+  // A settled decision shows what was recorded, never the form's preselection or a draft.
+  const shownAnswers = open ? answers : (decision.answers ?? {});
 
   const send = async (action: Settled) => {
-    const command =
-      unconfirmed?.action === action
-        ? unconfirmed
-        : { action, commandId: randomUUID(), answers };
+    const command = unconfirmed ?? {
+      action,
+      commandId: randomUUID(),
+      expectedRevision: decision.revision,
+      answers,
+    };
     setSending(true);
     setNotice(null);
     try {
       const { decision: settled } =
-        action === "answered"
+        command.action === "answered"
           ? await client.answerDecision(
               decision.id,
               {
                 commandId: command.commandId,
-                expectedRevision: decision.revision,
-                answers: command.answers ?? answers,
+                expectedRevision: command.expectedRevision,
+                answers: command.answers,
               },
               session.csrfToken,
             )
@@ -115,12 +117,12 @@ export function DecisionCard({
               decision.id,
               {
                 commandId: command.commandId,
-                expectedRevision: decision.revision,
+                expectedRevision: command.expectedRevision,
               },
               session.csrfToken,
             );
       setUnconfirmed(null);
-      onSettled(settled, action);
+      onSettled(settled, command.action);
     } catch (error) {
       const code =
         error instanceof ClientError ? error.code : "command-outcome-unknown";
@@ -144,6 +146,7 @@ export function DecisionCard({
       ? answerSummary(decision.form, decision.answers).lines
       : [];
   const frozen = sending || unconfirmed !== null;
+  const retrying = unconfirmed?.action;
   return (
     <article
       id={`decision-${decision.id}`}
@@ -170,11 +173,13 @@ export function DecisionCard({
       </p>
       {decision.form && (
         <form
+          id={formId}
           className="decision-form"
           aria-labelledby={headingId}
           onSubmit={(event) => {
             event.preventDefault();
-            if (open && !sending) void send("answered");
+            if (open && !sending && retrying !== "dismissed")
+              void send("answered");
           }}
         >
           {decision.form.questions.map((q) => (
@@ -186,7 +191,7 @@ export function DecisionCard({
               showDescription={
                 decision.kind !== "plain" || q.description !== decision.question
               }
-              answer={answers[q.id] ?? { optionIds: [], text: "" }}
+              answer={shownAnswers[q.id] ?? { optionIds: [], text: "" }}
               disabled={!open || frozen}
               onChange={(answer) =>
                 setAnswers((prior) => ({ ...prior, [q.id]: answer }))
@@ -198,46 +203,40 @@ export function DecisionCard({
               Recorded answer: {recorded.join("; ")}
             </p>
           )}
-          {notice && (
-            <Alert
-              variant={unconfirmed ? "warning" : "destructive"}
-              role="alert"
-            >
-              {notice}
-            </Alert>
-          )}
-          {open && (
-            <div className="decision-actions">
-              <Button
-                type="submit"
-                disabled={sending || unconfirmed?.action === "dismissed"}
-              >
-                {unconfirmed?.action === "answered" ? "Retry answer" : "Answer"}
-              </Button>
-              <Button
-                type="button"
-                variant="secondary"
-                disabled={sending || unconfirmed?.action === "answered"}
-                onClick={() => void send("dismissed")}
-              >
-                {unconfirmed?.action === "dismissed"
-                  ? "Retry dismiss"
-                  : "Dismiss"}
-              </Button>
-            </div>
-          )}
         </form>
       )}
-      {!decision.form && open && (
+      {notice && (
+        <Alert variant={unconfirmed ? "warning" : "destructive"} role="alert">
+          {notice}
+        </Alert>
+      )}
+      {open && (
         <div className="decision-actions">
-          <Button
-            type="button"
-            variant="secondary"
-            disabled={sending}
-            onClick={() => void send("dismissed")}
-          >
-            {unconfirmed ? "Retry dismiss" : "Dismiss"}
-          </Button>
+          {/* An unconfirmed answer is retried even if its form is now withheld. */}
+          {(retrying ? retrying === "answered" : decision.form !== null) &&
+            (decision.form ? (
+              <Button type="submit" form={formId} disabled={sending}>
+                {retrying ? "Retry answer" : "Answer"}
+              </Button>
+            ) : (
+              <Button
+                type="button"
+                disabled={sending}
+                onClick={() => void send("answered")}
+              >
+                Retry answer
+              </Button>
+            ))}
+          {retrying !== "answered" && (
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={sending}
+              onClick={() => void send("dismissed")}
+            >
+              {retrying ? "Retry dismiss" : "Dismiss"}
+            </Button>
+          )}
         </div>
       )}
     </article>
@@ -469,6 +468,7 @@ export function Today({
           <div className="decision-elsewhere">
             <p className="body">{settledElsewhereNote(elsewhere)}</p>
             <DecisionCard
+              key={`${elsewhere.id}:${elsewhere.revision}`}
               decision={elsewhere}
               client={client}
               session={session}

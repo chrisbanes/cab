@@ -1,4 +1,16 @@
+import { z } from "zod";
 import type { Database } from "./store.js";
+
+/** The operator receipt scope binding an assistant decision command to its whole request. */
+export const assistantDecisionIntentScope = "assistant-decision";
+/** What a decision command's intent records: its decision and the revisions it is sent with. */
+export const assistantDecisionIntentSchema = z
+  .object({
+    decisionId: z.uuid(),
+    interaction: z.number().int().positive(),
+    lifecycle: z.number().int().positive(),
+  })
+  .strict();
 
 /**
  * Decisions (ADR-1041): the questions a subject thread's tasks asked the operator. They are the
@@ -84,6 +96,12 @@ export function assistantThreadIds(db: Database): string[] {
   ).map((row) => row.id);
 }
 
+export type AssistantDecisionStatus =
+  | "open"
+  | "answered"
+  | "dismissed"
+  | "withdrawn";
+
 /**
  * Where a decision stands. An answer outlives the task. A dismissal stays recorded after the
  * task closes resolves its Inbox item, unless the item was restored first. `askable` is
@@ -92,7 +110,7 @@ export function assistantThreadIds(db: Database): string[] {
 export function assistantDecisionStatus(
   row: AssistantDecisionRow,
   askable: boolean,
-): "open" | "answered" | "dismissed" | "withdrawn" {
+): AssistantDecisionStatus {
   if (row.interactionStatus === "answered") return "answered";
   if (row.interactionStatus !== "open") return "withdrawn";
   if (
@@ -122,11 +140,19 @@ export function assistantDecisionDisposedAt(
 }
 
 /**
- * One opaque revision for the question and its Inbox item. Both only increase, so their sum
- * changes whenever the decision is answered, dismissed or otherwise changed.
+ * One opaque revision for the question, its Inbox item and whether it is withdrawn. The
+ * question and Inbox revisions only increase, so their sum changes when the decision is
+ * answered, dismissed or restored; the low bit changes when it is withdrawn, which can happen
+ * without either changing (its work or runtime can no longer take an answer).
  */
-export function assistantDecisionRevision(row: AssistantDecisionRow): number {
-  return row.interactionRevision + row.lifecycleRevision;
+export function assistantDecisionRevision(
+  row: AssistantDecisionRow,
+  status: AssistantDecisionStatus,
+): number {
+  return (
+    2 * (row.interactionRevision + row.lifecycleRevision) +
+    (status === "withdrawn" ? 1 : 0)
+  );
 }
 
 /**

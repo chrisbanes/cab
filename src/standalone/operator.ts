@@ -28,6 +28,7 @@ import {
   sessionSchema,
 } from "../operator/contracts.js";
 import {
+  ASSISTANT_DECISION,
   OperatorCredentialError,
   operatorRouteAuthority,
   type OperatorCredentialStore,
@@ -67,8 +68,6 @@ const TASK_STREAM = /^\/api\/operator\/tasks\/([^/]+)\/stream$/;
 const PUSH_ACTION =
   /^\/api\/operator\/notifications\/subscriptions\/([^/]+)\/(revoke|test)$/;
 const ASSISTANT_THREADS = "/api/assistant/v1/threads";
-const ASSISTANT_DECISION =
-  /^\/api\/assistant\/v1\/decisions\/([^/]+)\/(answer|dismiss)$/;
 /** Answers or dismisses the decision a decision path names; `authorized` runs just before the write. */
 function settleDecision(
   web: OperatorWebBoundary,
@@ -266,6 +265,8 @@ function apiFailure(
 async function readJson(
   request: IncomingMessage,
   commands = false,
+  // A decision answer carries a structured answer, as the question commands do.
+  answer = false,
 ): Promise<unknown> {
   if (
     !/^application\/json(?:;\s*charset=utf-8)?$/i.test(
@@ -281,7 +282,9 @@ async function readJson(
   for await (const chunk of request.iterator({ destroyOnReturn: false })) {
     const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
     size += buffer.length;
-    if (size > (commands ? questionCommandRawLimit : MAX_JSON_BYTES)) {
+    if (
+      size > (commands || answer ? questionCommandRawLimit : MAX_JSON_BYTES)
+    ) {
       oversized = true;
       break;
     }
@@ -737,7 +740,11 @@ export class LocalOperatorHttp {
           deny(403, "forbidden");
           return true;
         }
-        const body = await readJson(request, path === "/api/operator/commands");
+        const body = await readJson(
+          request,
+          path === "/api/operator/commands",
+          ASSISTANT_DECISION.exec(path)?.[2] === "answer",
+        );
         if (
           path !== "/api/operator/login" &&
           !this.currentSession(session, context)
@@ -1089,7 +1096,11 @@ export class LocalOperatorHttp {
           ...(token?.startsWith("cab_local_") ? { accessMode: "local" } : {}),
         });
       } else if (method === "POST") {
-        const body = await readJson(request, path === "/api/operator/commands");
+        const body = await readJson(
+          request,
+          path === "/api/operator/commands",
+          ASSISTANT_DECISION.exec(path)?.[2] === "answer",
+        );
         if (path === "/api/operator/source-refresh") {
           z.object({}).strict().parse(body);
           data = await web.api.refreshSources();

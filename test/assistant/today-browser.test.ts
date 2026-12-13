@@ -13,6 +13,7 @@ import {
 import { createOperatorFixture } from "../fixtures/operator-web.js";
 import { signIn } from "../fixtures/operator-settings.js";
 import { databaseOf } from "../fixtures/service-internals.js";
+import { builtInProject } from "../../src/core/project-names.js";
 import { OperatorApi } from "../../src/standalone/operator-api.js";
 import { until } from "../fixtures/until.js";
 
@@ -201,38 +202,101 @@ test("when a decision leaves Today, focus moves to the next, then the previous, 
   );
 });
 
-test("answering a decision another client already answered shows the accepted answer and moves focus on", async (_t, journey) => {
-  const { f, page } = await launch(journey);
-  const [, train, day] = await askedThree(f, page);
-  assert.ok(train && day);
-  // Freshly opened, so Today's poll cannot refresh the stale card before the click.
-  await page.getByRole("link", { name: "Today" }).click();
-  const trainCard = page.locator(`#decision-${train}`);
-  await trainCard.getByLabel("Answer").fill("The 9:15");
-  const revision = (
-    await new OperatorApi(f.service).assistant().today()
-  ).decisions.find((d) => d.id === train)?.revision;
+/** Answers a decision as another client would, through the same service API. */
+async function answerElsewhere(
+  f: Awaited<ReturnType<typeof launch>>["f"],
+  id: string,
+  text: string,
+) {
+  const api = new OperatorApi(f.service).assistant();
+  const revision = (await api.today()).decisions.find(
+    (d) => d.id === id,
+  )?.revision;
   assert.ok(revision);
-  await new OperatorApi(f.service).assistant().answer(
-    train,
+  await api.answer(
+    id,
     {
       commandId: crypto.randomUUID(),
       expectedRevision: revision,
-      answers: { answer: { optionIds: [], text: "The 7:40" } },
+      answers: { answer: { optionIds: [], text } },
     },
     () => {},
   );
+}
+
+test("answering decisions another client already answered shows each accepted answer and moves focus on", async (_t, journey) => {
+  const { f, page } = await launch(journey);
+  const [hotel, train, day] = await askedThree(f, page);
+  assert.ok(hotel && train && day);
+  // Freshly opened, so Today's poll cannot refresh a stale card before its click.
+  await page.getByRole("link", { name: "Today" }).click();
+  const elsewhere = page.locator(".decision-elsewhere");
+  const trainCard = page.locator(`#decision-${train}`);
+  await trainCard.getByLabel("Answer").fill("The 9:15");
+  await answerElsewhere(f, train, "The 7:40");
   await trainCard.getByRole("button", { name: "Answer" }).click();
-  await page
-    .locator(".decision-elsewhere")
+  await elsewhere
     .getByText("Already answered elsewhere: Q1 · The 7:40.")
     .waitFor();
   await until(async () => (await focusedId(page)) === `decision-${day}`);
   assert.equal(
-    await page
-      .locator(".decision-elsewhere .decision")
-      .getAttribute("data-status"),
+    await elsewhere.locator(".decision").getAttribute("data-status"),
     "answered",
+  );
+  assert.equal(await elsewhere.getByLabel("Answer").inputValue(), "The 7:40");
+
+  // A second conflict shows that decision's own accepted answer, not the first one's.
+  const dayCard = page.locator(`#decision-${day}`);
+  await dayCard.getByLabel("Answer").fill("Monday");
+  await answerElsewhere(f, day, "Sunday");
+  await dayCard.getByRole("button", { name: "Answer" }).click();
+  await elsewhere
+    .getByText("Already answered elsewhere: Q1 · Sunday.")
+    .waitFor();
+  await until(async () => (await focusedId(page)) === `decision-${hotel}`);
+  assert.equal(await elsewhere.getByLabel("Answer").inputValue(), "Sunday");
+});
+
+test("an answer whose outcome is unknown is only ever retried as that answer, even once its question is withheld", async (_t, journey) => {
+  const { f, page } = await launch(journey);
+  const [, train] = await askedThree(f, page);
+  assert.ok(train);
+  await page.getByRole("link", { name: "Today" }).click();
+  const card = page.locator(`#decision-${train}`);
+  await card.getByLabel("Answer").fill("The 9:15");
+  // The send fails before it reaches the service, so the client cannot know its outcome.
+  await page.route(`**/decisions/${train}/answer`, (route) => route.abort());
+  await card.getByRole("button", { name: "Answer" }).click();
+  await card.getByRole("button", { name: "Retry answer" }).waitFor();
+  assert.equal(await card.getByRole("button", { name: /Dismiss/ }).count(), 0);
+  await page.unroute(`**/decisions/${train}/answer`);
+
+  // The question becomes private: its form is withheld at the same revision.
+  const domain = f.service.domain();
+  const profileId = String(domain.project(builtInProject.id).leadProfileId);
+  domain.execute({
+    type: "profile.configure",
+    actor: "operator",
+    key: crypto.randomUUID(),
+    profileId,
+    expectedVersion: Number(domain.profile(profileId).version),
+    instructions: "Which train should I take?",
+  });
+  await card
+    .getByText("Question withheld: cab can't show it safely.")
+    .waitFor({ timeout: 10_000 });
+  assert.equal(await card.getByRole("button", { name: /Dismiss/ }).count(), 0);
+  await card.getByRole("button", { name: "Retry answer" }).click();
+  await card.getByRole("alert").waitFor();
+  assert.deepEqual(
+    {
+      ...databaseOf(f.service)
+        .prepare(
+          "SELECT i.status, l.status AS lifecycle FROM coordination_interactions i JOIN inbox_lifecycle l ON l.id = i.interactionId WHERE i.interactionId = ?",
+        )
+        .get(train),
+    },
+    { status: "open", lifecycle: "actionable" },
   );
 });
 
@@ -267,4 +331,14 @@ test("a thread link opens and focuses the exact decision without answering it", 
     },
     { status: "open" },
   );
+
+  // Settling it here keeps focus on its card once the read shows the new disposition.
+  await card.getByRole("button", { name: "Dismiss" }).click();
+  await until(
+    async () =>
+      (await page.evaluate(() =>
+        document.activeElement?.getAttribute("data-status"),
+      )) === "dismissed",
+  );
+  assert.equal(await focusedId(page), `decision-${train}`);
 });

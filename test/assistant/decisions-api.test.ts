@@ -72,9 +72,23 @@ const hotel = {
 
 /**
  * A thread whose agent asks two questions in one turn, then ends it; the project stays paused.
- * `native` also records a native runtime question from the same turn.
+ * `natives` also records that many native runtime questions from the same turn, `more` asks
+ * further questions, and `whileRunning` runs before the turn ends.
  */
-async function askedTwice(setup: Setup, secret = "", native = false) {
+async function askedTwice(
+  setup: Setup,
+  {
+    secret = "",
+    natives = 0,
+    more = [],
+    whileRunning,
+  }: {
+    secret?: string;
+    natives?: number;
+    more?: readonly (readonly [string, Record<string, unknown>])[];
+    whileRunning?: () => Promise<void>;
+  } = {},
+) {
   const { fixture, client } = setup;
   const opened = assistantThreadResponseSchema.parse(
     await (
@@ -101,6 +115,7 @@ async function askedTwice(setup: Setup, secret = "", native = false) {
           : "Which train should I take?",
       },
     ],
+    ...more,
   ] as const)
     assert.equal(
       (
@@ -114,14 +129,14 @@ async function askedTwice(setup: Setup, secret = "", native = false) {
       ).success,
       true,
     );
-  if (native) {
+  for (let requestId = 1; requestId <= natives; requestId++) {
     const at = {
       threadId: work.threadId,
       turnId: work.turnId,
-      itemId: "item",
+      itemId: `item-${requestId}`,
     };
     startedOf(fixture.service).coordination.recordRuntimeQuestion({
-      identity: { ...at, requestId: 1, runtimeGeneration: "generation" },
+      identity: { ...at, requestId, runtimeGeneration: "generation" },
       request: {
         ...at,
         isBlocking: false as const,
@@ -152,6 +167,7 @@ async function askedTwice(setup: Setup, secret = "", native = false) {
       },
     });
   }
+  await whileRunning?.();
   pauseBuiltIn(fixture.service);
   fixture.runtime.reply(1, "Two choices before I book.");
   await untilTaskWorkSettles(fixture.service, taskId);
@@ -516,7 +532,7 @@ test("decision reads withhold questions that became private and never show them 
   const setup = await started(t);
   const { fixture, client } = setup;
   const secret = "vault code 7731-alpha-quartz";
-  const { threadId } = await askedTwice(setup, secret);
+  const { threadId } = await askedTwice(setup, { secret });
   const domain = fixture.service.domain();
   const profileId = String(domain.project(builtInProject.id).leadProfileId);
   domain.execute({
@@ -674,52 +690,66 @@ test("a command id stays bound to its whole request across a restart", async (t)
   );
 });
 
-test("a native question its runtime can no longer take is withdrawn for reads and writes alike", async (t) => {
+test("a native question is open only while its runtime can take the answer, and withdrawn for reads and writes alike", async (t) => {
   const setup = await started(t);
   const { fixture, client } = setup;
-  await askedTwice(setup, "", true);
-  fixture.service.reconcileInbox();
-  const native = (await read.today(client)).decisions.find(
-    (d) => d.kind === "native",
-  );
-  assert.equal(native?.status, "open");
-  assert.ok(native);
-  startedOf(fixture.service).coordination.invalidateRuntimeQuestions("restart");
-  // The question stays open and actionable underneath; only its runtime is gone.
-  const db = databaseOf(fixture.service);
-  assert.deepEqual(
-    {
-      ...db
-        .prepare(
-          "SELECT i.status, l.status AS lifecycle FROM coordination_interactions i JOIN inbox_lifecycle l ON l.id = i.interactionId WHERE i.interactionId = ?",
-        )
-        .get(native.id),
+  const db = () => databaseOf(fixture.service);
+  const natives = async () =>
+    (await read.today(client)).decisions.filter((d) => d.kind === "native");
+  let asked: AssistantDecision | undefined;
+  const { threadId } = await askedTwice(setup, {
+    natives: 1,
+    whileRunning: async () => {
+      fixture.service.reconcileInbox();
+      [asked] = await natives();
+      assert.equal(asked?.status, "open");
     },
-    { status: "open", lifecycle: "actionable" },
-  );
-  assert.equal(
-    (await read.today(client)).decisions.some((d) => d.id === native.id),
-    false,
-  );
-  const thread = await read.thread(client, native.threadId);
-  assert.equal(
-    thread.decisions.find((d) => d.id === native.id)?.status,
-    "withdrawn",
-  );
-  for (const [action, body] of [
-    ["dismiss", {}],
-    ["answer", { answers: { seat: { optionIds: [], text: "Aisle" } } }],
-  ] as const)
-    assert.deepEqual(
-      await code(
-        await client.post(`${api}/decisions/${native.id}/${action}`, {
-          commandId: randomUUID(),
-          expectedRevision: native.revision,
-          ...body,
-        }),
-      ),
-      [409, "conflict"],
+  });
+  assert.ok(asked);
+  const before = asked;
+  // Its turn ended, so the runtime cannot take an answer, though the request is still available.
+  const state = () => ({
+    ...db()
+      .prepare(
+        "SELECT q.requestState, i.status, l.status AS lifecycle FROM coordination_runtime_questions q JOIN coordination_interactions i ON i.interactionId = q.interactionId JOIN inbox_lifecycle l ON l.id = q.interactionId WHERE q.interactionId = ?",
+      )
+      .get(before.id),
+  });
+  assert.deepEqual(state(), {
+    requestState: "available",
+    status: "open",
+    lifecycle: "actionable",
+  });
+  const withdrawn = async () => {
+    assert.deepEqual(await natives(), []);
+    const now = (await read.thread(client, threadId)).decisions.find(
+      (d) => d.id === before.id,
     );
+    assert.equal(now?.status, "withdrawn");
+    // Withdrawal changes the revision, though neither the question nor its Inbox item changed.
+    assert.notEqual(now?.revision, before.revision);
+    for (const [action, body] of [
+      ["dismiss", {}],
+      ["answer", { answers: { q0: { optionIds: [], text: "Aisle" } } }],
+    ] as const)
+      for (const expectedRevision of [before.revision, now!.revision])
+        assert.deepEqual(
+          await code(
+            await client.post(`${api}/decisions/${before.id}/${action}`, {
+              commandId: randomUUID(),
+              expectedRevision,
+              ...body,
+            }),
+          ),
+          [409, "conflict"],
+        );
+  };
+  await withdrawn();
+  // A runtime restart closes the request itself; the decision stays withdrawn.
+  startedOf(fixture.service).coordination.invalidateRuntimeQuestions("restart");
+  assert.equal(state().requestState, "unavailable");
+  await withdrawn();
+  assert.equal(state().lifecycle, "actionable");
 });
 
 test("a dismissed decision restored to the Inbox is open again, and withdrawn once its task ends", async (t) => {
@@ -766,5 +796,56 @@ test("a dismissed decision restored to the Inbox is open again, and withdrawn on
       (d) => d.id === train.id,
     )?.status,
     "withdrawn",
+  );
+});
+
+test("an answer larger than an ordinary command is accepted within the structured-answer allowance", async (t) => {
+  const setup = await started(t);
+  const { client } = setup;
+  const notes = {
+    form: {
+      version: 1,
+      questions: Array.from({ length: 5 }, (_, index) => ({
+        id: `note${index}`,
+        kind: "free-text",
+        label: `Note ${index}`,
+        required: true,
+      })),
+    },
+  };
+  await askedTwice(setup, { more: [["notes", notes]] });
+  const decision = (await read.today(client)).decisions.find(
+    (d) => d.form?.questions.length === 5,
+  );
+  assert.ok(decision);
+  const body = {
+    commandId: randomUUID(),
+    expectedRevision: decision.revision,
+    answers: Object.fromEntries(
+      notes.form.questions.map((q) => [
+        q.id,
+        { optionIds: [], text: "x".repeat(14000) },
+      ]),
+    ),
+  };
+  assert.ok(JSON.stringify(body).length > 64 * 1024);
+  assert.equal(
+    (
+      await decided(
+        await client.post(`${api}/decisions/${decision.id}/answer`, body),
+      )
+    ).status,
+    "answered",
+  );
+  // Dismissal carries no answer, so it keeps the ordinary limit.
+  assert.equal(
+    (
+      await client.post(`${api}/decisions/${decision.id}/dismiss`, {
+        ...body,
+        answers: undefined,
+        padding: "x".repeat(70 * 1024),
+      })
+    ).status,
+    413,
   );
 });

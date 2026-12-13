@@ -70,12 +70,18 @@ export function ThreadView({
     onTitle(thread?.title ?? null);
   }, [onTitle, thread?.title]);
   useEffect(() => () => onTitle(null), [onTitle]);
-  // The decision to focus once it is shown: the linked one, then whichever was just settled.
-  const [focusTarget, setFocusTarget] = useState(decision);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: retry once each read renders the thread.
+  // The decision to focus once it is shown: the linked one, then whichever was just settled,
+  // once a read shows it past the revision it was settled from.
+  const [focusTarget, setFocusTarget] = useState<{
+    id: string;
+    from?: number;
+  } | null>(decision ? { id: decision } : null);
   useEffect(() => {
     if (!focusTarget) return;
-    const card = document.getElementById(`decision-${focusTarget}`);
+    const shown = thread?.decisions.find((d) => d.id === focusTarget.id);
+    if (focusTarget.from !== undefined && shown?.revision === focusTarget.from)
+      return;
+    const card = document.getElementById(`decision-${focusTarget.id}`);
     if (!card) return;
     card.scrollIntoView({ block: "start" });
     card.focus({ preventScroll: true });
@@ -147,7 +153,7 @@ export function ThreadView({
                   client={client}
                   session={session}
                   onSettled={(settled) => {
-                    setFocusTarget(settled.id);
+                    setFocusTarget({ id: settled.id, from: d.revision });
                     void refresh();
                   }}
                 />

@@ -1,6 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
   assistantCommandScopes,
+  assistantDecisionIntentSchema,
+  assistantDecisionIntentScope as intentScope,
   assistantDecisionDisposedAt,
   assistantDecisionRevision,
   assistantDecisionRow,
@@ -440,25 +442,19 @@ export class Assistant {
     );
     if (held.some((other) => other !== scope) || (!prior && held.length))
       throw new OperatorApiError(409, "conflict");
-    if (prior && held.length)
-      return JSON.parse(prior.result) as {
-        interaction: number;
-        lifecycle: number;
-      };
+    const recorded = prior && intentRevisions(prior.result);
+    if (recorded && held.length) return recorded;
     // A fresh command, or one whose intent a crash left without its effect, is checked now.
     const row = this.located(decisionId);
     if (
       assistantDecisionStatus(row, askable(row, view)) !== "open" ||
-      assistantDecisionRevision(row) !== request.expectedRevision
+      assistantDecisionRevision(row, "open") !== request.expectedRevision
     )
       throw new OperatorApiError(409, "conflict");
     fresh();
-    if (prior)
-      return JSON.parse(prior.result) as {
-        interaction: number;
-        lifecycle: number;
-      };
+    if (recorded) return recorded;
     const revisions = {
+      decisionId,
       interaction: row.interactionRevision,
       lifecycle: row.lifecycleRevision,
     };
@@ -569,14 +565,22 @@ export class Assistant {
 }
 
 // The receipt scope that binds a decision command's id to its whole request.
-const intentScope = "assistant-decision";
+/** The revisions a decision command's intent recorded; malformed stored data is a service fault, not invalid input. */
+function intentRevisions(result: string) {
+  try {
+    return assistantDecisionIntentSchema.parse(JSON.parse(result));
+  } catch {
+    throw new Error("Stored assistant decision intent is malformed");
+  }
+}
 
 /**
  * Whether the question's requesting work can still take an answer, as the task's question read
  * decides it but regardless of what privacy lets it show. Reads and writes use the same rule.
  */
 function askable(row: AssistantDecisionRow, view: CoordinationView): boolean {
-  if (row.nativeState !== null) return row.nativeState === "available";
+  // The same checks the answer command applies, so a decision shown open can be answered.
+  if (row.nativeState !== null) return view.runtimeQuestionEligibility(row.id);
   return (
     (row.formState ?? "available") === "available" &&
     view.ownQuestionEligibility(row.id)
@@ -595,7 +599,7 @@ function decision(
     id: row.id,
     threadId: row.threadId,
     taskId: row.taskId,
-    revision: assistantDecisionRevision(row),
+    revision: assistantDecisionRevision(row, status),
     status,
     kind: shown.source === "cab" ? "form" : shown.source,
     // A plain question's text is its one field's description.

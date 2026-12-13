@@ -199,6 +199,10 @@ export class OperatorCredentialStore {
 
 export type OperatorRouteAuthority = "read" | "write" | "session-only";
 
+/** An assistant decision command path: its decision id and action. */
+export const ASSISTANT_DECISION =
+  /^\/api\/assistant\/v1\/decisions\/([^/]+)\/(answer|dismiss)$/;
+
 /** Server-side authority of each operator JSON API route; undefined fails closed. */
 export function operatorRouteAuthority(
   method: string | undefined,
@@ -223,10 +227,7 @@ export function operatorRouteAuthority(
     );
   if (sessionOnly) return "session-only";
   // Assistant API v1: starting a thread or settling a decision writes; reading reads.
-  if (
-    path === "/api/assistant/v1/threads" ||
-    /^\/api\/assistant\/v1\/decisions\/[^/]+\/(?:answer|dismiss)$/.test(path)
-  )
+  if (path === "/api/assistant/v1/threads" || ASSISTANT_DECISION.test(path))
     return method === "POST" ? "write" : undefined;
   if (/^\/api\/assistant\/v1\/(?:threads\/[^/]+|inbox|today)$/.test(path))
     return method === "GET" ? "read" : undefined;
