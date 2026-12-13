@@ -51,6 +51,7 @@ import type {
 import { captureProcessIdentity } from "./termination.js";
 import {
   McpGrantRefusedError,
+  McpReviewOverriddenError,
   RuntimeRequestRejectedError,
 } from "./pre-turn-failure.js";
 import {
@@ -159,6 +160,76 @@ export function mcpServerConfig(
     ...(Object.keys(servers).length > 0 ? { mcp_servers: servers } : {}),
     ...(apps ? { features: { apps: false } } : {}),
   };
+}
+
+/** `config/read` with `includeLayers`: each configuration layer's source and its own values. */
+const configLayers = z.object({
+  layers: z.array(
+    z.object({ name: z.object({ type: z.string() }), config: z.unknown() }),
+  ),
+});
+/** Layer sources Codex ranks below App Server thread config, itself a `sessionFlags` layer. */
+const belowThreadConfig = new Set([
+  "packagedDefaults",
+  "mdm",
+  "system",
+  "enterpriseManaged",
+  "user",
+  "project",
+  "sessionFlags",
+]);
+const layerMcpServers = z
+  .object({
+    mcp_servers: z
+      .record(
+        z.string(),
+        z
+          .object({
+            default_tools_approval_mode: z.unknown().optional(),
+            tools: z
+              .record(
+                z.string(),
+                z
+                  .object({ approval_mode: z.unknown().optional() })
+                  .passthrough(),
+              )
+              .optional(),
+          })
+          .passthrough(),
+      )
+      .optional(),
+  })
+  .passthrough();
+
+/**
+ * Granted servers whose approval mode a layer that outranks thread config sets to anything but
+ * the reviewed mode: such a layer (a legacy `managed_config.toml`, from its file or MDM) would let
+ * their calls skip the reviewer. A layer of a source not known to rank below counts as above.
+ */
+export function managedApprovalOverrides(
+  layers: z.infer<typeof configLayers>["layers"],
+  granted: readonly string[],
+): string[] {
+  const overridden = new Set<string>();
+  for (const layer of layers) {
+    if (belowThreadConfig.has(layer.name.type)) continue;
+    const servers = layerMcpServers.parse(layer.config ?? {}).mcp_servers;
+    for (const name of granted) {
+      const server = servers?.[name];
+      if (!server) continue;
+      const modes = [
+        server.default_tools_approval_mode,
+        ...Object.values(server.tools ?? {}).map((tool) => tool.approval_mode),
+      ];
+      if (
+        modes.some(
+          (mode) => mode !== undefined && mode !== connectorReviewApprovalMode,
+        )
+      )
+        overridden.add(name);
+    }
+  }
+  return [...overridden];
 }
 
 /**
@@ -2852,6 +2923,7 @@ export class CodexRuntime implements Runtime {
     const definitions = registeredTools(tools);
     const granted = settings?.mcpServers ?? [];
     const review = settings?.mcpReview === true;
+    await this.requireReviewedMcpServers(granted, review);
     const inventory = await this.mcpServers();
     const config = {
       ...mcpServerConfig(inventory, granted, review),
@@ -2986,6 +3058,22 @@ export class CodexRuntime implements Runtime {
     throw new McpGrantRefusedError(ungranted);
   }
 
+  /**
+   * Fails closed before any thread request: with reviewed connector calls, no granted server's
+   * approval mode may be set by configuration that outranks the thread's own.
+   */
+  private async requireReviewedMcpServers(
+    granted: readonly string[],
+    review: boolean,
+  ): Promise<void> {
+    if (!review || granted.length === 0) return;
+    const { layers } = configLayers.parse(
+      await this.request("config/read", { includeLayers: true }),
+    );
+    const overridden = managedApprovalOverrides(layers, granted);
+    if (overridden.length > 0) throw new McpReviewOverriddenError(overridden);
+  }
+
   /** A missing or unreadable native-origin marker refuses resume. */
   startedUnderPreviousHome(threadId: string): boolean {
     return startedUnderPreviousHarnessHome(this.options.safety, threadId);
@@ -3050,6 +3138,7 @@ export class CodexRuntime implements Runtime {
       snapshot === undefined || snapshot.mcpReview === "unknown"
         ? granted.length > 0
         : (snapshot.mcpReview === true) !== review;
+    await this.requireReviewedMcpServers(granted, review);
     const inventory = await this.mcpServers();
     const config = {
       ...mcpServerConfig(inventory, granted, review),

@@ -1714,7 +1714,19 @@ At every other level a listed call runs without review.
   granular policy with `mcp_elicitations: true` as well as `sandbox_approval: true` (rules, skill
   approval and permission requests stay false), so each call goes to `auto_review`. A thread
   loaded for the other setting is unloaded and resumed once. This is qualified on
-  `codex-cli 0.173.0`. A review of an `mcpToolCall` action is recorded like a command review,
+  `codex-cli 0.173.0`. Only a legacy `managed_config.toml` (its file or its MDM preference)
+  outranks a thread's configuration. Before each start or resume of a thread with reviewed
+  connector calls, cab reads Codex's configuration layers (`config/read` with `includeLayers`).
+  If a layer from a source not known to rank below thread configuration sets a granted server's
+  default or per-tool approval mode to anything but `prompt`, cab refuses the turn before any
+  thread request. That refusal is recorded as a definite refusal naming those servers (at most
+  500 characters of names). A change to that layer while the thread is loaded is not detected.
+  Managed requirements that forbid `auto_review` or the granular policy make Codex reject the
+  turn's start. A requirements allowlist only switches servers off. A managed layer that
+  re-enables a server, plugin, apps or tool is caught by the check of the thread's servers
+  below. These are checked against the source of `codex-cli 0.177.3`
+  ([record](evidence/2026-12-13-codex-managed-config-connector-review.md)).
+  A review of an `mcpToolCall` action is recorded like a command review,
   with `server/tool` as its subject, the workspace root as its working directory and no exit
   code; one without a target item takes its review id as its target. Its denial offers the
   same advisory overrule, unproven for connector calls too.
