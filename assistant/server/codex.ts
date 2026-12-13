@@ -149,6 +149,8 @@ export class CodexRuntime implements Runtime {
     };
     this.turns.set(threadId, active);
     try {
+      // A transport lost since the thread call is a failure before dispatch.
+      if (!this.child) throw new Error("Runtime unavailable");
       hooks.dispatched();
       active.turnId = turnSchema.parse(
         await this.request("turn/start", {

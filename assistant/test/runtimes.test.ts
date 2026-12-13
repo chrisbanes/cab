@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type TestContext, test } from "node:test";
 import { turnEnvironment } from "../server/claude.js";
 import { CodexRuntime } from "../server/codex.js";
 import type { TurnInput } from "../server/runtime.js";
+import { AssistantService } from "../server/service.js";
 import { fakeCodex, recordingHooks, until } from "./fixtures.js";
 
 const seat = [
@@ -225,5 +227,73 @@ on("turn/start", (m) => {
   assert.deepEqual(
     recorded.items.find((item) => item.itemId === "x"),
     { itemId: "x", kind: "omitted", reason: "size-limit" },
+  );
+});
+
+test("an answer whose run lost the App Server right after thread/resume is not dispatched and stays owed", async (t) => {
+  const fake = await fakeCodex(
+    t,
+    `const at = { threadId: "thread-1", turnId: "turn-1" };
+on("turn/start", (m) => {
+  send({ id: m.id, result: { turn: { id: "turn-1" } } });
+  send({ id: 50, method: "item/tool/call", params: { ...at, callId: "c1", tool: "cab_ask_question", arguments: { question: "Which train?" } } });
+});
+on("response:50", () => send({ method: "turn/completed", params: { threadId: "thread-1", turn: { id: "turn-1", status: "completed" } } }));
+// The resume succeeds, then a malformed frame arrives in the same read.
+on("thread/resume", (m) => process.stdout.write(JSON.stringify({ id: m.id, result: { thread: { id: "thread-1" } } }) + "\\n{not json\\n"));`,
+  );
+  const dataDir = await mkdtemp(join(tmpdir(), "cab-assistant-"));
+  t.after(() => rm(dataDir, { recursive: true, force: true }));
+  await writeFile(
+    join(dataDir, "config.json"),
+    JSON.stringify({ agent: { runtime: "codex" } }),
+  );
+  const service = await AssistantService.open({
+    dataDir,
+    runtime: () => new CodexRuntime(fake.executable),
+  });
+  t.after(() => service.close());
+  service.start();
+  const { response } = await service.assistant.start(
+    { commandId: randomUUID(), text: "Plan the trip" },
+    service.access(),
+  );
+  assert.ok(response.thread.tasks[0]);
+  await until(
+    async () =>
+      (await service.assistant.today(service.access())).decisions.length === 1,
+  );
+  const open = (await service.assistant.today(service.access())).decisions[0];
+  assert.ok(open);
+  await service.assistant.answer(
+    open.id,
+    {
+      commandId: randomUUID(),
+      expectedRevision: open.revision,
+      answers: { answer: { optionIds: [], text: "The 9:15" } },
+    },
+    service.access(),
+    () => {},
+  );
+  await until(
+    () =>
+      (
+        service.db
+          .prepare("SELECT COUNT(*) AS n FROM runs WHERE state = 'failed'")
+          .get() as { n: number }
+      ).n === 1,
+  );
+  assert.deepEqual(
+    service.db
+      .prepare(
+        "SELECT r.state, r.dispatchedAt FROM questions q JOIN runs r ON r.id = q.deliveredRunId",
+      )
+      .all()
+      .map((row) => ({ ...row })),
+    [{ state: "failed", dispatchedAt: null }],
+  );
+  assert.equal(
+    fake.received().filter((m) => m.method === "turn/start").length,
+    1,
   );
 });

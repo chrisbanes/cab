@@ -509,8 +509,14 @@ function answerText(form: QuestionForm, answers: QuestionAnswers): string {
         ...(answer?.text ? [answer.text] : []),
       ];
       const asked =
-        q.id === "answer" && q.label === "Answer" ? q.description : q.label;
-      return `Question: ${asked ?? q.label}\nAnswer: ${chosen.join("; ") || "(no answer)"}`;
+        (q.id === "answer" && q.label === "Answer" ? q.description : q.label) ??
+        q.label;
+      // Two questions with one label still read apart by their descriptions.
+      const context =
+        q.description && q.description !== asked
+          ? `\nContext: ${q.description}`
+          : "";
+      return `Question: ${asked}${context}\nAnswer: ${chosen.join("; ") || "(no answer)"}`;
     })
     .join("\n\n");
 }

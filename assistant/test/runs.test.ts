@@ -295,3 +295,48 @@ test("a stored answer that no longer parses withholds only its decision", async 
   assert.equal(withheld?.answers, null);
   assert.ok(thread.decisions.find((d) => d.id === hotel.id)?.form);
 });
+
+test("answers to two questions with the same label reach the agent told apart by their descriptions", async (t) => {
+  const fixture = await createFixture(t);
+  const taskId = await started(fixture);
+  const city = (id: string, description: string) => ({
+    id,
+    kind: "free-text" as const,
+    label: "Book the hotel?",
+    description,
+    required: true,
+    minLength: 1,
+  });
+  assert.equal(
+    fixture.runtime.ask(1, {
+      form: {
+        version: 1,
+        questions: [city("bath", "Bath"), city("bristol", "Bristol")],
+      },
+    }).success,
+    true,
+  );
+  fixture.runtime.reply(1, "Two hotels to confirm.");
+  await untilTaskWorkSettles(fixture, taskId);
+  const open = (await fixture.service.assistant.today(fixture.service.access()))
+    .decisions[0];
+  assert.ok(open);
+  await fixture.service.assistant.answer(
+    open.id,
+    {
+      commandId: randomUUID(),
+      expectedRevision: open.revision,
+      answers: {
+        bath: { optionIds: [], text: "yes" },
+        bristol: { optionIds: [], text: "no" },
+      },
+    },
+    fixture.service.access(),
+    () => {},
+  );
+  await until(() => fixture.runtime.turns === 2);
+  assert.match(
+    fixture.runtime.prompts[1] ?? "",
+    /Question: Book the hotel\?\nContext: Bath\nAnswer: yes\n\nQuestion: Book the hotel\?\nContext: Bristol\nAnswer: no/,
+  );
+});
