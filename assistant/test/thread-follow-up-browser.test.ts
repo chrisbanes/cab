@@ -241,3 +241,62 @@ test("adding context for a request that has since changed is refused, then shows
     .waitFor();
   assert.equal(linkCount(f), 1);
 });
+
+test("an Add whose answer was lost keeps its explanation when a new request starts, and Retry links it for its own task", async (t, browser) => {
+  const { f, web, page } = await signedInPage(t, browser);
+  await start(f, "Household budget");
+  await until(() => f.runtime.turns === 1);
+  const trip = await start(f, "Plan the holiday");
+  const task1 = trip.tasks[0]!.id;
+  await until(() => f.runtime.turns === 2);
+  // An open question keeps the thread page polling.
+  f.runtime.ask(2, { question: "Which month?" });
+  f.runtime.reply(2, "Which month suits you?");
+  await page.goto(`${web.origin}/threads/${trip.id}`);
+  const context = page.getByRole("region", { name: "Context" });
+  await context.getByText("For Task 1 only.").waitFor();
+
+  // The service records the link, but its answer never arrives.
+  const linksPath = `**/api/assistant/v1/threads/${trip.id}/context-links`;
+  await page.route(linksPath, async (route) => {
+    await route.fetch();
+    await route.abort();
+  });
+  await context.getByLabel("Add a thread").selectOption("Household budget");
+  await context.getByRole("button", { name: "Add", exact: true }).click();
+  const unknown = context.getByText("We couldn't confirm this change.", {
+    exact: false,
+  });
+  await unknown.waitFor();
+  assert.equal(linkCount(f), 1);
+
+  await f.service.assistant.followUp(
+    trip.id,
+    { commandId: randomUUID(), text: "Book the flights" },
+    f.service.access(),
+  );
+  await context.getByText("For Task 2 only.").waitFor();
+  await unknown.waitFor();
+  assert.equal(
+    await context.getByText("A new request started. Choose again.").count(),
+    0,
+  );
+  const retry = context.getByRole("button", { name: "Retry" });
+  await retry.waitFor();
+  await context.getByRole("button", { name: "Discard" }).waitFor();
+
+  await page.unroute(linksPath);
+  await retry.click();
+  await retry.waitFor({ state: "detached" });
+  await unknown.waitFor({ state: "detached" });
+  await context
+    .getByRole("button", { name: "This request only (Task 1)" })
+    .waitFor();
+  assert.deepEqual(
+    f.db
+      .prepare("SELECT taskId FROM context_links")
+      .all()
+      .map((row) => (row as { taskId: string }).taskId),
+    [task1],
+  );
+});

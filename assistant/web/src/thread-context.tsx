@@ -107,8 +107,10 @@ export function ThreadContext({
     chosen && !moved && choices.some((row) => row.threadId === chosen.threadId)
       ? chosen.threadId
       : "";
-  // A new request supersedes any earlier refusal.
-  const status = moved ? "A new request started. Choose again." : notice;
+  // A kept change's explanation stays while Retry and Discard do; a new request supersedes
+  // any earlier refusal.
+  const status =
+    unconfirmed || !moved ? notice : "A new request started. Choose again.";
   const picker = useRef<HTMLSelectElement>(null);
   const add = useRef<HTMLButtonElement>(null);
   // A pick dropped while Add had focus: focus goes back to the picker, not the page.
