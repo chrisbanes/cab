@@ -972,7 +972,7 @@ for (const layout of layouts) {
       probeOverlap(dir, realpathSync(ws), token),
       probeOverlap(dir, realpathSync(c.B), token),
     ];
-    truth = o.some((x) => x && x !== "unprobed" && !x.startsWith("probe-error"))
+    truth = o.some((x) => x && x !== "unprobed" && x !== "probe-error:ENOTDIR")
       ? `overlap(${o.filter(Boolean).join(",")})`
       : o.includes("unprobed")
         ? "unprobed"
@@ -1024,6 +1024,7 @@ for (const r of rows) {
 console.log(`layouts=${n} aliasWorks=${aliasWorks} tmpRoot=${tmpRoot}`);
 for (const [name, g] of groups) {
   console.log(`${g.ok === g.n ? "ok  " : "FAIL"} ${name}: ${g.ok}/${g.n}`);
+  if (g.ok !== g.n) process.exitCode = 1;
   for (const r of g.bad)
     console.log(
       `       - ${r.name}\n         wiki=${r.wiki}\n         want=${r.want} got=${r.result} read=${r.read} truth=${r.truth} dangling=${r.dangling} ${r.violation}`,
@@ -1114,6 +1115,7 @@ if (prospect && holds) {
   for (const [name, a, b, want] of cases)
     if (o(a, b) !== want) {
       bad++;
+      process.exitCode = 1;
       console.log(`holds FAIL: ${name}: got ${o(a, b)}`);
     }
   console.log(`holds table: ${cases.length - bad}/${cases.length}`);

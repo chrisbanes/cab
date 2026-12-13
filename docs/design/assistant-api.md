@@ -379,7 +379,7 @@ wiki, holds it or lies in it. Existing directories are compared by identity (dev
 inode) along their resolved real paths: a directory holds another when its identity is
 among the identities of the other's resolved ancestors, so links and case variants that
 resolve to one directory match. On macOS, a directory on the Data volume reached through
-a firmlink, such as `/Users` or `/private`, also has `/System/Volumes/Data`,
+a firmlink, such as `/Users`, `/private` or `/usr/local`, also has `/System/Volumes/Data`,
 `/System/Volumes` and `/System` among its ancestors. A path not yet created, the wiki or a
 writable directory, is judged by the path it would have once created: its nearest existing
 ancestor, by identity, followed by the missing names, compared after NFC normalization

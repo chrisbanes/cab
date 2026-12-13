@@ -169,6 +169,8 @@ for (let t = 0; t < Number(treesArg ?? 100); t++) {
 }
 for (const [k, v] of Object.entries(counts).sort()) {
   console.log(`${String(v.n).padStart(7)}  ${k}`);
+  // A misplaced or wrongly refused path, or Node resolving to another directory, fails the run.
+  if (/^(PROSPECT|REALPATH)|refuses where/.test(k)) process.exitCode = 1;
   if (
     k === k.toUpperCase() ||
     /[A-Z]{4}/.test(k) ||

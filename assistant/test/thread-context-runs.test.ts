@@ -19,6 +19,7 @@ import { ClaudeRuntime, permissionOptions } from "../server/claude.js";
 import { CodexRuntime } from "../server/codex.js";
 import {
   contextRules,
+  holds,
   prospect,
   wikiOverlaps,
   wikiState,
@@ -1754,4 +1755,26 @@ test("a wiki written as `..` after a file is refused before query(), as the syst
     assert.throws(() => prospect(path), { code: "ENOTDIR" });
     return { path, untouched: base };
   });
+});
+
+test("a path under a firmlink below the top level, such as /usr/local, lies in the macOS volume roots", (t) => {
+  const firmlinked = (() => {
+    try {
+      const [a, b] = [
+        statSync("/usr/local"),
+        statSync("/System/Volumes/Data/usr/local"),
+      ];
+      return a.dev === b.dev && a.ino === b.ino;
+    } catch {
+      return false;
+    }
+  })();
+  if (!firmlinked) {
+    t.skip("/usr/local is not a firmlink to the Data volume here");
+    return;
+  }
+  // Not created: a missing path is judged by its nearest existing ancestor, /usr/local.
+  const inside = prospect(`/usr/local/cab-missing-${randomUUID()}/workspace`);
+  for (const root of ["/System/Volumes/Data", "/System/Volumes", "/System"])
+    assert.equal(holds(prospect(root), inside), true, root);
 });

@@ -109,25 +109,36 @@ function* prospecting(path: string): Generator<FsCall, Prospect, unknown> {
     ids.unshift(`${dev}:${ino}`);
     if (dirname(dir) === dir) break;
   }
-  // On macOS, a top-level directory on the Data volume (`/Users`, `/private`) is a firmlink: the
-  // same directory as under `dataVolume`, whose names hold it too. Elsewhere that is absent.
-  const top = real.split("/")[1];
-  if (top && top !== "System") {
-    let alias: Ids | undefined;
-    try {
-      alias = (yield { call: "stat", path: `${dataVolume}/${top}` }) as Ids;
-    } catch {
-      alias = undefined;
-    }
-    if (alias && `${alias.dev}:${alias.ino}` === ids[1]) {
-      const names: string[] = [];
+  // On macOS, a directory on the Data volume reached through a firmlink (`/Users`, `/private`,
+  // `/usr/local`) is the same directory as under `dataVolume`, whose names hold it too. The
+  // shallowest firmlinked ancestor decides; elsewhere `dataVolume` is absent.
+  const names = real.split("/").filter(Boolean);
+  if (names[0] !== "System")
+    for (let depth = 1; depth <= names.length; depth++) {
+      let alias: Ids;
+      try {
+        alias = (yield {
+          call: "stat",
+          path: `${dataVolume}/${names.slice(0, depth).join("/")}`,
+        }) as Ids;
+      } catch (error) {
+        // Nothing deeper exists there either; any other failure leaves the path unresolved.
+        if (
+          absent(error) ||
+          (error as NodeJS.ErrnoException).code === "ENOTDIR"
+        )
+          break;
+        throw error;
+      }
+      if (`${alias.dev}:${alias.ino}` !== ids[depth]) continue;
+      const volume: string[] = [];
       for (const name of ["/System", "/System/Volumes", dataVolume]) {
         const { dev, ino } = (yield { call: "stat", path: name }) as Ids;
-        names.push(`${dev}:${ino}`);
+        volume.push(`${dev}:${ino}`);
       }
-      ids.splice(1, 0, ...names);
+      ids.splice(1, 0, ...volume);
+      break;
     }
-  }
   return { ids, missing };
 }
 
