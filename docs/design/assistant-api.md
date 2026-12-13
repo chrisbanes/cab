@@ -151,28 +151,32 @@ wiki, holds it or lies in it. Existing directories are compared by identity, so 
 case variants and other spellings of one directory (such as macOS's
 `/System/Volumes/Data` alias) match. A path not yet created, the wiki or a writable
 directory, is judged by the path it would have once created: its nearest existing
-ancestor, by identity, followed by the missing names, compared lowercased. Before cab
-creates a directory that comparison is an approximation of how a case-insensitive volume
-folds names; at the handoff the workspace and the base exist, so identity decides. Empty
-segments in the configured path (a trailing or doubled slash) are ignored, while `.` and
-`..` are left for the system to resolve through links. A missing wiki therefore leaves
-runs to go on without it, its status `unavailable`, unless the path it would have
-overlaps a turn's writable directories, which refuses the turn. A wiki at `/` holds
-every workspace, so it refuses every turn. A wiki that cab cannot resolve refuses every
-turn: a dangling link anywhere in its path, however its slashes are written, permission
-denied, a link loop, or `.` or `..` among the names not yet created. Reads show such a
-wiki as `unavailable` while its runs fail. cab checks before it creates either directory
-and again at the moment the prompt is handed to the runtime. A refused turn fails before
-dispatch and creates nothing in the wiki; no turn and no prompt is sent, though a turn
-refused at the handoff may already have sent Codex its `thread/start` or `thread/resume`
-naming the workspace. A wiki that lies in the data directory without overlapping either
-of those directories is `unavailable` instead, and its runs go on without it. cab claims
-no sandbox of its own and enforces nothing more. Claude's Read, Write and Edit tools are
-not otherwise confined to the workspace, so a wiki that is `unavailable` or not
-configured is protected from them only by the operator's own filesystem permissions. The
-wiki's real path is resolved and checked at the moment each run's prompt is handed to
-its runtime; a directory replaced or re-linked after that is not checked again before
-the run reads it.
+ancestor, by identity, followed by the missing names, compared after NFC normalization
+and lowercasing. That fold is best effort: it decides only before cab creates a
+directory, and it does not match every folding a case-insensitive volume applies. The
+check at the handoff, when the workspace and the base exist, compares by identity and is
+authoritative. Empty segments in the configured path (a trailing or doubled slash) are
+ignored, while `.` and `..` are left for the system to resolve through links. A missing
+wiki therefore leaves runs to go on without it, its status `unavailable`, unless the
+path it would have overlaps a turn's writable directories, which refuses the turn. A
+wiki at `/` holds every workspace, so it refuses every turn. A wiki that cab cannot
+resolve refuses every turn: a dangling link met as the system resolves its path, `..`
+through links included and however its slashes are written, permission denied, a link
+loop, or `.` or `..` among the names not yet created. Reads show such a wiki as
+`unavailable` while its runs fail. cab checks before it creates either directory and
+again at the moment the prompt is handed to the runtime. A refused turn fails before
+dispatch, and no turn and no prompt is sent. A turn refused before cab creates its
+directories creates nothing; one refused at the handoff may already have created its
+workspace or base, which can be the wiki's own path where the best-effort fold missed a
+case-insensitive match, though a turn refused at the handoff may already have sent Codex
+its `thread/start` or `thread/resume` naming the workspace. A wiki that lies in the data
+directory without overlapping either of those directories is `unavailable` instead, and
+its runs go on without it. cab claims no sandbox of its own and enforces nothing more.
+Claude's Read, Write and Edit tools are not otherwise confined to the workspace, so a
+wiki that is `unavailable` or not configured is protected from them only by the
+operator's own filesystem permissions. The wiki's real path is resolved and checked at
+the moment each run's prompt is handed to its runtime; a directory replaced or re-linked
+after that is not checked again before the run reads it.
 
 Deployment requirements, which cab does not detect:
 

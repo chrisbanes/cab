@@ -5,7 +5,7 @@ import {
   realpathSync,
   statSync,
 } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname } from "node:path";
 import type { Database } from "./db.js";
 import { sanitizeText } from "./redaction.js";
 
@@ -47,11 +47,13 @@ interface Prospect {
 /**
  * Where an absolute `path` is or would be once created. Empty segments (a trailing or doubled
  * slash) are dropped first, without collapsing `.` or `..`, which the system resolves through
- * links. Missing names are compared NFC-normalized and lowercased, an approximation of how a
- * case-insensitive volume folds them that only decides before directories are created; at the
- * handoff the workspace and base exist, so identity decides. Throws when the path cannot be
- * resolved: a dangling link anywhere in it (a segment that exists but whose target does not),
- * a `.` or `..` among the missing names, or any error but absence.
+ * links. The path and then each parent of it is tried in turn until one resolves; the names
+ * left over are missing. Missing names are compared after NFC normalization and lowercasing,
+ * a best-effort approximation of a case-insensitive volume's folding that only decides
+ * before directories are created; at the handoff the workspace and base exist, so identity
+ * decides. Throws when the path cannot be resolved: a tried path that exists as the system
+ * resolves it (lstat) but whose real path does not, which is a dangling link; a `.` or `..`
+ * among the missing names; or any error but absence.
  */
 function prospect(path: string): Prospect {
   if (!path.startsWith("/")) throw new Error(`Not absolute: ${path}`);
@@ -65,7 +67,7 @@ function prospect(path: string): Prospect {
     } catch (error) {
       if (!absent(error)) throw error;
       try {
-        lstatSync(join(dirname(at), basename(at)));
+        lstatSync(at);
       } catch (lstatError) {
         if (!absent(lstatError)) throw lstatError;
         const name = basename(at);

@@ -1436,6 +1436,67 @@ test("a wiki path stepping back through a link with .. is judged where the link 
   });
 });
 
+test("a wiki path stepping back through a link with .. reaches a dangling link into the workspace: refused before query()", async (t) => {
+  const elsewhere = await wikiDirectory(t);
+  await refusedWiki(t, async ({ side, workspace }) => {
+    await mkdir(join(elsewhere, "sub"));
+    await symlink(join(elsewhere, "sub"), join(side, "link"));
+    // Through the link, x is elsewhere/x: a link into the workspace whose target is missing.
+    await symlink(join(workspace, "notes"), join(elsewhere, "x"));
+    return {
+      path: `${join(side, "link")}/../x`,
+      untouched: join(workspace, "notes"),
+    };
+  });
+});
+
+test("a wiki path stepping back through a link with .. reaches a dangling link into Claude's base: refused before the base is created", async (t) => {
+  const elsewhere = await wikiDirectory(t);
+  const baseRoot = await wikiDirectory(t);
+  await refusedWiki(
+    t,
+    async ({ side, base }) => {
+      await mkdir(join(elsewhere, "sub"));
+      await symlink(join(elsewhere, "sub"), join(side, "link"));
+      await symlink(join(base, "notes"), join(elsewhere, "x"));
+      return { path: `${join(side, "link")}/../x`, untouched: base };
+    },
+    { baseRoot },
+  );
+});
+
+test("a missing wiki reached with .. through a link is judged where the link leads, not where the path reads: runs go on without it", async (t) => {
+  const f = await createFixture(t);
+  const side = await wikiDirectory(t);
+  const elsewhere = await wikiDirectory(t);
+  await mkdir(join(elsewhere, "sub"));
+  await symlink(join(elsewhere, "sub"), join(side, "link"));
+  // Read as written this is side/x, which exists; through the link it is elsewhere/x, missing.
+  await mkdir(join(side, "x"));
+  const wiki = `${join(side, "link")}/../x`;
+  await f.configure({ agent: { runtime: "claude" }, wiki });
+  const { taskId } = await thread(f, "Plan the trip");
+  const run = latest(f, taskId);
+  assert.ok(
+    run.prompt.includes(`Wiki: ${JSON.stringify(wiki)} cannot be read`),
+  );
+  assert.equal(run.wiki, undefined);
+  assert.equal(existsSync(join(elsewhere, "x")), false);
+});
+
+test("a missing wiki that would lie in the workspace or Claude's base is refused before query(), creating nothing", async (t) => {
+  await refusedWiki(t, async ({ workspace }) => ({
+    path: join(workspace, "notes", "wiki"),
+    untouched: join(workspace, "notes"),
+  }));
+  const baseRoot = await wikiDirectory(t);
+  await refusedWiki(
+    t,
+    async ({ base }) => ({ path: join(base, "wiki"), untouched: base }),
+    { baseRoot },
+  );
+});
+
 test("a wiki naming the workspace or the data directory through another spelling of its real path is refused before query()", async (t) => {
   if (!dataVolumeAlias(tmpdir())) {
     t.skip(noAlias);
