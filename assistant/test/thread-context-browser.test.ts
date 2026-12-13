@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import type { Page } from "playwright";
 import {
   browserTest as test,
   type Fixture,
@@ -110,6 +111,30 @@ const link = (f: Fixture, from: string, to: string, lifetime: string) =>
     () => {},
   );
 
+/**
+ * Holds the revoke's response once the service has answered it, until `release`; `captured`
+ * resolves when it is held.
+ */
+async function holdRevoke(page: Page) {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let held!: () => void;
+  const captured = new Promise<void>((resolve) => {
+    held = resolve;
+  });
+  await page.route("**/context-links/*/revoke", async (route) => {
+    const response = await route.fetch();
+    held();
+    await gate;
+    await route.fulfill({ response });
+  });
+  return { captured, release };
+}
+
+const threadRead = (trip: string) => `**/api/assistant/v1/threads/${trip}`;
+
 test("a removal answered late changes only the context, and keeps a draft typed meanwhile", async (t, browser) => {
   const { f, web, page, budget, trip } = await linkedTrip(t, browser);
   await link(f, trip, budget, "request");
@@ -118,24 +143,11 @@ test("a removal answered late changes only the context, and keeps a draft typed 
   const linked = context.getByRole("list", { name: "Linked threads" });
   await linked.getByRole("link", { name: "Household budget" }).waitFor();
 
-  let release!: () => void;
-  const gate = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  await page.route("**/context-links/*/revoke", async (route) => {
-    const response = await route.fetch();
-    await gate;
-    await route.fulfill({ response });
-  });
+  const revoke = await holdRevoke(page);
   await linked
     .getByRole("button", { name: "Remove Household budget, This request only" })
     .click();
-  await until(
-    () =>
-      !!f.db
-        .prepare("SELECT 1 FROM context_links WHERE revokedAt IS NOT NULL")
-        .get(),
-  );
+  await revoke.captured;
   // The trip's turn, by its prompt: the two threads' turns start in no fixed order.
   const turn =
     f.runtime.prompts.findIndex((p) => p.endsWith("\n\nPlan the holiday")) + 1;
@@ -145,18 +157,85 @@ test("a removal answered late changes only the context, and keeps a draft typed 
   );
   const answer = page.getByLabel("Answer");
   await answer.fill("The 9:15");
-  // The reread the late response triggers, not a poll sent before it.
-  const releasedAt = Date.now();
+
+  // Rereads wait while the late response applies.
+  let reads!: () => void;
+  const readGate = new Promise<void>((resolve) => {
+    reads = resolve;
+  });
+  await page.route(threadRead(trip), async (route) => {
+    if (route.request().method() === "GET") await readGate;
+    await route.fallback();
+  });
+  revoke.release();
+  await linked.waitFor({ state: "detached" });
+  await until(
+    async () => await context.getByLabel("Keep for this thread").isEnabled(),
+  );
+  assert.equal(await answer.inputValue(), "The 9:15");
   const reread = page.waitForResponse(
     (response) =>
       response.request().method() === "GET" &&
-      response.url().endsWith(`/api/assistant/v1/threads/${trip}`) &&
-      response.request().timing().startTime >= releasedAt,
+      response.url().endsWith(`/api/assistant/v1/threads/${trip}`),
   );
-  release();
-  await linked.waitFor({ state: "detached" });
+  reads();
   await reread;
   assert.equal(await answer.inputValue(), "The 9:15");
+  assert.equal(await linked.count(), 0);
+});
+
+test("a removal answered late leaves a link added meanwhile elsewhere, even when the reread fails", async (t, browser) => {
+  const { f, web, page, budget, trip } = await linkedTrip(t, browser);
+  const renovation = await start(f, "Kitchen renovation");
+  await link(f, trip, renovation, "request");
+  await page.goto(`${web.origin}/threads/${trip}`);
+  const context = page.getByRole("region", { name: "Context" });
+  const linked = context.getByRole("list", { name: "Linked threads" });
+  await linked.getByRole("link", { name: "Kitchen renovation" }).waitFor();
+  await context.getByLabel("Add a thread").selectOption("Household budget");
+
+  const revoke = await holdRevoke(page);
+  await linked
+    .getByRole("button", {
+      name: "Remove Kitchen renovation, This request only",
+    })
+    .click();
+  await revoke.captured;
+  // Another client links the budget thread; a poll shows it.
+  await link(f, trip, budget, "request");
+  await linked.getByRole("link", { name: "Household budget" }).waitFor();
+  // Every reread from here fails.
+  await page.route(threadRead(trip), (route) =>
+    route.request().method() === "GET"
+      ? route.fulfill({
+          status: 503,
+          contentType: "application/json",
+          body: JSON.stringify({
+            error: { code: "unavailable", message: "Service unavailable." },
+          }),
+        })
+      : route.fallback(),
+  );
+  revoke.release();
+  await page
+    .getByRole("alert")
+    .getByText("Refresh failed.", { exact: false })
+    .waitFor();
+  await linked.getByRole("link", { name: "Kitchen renovation" }).waitFor({
+    state: "detached",
+  });
+  assert.equal(
+    await linked.getByRole("link", { name: "Household budget" }).count(),
+    1,
+  );
+  await until(
+    async () => await context.getByLabel("Keep for this thread").isEnabled(),
+  );
+  assert.equal(await context.getByLabel("Add a thread").inputValue(), "");
+  assert.equal(
+    await context.getByRole("button", { name: "Add" }).isDisabled(),
+    true,
+  );
 });
 
 test("a thread linked elsewhere while picked is no longer selected, so Add sends nothing", async (t, browser) => {
