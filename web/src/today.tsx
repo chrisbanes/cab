@@ -13,6 +13,11 @@ import { ClientError } from "./api.js";
 import type { AssistantClient } from "./assistant-api.js";
 import { randomUUID } from "./browser-crypto.js";
 import { Button, ResourceStatus, StatusBadge } from "./components.js";
+import {
+  settledAnnouncement,
+  settledElsewhereNote,
+  statusLabels,
+} from "./decision-presentation.js";
 import { answerSummary } from "./question-response-state.js";
 import { useOperatorResource } from "./resource.js";
 import { Alert } from "./ui/alert.js";
@@ -20,13 +25,6 @@ import { Textarea } from "./ui/textarea.js";
 import "./assistant.css";
 
 const pollMs = 5000;
-
-const statusLabels = {
-  open: { label: "Open", tone: "warning" },
-  answered: { label: "Answered", tone: "success" },
-  dismissed: { label: "Dismissed", tone: "idle" },
-  withdrawn: { label: "Withdrawn", tone: "idle" },
-} as const;
 
 const refusalCopy: Record<string, string> = {
   conflict:
@@ -182,16 +180,22 @@ export function DecisionCard({
               void send("answered");
           }}
         >
-          {decision.form.questions.map((q) => (
+          {decision.form.questions.map((q, index) => (
             <Question
               key={q.id}
-              decisionId={decision.id}
+              // By position: an agent's question and option ids never shape DOM ids.
+              id={`decision-${decision.id}-q${index}`}
               question={q}
               // A plain question's only description is the question already shown above.
               showDescription={
                 decision.kind !== "plain" || q.description !== decision.question
               }
-              answer={shownAnswers[q.id] ?? { optionIds: [], text: "" }}
+              // Own properties only: an id such as `constructor` is not an answer.
+              answer={
+                Object.hasOwn(shownAnswers, q.id)
+                  ? shownAnswers[q.id]!
+                  : { optionIds: [], text: "" }
+              }
               disabled={!open || frozen}
               onChange={(answer) =>
                 setAnswers((prior) => ({ ...prior, [q.id]: answer }))
@@ -244,21 +248,20 @@ export function DecisionCard({
 }
 
 function Question({
-  decisionId,
+  id,
   question: q,
   showDescription,
   answer,
   disabled,
   onChange,
 }: {
-  decisionId: string;
+  id: string;
   question: QuestionForm["questions"][number];
   showDescription: boolean;
   answer: QuestionAnswers[string];
   disabled: boolean;
   onChange: (answer: QuestionAnswers[string]) => void;
 }) {
-  const id = `decision-${decisionId}-${q.id}`;
   const description = showDescription && q.description && (
     <p id={`${id}-evidence`} className="body decision-evidence">
       {q.description}
@@ -293,8 +296,8 @@ function Question({
     >
       <legend className="body">{q.label}</legend>
       {description}
-      {q.options.map((option) => {
-        const optionId = `${id}-${option.id}`;
+      {q.options.map((option, index) => {
+        const optionId = `${id}-option${index}`;
         return (
           <div key={option.id} className="decision-option">
             <input
@@ -338,10 +341,10 @@ function Question({
         );
       })}
       {canSupplyCustomText(q) && (
-        <label className="field body" htmlFor={`${id}-other`}>
+        <label className="field body" htmlFor={`${id}-other-text`}>
           Other
           <Textarea
-            id={`${id}-other`}
+            id={`${id}-other-text`}
             autoGrow
             value={answer.text}
             disabled={disabled}
@@ -491,11 +494,9 @@ export function Today({
                   threadLink
                   onSettled={async (settled, action) => {
                     settledNote.current =
-                      action === "answered"
-                        ? "Answer recorded."
-                        : action === "dismissed"
-                          ? "Decision dismissed."
-                          : null;
+                      action === "conflict"
+                        ? null
+                        : settledAnnouncement(settled.status);
                     if (action === "conflict") {
                       const current = (
                         await client
@@ -537,15 +538,4 @@ export function Today({
       </section>
     </div>
   );
-}
-
-/** What another client did with a decision first, with the answer it recorded. */
-export function settledElsewhereNote(decision: AssistantDecision): string {
-  const recorded =
-    decision.form && decision.answers
-      ? answerSummary(decision.form, decision.answers).lines.join("; ")
-      : "";
-  return `Already ${statusLabels[decision.status].label.toLowerCase()} elsewhere${
-    recorded ? `: ${recorded}` : ""
-  }.`;
 }

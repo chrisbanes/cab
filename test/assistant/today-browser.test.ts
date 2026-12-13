@@ -50,6 +50,7 @@ async function launch(journey: BrowserJourney) {
 async function askedThree(
   f: Awaited<ReturnType<typeof launch>>["f"],
   page: Page,
+  asked?: readonly Record<string, unknown>[],
 ) {
   await page.getByRole("link", { name: "New thread" }).click();
   await page.getByLabel("Message").fill("Plan the trip");
@@ -59,7 +60,7 @@ async function askedThree(
   const request = f.service.turnRequests()[0];
   const work = f.service.list().find((w) => w.workId === request?.workId);
   assert.ok(request?.taskId && work?.threadId && work.turnId);
-  const questions = [
+  const questions = asked ?? [
     {
       form: {
         version: 1,
@@ -341,4 +342,48 @@ test("a thread link opens and focuses the exact decision without answering it", 
       )) === "dismissed",
   );
   assert.equal(await focusedId(page), `decision-${train}`);
+});
+
+test("a question and option an agent names `constructor` and `other` render, settle and stay in history", async (_t, journey) => {
+  const { f, page } = await launch(journey);
+  const [room] = await askedThree(f, page, [
+    {
+      form: {
+        version: 1,
+        questions: [
+          {
+            id: "constructor",
+            kind: "single-choice",
+            label: "Which room?",
+            required: true,
+            customAllowed: true,
+            options: [
+              {
+                id: "other",
+                label: "Garden room",
+                description: "Books the garden room.",
+              },
+            ],
+          },
+        ],
+      },
+    },
+  ]);
+  await page.getByRole("link", { name: "Today" }).click();
+  const card = page.locator(`#decision-${room}`);
+  const option = card.getByLabel("Garden room"),
+    other = card.getByLabel("Other");
+  // The option named `other` and the Other text are separate controls.
+  await option.check();
+  await other.fill("The attic");
+  assert.equal(await option.isChecked(), false);
+  assert.equal(await other.inputValue(), "The attic");
+  await card.getByRole("button", { name: "Dismiss" }).click();
+  await page.getByText("Nothing to decide.").waitFor();
+  await page.getByRole("link", { name: "Threads" }).click();
+  await page.getByRole("link", { name: "Plan the trip" }).click();
+  const settled = page.locator(`#decision-${room}`);
+  await settled.getByRole("heading", { name: "Which room?" }).waitFor();
+  assert.equal(await settled.getAttribute("data-status"), "dismissed");
+  assert.equal(await settled.getByLabel("Garden room").isChecked(), false);
 });

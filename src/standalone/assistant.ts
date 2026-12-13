@@ -239,9 +239,7 @@ export class Assistant {
   ): Promise<AssistantDecision[]> {
     const asked = assistantDecisionRows(this.db, subjectThreadId);
     if (!asked.length) return [];
-    const shown = await Promise.all(
-      asked.map((row) => access.question(row.taskId, row.id)),
-    );
+    const shown = await Promise.all(asked.map((row) => readable(access, row)));
     const current = new Map(
       assistantDecisionRows(this.db, subjectThreadId).map((row) => [
         row.id,
@@ -334,7 +332,8 @@ export class Assistant {
   ): Promise<AssistantDecisionResponse> {
     const request = assistantDecisionAnswerSchema.parse(input);
     const located = this.located(decisionId);
-    const shown = await access.question(located.taskId, located.id);
+    const shown =
+      (await readable(access, located)) ?? withheldQuestion(located);
     const view = access.coordination();
     authorized();
     // Nothing awaits from here to the answer's write, so no other command or revocation lands between.
@@ -348,6 +347,9 @@ export class Assistant {
         // An answer the operator could not see is refused, as on the task page.
         if (!shown.form) throw new OperatorApiError(403, "forbidden");
         validateQuestionAnswers(shown.form, request.answers);
+        // The plain answer command refuses blank text; refuse it before the intent binds the key.
+        if (shown.source === "plain" && !request.answers.answer?.text.trim())
+          throw new OperatorApiError(400, "invalid-input");
       },
     );
     try {
@@ -510,8 +512,7 @@ export class Assistant {
     access: AssistantAccess,
   ): Promise<AssistantDecisionResponse> {
     try {
-      const located = this.located(decisionId);
-      const shown = await access.question(located.taskId, located.id);
+      const shown = await readable(access, this.located(decisionId));
       return validated(assistantDecisionResponseSchema, {
         apiVersion: assistantApiVersion,
         decision: decision(
@@ -587,13 +588,44 @@ function askable(row: AssistantDecisionRow, view: CoordinationView): boolean {
   );
 }
 
+/**
+ * The question read for a decision, or null when it cannot be read (an agent's question too
+ * large to show as a form, say): the decision is then withheld, so it never fails other reads.
+ */
+async function readable(
+  access: AssistantAccess,
+  row: AssistantDecisionRow,
+): Promise<QuestionRead["data"] | null> {
+  return access.question(row.taskId, row.id).catch((error: unknown) => {
+    // A refused read (a privacy race, a missing task) keeps its meaning.
+    if (error instanceof OperatorApiError) throw error;
+    return null;
+  });
+}
+
+/** A decision whose question cannot be shown: no form, so it can be dismissed but not answered. */
+function withheldQuestion(row: AssistantDecisionRow) {
+  return {
+    source:
+      row.nativeState !== null
+        ? ("native" as const)
+        : row.formState !== null
+          ? ("cab" as const)
+          : ("plain" as const),
+    form: null,
+    answers: null,
+  };
+}
+
 /** A decision as shown: the question read's redacted form and answers, the row's disposition. */
 function decision(
   row: AssistantDecisionRow,
-  shown: QuestionRead["data"],
+  read: QuestionRead["data"] | null,
   view: CoordinationView,
 ): AssistantDecision {
   const status = assistantDecisionStatus(row, askable(row, view));
+  // An unreadable question is withheld, as one the current exclusions cannot show whole.
+  const shown = read ?? withheldQuestion(row);
   const first = shown.form?.questions[0];
   return {
     id: row.id,

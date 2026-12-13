@@ -68,7 +68,7 @@ others alone.
 ```ts
 decision = {
   id, threadId, taskId,
-  revision,                           // opaque; compare for equality. Changes whenever the decision is answered, dismissed, restored or withdrawn
+  revision,                           // opaque; compare for equality. Changes when the decision is answered, dismissed, restored or withdrawn
   status: "open" | "answered" | "dismissed" | "withdrawn",
   kind: "plain" | "form" | "native",
   question,                           // the question as shown
@@ -82,11 +82,16 @@ A decision is `open` while its task is open, its question unanswered and undismi
 and its requesting work can still take the answer. It is `withdrawn` when the task
 closes, the question is cancelled or superseded, or its requesting work or native runtime
 can no longer take an answer; a withdrawn decision can be neither answered nor
-dismissed. Restoring a dismissed Inbox item reopens its decision while it is otherwise
-open. An answer and a dismissal
-stay on record after the task closes. `question`, `form` and `answers` are exactly what
-the task's question read shows: `null` when the current exclusions cannot show them
-whole. Such a decision can be dismissed but not answered.
+dismissed. Withdrawal because the requesting work or runtime can no longer take an
+answer is derived from that work's current state, not recorded: if the work can take
+an answer again (a finished run held after a late runtime anomaly, say), the decision
+is `open` again at the revision it had before it was withdrawn, and an answer at that
+revision is accepted. Restoring a dismissed Inbox item reopens its decision while it is
+otherwise open. An answer and a dismissal stay on record after the task closes.
+`question`, `form` and `answers` are exactly what the task's question read shows:
+`null` when the current exclusions cannot show them whole, or when the question cannot
+be shown as a form at all (an agent's question too large for one). Such a decision can
+be dismissed but not answered.
 
 `GET /inbox` returns `{apiVersion: 1, rows: [{threadId, title, updatedAt,
 openDecisions}]}`: one row per thread, newest activity first, counting its open
@@ -150,7 +155,9 @@ Every operation uses the operator's existing boundaries:
 ## Idempotency
 
 `commandId` keys each decision command too. Resending the same `commandId` and body
-returns the decision as it now stands, even after it was settled, including after a
+repeats no effect and returns the decision's current state, redacted with the current
+exclusions, not the result first returned: a dismissal replayed after its Inbox item was
+restored returns the decision `open`. This holds after it was settled and after a
 restart: the service records each `commandId` with a digest of its whole request before
 the answer or dismissal is written. `409 conflict` has
 two causes, and neither records anything: the same `commandId` with a different body,

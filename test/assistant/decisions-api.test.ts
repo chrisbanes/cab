@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 import { builtInProject } from "../../src/core/project-names.js";
+import { nativeQuestionForm } from "../../src/core/question-forms.js";
+import type { StructuredQuestionSet } from "../../src/core/structured-questions.js";
 import {
   assistantDecisionResponseSchema,
   assistantInboxResponseSchema,
@@ -82,9 +84,20 @@ async function askedTwice(
     natives = 0,
     more = [],
     whileRunning,
+    nativeQuestions = [
+      {
+        id: "seat",
+        header: "Seat",
+        question: "Window or aisle?",
+        isOther: false,
+        isSecret: false as const,
+        options: [{ label: "Window", description: "Sit by the window" }],
+      },
+    ],
   }: {
     secret?: string;
     natives?: number;
+    nativeQuestions?: StructuredQuestionSet;
     more?: readonly (readonly [string, Record<string, unknown>])[];
     whileRunning?: () => Promise<void>;
   } = {},
@@ -141,16 +154,7 @@ async function askedTwice(
         ...at,
         isBlocking: false as const,
         autoResolutionMs: null,
-        questions: [
-          {
-            id: "seat",
-            header: "Seat",
-            question: "Window or aisle?",
-            isOther: false,
-            isSecret: false as const,
-            options: [{ label: "Window", description: "Sit by the window" }],
-          },
-        ],
+        questions: nativeQuestions,
       },
       qualification: {
         codexVersion: "codex-cli 0.159.0" as const,
@@ -495,6 +499,27 @@ test("decision writes refuse unauthenticated, cross-site, read-only and invalid 
       400,
       "invalid-input",
     ]);
+  // A blank plain answer is refused before its key is bound to anything.
+  const train = (await read.today(client)).decisions[1];
+  const blank = randomUUID();
+  assert.deepEqual(
+    await code(
+      await client.post(`${api}/decisions/${train?.id}/answer`, {
+        commandId: blank,
+        expectedRevision: train?.revision,
+        answers: { answer: { optionIds: [], text: "   " } },
+      }),
+    ),
+    [400, "invalid-input"],
+  );
+  assert.equal(
+    databaseOf(fixture.service)
+      .prepare(
+        "SELECT COUNT(*) AS n FROM coordination_operator_receipts WHERE commandKey = ?",
+      )
+      .get(blank)?.n,
+    0,
+  );
   assert.deepEqual(await code(await client.get(path)), [
     405,
     "method-not-allowed",
@@ -848,4 +873,188 @@ test("an answer larger than an ordinary command is accepted within the structure
     ).status,
     413,
   );
+});
+
+test("a question too large to show withholds only its own decision, and other threads and decisions still read", async (t) => {
+  const setup = await started(t);
+  const { fixture, client } = setup;
+  // The largest options a runtime request may carry, which the form adds option ids to.
+  let oversized: StructuredQuestionSet = [];
+  for (let length = 2700; length > 0; length--) {
+    oversized = [
+      {
+        id: "seat",
+        header: "Seat",
+        question: "Which seat?",
+        isOther: false,
+        isSecret: false,
+        options: Array.from({ length: 100 }, (_, index) => ({
+          label: `Seat ${index}`,
+          description: "x".repeat(length),
+        })),
+      },
+    ];
+    if (JSON.stringify({ questions: oversized }).length < 256 * 1024 - 512)
+      break;
+  }
+  assert.throws(() => nativeQuestionForm(oversized));
+  const native = async () =>
+    (await read.thread(client, threadId)).decisions.find(
+      (d) => d.kind === "native",
+    );
+  let threadId = "";
+  ({ threadId } = await askedTwice(setup, {
+    natives: 1,
+    nativeQuestions: oversized,
+    whileRunning: async () => {
+      fixture.service.reconcileInbox();
+      threadId = (await read.inbox(client))[0]!.threadId;
+      const open = await native();
+      assert.deepEqual(
+        [open?.status, open?.question, open?.form, open?.answers],
+        ["open", null, null, null],
+      );
+      // Withheld: it cannot be answered, but it can be dismissed.
+      assert.deepEqual(
+        await code(
+          await client.post(`${api}/decisions/${open?.id}/answer`, {
+            commandId: randomUUID(),
+            expectedRevision: open?.revision,
+            answers: { seat: { optionIds: ["0"], text: "" } },
+          }),
+        ),
+        [403, "forbidden"],
+      );
+      assert.equal(
+        (
+          await decided(
+            await client.post(`${api}/decisions/${open?.id}/dismiss`, {
+              commandId: randomUUID(),
+              expectedRevision: open?.revision,
+            }),
+          )
+        ).status,
+        "dismissed",
+      );
+    },
+  }));
+  const unrelated = assistantThreadResponseSchema.parse(
+    await (
+      await client.post(`${api}/threads`, {
+        commandId: randomUUID(),
+        text: "Something else",
+      })
+    ).json(),
+  ).thread;
+  assert.deepEqual(
+    (await read.thread(client, threadId)).decisions.map((d) => [
+      d.kind,
+      d.question !== null,
+    ]),
+    [
+      ["form", true],
+      ["plain", true],
+      ["native", false],
+    ],
+  );
+  assert.deepEqual(
+    (await read.today(client)).decisions.map((d) => d.kind),
+    ["form", "plain"],
+  );
+  assert.deepEqual(
+    (await read.inbox(client)).map((r) => [r.threadId, r.openDecisions]).sort(),
+    [
+      [threadId, 2],
+      [unrelated.id, 0],
+    ].sort(),
+  );
+  assert.equal((await read.thread(client, unrelated.id)).id, unrelated.id);
+});
+
+test("a decision withdrawn because its work stopped returns to its earlier revision once the work is held again", async (t) => {
+  const setup = await started(t);
+  const { fixture, client } = setup;
+  let running: AssistantDecision | undefined;
+  const { threadId, taskId } = await askedTwice(setup, {
+    natives: 1,
+    whileRunning: async () => {
+      fixture.service.reconcileInbox();
+      running = (await read.today(client)).decisions.find(
+        (d) => d.kind === "native",
+      );
+    },
+  });
+  assert.ok(running);
+  const answer = () =>
+    client.post(`${api}/decisions/${running?.id}/answer`, {
+      commandId: randomUUID(),
+      expectedRevision: running?.revision,
+      answers: { seat: { optionIds: ["0"], text: "" } },
+    });
+  const shown = async () =>
+    (await read.thread(client, threadId)).decisions.find(
+      (d) => d.id === running?.id,
+    );
+  // The run completed: withdrawn, and the answer is refused.
+  assert.equal((await shown())?.status, "withdrawn");
+  assert.deepEqual(await code(await answer()), [409, "conflict"]);
+  // A late terminal anomaly holds the work again: the decision is back where the client saw it.
+  const db = databaseOf(fixture.service);
+  const workId = fixture.service
+    .turnRequests()
+    .find((request) => request.taskId === taskId)?.workId;
+  assert.ok(workId);
+  const intent = db
+    .prepare("SELECT id FROM execution_intents WHERE workId = ?")
+    .get(workId) as { id: string };
+  startedOf(fixture.service).state.holdTerminalConflict(
+    intent.id,
+    "late terminal anomaly",
+  );
+  assert.deepEqual(
+    [(await shown())?.status, (await shown())?.revision],
+    ["open", running.revision],
+  );
+  // Accepted once at that revision; a second answer conflicts.
+  assert.equal((await decided(await answer())).status, "answered");
+  assert.deepEqual(await code(await answer()), [409, "conflict"]);
+});
+
+test("an identical dismissal replayed after the decision was restored applies nothing and returns it as it now stands", async (t) => {
+  const setup = await started(t);
+  const { fixture, client } = setup;
+  await askedTwice(setup);
+  const [, train] = (await read.today(client)).decisions;
+  assert.ok(train);
+  const path = `${api}/decisions/${train.id}/dismiss`,
+    dismiss = { commandId: randomUUID(), expectedRevision: train.revision };
+  assert.equal(
+    (await decided(await client.post(path, dismiss))).status,
+    "dismissed",
+  );
+  const db = databaseOf(fixture.service);
+  const lifecycle = () => ({
+    ...db
+      .prepare("SELECT status, revision FROM inbox_lifecycle WHERE id = ?")
+      .get(train.id),
+  });
+  await new OperatorApi(fixture.service).execute({
+    type: "inbox.restore",
+    key: randomUUID(),
+    itemId: train.id,
+    expectedRevision: Number(lifecycle().revision),
+  });
+  const restored = lifecycle();
+  const receipts = () =>
+    db
+      .prepare(
+        "SELECT key, result FROM inbox_lifecycle_receipts WHERE itemId = ? ORDER BY rowid",
+      )
+      .all(train.id)
+      .map((row) => ({ ...row }));
+  const before = receipts();
+  const replayed = await decided(await client.post(path, dismiss));
+  assert.equal(replayed.status, "open");
+  assert.deepEqual(lifecycle(), { ...restored, status: "actionable" });
+  assert.deepEqual(receipts(), before);
 });
