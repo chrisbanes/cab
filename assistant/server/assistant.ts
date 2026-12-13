@@ -21,6 +21,7 @@ import {
 } from "./contracts.js";
 import {
   type ContextLifetime,
+  effectiveLifetimes,
   liveLinks,
   quotedLink,
   type Withheld,
@@ -374,11 +375,14 @@ export class Assistant {
     });
     // The stored title predates current exclusions, so the shown one comes from the shown text.
     const first = messages.find((m) => m.author === "operator")?.text;
+    const live = liveLinks(this.db, threadId);
+    // Usability follows the line a run would quote, under the lifetime it would use.
+    const effective = effectiveLifetimes(live);
     const links = await Promise.all(
-      liveLinks(this.db, threadId).map(async (link) => {
+      live.map(async (link) => {
         const target = await this.linkedThread(
           link.targetThreadId,
-          link.lifetime,
+          effective.get(link.targetThreadId) ?? link.lifetime,
           access,
         );
         return {

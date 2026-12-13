@@ -691,3 +691,89 @@ test("a link's quoted line stays within 64 KiB as encoded, escaping and multibyt
     ],
   );
 });
+
+/** Appends an operator message to the thread's first request, as stored data. */
+function addMessage(f: Fixture, threadId: string, text: string) {
+  f.db
+    .prepare(
+      `INSERT INTO messages (id, threadId, sequence, author, text, taskId, runId, commandId, payloadHash, createdAt)
+      SELECT ?, threadId, (SELECT MAX(sequence) + 1 FROM messages WHERE threadId = ?), 'operator', ?, taskId, NULL, ?, 'stored', ?
+      FROM messages WHERE threadId = ? ORDER BY sequence LIMIT 1`,
+    )
+    .run(randomUUID(), threadId, text, randomUUID(), Date.now(), threadId);
+}
+
+/** Filler that makes the one-message line for `threadId` exactly 64 KiB as encoded. */
+function exactFill(
+  threadId: string,
+  lifetime: AssistantContextLifetime,
+  omittedOlderMessages: number,
+) {
+  const overhead = Buffer.byteLength(
+    JSON.stringify({
+      threadId,
+      lifetime,
+      messagesNewestFirst: [{ author: "operator", text: "" }],
+      omittedOlderMessages,
+    }),
+  );
+  return "a".repeat(64 * 1024 - overhead);
+}
+
+test("a newest message that fits exactly with its real omitted count is quoted, however many older ones there are", async (t) => {
+  const f = await createFixture(t);
+  const notes = await thread(f, "Notes 1");
+  for (let i = 2; i < 10; i++) addMessage(f, notes.threadId, `Notes ${i}`);
+  // Ten messages: the newest fits only with nine omitted, a one-digit count.
+  addMessage(f, notes.threadId, exactFill(notes.threadId, "request", 9));
+  const trip = await thread(f, "Plan the holiday", {
+    context: [{ threadId: notes.threadId, lifetime: "request" }],
+  });
+  const line = parsed(latest(f, trip.taskId).prompt).lines.find((l) =>
+    l.startsWith("{"),
+  );
+  assert.equal(Buffer.byteLength(line ?? ""), 64 * 1024);
+  const quoted = JSON.parse(line ?? "{}") as {
+    messagesNewestFirst?: unknown[];
+    omittedOlderMessages?: number;
+  };
+  assert.equal(quoted.messagesNewestFirst?.length, 1);
+  assert.equal(quoted.omittedOlderMessages, 9);
+  const [link] = (
+    await f.service.assistant.read(trip.threadId, f.service.access())
+  ).thread.context.links;
+  assert.equal(link?.usable, true);
+});
+
+test("links to one thread both ways report usability by the lifetime runs quote it under", async (t) => {
+  const f = await createFixture(t);
+  const notes = await thread(f, "Notes");
+  // Exactly 64 KiB quoted as kept for the thread; one byte over as a request link.
+  addMessage(f, notes.threadId, exactFill(notes.threadId, "thread", 1));
+  const trip = await thread(f, "Plan the holiday", {
+    context: [{ threadId: notes.threadId, lifetime: "request" }],
+  });
+  assert.deepEqual(parsed(latest(f, trip.taskId).prompt).quoted, [
+    { threadId: notes.threadId, lifetime: "request", withheld: "too-large" },
+  ]);
+  await f.service.assistant.link(
+    trip.threadId,
+    { commandId: randomUUID(), threadId: notes.threadId, lifetime: "thread" },
+    f.service.access(),
+    () => {},
+  );
+  const links = (
+    await f.service.assistant.read(trip.threadId, f.service.access())
+  ).thread.context.links;
+  assert.deepEqual(
+    links.map((l) => [l.lifetime, l.usable, l.reason]),
+    [
+      ["request", true, undefined],
+      ["thread", true, undefined],
+    ],
+  );
+  const run = await nextRun(f, trip.taskId);
+  const [quoted] = parsed(run.prompt).quoted;
+  assert.equal(quoted?.lifetime, "thread");
+  assert.equal(quoted?.messagesNewestFirst?.length, 1);
+});

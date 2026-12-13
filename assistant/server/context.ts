@@ -103,24 +103,25 @@ export function quotedLink(
       "SELECT author, text FROM messages WHERE threadId = ? ORDER BY sequence DESC",
     )
     .all(targetThreadId) as { author: string; text: string }[];
-  // Exact: an encoded array is its encoded items, comma-separated, between the brackets of an
-  // empty one. The count is at its widest, so the line can only come out shorter.
-  let bytes = Buffer.byteLength(
-    encode({
-      ...head,
-      messagesNewestFirst: [],
-      omittedOlderMessages: stored.length,
-    }),
-  );
+  // Exact: the line is its envelope (with the omitted count it would carry) plus its encoded
+  // items, comma-separated, inside the envelope's empty array.
+  const envelope = (omittedOlderMessages: number) =>
+    Buffer.byteLength(
+      encode({ ...head, messagesNewestFirst: [], omittedOlderMessages }),
+    );
   const messagesNewestFirst: { author: string; text: string }[] = [];
+  let items = 0;
   for (const message of stored) {
     const text = sanitizeText(message.text, excluded);
     if (text === undefined) break;
     const shown = { author: message.author, text };
-    const added =
-      Buffer.byteLength(encode(shown)) + (messagesNewestFirst.length ? 1 : 0);
-    if (bytes + added > linkQuoteBytes) break;
-    bytes += added;
+    const next =
+      items +
+      Buffer.byteLength(encode(shown)) +
+      (messagesNewestFirst.length ? 1 : 0);
+    const omitted = stored.length - messagesNewestFirst.length - 1;
+    if (envelope(omitted) + next > linkQuoteBytes) break;
+    items = next;
     messagesNewestFirst.push(shown);
   }
   if (!messagesNewestFirst.length) return nothing("too-large");
@@ -131,6 +132,20 @@ export function quotedLink(
       omittedOlderMessages: stored.length - messagesNewestFirst.length,
     }),
   };
+}
+
+/**
+ * Each linked thread once, with the lifetime a run quotes it under: a link kept for the thread
+ * outlasts a request link to the same one.
+ */
+export function effectiveLifetimes(
+  links: readonly ContextLink[],
+): Map<string, ContextLifetime> {
+  const targets = new Map<string, ContextLifetime>();
+  for (const link of links)
+    if (targets.get(link.targetThreadId) !== "thread")
+      targets.set(link.targetThreadId, link.lifetime);
+  return targets;
 }
 
 /** One JSON line; `<`, `>` and line separators are escaped, so quoted text cannot end the block. */
@@ -161,11 +176,7 @@ export function contextBlock(
   const { threadId } = db
     .prepare("SELECT threadId FROM tasks WHERE id = ?")
     .get(taskId) as { threadId: string };
-  // One line per thread; a link kept for the thread outlasts a request link to the same one.
-  const targets = new Map<string, ContextLifetime>();
-  for (const link of liveLinks(db, threadId, taskId))
-    if (targets.get(link.targetThreadId) !== "thread")
-      targets.set(link.targetThreadId, link.lifetime);
+  const targets = effectiveLifetimes(liveLinks(db, threadId, taskId));
   const lines = ["<cab-context>"];
   lines.push(
     wiki.status === "not-configured"

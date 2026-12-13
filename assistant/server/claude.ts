@@ -42,10 +42,11 @@ const resultSchema = z.object({
 });
 
 /**
- * What a turn may read and write. Claude Code reads only its working directories, so a read-only
- * directory (the wiki) is added as one with its file edits denied, and sandboxed commands are
- * denied writing to it as well as limited to the workspace and the temporary base. A path a
- * rule would read as a pattern is not granted at all.
+ * What a turn may read and write. Sandboxed commands write only to the workspace and the
+ * temporary base. The bare Read, Write and Edit allow rules are not confined to the workspace,
+ * so a read-only directory (the wiki) is kept read-only by its Edit and Write deny rules and
+ * the sandbox's denyWrite; it is also added as a working directory to name it as one to read.
+ * A path a rule would read as a pattern is not granted at all.
  */
 export function permissionOptions(
   workspace: string,
