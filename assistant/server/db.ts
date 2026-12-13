@@ -141,6 +141,60 @@ const migrations: readonly string[] = [
     createdAt INTEGER NOT NULL,
     PRIMARY KEY (decisionId, deadline, preparationMs)
   );`,
+  // Watches: a recurring instruction run in its home thread, its occurrences and its own links.
+  `CREATE TABLE watches (
+    id TEXT PRIMARY KEY,
+    homeThreadId TEXT NOT NULL REFERENCES threads(id),
+    instruction TEXT NOT NULL,
+    intervalMinutes INTEGER NOT NULL CHECK(intervalMinutes BETWEEN 5 AND 10080),
+    state TEXT NOT NULL CHECK(state IN ('active','paused','removed')),
+    createdBy TEXT NOT NULL CHECK(createdBy IN ('operator','agent')),
+    revision INTEGER NOT NULL CHECK(revision > 0),
+    -- The next slot the scheduler runs; read only while active.
+    nextDueAt INTEGER NOT NULL,
+    createdAt INTEGER NOT NULL,
+    removedAt INTEGER,
+    -- When its persistent gap was found; null while it has none. Kept while paused.
+    gapSince INTEGER,
+    CHECK ((state = 'removed') = (removedAt IS NOT NULL)),
+    CHECK (state != 'removed' OR gapSince IS NULL)
+  );
+  CREATE INDEX watches_home ON watches(homeThreadId);
+  -- One per slot run: its task is the occurrence's task in the home thread.
+  CREATE TABLE watch_occurrences (
+    id TEXT PRIMARY KEY,
+    watchId TEXT NOT NULL REFERENCES watches(id),
+    occurrenceAt INTEGER NOT NULL,
+    taskId TEXT NOT NULL UNIQUE REFERENCES tasks(id),
+    -- Slots skipped since the previous occurrence, as after sleep or downtime.
+    missedSlots INTEGER NOT NULL CHECK(missedSlots >= 0),
+    -- The watch's interval when it started: how long it may run before it counts as overrun.
+    intervalMinutes INTEGER NOT NULL,
+    createdAt INTEGER NOT NULL,
+    -- When it was cancelled; null unless it was.
+    cancelledAt INTEGER,
+    -- Whether it ended a run of unsuccessful ones, fixed when it settled quiet.
+    recovered INTEGER NOT NULL DEFAULT 0 CHECK(recovered IN (0,1)),
+    UNIQUE(watchId, occurrenceAt)
+  );
+  -- Threads retained for one watch's runs only; revoked links are kept for audit.
+  CREATE TABLE watch_context_links (
+    id TEXT PRIMARY KEY,
+    watchId TEXT NOT NULL REFERENCES watches(id),
+    targetThreadId TEXT NOT NULL REFERENCES threads(id),
+    createdAt INTEGER NOT NULL,
+    revokedAt INTEGER
+  );
+  CREATE INDEX watch_context_links_watch ON watch_context_links(watchId);
+  -- A home thread's kept link revoked for one watch's runs only; a restored one is kept for audit.
+  CREATE TABLE watch_link_exclusions (
+    id TEXT PRIMARY KEY,
+    watchId TEXT NOT NULL REFERENCES watches(id),
+    linkId TEXT NOT NULL REFERENCES context_links(id),
+    createdAt INTEGER NOT NULL,
+    restoredAt INTEGER
+  );
+  CREATE INDEX watch_link_exclusions_watch ON watch_link_exclusions(watchId);`,
 ];
 
 /** The newest schema this build writes. */

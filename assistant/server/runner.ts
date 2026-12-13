@@ -53,6 +53,14 @@ export interface RunnerOptions {
   now?: () => number;
   /** A decision's deadline was set or moved: its attention needs evaluating. */
   deadlineChanged?: () => void;
+  /** A task's run finished and its state committed, after any next run was started. */
+  finished?: (taskId: string) => void;
+  /**
+   * A watch occurrence's task's latest run failed: called inside the transaction that records
+   * the failure, and at startup for each such open task, before any run starts. A task it
+   * closes is never run again. Other tasks never reach it.
+   */
+  failed?: (taskId: string) => void;
 }
 
 /** The turn waiting on a native question; a retransmitted request adds a waiter. */
@@ -103,6 +111,14 @@ export class Runner {
         )
         .all() as { id: string }[])
         this.recordReply(id);
+      // Watch runs failed now, and any watch run failure a crash kept from settling, closed
+      // before any run starts.
+      for (const { id } of this.db
+        .prepare(
+          "SELECT id FROM tasks WHERE state = 'open' AND id IN (SELECT taskId FROM watch_occurrences) AND (SELECT state FROM runs WHERE taskId = tasks.id ORDER BY rowid DESC LIMIT 1) = 'failed' ORDER BY rowid",
+        )
+        .all() as { id: string }[])
+        this.options.failed?.(id);
     });
     // Only once recovery has committed: a failed one leaves thread writes refused.
     this.stopped = false;
@@ -310,6 +326,12 @@ export class Runner {
         )
         .run(outcome === "completed" ? "done" : "failed", this.now(), runId);
       if (outcome === "completed") this.recordReply(runId);
+      else if (
+        this.db
+          .prepare("SELECT 1 FROM watch_occurrences WHERE taskId = ?")
+          .get(taskId)
+      )
+        this.options.failed?.(taskId);
     });
     // Answers that arrived during the run go to the agent next. A run that failed before
     // dispatching keeps its answers owed until the next answer or restart, not in a loop.
@@ -317,6 +339,7 @@ export class Runner {
       .prepare("SELECT dispatchedAt FROM runs WHERE id = ?")
       .get(runId) as { dispatchedAt: number | null };
     if (outcome === "completed" || dispatchedAt !== null) this.schedule(taskId);
+    this.options.finished?.(taskId);
   }
 
   private hooks(
@@ -511,6 +534,12 @@ export class Runner {
           );
         if (prior && (prior.status !== "open" || prior.dismissedAt !== null))
           return Promise.reject(new Error("Question settled without answer"));
+        // A closed task, such as a cancelled watch run, takes no answer: nobody could give one.
+        const { state } = this.db
+          .prepare("SELECT state FROM tasks WHERE id = ?")
+          .get(taskId) as { state: string };
+        if (state !== "open")
+          return Promise.reject(new Error("Task is no longer open"));
         const id =
           prior?.id ??
           this.insertQuestion(taskId, runId, {

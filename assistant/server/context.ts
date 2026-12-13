@@ -16,6 +16,8 @@ import { sanitizeText } from "./redaction.js";
  */
 
 export type ContextLifetime = "request" | "thread";
+/** How a run's quote names a link: a thread's lifetime, or retained for the run's watch. */
+export type QuotedLifetime = ContextLifetime | "watch";
 
 /** The configured wiki as a run or read finds it now. */
 export type WikiState =
@@ -176,6 +178,48 @@ export function liveLinks(
     ) as unknown as ContextLink[];
 }
 
+/**
+ * The home thread's live kept links a watch inherits, oldest first, each with whether the watch
+ * revoked it for its own runs.
+ */
+export function inheritedLinks(
+  db: Database,
+  watchId: string,
+  homeThreadId: string,
+): (ContextLink & { excluded: boolean })[] {
+  const excluded = new Set(
+    (
+      db
+        .prepare(
+          "SELECT linkId FROM watch_link_exclusions WHERE watchId = ? AND restoredAt IS NULL",
+        )
+        .all(watchId) as { linkId: string }[]
+    ).map((row) => row.linkId),
+  );
+  return liveLinks(db, homeThreadId)
+    .filter((link) => link.lifetime === "thread")
+    .map((link) => ({ ...link, excluded: excluded.has(link.id) }));
+}
+
+/** A watch's live links, oldest first: unrevoked, to a thread that exists. */
+export function watchLinks(
+  db: Database,
+  watchId: string,
+): { id: string; targetThreadId: string; createdAt: number }[] {
+  return db
+    .prepare(
+      `SELECT l.id, l.targetThreadId, l.createdAt FROM watch_context_links l
+      JOIN threads target ON target.id = l.targetThreadId
+      WHERE l.watchId = ? AND l.revokedAt IS NULL
+      ORDER BY l.createdAt, l.rowid`,
+    )
+    .all(watchId) as {
+    id: string;
+    targetThreadId: string;
+    createdAt: number;
+  }[];
+}
+
 /** Why a live link quotes nothing: its text cannot be redacted, or its newest message alone is past the bound. */
 export type Withheld = "redaction-unavailable" | "too-large";
 
@@ -190,7 +234,7 @@ export type Withheld = "redaction-unavailable" | "too-large";
 export function quotedLink(
   db: Database,
   targetThreadId: string,
-  lifetime: ContextLifetime | undefined,
+  lifetime: QuotedLifetime | undefined,
   excluded: readonly string[] | undefined,
   before = Number.MAX_SAFE_INTEGER,
 ): { line: string; withheld?: Withheld } {
@@ -252,6 +296,21 @@ export function effectiveLifetimes(
   return targets;
 }
 
+/** A watch run's linked threads: inherited kept links it did not revoke, then its own. */
+function watchTargets(
+  db: Database,
+  watchId: string,
+  homeThreadId: string,
+): Map<string, QuotedLifetime> {
+  const targets = new Map<string, QuotedLifetime>();
+  for (const link of inheritedLinks(db, watchId, homeThreadId))
+    if (!link.excluded) targets.set(link.targetThreadId, "thread");
+  for (const link of watchLinks(db, watchId))
+    if (!targets.has(link.targetThreadId))
+      targets.set(link.targetThreadId, "watch");
+  return targets;
+}
+
 /** One JSON line; `<`, `>` and line separators are escaped, so quoted text cannot end the block. */
 function encode(value: unknown): string {
   return JSON.stringify(value).replace(
@@ -270,6 +329,8 @@ export const contextRules = [
 /**
  * The fixed block every run's input starts with: the wiki, for a task started by a follow-up
  * the own thread's earlier messages, each live link of the task as quoted data, and the rules.
+ * A watch occurrence's task gets its home thread's kept links, less those its watch revoked for
+ * itself, and its watch's own links: never a request link or another watch's link.
  * It is built as each run's prompt is handed to its runtime, so revocation, a changed wiki and
  * new exclusions apply to every run not yet given its prompt.
  */
@@ -282,7 +343,12 @@ export function contextBlock(
   const { threadId } = db
     .prepare("SELECT threadId FROM tasks WHERE id = ?")
     .get(taskId) as { threadId: string };
-  const targets = effectiveLifetimes(liveLinks(db, threadId, taskId));
+  const watch = db
+    .prepare("SELECT watchId FROM watch_occurrences WHERE taskId = ?")
+    .get(taskId) as { watchId: string } | undefined;
+  const targets: Map<string, QuotedLifetime> = watch
+    ? watchTargets(db, watch.watchId, threadId)
+    : effectiveLifetimes(liveLinks(db, threadId, taskId));
   // A follow-up's task starts with a fresh session, so it gets the thread's earlier messages.
   const { first } = db
     .prepare("SELECT MIN(sequence) AS first FROM messages WHERE taskId = ?")

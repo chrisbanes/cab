@@ -48,6 +48,25 @@ const DECISION = new RegExp(
 const THREAD_COMMAND = new RegExp(
   `^${assistantApiPrefix}/threads/([^/]+)/(archive|restore|snooze)$`,
 );
+/** `/watches` and one watch are read with GET and written with POST. */
+const WATCHES = `${assistantApiPrefix}/watches`;
+const WATCH = new RegExp(`^${assistantApiPrefix}/watches/([^/]+)$`);
+const WATCH_REMOVE = new RegExp(
+  `^${assistantApiPrefix}/watches/([^/]+)/remove$`,
+);
+const WATCH_CANCEL = new RegExp(
+  `^${assistantApiPrefix}/watches/([^/]+)/occurrences/([^/]+)/cancel$`,
+);
+const WATCH_LINKS = new RegExp(
+  `^${assistantApiPrefix}/watches/([^/]+)/context-links$`,
+);
+const WATCH_REVOKE = new RegExp(
+  `^${assistantApiPrefix}/watches/([^/]+)/context-links/([^/]+)/revoke$`,
+);
+/** One of the home thread's kept links, revoked or restored for one watch. */
+const WATCH_THREAD_LINK = new RegExp(
+  `^${assistantApiPrefix}/watches/([^/]+)/thread-links/([^/]+)/(revoke|restore)$`,
+);
 /** Push routes serve a signed-in browser only. */
 const PUSH_KEY = `${assistantApiPrefix}/push/key`;
 const PUSH_SUBSCRIPTIONS = `${assistantApiPrefix}/push/subscriptions`;
@@ -59,7 +78,7 @@ const READS = new Set([
 ]);
 /** The pages the web app renders; any other address gets the app with 404. */
 const PAGE =
-  /^\/(?:|login|today|threads|threads\/new|threads\/archived|threads\/snoozed|threads\/[0-9a-f-]{36})$/;
+  /^\/(?:|login|today|threads|threads\/new|threads\/archived|threads\/snoozed|threads\/[0-9a-f-]{36}|automations|automations\/new|automations\/[0-9a-f-]{36})$/;
 /** The push service worker: served from the root so its scope is the whole app, never cached. */
 const WORKER = "/service-worker.js";
 
@@ -333,7 +352,7 @@ export class AssistantHttp {
       request.resume();
       writeJson(response, status, apiError(code));
     };
-    const route = this.route(path);
+    const route = this.route(path, method);
     if (!route) return deny(404, "not-found");
     if (method !== route.method) return deny(405, "method-not-allowed");
     try {
@@ -347,7 +366,10 @@ export class AssistantHttp {
     }
   }
 
-  private route(path: string):
+  private route(
+    path: string,
+    method?: string,
+  ):
     | {
         method: "GET" | "POST";
         kind: "session" | "login" | "logout" | "start" | "read" | "command";
@@ -376,6 +398,18 @@ export class AssistantHttp {
       REVOKE.test(path)
     )
       return { method: "POST", kind: "command", path };
+    if (path === WATCHES || WATCH.test(path))
+      return method === "POST"
+        ? { method: "POST", kind: "command", path }
+        : { method: "GET", kind: "read", path };
+    if (
+      WATCH_REMOVE.test(path) ||
+      WATCH_CANCEL.test(path) ||
+      WATCH_LINKS.test(path) ||
+      WATCH_REVOKE.test(path) ||
+      WATCH_THREAD_LINK.test(path)
+    )
+      return { method: "POST", kind: "command", path };
     if (THREAD.test(path) || READS.has(path))
       return { method: "GET", kind: "read", path };
     return undefined;
@@ -383,7 +417,7 @@ export class AssistantHttp {
 
   /**
    * A GET read: one thread, the Inbox (or with `view=archived` or `view=snoozed`, those threads),
-   * Today, or the push key. No other query is accepted.
+   * Today, the watches or one watch, or the push key. No other query is accepted.
    */
   private async read(
     service: AssistantService,
@@ -408,6 +442,10 @@ export class AssistantHttp {
     const thread = THREAD.exec(path);
     if (thread)
       return assistant.read(decodeSegment(thread[1] ?? "") ?? "", access);
+    if (path === WATCHES) return service.watches.list(access);
+    const watch = WATCH.exec(path);
+    if (watch)
+      return service.watches.read(decodeSegment(watch[1] ?? "") ?? "", access);
     return path.endsWith("/inbox")
       ? assistant.inbox(access, listed ?? "inbox")
       : assistant.today(access);
@@ -433,7 +471,8 @@ export class AssistantHttp {
 
   /**
    * Answers, dismisses or snoozes the decision a decision path names; archives, restores or
-   * snoozes a thread; links or revokes a thread's context; or makes a push endpoint active,
+   * snoozes a thread; links or revokes a thread's context; creates, edits, removes or links a
+   * watch or cancels its occurrence; or makes a push endpoint active,
    * revokes it or reports whether it is active. `authorized` runs inside its write transaction. Returns the status and body.
    */
   private async command(
@@ -445,6 +484,75 @@ export class AssistantHttp {
     const assistant = service.assistant,
       access = service.access(),
       segment = (part: string | undefined) => decodeSegment(part ?? "") ?? "";
+    const watches = service.watches;
+    if (path === WATCHES) {
+      const created = await watches.create(body, access, authorized);
+      return { status: created.created ? 201 : 200, body: created.response };
+    }
+    const watch = WATCH.exec(path);
+    if (watch)
+      return {
+        status: 200,
+        body: await watches.update(segment(watch[1]), body, access, authorized),
+      };
+    const remove = WATCH_REMOVE.exec(path);
+    if (remove)
+      return {
+        status: 200,
+        body: await watches.remove(
+          segment(remove[1]),
+          body,
+          access,
+          authorized,
+        ),
+      };
+    const cancel = WATCH_CANCEL.exec(path);
+    if (cancel)
+      return {
+        status: 200,
+        body: await watches.cancel(
+          segment(cancel[1]),
+          segment(cancel[2]),
+          body,
+          access,
+          authorized,
+        ),
+      };
+    const watchLink = WATCH_LINKS.exec(path);
+    if (watchLink) {
+      const linked = await watches.link(
+        segment(watchLink[1]),
+        body,
+        access,
+        authorized,
+      );
+      return { status: linked.created ? 201 : 200, body: linked.response };
+    }
+    const watchRevoke = WATCH_REVOKE.exec(path);
+    if (watchRevoke)
+      return {
+        status: 200,
+        body: await watches.unlink(
+          segment(watchRevoke[1]),
+          segment(watchRevoke[2]),
+          body,
+          access,
+          authorized,
+        ),
+      };
+    const threadLink = WATCH_THREAD_LINK.exec(path);
+    if (threadLink)
+      return {
+        status: 200,
+        body: await watches.exclude(
+          segment(threadLink[1]),
+          segment(threadLink[2]),
+          threadLink[3] === "revoke",
+          body,
+          access,
+          authorized,
+        ),
+      };
     const link = LINKS.exec(path);
     if (link) {
       const linked = await assistant.link(

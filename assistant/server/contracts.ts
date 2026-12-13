@@ -143,6 +143,8 @@ export const assistantThreadSchema = z
         .object({
           id: uuid,
           status: assistantTaskStatusSchema,
+          /** Present on a watch occurrence's task: the watch that started it. */
+          watchId: uuid.optional(),
           runs: z.array(
             z
               .object({
@@ -201,6 +203,11 @@ export const assistantInboxResponseSchema = z
           title: z.string().min(1).max(512),
           updatedAt: timestamp,
           openDecisions: z.number().int().nonnegative(),
+          /** Present while a watch homed here has a persistent gap: which, and since when. */
+          watchGap: z
+            .object({ watchId: uuid, since: timestamp })
+            .strict()
+            .optional(),
         })
         .strict(),
     ),
@@ -351,6 +358,201 @@ export const assistantPushSubscriptionResponseSchema = z
 export type AssistantPushSubscriptionResponse = z.infer<
   typeof assistantPushSubscriptionResponseSchema
 >;
+
+/** How often a watch runs, in minutes: every 5 minutes to once a week. */
+export const watchIntervalLimits = { min: 5, max: 10080 } as const;
+const watchInterval = z
+  .number()
+  .int()
+  .min(watchIntervalLimits.min)
+  .max(watchIntervalLimits.max);
+const watchInstruction = z
+  .string()
+  .max(assistantMessageLimit)
+  .refine((text) => text.trim().length > 0, "Enter an instruction");
+
+/** A watch is active (runs on schedule), paused (runs nothing) or removed (final). */
+export const assistantWatchStateSchema = z.enum([
+  "active",
+  "paused",
+  "removed",
+]);
+export type AssistantWatchState = z.infer<typeof assistantWatchStateSchema>;
+
+/** An occurrence's outcome, from its task and latest run: derived on every read. */
+export const assistantWatchOutcomeSchema = z.enum([
+  "pending",
+  "quiet",
+  "failed",
+  "cancelled",
+]);
+export type AssistantWatchOutcome = z.infer<typeof assistantWatchOutcomeSchema>;
+
+const watchOccurrenceSchema = z
+  .object({
+    id: uuid,
+    /** The slot it ran for. */
+    occurrenceAt: timestamp,
+    /** Slots skipped since the previous occurrence, as after sleep or downtime. */
+    missedSlots: z.number().int().nonnegative(),
+    /** Its task in the home thread. */
+    taskId: uuid,
+    outcome: assistantWatchOutcomeSchema,
+    createdAt: timestamp,
+    /** When its latest run finished; null while none has. */
+    finishedAt: timestamp.nullable(),
+    /**
+     * Every run of its task, oldest first: its first turn, then one per answer carried, so an
+     * attempt that failed stays listed after a later one succeeds.
+     */
+    attempts: z.array(
+      z
+        .object({
+          state: z.enum(["queued", "running", "done", "failed"]),
+          createdAt: timestamp,
+          finishedAt: timestamp.nullable(),
+        })
+        .strict(),
+    ),
+    /** A quiet occurrence that ended a run of unsuccessful ones, as it stood when it settled. */
+    recovered: z.boolean(),
+  })
+  .strict();
+export type AssistantWatchOccurrence = z.infer<typeof watchOccurrenceSchema>;
+
+const watchSchema = z
+  .object({
+    id: uuid,
+    homeThreadId: uuid,
+    /** Redacted like a thread title; null when it cannot be shown. */
+    homeThreadTitle: z.string().min(1).max(512).nullable(),
+    /** Redacted at read time; null when it cannot be shown safely. */
+    instruction: z.string().max(assistantTextLimit).nullable(),
+    intervalMinutes: watchInterval,
+    state: assistantWatchStateSchema,
+    createdBy: z.enum(["operator", "agent"]),
+    /** Changes with every edit, pause, resume or removal. */
+    revision: z.number().int().positive().safe(),
+    /** When it next runs; null unless active. */
+    nextDueAt: timestamp.nullable(),
+    createdAt: timestamp,
+    removedAt: timestamp.nullable(),
+    /** Present while it is active with a persistent gap: since when the gap was found. */
+    gap: z.object({ since: timestamp }).strict().nullable(),
+    /** Newest first: the latest 10 in a list, every one in a watch's own read. */
+    occurrences: z.array(watchOccurrenceSchema),
+  })
+  .strict();
+export type AssistantWatch = z.infer<typeof watchSchema>;
+
+export const assistantWatchListResponseSchema = z
+  .object({
+    apiVersion: z.literal(assistantApiVersion),
+    watches: z.array(watchSchema),
+  })
+  .strict();
+export type AssistantWatchListResponse = z.infer<
+  typeof assistantWatchListResponseSchema
+>;
+
+/** One watch with every occurrence and what its runs may consult besides the home thread. */
+export const assistantWatchResponseSchema = z
+  .object({
+    apiVersion: z.literal(assistantApiVersion),
+    watch: watchSchema.extend({
+      context: z
+        .object({
+          wiki: z
+            .object({
+              status: z.enum(["not-configured", "available", "unavailable"]),
+            })
+            .strict(),
+          /**
+           * The home thread's live kept links, which its runs get unless revoked for this watch
+           * (`excluded`).
+           */
+          inherited: z.array(
+            z
+              .object({
+                id: uuid,
+                threadId: uuid,
+                title: z.string().min(1).max(512).nullable(),
+                createdAt: timestamp,
+                usable: z.boolean(),
+                reason: z
+                  .enum(["redaction-unavailable", "too-large"])
+                  .optional(),
+                excluded: z.boolean(),
+              })
+              .strict(),
+          ),
+          /** Links kept for this watch's runs only; live ones: unrevoked. */
+          links: z.array(
+            z
+              .object({
+                id: uuid,
+                threadId: uuid,
+                title: z.string().min(1).max(512).nullable(),
+                createdAt: timestamp,
+                usable: z.boolean(),
+                reason: z
+                  .enum(["redaction-unavailable", "too-large"])
+                  .optional(),
+              })
+              .strict(),
+          ),
+        })
+        .strict(),
+    }),
+  })
+  .strict();
+export type AssistantWatchResponse = z.infer<
+  typeof assistantWatchResponseSchema
+>;
+export type AssistantWatchDetail = AssistantWatchResponse["watch"];
+
+export const assistantWatchCreateSchema = z
+  .object({
+    commandId: uuid,
+    homeThreadId: uuid,
+    instruction: watchInstruction,
+    intervalMinutes: watchInterval,
+  })
+  .strict();
+export type AssistantWatchCreate = z.infer<typeof assistantWatchCreateSchema>;
+
+/** Edits, pauses or resumes a watch at the revision the client last read. */
+export const assistantWatchUpdateSchema = z
+  .object({
+    commandId: uuid,
+    revision: z.number().int().positive().safe(),
+    instruction: watchInstruction.optional(),
+    intervalMinutes: watchInterval.optional(),
+    state: z.enum(["active", "paused"]).optional(),
+  })
+  .strict()
+  .refine(
+    (update) =>
+      update.instruction !== undefined ||
+      update.intervalMinutes !== undefined ||
+      update.state !== undefined,
+    "Change something",
+  );
+export type AssistantWatchUpdate = z.infer<typeof assistantWatchUpdateSchema>;
+
+export const assistantWatchRemoveSchema = z
+  .object({
+    commandId: uuid,
+    revision: z.number().int().positive().safe(),
+  })
+  .strict();
+export type AssistantWatchRemove = z.infer<typeof assistantWatchRemoveSchema>;
+
+/** Links a thread to one watch's runs; revoking and cancelling take only a `commandId`. */
+export const assistantWatchLinkSchema = z
+  .object({ commandId: uuid, threadId: uuid })
+  .strict();
+export type AssistantWatchLink = z.infer<typeof assistantWatchLinkSchema>;
 
 /** The error body every refusal uses: `{error: {code, message, fieldPaths?}}`. */
 export const apiErrorCodeSchema = z.enum([

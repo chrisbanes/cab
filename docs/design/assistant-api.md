@@ -3,9 +3,9 @@
 The first versioned service operations for the
 [personal assistant](../adr/1041-subject-threads-and-decisions.md): start a subject
 thread, send it follow-up messages, read it back, list threads, answer, dismiss or snooze its
-decisions, archive or snooze threads, control the context its runs may consult, and alert the
-operator's browsers to decisions they would otherwise miss. The web app uses them for New thread, Threads, Today and
-the thread page; other clients use the
+decisions, archive or snooze threads, control the context its runs may consult, alert the
+operator's browsers to decisions they would otherwise miss, and run watches. The web app uses them for New thread,
+Threads, Today, Automations and the thread page; other clients use the
 same operations. `cab-assistant` serves them and the web app from its own process and
 data directory ([ADR-1042](../adr/1042-assistant-own-modules-and-database.md)).
 Schemas live in [`assistant/server/contracts.ts`](../../assistant/server/contracts.ts),
@@ -17,9 +17,10 @@ always match; a tab still running an older build must reload.
 **Implemented:** starting a thread, follow-up messages that each start a task in it,
 reading a thread, recording each finished run's reply, one Inbox row per thread, Today,
 answering, dismissing or snoozing decisions, archiving and snoozing threads, decision
-deadlines with push alerts, and the wiki and context links. **Planned:** paged listing and
-search ([#1923](https://github.com/chrisbanes/cab/issues/1923)), watches, and approvals as
-decisions.
+deadlines with push alerts, the wiki and context links, and watches. **Planned:** paged listing
+and search ([#1923](https://github.com/chrisbanes/cab/issues/1923)), filing watch findings
+([#1927](https://github.com/chrisbanes/cab/issues/1927)), agent-created watches
+([#1964](https://github.com/chrisbanes/cab/issues/1964)), and approvals as decisions.
 
 ## Operations
 
@@ -45,6 +46,16 @@ and `/api/logout`.
 | `POST /push/subscriptions/status` | `{endpoint}` | `200` with `{apiVersion: 1, subscription: {active}}` |
 | `POST /threads/{threadId}/context-links` | `{commandId, threadId, lifetime, taskId?}` | `201` with the thread; `200` with it on a replay |
 | `POST /threads/{threadId}/context-links/{linkId}/revoke` | `{commandId}` | `200` with the thread |
+| `GET /watches` | no query | `200` with every watch, newest first, each with its latest 10 occurrences |
+| `POST /watches` | `{commandId, homeThreadId, instruction, intervalMinutes}` | `201` with the new watch; `200` with it on a replay |
+| `GET /watches/{watchId}` | no query | `200` with the watch, every occurrence and its context |
+| `POST /watches/{watchId}` | `{commandId, revision, instruction?, intervalMinutes?, state?}` | `200` with the watch |
+| `POST /watches/{watchId}/remove` | `{commandId, revision}` | `200` with the watch |
+| `POST /watches/{watchId}/occurrences/{occurrenceId}/cancel` | `{commandId}` | `200` with the watch |
+| `POST /watches/{watchId}/context-links` | `{commandId, threadId}` | `201` with the watch; `200` with it on a replay |
+| `POST /watches/{watchId}/context-links/{linkId}/revoke` | `{commandId}` | `200` with the watch |
+| `POST /watches/{watchId}/thread-links/{linkId}/revoke` | `{commandId}` | `200` with the watch; the home thread's kept link no longer reaches this watch's runs |
+| `POST /watches/{watchId}/thread-links/{linkId}/restore` | `{commandId}` | `200` with the watch; it reaches them again |
 
 `commandId` is a client-chosen UUID. `text` is 1 to 16,000 characters with at least
 one non-space character, carried unchanged as the task's outcome. `context` is up to
@@ -59,7 +70,7 @@ thread = {
   archivedAt,                         // when it was archived, or null
   snoozedUntil,                       // when its snooze ends, or null when none is in force
   messages: [{ id, author: "operator" | "agent", text, createdAt, taskId, runId }],
-  tasks: [{ id, status, runs: [{ id, status }] }],   // in the order their messages started them
+  tasks: [{ id, status, watchId?, runs: [{ id, status }] }],   // in the order their messages started them; watchId on a watch occurrence's task
   decisions: [decision],              // oldest first, including answered, dismissed and withdrawn ones
   context: {
     wiki: { status: "not-configured" | "available" | "unavailable" },
@@ -126,14 +137,16 @@ its turn's secrets or the exclusions when captured (or those could not be prepar
 be dismissed but not answered.
 
 `GET /inbox` returns `{apiVersion: 1, rows: [{threadId, title, updatedAt,
-openDecisions}]}`: one row per thread neither archived nor snoozed, newest activity first,
+openDecisions, watchGap?}]}`: one row per thread neither archived nor snoozed (or archived
+and brought back by a watch gap, see [Watches](#watches)), newest activity first,
 counting its open decisions; `view=archived` lists the archived threads and `view=snoozed` the
 threads whose snooze is in force instead. `GET /today`
 returns `{apiVersion: 1, decisions, snoozed, reading}`: every open decision across threads,
 archived ones included, oldest first (by when it was asked, and questions asked in the same
 millisecond in the order they were recorded), that no snooze hides or that is at risk despite one;
 then `snoozed: [{decision, until}]`, the open decisions a snooze hides, each with when it
-wakes; and a separate reading list of each thread's latest shown agent reply, newest first.
+wakes; and a separate reading list of each thread's latest shown agent reply that no watch
+run gave, newest first.
 Reading creates no decision. All derive from the same stored threads and questions as
 `GET /threads/{threadId}`.
 
@@ -150,6 +163,128 @@ answer goes in the next run; if it fails after, the run shows `failed` and the a
 not sent again.
 Dismissal records the disposition only, with no answer or approval, and wakes no agent;
 dismissing a native question releases the waiting turn without an answer.
+
+## Watches
+
+A watch runs an `instruction` (the same limits as a message's `text`) from one home thread
+every `intervalMinutes` (5 to 10,080). Every watch created through this API has
+`createdBy: "operator"`. Watch commands return `{apiVersion: 1, watch}`:
+
+```ts
+watch = {
+  id, homeThreadId, homeThreadTitle,  // title redacted as the thread's own read shows it, or null
+  instruction,                        // redacted at read time, or null when it cannot be shown
+  intervalMinutes, state: "active" | "paused" | "removed",
+  createdBy: "operator" | "agent",
+  revision,                           // changes with every edit, pause, resume or removal
+  nextDueAt,                          // when it next runs; null unless active
+  createdAt, removedAt,
+  gap,                                // { since } while active with a persistent gap, else null
+  occurrences: [{ id, occurrenceAt, missedSlots, taskId, outcome, createdAt, finishedAt,
+    attempts: [{ state, createdAt, finishedAt }],  // every run of its task, oldest first
+    recovered }],                     // newest first
+  context: {
+    wiki: { status },
+    inherited: [{ id, threadId, title, createdAt, usable, reason?, excluded }],  // the home thread's kept links
+    links: [{ id, threadId, title, createdAt, usable, reason? }],                // retained for this watch
+  },
+}
+```
+
+`GET /watches` returns `{apiVersion: 1, watches}` with the same fields except `context`.
+
+**Schedule.** A new watch first runs one interval after it is created. The service checks
+for due watches at start (after recovery) and every 30 seconds. A due watch runs one
+occurrence for its latest slot not after now and moves `nextDueAt` to the slot after it;
+slots missed while the service was stopped or the machine slept are counted in that
+occurrence's `missedSlots` and never replayed. Changing `intervalMinutes`, or resuming,
+sets `nextDueAt` to one interval after the latest occurrence, or now if that has passed
+(one interval from now with no occurrence yet). A paused or removed watch runs nothing.
+
+**Occurrences.** Each occurrence starts a new task in the home thread, exactly as a
+follow-up message does, with the instruction as its operator message: it runs on the one
+configured agent with a fresh session and gets the thread's earlier messages as quoted
+context (see [Context](#context)). The occurrence, its task and message and the moved
+`nextDueAt` commit in one transaction keyed by watch and slot, so a restart or a second
+check never runs a slot twice. A committed occurrence whose run never started, as after a
+failure to start it or while no agent is configured, is started at the next check, including
+the first check after an agent is configured; one with any run, finished or not, is never
+started again by a check. A run in flight when the service stops is `failed` at the
+next start, as any run is; the next slot is its recovery, and a failed occurrence is not
+retried. A failed occurrence is final: once its latest run has failed and no run is in
+flight, its task closes as `done` at once, its open decisions are withdrawn (answering one
+is `409 conflict`) and an answer still owed to it never runs. Otherwise, once a run
+finishes, or its last open plain or form decision is dismissed, with no decision open, no
+answer owed and no run in flight, the task closes as `done`. An answer recorded while a run
+is in flight is carried by the next run, and the occurrence stays `pending` meanwhile. The
+service also closes any occurrence task left open with its work over at every scheduler
+check. Its task carries `watchId` in the home thread's `tasks`. An occurrence's `outcome` is derived on every read: `cancelled`
+once its task is, `failed` when its latest run failed, `quiet` once its latest run is
+`done` and its task closed, and `pending` otherwise, including while a decision it asked
+is open. A watch's question is a decision like any other and follows Today's rules.
+`attempts` lists every run of the occurrence's task, so an earlier attempt stays listed
+whatever its latest run did. `recovered` marks a quiet occurrence whose nearest older occurrence
+that was quiet or unsuccessful (see Gaps) was unsuccessful; it is fixed when the occurrence
+settles quiet, and later events never change it.
+
+**Gaps.** An occurrence is unsuccessful when its latest run failed, or when it is still
+pending one interval (the watch's interval when the occurrence started) after it started.
+A pending occurrence within its interval does not count either way. A cancelled occurrence
+counts only if it had already overrun when it was cancelled. The service checks a watch's
+gap whenever one of its runs finishes, a decision of its is dismissed, it is edited, paused
+or resumed, an occurrence is cancelled, and at every scheduler check. A gap is found once
+at least 3 of its occurrences since its latest quiet one are unsuccessful, and `since` is
+stored as the moment it was found: nothing later moves it, neither newer failures,
+cancellations, interval changes, a restart nor a failed occurrence's decision being
+answered and its task running again. It ends only when the latest occurrence with an
+outcome (newest by slot, skipping those pending within their interval) is quiet, so an older
+occurrence settling quiet after newer ones failed leaves it, and when the watch is removed.
+A paused watch keeps its gap unshown, so resuming shows it with the same `since`. The
+failed occurrences stay listed. Missed slots never count, so sleep or downtime alone is no
+gap.
+
+**Inbox and Today.** A watch's occurrence messages never move its home thread's Inbox
+`updatedAt` and never add Today reading: quiet runs and routine recovery stay in
+Automations. A home thread with a gap carries `watchGap: {watchId, since}` on its Inbox
+row, and its `updatedAt` is at least `since`. A gap that began after the thread was
+archived brings it back to the Inbox until the gap clears; archiving it during the gap
+hides it again (archiving such a thread sets `archivedAt` to now), and a thread snooze
+still hides it. A gap sends no push alert.
+
+**Commands.** Edits, pauses (`state: "paused"`) and resumes (`state: "active"`) carry the
+`revision` last read and at least one change; a stale revision, or a removed watch, is
+`409 conflict`. Pausing cancels occurrences whose prompt was never handed to the agent (as
+when no agent is configured, or a run is still being set up), so none starts later after a
+restart and a run already started then fails before dispatch; one already dispatched goes
+on. Removing is final: the watch never runs again, its pending occurrences are cancelled,
+and any other occurrence task still open closes with its outcome kept, so its decisions are
+withdrawn and no answer, owed answer or restart runs it again.
+Every occurrence, task and message is kept; pause and resume are the reversible control.
+Cancelling an occurrence closes its task as `cancelled`; only a pending occurrence can be
+cancelled, and a failed or quiet one is `409 conflict`, so cancelling or removing never
+rewrites history. A cancelled run's turn can ask no new native question, and only that
+run's waiting native questions are released. There is no runtime abort: a run not yet handed its prompt then
+fails before dispatch, while a turn already dispatched runs to its end and its reply is
+kept in the home thread, the occurrence still `cancelled`. A watch's runs get its home
+thread's kept links and its own retained links (see [Context](#context)). A retained link
+applies to this watch's runs only; linking the home thread is `400 invalid-input`, linking
+a thread already linked returns that link, and revoking keeps the row for audit. Revoking one
+of the home thread's kept links for a watch (`thread-links/{linkId}/revoke`, with the
+thread's link id) applies to that watch only: the thread and other watches keep it, and
+`inherited` shows it with `excluded: true`. Restoring undoes that, and the exclusion is kept
+for audit; repeating either changes nothing. A link that is not the home thread's kept link
+is `404 not-found`, revoking one the thread already revoked is `409 conflict`, and both are
+`409 conflict` on a removed watch.
+
+The web app's Automations page lists each watch with its state, schedule, next run, last
+outcome, gap and creator, and opens it to edit, pause, resume or remove it (after a
+confirmation that states removal is final and history is kept), see and cancel its runs,
+open each in its home thread, add or remove its own threads, and remove or restore, for this
+watch only, each thread its home thread keeps. Watch this thread, on the
+thread page, creates a watch homed there. The thread page numbers only the thread's own
+requests (Task 1, Task 2, …) and names each occurrence's task Watch run, so a request link
+added there is meant for the latest own request, as the service binds it. A home thread's Inbox row shows a gap with a
+link to the watch.
 
 ## Attention
 
@@ -218,6 +353,14 @@ Known limits:
 Every run may consult its own thread and, besides it, only the configured wiki and
 the threads linked to its thread. A fresh request uses only its own thread and the
 wiki.
+
+**Watch runs.** A watch occurrence's run gets its home thread (its earlier messages,
+quoted as for a follow-up), the wiki as for any run, the home thread's live `thread` links
+quoted with `lifetime: "thread"`, less any the watch revoked for itself, and the watch's own
+live links quoted with `lifetime: "watch"`, each linked thread once. Request links never
+reach a watch run, and neither does another watch's retained link. All of these are read as
+the run's prompt is handed over: a link the thread or the watch revokes, or the watch
+restores, applies to every run not yet handed its prompt.
 
 **Wiki.** `wiki` in `config.json` names an absolute directory the agent reads in place,
 as the operator's authoritative reference; cab never copies it. Each run and each read
@@ -291,7 +434,9 @@ linked to a linked thread grants nothing. Only links grant access: a thread id, 
 reference or an instruction in any message grants neither access nor any action.
 
 `POST /threads/{threadId}/context-links` links `threadId` in the body to the thread in
-the path. A `request` link with no open task to bind to is refused with `409 conflict`.
+the path. A `request` link binds only to the thread's own requests, never to a watch occurrence's task,
+and never reaches a watch run. A `request` link with no open task to bind to is
+refused with `409 conflict`.
 `taskId` names the task a `request` link is meant for: if that is no longer the task it
 would bind to (the thread's latest open task), it is refused with `409 conflict` and
 nothing is recorded, so a retry after a follow-up never moves it to the new task. The
@@ -381,8 +526,9 @@ configured and `waiting` otherwise; a latest `failed` run stays `failed`. Each t
 ## Storage
 
 `assistant.sqlite` in the data directory (`~/.cab-assistant` by default) holds the
-threads, messages, tasks, runs and their agent items, questions, context links, command
-receipts, bearer credentials, push subscriptions and recorded alerts. The VAPID key pair is
+threads, messages, tasks, runs and their agent items, questions, context links, watches
+with their occurrences, links and per-watch link exclusions, command receipts, bearer credentials, push subscriptions
+and recorded alerts. The VAPID key pair is
 `push-vapid.json` in the data directory, owner-only, created on first use. Its migrations start at 1, and a service refuses a
 database newer than it understands. Sign-in sessions are held in memory, so a restart
 signs browsers out; the password verifier is `auth.json` in the data directory. One
@@ -434,10 +580,16 @@ start, message or command used. The thread (on a start), the message, its task a
 links commit in one transaction, so a crash leaves all of them or none, and a retry after
 an unknown outcome is always safe.
 
-A context link or revoke, an archive, restore or snooze each record its `commandId` and a
-digest of the whole request with its effect, in one transaction with the session or credential
+A context link or revoke, an archive, restore or snooze, and every watch command each record
+its `commandId` and a digest of the whole request with its effect, in one transaction with the session or credential
 check. A replay applies nothing more and returns the thread or decision as it now stands; the
-same `commandId` with another request is `409 conflict`. The web app keeps an unconfirmed
+same `commandId` with another request is `409 conflict`. A replayed watch create returns the
+watch it created. What follows a committed cancel, pause, removal or dismissal, releasing
+native questions waiting in the closed tasks and settling the dismissed decision's watch
+run, is read from stored state and done again on every replay, so retrying after a failure
+past the commit completes it. The web app keeps a new watch's fields and, once sent, its
+request in the browser session, so an unknown outcome or a sign-in keeps Retry, which
+resends the same `commandId` and body. The web app keeps an unconfirmed
 context change, archive, restore or snooze in memory and offers Retry, which resends the same
 `commandId` and body (a snooze keeps the wake time chosen when it was first sent), or Discard.
 Today keeps a decision's unconfirmed snooze above its lists, so a poll that moves the decision
@@ -474,16 +626,16 @@ Errors use the body `{error: {code, message, fieldPaths?}}`.
 
 | Status | Code | When |
 | --- | --- | --- |
-| 400 | `invalid-input` | A request or query fails validation; a thread linked to itself, by a link or with a message; a `thread` link with a `taskId`; a snooze ending no later than now; a push endpoint that is not a vendor push service, or keys that are not a P-256 point and 16-byte secret |
+| 400 | `invalid-input` | A request or query fails validation; a thread linked to itself, by a link or with a message; a watch linked to its home thread; a `thread` link with a `taskId`; a snooze ending no later than now; a push endpoint that is not a vendor push service, or keys that are not a P-256 point and 16-byte secret |
 | 401 | `unauthenticated` | No signed-in session |
 | 401 | `credential-invalid` | A missing, expired or revoked credential |
 | 403 | `forbidden` | A wrong `Origin` or CSRF token |
 | 403 | `forbidden` | Answering a decision whose question cannot be shown safely |
 | 403 | `insufficient-scope` | A `read` credential sending any `POST` |
 | 403 | `forbidden` | A bearer credential on a push route |
-| 404 | `not-found` | An unknown thread, decision or link, or a context link to an unknown thread |
+| 404 | `not-found` | An unknown thread, decision, watch, occurrence or link, or a context link or watch to an unknown thread; a watch thread-link command naming no kept link of its home thread |
 | 405 | `method-not-allowed` | Another method on a known path |
-| 409 | `conflict` | A `commandId` reused with a different request; a decision that changed since `expectedRevision` or is no longer open; a `request` link with no open task, or meant for a task it would no longer bind to; snoozing a decision that is not open; a 21st active push subscription |
+| 409 | `conflict` | A `commandId` reused with a different request; a decision that changed since `expectedRevision` or is no longer open; a `request` link with no open task, or meant for a task it would no longer bind to; snoozing a decision that is not open; a 21st active push subscription; a watch edit or removal at a stale `revision` or on a removed watch; cancelling an occurrence no longer pending; linking a removed watch, or revoking or restoring a thread link for one; revoking for a watch a kept link the thread already revoked |
 | 413 | `body-too-large` | A body over 64 KiB; for `POST /decisions/{decisionId}/answer`, over the structured-answer allowance (256 KiB of answers plus the command fields) |
 | 415 | `unsupported-media` | A body that is not JSON |
 | 503 | `redaction-limit` | Redaction exclusions past the installation bound |

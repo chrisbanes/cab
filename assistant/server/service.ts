@@ -16,6 +16,7 @@ import {
 import { fetchPushTransport, type PushTransport } from "./push.js";
 import { Runner } from "./runner.js";
 import { type Agent, agentSchema, type Runtime } from "./runtime.js";
+import { Watches } from "./watches.js";
 
 /**
  * `config.json` in the data directory, read on every use so edits apply without a restart.
@@ -54,6 +55,7 @@ export interface ServiceOptions {
 export class AssistantService {
   readonly assistant: Assistant;
   readonly attention: Attention;
+  readonly watches: Watches;
   readonly credentials: CredentialStore;
   readonly authFile: string;
   private readonly runner: Runner;
@@ -94,11 +96,28 @@ export class AssistantService {
       wiki: () => this.config()?.wiki,
       now,
       deadlineChanged: attentionChanged,
+      finished: (taskId) => {
+        // After a run: a failure here is reported, and the next start settles the task.
+        try {
+          this.watches.finished(taskId);
+        } catch {
+          console.warn("cab-assistant: a watch run could not be settled");
+        }
+      },
+      failed: (taskId) => this.watches.closeFailed(taskId),
     });
     this.assistant = new Assistant(db, this.runner, {
       now,
       checkIntervalMs,
       attentionChanged,
+      dismissed: (taskId) => this.watches.finished(taskId),
+      watchGaps: () => this.watches.gaps(),
+    });
+    this.watches = new Watches({
+      db,
+      runner: this.runner,
+      assistant: this.assistant,
+      now,
     });
   }
 
@@ -123,10 +142,11 @@ export class AssistantService {
 
   /**
    * Recovers and starts runs (in-flight runs failed, finished replies recorded, owed runs
-   * started), then evaluates attention now and every 30 seconds.
+   * started), then starts due watches and evaluates attention, now and every 30 seconds.
    */
   start(): void {
     this.runner.recover();
+    this.watches.start();
     this.attention.start();
   }
 
@@ -171,8 +191,10 @@ export class AssistantService {
   }
 
   async close(): Promise<void> {
-    // The runner stops starting turns first; then alert sends settle and the runtimes end the
-    // turns in flight, all before the database closes.
+    // No watch starts an occurrence once closing begins; the runner stops starting turns next;
+    // then alert sends settle and the runtimes end the turns in flight, all before the database
+    // closes.
+    this.watches.stop();
     const stopping = this.runner.stop();
     await Promise.allSettled([
       this.attention.stop(),

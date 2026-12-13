@@ -1,0 +1,485 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import {
+  browserTest as test,
+  type Fixture,
+  signedInPage,
+  signIn,
+  until,
+} from "./fixtures.js";
+
+async function start(f: Fixture, text: string) {
+  return (
+    await f.service.assistant.start(
+      { commandId: randomUUID(), text },
+      f.service.access(),
+    )
+  ).response.thread.id;
+}
+
+test("Automations lists each watch and opens it, its home thread and back", async (t, browser) => {
+  const { f, page } = await signedInPage(t, browser);
+  const home = await start(f, "Track the 2.0 release");
+  const { response } = await f.service.watches.create(
+    {
+      commandId: randomUUID(),
+      homeThreadId: home,
+      instruction: "Check the release status",
+      intervalMinutes: 60,
+    },
+    f.service.access(),
+    () => {},
+  );
+  await page
+    .getByRole("navigation", { name: "Main" })
+    .getByRole("link", { name: "Automations" })
+    .click();
+  await page.getByRole("heading", { level: 1, name: "Automations" }).waitFor();
+  const row = page.getByRole("list", { name: "Watches" }).getByRole("listitem");
+  await row.getByText("Every hour").waitFor();
+  await row.getByText("Active", { exact: true }).waitFor();
+  await row.getByText("Created by you").waitFor();
+  await row.getByText("No runs yet").waitFor();
+
+  await row.getByRole("link", { name: "Check the release status" }).click();
+  await page.getByRole("heading", { level: 1, name: "Watch" }).waitFor();
+  assert.equal(
+    new URL(page.url()).pathname,
+    `/automations/${response.watch.id}`,
+  );
+  const summary = page.getByRole("region", { name: "Watch" });
+  await summary.getByText("Created by you").waitFor();
+  await summary.getByRole("link", { name: "Track the 2.0 release" }).click();
+  await page
+    .getByRole("heading", { level: 1, name: "Track the 2.0 release" })
+    .waitFor();
+  assert.equal(new URL(page.url()).pathname, `/threads/${home}`);
+
+  await page.goBack();
+  await page.getByRole("heading", { level: 1, name: "Watch" }).waitFor();
+  await page.goBack();
+  await page.getByRole("heading", { level: 1, name: "Automations" }).waitFor();
+  assert.equal(new URL(page.url()).pathname, "/automations");
+});
+
+test("a watch is created from its thread, then edited, paused, resumed and removed after confirming", async (t, browser) => {
+  const { f, web, page } = await signedInPage(t, browser);
+  const home = await start(f, "Watch supplier prices");
+  await page.goto(`${web.origin}/threads/${home}`);
+  await page.getByRole("link", { name: "Watch this thread" }).click();
+  await page.getByRole("heading", { level: 1, name: "New watch" }).waitFor();
+  await page.getByRole("link", { name: "Watch supplier prices" }).waitFor();
+  await page.getByLabel("Instruction").fill("Check supplier prices");
+  await page.getByLabel("Run every (minutes)").fill("30");
+  await page.getByRole("button", { name: "Create watch" }).click();
+  await page.getByRole("heading", { level: 1, name: "Watch" }).waitFor();
+  const summary = page.getByRole("region", { name: "Watch" });
+  await summary.getByText("Every 30 minutes").waitFor();
+  await summary.getByText("Created by you").waitFor();
+  const [stored] = f.db
+    .prepare("SELECT id, homeThreadId, createdBy FROM watches")
+    .all() as { id: string; homeThreadId: string; createdBy: string }[];
+  assert.deepEqual(
+    [stored?.homeThreadId, stored?.createdBy],
+    [home, "operator"],
+  );
+  assert.equal(new URL(page.url()).pathname, `/automations/${stored?.id}`);
+
+  await page.getByLabel("Run every (minutes)").fill("120");
+  await page.getByRole("button", { name: "Save" }).click();
+  await summary.getByText("Every 2 hours").waitFor();
+
+  await page.getByRole("button", { name: "Pause" }).click();
+  await summary.getByText("Paused", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "Resume" }).click();
+  await summary.getByText("Active", { exact: true }).waitFor();
+
+  // The confirmation states the consequences and opens on the safe choice; Escape keeps it.
+  const remove = page.getByRole("button", { name: "Remove watch" });
+  await remove.click();
+  const dialog = page.getByRole("dialog", { name: "Remove this watch?" });
+  await dialog.getByText("It will never run again").waitFor();
+  await dialog
+    .getByText("Its runs and their messages in the home thread are kept")
+    .waitFor();
+  assert.equal(
+    await page.evaluate(() => document.activeElement?.textContent),
+    "Keep watch",
+  );
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
+  assert.equal(
+    await page.evaluate(() => document.activeElement?.textContent),
+    "Remove watch",
+  );
+  assert.equal(
+    (f.db.prepare("SELECT state FROM watches").get() as { state: string })
+      .state,
+    "active",
+  );
+
+  await remove.click();
+  await dialog.getByRole("button", { name: "Remove", exact: true }).click();
+  await summary.getByText("It won't run again").waitFor();
+  await summary.getByText("Removed", { exact: true }).waitFor();
+  assert.equal(await page.getByRole("button", { name: "Pause" }).count(), 0);
+  assert.equal(
+    (f.db.prepare("SELECT state FROM watches").get() as { state: string })
+      .state,
+    "removed",
+  );
+});
+
+test("a watch created as the session ends keeps its request, which replays once signed in again and creates one watch", async (t, browser) => {
+  const { f, web, page } = await signedInPage(t, browser);
+  const home = await start(f, "Watch the train times");
+  const path = `/automations/new?thread=${home}`;
+  await page.goto(web.origin + path);
+  await page.getByLabel("Instruction").fill("Check the train times");
+  const watches = () =>
+    (f.db.prepare("SELECT count(*) AS n FROM watches").get() as { n: number })
+      .n;
+  let sent: string | undefined;
+  // The session ends while the service creates the watch, so its answer is sign-in.
+  await page.route("**/api/assistant/v1/watches", async (route) => {
+    sent = route.request().postData() ?? undefined;
+    await route.fetch();
+    await page.context().clearCookies();
+    await route.fulfill({
+      status: 401,
+      json: { error: { code: "unauthenticated", message: "Sign in." } },
+    });
+  });
+  await page.getByRole("button", { name: "Create watch" }).click();
+  await page.getByRole("heading", { name: "Sign in", exact: true }).waitFor();
+  await page.unroute("**/api/assistant/v1/watches");
+  assert.equal(watches(), 1);
+
+  await signIn(page, web, path);
+  await page.getByRole("button", { name: "Retry" }).waitFor();
+  assert.equal(
+    await page.getByLabel("Instruction").inputValue(),
+    "Check the train times",
+  );
+  const retried = page.waitForRequest("**/api/assistant/v1/watches");
+  await page.getByRole("button", { name: "Retry" }).click();
+  assert.equal((await retried).postData(), sent);
+  await page.getByRole("heading", { level: 1, name: "Watch" }).waitFor();
+  assert.equal(watches(), 1);
+});
+
+test("a create answered after the form was left and its request discarded leaves the new draft and the page alone", async (t, browser) => {
+  const { f, web, page } = await signedInPage(t, browser);
+  const home = await start(f, "Watch the ferry timetable");
+  const path = `/automations/new?thread=${home}`;
+  await page.goto(web.origin + path);
+  await page.getByLabel("Instruction").fill("Check the ferry timetable");
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let answered = () => {};
+  const done = new Promise<void>((resolve) => {
+    answered = resolve;
+  });
+  await page.route("**/api/assistant/v1/watches", async (route) => {
+    if (route.request().method() !== "POST") return route.continue();
+    const response = await route.fetch();
+    await held;
+    await route.fulfill({ response });
+    answered();
+  });
+  const sent = page.waitForRequest(
+    (r) =>
+      r.url().endsWith("/api/assistant/v1/watches") && r.method() === "POST",
+  );
+  await page.getByRole("button", { name: "Create watch" }).click();
+  await sent;
+  await page
+    .getByRole("navigation", { name: "Main" })
+    .getByRole("link", { name: "Automations" })
+    .click();
+  await page.getByRole("heading", { level: 1, name: "Automations" }).waitFor();
+  await page.goBack();
+  await page.getByRole("button", { name: "Discard" }).click();
+  await page.getByLabel("Instruction").fill("Check the ferry fares");
+  release();
+  await done;
+  await page.getByRole("button", { name: "Create watch" }).waitFor();
+  assert.equal(
+    await page.getByLabel("Instruction").inputValue(),
+    "Check the ferry fares",
+  );
+  assert.equal(new URL(page.url()).pathname, "/automations/new");
+});
+
+test("a schedule edit sends only what was typed, even after a poll changed the shown instruction", async (t, browser) => {
+  const { f, web, page } = await signedInPage(t, browser);
+  const home = await start(f, "Watch the key rotation");
+  await f.secret("vault-7731");
+  const { response } = await f.service.watches.create(
+    {
+      commandId: randomUUID(),
+      homeThreadId: home,
+      instruction: "Rotate vault-7731 if it is older than a month",
+      intervalMinutes: 60,
+    },
+    f.service.access(),
+    () => {},
+  );
+  await page.clock.install();
+  await page.goto(`${web.origin}/automations/${response.watch.id}`);
+  const instruction = page.getByLabel("Instruction");
+  await page
+    .getByRole("region", { name: "Watch" })
+    .getByText("Rotate [redacted] if it is older than a month")
+    .waitFor();
+  // The secret is no longer excluded: the next poll shows the whole instruction.
+  await f.secret();
+  await page.clock.runFor(5000);
+  await page
+    .getByRole("region", { name: "Watch" })
+    .getByText("Rotate vault-7731 if it is older than a month")
+    .waitFor();
+  assert.equal(
+    await instruction.inputValue(),
+    "Rotate vault-7731 if it is older than a month",
+  );
+  await page.getByLabel("Run every (minutes)").fill("30");
+  const saved = page.waitForRequest(
+    (r) =>
+      r.url().endsWith(`/watches/${response.watch.id}`) &&
+      r.method() === "POST",
+  );
+  await page.getByRole("button", { name: "Save" }).click();
+  const body = JSON.parse((await saved).postData() ?? "{}");
+  assert.equal(body.intervalMinutes, 30);
+  assert.equal("instruction" in body, false);
+  await page
+    .getByRole("region", { name: "Watch" })
+    .getByText("Every 30 minutes")
+    .waitFor();
+  assert.equal(
+    (
+      f.db.prepare("SELECT instruction FROM watches").get() as {
+        instruction: string;
+      }
+    ).instruction,
+    "Rotate vault-7731 if it is older than a month",
+  );
+});
+
+test("an instruction typed but not saved survives pausing the watch", async (t, browser) => {
+  const { f, web, page } = await signedInPage(t, browser);
+  const home = await start(f, "Watch the newsletter");
+  const { response } = await f.service.watches.create(
+    {
+      commandId: randomUUID(),
+      homeThreadId: home,
+      instruction: "Check the newsletter queue",
+      intervalMinutes: 60,
+    },
+    f.service.access(),
+    () => {},
+  );
+  await page.goto(`${web.origin}/automations/${response.watch.id}`);
+  const instruction = page.getByLabel("Instruction");
+  await instruction.fill("Check the newsletter queue and bounces");
+  await page.getByRole("button", { name: "Pause" }).click();
+  await page.getByRole("button", { name: "Resume" }).waitFor();
+  await page
+    .getByRole("region", { name: "Watch" })
+    .getByText("Paused", { exact: true })
+    .waitFor();
+  assert.equal(
+    await instruction.inputValue(),
+    "Check the newsletter queue and bounces",
+  );
+});
+
+test("a watch whose instruction can't be shown keeps it on a schedule edit and takes a typed replacement", async (t, browser) => {
+  const { f, web, page } = await signedInPage(t, browser);
+  const home = await start(f, "Watch the mailing list");
+  const { response } = await f.service.watches.create(
+    {
+      commandId: randomUUID(),
+      homeThreadId: home,
+      instruction: "Check the mailing list",
+      intervalMinutes: 60,
+    },
+    f.service.access(),
+    () => {},
+  );
+  const id = response.watch.id;
+  // Every read shows the instruction withheld, as when it can't be redacted safely.
+  await page.route(`**/api/assistant/v1/watches/${id}`, async (route) => {
+    const fetched = await route.fetch();
+    const body = await fetched.json();
+    body.watch.instruction = null;
+    await route.fulfill({ response: fetched, json: body });
+  });
+  await page.goto(`${web.origin}/automations/${id}`);
+  await page.getByText("Leave this empty to keep it").waitFor();
+  const stored = () =>
+    f.db
+      .prepare("SELECT instruction, intervalMinutes FROM watches WHERE id = ?")
+      .get(id) as { instruction: string; intervalMinutes: number };
+
+  await page.getByLabel("Run every (minutes)").fill("90");
+  await page.getByRole("button", { name: "Save" }).click();
+  await page
+    .getByRole("region", { name: "Watch" })
+    .getByText("Every 90 minutes")
+    .waitFor();
+  assert.deepEqual(
+    { ...stored() },
+    {
+      instruction: "Check the mailing list",
+      intervalMinutes: 90,
+    },
+  );
+
+  await page
+    .getByLabel("Instruction")
+    .fill("Check the mailing list and digest it");
+  await page.getByRole("button", { name: "Save" }).click();
+  await until(
+    () => stored().instruction === "Check the mailing list and digest it",
+  );
+  assert.equal(stored().intervalMinutes, 90);
+});
+
+test("a home thread with a persistent watch gap shows it on its Inbox row, linked to the watch", async (t, browser) => {
+  const { f, web, page } = await signedInPage(t, browser);
+  const home = await start(f, "Watch the status page");
+  await until(() => f.runtime.turns === 1);
+  f.runtime.reply(1, "Watching.");
+  const { response } = await f.service.watches.create(
+    {
+      commandId: randomUUID(),
+      homeThreadId: home,
+      instruction: "Check the status page",
+      intervalMinutes: 60,
+    },
+    f.service.access(),
+    () => {},
+  );
+  // Three runs fail in a row.
+  for (let turn = 2; turn <= 4; turn++) {
+    // Due now, at a slot of its own each time.
+    f.db.prepare("UPDATE watches SET nextDueAt = ?").run(turn);
+    f.service.watches.tick();
+    await until(() => f.runtime.turns === turn);
+    f.runtime.complete(turn, "failed");
+    await until(
+      () =>
+        !f.db
+          .prepare("SELECT 1 FROM runs WHERE state IN ('queued','running')")
+          .get(),
+    );
+  }
+  await page.goto(`${web.origin}/threads`);
+  const row = page
+    .getByRole("list", { name: "Threads" })
+    .getByRole("listitem")
+    .filter({ hasText: "Watch the status page" });
+  await row.getByRole("link", { name: "Watch not succeeding" }).click();
+  await page.getByRole("heading", { level: 1, name: "Watch" }).waitFor();
+  assert.equal(
+    new URL(page.url()).pathname,
+    `/automations/${response.watch.id}`,
+  );
+  await page.getByText("This watch hasn't succeeded since").waitFor();
+});
+
+test("a thread names its watch runs apart from its requests, and a request link added there binds to its own latest request", async (t, browser) => {
+  const { f, web, page } = await signedInPage(t, browser);
+  const home = await start(f, "Watch the build farm");
+  await start(f, "Capacity notes");
+  await until(() => f.runtime.turns === 2);
+  f.runtime.reply(1, "Watching.");
+  f.runtime.reply(2, "Noted.");
+  await f.service.watches.create(
+    {
+      commandId: randomUUID(),
+      homeThreadId: home,
+      instruction: "Check the build farm",
+      intervalMinutes: 60,
+    },
+    f.service.access(),
+    () => {},
+  );
+  // The watch runs now, and its run is still going: its task is the thread's latest.
+  f.db.prepare("UPDATE watches SET nextDueAt = 1").run();
+  f.service.watches.tick();
+  await until(() => f.runtime.turns === 3);
+  await page.goto(`${web.origin}/threads/${home}`);
+  const tasks = page.getByRole("region", { name: "Tasks" });
+  await tasks.getByRole("heading", { name: "Task 1" }).waitFor();
+  await tasks.getByRole("heading", { name: "Watch run" }).waitFor();
+
+  const context = page.getByRole("region", { name: "Context" });
+  await context.getByLabel("Add a thread").selectOption("Capacity notes");
+  await context.getByText("For Task 1 only.").waitFor();
+  await context.getByRole("button", { name: "Add" }).click();
+  await context
+    .getByRole("list", { name: "Linked threads" })
+    .getByText("This request only")
+    .waitFor();
+  const [first] = f.db
+    .prepare("SELECT id FROM tasks WHERE threadId = ? ORDER BY rowid")
+    .all(home) as { id: string }[];
+  assert.deepEqual(
+    (
+      f.db.prepare("SELECT taskId FROM context_links").all() as {
+        taskId: string;
+      }[]
+    ).map((row) => row.taskId),
+    [first?.id],
+  );
+});
+
+test("a watch lists the threads its home thread keeps, and removes one for itself only, then restores it", async (t, browser) => {
+  const { f, web, page } = await signedInPage(t, browser);
+  const home = await start(f, "Watch the supplier invoices");
+  const budget = await start(f, "Household budget");
+  await f.service.assistant.link(
+    home,
+    { commandId: randomUUID(), threadId: budget, lifetime: "thread" },
+    f.service.access(),
+    () => {},
+  );
+  const { response } = await f.service.watches.create(
+    {
+      commandId: randomUUID(),
+      homeThreadId: home,
+      instruction: "Check the invoices",
+      intervalMinutes: 60,
+    },
+    f.service.access(),
+    () => {},
+  );
+  await page.goto(`${web.origin}/automations/${response.watch.id}`);
+  const inherited = page
+    .getByRole("list", { name: "Threads from the home thread" })
+    .getByRole("listitem");
+  await inherited.getByText("Kept by the home thread").waitFor();
+  await inherited
+    .getByRole("button", { name: "Remove Household budget for this watch" })
+    .click();
+  await inherited.getByText("Removed for this watch").waitFor();
+  await inherited
+    .getByRole("button", { name: "Restore Household budget for this watch" })
+    .click();
+  await inherited.getByText("Kept by the home thread").waitFor();
+  assert.equal(
+    (
+      f.db
+        .prepare(
+          "SELECT count(*) AS n FROM watch_link_exclusions WHERE restoredAt IS NOT NULL",
+        )
+        .get() as { n: number }
+    ).n,
+    1,
+  );
+});

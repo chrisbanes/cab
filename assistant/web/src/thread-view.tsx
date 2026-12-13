@@ -159,16 +159,19 @@ export function ThreadView({
       />
     );
   const tasks = new Map(thread.tasks.map((task) => [task.id, task]));
-  const numbers = new Map(thread.tasks.map((task, i) => [task.id, i + 1]));
+  // Only the thread's own requests are numbered; a watch's runs are named as such, and
+  // context links are offered for the latest own request, as the service binds them.
+  const requests = thread.tasks.filter((task) => !task.watchId);
+  const numbers = new Map(requests.map((task, i) => [task.id, i + 1]));
+  const taskName = (taskId: string) =>
+    numbers.has(taskId) ? `Task ${numbers.get(taskId)}` : "Watch run";
   // The work's status follows the message that started it.
   const starters = new Map<string, (typeof thread.messages)[number]>();
   for (const message of thread.messages)
     if (message.author === "operator" && !starters.has(message.taskId))
       starters.set(message.taskId, message);
   const taskLink = (taskId: string) => (
-    <a href={`/threads/${thread.id}?task=${taskId}`}>
-      Task {numbers.get(taskId)}
-    </a>
+    <a href={`/threads/${thread.id}?task=${taskId}`}>{taskName(taskId)}</a>
   );
   const archive = (action: "archive" | "restore") =>
     attention.run(
@@ -235,6 +238,9 @@ export function ThreadView({
               End snooze
             </Button>
           )}
+          <a className="body" href={`/automations/new?thread=${thread.id}`}>
+            Watch this thread
+          </a>
         </div>
         {attention.notice}
       </section>
@@ -295,7 +301,7 @@ export function ThreadView({
                 aria-labelledby={`task-${task.id}-name`}
               >
                 <h3 id={`task-${task.id}-name`} className="task-name">
-                  Task {numbers.get(task.id)}
+                  {taskName(task.id)}
                 </h3>
                 <p className="body task-request">
                   {text == null
@@ -344,7 +350,7 @@ export function ThreadView({
       <ThreadContext
         client={client}
         session={session}
-        thread={thread}
+        thread={{ ...thread, tasks: requests }}
         onChanged={(patch) => {
           if (patch) {
             const confirmed = reads.current;

@@ -1,4 +1,9 @@
-import { CalendarCheck, MessageSquarePlus, MessagesSquare } from "lucide-react";
+import {
+  CalendarCheck,
+  MessageSquarePlus,
+  MessagesSquare,
+  Repeat,
+} from "lucide-react";
 import {
   type FormEvent,
   useCallback,
@@ -10,6 +15,7 @@ import {
 } from "react";
 import { type Session, sessionSchema } from "../../server/contracts.js";
 import { AssistantClient } from "./assistant-api.js";
+import { Automations, WatchCreate, WatchDetail } from "./automations.js";
 import { Button } from "./components.js";
 import { Notifications } from "./notifications.js";
 import { ThreadComposer } from "./thread-composer.js";
@@ -19,6 +25,7 @@ import { Today } from "./today.js";
 import { Alert } from "./ui/alert.js";
 
 const threadPath = /^\/threads\/([0-9a-f-]{36})$/;
+const watchPath = /^\/automations\/([0-9a-f-]{36})$/;
 
 /** An unmodified primary click; other clicks keep the browser's own link behaviour. */
 const isPlainClick = (event: MouseEvent) =>
@@ -172,7 +179,7 @@ function SignIn({
   );
 }
 
-/** The assistant web app: sign-in, then Today, Threads, New thread and each thread. */
+/** The assistant web app: sign-in, then Today, Threads, New thread, each thread and Automations. */
 export function App() {
   const { pathname, search, visit, navigate } = useLocation();
   const [session, setSession] = useState<Session | null>(null);
@@ -235,6 +242,7 @@ export function App() {
       />
     );
   const thread = threadPath.exec(pathname)?.[1];
+  const watch = watchPath.exec(pathname)?.[1];
   const page =
     pathname === "/" || pathname === "/login"
       ? "today"
@@ -250,7 +258,13 @@ export function App() {
                 ? "new"
                 : thread
                   ? "thread"
-                  : "missing";
+                  : pathname === "/automations"
+                    ? "automations"
+                    : pathname === "/automations/new"
+                      ? "watch-new"
+                      : watch
+                        ? "watch"
+                        : "missing";
   const title =
     page === "today"
       ? "Today"
@@ -264,11 +278,18 @@ export function App() {
               ? "New thread"
               : page === "thread"
                 ? (threadTitle ?? "Thread")
-                : "Page not found";
+                : page === "automations"
+                  ? "Automations"
+                  : page === "watch-new"
+                    ? "New watch"
+                    : page === "watch"
+                      ? "Watch"
+                      : "Page not found";
   const nav = [
     { href: "/today", label: "Today", Icon: CalendarCheck },
     { href: "/threads", label: "Threads", Icon: MessagesSquare },
     { href: "/threads/new", label: "New thread", Icon: MessageSquarePlus },
+    { href: "/automations", label: "Automations", Icon: Repeat },
   ];
   return (
     <div className="shell">
@@ -338,6 +359,23 @@ export function App() {
             task={new URLSearchParams(search).get("task")}
             visit={visit}
             onTitle={setThreadTitle}
+          />
+        ) : page === "automations" ? (
+          <Automations client={client} session={session} />
+        ) : page === "watch-new" ? (
+          <WatchCreate
+            key={`${session.csrfToken}:${search}`}
+            client={client}
+            session={session}
+            threadId={new URLSearchParams(search).get("thread")}
+            onCreated={(id) => navigate(`/automations/${id}`)}
+          />
+        ) : page === "watch" && watch ? (
+          <WatchDetail
+            key={`${session.csrfToken}:${watch}`}
+            client={client}
+            session={session}
+            watchId={watch}
           />
         ) : (
           <p className="body">
