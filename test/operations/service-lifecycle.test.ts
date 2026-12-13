@@ -3245,6 +3245,93 @@ test("offline configure shows, changes and disables saved settings without conta
   assert.deepEqual(f.launchd.fetched, []);
 });
 
+test("offline configure stores a wildcard only with hostname origins and warns of its exposure", async (t) => {
+  const f = await setup(t);
+  assert.equal((await f.install()).code, 0);
+  chmodSync(f.stateDir, 0o700);
+  const run = async (...args: string[]) => {
+    const { out, io } = capture();
+    const deps = { env: { HOME: f.home }, ...io } as unknown as CliDeps;
+    const code = await serviceCommand(
+      [
+        "configure",
+        "--state-dir",
+        f.stateDir,
+        "--label",
+        f.options.label,
+        ...args,
+      ],
+      deps,
+      () => {
+        throw new Error("unexpected credential access");
+      },
+      () => f.launchd.host(),
+    );
+    return { code, ...out };
+  };
+  const file = `${join(f.stateDir, "data")}.operator-network.json`;
+  const host = `http://cab.local:${f.options.port}`;
+  for (const extra of [[], ["--no-lan-ip-origin"]]) {
+    const r = await run("--lan-ip", "any", "--lan-origin", host, ...extra);
+    assert.equal(r.code, 0, r.stderr);
+    const output = JSON.parse(r.stdout);
+    assert.deepEqual(output.settings.lan, {
+      address: "0.0.0.0",
+      origins: [host],
+    });
+    assert.deepEqual(output.lanOrigins, [host]);
+    assert.match(
+      output.lanWarning,
+      /every IPv4 interface, including VPN, Tailscale, container bridges and public Wi-Fi; its plain-HTTP login/,
+    );
+  }
+  const saved = readFileSync(file, "utf8");
+  assert.match(JSON.parse((await run()).stdout).lanWarning, /every IPv4/);
+  for (const [args, code, error] of [
+    [["--lan-ip", "any"], 1, /requires at least one hostname origin/],
+    [
+      ["--lan-ip", "0.0.0.0", "--lan-origin", host, "--no-lan-ip-origin"],
+      2,
+      /Usage/,
+    ],
+    [
+      [
+        "--lan-ip",
+        "any",
+        "--lan-origin",
+        `http://192.0.2.10:${f.options.port}`,
+      ],
+      1,
+      /accepts only hostname origins/,
+    ],
+    [
+      ["--lan-ip", "any", "--lan-origin", host, "--lan-origin", host],
+      2,
+      /Usage/,
+    ],
+    [
+      [
+        "--lan-ip",
+        "any",
+        "--lan-origin",
+        host,
+        "--no-lan-ip-origin",
+        "--no-lan-ip-origin",
+      ],
+      2,
+      /Usage/,
+    ],
+  ] as const) {
+    const r = await run(...args);
+    assert.equal(r.code, code, args.join(" "));
+    assert.match(r.stderr, error, args.join(" "));
+    assert.equal(readFileSync(file, "utf8"), saved);
+  }
+  const r = await run("--lan-ip", "192.0.2.10");
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(JSON.parse(r.stdout).lanWarning, undefined);
+});
+
 test("offline configure refuses an existing lifecycle lock without changing settings", async (t) => {
   const f = await setup(t);
   assert.equal((await f.install()).code, 0);
@@ -3463,6 +3550,45 @@ test("install CLI accepts LAN options and retains settings when reinstall omits 
     `http://cab.example.test:${f.options.port}`,
     `http://other.test:${f.options.port}`,
   ]);
+  assert.equal(JSON.parse(out.stdout).lanWarning, undefined);
+  assert.equal((await f.uninstall()).code, 0);
+  out.stdout = "";
+  assert.equal(
+    await run(
+      "--lan-ip",
+      "any",
+      "--lan-origin",
+      `http://cab.example.test:${f.options.port}`,
+    ),
+    0,
+    out.stderr,
+  );
+  assert.deepEqual(JSON.parse(readFileSync(path, "utf8")).lan, {
+    address: "0.0.0.0",
+    origins: [`http://cab.example.test:${f.options.port}`],
+  });
+  assert.deepEqual(JSON.parse(out.stdout).lanOrigins, [
+    `http://cab.example.test:${f.options.port}`,
+  ]);
+  assert.match(JSON.parse(out.stdout).lanWarning, /every IPv4 interface/);
+  assert.equal((await f.uninstall()).code, 0);
+  out.stdout = "";
+  assert.equal(await run(), 0, out.stderr);
+  assert.match(JSON.parse(out.stdout).lanWarning, /plain-HTTP login/);
+  assert.equal((await f.uninstall()).code, 0);
+  out.stderr = "";
+  assert.equal(await run("--lan-ip", "any"), 1);
+  assert.match(out.stderr, /requires at least one hostname origin/);
+  assert.equal(
+    await run(
+      "--lan-ip",
+      "0.0.0.0",
+      "--lan-origin",
+      `http://cab.example.test:${f.options.port}`,
+      "--no-lan-ip-origin",
+    ),
+    2,
+  );
 });
 
 test("bundled and npm upgrades retain network settings outside the version and snapshot trees", async (t) => {
@@ -3529,7 +3655,8 @@ test("configure refuses missing or unsafe records before creating a lock or sett
 test("service configure help describes offline settings and restart", () => {
   assert.equal(localHelpArea(["service", "configure", "--help"]), "service");
   assert.match(serviceHelp("service"), /service configure/);
-  assert.match(serviceHelp("service"), /--lan-ip IPV4\|off/);
+  assert.match(serviceHelp("service"), /--lan-ip IPV4\|any\|off/);
+  assert.match(serviceHelp("service"), /--lan-ip any listens on every IPv4/);
   assert.match(serviceHelp("service"), /restart/);
 });
 

@@ -43,23 +43,34 @@ export function validateNetworkSettings(
       throw new Error("Conflicting operator network origins");
     if (origins && new Set(origins).size !== origins.length)
       throw new Error("Duplicate operator network origins");
+    // 0.0.0.0 is the opt-in wildcard: every IPv4 interface, admitted only by hostname origins.
+    const wildcard = address === "0.0.0.0";
+    const list = origins ?? (singleton === undefined ? [] : [singleton]);
+    if (wildcard && !list.length)
+      throw new Error(
+        "Wildcard LAN access requires at least one hostname origin",
+      );
     const parts = address.split(".").map(Number);
     if (
-      isIP(address) !== 4 ||
-      parts[0] === 0 ||
+      (!wildcard && isIP(address) !== 4) ||
+      (!wildcard && parts[0] === 0) ||
       parts[0] === 127 ||
       (parts[0] ?? 256) >= 224 ||
       address === "255.255.255.255"
     )
       throw new Error("Invalid operator network address");
-    for (const origin of origins ??
-      (singleton === undefined ? [] : [singleton])) {
+    for (const origin of list) {
       let url: URL;
       try {
         url = new URL(origin);
       } catch {
         throw new Error("Invalid operator network origin");
       }
+      if (
+        wildcard &&
+        (isIP(url.hostname) !== 0 || url.hostname.startsWith("["))
+      )
+        throw new Error("Wildcard LAN access accepts only hostname origins");
       if (
         url.origin !== origin ||
         url.protocol !== "http:" ||
@@ -85,14 +96,10 @@ export function lanOrigins(
   lan: OperatorNetworkSettings["lan"] | undefined,
   port: number,
 ): string[] {
-  return lan
-    ? [
-        ...(lan.origins ??
-          (lan.origin === undefined
-            ? [`http://${lan.address}:${port}`]
-            : [lan.origin])),
-      ]
-    : [];
+  if (!lan) return [];
+  if (lan.origins) return [...lan.origins];
+  if (lan.origin !== undefined) return [lan.origin];
+  return lan.address === "0.0.0.0" ? [] : [`http://${lan.address}:${port}`];
 }
 
 async function existing(path: string) {

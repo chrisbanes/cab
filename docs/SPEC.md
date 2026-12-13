@@ -33,7 +33,8 @@ subscription login. Codex App Server qualification remains a runtime gate. No BB
 installation is required by the target product. Private remote access uses
 Tailscale plus a separate cab operator login. An explicitly configured IPv4 LAN
 listener also permits HTTP access on the loopback port; credentials on that listener
-travel without TLS. The standalone installation starts with a fresh database;
+travel without TLS. An opt-in wildcard instead listens on every IPv4 interface and
+admits only configured hostname origins. The standalone installation starts with a fresh database;
 historical BB record import is outside the first release.
 
 Agent instructions determine how to plan, implement, review and revise work.
