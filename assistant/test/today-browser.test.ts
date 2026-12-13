@@ -1,28 +1,16 @@
 import assert from "node:assert/strict";
-import type { TestContext } from "node:test";
-import type { Browser, Page } from "playwright";
+import type { Page } from "playwright";
 import {
   browserTest as test,
-  createFixture,
-  signIn,
+  type Fixture,
+  signedInPage,
   until,
   untilTaskWorkSettles,
 } from "./fixtures.js";
 
-async function launch(t: TestContext, browser: Browser) {
-  const f = await createFixture(t);
-  const web = await f.startWeb();
-  const page = await browser.newPage({
-    viewport: { width: 1366, height: 900 },
-  });
-  page.setDefaultTimeout(5000);
-  await signIn(page, web, "/today");
-  return { f, web, page };
-}
-
 /** Starts a thread from the composer whose agent asks three questions in one turn, then ends it. */
 async function askedThree(
-  f: Awaited<ReturnType<typeof launch>>["f"],
+  f: Fixture,
   page: Page,
   asked?: readonly Record<string, unknown>[],
 ) {
@@ -81,7 +69,7 @@ const focusedId = (page: Page) =>
   page.evaluate(() => document.activeElement?.id ?? "");
 
 test("when a decision leaves Today, focus moves to the next, then the previous, then the Decisions heading", async (t, browser) => {
-  const { f, page } = await launch(t, browser);
+  const { f, page } = await signedInPage(t, browser);
   const [hotel, train, day] = await askedThree(f, page);
   await page.getByRole("link", { name: "Today" }).click();
   const decisions = page.locator(".decision-list > li");
@@ -159,11 +147,7 @@ test("when a decision leaves Today, focus moves to the next, then the previous, 
 });
 
 /** Answers a decision as another client would, through the same service API. */
-async function answerElsewhere(
-  f: Awaited<ReturnType<typeof launch>>["f"],
-  id: string,
-  text: string,
-) {
+async function answerElsewhere(f: Fixture, id: string, text: string) {
   const assistant = f.service.assistant;
   const revision = (await assistant.today(f.service.access())).decisions.find(
     (d) => d.id === id,
@@ -182,7 +166,7 @@ async function answerElsewhere(
 }
 
 test("answering decisions another client already answered shows each accepted answer and moves focus on", async (t, browser) => {
-  const { f, page } = await launch(t, browser);
+  const { f, page } = await signedInPage(t, browser);
   const [hotel, train, day] = await askedThree(f, page);
   assert.ok(hotel && train && day);
   // Freshly opened, so Today's poll cannot refresh a stale card before its click.
@@ -215,7 +199,7 @@ test("answering decisions another client already answered shows each accepted an
 });
 
 test("an answer whose outcome is unknown is only ever retried as that answer, even once its question is withheld", async (t, browser) => {
-  const { f, page } = await launch(t, browser);
+  const { f, page } = await signedInPage(t, browser);
   const [, train] = await askedThree(f, page);
   assert.ok(train);
   await page.getByRole("link", { name: "Today" }).click();
@@ -249,7 +233,7 @@ test("an answer whose outcome is unknown is only ever retried as that answer, ev
 });
 
 test("a thread link opens and focuses the exact decision without answering it", async (t, browser) => {
-  const { f, page } = await launch(t, browser);
+  const { f, page } = await signedInPage(t, browser);
   const [, train] = await askedThree(f, page);
   assert.ok(train);
   await page.getByRole("link", { name: "Threads" }).click();
@@ -288,7 +272,7 @@ test("a thread link opens and focuses the exact decision without answering it", 
 });
 
 test("a question and option an agent names `constructor` and `other` render, settle and stay in history", async (t, browser) => {
-  const { f, page } = await launch(t, browser);
+  const { f, page } = await signedInPage(t, browser);
   const [room] = await askedThree(f, page, [
     {
       form: {

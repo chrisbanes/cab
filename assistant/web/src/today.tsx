@@ -19,7 +19,7 @@ import {
   statusLabels,
 } from "./decision-presentation.js";
 import { answerSummary } from "./question-response-state.js";
-import { useOperatorResource } from "./resource.js";
+import { useResource } from "./resource.js";
 import { Alert } from "./ui/alert.js";
 import { Textarea } from "./ui/textarea.js";
 import "./assistant.css";
@@ -399,7 +399,7 @@ export function Today({
     (signal: AbortSignal) => client.readToday(signal),
     [client],
   );
-  const { state, refresh, poll } = useOperatorResource<AssistantTodayResponse>(
+  const { state, refresh, poll } = useResource<AssistantTodayResponse>(
     session.csrfToken,
     loader,
   );

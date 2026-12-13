@@ -6,7 +6,7 @@ import type {
 import type { Session } from "../../server/contracts.js";
 import type { AssistantClient } from "./assistant-api.js";
 import { ResourceStatus, StatusBadge } from "./components.js";
-import { useOperatorResource } from "./resource.js";
+import { useResource } from "./resource.js";
 import { DecisionCard } from "./today.js";
 import "./assistant.css";
 
@@ -48,7 +48,7 @@ export function ThreadView({
       (await client.readThread(threadId, signal)).thread,
     [client, threadId],
   );
-  const { state, refresh, poll } = useOperatorResource<AssistantThread>(
+  const { state, refresh, poll } = useResource<AssistantThread>(
     `${session.csrfToken}:${threadId}`,
     loader,
   );
