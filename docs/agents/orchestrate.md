@@ -166,6 +166,9 @@ tie-breaker decides after three counted rounds without `ship`.
 - Tasks run at the same time only when their refined paths are disjoint. When paths
   overlap, the bot holds the later task's `go` until the earlier one merges or is abandoned,
   then sends a fresh base.
+- Edits to different sections of shared documentation (`docs/design/assistant-api.md`,
+  `README.md`, `CONTEXT.md`) don't count as overlap. Whichever PR merges second rebases
+  the doc.
 - A worker creates no shipped file before its path is approved. If one appears
   early, the bot approves it after the fact only when no other active task's
   refined paths include it. Otherwise the worker reverts it and the task lead
