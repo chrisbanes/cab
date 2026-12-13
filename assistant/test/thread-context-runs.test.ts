@@ -1049,35 +1049,37 @@ on("turn/start", (m) => {
 
 /**
  * The real Claude adapter with its executable lookup gated and `query()` recorded: each call's
- * prompt and options, and `atCall`'s value when it was made. Each turn completes at once.
+ * prompt and `atCall`'s value when it was made. Each turn completes at once. `baseRoot` is
+ * where its temporary bases go.
  */
-function recordedClaude(atCall: () => unknown = () => undefined) {
-  const calls: {
-    prompt: string;
-    options: { env?: Record<string, string> };
-    atCall: unknown;
-  }[] = [];
+function recordedClaude(
+  options: { atCall?: () => unknown; baseRoot?: string } = {},
+) {
+  const calls: { prompt: string; atCall: unknown }[] = [];
+  let lookups = 0;
   let hold: (() => Promise<void>) | undefined;
-  const runtime = new ClaudeRuntime(
-    async () => {
+  const runtime = new ClaudeRuntime({
+    executable: async () => {
+      lookups++;
       const wait = hold;
       hold = undefined;
       await wait?.();
       return "/nonexistent/claude";
     },
-    ((params: {
-      prompt: string;
-      options: { env?: Record<string, string> };
-    }) => {
-      calls.push({ ...params, atCall: atCall() });
+    query: ((params: { prompt: string }) => {
+      calls.push({ prompt: params.prompt, atCall: options.atCall?.() });
       return (async function* () {
         yield { type: "result", subtype: "success", is_error: false };
       })();
-    }) as unknown as ConstructorParameters<typeof ClaudeRuntime>[1],
-  );
+    }) as unknown as NonNullable<
+      NonNullable<ConstructorParameters<typeof ClaudeRuntime>[0]>["query"]
+    >,
+    ...(options.baseRoot ? { baseRoot: options.baseRoot } : {}),
+  });
   return {
     runtime,
     calls,
+    lookups: () => lookups,
     /** Holds the next turn at its executable lookup. */
     holdNext: (wait: () => Promise<void>) => {
       hold = wait;
@@ -1163,58 +1165,85 @@ test("nothing runs between the prompt Claude is given and its query() call", asy
     join(dataDir, "config.json"),
     JSON.stringify({ agent: { runtime: "claude" } }),
   );
-  let linkId = "";
-  const live = (db: Fixture["db"]) =>
-    !(
-      db
-        .prepare("SELECT revokedAt FROM context_links WHERE id = ?")
-        .get(linkId) as { revokedAt: number | null }
-    ).revokedAt;
   let db: Fixture["db"] | undefined;
-  const claude = recordedClaude(() => db && live(db));
-  const { service, start, settled } = await serviceWith(
-    t,
-    dataDir,
-    claude.runtime,
-  );
+  let linkId: string | undefined;
+  const live = () =>
+    db && linkId !== undefined
+      ? !(
+          db
+            .prepare("SELECT revokedAt FROM context_links WHERE id = ?")
+            .get(linkId) as { revokedAt: number | null }
+        ).revokedAt
+      : undefined;
+  const claude = recordedClaude({ atCall: live });
+  // As soon as the prompt is built, a revocation is queued: any yield before query() runs it.
+  const probed: Runtime = {
+    runTurn: (input, hooks) =>
+      claude.runtime.runTurn(
+        {
+          ...input,
+          prompt: (writable) => {
+            const built = input.prompt(writable);
+            const id = linkId;
+            if (id !== undefined)
+              queueMicrotask(() => {
+                db?.prepare(
+                  "UPDATE context_links SET revokedAt = ? WHERE id = ?",
+                ).run(Date.now(), id);
+              });
+            return built;
+          },
+        },
+        hooks,
+      ),
+    stop: () => claude.runtime.stop(),
+  };
+  const { service, start, settled } = await serviceWith(t, dataDir, probed);
   db = service.db;
   const errands = await start("Errands: pick up the passports");
   await settled(errands.taskId);
+  // The seed turn completed: the recorder ran without a link to look up.
+  assert.equal(lastRun(service.db, errands.taskId).state, "done");
+  assert.deepEqual(
+    claude.calls.map((c) => c.atCall),
+    [undefined],
+  );
+
   const held = gate();
   claude.holdNext(held.wait);
-  const trip = await start("Plan the holiday", [
-    { threadId: errands.threadId, lifetime: "thread" },
-  ]);
-  linkId = (await service.assistant.read(trip.threadId, service.access()))
-    .thread.context.links[0]!.id;
-  // From the moment the prompt is built, revoke the link at the first chance any other work gets.
-  const prompted = () =>
-    lastRun(service.db, trip.taskId).prompt.startsWith("<cab-context>");
-  const revoked = (async () => {
-    while (!prompted()) await new Promise((resolve) => setImmediate(resolve));
-    service.db
-      .prepare("UPDATE context_links SET revokedAt = ? WHERE id = ?")
-      .run(Date.now(), linkId);
-  })();
-  held.release();
-  await revoked;
-  await settled(trip.taskId);
-  const [call] = claude.calls.slice(-1);
-  assert.ok(call);
-  // The link was still live when query() was called, so the prompt it got rightly quotes it.
-  assert.equal(call.atCall, true);
-  assert.ok(call.prompt.includes("passports"));
-  assert.equal(lastRun(service.db, trip.taskId).prompt, call.prompt);
+  try {
+    const trip = await start("Plan the holiday", [
+      { threadId: errands.threadId, lifetime: "thread" },
+    ]);
+    linkId = (await service.assistant.read(trip.threadId, service.access()))
+      .thread.context.links[0]?.id;
+    assert.ok(linkId);
+    held.release();
+    await settled(trip.taskId);
+    const call = claude.calls[1];
+    assert.ok(call);
+    // The link was still live when query() was called, so the prompt rightly quotes it; the
+    // queued revocation ran only afterwards.
+    assert.equal(call.atCall, true);
+    assert.ok(call.prompt.includes("passports"));
+    assert.equal(lastRun(service.db, trip.taskId).prompt, call.prompt);
+    assert.equal(live(), false);
+  } finally {
+    held.release();
+  }
 });
 
-test("a Claude turn whose temporary base would overlap the wiki is refused before the base is created and before query()", async (t) => {
+test("a Claude turn whose temporary base would lie in the wiki is refused before the base is created and before query()", async (t) => {
   const dataDir = await dataDirectory(t);
-  // At or above the base: /tmp holds every Claude base.
+  const wiki = await wikiDirectory(t);
+  // Only the bases' root lies in the wiki; the workspace does not.
+  const baseRoot = join(wiki, "bases");
+  await mkdir(baseRoot);
   await writeFile(
     join(dataDir, "config.json"),
-    JSON.stringify({ agent: { runtime: "claude" }, wiki: "/tmp" }),
+    JSON.stringify({ agent: { runtime: "claude" }, wiki }),
   );
-  const claude = recordedClaude();
+  const claude = recordedClaude({ baseRoot });
   const { service, start, settled } = await serviceWith(
     t,
     dataDir,
@@ -1222,14 +1251,91 @@ test("a Claude turn whose temporary base would overlap the wiki is refused befor
   );
   const { taskId } = await start("Plan the trip");
   await settled(taskId);
-  const workspace = join(dataDir, "workspaces", taskId);
-  assert.equal(existsSync(claudeBase(workspace)), false);
+  assert.equal(existsSync(join(dataDir, "workspaces", taskId)), true);
+  assert.equal(claude.lookups(), 1);
+  assert.deepEqual(await readdir(baseRoot), []);
   assert.equal(claude.calls.length, 0);
   const { state, dispatchedAt } = lastRun(service.db, taskId);
   assert.deepEqual(
     { state, dispatchedAt },
     { state: "failed", dispatchedAt: null },
   );
+});
+
+test("a wiki cab cannot resolve refuses the Claude turn before query()", async (t) => {
+  const dataDir = await dataDirectory(t);
+  const configure = (wiki?: string) =>
+    writeFile(
+      join(dataDir, "config.json"),
+      JSON.stringify({
+        agent: { runtime: "claude" },
+        ...(wiki ? { wiki } : {}),
+      }),
+    );
+  await configure();
+  const claude = recordedClaude();
+  const { service, start, settled } = await serviceWith(
+    t,
+    dataDir,
+    claude.runtime,
+  );
+  const held = gate();
+  claude.holdNext(held.wait);
+  const { taskId } = await start("Plan the trip");
+  const hidden = join(dataDir, "workspaces", taskId, "private");
+  try {
+    await held.reached;
+    await mkdir(join(hidden, "wiki"), { recursive: true });
+    await configure(join(hidden, "wiki"));
+    // Resolving the wiki now fails with EACCES.
+    await chmod(hidden, 0o000);
+    held.release();
+    await settled(taskId);
+  } finally {
+    held.release();
+    await chmod(hidden, 0o700);
+  }
+  assert.equal(claude.lookups(), 1);
+  assert.equal(claude.calls.length, 0);
+  const { state, dispatchedAt } = lastRun(service.db, taskId);
+  assert.deepEqual(
+    { state, dispatchedAt },
+    { state: "failed", dispatchedAt: null },
+  );
+});
+
+test("a wiki not yet created is judged by its nearest existing directory: where workspaces would go it refuses runs, creating nothing; elsewhere runs go on without it", async (t) => {
+  const f = await createFixture(t);
+  const wiki = join(f.dataDir, "workspaces");
+  await f.configure({ agent: { runtime: "claude" }, wiki });
+  const { response } = await f.service.assistant.start(
+    { commandId: randomUUID(), text: "Plan the trip" },
+    f.service.access(),
+  );
+  const { id: threadId, tasks } = response.thread;
+  const taskId = tasks[0]!.id;
+  await untilTaskWorkSettles(f, taskId);
+  assert.equal(existsSync(wiki), false);
+  assert.equal(f.runtime.turns, 0);
+  const { state, dispatchedAt } = lastRun(f.db, taskId);
+  assert.deepEqual(
+    { state, dispatchedAt },
+    { state: "failed", dispatchedAt: null },
+  );
+  assert.equal(
+    (await f.service.assistant.read(threadId, f.service.access())).thread
+      .context.wiki.status,
+    "unavailable",
+  );
+
+  const elsewhere = join(await wikiDirectory(t), "absent");
+  await f.configure({ agent: { runtime: "claude" }, wiki: elsewhere });
+  const later = await thread(f, "Plan the weekend");
+  const run = latest(f, later.taskId);
+  assert.ok(
+    run.prompt.includes(`Wiki: ${JSON.stringify(elsewhere)} cannot be read`),
+  );
+  assert.equal(run.wiki, undefined);
 });
 
 test("a wiki reached through a case variant of a directory a turn writes is unavailable", async (t) => {

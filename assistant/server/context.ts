@@ -27,32 +27,37 @@ export function literalPath(path: string): boolean {
   return path !== "/" && !/[*?[\]{}()!\\\p{Cc}]/u.test(path);
 }
 
-/** A directory's identity, or undefined when it does not exist. */
+const absent = (error: unknown) =>
+  (error as NodeJS.ErrnoException).code === "ENOENT";
+
+/** A directory's identity, or undefined when it does not exist; throws when it cannot be read. */
 function identity(path: string): string | undefined {
   try {
     const { dev, ino } = statSync(path);
     return `${dev}:${ino}`;
-  } catch {
-    return undefined;
+  } catch (error) {
+    if (absent(error)) return undefined;
+    throw error;
   }
+}
+
+/** The real path of `path`, or of its nearest existing ancestor; throws on anything but absence. */
+function nearest(path: string): string {
+  for (let at = resolve(path); ; at = dirname(at))
+    try {
+      return realpathSync(at);
+    } catch (error) {
+      if (!absent(error) || dirname(at) === at) throw error;
+    }
 }
 
 /**
  * The identities of the existing directories that hold `path`, itself included: from its
- * deepest existing ancestor's real path up to the root, so links and case variants count.
+ * nearest existing ancestor's real path up to the root, so links and case variants count.
  */
 function holders(path: string): Set<string> {
-  let existing = resolve(path);
-  for (;;)
-    try {
-      existing = realpathSync(existing);
-      break;
-    } catch {
-      if (dirname(existing) === existing) return new Set();
-      existing = dirname(existing);
-    }
   const found = new Set<string>();
-  for (let at = existing; ; at = dirname(at)) {
+  for (let at = nearest(path); ; at = dirname(at)) {
     const id = identity(at);
     if (id) found.add(id);
     if (dirname(at) === at) return found;
@@ -70,22 +75,21 @@ function overlaps(a: string, b: string): boolean {
 }
 
 /**
- * Whether the configured wiki, when it exists, shares a directory with any of `dirs` by identity:
- * it is one of them, holds one or lies in one. A directory not yet created is judged by its
- * existing ancestors.
+ * Whether the configured wiki shares a directory with any of `dirs` by identity: it is one of
+ * them, holds one or lies in one. A directory not yet created, the wiki included, is judged by
+ * its nearest existing ancestor. A wiki or directory cab cannot resolve counts as overlapping.
  */
 export function wikiOverlaps(
   path: string | undefined,
   dirs: readonly string[],
 ): boolean {
   if (path === undefined) return false;
-  let real: string;
   try {
-    real = realpathSync(path);
+    const wiki = nearest(path);
+    return dirs.some((dir) => overlaps(wiki, dir));
   } catch {
-    return false;
+    return true;
   }
-  return dirs.some((dir) => overlaps(real, dir));
 }
 
 /**

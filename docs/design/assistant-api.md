@@ -149,10 +149,13 @@ base. Codex's workspace-write sandbox reads anywhere and writes only to the work
 so it is unchanged. cab refuses a turn whose own writable directories, the task's
 workspace and Claude's temporary base, share any directory with the wiki: one is the
 wiki, holds it or lies in it. Directories are compared by identity, through links and
-case variants of their paths, and a directory not yet created by its existing
-ancestors. cab checks before it creates either directory and again at the moment the
-prompt is handed to the runtime; a refused turn fails before dispatch, creates nothing
-in the wiki and sends nothing to the runtime. A wiki that lies in the data directory
+case variants of their paths; a directory not yet created, the wiki included, is judged
+by its nearest existing ancestor, and a wiki or directory cab cannot resolve (for
+example, permission denied or a link loop) counts as overlapping. cab checks before it
+creates either directory and again at the moment the prompt is handed to the runtime. A
+refused turn fails before dispatch and creates nothing in the wiki; no turn and no
+prompt is sent, though a turn refused at the handoff may already have sent Codex its
+`thread/start` or `thread/resume` naming the workspace. A wiki that lies in the data directory
 without overlapping either of those directories is `unavailable` instead, and its runs
 go on without it. cab claims no sandbox of its own and enforces nothing more. Claude's
 Read, Write and Edit tools are not otherwise confined to the workspace, so a wiki that
@@ -161,9 +164,16 @@ filesystem permissions. The wiki's real path is resolved and checked at the mome
 run's prompt is handed to its runtime; a directory replaced or re-linked after that is
 not checked again before the run reads it.
 
-Deployment requirement: keep the wiki's storage outside the runtimes' state directories
-(`CODEX_HOME`, `CLAUDE_CONFIG_DIR` and similar), and never hard-link or bind-mount it, or
-any directory in it, into a directory a turn writes. cab does not detect those layouts.
+Deployment requirements, which cab does not detect:
+
+- Keep the wiki's storage outside the runtimes' state directories (`CODEX_HOME`,
+  `CLAUDE_CONFIG_DIR` and similar).
+- Never hard-link the wiki's files, or bind-mount the wiki or any directory in it, into
+  a directory a turn writes.
+- Do not replace or re-link the data directory, its `workspaces` directory, Claude's
+  temporary base or any of their parents while cab runs. cab checks each path before
+  creating it and again at the handoff, but does not lock it, so a swap between a check
+  and the directory's creation or use is not caught.
 
 **Context links.** A link lets one thread's runs read another thread. A `request` link
 binds to the thread's latest open task and lasts while that task is open, across all its
