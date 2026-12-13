@@ -22,12 +22,13 @@ import {
   structuredQuestionSetSchema,
 } from "./questions.js";
 import { intact, sanitizeText } from "./redaction.js";
-import type {
-  Agent,
-  Runtime,
-  TurnHooks,
-  TurnItem,
-  TurnOutcome,
+import {
+  type Agent,
+  agentSchema,
+  type Runtime,
+  type TurnHooks,
+  type TurnItem,
+  type TurnOutcome,
 } from "./runtime.js";
 
 /**
@@ -265,11 +266,15 @@ export class Runner {
   private async execute(
     runId: string,
     taskId: string,
-    agent: Agent,
+    configured: Agent,
   ): Promise<void> {
     const task = this.db
-      .prepare("SELECT threadId, runtime, sessionId FROM tasks WHERE id = ?")
-      .get(taskId) as { runtime: string | null; sessionId: string | null };
+      .prepare("SELECT runtime, sessionId, agent FROM tasks WHERE id = ?")
+      .get(taskId) as {
+      runtime: string | null;
+      sessionId: string | null;
+      agent: string | null;
+    };
     const { prompt: request } = this.db
       .prepare("SELECT prompt FROM runs WHERE id = ?")
       .get(runId) as { prompt: string };
@@ -279,13 +284,19 @@ export class Runner {
     let outcome: TurnOutcome = "failed";
     const env = this.options.secrets();
     try {
+      // A task keeps the agent its session started on; the configured one is for new tasks.
+      const agent =
+        task.agent === null
+          ? configured
+          : agentSchema.parse(JSON.parse(task.agent));
       const workspace = join(this.options.dataDir, "workspaces", taskId);
       this.refuseWiki([workspace]);
       await mkdir(workspace, { recursive: true, mode: 0o700 });
       if (this.stopped) throw new Error("Service stopped");
       outcome = await this.options.runtime(agent.runtime).runTurn(
         {
-          // A session belongs to its runtime: another runtime starts its own.
+          // A session belongs to its runtime: a task started before agents were kept may
+          // change runtime, and the new runtime starts its own.
           sessionId: task.runtime === agent.runtime ? task.sessionId : null,
           workspace,
           // The runtime calls this as it hands the prompt over, so what was revoked, withheld
@@ -364,8 +375,10 @@ export class Runner {
       started: ({ sessionId, turnId }) => {
         transaction(this.db, () => {
           this.db
-            .prepare("UPDATE tasks SET runtime = ?, sessionId = ? WHERE id = ?")
-            .run(agent.runtime, sessionId, taskId);
+            .prepare(
+              "UPDATE tasks SET runtime = ?, sessionId = ?, agent = ? WHERE id = ?",
+            )
+            .run(agent.runtime, sessionId, JSON.stringify(agent), taskId);
           this.db
             .prepare("UPDATE runs SET turnId = ? WHERE id = ?")
             .run(turnId, runId);
