@@ -48,6 +48,8 @@ export class FakeRuntime implements Runtime {
   readonly prompts: string[] = [];
   /** Fails the next turn before it starts, as a runtime that cannot launch does. */
   refuseNext = false;
+  /** Fails the next turn after dispatching its prompt, as a lost `turn/start` reply does. */
+  loseNext = false;
   private readonly started: FakeTurn[] = [];
 
   get turns(): number {
@@ -58,6 +60,11 @@ export class FakeRuntime implements Runtime {
     if (this.refuseNext) {
       this.refuseNext = false;
       return Promise.reject(new Error("Runtime could not start"));
+    }
+    hooks.dispatched();
+    if (this.loseNext) {
+      this.loseNext = false;
+      return Promise.reject(new Error("turn/start timed out"));
     }
     return new Promise((settle) => {
       const turn = {
@@ -142,7 +149,14 @@ export async function createFixture(
   };
   await writeConfig(config);
   const runtime = new FakeRuntime();
-  const open = () => AssistantService.open({ dataDir, runtime: () => runtime });
+  const open = async () => {
+    const service = await AssistantService.open({
+      dataDir,
+      runtime: () => runtime,
+    });
+    service.start();
+    return service;
+  };
   const webs: AssistantHttp[] = [];
   const fixture = {
     dataDir,
@@ -367,6 +381,7 @@ ${script}
 /** Hooks that record what a runtime reports; `native` waits for `answerNative`. */
 export function recordingHooks() {
   const recorded = {
+    dispatched: 0,
     started: [] as { sessionId: string; turnId: string }[],
     items: [] as Parameters<TurnHooks["item"]>[0][],
     asked: [] as unknown[],
@@ -378,6 +393,7 @@ export function recordingHooks() {
     resolved: [] as string[],
   };
   const hooks: TurnHooks = {
+    dispatched: () => void recorded.dispatched++,
     started: (at) => void recorded.started.push(at),
     item: (item) => void recorded.items.push(item),
     ask: (args) => {

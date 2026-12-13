@@ -90,10 +90,13 @@ export class ClaudeRuntime implements Runtime {
     // A short per-task base, so `<base>/claude-<uid>` fits an AF_UNIX socket path.
     const base = `/tmp/ens-${createHash("sha256").update(input.workspace).digest("hex").slice(0, 16)}`;
     await mkdir(base, { recursive: true, mode: 0o700 });
+    // Stopped while finding the executable: launch nothing.
+    if (this.stopped) throw new Error("Runtime stopped");
     const abort = new AbortController();
     this.turns.add(abort);
     let result: z.infer<typeof resultSchema> | undefined;
     try {
+      hooks.dispatched();
       const stream = query({
         prompt: input.prompt,
         options: {

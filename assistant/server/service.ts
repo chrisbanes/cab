@@ -1,6 +1,7 @@
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { ApiError, Assistant, type AssistantAccess } from "./assistant.js";
 import { ClaudeRuntime } from "./claude.js";
@@ -46,6 +47,7 @@ export class AssistantService {
 
   private constructor(
     readonly db: Database,
+    private readonly lock: DatabaseSync,
     private readonly options: ServiceOptions,
   ) {
     this.authFile = join(options.dataDir, "auth.json");
@@ -69,24 +71,27 @@ export class AssistantService {
   }
 
   /**
-   * Opens the data directory as its only service and recovers: in-flight runs failed, finished
-   * replies recorded. Maintenance commands open the database alone and never run this.
+   * Opens the data directory as its only service. No run starts until `start`. Maintenance
+   * commands open the database alone and never take the lock.
    */
   static async open(options: ServiceOptions): Promise<AssistantService> {
     await mkdir(options.dataDir, { recursive: true, mode: 0o700 });
-    const lock = join(options.dataDir, "service.lock");
-    acquire(lock);
+    const lock = acquire(join(options.dataDir, "service.lock"));
     try {
-      const service = new AssistantService(
+      return new AssistantService(
         openDatabase(join(options.dataDir, "assistant.sqlite")),
+        lock,
         options,
       );
-      service.runner.recover();
-      return service;
     } catch (error) {
-      release(lock);
+      lock.close();
       throw error;
     }
+  }
+
+  /** Recovers and starts runs: in-flight runs failed, finished replies recorded, owed runs started. */
+  start(): void {
+    this.runner.recover();
   }
 
   /** The current configuration, or undefined when `config.json` is unreadable or invalid. */
@@ -137,7 +142,7 @@ export class AssistantService {
     );
     await stopping;
     this.db.close();
-    release(join(this.options.dataDir, "service.lock"));
+    this.lock.close();
   }
 
   private runtime(name: Agent["runtime"]): Runtime {
@@ -152,37 +157,19 @@ export class AssistantService {
   }
 }
 
-/** Takes `file` for this process, replacing a lock whose process has exited. */
-function acquire(file: string): void {
-  for (;;) {
-    try {
-      writeFileSync(file, String(process.pid), { flag: "wx", mode: 0o600 });
-      return;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-    }
-    const pid = Number(readFileSync(file, "utf8"));
-    if (Number.isInteger(pid) && pid > 0 && alive(pid))
-      throw new Error(
-        `Another cab-assistant (pid ${pid}) is serving this data directory`,
-      );
-    rmSync(file, { force: true });
-  }
-}
-
-function release(file: string): void {
+/**
+ * Holds `file` for this process: an exclusive SQLite lock the OS releases when the process
+ * exits, however it exits. Another holder makes this throw.
+ */
+function acquire(file: string): DatabaseSync {
+  const lock = new DatabaseSync(file);
   try {
-    if (readFileSync(file, "utf8") === String(process.pid)) rmSync(file);
-  } catch {
-    // Already gone.
-  }
-}
-
-function alive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
+    lock.exec("PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE");
+    return lock;
   } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "EPERM";
+    lock.close();
+    if ((error as { errcode?: number }).errcode === 5)
+      throw new Error("Another cab-assistant is serving this data directory");
+    throw error;
   }
 }

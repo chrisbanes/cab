@@ -149,6 +149,7 @@ export class CodexRuntime implements Runtime {
     };
     this.turns.set(threadId, active);
     try {
+      hooks.dispatched();
       active.turnId = turnSchema.parse(
         await this.request("turn/start", {
           threadId,
@@ -196,6 +197,7 @@ export class CodexRuntime implements Runtime {
 
   private async start(): Promise<ChildProcessWithoutNullStreams> {
     const executable = this.executable ?? (await resolveOnPath("codex"));
+    if (this.stopped) throw new Error("Runtime stopped");
     const child = spawn(
       executable,
       [
@@ -351,11 +353,17 @@ export class CodexRuntime implements Runtime {
     if (method === "serverRequest/resolved") {
       // Codex settled the request itself: cab must not answer it, and its question is withdrawn.
       const parsed = resolvedSchema.safeParse(params);
-      const pending = parsed.success
-        ? this.requests.get(String(parsed.data.requestId))
-        : undefined;
-      if (!parsed.success || !pending) return;
-      this.requests.delete(String(parsed.data.requestId));
+      if (!parsed.success) return;
+      const key = String(parsed.data.requestId);
+      const pending = this.requests.get(key);
+      if (!pending) {
+        // Its request may still wait for the turn's id: resolve it after, in order.
+        const active = this.turns.get(parsed.data.threadId);
+        if (active && active.turnId === undefined)
+          active.early.push({ method, params });
+        return;
+      }
+      this.requests.delete(key);
       pending.resolved?.();
       return;
     }
@@ -366,7 +374,11 @@ export class CodexRuntime implements Runtime {
       const { itemId, delta } = parsed.data;
       const text = active.texts.get(itemId);
       if (text === "size-limit" || !delta) return;
-      if (!text && active.texts.size >= maxPendingItems) return;
+      // An item missing a fragment is omitted whole; its marker holds no text.
+      if (!text && active.texts.size >= maxPendingItems) {
+        active.texts.set(itemId, "size-limit");
+        return;
+      }
       const captured = text ?? { chunks: [], bytes: 0 };
       captured.bytes += Buffer.byteLength(delta);
       captured.chunks.push(delta);

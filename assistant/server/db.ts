@@ -45,6 +45,8 @@ const migrations: readonly string[] = [
     state TEXT NOT NULL CHECK(state IN ('queued','running','done','failed')),
     prompt TEXT NOT NULL,
     turnId TEXT,
+    -- When the prompt was handed to the runtime; null while the run failed before that.
+    dispatchedAt INTEGER,
     createdAt INTEGER NOT NULL,
     finishedAt INTEGER
   );
@@ -74,8 +76,8 @@ const migrations: readonly string[] = [
     status TEXT NOT NULL CHECK(status IN ('open','answered','cancelled')),
     answers TEXT,
     revision INTEGER NOT NULL CHECK(revision > 0),
-    -- The run carrying a plain or form answer to the agent. The answer is owed again while
-    -- that run failed before its turn started (its turnId is null).
+    -- The run carrying a plain or form answer to the agent. The answer is owed again only
+    -- while that run failed before its prompt was dispatched (its dispatchedAt is null).
     deliveredRunId TEXT,
     createdAt INTEGER NOT NULL,
     answeredAt INTEGER,

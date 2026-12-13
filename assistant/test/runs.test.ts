@@ -164,3 +164,134 @@ test("an answer whose run failed before its turn started reaches the agent at th
   assert.match(fixture.runtime.prompts[1] ?? "", /The 9:15/);
   assert.equal(runsOf(fixture, taskId).length, 3);
 });
+
+test("a secret rotated away mid-turn is still redacted from that turn's text", async (t) => {
+  const fixture = await createFixture(t);
+  await fixture.secret("vault-7731-alpha");
+  const taskId = await started(fixture);
+  await fixture.secret("vault-8842-beta");
+  fixture.runtime.reply(
+    1,
+    "Old code vault-7731-alpha, new code vault-8842-beta.",
+  );
+  await untilTaskWorkSettles(fixture, taskId);
+  assert.deepEqual(
+    fixture.db
+      .prepare("SELECT text FROM run_items")
+      .all()
+      .map((row) => ({ ...row })),
+    [{ text: "Old code [redacted], new code [redacted]." }],
+  );
+});
+
+test("a native request retransmitted with a different question keeps the first one and its answer", async (t) => {
+  const fixture = await createFixture(t);
+  await started(fixture);
+  const options = [
+    { label: "Window", description: "Sit by the window" },
+    { label: "Aisle", description: "Sit by the aisle" },
+  ];
+  const first = fixture.runtime.native(1, [{ ...seat[0]!, options }], "item-1");
+  const open = (await fixture.service.assistant.today(fixture.service.access()))
+    .decisions[0];
+  assert.ok(open);
+  await fixture.service.assistant.answer(
+    open.id,
+    {
+      commandId: randomUUID(),
+      expectedRevision: open.revision,
+      answers: { seat: { optionIds: ["0"], text: "" } },
+    },
+    fixture.service.access(),
+    () => {},
+  );
+  assert.deepEqual(await first, { seat: { answers: ["Window"] } });
+  const changed = await fixture.runtime.native(
+    1,
+    [{ ...seat[0]!, options: [...options].reverse() }],
+    "item-1",
+  );
+  assert.deepEqual(changed, { seat: { answers: ["Window"] } });
+  const stored = fixture.db
+    .prepare("SELECT request FROM questions WHERE requestItemId = 'item-1'")
+    .all() as { request: string }[];
+  assert.equal(stored.length, 1);
+  assert.equal(JSON.parse(stored[0]!.request)[0].options[0].label, "Window");
+});
+
+test("an answer whose run lost its turn/start reply is not delivered again", async (t) => {
+  const fixture = await createFixture(t);
+  const taskId = await started(fixture);
+  fixture.runtime.ask(1, { question: "Which train should I take?" });
+  fixture.runtime.reply(1, "One question first.");
+  await untilTaskWorkSettles(fixture, taskId);
+  const open = (await fixture.service.assistant.today(fixture.service.access()))
+    .decisions[0];
+  assert.ok(open);
+  fixture.runtime.loseNext = true;
+  await fixture.service.assistant.answer(
+    open.id,
+    {
+      commandId: randomUUID(),
+      expectedRevision: open.revision,
+      answers: { answer: { optionIds: [], text: "The 9:15" } },
+    },
+    fixture.service.access(),
+    () => {},
+  );
+  await untilTaskWorkSettles(fixture, taskId);
+  const states = () =>
+    (
+      fixture.db
+        .prepare("SELECT state FROM runs WHERE taskId = ? ORDER BY rowid")
+        .all(taskId) as { state: string }[]
+    ).map((row) => row.state);
+  assert.deepEqual(states(), ["done", "failed"]);
+
+  await fixture.reopen();
+  await untilTaskWorkSettles(fixture, taskId);
+  assert.deepEqual(states(), ["done", "failed"]);
+  assert.equal(fixture.runtime.turns, 1);
+});
+
+test("a stored answer that no longer parses withholds only its decision", async (t) => {
+  const fixture = await createFixture(t);
+  const taskId = await started(fixture);
+  fixture.runtime.ask(1, { question: "Which train should I take?" });
+  fixture.runtime.ask(1, { question: "Which hotel?" });
+  fixture.runtime.reply(1, "Two questions first.");
+  await untilTaskWorkSettles(fixture, taskId);
+  const [train, hotel] = (
+    await fixture.service.assistant.today(fixture.service.access())
+  ).decisions;
+  assert.ok(train && hotel);
+  await fixture.service.assistant.answer(
+    train.id,
+    {
+      commandId: randomUUID(),
+      expectedRevision: train.revision,
+      answers: { answer: { optionIds: [], text: "The 9:15" } },
+    },
+    fixture.service.access(),
+    () => {},
+  );
+  fixture.db
+    .prepare("UPDATE questions SET answers = ? WHERE id = ?")
+    .run(JSON.stringify({ answer: "not an answer" }), train.id);
+  const today = await fixture.service.assistant.today(fixture.service.access());
+  assert.deepEqual(
+    today.decisions.map((d) => d.id),
+    [hotel.id],
+  );
+  const { threadId } = fixture.db
+    .prepare("SELECT threadId FROM tasks WHERE id = ?")
+    .get(taskId) as { threadId: string };
+  const { thread } = await fixture.service.assistant.read(
+    threadId,
+    fixture.service.access(),
+  );
+  const withheld = thread.decisions.find((d) => d.id === train.id);
+  assert.equal(withheld?.status, "answered");
+  assert.equal(withheld?.answers, null);
+  assert.ok(thread.decisions.find((d) => d.id === hotel.id)?.form);
+});

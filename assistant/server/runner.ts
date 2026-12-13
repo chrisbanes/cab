@@ -55,7 +55,8 @@ export class Runner {
   private readonly natives = new Map<string, NativeWaiter>();
   private readonly running = new Set<Promise<void>>();
   private readonly now: () => number;
-  private stopped = false;
+  /** No run starts before `recover` or after `stop`. */
+  private stopped = true;
 
   constructor(private readonly options: RunnerOptions) {
     this.now = options.now ?? Date.now;
@@ -70,6 +71,7 @@ export class Runner {
    * crash kept from being recorded is recorded now; tasks still owed a run get one.
    */
   recover(): void {
+    this.stopped = false;
     const now = this.now();
     this.db
       .prepare(
@@ -77,7 +79,9 @@ export class Runner {
       )
       .run(now);
     for (const { id } of this.db
-      .prepare("SELECT id FROM runs WHERE state = 'done' ORDER BY rowid")
+      .prepare(
+        "SELECT id FROM runs WHERE state = 'done' AND id NOT IN (SELECT runId FROM messages WHERE runId IS NOT NULL) ORDER BY rowid",
+      )
       .all() as { id: string }[])
       this.recordReply(id);
     for (const { id } of this.db
@@ -150,8 +154,8 @@ export class Runner {
         answered = (
           this.db
             .prepare(
-              // Owed: never carried, or carried by a run that failed before its turn started.
-              "SELECT id, kind, prompt, form, answers FROM questions WHERE taskId = ? AND kind != 'native' AND status = 'answered' AND (deliveredRunId IS NULL OR deliveredRunId IN (SELECT id FROM runs WHERE state = 'failed' AND turnId IS NULL)) ORDER BY createdAt, rowid",
+              // Owed: never carried, or carried by a run that failed before dispatching it.
+              "SELECT id, kind, prompt, form, answers FROM questions WHERE taskId = ? AND kind != 'native' AND status = 'answered' AND (deliveredRunId IS NULL OR deliveredRunId IN (SELECT id FROM runs WHERE state = 'failed' AND dispatchedAt IS NULL)) ORDER BY createdAt, rowid",
             )
             .all(taskId) as {
             id: string;
@@ -214,6 +218,7 @@ export class Runner {
       .prepare("UPDATE runs SET state = 'running' WHERE id = ?")
       .run(runId);
     let outcome: TurnOutcome = "failed";
+    const env = this.options.secrets();
     try {
       const workspace = join(this.options.dataDir, "workspaces", taskId);
       await mkdir(workspace, { recursive: true, mode: 0o700 });
@@ -225,9 +230,9 @@ export class Runner {
           workspace,
           prompt,
           agent,
-          env: this.options.secrets(),
+          env,
         },
-        this.hooks(runId, taskId, agent),
+        this.hooks(runId, taskId, agent, Object.values(env)),
       );
     } catch {
       outcome = "failed";
@@ -242,17 +247,27 @@ export class Runner {
         .run(outcome === "completed" ? "done" : "failed", this.now(), runId);
       if (outcome === "completed") this.recordReply(runId);
     });
-    // Answers that arrived during the run go to the agent next. A run that failed before its
-    // turn started keeps its answers owed until the next answer or restart, not in a loop.
-    const started = this.db
-      .prepare("SELECT turnId FROM runs WHERE id = ?")
-      .get(runId) as { turnId: string | null };
-    if (outcome === "completed" || started.turnId !== null)
-      this.schedule(taskId);
+    // Answers that arrived during the run go to the agent next. A run that failed before
+    // dispatching keeps its answers owed until the next answer or restart, not in a loop.
+    const { dispatchedAt } = this.db
+      .prepare("SELECT dispatchedAt FROM runs WHERE id = ?")
+      .get(runId) as { dispatchedAt: number | null };
+    if (outcome === "completed" || dispatchedAt !== null) this.schedule(taskId);
   }
 
-  private hooks(runId: string, taskId: string, agent: Agent): TurnHooks {
+  private hooks(
+    runId: string,
+    taskId: string,
+    agent: Agent,
+    /** The secret values the turn was given, redacted even after they are rotated away. */
+    given: readonly string[],
+  ): TurnHooks {
     return {
+      dispatched: () => {
+        this.db
+          .prepare("UPDATE runs SET dispatchedAt = ? WHERE id = ?")
+          .run(this.now(), runId);
+      },
       started: ({ sessionId, turnId }) => {
         transaction(this.db, () => {
           this.db
@@ -264,8 +279,11 @@ export class Runner {
         });
       },
       item: (captured) => {
-        // Redacted as captured, with the exclusions in force; reads redact again.
-        const excluded = this.options.exclusions();
+        // Redacted as captured, with the turn's secrets and those now in force; reads redact again.
+        const current = this.options.exclusions();
+        const excluded = current && [
+          ...new Set([...current, ...given.filter(Boolean)]),
+        ];
         const text =
           captured.kind === "completed" && excluded
             ? sanitizeText(captured.text, excluded)
@@ -336,21 +354,32 @@ export class Runner {
       native: ({ itemId, questions }) => {
         const prior = this.db
           .prepare(
-            "SELECT id, status, answers, dismissedAt FROM questions WHERE runId = ? AND requestItemId = ?",
+            "SELECT id, status, request, answers, dismissedAt FROM questions WHERE runId = ? AND requestItemId = ?",
           )
           .get(runId, itemId) as
           | {
               id: string;
               status: string;
+              request: string;
               answers: string | null;
               dismissedAt: number | null;
             }
           | undefined;
-        // A retransmitted request: the answer already recorded, or the same question again.
+        const request = JSON.stringify(
+          structuredQuestionSetSchema.parse(questions),
+        );
+        // A retransmitted request is the question first stored for its item; a changed one
+        // never changes what was asked or answered.
+        if (prior && prior.request !== request)
+          console.warn(
+            `cab-assistant: native request ${itemId} was retransmitted with a different question; keeping the first`,
+          );
         if (prior?.status === "answered" && prior.answers !== null)
           return Promise.resolve(
             nativeQuestionAnswers(
-              nativeQuestionForm(questions),
+              nativeQuestionForm(
+                structuredQuestionSetSchema.parse(JSON.parse(prior.request)),
+              ),
               questionAnswersSchema.parse(JSON.parse(prior.answers)),
             ),
           );
@@ -362,9 +391,7 @@ export class Runner {
             kind: "native",
             prompt: null,
             form: null,
-            request: JSON.stringify(
-              structuredQuestionSetSchema.parse(questions),
-            ),
+            request,
             requestItemId: itemId,
           });
         return new Promise((resolve, reject) => {

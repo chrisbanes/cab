@@ -55,9 +55,10 @@ Each read redacts message text with the current exclusions: the secret values th
 assistant passes to its agent, from `secrets` in the data directory's `config.json`
 (none by default). They reach Codex's environment; Claude's tool subprocesses do not
 see them, because Claude Code's subprocess scrub strips them. Either way they are
-exclusions. Agent text is redacted as it is captured as well, so a stored
-reply never holds a value that was secret when it arrived; text captured while the
-exclusions cannot be prepared is stored as omitted. The configuration is read on every
+exclusions. Agent text is redacted as it is captured as well, with the current exclusions
+and the secrets its turn was given, so a stored reply never holds a value that was secret
+when it arrived or when its turn began; text captured while the exclusions cannot be
+prepared is stored as omitted. The configuration is read on every
 use, so a value made private after a message was stored is redacted from then on.
 `text` is `null` when it cannot be shown safely: the exclusions cannot be prepared,
 or the redacted text is longer than 65,536 characters. The title comes from the first
@@ -109,10 +110,12 @@ the same stored threads and questions as `GET /threads/{threadId}`.
 `answers` uses the decision's form: for each question id, `{optionIds, text}`. A plain
 question has one free-text question, `answer`. An answer to a native question goes to
 the runtime turn waiting for it; a runtime that sends the same request again asks it
-once. An answer to a plain or form question reaches the agent as a new run on the task's
+once, and the question first stored for it stands even if the retransmission differs. An answer to a plain or form question reaches the agent as a new run on the task's
 session, which appears in the thread's `tasks[].runs`; answers recorded while a run is in
-flight go in the next run. An answer counts as delivered once a run's turn has started
-with it: if that run fails before its turn starts, the answer goes in the next run.
+flight go in the next run. An answer counts as delivered once its run has handed the
+prompt to the runtime: if that run fails before then (its workspace, the runtime's launch
+or its handshake failed), the answer goes in the next run; if it fails after, the run
+shows `failed` and the answer is not sent again.
 Dismissal records the disposition only, with no answer or approval, and wakes no agent;
 dismissing a native question releases the waiting turn without an answer.
 
@@ -151,8 +154,11 @@ threads, messages, tasks, runs and their agent items, questions, command receipt
 bearer credentials. Its migrations start at 1, and a service refuses a database newer
 than it understands. Sign-in sessions are held in memory, so a restart signs browsers
 out; the password verifier is `auth.json` in the data directory. One service serves a
-data directory at a time: `service.lock` holds its process id, and a second service on
-the same directory refuses to start until that process has exited. `cab-assistant
+data directory at a time: it holds an exclusive lock on `service.lock`, which the
+operating system releases when the process exits however it exits, and a second service
+on the same directory refuses to start until then. A service takes the lock, then binds
+its port and reads `auth.json`, and only then recovers and starts runs, so a service
+that fails to start changes no run. `cab-assistant
 password` and `credential` change only `auth.json` or the credentials, so they are safe
 while the service runs; a credential revoked then is refused at its next use.
 

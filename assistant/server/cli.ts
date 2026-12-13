@@ -87,12 +87,27 @@ async function main(argv: string[]): Promise<number> {
     }
   }
   if (command === "serve") {
+    // The lock, then the port and sign-in, and only then recovery and runs: a serve that
+    // fails to start leaves no run changed and no agent started.
     const service = await AssistantService.open({ dataDir });
-    const http = await AssistantHttp.start(service, {
-      port: Number(values.port ?? 8788),
-      ...(values.origin ? { origin: values.origin } : {}),
-      webDir: fileURLToPath(new URL("../public", import.meta.url)),
-    });
+    let http: AssistantHttp;
+    try {
+      http = await AssistantHttp.start(service, {
+        port: Number(values.port ?? 8788),
+        ...(values.origin ? { origin: values.origin } : {}),
+        webDir: fileURLToPath(new URL("../public", import.meta.url)),
+      });
+    } catch (error) {
+      await service.close();
+      throw error;
+    }
+    try {
+      service.start();
+    } catch (error) {
+      await http.close();
+      await service.close();
+      throw error;
+    }
     console.log(`cab-assistant serving ${http.origin}`);
     await new Promise<void>((done) => {
       process.once("SIGINT", done);

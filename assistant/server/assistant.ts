@@ -22,6 +22,7 @@ import {
   nativeQuestionAnswers,
   nativeQuestionForm,
   type QuestionAnswers,
+  questionAnswersSchema,
   type QuestionForm,
   questionFormSchema,
   structuredQuestionSetSchema,
@@ -461,7 +462,7 @@ export class Assistant {
       status: taskStatus(
         task?.state ?? "cancelled",
         runs.map((run) => run.status),
-        this.runner.admissible(),
+        () => this.runner.admissible(),
       ),
       runs,
     };
@@ -494,6 +495,7 @@ export class Assistant {
   ): Shown {
     const withheld = { source: row.kind, form: null, answers: null };
     let form: QuestionForm;
+    let answers: QuestionAnswers | null;
     try {
       form =
         row.kind === "plain"
@@ -505,14 +507,15 @@ export class Assistant {
                   JSON.parse(row.request ?? "null"),
                 ),
               );
+      answers =
+        row.answers === null
+          ? null
+          : questionAnswersSchema.parse(JSON.parse(row.answers));
     } catch {
-      // An agent's question too large to show as a form, say: withheld, never a failed read.
+      // An agent's question too large to show as a form, or an unreadable stored answer:
+      // withheld, never a failed read.
       return withheld;
     }
-    const answers =
-      row.answers === null
-        ? null
-        : (JSON.parse(row.answers) as QuestionAnswers);
     return intact(form, excluded) && intact(answers, excluded)
       ? { source: row.kind, form, answers }
       : withheld;
@@ -612,12 +615,13 @@ function runStatus(state: string): RunStatus {
 function taskStatus(
   taskState: string,
   runs: readonly RunStatus[],
-  admissible: boolean,
+  /** Reads the configuration, so it is asked only for an open task with no run. */
+  admissible: () => boolean,
 ): TaskStatus {
   if (taskState === "done") return "done";
   if (taskState === "cancelled") return "cancelled";
   const latest = runs.at(-1);
-  if (latest === undefined) return admissible ? "queued" : "waiting";
+  if (latest === undefined) return admissible() ? "queued" : "waiting";
   return latest === "done" ? "waiting" : latest;
 }
 

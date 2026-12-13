@@ -161,3 +161,69 @@ on("turn/start", (m) => {
     { itemId: "m3", kind: "omitted", reason: "missing-text" },
   ]);
 });
+
+test("a turn counts as dispatched once turn/start is sent, even when Codex refuses it, and not before", async (t) => {
+  const { runtime, input } = await codex(
+    t,
+    `on("turn/start", (m) => send({ id: m.id, error: { code: -32000, message: "busy" } }));`,
+  );
+  const { hooks, recorded } = recordingHooks();
+  await assert.rejects(runtime.runTurn(input, hooks));
+  assert.equal(recorded.dispatched, 1);
+  assert.deepEqual(recorded.started, []);
+
+  const refused = await codex(
+    t,
+    `on("thread/start", (m) => send({ id: m.id, error: { code: -32000, message: "no thread" } }));`,
+  );
+  const before = recordingHooks();
+  await assert.rejects(refused.runtime.runTurn(refused.input, before.hooks));
+  assert.equal(before.recorded.dispatched, 0);
+});
+
+test("a request Codex resolves before the turn's id is known is withdrawn, not answered", async (t) => {
+  const { fake, runtime, input } = await codex(
+    t,
+    `const at = { threadId: "thread-1", turnId: "turn-1" };
+on("turn/start", (m) => {
+  send({ id: 9, method: "item/tool/requestUserInput", params: { ...at, itemId: "item-9", questions: ${JSON.stringify(seat)} } });
+  send({ method: "serverRequest/resolved", params: { threadId: "thread-1", requestId: 9 } });
+  send({ id: m.id, result: { turn: { id: "turn-1" } } });
+  setTimeout(() => send({ method: "turn/completed", params: { threadId: "thread-1", turn: { id: "turn-1", status: "completed" } } }), 100);
+});`,
+  );
+  const { hooks, recorded } = recordingHooks();
+  const outcome = runtime.runTurn(input, hooks);
+  await until(() => recorded.resolved.length === 1);
+  assert.deepEqual(recorded.resolved, ["item-9"]);
+  recorded.natives[0]?.release();
+  assert.equal(await outcome, "completed");
+  assert.deepEqual(
+    fake.received().filter((m) => m.method === undefined && m.id === 9),
+    [],
+  );
+});
+
+test("a streamed message that lost a fragment while too many were pending is omitted whole", async (t) => {
+  const { runtime, input } = await codex(
+    t,
+    `const at = { threadId: "thread-1", turnId: "turn-1" };
+const delta = (itemId, delta) => send({ method: "item/agentMessage/delta", params: { ...at, itemId, delta } });
+const completed = (id) => send({ method: "item/completed", params: { ...at, item: { type: "agentMessage", id } } });
+on("turn/start", (m) => {
+  send({ id: m.id, result: { turn: { id: "turn-1" } } });
+  for (let i = 0; i < 64; i++) delta("p" + i, "pending");
+  delta("x", "Do not ");
+  completed("p0");
+  delta("x", "book the train.");
+  completed("x");
+  send({ method: "turn/completed", params: { threadId: "thread-1", turn: { id: "turn-1", status: "completed" } } });
+});`,
+  );
+  const { hooks, recorded } = recordingHooks();
+  assert.equal(await runtime.runTurn(input, hooks), "completed");
+  assert.deepEqual(
+    recorded.items.find((item) => item.itemId === "x"),
+    { itemId: "x", kind: "omitted", reason: "size-limit" },
+  );
+});

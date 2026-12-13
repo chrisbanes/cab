@@ -34,6 +34,11 @@ export interface TurnInput {
 
 /** What a turn reports to cab while it runs. */
 export interface TurnHooks {
+  /**
+   * The prompt is about to go to the runtime (Codex `turn/start`, Claude `query()`). From here
+   * the agent may have it, so its answers count as delivered even if the turn then fails.
+   */
+  dispatched(): void;
   /** The turn reached its runtime: the session (new or resumed) and the turn's own id. */
   started(at: { sessionId: string; turnId: string }): void;
   item(item: TurnItem): void;
