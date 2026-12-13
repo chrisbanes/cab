@@ -56,9 +56,9 @@ export interface RunnerOptions {
   /** A task's run finished and its state committed, after any next run was started. */
   finished?: (taskId: string) => void;
   /**
-   * A task's latest run failed: called inside the transaction that records the failure, and at
-   * startup for each open task whose latest run failed, before any run starts. A task it closes
-   * is never run again.
+   * A watch occurrence's task's latest run failed: called inside the transaction that records
+   * the failure, and at startup for each such open task, before any run starts. A task it
+   * closes is never run again. Other tasks never reach it.
    */
   failed?: (taskId: string) => void;
 }
@@ -111,10 +111,11 @@ export class Runner {
         )
         .all() as { id: string }[])
         this.recordReply(id);
-      // Runs failed now, and any failure a crash kept from settling, before any run starts.
+      // Watch runs failed now, and any watch run failure a crash kept from settling, closed
+      // before any run starts.
       for (const { id } of this.db
         .prepare(
-          "SELECT id FROM tasks WHERE state = 'open' AND (SELECT state FROM runs WHERE taskId = tasks.id ORDER BY rowid DESC LIMIT 1) = 'failed' ORDER BY rowid",
+          "SELECT id FROM tasks WHERE state = 'open' AND id IN (SELECT taskId FROM watch_occurrences) AND (SELECT state FROM runs WHERE taskId = tasks.id ORDER BY rowid DESC LIMIT 1) = 'failed' ORDER BY rowid",
         )
         .all() as { id: string }[])
         this.options.failed?.(id);
@@ -325,7 +326,12 @@ export class Runner {
         )
         .run(outcome === "completed" ? "done" : "failed", this.now(), runId);
       if (outcome === "completed") this.recordReply(runId);
-      else this.options.failed?.(taskId);
+      else if (
+        this.db
+          .prepare("SELECT 1 FROM watch_occurrences WHERE taskId = ?")
+          .get(taskId)
+      )
+        this.options.failed?.(taskId);
     });
     // Answers that arrived during the run go to the agent next. A run that failed before
     // dispatching keeps its answers owed until the next answer or restart, not in a loop.

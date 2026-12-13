@@ -1368,3 +1368,40 @@ test("an answer recorded while a watch run was in flight at a crash never runs: 
   // The crashed run is one failure, as any other: the third makes the gap.
   assert.equal(restarted.gap?.since, s.now);
 });
+
+test("an ordinary task never reaches the watch failure hook: its failed run is recorded and recovery completes even when that hook throws", async (t) => {
+  const s = await setup(t);
+  t.mock.method(Watches.prototype, "closeFailed", () => {
+    throw new Error("Injected failure");
+  });
+  const turn = s.f.runtime.turns + 1;
+  const started = await s.post("/threads", { text: "Book the dentist" });
+  assert.equal(started.status, 201);
+  const taskId = assistantThreadResponseSchema.parse(await started.json())
+    .thread.tasks[0]!.id;
+  await until(() => s.f.runtime.turns === turn);
+  s.f.runtime.complete(turn, "failed");
+  await untilTaskWorkSettles(s.f, taskId);
+  const recorded = () =>
+    s.f.db
+      .prepare("SELECT state, finishedAt FROM runs WHERE taskId = ?")
+      .all(taskId) as { state: string; finishedAt: number | null }[];
+  assert.deepEqual(
+    recorded().map((r) => [r.state, r.finishedAt !== null]),
+    [["failed", true]],
+  );
+
+  // A crash leaves its run in flight; the next start fails it and completes recovery.
+  await s.restart(() => {
+    s.f.db
+      .prepare(
+        "UPDATE runs SET state = 'running', finishedAt = NULL WHERE taskId = ?",
+      )
+      .run(taskId);
+  });
+  assert.deepEqual(
+    recorded().map((r) => [r.state, r.finishedAt !== null]),
+    [["failed", true]],
+  );
+  assert.equal((await s.get("/inbox")).status, 200);
+});
