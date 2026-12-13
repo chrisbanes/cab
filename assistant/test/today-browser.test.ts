@@ -232,6 +232,42 @@ test("an answer whose outcome is unknown is only ever retried as that answer, ev
   );
 });
 
+test("a decision stays locked until Today refreshes after a snooze, and unlocks if that refresh never lands", async (t, browser) => {
+  const { f, page } = await signedInPage(t, browser);
+  const [hotel, train] = await askedThree(f, page);
+  assert.ok(hotel && train);
+  await page.getByRole("link", { name: "Today" }).click();
+  const card = page.locator(`#decision-${train}`);
+  await card.getByLabel("Answer").fill("The 9:15");
+  // Hold every read of Today from here on, polls included.
+  let held = 0;
+  await page.route("**/today", () => void held++);
+  await card.locator('summary[aria-label="Snooze decision"]').click();
+  await card.getByRole("button", { name: "For 1 hour" }).click();
+  await until(() => held > 0);
+  assert.equal(await card.getByLabel("Answer").inputValue(), "The 9:15");
+  assert.ok(await card.getByRole("button", { name: "Answer" }).isDisabled());
+  assert.ok(await card.getByRole("button", { name: /Dismiss/ }).isDisabled());
+  // Unrouting lets the held reads through.
+  await page.unroute("**/today");
+  await page
+    .getByRole("region", { name: "Snoozed" })
+    .locator(".snoozed-decision")
+    .filter({ hasText: "Which train" })
+    .waitFor();
+
+  // A refresh that never settles must not lock the card for good.
+  const other = page.locator(`#decision-${hotel}`);
+  await page.route("**/today", () => {});
+  await other.locator('summary[aria-label="Snooze decision"]').click();
+  await other.getByRole("button", { name: "For 1 hour" }).click();
+  await until(
+    async () =>
+      !(await other.getByRole("button", { name: "Answer" }).isDisabled()),
+    10_000,
+  );
+});
+
 test("a thread link opens and focuses the exact decision without answering it", async (t, browser) => {
   const { f, page } = await signedInPage(t, browser);
   const [, train] = await askedThree(f, page);

@@ -86,7 +86,7 @@ export interface CommandHandle {
  * meanwhile. Kept above the lists that show a subject, so it survives a move between them.
  */
 export function useCommands(
-  onDone: (key: string) => void,
+  onDone: (key: string) => void | Promise<void>,
 ): (key: string) => CommandHandle {
   const [states, setStates] = useState<ReadonlyMap<string, CommandState>>(
     () => new Map(),
@@ -95,12 +95,21 @@ export function useCommands(
     setStates((prior) =>
       new Map(prior).set(key, { ...(prior.get(key) ?? idle), ...change }),
     );
+  // Hold busy until the caller's refresh settles, but never past a poll: a hung refresh must unlock.
+  const settle = async (key: string) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([
+      onDone(key),
+      new Promise((resolve) => (timer = setTimeout(resolve, pollMs))),
+    ]);
+    clearTimeout(timer);
+  };
   const send = async (key: string, command: Command) => {
     update(key, { pending: true, failed: null });
     try {
       await command.send(command.commandId);
       update(key, { unconfirmed: null });
-      onDone(key);
+      await settle(key);
     } catch (error) {
       const code =
         error instanceof ClientError ? error.code : "command-outcome-unknown";
@@ -121,7 +130,7 @@ export function useCommands(
               ? `${command.failure} It changed meanwhile; showing the latest.`
               : `${command.failure} Try again.`,
       });
-      if (code === "conflict") onDone(key);
+      if (code === "conflict") await settle(key);
     } finally {
       update(key, { pending: false });
     }
@@ -677,7 +686,7 @@ export function Today({
   // What this page recorded for one decision, announced only if that decision leaves.
   const settledNote = useRef<{ id: string; text: string | null } | null>(null);
   // Snoozes by decision id, above both lists: a poll that moves a decision keeps its Retry.
-  const snoozes = useCommands(() => void refresh());
+  const snoozes = useCommands(() => refresh());
   // A decision another client settled first, shown with its accepted answer.
   const [elsewhere, setElsewhere] = useState<AssistantDecision | null>(null);
   useEffect(() => {
