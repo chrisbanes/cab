@@ -170,12 +170,15 @@ test("answering decisions another client already answered shows each accepted an
   const { f, page } = await signedInPage(t, browser);
   const [hotel, train, day] = await askedThree(f, page);
   assert.ok(hotel && train && day);
-  // Freshly opened, so Today's poll cannot refresh a stale card before its click.
-  await page.getByRole("link", { name: "Today" }).click();
+  // Polls held, so Today is read again only after each conflict.
+  await todayWithPollsHeld(page);
   const elsewhere = page.locator(".decision-elsewhere");
   const trainCard = page.locator(`#decision-${train}`);
   await trainCard.getByLabel("Answer").fill("The 9:15");
   await answerElsewhere(f, train, "The 7:40");
+  const refreshed = page.waitForResponse(
+    (r) => new URL(r.url()).pathname.endsWith("/today") && r.ok(),
+  );
   await trainCard.getByRole("button", { name: "Answer" }).click();
   await elsewhere
     .getByText("Already answered elsewhere: Q1 · The 7:40.")
@@ -186,6 +189,8 @@ test("answering decisions another client already answered shows each accepted an
     "answered",
   );
   assert.equal(await elsewhere.getByLabel("Answer").inputValue(), "The 7:40");
+  // Focus moves as soon as the reread lands; settle the next one only once the refresh has too.
+  await refreshed;
 
   // A second conflict shows that decision's own accepted answer, not the first one's.
   const dayCard = page.locator(`#decision-${day}`);
@@ -373,11 +378,13 @@ test("a question and option an agent names `constructor` and `other` render, set
 
 /** Opens Today with its timers held, so Today is read again only when a test says. */
 async function todayWithPollsHeld(page: Page) {
-  await page.clock.install();
+  // Paused before Today mounts, so a slow first read cannot let a poll start meanwhile.
+  const now = Date.now();
+  await page.clock.install({ time: now - 60_000 });
+  await page.clock.pauseAt(now);
   await page.reload();
   await page.getByRole("link", { name: "Today" }).click();
   await page.locator(".decision-list > li").first().waitFor();
-  await page.clock.pauseAt(Date.now() + 1000);
 }
 
 /** Fails every read of Today from now on. */
