@@ -77,7 +77,21 @@ _Avoid_: Project archive, task cancellation
 
 **Snooze**:
 A temporary hold on attention for one **Decision** or a whole **Thread**.
-It leaves the work and any unanswered questions open.
+It leaves the work and any unanswered questions open. A decision **At risk** shows
+despite it; the snooze itself stays.
+
+**At risk**:
+An open **Decision** whose deadline, less the time the operator needs to prepare, comes
+before the operator would next see it: their next routine check, or the end of a
+**Snooze** covering it if later. A decision without a deadline is never at risk, and a
+passed deadline leaves it open.
+
+**Alert**:
+One content-free push to the browsers that turned alerts on in `cab-assistant`, sent once
+when a **Decision** becomes **At risk**: a fixed title and a link to the decision, which
+opens it and answers nothing. A moved deadline is a new risk. Routine questions,
+approvals and updates stay in cab.
+_Avoid_: Notification feed
 
 ### Current service
 

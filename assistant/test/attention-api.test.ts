@@ -1,0 +1,778 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { type TestContext, test } from "node:test";
+import { alertTitle } from "../server/attention.js";
+import {
+  assistantDecisionResponseSchema,
+  assistantInboxResponseSchema,
+  assistantPushSubscriptionResponseSchema,
+  assistantThreadResponseSchema,
+  assistantTodayResponseSchema,
+} from "../server/contracts.js";
+import type { Config } from "../server/service.js";
+import {
+  createFixture,
+  recordingPush,
+  sessionClient,
+  until,
+  untilTaskWorkSettles,
+} from "./fixtures.js";
+
+const api = "/api/assistant/v1";
+const minute = 60_000;
+const hour = 60 * minute;
+const start = Date.parse("2026-12-14T09:00:00Z");
+const iso = (at: number) => new Date(at).toISOString();
+
+/** A signed-in client on a service whose clock and push service the test controls. */
+async function setup(
+  t: TestContext,
+  config: Config = { agent: { runtime: "claude" } },
+) {
+  let now = start;
+  const push = recordingPush();
+  const f = await createFixture(t, config, () => now, push.transport);
+  const client = await sessionClient(await f.startWeb());
+  const s = {
+    f,
+    push,
+    client,
+    get now() {
+      return now;
+    },
+    advance: (ms: number) => {
+      now += ms;
+    },
+    evaluate: () => f.service.attention.evaluate(),
+    thread: async (id: string) =>
+      assistantThreadResponseSchema.parse(
+        await (await client.get(`${api}/threads/${id}`)).json(),
+      ).thread,
+    inbox: async (view = "") =>
+      assistantInboxResponseSchema
+        .parse(await (await client.get(`${api}/inbox${view}`)).json())
+        .rows.map((row) => row.threadId),
+    today: async () =>
+      assistantTodayResponseSchema.parse(
+        await (await client.get(`${api}/today`)).json(),
+      ),
+    /** Posts a command and returns its status and JSON body. */
+    command: async (path: string, body: Record<string, unknown>) => {
+      const response = await client.post(`${api}${path}`, {
+        commandId: randomUUID(),
+        ...body,
+      });
+      return { status: response.status, body: await response.json() };
+    },
+    async subscribe() {
+      const response = await client.post(`${api}/push/subscriptions`, {
+        commandId: randomUUID(),
+        ...push.subscription(),
+      });
+      assert.equal(response.status, 201);
+      return assistantPushSubscriptionResponseSchema.parse(
+        await response.json(),
+      ).subscription.id;
+    },
+    /** The decisions alerted so far, by the link each alert's decrypted payload carries. */
+    alerted: () =>
+      push.sent.map(
+        (request) =>
+          new URL(
+            (push.decrypt(request) as { url: string }).url,
+            "https://cab.invalid",
+          ).searchParams.get("decision") ?? "",
+      ),
+    /**
+     * Starts a thread whose agent asks each of `asks` in its first turn, which stays running so
+     * the agent can still set deadlines. Returns the decision ids the tool results name.
+     */
+    async asked(asks: Record<string, unknown>[], text = "Plan the trip") {
+      const turn = f.runtime.turns + 1;
+      const opened = assistantThreadResponseSchema.parse(
+        await (
+          await client.post(`${api}/threads`, { commandId: randomUUID(), text })
+        ).json(),
+      ).thread;
+      await until(() => f.runtime.turns === turn);
+      const ids = asks.map((args) => {
+        const asked = f.runtime.ask(turn, args);
+        assert.equal(asked.success, true, asked.text);
+        return /decision ([0-9a-f-]{36})/.exec(asked.text)?.[1] ?? "";
+      });
+      return {
+        threadId: opened.id,
+        taskId: opened.tasks[0]?.id ?? "",
+        turn,
+        ids,
+      };
+    },
+  };
+  return s;
+}
+
+const decisionPath = (id: string) => `/decisions/${id}`;
+
+test("archiving a thread moves it from the Inbox to Archived and changes nothing else; restoring returns it", async (t) => {
+  const s = await setup(t);
+  const { threadId, taskId, turn } = await s.asked([
+    { question: "Which train should I take?" },
+  ]);
+  s.f.runtime.reply(turn, "One choice before I book.");
+  await untilTaskWorkSettles(s.f, taskId);
+  const before = await s.thread(threadId);
+  assert.equal(before.archivedAt, null);
+
+  const archiveId = randomUUID();
+  const archived = await s.client.post(`${api}/threads/${threadId}/archive`, {
+    commandId: archiveId,
+  });
+  assert.equal(archived.status, 200);
+  const after = assistantThreadResponseSchema.parse(
+    await archived.json(),
+  ).thread;
+  assert.equal(after.archivedAt, s.now);
+  assert.deepEqual({ ...after, archivedAt: null }, before);
+  assert.deepEqual(await s.inbox(), []);
+  assert.deepEqual(await s.inbox("?view=archived"), [threadId]);
+  // Its open decision stays in Today.
+  assert.deepEqual(
+    (await s.today()).decisions.map((d) => d.threadId),
+    [threadId],
+  );
+
+  s.advance(minute);
+  const restored = await s.command(`/threads/${threadId}/restore`, {});
+  assert.equal(restored.status, 200);
+  assert.equal(restored.body.thread.archivedAt, null);
+  assert.deepEqual(await s.inbox(), [threadId]);
+  assert.deepEqual(await s.inbox("?view=archived"), []);
+  assert.deepEqual(await s.thread(threadId), before);
+
+  // A replay of the archive changes nothing more; the key with another request conflicts.
+  const replay = await s.client.post(`${api}/threads/${threadId}/archive`, {
+    commandId: archiveId,
+  });
+  assert.equal(replay.status, 200);
+  assert.deepEqual(await s.inbox(), [threadId]);
+  const reused = await s.client.post(`${api}/threads/${threadId}/restore`, {
+    commandId: archiveId,
+  });
+  assert.equal(reused.status, 409);
+  // Unknown queries and threads are refused.
+  assert.equal((await s.client.get(`${api}/inbox?view=snoozed`)).status, 400);
+  assert.equal(
+    (await s.command(`/threads/${randomUUID()}/archive`, {})).status,
+    404,
+  );
+});
+
+test("a follow-up neither restores nor unsnoozes a thread", async (t) => {
+  const s = await setup(t);
+  const { threadId, taskId, turn } = await s.asked([]);
+  s.f.runtime.reply(turn, "Done.");
+  await untilTaskWorkSettles(s.f, taskId);
+  await s.command(`/threads/${threadId}/archive`, {});
+  await s.command(`/threads/${threadId}/snooze`, { until: s.now + hour });
+  const followed = await s.client.post(`${api}/threads/${threadId}/messages`, {
+    commandId: randomUUID(),
+    text: "And the return?",
+  });
+  assert.equal(followed.status, 201);
+  const thread = await s.thread(threadId);
+  assert.equal(thread.archivedAt, start);
+  assert.equal(thread.snoozedUntil, start + hour);
+  assert.equal(thread.tasks.length, 2);
+});
+
+test("a decision's and its thread's snoozes overlap independently: ending or outliving one leaves the other", async (t) => {
+  const s = await setup(t);
+  const {
+    threadId,
+    ids: [a = ""],
+  } = await s.asked([{ question: "Which train should I take?" }]);
+  const snooze = (path: string, until: number | null) =>
+    s.command(`${path}/snooze`, { until });
+
+  // Decision until +2h, thread until +4h: hidden until the later one.
+  assert.equal((await snooze(decisionPath(a), s.now + 2 * hour)).status, 200);
+  const thread = await snooze(`/threads/${threadId}`, s.now + 4 * hour);
+  assert.equal(thread.body.thread.snoozedUntil, start + 4 * hour);
+  let today = await s.today();
+  assert.deepEqual(today.decisions, []);
+  assert.deepEqual(
+    today.snoozed.map((x) => [x.decision.id, x.until]),
+    [[a, start + 4 * hour]],
+  );
+  assert.equal(today.snoozed[0]?.decision.snoozedUntil, start + 2 * hour);
+  assert.deepEqual(await s.inbox(), []);
+
+  // Ending the thread's snooze early leaves the decision's own.
+  await snooze(`/threads/${threadId}`, null);
+  assert.deepEqual(await s.inbox(), [threadId]);
+  today = await s.today();
+  assert.deepEqual(
+    today.snoozed.map((x) => [x.decision.id, x.until]),
+    [[a, start + 2 * hour]],
+  );
+  // It wakes by the clock.
+  s.advance(2 * hour);
+  today = await s.today();
+  assert.deepEqual(
+    today.decisions.map((d) => [d.id, d.snoozedUntil]),
+    [[a, null]],
+  );
+
+  // Decision until +5h, thread until +3h: ending the decision's early leaves the thread's,
+  // which then expires on its own.
+  await snooze(decisionPath(a), s.now + 5 * hour);
+  await snooze(`/threads/${threadId}`, s.now + 3 * hour);
+  const ended = await snooze(decisionPath(a), null);
+  assert.equal(ended.body.decision.snoozedUntil, null);
+  today = await s.today();
+  assert.deepEqual(
+    today.snoozed.map((x) => [x.decision.id, x.until]),
+    [[a, s.now + 3 * hour]],
+  );
+  s.advance(3 * hour);
+  assert.deepEqual(
+    (await s.today()).decisions.map((d) => d.id),
+    [a],
+  );
+  assert.deepEqual(await s.inbox(), [threadId]);
+  assert.equal((await s.thread(threadId)).snoozedUntil, null);
+
+  // A snooze must end later than now.
+  assert.equal((await snooze(decisionPath(a), s.now)).status, 400);
+  assert.equal((await snooze(`/threads/${threadId}`, s.now - 1)).status, 400);
+});
+
+test("a decision answered or dismissed while snoozed is not revived when the snooze ends, and only an open one can be snoozed", async (t) => {
+  const s = await setup(t);
+  const {
+    threadId,
+    ids: [answered = "", dismissed = ""],
+  } = await s.asked([
+    { question: "Which train should I take?" },
+    { question: "Which hotel should I book?" },
+  ]);
+  for (const id of [answered, dismissed])
+    await s.command(`${decisionPath(id)}/snooze`, { until: s.now + hour });
+  await s.command(`/threads/${threadId}/snooze`, { until: s.now + hour });
+  const current = await s.thread(threadId);
+  const revision = (id: string) =>
+    current.decisions.find((d) => d.id === id)?.revision;
+  // Snoozing changes no revision, so an answer prepared before it still applies.
+  assert.equal(
+    (
+      await s.command(`${decisionPath(answered)}/answer`, {
+        expectedRevision: revision(answered),
+        answers: { answer: { optionIds: [], text: "The 9:15" } },
+      })
+    ).status,
+    200,
+  );
+  assert.equal(
+    (
+      await s.command(`${decisionPath(dismissed)}/dismiss`, {
+        expectedRevision: revision(dismissed),
+      })
+    ).status,
+    200,
+  );
+  s.advance(2 * hour);
+  const today = await s.today();
+  assert.deepEqual(today.decisions, []);
+  assert.deepEqual(today.snoozed, []);
+  assert.deepEqual(
+    (await s.thread(threadId)).decisions.map((d) => d.status),
+    ["answered", "dismissed"],
+  );
+  assert.equal(
+    (await s.command(`${decisionPath(answered)}/snooze`, { until: null }))
+      .status,
+    409,
+  );
+  assert.equal(
+    (await s.command(`${decisionPath(randomUUID())}/snooze`, { until: null }))
+      .status,
+    404,
+  );
+});
+
+test("only the endangered decision breaks through its thread's snooze, and only it alerts", async (t) => {
+  const s = await setup(t);
+  await s.subscribe();
+  const {
+    threadId,
+    ids: [safe = "", endangered = ""],
+  } = await s.asked([
+    {
+      question: "Which hotel should I book?",
+      deadline: iso(start + 10 * hour),
+    },
+    { question: "Which train should I take?", deadline: iso(start + 6 * hour) },
+  ]);
+  // Snoozed for 8 hours: the next look is then, after the train's deadline but before the hotel's.
+  await s.command(`/threads/${threadId}/snooze`, { until: s.now + 8 * hour });
+  await s.evaluate();
+  const today = await s.today();
+  assert.deepEqual(
+    today.decisions.map((d) => [d.id, d.atRisk]),
+    [[endangered, true]],
+  );
+  assert.deepEqual(
+    today.snoozed.map((x) => [x.decision.id, x.decision.atRisk]),
+    [[safe, false]],
+  );
+  assert.deepEqual(s.alerted(), [endangered]);
+  // The snooze itself stands.
+  assert.equal((await s.thread(threadId)).snoozedUntil, start + 8 * hour);
+});
+
+test("a decision is at risk once the next check reaches its deadline less its preparation time", async (t) => {
+  const s = await setup(t, {
+    agent: { runtime: "claude" },
+    attention: { checkIntervalMinutes: 60 },
+  });
+  await s.subscribe();
+  // Deadline in 3h with 90 minutes to prepare: act by +90m; the next check is at +60m.
+  const {
+    ids: [id = ""],
+  } = await s.asked([
+    {
+      question: "Which train should I take?",
+      deadline: iso(start + 3 * hour),
+      preparationMinutes: 90,
+    },
+  ]);
+  const shown = async () =>
+    (await s.today()).decisions.find((d) => d.id === id);
+  assert.deepEqual(
+    {
+      deadline: (await shown())?.deadline,
+      preparationMinutes: (await shown())?.preparationMinutes,
+    },
+    { deadline: start + 3 * hour, preparationMinutes: 90 },
+  );
+  await s.evaluate();
+  assert.equal((await shown())?.atRisk, false);
+  s.advance(29 * minute);
+  await s.evaluate();
+  assert.equal((await shown())?.atRisk, false);
+  assert.deepEqual(s.alerted(), []);
+  s.advance(minute);
+  await s.evaluate();
+  assert.equal((await shown())?.atRisk, true);
+  assert.deepEqual(s.alerted(), [id]);
+
+  // A snooze covering a decision moves its next check to the snooze's end.
+  const {
+    ids: [later = ""],
+  } = await s.asked([
+    { question: "Which hotel should I book?", deadline: iso(s.now + 5 * hour) },
+  ]);
+  await s.evaluate();
+  assert.deepEqual(s.alerted(), [id]);
+  await s.command(`${decisionPath(later)}/snooze`, { until: s.now + 5 * hour });
+  await s.evaluate();
+  assert.deepEqual(s.alerted(), [id, later]);
+});
+
+test("an unchanged risk alerts once, across a restart; a changed deadline or preparation time alerts again", async (t) => {
+  const s = await setup(t);
+  await s.subscribe();
+  const {
+    turn,
+    ids: [id = ""],
+  } = await s.asked([
+    { question: "Which train should I take?", deadline: iso(start + hour) },
+  ]);
+  await s.evaluate();
+  await s.evaluate();
+  assert.deepEqual(s.alerted(), [id]);
+  const setDeadline = (args: Record<string, unknown>) =>
+    s.f.runtime.turn(turn).hooks.setDeadline({ decisionId: id, ...args });
+
+  // The same deadline again is the same risk.
+  assert.equal(setDeadline({ deadline: iso(start + hour) }).success, true);
+  await s.evaluate();
+  assert.deepEqual(s.alerted(), [id]);
+  // A moved deadline is a new risk.
+  assert.equal(
+    setDeadline({ deadline: iso(start + 2 * hour) }).text,
+    `Deadline set to ${iso(start + 2 * hour)}.`,
+  );
+  await s.evaluate();
+  assert.deepEqual(s.alerted(), [id, id]);
+  // So is a changed preparation time.
+  setDeadline({ deadline: iso(start + 2 * hour), preparationMinutes: 15 });
+  await s.evaluate();
+  assert.deepEqual(s.alerted(), [id, id, id]);
+
+  // A restart on the same data directory evaluates at start and alerts nothing it already sent.
+  await s.f.reopen();
+  await s.evaluate();
+  s.advance(hour);
+  await s.evaluate();
+  assert.equal(s.push.sent.length, 3);
+});
+
+test("a clock jump past the preparation time, as after sleep, alerts once", async (t) => {
+  const s = await setup(t);
+  await s.subscribe();
+  const {
+    ids: [id = ""],
+  } = await s.asked([
+    {
+      question: "Which train should I take?",
+      deadline: iso(start + 2 * 24 * hour),
+    },
+  ]);
+  await s.evaluate();
+  assert.deepEqual(s.alerted(), []);
+  s.advance(47 * hour);
+  await Promise.all([s.evaluate(), s.evaluate(), s.evaluate()]);
+  await s.evaluate();
+  assert.deepEqual(s.alerted(), [id]);
+});
+
+test("an alert is content-free: a fixed title and the decision's link, encrypted to each active subscription", async (t) => {
+  const s = await setup(t);
+  await s.subscribe();
+  const {
+    threadId,
+    ids: [id = ""],
+  } = await s.asked([
+    {
+      question: "Should I book the Station Hotel at 120 a night?",
+      context: "The Harbour Inn is 140.",
+      deadline: iso(start + hour),
+    },
+  ]);
+  await s.evaluate();
+  assert.equal(s.push.sent.length, 1);
+  const [request] = s.push.sent;
+  assert.ok(request);
+  assert.deepEqual(s.push.decrypt(request), {
+    title: alertTitle,
+    url: `/threads/${threadId}?decision=${id}`,
+  });
+  assert.equal(request.headers["content-encoding"], "aes128gcm");
+  assert.match(
+    request.headers.authorization ?? "",
+    /^vapid t=[\w-]+\.[\w-]+\.[\w-]+, k=[\w-]{87}$/,
+  );
+  // The body is ciphertext: no question text crosses to the push service.
+  assert.equal(request.body.includes("Station"), false);
+});
+
+test("a revoked subscription, or one its push service no longer knows, is sent nothing", async (t) => {
+  const s = await setup(t);
+  const kept = await s.subscribe();
+  const revoked = await s.subscribe();
+  const revokeId = randomUUID();
+  const revoke = await s.client.post(
+    `${api}/push/subscriptions/${revoked}/revoke`,
+    { commandId: revokeId },
+  );
+  assert.equal(revoke.status, 200);
+  assert.equal(
+    assistantPushSubscriptionResponseSchema.parse(await revoke.json())
+      .subscription.revokedAt,
+    s.now,
+  );
+  // A replay is the same revocation.
+  assert.equal(
+    (
+      await s.client.post(`${api}/push/subscriptions/${revoked}/revoke`, {
+        commandId: revokeId,
+      })
+    ).status,
+    200,
+  );
+  await s.asked([
+    { question: "Which train should I take?", deadline: iso(start + hour) },
+  ]);
+  await s.evaluate();
+  const endpoints = new Set(s.push.sent.map((r) => r.endpoint));
+  assert.equal(endpoints.size, 1);
+  // The push service says the kept one is gone: it is revoked, so the next risk sends nothing.
+  const [endpoint] = endpoints;
+  assert.ok(endpoint);
+  s.push.status.set(endpoint, 410);
+  await s.asked([
+    { question: "Which hotel should I book?", deadline: iso(start + hour) },
+  ]);
+  await s.evaluate();
+  assert.equal(s.push.sent.length, 2);
+  assert.notEqual(
+    (
+      s.f.db
+        .prepare("SELECT revokedAt FROM push_subscriptions WHERE id = ?")
+        .get(kept) as { revokedAt: number | null }
+    ).revokedAt,
+    null,
+  );
+  await s.asked([
+    { question: "Which day should I return?", deadline: iso(start + hour) },
+  ]);
+  await s.evaluate();
+  assert.equal(s.push.sent.length, 2);
+  assert.equal(
+    (await s.command(`/push/subscriptions/${randomUUID()}/revoke`, {})).status,
+    404,
+  );
+});
+
+test("a risk found with no subscription is alerted once one is added", async (t) => {
+  const s = await setup(t);
+  const {
+    ids: [id = ""],
+  } = await s.asked([
+    { question: "Which train should I take?", deadline: iso(start + hour) },
+  ]);
+  await s.evaluate();
+  await s.subscribe();
+  await s.evaluate();
+  assert.deepEqual(s.alerted(), [id]);
+});
+
+test("a decision without a deadline never alerts, and one past its deadline stays open", async (t) => {
+  const s = await setup(t);
+  await s.subscribe();
+  const {
+    ids: [routine = "", urgent = ""],
+  } = await s.asked([
+    { question: "Which train should I take?" },
+    { question: "Which hotel should I book?", deadline: iso(start + hour) },
+  ]);
+  s.advance(30 * 24 * hour);
+  await s.evaluate();
+  assert.deepEqual(s.alerted(), [urgent]);
+  const today = await s.today();
+  assert.deepEqual(
+    today.decisions.map((d) => [d.id, d.status, d.deadline, d.atRisk]),
+    [
+      [routine, "open", null, false],
+      [urgent, "open", start + hour, true],
+    ],
+  );
+  // Still answerable.
+  const answered = await s.command(`${decisionPath(urgent)}/answer`, {
+    expectedRevision: today.decisions[1]?.revision,
+    answers: { answer: { optionIds: [], text: "The Station" } },
+  });
+  assert.equal(
+    assistantDecisionResponseSchema.parse(answered.body).decision.status,
+    "answered",
+  );
+});
+
+test("the question tools take a deadline only on the asking task's own open decisions", async (t) => {
+  const s = await setup(t);
+  const first = await s.asked([{ question: "Which train should I take?" }]);
+  const ask = (args: Record<string, unknown>) =>
+    s.f.runtime.ask(first.turn, args);
+  const set = (args: Record<string, unknown>) =>
+    s.f.runtime.turn(first.turn).hooks.setDeadline(args);
+  const [own = ""] = first.ids;
+  assert.match(
+    ask({ question: "Which hotel?", preparationMinutes: 30 }).text,
+    /`preparationMinutes` needs a `deadline`/,
+  );
+  assert.equal(
+    ask({ question: "Which hotel?", deadline: "next Tuesday" }).success,
+    false,
+  );
+  assert.equal(
+    ask({
+      question: "Which hotel?",
+      deadline: iso(start),
+      preparationMinutes: 10081,
+    }).success,
+    false,
+  );
+  const form = ask({
+    form: {
+      version: 1,
+      questions: [
+        {
+          id: "seat",
+          kind: "single-choice",
+          label: "Window or aisle?",
+          required: true,
+          customAllowed: false,
+          options: [
+            { id: "w", label: "Window", description: "Sit by the window." },
+          ],
+        },
+      ],
+    },
+    deadline: "2026-12-14T12:00:00+02:00",
+    preparationMinutes: 45,
+  });
+  assert.equal(form.success, true);
+  const formId = /decision ([0-9a-f-]{36})/.exec(form.text)?.[1];
+  const shown = (await s.thread(first.threadId)).decisions.find(
+    (d) => d.id === formId,
+  );
+  assert.deepEqual(
+    [shown?.deadline, shown?.preparationMinutes],
+    [Date.parse("2026-12-14T10:00:00Z"), 45],
+  );
+
+  // Set, keep the preparation time, then clear.
+  assert.equal(
+    set({
+      decisionId: own,
+      deadline: iso(start + hour),
+      preparationMinutes: 20,
+    }).success,
+    true,
+  );
+  assert.equal(
+    set({ decisionId: own, deadline: iso(start + 2 * hour) }).success,
+    true,
+  );
+  let decision = (await s.thread(first.threadId)).decisions[0];
+  assert.deepEqual(
+    [decision?.deadline, decision?.preparationMinutes],
+    [start + 2 * hour, 20],
+  );
+  assert.equal(
+    set({ decisionId: own, deadline: null }).text,
+    "Deadline cleared.",
+  );
+  decision = (await s.thread(first.threadId)).decisions[0];
+  assert.deepEqual(
+    [decision?.deadline, decision?.preparationMinutes],
+    [null, 0],
+  );
+
+  // Another task's decision, an unknown one and a settled one are refused.
+  const other = await s.asked(
+    [{ question: "Which day should I return?" }],
+    "Plan the return",
+  );
+  const refused = /not an open decision this task asked/;
+  assert.match(
+    set({ decisionId: other.ids[0], deadline: iso(start + hour) }).text,
+    refused,
+  );
+  assert.match(
+    set({ decisionId: randomUUID(), deadline: iso(start + hour) }).text,
+    refused,
+  );
+  const revision = (await s.thread(first.threadId)).decisions[0]?.revision;
+  await s.command(`${decisionPath(own)}/dismiss`, {
+    expectedRevision: revision,
+  });
+  assert.match(
+    set({ decisionId: own, deadline: iso(start + hour) }).text,
+    refused,
+  );
+});
+
+test("push routes serve a signed-in browser only, renew a known endpoint, refuse a non-push endpoint and cap active subscriptions", async (t) => {
+  const s = await setup(t);
+  const key = await s.client.get(`${api}/push/key`);
+  assert.equal(key.status, 200);
+  const { publicKey } = (await key.json()) as { publicKey: string };
+  assert.match(publicKey, /^[\w-]{87}$/);
+  // The key is kept: a restart serves the same one.
+  await s.f.reopen();
+  const web = await s.f.startWeb();
+  const client = await sessionClient(web);
+  assert.deepEqual(await (await client.get(`${api}/push/key`)).json(), {
+    apiVersion: 1,
+    publicKey,
+  });
+
+  const subscription = s.push.subscription();
+  const commandId = randomUUID();
+  const post = (body: unknown) =>
+    client.post(`${api}/push/subscriptions`, body);
+  const first = await post({ commandId, ...subscription });
+  assert.equal(first.status, 201);
+  const { id } = assistantPushSubscriptionResponseSchema.parse(
+    await first.json(),
+  ).subscription;
+  // A replay returns the same subscription.
+  const replay = await post({ commandId, ...subscription });
+  assert.equal(replay.status, 200);
+  assert.equal((await replay.json()).subscription.id, id);
+  // The same endpoint again, after a revoke, is renewed under its id.
+  await client.post(`${api}/push/subscriptions/${id}/revoke`, {
+    commandId: randomUUID(),
+  });
+  const renewed = await post({ commandId: randomUUID(), ...subscription });
+  assert.deepEqual(
+    [renewed.status, (await renewed.json()).subscription],
+    [201, { id, createdAt: start, revokedAt: null }],
+  );
+
+  for (const endpoint of [
+    "http://fcm.googleapis.com/fcm/send/x",
+    "https://evil.example/fcm/send/x",
+    "https://fcm.googleapis.com:8443/fcm/send/x",
+  ])
+    assert.equal(
+      (await post({ commandId: randomUUID(), ...subscription, endpoint }))
+        .status,
+      400,
+    );
+
+  for (let i = 1; i < 20; i++)
+    assert.equal(
+      (await post({ commandId: randomUUID(), ...s.push.subscription() }))
+        .status,
+      201,
+    );
+  assert.equal(
+    (await post({ commandId: randomUUID(), ...s.push.subscription() })).status,
+    409,
+  );
+
+  // A bearer credential reaches no push route.
+  const { token } = s.f.service.credentials.issue({
+    name: "script",
+    scope: "read-write",
+  });
+  const bearer = (path: string, init: RequestInit = {}) =>
+    fetch(`${web.origin}${api}${path}`, {
+      ...init,
+      headers: {
+        authorization: `Bearer ${token}`,
+        "content-type": "application/json",
+      },
+    });
+  assert.equal((await bearer("/push/key")).status, 403);
+  assert.equal(
+    (
+      await bearer("/push/subscriptions", {
+        method: "POST",
+        body: JSON.stringify({ commandId: randomUUID(), ...subscription }),
+      })
+    ).status,
+    403,
+  );
+  // Archive and snooze accept one.
+  const threadId = assistantThreadResponseSchema.parse(
+    await (
+      await client.post(`${api}/threads`, {
+        commandId: randomUUID(),
+        text: "Plan the trip",
+      })
+    ).json(),
+  ).thread.id;
+  assert.equal(
+    (
+      await bearer(`/threads/${threadId}/archive`, {
+        method: "POST",
+        body: JSON.stringify({ commandId: randomUUID() }),
+      })
+    ).status,
+    200,
+  );
+});

@@ -55,6 +55,8 @@ export interface TurnHooks {
   item(item: TurnItem): void;
   /** `cab_ask_question`: records the question and returns the tool's result text. */
   ask(args: unknown): { text: string; success: boolean };
+  /** `cab_set_deadline`: moves or clears a deadline and returns the tool's result text. */
+  setDeadline(args: unknown): { text: string; success: boolean };
   /**
    * A native runtime question (Codex `request_user_input`), identified by its item: a
    * retransmitted request is the same question. Resolves with the operator's answer; rejects,
@@ -81,5 +83,12 @@ export interface Runtime {
 export const askQuestionTool = {
   name: "cab_ask_question",
   description:
-    "Create a durable question for operator attention. Write for a person: state the decision in one plain sentence (at most 120 characters, one line, no IDs, SHAs or failure codes) and put background in `description` or plain `context`. For any decision with known alternatives pass `form` (version 1): one question per decision, kind single-choice or multiple-choice, concrete options whose labels are at most 80 characters, each with a description saying what choosing it causes, and a `recommended` option id; never bundle several decisions into one plain question. Pass plain `question` only for open-ended input with no fixed choices. The answer arrives in a later message; end your turn when you have nothing else to do. Rule-breaking questions are refused with the field to fix.",
+    "Create a durable question for operator attention. Write for a person: state the decision in one plain sentence (at most 120 characters, one line, no IDs, SHAs or failure codes) and put background in `description` or plain `context`. For any decision with known alternatives pass `form` (version 1): one question per decision, kind single-choice or multiple-choice, concrete options whose labels are at most 80 characters, each with a description saying what choosing it causes, and a `recommended` option id; never bundle several decisions into one plain question. Pass plain `question` only for open-ended input with no fixed choices. The answer arrives in a later message; end your turn when you have nothing else to do. Rule-breaking questions are refused with the field to fix. When the decision is time-sensitive, pass `deadline` (ISO 8601 with a UTC offset) and `preparationMinutes` (how long the operator needs before it to act); cab alerts the operator only when they would otherwise miss it. Omit both for routine questions. The result names the decision's id, for `cab_set_deadline`.",
+} as const;
+
+/** The cab tool that moves or clears the deadline of a decision the task asked. */
+export const setDeadlineTool = {
+  name: "cab_set_deadline",
+  description:
+    "Move or clear the deadline of an open decision this task asked with `cab_ask_question`. Pass its `decisionId`, the new `deadline` (ISO 8601 with a UTC offset) or null to clear it, and optionally `preparationMinutes` (how long the operator needs before the deadline; kept when omitted, 0 when cleared). Decisions of other tasks, and answered, dismissed or withdrawn ones, are refused.",
 } as const;

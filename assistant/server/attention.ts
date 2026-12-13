@@ -1,0 +1,206 @@
+import { type Database, transaction } from "./db.js";
+import {
+  loadOrCreateVapidKeys,
+  type PushTransport,
+  pushRequest,
+  type VapidKeys,
+} from "./push.js";
+
+/** The operator's routine gap between checks when `config.json` sets none. */
+export const defaultCheckIntervalMinutes = 240;
+const evaluateEveryMs = 30_000;
+const sendTimeoutMs = 10_000;
+/** Every alert's title: it names no thread, decision or content. */
+export const alertTitle = "A decision needs you soon";
+
+/** Whether a snooze ending at `until` is in force at `now`. */
+export const snoozing = (until: number | null, now: number) =>
+  until !== null && until > now;
+
+/**
+ * Whether a thread has a row in the Inbox: it is not archived and no snooze is in force. The
+ * one place Inbox visibility is decided, so later rules extend it here.
+ */
+export function inboxVisible(
+  thread: { archivedAt: number | null; snoozedUntil: number | null },
+  now: number,
+): boolean {
+  return thread.archivedAt === null && !snoozing(thread.snoozedUntil, now);
+}
+
+/** An open decision's attention state: its own and its thread's snooze, and its deadline. */
+export interface Attended {
+  snoozedUntil: number | null;
+  threadSnoozedUntil: number | null;
+  deadline: number | null;
+  preparationMs: number;
+}
+
+/** When a snooze covering the decision ends (the later of the two), or null when none does. */
+export function wakesAt(decision: Attended, now: number): number | null {
+  const covering = [decision.snoozedUntil, decision.threadSnoozedUntil].filter(
+    (until): until is number => snoozing(until, now),
+  );
+  return covering.length ? Math.max(...covering) : null;
+}
+
+/**
+ * Whether an open decision is at risk: it has a deadline, and the operator's next look at it
+ * (their next routine check, or the end of a snooze covering it, whichever is later) comes no
+ * earlier than the deadline less its preparation time. A passed deadline stays at risk.
+ */
+export function atRisk(
+  decision: Attended,
+  now: number,
+  checkIntervalMs: number,
+): boolean {
+  if (decision.deadline === null) return false;
+  const nextCheck = Math.max(
+    now + checkIntervalMs,
+    wakesAt(decision, now) ?? now,
+  );
+  return nextCheck >= decision.deadline - decision.preparationMs;
+}
+
+/** The same-origin page an alert opens: the decision in its thread. */
+export const alertLink = (threadId: string, decisionId: string) =>
+  `/threads/${threadId}?decision=${decisionId}`;
+
+export interface AttentionOptions {
+  db: Database;
+  now: () => number;
+  checkIntervalMs: () => number;
+  /** The VAPID key file, created on first use. */
+  keyFile: string;
+  transport: PushTransport;
+}
+
+interface Risk extends Attended {
+  id: string;
+  threadId: string;
+  deadline: number;
+}
+
+/**
+ * Alerts the operator's push subscriptions once for each decision that becomes at risk. Each
+ * risk (decision, deadline, preparation time) is recorded in `alerts` before anything is sent,
+ * so an unchanged risk alerts at most once, across restarts too; a changed deadline or
+ * preparation time is a new risk. Evaluations run one at a time, against the clock each time.
+ */
+export class Attention {
+  private queue: Promise<void> = Promise.resolve();
+  private timer: NodeJS.Timeout | undefined;
+  private keys: Promise<VapidKeys> | undefined;
+  private stopped = false;
+
+  constructor(private readonly options: AttentionOptions) {}
+
+  /** The VAPID public key browsers subscribe with. */
+  async publicKey(): Promise<string> {
+    return (await this.vapid()).publicKey;
+  }
+
+  /** Evaluates now and every 30 seconds until `stop`. */
+  start(): void {
+    void this.evaluate();
+    this.timer = setInterval(() => void this.evaluate(), evaluateEveryMs);
+    this.timer.unref();
+  }
+
+  async stop(): Promise<void> {
+    this.stopped = true;
+    clearInterval(this.timer);
+    await this.queue;
+  }
+
+  /** Queues an evaluation; resolves once it and every earlier one have sent their alerts. */
+  evaluate(): Promise<void> {
+    if (this.stopped) return this.queue;
+    this.queue = this.queue.then(() =>
+      this.alert().catch(() =>
+        console.warn("cab-assistant: attention evaluation failed"),
+      ),
+    );
+    return this.queue;
+  }
+
+  private vapid(): Promise<VapidKeys> {
+    this.keys ??= loadOrCreateVapidKeys(this.options.keyFile).catch(
+      (error: unknown) => {
+        this.keys = undefined;
+        throw error;
+      },
+    );
+    return this.keys;
+  }
+
+  private async alert(): Promise<void> {
+    const { db } = this.options;
+    const active = () =>
+      db
+        .prepare(
+          "SELECT id, endpoint, p256dh, auth FROM push_subscriptions WHERE revokedAt IS NULL ORDER BY createdAt, rowid",
+        )
+        .all() as {
+        id: string;
+        endpoint: string;
+        p256dh: string;
+        auth: string;
+      }[];
+    // With no one to alert, nothing is recorded: a later subscription still gets the alert.
+    if (!active().length) return;
+    const keys = await this.vapid();
+    const now = this.options.now(),
+      interval = this.options.checkIntervalMs();
+    const { fresh, subscriptions } = transaction(db, () => {
+      const subscriptions = active();
+      if (!subscriptions.length) return { fresh: [], subscriptions };
+      const open = db
+        .prepare(
+          `SELECT q.id, t.threadId, q.deadline, q.preparationMs, q.snoozedUntil,
+            th.snoozedUntil AS threadSnoozedUntil
+          FROM questions q JOIN tasks t ON t.id = q.taskId JOIN threads th ON th.id = t.threadId
+          WHERE q.deadline IS NOT NULL AND q.status = 'open' AND q.dismissedAt IS NULL
+            AND t.state = 'open' AND q.kind != 'native'
+          ORDER BY q.createdAt, q.rowid`,
+        )
+        .all() as unknown as Risk[];
+      const record = db.prepare(
+        "INSERT INTO alerts (decisionId, deadline, preparationMs, createdAt) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING",
+      );
+      const fresh = open.filter(
+        (risk) =>
+          atRisk(risk, now, interval) &&
+          Number(
+            record.run(risk.id, risk.deadline, risk.preparationMs, now).changes,
+          ) === 1,
+      );
+      return { fresh, subscriptions };
+    });
+    // Nothing is awaited between reading the subscriptions and starting the sends, so a
+    // subscription revoked before then is not sent to.
+    await Promise.all(
+      fresh.flatMap((risk) =>
+        subscriptions.map(async (subscription) => {
+          const status = await this.options.transport(
+            pushRequest(
+              subscription,
+              JSON.stringify({
+                title: alertTitle,
+                url: alertLink(risk.threadId, risk.id),
+              }),
+              keys,
+              now,
+            ),
+            AbortSignal.timeout(sendTimeoutMs),
+          );
+          // The push service no longer knows this subscription.
+          if (status === 404 || status === 410)
+            db.prepare(
+              "UPDATE push_subscriptions SET revokedAt = ? WHERE id = ? AND revokedAt IS NULL",
+            ).run(this.options.now(), subscription.id);
+        }),
+      ),
+    );
+  }
+}

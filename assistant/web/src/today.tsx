@@ -14,8 +14,10 @@ import type { AssistantClient } from "./assistant-api.js";
 import { randomUUID } from "./browser-crypto.js";
 import { Button, ResourceStatus, StatusBadge } from "./components.js";
 import {
+  deadlineNote,
   settledAnnouncement,
   settledElsewhereNote,
+  snoozeChoices,
   statusLabels,
 } from "./decision-presentation.js";
 import { answerSummary } from "./question-response-state.js";
@@ -47,6 +49,72 @@ function initialAnswers(form: QuestionForm): QuestionAnswers {
 
 type Settled = "answered" | "dismissed";
 
+const shownTime = (at: number) => new Date(at).toLocaleString();
+
+/**
+ * Runs one snooze, archive or restore request at a time. Each sets a value, so a retry after
+ * an unknown outcome is a new request; a failure shows its notice until the next try.
+ */
+export function useCommand(onDone: () => void) {
+  const [pending, setPending] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
+  const run = async (action: () => Promise<unknown>, failure: string) => {
+    setPending(true);
+    setFailed(null);
+    try {
+      await action();
+      onDone();
+    } catch (error) {
+      if (!(error instanceof ClientError && error.code === "unauthenticated"))
+        setFailed(
+          error instanceof ClientError && error.code === "conflict"
+            ? `${failure} It changed meanwhile; showing the latest.`
+            : `${failure} Try again.`,
+        );
+      if (error instanceof ClientError && error.code === "conflict") onDone();
+    } finally {
+      setPending(false);
+    }
+  };
+  return { run, pending, failed };
+}
+
+/** Snooze choices behind one Snooze disclosure; `label` names what is snoozed. */
+export function SnoozeMenu({
+  label,
+  disabled,
+  onSnooze,
+}: {
+  label: string;
+  disabled: boolean;
+  onSnooze: (until: number) => void;
+}) {
+  const menu = useRef<HTMLDetailsElement>(null);
+  return (
+    <details ref={menu} className="snooze-menu">
+      <summary className="snooze-summary" aria-label={label}>
+        Snooze
+      </summary>
+      <div className="snooze-choices">
+        {snoozeChoices(new Date()).map((choice) => (
+          <Button
+            key={choice.label}
+            type="button"
+            variant="secondary"
+            disabled={disabled}
+            onClick={() => {
+              if (menu.current) menu.current.open = false;
+              onSnooze(choice.until);
+            }}
+          >
+            {choice.label}
+          </Button>
+        ))}
+      </div>
+    </details>
+  );
+}
+
 /**
  * One decision: its question, evidence and each option's consequence, with Answer and
  * Dismiss while it is open, or its recorded disposition once it is not. A retry after an
@@ -57,7 +125,9 @@ export function DecisionCard({
   client,
   session,
   onSettled,
+  onSnoozed,
   threadLink,
+  highlighted,
 }: {
   decision: AssistantDecision;
   client: AssistantClient;
@@ -67,9 +137,25 @@ export function DecisionCard({
     decision: AssistantDecision,
     action: Settled | "conflict",
   ) => void;
+  /** The decision's snooze changed; the caller rereads it. */
+  onSnoozed: () => void;
   /** Today links each decision to its place in the thread. */
   threadLink?: boolean;
+  /** The decision a link opened, marked until the page is left. */
+  highlighted?: boolean;
 }) {
+  const snooze = useCommand(onSnoozed);
+  const snoozeUntil = (until: number | null) =>
+    void snooze.run(
+      () =>
+        client.snoozeDecision(
+          decision.id,
+          { commandId: randomUUID(), until },
+          session.csrfToken,
+        ),
+      until === null ? "Couldn't end the snooze." : "Couldn't snooze.",
+    );
+  const deadline = deadlineNote(decision, shownTime);
   const [answers, setAnswers] = useState<QuestionAnswers>(() =>
     decision.form ? initialAnswers(decision.form) : {},
   );
@@ -152,6 +238,7 @@ export function DecisionCard({
       tabIndex={-1}
       aria-labelledby={headingId}
       data-status={decision.status}
+      data-highlighted={highlighted || undefined}
     >
       <h3 id={headingId} className="decision-question">
         {decision.question ?? "Question withheld: cab can't show it safely."}
@@ -169,6 +256,19 @@ export function DecisionCard({
           </a>
         )}
       </p>
+      {open && deadline && (
+        <p
+          className="body decision-deadline"
+          data-at-risk={decision.atRisk || undefined}
+        >
+          {deadline}
+        </p>
+      )}
+      {open && decision.snoozedUntil !== null && (
+        <p className="metadata muted">
+          Snoozed until {shownTime(decision.snoozedUntil)}
+        </p>
+      )}
       {decision.form && (
         <form
           id={formId}
@@ -241,7 +341,28 @@ export function DecisionCard({
               {retrying ? "Retry dismiss" : "Dismiss"}
             </Button>
           )}
+          {decision.snoozedUntil === null ? (
+            <SnoozeMenu
+              label="Snooze decision"
+              disabled={snooze.pending}
+              onSnooze={snoozeUntil}
+            />
+          ) : (
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={snooze.pending}
+              onClick={() => snoozeUntil(null)}
+            >
+              End snooze
+            </Button>
+          )}
         </div>
+      )}
+      {snooze.failed && (
+        <Alert variant="destructive" role="alert">
+          {snooze.failed}
+        </Alert>
       )}
     </article>
   );
@@ -383,10 +504,67 @@ export function focusAfterLeaving(
   );
 }
 
+/** A snoozed decision in Today: when it wakes, with End snooze for its own snooze. */
+function SnoozedDecision({
+  decision,
+  until,
+  client,
+  session,
+  onChanged,
+}: {
+  decision: AssistantDecision;
+  until: number;
+  client: AssistantClient;
+  session: Session;
+  onChanged: () => void;
+}) {
+  const command = useCommand(onChanged);
+  const link = `/threads/${decision.threadId}?decision=${decision.id}`;
+  return (
+    <li className="snoozed-decision">
+      <a className="body" href={link}>
+        {decision.question ?? "Question withheld: cab can't show it safely."}
+      </a>
+      <p className="metadata muted">
+        {decision.snoozedUntil === null
+          ? `Its thread is snoozed until ${shownTime(until)}`
+          : `Snoozed until ${shownTime(until)}`}
+      </p>
+      {decision.snoozedUntil !== null && (
+        <Button
+          type="button"
+          variant="secondary"
+          disabled={command.pending}
+          onClick={() =>
+            void command.run(
+              () =>
+                client.snoozeDecision(
+                  decision.id,
+                  { commandId: randomUUID(), until: null },
+                  session.csrfToken,
+                ),
+              "Couldn't end the snooze.",
+            )
+          }
+        >
+          End snooze
+        </Button>
+      )}
+      {command.failed && (
+        <Alert variant="destructive" role="alert">
+          {command.failed}
+        </Alert>
+      )}
+    </li>
+  );
+}
+
 /**
- * Today: every open decision across threads, each answered or dismissed on its own, and a
- * separate reading list of each thread's latest reply. When a decision leaves, focus moves to
- * the next one, else the previous, else the Decisions heading, and a status line says why.
+ * Today: every open decision across threads no snooze hides (and any at risk despite one),
+ * each answered, dismissed or snoozed on its own; the snoozed ones, each with when it wakes;
+ * and a separate reading list of each thread's latest reply. When a decision leaves, focus
+ * moves to the next one, else the previous, else the Decisions heading, and a status line says
+ * why.
  */
 export function Today({
   client,
@@ -477,6 +655,7 @@ export function Today({
               session={session}
               threadLink
               onSettled={() => void refresh()}
+              onSnoozed={() => void refresh()}
             />
           </div>
         )}
@@ -492,6 +671,10 @@ export function Today({
                   client={client}
                   session={session}
                   threadLink
+                  onSnoozed={() => {
+                    settledNote.current = "Decision snoozed.";
+                    void refresh();
+                  }}
                   onSettled={async (settled, action) => {
                     settledNote.current =
                       action === "conflict"
@@ -516,6 +699,25 @@ export function Today({
           </ul>
         )}
       </section>
+      {today && today.snoozed.length > 0 && (
+        <section aria-labelledby="today-snoozed">
+          <h2 id="today-snoozed" className="today-heading">
+            Snoozed
+          </h2>
+          <ul className="snoozed-list">
+            {today.snoozed.map(({ decision, until }) => (
+              <SnoozedDecision
+                key={`${decision.id}:${decision.snoozedUntil}`}
+                decision={decision}
+                until={until}
+                client={client}
+                session={session}
+                onChanged={() => void refresh()}
+              />
+            ))}
+          </ul>
+        </section>
+      )}
       <section aria-labelledby="today-reading">
         <h2 id="today-reading" className="today-heading">
           Reading

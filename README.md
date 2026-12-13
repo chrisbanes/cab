@@ -131,7 +131,10 @@ owns delivery scope and status.
   read. Each run may also read the configured wiki in place, and any thread the
   operator linked for one request or kept for the thread; the thread page shows that
   context and removes a link. Each message you send in a thread starts its own task
-  with its own status. Snooze, archive and watches from
+  with its own status. A thread can be archived (Today keeps its decisions) and snoozed,
+  and each decision snoozed on its own. An agent can give a decision a deadline; cab then
+  sends a content-free push alert to the browsers that turned alerts on, only when the
+  operator's next routine check would come too late. Watches from
   [ADR-1041](docs/adr/1041-subject-threads-and-decisions.md) are not built yet.
 - **Draft with lead.** In the task composer, a rough idea goes to the project lead,
   who reads the project's linked repositories in a throwaway copy with network off

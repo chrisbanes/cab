@@ -5,6 +5,7 @@ import {
   type AssistantDecision,
   type AssistantDecisionResponse,
   type AssistantInboxResponse,
+  type AssistantPushSubscriptionResponse,
   type AssistantThreadResponse,
   type AssistantTodayResponse,
   assistantApiVersion,
@@ -14,11 +15,21 @@ import {
   assistantDecisionDismissSchema,
   assistantDecisionResponseSchema,
   assistantInboxResponseSchema,
+  assistantPushSubscribeSchema,
+  assistantPushSubscriptionResponseSchema,
+  assistantSnoozeSchema,
   assistantTextLimit,
+  assistantThreadCommandSchema,
   assistantThreadResponseSchema,
   assistantThreadStartSchema,
   assistantTodayResponseSchema,
 } from "./contracts.js";
+import {
+  atRisk,
+  defaultCheckIntervalMinutes,
+  inboxVisible,
+  snoozing,
+} from "./attention.js";
 import {
   type ContextLifetime,
   effectiveLifetimes,
@@ -37,8 +48,12 @@ import {
   structuredQuestionSetSchema,
   validateQuestionAnswers,
 } from "./questions.js";
+import { InvalidSubscription, validateSubscription } from "./push.js";
 import { intact, sanitizeText } from "./redaction.js";
 import { owedAnswers, plainForm, type Runner } from "./runner.js";
+
+/** At most this many browsers receive alerts at once. */
+const maxPushSubscriptions = 20;
 
 /** A refusal with its HTTP status and public error code. */
 export class ApiError extends Error {
@@ -81,12 +96,31 @@ interface QuestionRow {
   answeredAt: number | null;
   dismissedAt: number | null;
   cancelledAt: number | null;
+  snoozedUntil: number | null;
+  threadSnoozedUntil: number | null;
+  deadline: number | null;
+  preparationMs: number;
 }
 
 const questionSelect = `SELECT q.id, t.threadId, q.taskId, t.state AS taskState, q.kind, q.prompt,
     q.form, q.request, q.withheld, q.status, q.answers, q.revision, q.createdAt, q.answeredAt,
-    q.dismissedAt, q.cancelledAt
-  FROM questions q JOIN tasks t ON t.id = q.taskId`;
+    q.dismissedAt, q.cancelledAt, q.snoozedUntil, th.snoozedUntil AS threadSnoozedUntil,
+    q.deadline, q.preparationMs
+  FROM questions q JOIN tasks t ON t.id = q.taskId JOIN threads th ON th.id = t.threadId`;
+
+/** The clock and check interval decisions are read against. */
+interface Clock {
+  now: number;
+  checkIntervalMs: number;
+}
+
+export interface AssistantOptions {
+  now?: () => number;
+  /** The operator's routine gap between checks, from `config.json`. */
+  checkIntervalMs?: () => number;
+  /** A snooze or push subscription changed: attention needs evaluating. */
+  attentionChanged?: () => void;
+}
 
 /** A decision's question as shown: its kind, form and recorded answers. */
 interface Shown {
@@ -106,11 +140,24 @@ const receiptSchema = z
  * execution only through these.
  */
 export class Assistant {
+  private readonly now: () => number;
+
   constructor(
     private readonly db: Database,
     private readonly runner: Runner,
-    private readonly now: () => number = Date.now,
-  ) {}
+    private readonly options: AssistantOptions = {},
+  ) {
+    this.now = options.now ?? Date.now;
+  }
+
+  private clock(): Clock {
+    return {
+      now: this.now(),
+      checkIntervalMs:
+        this.options.checkIntervalMs?.() ??
+        defaultCheckIntervalMinutes * 60_000,
+    };
+  }
 
   /**
    * Starts a thread with one task. The command id keys the thread, its first message and its
@@ -232,7 +279,7 @@ export class Assistant {
     // A link kept for the thread binds to no task.
     if (request.lifetime === "thread" && request.taskId !== undefined)
       throw new ApiError(400, "invalid-input");
-    const created = this.receipted(
+    const { applied: created } = this.receipted(
       request.commandId,
       { threadId, action: "link", request },
       authorized,
@@ -253,12 +300,14 @@ export class Assistant {
             (request.taskId !== undefined && request.taskId !== task.id))
         )
           throw new ApiError(409, "conflict");
-        return this.insertLink(
-          threadId,
-          request.threadId,
-          request.lifetime,
-          task?.id ?? null,
-        );
+        return {
+          linkId: this.insertLink(
+            threadId,
+            request.threadId,
+            request.lifetime,
+            task?.id ?? null,
+          ),
+        };
       },
     );
     return { created, response: await this.shown(threadId, access) };
@@ -292,41 +341,206 @@ export class Assistant {
             "UPDATE context_links SET revokedAt = ? WHERE id = ? AND revokedAt IS NULL",
           )
           .run(this.now(), linkId);
-        return linkId;
+        return { linkId };
       },
     );
     return this.shown(threadId, access);
   }
 
   /**
-   * Applies a link command once: `commandId` and a digest of the whole request go in `receipts`
-   * with the effect, in one transaction with the authority check. A replay applies nothing;
-   * the same key with another request conflicts. Returns whether the effect was applied now.
+   * Archives or restores a thread, or snoozes it or ends its snooze. None changes its messages,
+   * tasks, runs or decisions. Keyed in `receipts`, so a replay changes nothing more.
+   */
+  async threadCommand(
+    threadId: string,
+    action: "archive" | "restore" | "snooze",
+    input: unknown,
+    access: AssistantAccess,
+    authorized: () => void,
+  ): Promise<AssistantThreadResponse> {
+    const request: { commandId: string; until?: number | null } =
+      action === "snooze"
+        ? assistantSnoozeSchema.parse(input)
+        : assistantThreadCommandSchema.parse(input);
+    this.receipted(
+      request.commandId,
+      { threadId, action, request },
+      authorized,
+      () => {
+        this.existingThread(threadId);
+        if (request.until !== undefined) {
+          const until = snoozeEnd({ until: request.until }, this.now());
+          this.db
+            .prepare("UPDATE threads SET snoozedUntil = ? WHERE id = ?")
+            .run(until, threadId);
+        } else
+          this.db
+            .prepare(
+              "UPDATE threads SET archivedAt = CASE WHEN ? THEN COALESCE(archivedAt, ?) END WHERE id = ?",
+            )
+            .run(action === "archive" ? 1 : 0, this.now(), threadId);
+        return {};
+      },
+    );
+    if (action === "snooze") this.options.attentionChanged?.();
+    return this.shown(threadId, access);
+  }
+
+  /**
+   * Snoozes an open decision, or ends its snooze. The snooze hides it from Today until it ends,
+   * unless it becomes at risk; it never changes the decision's status, answers or revision.
+   */
+  async snoozeDecision(
+    decisionId: string,
+    input: unknown,
+    access: AssistantAccess,
+    authorized: () => void,
+  ): Promise<AssistantDecisionResponse> {
+    const request = assistantSnoozeSchema.parse(input);
+    this.receipted(
+      request.commandId,
+      { decisionId, action: "snooze", request },
+      authorized,
+      () => {
+        const row = this.located(decisionId);
+        if (decisionStatus(row, this.askable(row)) !== "open")
+          throw new ApiError(409, "conflict");
+        this.db
+          .prepare("UPDATE questions SET snoozedUntil = ? WHERE id = ?")
+          .run(snoozeEnd(request, this.now()), decisionId);
+        return {};
+      },
+    );
+    this.options.attentionChanged?.();
+    return this.disposed(decisionId, access);
+  }
+
+  /**
+   * Records this browser's push subscription, or renews it (new keys, no longer revoked) when its
+   * endpoint is already known. At most 20 are active at once. Returns its id, never its keys.
+   */
+  subscribe(
+    input: unknown,
+    authorized: () => void,
+  ): { created: boolean; response: AssistantPushSubscriptionResponse } {
+    const request = assistantPushSubscribeSchema.parse(input);
+    let subscription: ReturnType<typeof validateSubscription>;
+    try {
+      subscription = validateSubscription({
+        endpoint: request.endpoint,
+        ...request.keys,
+      });
+    } catch (error) {
+      if (error instanceof InvalidSubscription)
+        throw new ApiError(400, "invalid-input");
+      throw error;
+    }
+    const { applied, result } = this.receipted(
+      request.commandId,
+      { action: "subscribe", request },
+      authorized,
+      () => {
+        const known = this.db
+          .prepare("SELECT id FROM push_subscriptions WHERE endpoint = ?")
+          .get(subscription.endpoint) as { id: string } | undefined;
+        const { active } = this.db
+          .prepare(
+            "SELECT COUNT(*) AS active FROM push_subscriptions WHERE revokedAt IS NULL AND endpoint != ?",
+          )
+          .get(subscription.endpoint) as { active: number };
+        if (active >= maxPushSubscriptions) throw new ApiError(409, "conflict");
+        const id = known?.id ?? randomUUID();
+        this.db
+          .prepare(
+            `INSERT INTO push_subscriptions (id, endpoint, p256dh, auth, createdAt, revokedAt)
+            VALUES (?, ?, ?, ?, ?, NULL)
+            ON CONFLICT(endpoint) DO UPDATE SET p256dh = excluded.p256dh, auth = excluded.auth, revokedAt = NULL`,
+          )
+          .run(
+            id,
+            subscription.endpoint,
+            subscription.p256dh,
+            subscription.auth,
+            this.now(),
+          );
+        return { subscriptionId: id };
+      },
+    );
+    if (applied) this.options.attentionChanged?.();
+    return {
+      created: applied,
+      response: this.subscription(subscriptionIdOf(result)),
+    };
+  }
+
+  /** Revokes a push subscription: nothing is sent to it again. A replay changes nothing. */
+  revokeSubscription(
+    subscriptionId: string,
+    input: unknown,
+    authorized: () => void,
+  ): AssistantPushSubscriptionResponse {
+    const request = assistantThreadCommandSchema.parse(input);
+    this.receipted(
+      request.commandId,
+      { subscriptionId, action: "revoke-subscription", request },
+      authorized,
+      () => {
+        this.subscription(subscriptionId);
+        this.db
+          .prepare(
+            "UPDATE push_subscriptions SET revokedAt = ? WHERE id = ? AND revokedAt IS NULL",
+          )
+          .run(this.now(), subscriptionId);
+        return { subscriptionId };
+      },
+    );
+    return this.subscription(subscriptionId);
+  }
+
+  private subscription(id: string): AssistantPushSubscriptionResponse {
+    const row = this.db
+      .prepare(
+        "SELECT id, createdAt, revokedAt FROM push_subscriptions WHERE id = ?",
+      )
+      .get(id) as
+      | { id: string; createdAt: number; revokedAt: number | null }
+      | undefined;
+    if (!row) throw new ApiError(404, "not-found");
+    return validated(assistantPushSubscriptionResponseSchema, {
+      apiVersion: assistantApiVersion,
+      subscription: { ...row },
+    });
+  }
+
+  /**
+   * Applies a command once: `commandId` and a digest of the whole request go in `receipts`
+   * with the effect's result, in one transaction with the authority check. A replay applies
+   * nothing and returns the recorded result; the same key with another request conflicts.
    */
   private receipted(
     commandId: string,
     request: unknown,
     authorized: () => void,
-    effect: () => string,
-  ): boolean {
+    effect: () => Record<string, string>,
+  ): { applied: boolean; result: unknown } {
     const payloadHash = digest(request);
     return transaction(this.db, () => {
       authorized();
       const prior = this.db
-        .prepare("SELECT payloadHash FROM receipts WHERE commandId = ?")
-        .get(commandId) as { payloadHash: string } | undefined;
+        .prepare("SELECT payloadHash, result FROM receipts WHERE commandId = ?")
+        .get(commandId) as { payloadHash: string; result: string } | undefined;
       if (prior || this.startedBy(commandId)) {
         if (prior?.payloadHash !== payloadHash)
           throw new ApiError(409, "conflict");
-        return false;
+        return { applied: false, result: JSON.parse(prior!.result) };
       }
-      const linkId = effect();
+      const result = effect();
       this.db
         .prepare(
           "INSERT INTO receipts (commandId, payloadHash, result, createdAt) VALUES (?, ?, ?, ?)",
         )
-        .run(commandId, payloadHash, JSON.stringify({ linkId }), this.now());
-      return true;
+        .run(commandId, payloadHash, JSON.stringify(result), this.now());
+      return { applied: true, result };
     });
   }
 
@@ -382,10 +596,19 @@ export class Assistant {
     threadId: string,
     access: AssistantAccess,
   ): Promise<AssistantThreadResponse> {
+    const clock = this.clock();
     const thread = this.db
-      .prepare("SELECT id, title, createdAt FROM threads WHERE id = ?")
+      .prepare(
+        "SELECT id, title, createdAt, archivedAt, snoozedUntil FROM threads WHERE id = ?",
+      )
       .get(threadId) as
-      | { id: string; title: string; createdAt: number }
+      | {
+          id: string;
+          title: string;
+          createdAt: number;
+          archivedAt: number | null;
+          snoozedUntil: number | null;
+        }
       | undefined;
     if (!thread) throw new ApiError(404, "not-found");
     const stored = this.db
@@ -422,7 +645,12 @@ export class Assistant {
       ),
     );
     const decisions = rows.map(({ row, status }) =>
-      decision(row, this.shownQuestion(row, excluded.get(row.taskId)), status),
+      decision(
+        row,
+        this.shownQuestion(row, excluded.get(row.taskId)),
+        status,
+        clock,
+      ),
     );
     const messages = stored.map((message) => {
       const values = excluded.get(message.taskId);
@@ -461,6 +689,9 @@ export class Assistant {
       apiVersion: assistantApiVersion,
       thread: {
         ...thread,
+        snoozedUntil: snoozing(thread.snoozedUntil, clock.now)
+          ? thread.snoozedUntil
+          : null,
         title: first ? threadTitle(first) : "Untitled thread",
         messages,
         tasks,
@@ -499,9 +730,21 @@ export class Assistant {
     };
   }
 
-  /** One row per thread, newest activity first, with its count of open decisions. */
-  async inbox(access: AssistantAccess): Promise<AssistantInboxResponse> {
+  /**
+   * One row per thread in the Inbox, newest activity first, with its count of open decisions;
+   * with `archived`, the archived threads instead.
+   */
+  async inbox(
+    access: AssistantAccess,
+    view: "inbox" | "archived" = "inbox",
+  ): Promise<AssistantInboxResponse> {
+    const now = this.now();
     const rows = (await this.all(access))
+      .filter((thread) =>
+        view === "archived"
+          ? thread.archivedAt !== null
+          : inboxVisible(thread, now),
+      )
       .map((thread) => ({
         threadId: thread.id,
         title: thread.title,
@@ -523,14 +766,28 @@ export class Assistant {
     });
   }
 
-  /** Every open decision, oldest first, and each thread's latest shown reply to read. */
+  /**
+   * Every open decision no snooze hides, oldest first, including archived threads' and those at
+   * risk despite a snooze; then the snoozed ones with when they wake; and each thread's latest
+   * shown reply to read.
+   */
   async today(access: AssistantAccess): Promise<AssistantTodayResponse> {
     const threads = await this.all(access);
-    const decisions = threads
-      .flatMap((thread) => thread.decisions)
-      .filter((d) => d.status === "open")
+    const open = threads
+      .flatMap((thread) =>
+        thread.decisions.map((decision) => ({
+          decision,
+          // A read shows only snoozes still in force, so either one present hides the decision.
+          until: Math.max(decision.snoozedUntil ?? 0, thread.snoozedUntil ?? 0),
+        })),
+      )
+      .filter(({ decision }) => decision.status === "open")
       // Stable: questions asked in the same millisecond keep the order they were asked.
-      .sort((a, b) => a.createdAt - b.createdAt);
+      .sort((a, b) => a.decision.createdAt - b.decision.createdAt);
+    const shown = (d: (typeof open)[number]) =>
+      d.until === 0 || d.decision.atRisk;
+    const decisions = open.filter(shown).map(({ decision }) => decision);
+    const snoozed = open.filter((d) => !shown(d));
     const reading = threads
       .flatMap((thread) => {
         const reply = thread.messages.findLast(
@@ -552,6 +809,7 @@ export class Assistant {
     return validated(assistantTodayResponseSchema, {
       apiVersion: assistantApiVersion,
       decisions,
+      snoozed,
       reading,
     });
   }
@@ -706,6 +964,7 @@ export class Assistant {
           row,
           this.shownQuestion(row, excluded),
           decisionStatus(row, this.askable(row)),
+          this.clock(),
         ),
       });
     } catch {
@@ -816,6 +1075,7 @@ function decision(
   row: QuestionRow,
   shown: Shown,
   status: DecisionStatus,
+  { now, checkIntervalMs }: Clock,
 ): AssistantDecision {
   const first = shown.form?.questions[0];
   return {
@@ -839,7 +1099,26 @@ function decision(
           : status === "withdrawn"
             ? row.cancelledAt
             : null,
+    snoozedUntil: snoozing(row.snoozedUntil, now) ? row.snoozedUntil : null,
+    deadline: row.deadline,
+    preparationMinutes: Math.floor(row.preparationMs / 60_000),
+    atRisk: status === "open" && atRisk(row, now, checkIntervalMs),
   };
+}
+
+/** A snooze's end: null ends it; a set one must be later than now. */
+function snoozeEnd(request: { until: number | null }, now: number) {
+  if (request.until !== null && request.until <= now)
+    throw new ApiError(400, "invalid-input");
+  return request.until;
+}
+
+/** A subscription command's recorded id; malformed stored data is a service fault. */
+function subscriptionIdOf(result: unknown): string {
+  const id = (result as { subscriptionId?: unknown } | null)?.subscriptionId;
+  if (typeof id !== "string")
+    throw new Error("Stored push subscription receipt is malformed");
+  return id;
 }
 
 type DecisionStatus = AssistantDecision["status"];

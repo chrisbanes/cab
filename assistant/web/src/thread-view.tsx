@@ -5,11 +5,13 @@ import type {
 } from "../../server/contracts.js";
 import type { Session } from "../../server/contracts.js";
 import type { AssistantClient } from "./assistant-api.js";
-import { ResourceStatus, StatusBadge } from "./components.js";
+import { randomUUID } from "./browser-crypto.js";
+import { Button, ResourceStatus, StatusBadge } from "./components.js";
 import { useResource } from "./resource.js";
 import { ThreadComposer } from "./thread-composer.js";
 import { type ContextPatch, ThreadContext } from "./thread-context.js";
-import { DecisionCard } from "./today.js";
+import { DecisionCard, SnoozeMenu, useCommand } from "./today.js";
+import { Alert } from "./ui/alert.js";
 import "./assistant.css";
 
 const pollMs = 2000;
@@ -39,7 +41,8 @@ const firstLine = (text: string) =>
  * tasks asked with its history, and the context its runs may consult. Each message and
  * decision names its task. It rereads until the work settles, so a reply appears on its own.
  * `decision` (from `?decision=`) and `task` (from `?task=`) are scrolled to and focused once
- * they load; opening a decision answers nothing.
+ * they load, and the linked decision is marked; opening a decision answers nothing. The thread
+ * can be archived or restored and snoozed or woken here.
  */
 export function ThreadView({
   client,
@@ -78,6 +81,7 @@ export function ThreadView({
     `${session.csrfToken}:${threadId}`,
     loader,
   );
+  const attention = useCommand(() => void refresh());
   const [patches, setPatches] = useState<
     { confirmed: number; patch: ContextPatch }[]
   >([]);
@@ -164,6 +168,27 @@ export function ThreadView({
       Task {numbers.get(taskId)}
     </a>
   );
+  const archive = (action: "archive" | "restore") =>
+    void attention.run(
+      () =>
+        client.archiveThread(
+          thread.id,
+          action,
+          { commandId: randomUUID() },
+          session.csrfToken,
+        ),
+      action === "archive" ? "Couldn't archive." : "Couldn't restore.",
+    );
+  const snooze = (until: number | null) =>
+    void attention.run(
+      () =>
+        client.snoozeThread(
+          thread.id,
+          { commandId: randomUUID(), until },
+          session.csrfToken,
+        ),
+      until === null ? "Couldn't end the snooze." : "Couldn't snooze.",
+    );
   return (
     <>
       {state.error && (
@@ -173,6 +198,52 @@ export function ThreadView({
           label="Thread messages"
         />
       )}
+      <section className="thread-attention" aria-label="Thread attention">
+        {(thread.archivedAt !== null || thread.snoozedUntil !== null) && (
+          <p className="metadata muted" role="status">
+            {[
+              thread.archivedAt !== null && "Archived",
+              thread.snoozedUntil !== null &&
+                `Snoozed until ${new Date(thread.snoozedUntil).toLocaleString()}`,
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+          </p>
+        )}
+        <div className="thread-attention-actions">
+          <Button
+            type="button"
+            variant="secondary"
+            disabled={attention.pending}
+            onClick={() =>
+              archive(thread.archivedAt === null ? "archive" : "restore")
+            }
+          >
+            {thread.archivedAt === null ? "Archive" : "Restore"}
+          </Button>
+          {thread.snoozedUntil === null ? (
+            <SnoozeMenu
+              label="Snooze thread"
+              disabled={attention.pending}
+              onSnooze={snooze}
+            />
+          ) : (
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={attention.pending}
+              onClick={() => snooze(null)}
+            >
+              End snooze
+            </Button>
+          )}
+        </div>
+        {attention.failed && (
+          <Alert variant="destructive" role="alert">
+            {attention.failed}
+          </Alert>
+        )}
+      </section>
       <ol className="thread-messages" aria-label="Messages">
         {thread.messages.map((message) => {
           const task = tasks.get(message.taskId);
@@ -264,6 +335,8 @@ export function ThreadView({
                   decision={d}
                   client={client}
                   session={session}
+                  highlighted={d.id === decision}
+                  onSnoozed={() => void refresh()}
                   onSettled={(settled) => {
                     setFocusTarget({ id: settled.id, from: d.revision });
                     void refresh();
