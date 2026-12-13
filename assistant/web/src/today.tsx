@@ -2,6 +2,7 @@ import {
   type ReactNode,
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -689,6 +690,8 @@ export function Today({
   const snoozes = useCommands(() => refresh());
   // A decision another client settled first, shown with its accepted answer.
   const [elsewhere, setElsewhere] = useState<AssistantDecision | null>(null);
+  // Decisions a conflict reread found no longer open; one never reopens (assistant-api.md, Decisions).
+  const [closed, setClosed] = useState<ReadonlySet<string>>(new Set());
   useEffect(() => {
     const timer = setInterval(() => void poll(), pollMs);
     return () => clearInterval(timer);
@@ -702,10 +705,14 @@ export function Today({
     return () => document.removeEventListener("focusin", track);
   }, []);
   const today = state.data;
+  const decisions = useMemo(
+    () => today?.decisions.filter((d) => !closed.has(d.id)),
+    [today, closed],
+  );
   useEffect(() => {
-    if (!today) return;
+    if (!today || !decisions) return;
     const before = shown.current,
-      after = today.decisions.map((d) => d.id);
+      after = decisions.map((d) => d.id);
     shown.current = after;
     const left = focused.current;
     if (!left || after.includes(left) || !before.includes(left)) return;
@@ -723,7 +730,7 @@ export function Today({
     setAnnouncement(
       `${why} ${next ? "Moved to the next decision." : "No decisions left."}`,
     );
-  }, [today]);
+  }, [today, decisions]);
 
   return (
     <div className="today">
@@ -760,12 +767,12 @@ export function Today({
             />
           </div>
         )}
-        {today && today.decisions.length === 0 && (
+        {decisions && decisions.length === 0 && (
           <p className="body muted">Nothing to decide.</p>
         )}
-        {today && today.decisions.length > 0 && (
+        {decisions && decisions.length > 0 && (
           <ul className="decision-list">
-            {today.decisions.map((decision) => (
+            {decisions.map((decision) => (
               <li key={`${decision.id}:${decision.revision}`}>
                 <DecisionCard
                   decision={decision}
@@ -789,11 +796,12 @@ export function Today({
                           .catch(() => null)
                       )?.thread.decisions.find((d) => d.id === settled.id);
                       if (current && current.status !== "open") {
-                        setElsewhere(current);
                         settledNote.current = {
                           id: current.id,
                           text: settledElsewhereNote(current),
                         };
+                        setElsewhere(current);
+                        setClosed((ids) => new Set(ids).add(current.id));
                       }
                     }
                     void refresh();

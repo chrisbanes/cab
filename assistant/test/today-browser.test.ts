@@ -369,3 +369,118 @@ test("a question and option an agent names `constructor` and `other` render, set
   assert.equal(await settled.getAttribute("data-status"), "dismissed");
   assert.equal(await settled.getByLabel("Garden room").isChecked(), false);
 });
+
+/** Fails every read of Today from now on, counting them. */
+async function failToday(page: Page) {
+  const reads = { failed: 0 };
+  await page.route("**/today", async (route) => {
+    reads.failed++;
+    await route.abort();
+  });
+  return reads;
+}
+
+/** Waits for a read of Today to fail after this call. */
+async function untilTodayFails(reads: { failed: number }) {
+  const seen = reads.failed;
+  await until(() => reads.failed > seen, 10_000);
+}
+
+test("a decision answered elsewhere shows once, with its accepted answer, even when Today's refresh fails", async (t, browser) => {
+  const { f, page } = await signedInPage(t, browser);
+  const [, train] = await askedThree(f, page);
+  assert.ok(train);
+  await page.getByRole("link", { name: "Today" }).click();
+  const card = page.locator(`#decision-${train}`);
+  await card.getByLabel("Answer").fill("The 9:15");
+  await answerElsewhere(f, train, "The 7:40");
+  const reads = await failToday(page);
+  await card.getByRole("button", { name: "Answer" }).click();
+  const elsewhere = page.locator(".decision-elsewhere");
+  await elsewhere
+    .getByText("Already answered elsewhere: Q1 · The 7:40.")
+    .waitFor();
+  await untilTodayFails(reads);
+  assert.equal(await card.count(), 1);
+  assert.equal(await elsewhere.locator(`#decision-${train}`).count(), 1);
+  assert.equal(await card.getByLabel("Answer").inputValue(), "The 7:40");
+});
+
+test("a late reread after a conflict keeps another decision's unconfirmed answer and shows the conflicted one once", async (t, browser) => {
+  const { f, page } = await signedInPage(t, browser);
+  const [, train, day] = await askedThree(f, page);
+  assert.ok(train && day);
+  const { threadId } = f.db.prepare("SELECT threadId FROM tasks").get() as {
+    threadId: string;
+  };
+  await page.getByRole("link", { name: "Today" }).click();
+
+  // The day's answer cannot be confirmed, so its card holds it for Retry.
+  const dayCard = page.locator(`#decision-${day}`);
+  await dayCard.getByLabel("Answer").fill("Monday");
+  await page.route(`**/decisions/${day}/answer`, (route) => route.abort());
+  await dayCard.getByRole("button", { name: "Answer" }).click();
+  await dayCard.getByRole("button", { name: "Retry answer" }).waitFor();
+
+  // The train conflicts, and its reread of the thread waits at the gate.
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let held = false;
+  await page.route(`**/threads/${threadId}`, async (route) => {
+    held = true;
+    await gate;
+    await route.fallback();
+  });
+  const trainCard = page.locator(`#decision-${train}`);
+  await trainCard.getByLabel("Answer").fill("The 9:15");
+  await answerElsewhere(f, train, "The 7:40");
+  await trainCard.getByRole("button", { name: "Answer" }).click();
+  await until(() => held);
+  release();
+  await page
+    .locator(".decision-elsewhere")
+    .getByText("Already answered elsewhere: Q1 · The 7:40.")
+    .waitFor();
+  assert.equal(await trainCard.count(), 1);
+  assert.equal(await dayCard.getByLabel("Answer").inputValue(), "Monday");
+  await dayCard.getByRole("button", { name: "Retry answer" }).waitFor();
+});
+
+test("a decision withdrawn elsewhere shows once, even when Today's refresh fails", async (t, browser) => {
+  const { f, page } = await signedInPage(t, browser);
+  await page.getByRole("link", { name: "New thread" }).click();
+  await page.getByLabel("Message").fill("Plan the trip");
+  await page.getByRole("button", { name: "Send" }).click();
+  await until(() => f.runtime.turns === 1);
+  // A native question is withdrawn when the turn that asked it ends.
+  void f.runtime.native(1, [
+    {
+      id: "seat",
+      header: "Seat",
+      question: "Window or aisle?",
+      isOther: false,
+      isSecret: false,
+      options: [{ label: "Window", description: "Sit by the window" }],
+    },
+  ]);
+  await page.getByRole("link", { name: "Today" }).click();
+  const decisions = page.locator(".decision-list > li");
+  await until(async () => (await decisions.count()) === 1);
+  const { id, taskId } = f.db
+    .prepare("SELECT id, taskId FROM questions")
+    .get() as { id: string; taskId: string };
+  const reads = await failToday(page);
+  f.runtime.reply(1, "Never mind the seat.");
+  await untilTaskWorkSettles(f, taskId);
+
+  const card = page.locator(`#decision-${id}`);
+  await card.getByRole("button", { name: "Dismiss" }).click();
+  const elsewhere = page.locator(".decision-elsewhere");
+  await elsewhere.getByText("Already withdrawn elsewhere.").waitFor();
+  await untilTodayFails(reads);
+  assert.equal(await card.count(), 1);
+  assert.equal(await elsewhere.locator(`#decision-${id}`).count(), 1);
+  await page.getByText("Nothing to decide.").waitFor();
+});
