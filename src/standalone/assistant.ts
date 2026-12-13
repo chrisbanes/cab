@@ -15,11 +15,18 @@ import { builtInProject } from "../core/project-names.js";
 import type { Database } from "../core/store.js";
 import {
   assistantApiVersion,
+  assistantTextLimit,
   assistantThreadResponseSchema,
   assistantThreadStartSchema,
   type AssistantThreadResponse,
 } from "../operator/assistant-contracts.js";
+import { sanitizeConversationText } from "./conversation-history.js";
 import { OperatorApiError } from "./operator-api.js";
+
+/** The task's current redaction exclusions, or undefined when they cannot be prepared safely. */
+export type TaskExclusions = (
+  taskId: string,
+) => Promise<readonly string[] | undefined>;
 
 /**
  * The operations behind assistant API v1: start a subject thread, read it, and record each
@@ -38,12 +45,13 @@ export class Assistant {
   /**
    * Starts a thread with one task in the built-in project. The command id keys the task's
    * creation and the thread records in one transaction, so a replay returns the same thread
-   * and a crash leaves either everything or nothing.
+   * and a crash leaves either everything or nothing. Every write happens before the first
+   * await, so callers check authority immediately before calling.
    */
-  start(input: unknown): {
-    created: boolean;
-    response: AssistantThreadResponse;
-  } {
+  async start(
+    input: unknown,
+    exclusions: TaskExclusions,
+  ): Promise<{ created: boolean; response: AssistantThreadResponse }> {
     const { commandId, text } = assistantThreadStartSchema.parse(input);
     const payloadHash = createHash("sha256")
       .update(JSON.stringify({ text }))
@@ -52,7 +60,10 @@ export class Assistant {
     if (prior) {
       if (prior.payloadHash !== payloadHash)
         throw new OperatorApiError(409, "conflict");
-      return { created: false, response: this.read(prior.subjectThreadId) };
+      return {
+        created: false,
+        response: await this.read(prior.subjectThreadId, exclusions),
+      };
     }
     const subjectThreadId = randomUUID(),
       taskId = randomUUID(),
@@ -93,20 +104,42 @@ export class Assistant {
         );
       throw error;
     }
-    return { created: true, response: this.read(subjectThreadId) };
+    return {
+      created: true,
+      response: await this.read(subjectThreadId, exclusions),
+    };
   }
 
-  read(subjectThreadId: string): AssistantThreadResponse {
+  /** Reads a thread without writing; message text is redacted with current exclusions. */
+  async read(
+    subjectThreadId: string,
+    exclusions: TaskExclusions,
+  ): Promise<AssistantThreadResponse> {
     const thread = this.threads.thread(subjectThreadId);
     if (!thread) throw new OperatorApiError(404, "not-found");
     const taskIds = [...new Set(thread.messages.map((m) => m.taskId))];
-    // A reply whose completion hook did not run (a crash) is recorded on the next read.
-    for (const taskId of taskIds) this.recordReplies(taskId);
-    const current = this.threads.thread(subjectThreadId) ?? thread;
-    return assistantThreadResponseSchema.parse({
+    const excluded = new Map(
+      await Promise.all(
+        taskIds.map(async (id) => [id, await exclusions(id)] as const),
+      ),
+    );
+    const parsed = assistantThreadResponseSchema.safeParse({
       apiVersion: assistantApiVersion,
       thread: {
-        ...current,
+        ...thread,
+        messages: thread.messages.map((message) => {
+          const values = excluded.get(message.taskId);
+          const text =
+            values && sanitizeConversationText(message.text ?? "", values);
+          // Withheld rather than cut: a cut could split a redaction or misquote the agent.
+          return {
+            ...message,
+            text:
+              text !== undefined && text.length <= assistantTextLimit
+                ? text
+                : null,
+          };
+        }),
         tasks: taskIds.map((taskId) => {
           const runs = this.runs(taskId);
           const task = this.db
@@ -125,28 +158,36 @@ export class Assistant {
         }),
       },
     });
+    // Not a ZodError: a response that fails its own contract is a service fault, not bad input.
+    if (!parsed.success) throw new Error("Assistant thread failed validation");
+    return parsed.data;
   }
 
-  /** Records the final captured agent text of each finished run of the task, once per run. */
-  recordReplies(taskId: string): void {
-    for (const run of this.runs(taskId)) {
-      if (run.status !== "done" || this.threads.replied(run.id)) continue;
-      const item = this.db
-        .prepare(
-          "SELECT text FROM conversation_history_items WHERE workId = ? AND lifecycle = 'completed' ORDER BY sequence DESC LIMIT 1",
-        )
-        .get(run.id) as { text: string } | undefined;
-      if (item)
-        this.threads.recordReply({ taskId, runId: run.id, text: item.text });
-    }
-  }
-
-  /** The completion hook: records the reply when the finished run belongs to a thread's task. */
+  /** The completion hook: records a finished run's reply when a thread holds its task. */
   runFinished(workId: string): void {
     const binding = this.db
       .prepare("SELECT taskId FROM task_execution_bindings WHERE workId = ?")
       .get(workId) as { taskId: string } | undefined;
-    if (binding) this.recordReplies(binding.taskId);
+    if (binding && this.threads.holds(binding.taskId))
+      this.recordReply(binding.taskId, workId);
+  }
+
+  /** Startup recovery: records replies a crash kept the completion hook from recording. */
+  recoverReplies(): void {
+    for (const taskId of this.threads.taskIds())
+      for (const run of this.runs(taskId))
+        if (run.status === "done") this.recordReply(taskId, run.id);
+  }
+
+  /** Records the run's final captured agent text once, if it captured any. */
+  private recordReply(taskId: string, runId: string): void {
+    if (this.threads.replied(runId)) return;
+    const item = this.db
+      .prepare(
+        "SELECT text FROM conversation_history_items WHERE workId = ? AND lifecycle = 'completed' ORDER BY sequence DESC LIMIT 1",
+      )
+      .get(runId) as { text: string } | undefined;
+    if (item) this.threads.recordReply({ taskId, runId, text: item.text });
   }
 
   private runs(taskId: string) {

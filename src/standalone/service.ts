@@ -1974,6 +1974,11 @@ export class StandaloneService {
       // Boot-time failures begin their schedule only now that attempts can be admitted.
       for (const harness of [...this.runtimeUnavailableSince.keys()])
         this.armRuntimeRestart(harness);
+      try {
+        this.assistantOperations?.recoverReplies();
+      } catch {
+        // Recovery runs again at the next start; it cannot block startup.
+      }
       scheduler.start();
       heldTurns?.start();
       await this.wakeScheduler();
@@ -11813,7 +11818,7 @@ export class StandaloneService {
         try {
           this.assistantOperations?.runFinished(request.workId);
         } catch {
-          // A thread read records a reply this misses; it cannot change execution.
+          // Startup recovery records a reply this misses; it cannot change execution.
         }
         if (turnCapture?.comparison) this.finishTurnCapture(turnCapture);
         this.lastCompletedWorkId.set(harness, request.workId);

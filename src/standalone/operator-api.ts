@@ -815,7 +815,14 @@ export class OperatorApi {
   }
   /** Assistant API v1 operations; the HTTP layer enforces session and credential authority first. */
   assistant() {
-    return this.service.assistant();
+    const assistant = this.service.assistant();
+    // The same current exclusions a task read applies to its prose.
+    const exclusions = (taskId: string) =>
+      this.exclusions(String(this.requireTask(taskId).projectId), taskId);
+    return {
+      start: (input: unknown) => assistant.start(input, exclusions),
+      read: (threadId: string) => assistant.read(threadId, exclusions),
+    };
   }
   private domain() {
     return this.service.domain();

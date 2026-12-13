@@ -6,6 +6,9 @@ export const assistantApiPrefix = "/api/assistant/v1";
 /** The task outcome limit, which carries the message text unchanged. */
 export const assistantMessageLimit = 16000;
 
+/** The longest message text a read shows; a longer redacted text is withheld. */
+export const assistantTextLimit = 65536;
+
 const uuid = z.string().uuid();
 const timestamp = z.number().int().nonnegative().safe();
 
@@ -32,8 +35,8 @@ export const assistantMessageSchema = z
   .object({
     id: uuid,
     author: z.enum(["operator", "agent"]),
-    // An agent reply is captured history, bounded at 64 KiB.
-    text: z.string().max(65536),
+    /** Redacted at read time; null when it cannot be shown safely or exceeds the limit. */
+    text: z.string().max(assistantTextLimit).nullable(),
     createdAt: timestamp,
     taskId: uuid,
     runId: z.string().min(1).max(512).nullable(),

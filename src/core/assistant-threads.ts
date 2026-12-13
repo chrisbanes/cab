@@ -112,6 +112,22 @@ export class AssistantThreadStore {
       );
   }
 
+  /** Whether a thread holds the task; an indexed lookup. */
+  holds(taskId: string): boolean {
+    return !!this.db
+      .prepare("SELECT 1 FROM assistant_messages WHERE taskId = ? LIMIT 1")
+      .get(taskId);
+  }
+
+  /** Every task a thread holds. */
+  taskIds(): string[] {
+    return (
+      this.db
+        .prepare("SELECT DISTINCT taskId FROM assistant_messages")
+        .all() as { taskId: string }[]
+    ).map((row) => row.taskId);
+  }
+
   /** Whether a run's reply is already on record. */
   replied(runId: string): boolean {
     return !!this.db

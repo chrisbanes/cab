@@ -854,7 +854,11 @@ export class LocalOperatorHttp {
           return true;
         }
         if (path === ASSISTANT_THREADS) {
-          const started = web.api.assistant().start(body);
+          const started = await web.api.assistant().start(body);
+          if (!this.currentSession(session, context)) {
+            deny(401, "unauthenticated");
+            return true;
+          }
           json(started.created ? 201 : 200, started.response);
           return true;
         }
@@ -1062,7 +1066,12 @@ export class LocalOperatorHttp {
           z.object({}).strict().parse(body);
           data = await web.api.refreshSources();
         } else if (path === ASSISTANT_THREADS) {
-          const started = web.api.assistant().start(body);
+          // The body upload can outlast the credential; check it again just before writing.
+          if (!verify()) {
+            deny(401, "credential-invalid");
+            return;
+          }
+          const started = await web.api.assistant().start(body);
           if (!verify()) {
             deny(401, "credential-invalid");
             return;

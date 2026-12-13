@@ -276,3 +276,146 @@ test("a database from before subject threads gains them on start and keeps its p
   });
   assert.equal(created.status, 201);
 });
+
+/** Starts a thread whose task runs once and replies `reply`, leaving the project paused. */
+async function repliedThread(
+  setup: Awaited<ReturnType<typeof started>>,
+  text: string,
+  reply: string,
+) {
+  const { fixture, client } = setup;
+  const commandId = randomUUID();
+  const opened = (await thread(await client.post(threads, { commandId, text })))
+    .thread;
+  const taskId = opened.tasks[0]!.id;
+  await until(() => fixture.runtime.turns === 1);
+  pauseBuiltIn(fixture.service);
+  fixture.runtime.reply(1, reply);
+  await untilTaskWorkSettles(fixture.service, taskId);
+  return { commandId, threadId: opened.id, taskId };
+}
+
+test("a reply a crash kept from being recorded is recorded at the next start, never by a read", async (t) => {
+  const setup = await started(t);
+  const { fixture, web, client } = setup;
+  const { threadId } = await repliedThread(
+    setup,
+    "Check the train",
+    "On time.",
+  );
+  const db = databaseOf(fixture.service);
+  const runId = (
+    db
+      .prepare("SELECT runId FROM assistant_messages WHERE author = 'agent'")
+      .get() as { runId: string }
+  ).runId;
+  // As if the service stopped between completing the run and recording its reply.
+  db.prepare("DELETE FROM assistant_messages WHERE author = 'agent'").run();
+  const read = (await thread(await client.get(`${threads}/${threadId}`)))
+    .thread;
+  assert.deepEqual(
+    read.messages.map((m) => m.author),
+    ["operator"],
+  );
+  assert.equal(counts(fixture).messages, 1);
+
+  await web.close();
+  await fixture.reopen();
+  const fresh = await sessionClient(await fixture.startWeb());
+  const recovered = (await thread(await fresh.get(`${threads}/${threadId}`)))
+    .thread;
+  assert.deepEqual(
+    recovered.messages.map((m) => [m.author, m.text, m.runId]),
+    [
+      ["operator", "Check the train", null],
+      ["agent", "On time.", runId],
+    ],
+  );
+});
+
+test("thread reads and replays redact with the current exclusions and withhold what cannot be shown", async (t) => {
+  const setup = await started(t);
+  const { fixture, client } = setup;
+  const secret = "vault code 7731-alpha-quartz";
+  const { commandId, threadId } = await repliedThread(
+    setup,
+    `Open the ${secret}`,
+    `Opened with ${secret}.`,
+  );
+  // The secret becomes private only after both messages were stored.
+  const domain = fixture.service.domain();
+  const profileId = String(domain.project(builtInProject.id).leadProfileId);
+  domain.execute({
+    type: "profile.configure",
+    actor: "operator",
+    key: randomUUID(),
+    profileId,
+    expectedVersion: Number(domain.profile(profileId).version),
+    instructions: secret,
+  });
+  const read = (await thread(await client.get(`${threads}/${threadId}`)))
+    .thread;
+  const replay = (
+    await thread(
+      await client.post(threads, { commandId, text: `Open the ${secret}` }),
+    )
+  ).thread;
+  for (const shown of [read, replay]) {
+    assert.deepEqual(
+      shown.messages.map((m) => m.text),
+      ["Open the [redacted]", "Opened with [redacted]."],
+    );
+  }
+
+  // Text too long to show safely is withheld, not a failed read.
+  databaseOf(fixture.service)
+    .prepare("UPDATE assistant_messages SET text = ? WHERE author = 'agent'")
+    .run("x".repeat(70000));
+  const long = await client.get(`${threads}/${threadId}`);
+  assert.equal(long.status, 200);
+  assert.deepEqual(
+    (await thread(long)).thread.messages.map((m) => m.text),
+    ["Open the [redacted]", null],
+  );
+});
+
+test("a credential revoked while the request body uploads starts nothing", async (t) => {
+  const { fixture, web } = await started(t);
+  const credentials = fixture.service.operatorCredentials();
+  const issued = credentials.issue({ name: "writer", scope: "read-write" });
+  const body = JSON.stringify({ commandId: randomUUID(), text: "Slow upload" });
+  let finish!: () => void;
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode(body.slice(0, 10)));
+      finish = () => {
+        controller.enqueue(new TextEncoder().encode(body.slice(10)));
+        controller.close();
+      };
+    },
+  });
+  const response = fetch(`${web.origin}${threads}`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      authorization: `Bearer ${issued.token}`,
+    },
+    body: stream,
+    duplex: "half",
+  } as RequestInit);
+  // The service has verified the credential and is reading the body.
+  await until(
+    () =>
+      credentials.list().find((c) => c.id === issued.credential.id)
+        ?.lastUsedAt != null,
+  );
+  credentials.revoke(issued.credential.id);
+  finish();
+  const answer = await response;
+  assert.equal(answer.status, 401);
+  assert.equal(
+    ((await answer.json()) as { error: { code: string } }).error.code,
+    "credential-invalid",
+  );
+  assert.deepEqual(counts(fixture), { threads: 0, messages: 0, tasks: 0 });
+});

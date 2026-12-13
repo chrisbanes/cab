@@ -42,6 +42,12 @@ Messages are in thread order. An operator message carries the task it started an
 `null` run; an agent reply carries its task and run. Times are milliseconds since
 the epoch.
 
+Each read redacts message text with the task's current exclusions, as task reads
+do, so a value made private after a message was stored is redacted from then on.
+`text` is `null` when it cannot be shown safely: the exclusions cannot be prepared,
+or the redacted text is longer than 65,536 characters. A read that exceeds the
+installation's redaction limit fails with `503 redaction-limit`.
+
 ## Execution
 
 Starting a thread creates one task in the built-in project through the ordinary
@@ -52,9 +58,9 @@ an enabled default agent the task waits, and the thread shows it as `waiting`.
 
 When a run of a thread's task completes, cab records one agent message holding the
 run's final captured agent text, as redacted by conversation capture. A run replies
-at most once. A read also records a reply that a crash kept the completion from
-recording, so the history never depends on the runtime session surviving a restart.
-A run that captured no text adds no reply.
+at most once. Each service start records any reply that a crash kept the completion
+from recording, so the history never depends on the runtime session surviving a
+restart. Reads never write. A run that captured no text adds no reply.
 
 ## Statuses
 
@@ -80,21 +86,27 @@ Both operations use the operator's existing boundaries:
 - **Browser session.** The signed-in session cookie. `POST` also requires the
   service's `Origin` and the session's `x-csrf-token`.
 - **Operator credential.** `Authorization: Bearer` with a CLI credential: `GET` needs
-  `read` scope and `POST` needs `read-write`.
+  `read` scope and `POST` needs `read-write`. A `POST` checks the credential again
+  after reading the body, just before starting anything.
 
 ## Idempotency
 
 `commandId` keys the start. Resending the same `commandId` and `text` returns the
 recorded thread and creates no thread, message, task or run, including when the
 duplicates arrive together. The same `commandId` with different text is refused with
-`409 conflict`, as is a `commandId` already used for another operator command. The
+`409 conflict`. The `commandId` is also the key of the task's creation in the
+built-in project, so a key already used there by another operator command is refused
+the same way; keys used in other projects are separate. The
 task and the thread records commit in one transaction, so a crash leaves all of
 them or none, and a retry after an unknown outcome is always safe.
 
 The web app stores the message and its `commandId` in the tab's session storage before
 sending. After an unknown outcome it keeps them, makes the message read-only and
-offers Retry with the same `commandId`, including after a reload. A definite refusal
-keeps the text editable under a fresh `commandId`.
+offers Retry with the same `commandId`, including after a reload or a new sign-in,
+and sends nothing it could not store. A refusal of a first attempt keeps the text
+editable under a fresh `commandId`; once an outcome was unknown, only a definite
+refusal (invalid input or a conflict) releases the `commandId`. An answer that arrives
+after leaving the composer settles only its own request and does not navigate.
 
 ## Errors
 
@@ -112,4 +124,6 @@ Errors use the operator API's error body, `{error: {code, message, fieldPaths?}}
 | 409 | `conflict` | A `commandId` reused with a different request |
 | 413 | `body-too-large` | A body over 64 KiB |
 | 415 | `unsupported-media` | A body that is not JSON |
+| 503 | `redaction-limit` | Redaction exclusions past the installation bound |
+| 503 | `unavailable` | A read the service could not complete |
 | 503 | `command-outcome-unknown` | A start whose outcome is unknown; retry with the same `commandId` |
