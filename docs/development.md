@@ -41,7 +41,8 @@ Browser cases are registered with `browserTest` and run in Chromium; the service
 profile skips them, for runs without browser executables. Tests use real SQLite in a
 temporary data directory and a fake agent runtime driven by the test. An
 import-boundary test fails if anything under `assistant/` imports a path outside it.
-After a build, `node scripts/wiki-paths/{sweep,ext}.mjs <context.js URL> <temp dir>` and
+After a build, `node scripts/wiki-paths/sweep.mjs <context.js URL> <temp dir>`,
+`node scripts/wiki-paths/ext.mjs <context.js URL> <temp dir>` and
 `node scripts/wiki-paths/fuzz.mjs <context.js URL> <temp dir> <trees> <seed>` check the
 wiki path rules against the system's own resolution, where `<context.js URL>` is
 `file://` followed by the absolute path of `dist/assistant/server/context.js`.
