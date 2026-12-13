@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type {
-  QuestionAnswers,
-  QuestionForm,
+import {
+  canSupplyCustomText,
+  type QuestionAnswers,
+  type QuestionForm,
 } from "../../src/core/question-forms.js";
 import type {
   AssistantDecision,
@@ -71,8 +72,13 @@ export function DecisionCard({
   /** Today links each decision to its place in the thread. */
   threadLink?: boolean;
 }) {
+  // A settled decision shows what was recorded, never the form's preselection.
   const [answers, setAnswers] = useState<QuestionAnswers>(() =>
-    decision.form ? initialAnswers(decision.form) : {},
+    decision.status !== "open"
+      ? (decision.answers ?? {})
+      : decision.form
+        ? initialAnswers(decision.form)
+        : {},
   );
   const [sending, setSending] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -301,15 +307,18 @@ function Question({
               aria-describedby={
                 option.description ? `${optionId}-consequence` : undefined
               }
+              // One choice: an option and Other text exclude each other, as on the task page.
               onChange={(event) =>
-                onChange({
-                  ...answer,
-                  optionIds: multiple
-                    ? event.target.checked
-                      ? [...answer.optionIds, option.id]
-                      : answer.optionIds.filter((x) => x !== option.id)
-                    : [option.id],
-                })
+                onChange(
+                  multiple
+                    ? {
+                        ...answer,
+                        optionIds: event.target.checked
+                          ? [...answer.optionIds, option.id]
+                          : answer.optionIds.filter((x) => x !== option.id),
+                      }
+                    : { optionIds: [option.id], text: "" },
+                )
               }
             />
             <label htmlFor={optionId} className="body">
@@ -329,7 +338,7 @@ function Question({
           </div>
         );
       })}
-      {q.customAllowed && (
+      {canSupplyCustomText(q) && (
         <label className="field body" htmlFor={`${id}-other`}>
           Other
           <Textarea
@@ -339,7 +348,10 @@ function Question({
             disabled={disabled}
             maxLength={q.maxLength}
             onChange={(event) =>
-              onChange({ ...answer, text: event.target.value })
+              onChange({
+                optionIds: multiple ? answer.optionIds : [],
+                text: event.target.value,
+              })
             }
           />
         </label>
@@ -395,6 +407,8 @@ export function Today({
   const focused = useRef<string | null>(null);
   const shown = useRef<string[]>([]);
   const settledNote = useRef<string | null>(null);
+  // A decision another client settled first, shown with its accepted answer.
+  const [elsewhere, setElsewhere] = useState<AssistantDecision | null>(null);
   useEffect(() => {
     const timer = setInterval(() => void poll(), pollMs);
     return () => clearInterval(timer);
@@ -444,15 +458,29 @@ export function Today({
         >
           Decisions
         </h2>
-        {!today ? (
+        {!today && (
           <ResourceStatus
             state={state}
             retry={() => void refresh()}
             label="Decisions"
           />
-        ) : today.decisions.length === 0 ? (
+        )}
+        {elsewhere && (
+          <div className="decision-elsewhere">
+            <p className="body">{settledElsewhereNote(elsewhere)}</p>
+            <DecisionCard
+              decision={elsewhere}
+              client={client}
+              session={session}
+              threadLink
+              onSettled={() => void refresh()}
+            />
+          </div>
+        )}
+        {today && today.decisions.length === 0 && (
           <p className="body muted">Nothing to decide.</p>
-        ) : (
+        )}
+        {today && today.decisions.length > 0 && (
           <ul className="decision-list">
             {today.decisions.map((decision) => (
               <li key={`${decision.id}:${decision.revision}`}>
@@ -461,13 +489,24 @@ export function Today({
                   client={client}
                   session={session}
                   threadLink
-                  onSettled={(_, action) => {
+                  onSettled={async (settled, action) => {
                     settledNote.current =
                       action === "answered"
                         ? "Answer recorded."
                         : action === "dismissed"
                           ? "Decision dismissed."
-                          : "Already answered or dismissed elsewhere.";
+                          : null;
+                    if (action === "conflict") {
+                      const current = (
+                        await client
+                          .readThread(settled.threadId)
+                          .catch(() => null)
+                      )?.thread.decisions.find((d) => d.id === settled.id);
+                      if (current && current.status !== "open") {
+                        setElsewhere(current);
+                        settledNote.current = settledElsewhereNote(current);
+                      }
+                    }
                     void refresh();
                   }}
                 />
@@ -498,4 +537,15 @@ export function Today({
       </section>
     </div>
   );
+}
+
+/** What another client did with a decision first, with the answer it recorded. */
+export function settledElsewhereNote(decision: AssistantDecision): string {
+  const recorded =
+    decision.form && decision.answers
+      ? answerSummary(decision.form, decision.answers).lines.join("; ")
+      : "";
+  return `Already ${statusLabels[decision.status].label.toLowerCase()} elsewhere${
+    recorded ? `: ${recorded}` : ""
+  }.`;
 }

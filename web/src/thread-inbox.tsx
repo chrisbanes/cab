@@ -49,13 +49,11 @@ export function ThreadInbox({
           <a className="body" href={`/threads/${row.threadId}`}>
             {row.title}
           </a>
-          {row.openDecisions > 0 && (
-            <StatusBadge tone="warning">
-              {row.openDecisions === 1
-                ? "1 decision"
-                : `${row.openDecisions} decisions`}
-            </StatusBadge>
-          )}
+          <StatusBadge tone={row.openDecisions > 0 ? "warning" : "neutral"}>
+            {row.openDecisions === 1
+              ? "1 decision"
+              : `${row.openDecisions} decisions`}
+          </StatusBadge>
           <span className="metadata muted">
             {new Date(row.updatedAt).toLocaleString()}
           </span>

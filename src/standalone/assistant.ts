@@ -6,7 +6,6 @@ import {
   assistantDecisionRow,
   assistantDecisionRows,
   assistantDecisionStatus,
-  assistantRevisionParts,
   assistantThreadIds,
   type AssistantDecisionRow,
 } from "../core/assistant-decisions.js";
@@ -23,6 +22,7 @@ import {
   DomainOperationError,
   DomainPolicyError,
 } from "../core/domain-errors.js";
+import { materialDigest } from "../core/delivery.js";
 import { InboxLifecycle } from "../core/inbox-lifecycle.js";
 import { builtInProject } from "../core/project-names.js";
 import {
@@ -236,6 +236,7 @@ export class Assistant {
     access: AssistantAccess,
   ): Promise<AssistantDecision[]> {
     const asked = assistantDecisionRows(this.db, subjectThreadId);
+    if (!asked.length) return [];
     const shown = await Promise.all(
       asked.map((row) => access.question(row.taskId, row.id)),
     );
@@ -245,8 +246,9 @@ export class Assistant {
         row,
       ]),
     );
+    const view = access.coordination();
     return asked.map((row, index) =>
-      decision(current.get(row.id) ?? row, shown[index]!),
+      decision(current.get(row.id) ?? row, shown[index]!, view),
     );
   }
 
@@ -318,34 +320,41 @@ export class Assistant {
   }
 
   /**
-   * Answers an open decision through its question's coordination command, which keys the
-   * answer by `commandId` and checks its revision. A replay returns the decision as recorded.
+   * Answers an open decision through its question's coordination command. `authorized` checks
+   * the caller's authority again just before the write. A replay returns the decision as it
+   * now stands.
    */
   async answer(
     decisionId: string,
     input: unknown,
     access: AssistantAccess,
+    authorized: () => void,
   ): Promise<AssistantDecisionResponse> {
-    const { commandId, expectedRevision, answers } =
-      assistantDecisionAnswerSchema.parse(input);
+    const request = assistantDecisionAnswerSchema.parse(input);
     const located = this.located(decisionId);
     const shown = await access.question(located.taskId, located.id);
-    // Nothing awaits from here to the answer's write, so no other answer or dismissal lands between.
-    const row = this.located(decisionId);
-    const replay = this.replay(commandId, answerScopes[shown.source]);
-    if (!replay) {
-      this.requireOpen(row, expectedRevision);
-      // An answer the operator could not see is refused, as on the task page.
-      if (!shown.form) throw new OperatorApiError(403, "forbidden");
-      validateQuestionAnswers(shown.form, answers);
-    }
+    const view = access.coordination();
+    authorized();
+    // Nothing awaits from here to the answer's write, so no other command or revocation lands between.
+    const revisions = this.intend(
+      decisionId,
+      "answer",
+      request,
+      answerScopes[shown.source],
+      view,
+      () => {
+        // An answer the operator could not see is refused, as on the task page.
+        if (!shown.form) throw new OperatorApiError(403, "forbidden");
+        validateQuestionAnswers(shown.form, request.answers);
+      },
+    );
     try {
-      await this.record(access.coordination(), shown.source, {
-        taskId: row.taskId,
-        key: commandId,
-        interactionId: row.id,
-        expectedRevision: assistantRevisionParts(expectedRevision).interaction,
-        answers,
+      await this.record(view, shown.source, {
+        taskId: located.taskId,
+        key: request.commandId,
+        interactionId: decisionId,
+        expectedRevision: revisions.interaction,
+        answers: request.answers,
       });
     } catch (error) {
       throw commandError(error);
@@ -355,25 +364,29 @@ export class Assistant {
 
   /**
    * Dismisses an open decision through its Inbox item: no answer, approval or delivery. The
-   * Inbox command keys it by `commandId`; the question must still be unanswered at the revision.
+   * question must still be unanswered at the revision the command recorded.
    */
   async dismiss(
     decisionId: string,
     input: unknown,
     access: AssistantAccess,
+    authorized: () => void,
   ): Promise<AssistantDecisionResponse> {
-    const { commandId, expectedRevision } =
-      assistantDecisionDismissSchema.parse(input);
-    const row = this.located(decisionId);
-    const replay = this.replay(commandId, "inbox");
-    if (!replay) this.requireOpen(row, expectedRevision);
-    const revisions = assistantRevisionParts(expectedRevision);
+    const request = assistantDecisionDismissSchema.parse(input);
+    authorized();
+    const revisions = this.intend(
+      decisionId,
+      "dismiss",
+      request,
+      "inbox",
+      access.coordination(),
+    );
     try {
       new InboxLifecycle(this.db).command(
         {
           type: "inbox.dismiss",
-          key: commandId,
-          itemId: row.id,
+          key: request.commandId,
+          itemId: decisionId,
           expectedRevision: revisions.lifecycle,
         },
         () => {
@@ -397,20 +410,69 @@ export class Assistant {
     return row;
   }
 
-  /** Whether `commandId` already keyed this command; a key another command used conflicts. */
-  private replay(commandId: string, scope: string): boolean {
-    const held = assistantCommandScopes(this.db, commandId);
-    if (held.some((other) => other !== scope))
+  /**
+   * Binds `commandId` to the whole request before its effect (coding standard 1), and returns
+   * the question and Inbox revisions the effect is sent with: those first recorded, so a replay
+   * resends exactly what the first attempt sent. A changed request under the key, or a key
+   * another command used, conflicts; so does a fresh command on a decision that is not open at
+   * `expectedRevision`.
+   */
+  private intend(
+    decisionId: string,
+    action: "answer" | "dismiss",
+    request: { commandId: string; expectedRevision: number },
+    scope: string,
+    view: CoordinationView,
+    fresh: () => void = () => {},
+  ): { interaction: number; lifecycle: number } {
+    const payloadHash = materialDigest({ decisionId, action, request });
+    const prior = this.db
+      .prepare(
+        "SELECT payloadHash, result FROM coordination_operator_receipts WHERE scope = ? AND commandKey = ?",
+      )
+      .get(intentScope, request.commandId) as
+      | { payloadHash: string; result: string }
+      | undefined;
+    if (prior && prior.payloadHash !== payloadHash)
       throw new OperatorApiError(409, "conflict");
-    return held.length > 0;
-  }
-
-  private requireOpen(row: AssistantDecisionRow, expectedRevision: number) {
+    const held = assistantCommandScopes(this.db, request.commandId).filter(
+      (other) => other !== intentScope,
+    );
+    if (held.some((other) => other !== scope) || (!prior && held.length))
+      throw new OperatorApiError(409, "conflict");
+    if (prior && held.length)
+      return JSON.parse(prior.result) as {
+        interaction: number;
+        lifecycle: number;
+      };
+    // A fresh command, or one whose intent a crash left without its effect, is checked now.
+    const row = this.located(decisionId);
     if (
-      assistantDecisionStatus(row, true) !== "open" ||
-      assistantDecisionRevision(row) !== expectedRevision
+      assistantDecisionStatus(row, askable(row, view)) !== "open" ||
+      assistantDecisionRevision(row) !== request.expectedRevision
     )
       throw new OperatorApiError(409, "conflict");
+    fresh();
+    if (prior)
+      return JSON.parse(prior.result) as {
+        interaction: number;
+        lifecycle: number;
+      };
+    const revisions = {
+      interaction: row.interactionRevision,
+      lifecycle: row.lifecycleRevision,
+    };
+    this.db
+      .prepare(
+        "INSERT INTO coordination_operator_receipts (scope, commandKey, payloadHash, result) VALUES (?, ?, ?, ?)",
+      )
+      .run(
+        intentScope,
+        request.commandId,
+        payloadHash,
+        JSON.stringify(revisions),
+      );
+    return revisions;
   }
 
   /** Starts the answer command for the question's kind; it writes before it first awaits. */
@@ -456,7 +518,11 @@ export class Assistant {
       const shown = await access.question(located.taskId, located.id);
       return validated(assistantDecisionResponseSchema, {
         apiVersion: assistantApiVersion,
-        decision: decision(this.located(decisionId), shown),
+        decision: decision(
+          this.located(decisionId),
+          shown,
+          access.coordination(),
+        ),
       });
     } catch {
       throw new OperatorApiError(503, "command-outcome-unknown");
@@ -502,16 +568,28 @@ export class Assistant {
   }
 }
 
+// The receipt scope that binds a decision command's id to its whole request.
+const intentScope = "assistant-decision";
+
+/**
+ * Whether the question's requesting work can still take an answer, as the task's question read
+ * decides it but regardless of what privacy lets it show. Reads and writes use the same rule.
+ */
+function askable(row: AssistantDecisionRow, view: CoordinationView): boolean {
+  if (row.nativeState !== null) return row.nativeState === "available";
+  return (
+    (row.formState ?? "available") === "available" &&
+    view.ownQuestionEligibility(row.id)
+  );
+}
+
 /** A decision as shown: the question read's redacted form and answers, the row's disposition. */
 function decision(
   row: AssistantDecisionRow,
   shown: QuestionRead["data"],
+  view: CoordinationView,
 ): AssistantDecision {
-  // The question read reports withheld text as unavailable; such a decision can still be dismissed.
-  const status = assistantDecisionStatus(
-    row,
-    shown.status === "pending" || shown.status === "unavailable",
-  );
+  const status = assistantDecisionStatus(row, askable(row, view));
   const first = shown.form?.questions[0];
   return {
     id: row.id,

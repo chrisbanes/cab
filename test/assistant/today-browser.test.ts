@@ -13,6 +13,7 @@ import {
 import { createOperatorFixture } from "../fixtures/operator-web.js";
 import { signIn } from "../fixtures/operator-settings.js";
 import { databaseOf } from "../fixtures/service-internals.js";
+import { OperatorApi } from "../../src/standalone/operator-api.js";
 import { until } from "../fixtures/until.js";
 
 const test = browserSuite("assistant-today");
@@ -68,7 +69,8 @@ async function askedThree(
             label: "Which hotel should I book?",
             description: "Both have rooms on the 14th.",
             required: true,
-            customAllowed: false,
+            customAllowed: true,
+            preselected: ["station"],
             options: [
               {
                 id: "station",
@@ -151,18 +153,34 @@ test("when a decision leaves Today, focus moves to the next, then the previous, 
     .getByText("Decision dismissed. Moved to the next decision.")
     .waitFor();
 
-  // Choose an option and answer the only one left: focus lands on the heading.
+  // One choice: Other text and an option exclude each other. Answer the only one left with
+  // Other text: focus lands on the heading.
   const hotelCard = page.locator(`#decision-${hotel}`);
   await hotelCard.getByText("Books 140 a night, free cancellation.").waitFor();
-  await hotelCard.getByLabel("Harbour Inn").check();
+  const stationOption = hotelCard.getByLabel("Station Hotel"),
+    harbourOption = hotelCard.getByLabel("Harbour Inn"),
+    other = hotelCard.getByLabel("Other");
+  assert.equal(await stationOption.isChecked(), true);
+  await other.fill("The Harbour, late checkout");
+  assert.equal(await stationOption.isChecked(), false);
+  await harbourOption.check();
+  assert.equal(await other.inputValue(), "");
+  await other.fill("The Harbour, late checkout");
+  assert.equal(await harbourOption.isChecked(), false);
   await hotelCard.getByRole("button", { name: "Answer" }).click();
   await until(async () => (await focusedId(page)) === "today-decisions");
   await page.getByText("Answer recorded. No decisions left.").waitFor();
   await page.getByText("Nothing to decide.").waitFor();
 
-  // The thread keeps each question with its disposition.
+  // The thread keeps each question with its disposition, and links its task's page.
   await page.getByRole("link", { name: "Threads" }).click();
+  await page.getByText("0 decisions").waitFor();
   await page.getByRole("link", { name: "Plan the trip" }).click();
+  await page
+    .locator(
+      `.thread-message-status a[href="/tasks/${f.service.turnRequests()[0]?.taskId}"]`,
+    )
+    .waitFor();
   const history = page.locator(".thread-decisions .decision");
   await until(async () => (await history.count()) === 3);
   assert.deepEqual(
@@ -171,7 +189,51 @@ test("when a decision leaves Today, focus moves to the next, then the previous, 
     ),
     ["answered", "answered", "dismissed"],
   );
-  await page.getByText("Recorded answer: Q1 · Harbour Inn").waitFor();
+  // The settled card shows the recorded answer, not the form's preselection.
+  await page
+    .getByText("Recorded answer: Q1 · The Harbour, late checkout")
+    .waitFor();
+  const settled = page.locator(`#decision-${hotel}`);
+  assert.equal(await settled.getByLabel("Station Hotel").isChecked(), false);
+  assert.equal(
+    await settled.getByLabel("Other").inputValue(),
+    "The Harbour, late checkout",
+  );
+});
+
+test("answering a decision another client already answered shows the accepted answer and moves focus on", async (_t, journey) => {
+  const { f, page } = await launch(journey);
+  const [, train, day] = await askedThree(f, page);
+  assert.ok(train && day);
+  // Freshly opened, so Today's poll cannot refresh the stale card before the click.
+  await page.getByRole("link", { name: "Today" }).click();
+  const trainCard = page.locator(`#decision-${train}`);
+  await trainCard.getByLabel("Answer").fill("The 9:15");
+  const revision = (
+    await new OperatorApi(f.service).assistant().today()
+  ).decisions.find((d) => d.id === train)?.revision;
+  assert.ok(revision);
+  await new OperatorApi(f.service).assistant().answer(
+    train,
+    {
+      commandId: crypto.randomUUID(),
+      expectedRevision: revision,
+      answers: { answer: { optionIds: [], text: "The 7:40" } },
+    },
+    () => {},
+  );
+  await trainCard.getByRole("button", { name: "Answer" }).click();
+  await page
+    .locator(".decision-elsewhere")
+    .getByText("Already answered elsewhere: Q1 · The 7:40.")
+    .waitFor();
+  await until(async () => (await focusedId(page)) === `decision-${day}`);
+  assert.equal(
+    await page
+      .locator(".decision-elsewhere .decision")
+      .getAttribute("data-status"),
+    "answered",
+  );
 });
 
 test("a thread link opens and focuses the exact decision without answering it", async (_t, journey) => {

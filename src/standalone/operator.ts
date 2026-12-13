@@ -69,13 +69,18 @@ const PUSH_ACTION =
 const ASSISTANT_THREADS = "/api/assistant/v1/threads";
 const ASSISTANT_DECISION =
   /^\/api\/assistant\/v1\/decisions\/([^/]+)\/(answer|dismiss)$/;
-/** Answers or dismisses the decision a decision path names. */
-function settleDecision(web: OperatorWebBoundary, path: string, body: unknown) {
+/** Answers or dismisses the decision a decision path names; `authorized` runs just before the write. */
+function settleDecision(
+  web: OperatorWebBoundary,
+  path: string,
+  body: unknown,
+  authorized: () => void,
+) {
   const [, id = "", action] = ASSISTANT_DECISION.exec(path) ?? [];
   const decisionId = decodeSegment(id) ?? "";
   return action === "answer"
-    ? web.api.assistant().answer(decisionId, body)
-    : web.api.assistant().dismiss(decisionId, body);
+    ? web.api.assistant().answer(decisionId, body, authorized)
+    : web.api.assistant().dismiss(decisionId, body, authorized);
 }
 const MAX_JSON_BYTES = 64 * 1024;
 const RESPONSE_HEADERS = {
@@ -874,7 +879,10 @@ export class LocalOperatorHttp {
           return true;
         }
         if (ASSISTANT_DECISION.test(path)) {
-          const settled = await settleDecision(web, path, body);
+          const settled = await settleDecision(web, path, body, () => {
+            if (!this.currentSession(session, context))
+              throw new OperatorApiError(401, "unauthenticated");
+          });
           if (!this.currentSession(session, context)) {
             deny(401, "unauthenticated");
             return true;
@@ -1099,12 +1107,18 @@ export class LocalOperatorHttp {
           writeJson(response, started.created ? 201 : 200, started.response);
           return;
         } else if (ASSISTANT_DECISION.test(path)) {
-          // As for a start: the body upload can outlast the credential.
-          if (!verify()) {
+          // The body upload and the question read can outlast the credential.
+          let revoked = false;
+          try {
+            data = await settleDecision(web, path, body, () => {
+              revoked = !verify();
+              if (revoked) throw new OperatorApiError(401, "unauthenticated");
+            });
+          } catch (error) {
+            if (!revoked) throw error;
             deny(401, "credential-invalid");
             return;
           }
-          data = await settleDecision(web, path, body);
         } else data = await web.api.execute(body);
       } else {
         const artifact = path.match(

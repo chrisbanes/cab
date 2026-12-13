@@ -121,9 +121,12 @@ export function ThreadView({
               ) : (
                 <p className="body thread-message-text">{message.text}</p>
               )}
-              {status && (
+              {status && task && (
                 <p className="thread-message-status">
-                  <StatusBadge tone={status.tone}>{status.label}</StatusBadge>
+                  {/* The task page keeps its approvals and full history. */}
+                  <a href={`/tasks/${task.id}`}>
+                    <StatusBadge tone={status.tone}>{status.label}</StatusBadge>
+                  </a>
                 </p>
               )}
             </li>

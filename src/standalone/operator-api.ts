@@ -830,10 +830,11 @@ export class OperatorApi {
       read: (threadId: string) => assistant.read(threadId, access),
       inbox: () => assistant.inbox(access),
       today: () => assistant.today(access),
-      answer: (decisionId: string, input: unknown) =>
-        assistant.answer(decisionId, input, access),
-      dismiss: (decisionId: string, input: unknown) =>
-        assistant.dismiss(decisionId, input, access),
+      // `authorized` re-checks the caller just before the write.
+      answer: (decisionId: string, input: unknown, authorized: () => void) =>
+        assistant.answer(decisionId, input, access, authorized),
+      dismiss: (decisionId: string, input: unknown, authorized: () => void) =>
+        assistant.dismiss(decisionId, input, access, authorized),
     };
   }
   private domain() {

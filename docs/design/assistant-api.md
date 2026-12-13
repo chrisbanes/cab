@@ -68,7 +68,7 @@ others alone.
 ```ts
 decision = {
   id, threadId, taskId,
-  revision,                           // opaque; changes when the decision is answered, dismissed or otherwise changed
+  revision,                           // opaque and only increases; changes when the decision is answered, dismissed or otherwise changed
   status: "open" | "answered" | "dismissed" | "withdrawn",
   kind: "plain" | "form" | "native",
   question,                           // the question as shown
@@ -80,7 +80,10 @@ decision = {
 
 A decision is `open` while its task is open, its question unanswered and undismissed,
 and its requesting work can still take the answer. It is `withdrawn` when the task
-closes or the question is cancelled or superseded first. An answer and a dismissal
+closes, the question is cancelled or superseded, or its requesting work or native runtime
+can no longer take an answer; a withdrawn decision can be neither answered nor
+dismissed. Restoring a dismissed Inbox item reopens its decision while it is otherwise
+open. An answer and a dismissal
 stay on record after the task closes. `question`, `form` and `answers` are exactly what
 the task's question read shows: `null` when the current exclusions cannot show them
 whole. Such a decision can be dismissed but not answered.
@@ -147,12 +150,15 @@ Every operation uses the operator's existing boundaries:
 ## Idempotency
 
 `commandId` keys each decision command too. Resending the same `commandId` and body
-returns the decision as it now stands, even after it was settled. `409 conflict` has
+returns the decision as it now stands, even after it was settled, including after a
+restart: the service records each `commandId` with a digest of its whole request before
+the answer or dismissal is written. `409 conflict` has
 two causes, and neither records anything: the same `commandId` with a different body,
 or one already used by another answer or dismissal; or an `expectedRevision` that is
 not the decision's current revision, or a decision no longer open. So of two clients
 answering at once only the first is accepted, and no later answer or dismissal
-overwrites it. On a conflict a client rereads the decision: if it is no longer open or
+overwrites it. The service checks the caller's session or credential again just before
+writing. On a conflict a client rereads the decision: if it is no longer open or
 its revision moved, it shows the current disposition and recorded answer; otherwise it
 sends again under a new `commandId`. The web app keeps an unconfirmed decision command
 in memory and offers Retry with the same `commandId`; leaving the page forgets it.
