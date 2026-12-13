@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
+import { test as nodeTest } from "node:test";
 import { chromium, type Browser } from "playwright";
 import { builtInProject } from "../../src/core/project-names.js";
+import { AssistantClient } from "../../web/src/assistant-api.js";
+import { settleDraft } from "../../web/src/thread-composer-state.js";
 import {
   browserSuite,
   type BrowserJourney,
@@ -160,6 +163,37 @@ test("a retry refused for sign-in keeps the unconfirmed request, which replays o
   assert.equal(builtInTasks(f), 1);
 });
 
+test("a first send refused for sign-in after the thread was written keeps the request, which replays once signed in again", async (_t, journey) => {
+  const { f, web, page } = await launch(journey);
+  await page.goto(`${web.origin}/threads/new`);
+  await page.getByLabel("Message").fill("Renew the car insurance");
+  let sent: string | undefined;
+  // The session ends while the service writes the thread, so its answer is sign-in.
+  await page.route("**/api/assistant/v1/threads", async (route) => {
+    sent = route.request().postData() ?? undefined;
+    await route.fetch();
+    await page.context().clearCookies();
+    await route.fulfill({
+      status: 401,
+      json: { error: { code: "unauthenticated", message: "Sign in." } },
+    });
+  });
+  await page.getByRole("button", { name: "Send" }).click();
+  await page.getByRole("heading", { name: "Sign in", exact: true }).waitFor();
+  await page.unroute("**/api/assistant/v1/threads");
+  assert.equal(builtInTasks(f), 1);
+
+  await signIn(page, web, "/threads/new");
+  await page.getByRole("button", { name: "Retry" }).waitFor();
+  const retried = page.waitForRequest("**/api/assistant/v1/threads");
+  await page.getByRole("button", { name: "Retry" }).click();
+  assert.equal((await retried).postData(), sent);
+  await page
+    .getByRole("heading", { name: "Renew the car insurance" })
+    .waitFor();
+  assert.equal(builtInTasks(f), 1);
+});
+
 test("a message this browser cannot keep is not sent", async (_t, journey) => {
   const { f, web, page } = await launch(journey);
   await page.goto(`${web.origin}/threads/new`);
@@ -208,3 +242,52 @@ test("an answer that arrives after leaving the composer neither navigates nor le
   await page.getByRole("button", { name: "Send" }).waitFor();
   assert.equal(await page.getByLabel("Message").inputValue(), "");
 });
+
+nodeTest(
+  "only a refusal that proves nothing was written releases a sent request",
+  () => {
+    const sent = { commandId: crypto.randomUUID(), text: "Plan the trip" };
+    for (const code of [
+      "unauthenticated",
+      "forbidden",
+      "redaction-limit",
+      "command-outcome-unknown",
+      "unavailable",
+    ])
+      assert.deepEqual(settleDraft(sent, { code }).sent, sent, code);
+    for (const code of ["invalid-input", "body-too-large", "conflict"])
+      assert.deepEqual(
+        settleDraft(sent, { code }),
+        { version: 1, text: "Plan the trip" },
+        code,
+      );
+    assert.deepEqual(settleDraft(sent, "recorded"), { version: 1, text: "" });
+  },
+);
+
+nodeTest(
+  "a sign-in refusal from before signing in again leaves the new session alone",
+  async () => {
+    let generation = 0,
+      expired = 0;
+    let answer!: (response: Response) => void;
+    const client = new AssistantClient(
+      (() =>
+        new Promise<Response>((resolve) => (answer = resolve))) as typeof fetch,
+      () => expired++,
+      () => {
+        const captured = generation;
+        return () => captured === generation;
+      },
+    );
+    const read = client.readThread(crypto.randomUUID()).catch(() => null);
+    generation++;
+    answer(Response.json({}, { status: 401 }));
+    await read;
+    assert.equal(expired, 0);
+    const current = client.readThread(crypto.randomUUID()).catch(() => null);
+    answer(Response.json({}, { status: 401 }));
+    await current;
+    assert.equal(expired, 1);
+  },
+);

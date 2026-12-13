@@ -683,8 +683,11 @@ export function App() {
   }, []);
   const client = useMemo(() => new OperatorClient(fetch, expired), [expired]);
   const assistantClient = useMemo(
-    () => new AssistantClient(fetch, expired),
-    [expired],
+    () =>
+      new AssistantClient(fetch, expired, () =>
+        client.captureAuthenticationScope(),
+      ),
+    [client, expired],
   );
   const [threadTitle, setThreadTitle] = useState<string | null>(null);
   clientRef.current = client;

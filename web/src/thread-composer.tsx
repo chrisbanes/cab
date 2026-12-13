@@ -72,7 +72,7 @@ export function ThreadComposer({
     setDraft({ version: 1, text: request.text, sent: request });
     setSending(true);
     setRefusal(null);
-    let result: Parameters<typeof settleDraft>[2];
+    let result: Parameters<typeof settleDraft>[1];
     let thread: AssistantThreadResponse["thread"] | undefined;
     try {
       thread = (await client.startThread(request, session.csrfToken)).thread;
@@ -80,13 +80,13 @@ export function ThreadComposer({
     } catch (error) {
       result =
         error instanceof ClientError
-          ? { status: error.status, code: error.code }
-          : { status: 503, code: "command-outcome-unknown" };
+          ? { code: error.code }
+          : { code: "command-outcome-unknown" };
     }
     if (mounted.current) setSending(false);
     // A late answer settles only its own request, and only a mounted composer reacts.
     if (loadDraft(storage).sent?.commandId !== request.commandId) return;
-    const next = settleDraft(request, unknown, result);
+    const next = settleDraft(request, result);
     saveDraft(storage, next);
     if (!mounted.current) return;
     setDraft(next);

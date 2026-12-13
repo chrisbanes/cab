@@ -12,6 +12,9 @@ export class AssistantClient {
   constructor(
     private readonly fetcher: typeof fetch = fetch,
     private readonly expired: () => void = () => {},
+    /** The shared sign-in generation: a 401 from an earlier one must not end the current. */
+    private readonly authenticationScope: () => () => boolean = () => () =>
+      true,
   ) {}
 
   startThread(input: AssistantThreadStart, csrfToken: string) {
@@ -39,6 +42,7 @@ export class AssistantClient {
     // Without a response or a valid one, a POST may have taken effect.
     const unknown =
       init.method === "POST" ? "command-outcome-unknown" : "unavailable";
+    const isCurrentAuthentication = this.authenticationScope();
     let response: Response;
     try {
       // Called unbound: window.fetch refuses another `this`.
@@ -52,7 +56,7 @@ export class AssistantClient {
       throw new ClientError(unknown, 503);
     }
     if (response.status === 401) {
-      this.expired();
+      if (isCurrentAuthentication()) this.expired();
       throw new ClientError("unauthenticated", 401);
     }
     let body: unknown;

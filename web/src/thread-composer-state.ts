@@ -1,6 +1,4 @@
 import { z } from "zod";
-import type { CommandState } from "./api.js";
-import { isDefiniteRefusal } from "./command-lifecycle.js";
 
 export const threadComposerStorageKey = "cab.assistant.thread-composer.v1";
 
@@ -60,25 +58,28 @@ export function nextRequest(draft: ThreadDraft, newId: () => string) {
 }
 
 /**
- * The draft after the service answers a request. Recorded clears it. A refusal of a first
- * attempt keeps the text for a fresh command. Once an attempt's outcome was unknown, only a
- * definite refusal releases its command, as `CommandLifecycle` settles: a sign-in or other
- * refusal of a replay says nothing about the first attempt.
+ * Refusals the service gives before it writes, which alone prove no thread was started. Any
+ * other answer, sign-in and forbidden included, may follow a commit: the session is checked
+ * again after the thread is written, and a thread written but not shown is outcome-unknown.
+ */
+const noCommitCodes = new Set([
+  "invalid-input",
+  "body-too-large",
+  "unsupported-media",
+  "conflict",
+]);
+
+/**
+ * The draft after the service answers a request. Recorded clears it; a refusal that proves
+ * nothing was written keeps the text for a fresh command; anything else keeps the request,
+ * so a retry replays it and can never start a second thread.
  */
 export function settleDraft(
   sent: { commandId: string; text: string },
-  wasUnknown: boolean,
-  result: "recorded" | { status: number; code: string },
+  result: "recorded" | { code: string },
 ): ThreadDraft {
   if (result === "recorded") return { version: 1, text: "" };
-  const unknown =
-    result.code === "command-outcome-unknown" || result.code === "unavailable";
-  // isDefiniteRefusal reads only the state and the code.
-  const definite = isDefiniteRefusal({
-    state: result.status === 409 ? "conflict" : "rejected",
-    code: result.code,
-  } as CommandState);
-  return unknown || (wasUnknown && !definite)
-    ? { version: 1, text: sent.text, sent }
-    : { version: 1, text: sent.text };
+  return noCommitCodes.has(result.code)
+    ? { version: 1, text: sent.text }
+    : { version: 1, text: sent.text, sent };
 }

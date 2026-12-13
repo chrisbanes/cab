@@ -32,7 +32,7 @@ Both return `{apiVersion: 1, thread}`:
 
 ```ts
 thread = {
-  id, title, createdAt,               // title: the first non-empty line, at most 120 characters
+  id, title, createdAt,               // title: the first message's first non-empty line, at most 120 characters
   messages: [{ id, author: "operator" | "agent", text, createdAt, taskId, runId }],
   tasks: [{ id, status, runs: [{ id, status }] }],
 }
@@ -45,8 +45,11 @@ the epoch.
 Each read redacts message text with the task's current exclusions, as task reads
 do, so a value made private after a message was stored is redacted from then on.
 `text` is `null` when it cannot be shown safely: the exclusions cannot be prepared,
-or the redacted text is longer than 65,536 characters. A read that exceeds the
-installation's redaction limit fails with `503 redaction-limit`.
+or the redacted text is longer than 65,536 characters. The title comes from the first
+message as shown, so it is redacted the same way, and is `Untitled thread` when that
+message is withheld. A read that exceeds the installation's redaction limit fails with
+`503 redaction-limit`. A start that recorded its thread but cannot show it answers
+`503 command-outcome-unknown` instead, so a client keeps the `commandId`.
 
 ## Execution
 
@@ -103,9 +106,12 @@ them or none, and a retry after an unknown outcome is always safe.
 The web app stores the message and its `commandId` in the tab's session storage before
 sending. After an unknown outcome it keeps them, makes the message read-only and
 offers Retry with the same `commandId`, including after a reload or a new sign-in,
-and sends nothing it could not store. A refusal of a first attempt keeps the text
-editable under a fresh `commandId`; once an outcome was unknown, only a definite
-refusal (invalid input or a conflict) releases the `commandId`. An answer that arrives
+and sends nothing it could not store. Only a refusal given before anything is written
+(invalid input, a body too large or not JSON, or a conflict) releases the `commandId`
+and keeps the text editable under a fresh one. Any other answer keeps the request,
+including a sign-in refusal: the session is checked again after the thread is written,
+so a `401` can follow a recorded start. A sign-in refusal of a request sent before
+signing in again does not end the new session. An answer that arrives
 after leaving the composer settles only its own request and does not navigate.
 
 ## Errors

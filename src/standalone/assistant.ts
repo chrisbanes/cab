@@ -62,7 +62,7 @@ export class Assistant {
         throw new OperatorApiError(409, "conflict");
       return {
         created: false,
-        response: await this.read(prior.subjectThreadId, exclusions),
+        response: await this.shown(prior.subjectThreadId, exclusions),
       };
     }
     const subjectThreadId = randomUUID(),
@@ -106,8 +106,17 @@ export class Assistant {
     }
     return {
       created: true,
-      response: await this.read(subjectThreadId, exclusions),
+      response: await this.shown(subjectThreadId, exclusions),
     };
+  }
+
+  /** A committed thread's response; failing to show it says nothing about the commit. */
+  private async shown(subjectThreadId: string, exclusions: TaskExclusions) {
+    try {
+      return await this.read(subjectThreadId, exclusions);
+    } catch {
+      throw new OperatorApiError(503, "command-outcome-unknown");
+    }
   }
 
   /** Reads a thread without writing; message text is redacted with current exclusions. */
@@ -123,23 +132,25 @@ export class Assistant {
         taskIds.map(async (id) => [id, await exclusions(id)] as const),
       ),
     );
+    const messages = thread.messages.map((message) => {
+      const values = excluded.get(message.taskId);
+      const text =
+        values && sanitizeConversationText(message.text ?? "", values);
+      // Withheld rather than cut: a cut could split a redaction or misquote the agent.
+      return {
+        ...message,
+        text:
+          text !== undefined && text.length <= assistantTextLimit ? text : null,
+      };
+    });
+    // The stored title predates current exclusions, so the shown one comes from the shown text.
+    const first = messages.find((m) => m.author === "operator")?.text;
     const parsed = assistantThreadResponseSchema.safeParse({
       apiVersion: assistantApiVersion,
       thread: {
         ...thread,
-        messages: thread.messages.map((message) => {
-          const values = excluded.get(message.taskId);
-          const text =
-            values && sanitizeConversationText(message.text ?? "", values);
-          // Withheld rather than cut: a cut could split a redaction or misquote the agent.
-          return {
-            ...message,
-            text:
-              text !== undefined && text.length <= assistantTextLimit
-                ? text
-                : null,
-          };
-        }),
+        title: first ? assistantThreadTitle(first) : "Untitled thread",
+        messages,
         tasks: taskIds.map((taskId) => {
           const runs = this.runs(taskId);
           const task = this.db

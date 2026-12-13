@@ -6,6 +6,7 @@ import {
   assistantThreadResponseSchema,
   type AssistantThreadResponse,
 } from "../../src/operator/assistant-contracts.js";
+import { OperatorApiError } from "../../src/standalone/operator-api.js";
 import {
   configureBuiltInAgent,
   pauseBuiltIn,
@@ -353,14 +354,16 @@ test("thread reads and replays redact with the current exclusions and withhold w
     expectedVersion: Number(domain.profile(profileId).version),
     instructions: secret,
   });
-  const read = (await thread(await client.get(`${threads}/${threadId}`)))
-    .thread;
-  const replay = (
-    await thread(
-      await client.post(threads, { commandId, text: `Open the ${secret}` }),
-    )
-  ).thread;
-  for (const shown of [read, replay]) {
+  const bodies = [
+    await (await client.get(`${threads}/${threadId}`)).text(),
+    await (
+      await client.post(threads, { commandId, text: `Open the ${secret}` })
+    ).text(),
+  ];
+  for (const body of bodies) {
+    assert.ok(!body.includes(secret), "no part of the response shows it");
+    const shown = assistantThreadResponseSchema.parse(JSON.parse(body)).thread;
+    assert.equal(shown.title, "Open the [redacted]");
     assert.deepEqual(
       shown.messages.map((m) => m.text),
       ["Open the [redacted]", "Opened with [redacted]."],
@@ -377,6 +380,36 @@ test("thread reads and replays redact with the current exclusions and withhold w
     (await thread(long)).thread.messages.map((m) => m.text),
     ["Open the [redacted]", null],
   );
+  // A withheld first message withholds the title it would give.
+  databaseOf(fixture.service)
+    .prepare("UPDATE assistant_messages SET text = ? WHERE author = 'operator'")
+    .run("y".repeat(70000));
+  assert.equal(
+    (await thread(await client.get(`${threads}/${threadId}`))).thread.title,
+    "Untitled thread",
+  );
+});
+
+test("a thread created but not shown answers outcome-unknown, and a replay returns it", async (t) => {
+  const { fixture } = await started(t);
+  const assistant = fixture.service.assistant();
+  const input = { commandId: randomUUID(), text: "Book the table" };
+  const limit = async (): Promise<readonly string[]> => {
+    throw new OperatorApiError(503, "redaction-limit");
+  };
+  for (let attempt = 0; attempt < 2; attempt++)
+    await assert.rejects(
+      assistant.start(input, limit),
+      (error: unknown) =>
+        error instanceof OperatorApiError &&
+        error.status === 503 &&
+        error.code === "command-outcome-unknown",
+    );
+  assert.deepEqual(counts(fixture), { threads: 1, messages: 1, tasks: 1 });
+  const replay = await assistant.start(input, async () => []);
+  assert.equal(replay.created, false);
+  assert.equal(replay.response.thread.title, "Book the table");
+  assert.deepEqual(counts(fixture), { threads: 1, messages: 1, tasks: 1 });
 });
 
 test("a credential revoked while the request body uploads starts nothing", async (t) => {
