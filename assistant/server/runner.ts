@@ -29,6 +29,13 @@ import type {
   TurnOutcome,
 } from "./runtime.js";
 
+/**
+ * A task's plain and form answers its agent is still owed (SQL over `questions`): never
+ * carried, or carried by a run that failed before dispatching it.
+ */
+export const owedAnswers =
+  "kind != 'native' AND status = 'answered' AND (deliveredRunId IS NULL OR deliveredRunId IN (SELECT id FROM runs WHERE state = 'failed' AND dispatchedAt IS NULL))";
+
 export interface RunnerOptions {
   db: Database;
   /** Each task's agent works in `workspaces/<taskId>` under this directory. */
@@ -182,8 +189,7 @@ export class Runner {
         answered = (
           this.db
             .prepare(
-              // Owed: never carried, or carried by a run that failed before dispatching it.
-              "SELECT id, kind, prompt, form, answers FROM questions WHERE taskId = ? AND kind != 'native' AND status = 'answered' AND (deliveredRunId IS NULL OR deliveredRunId IN (SELECT id FROM runs WHERE state = 'failed' AND dispatchedAt IS NULL)) ORDER BY createdAt, rowid",
+              `SELECT id, kind, prompt, form, answers FROM questions WHERE taskId = ? AND ${owedAnswers} ORDER BY createdAt, rowid`,
             )
             .all(taskId) as {
             id: string;

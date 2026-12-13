@@ -38,7 +38,7 @@ import {
   validateQuestionAnswers,
 } from "./questions.js";
 import { intact, sanitizeText } from "./redaction.js";
-import { plainForm, type Runner } from "./runner.js";
+import { owedAnswers, plainForm, type Runner } from "./runner.js";
 
 /** A refusal with its HTTP status and public error code. */
 export class ApiError extends Error {
@@ -229,6 +229,9 @@ export class Assistant {
     authorized: () => void,
   ): Promise<{ created: boolean; response: AssistantThreadResponse }> {
     const request = assistantContextLinkCreateSchema.parse(input);
+    // A link kept for the thread binds to no task.
+    if (request.lifetime === "thread" && request.taskId !== undefined)
+      throw new ApiError(400, "invalid-input");
     const created = this.receipted(
       request.commandId,
       { threadId, action: "link", request },
@@ -242,7 +245,12 @@ export class Assistant {
             "SELECT id FROM tasks WHERE threadId = ? AND state = 'open' ORDER BY createdAt DESC, rowid DESC LIMIT 1",
           )
           .get(threadId) as { id: string } | undefined;
-        if (request.lifetime === "request" && !task)
+        // A request link meant for another task, or with none to bind to, would land elsewhere.
+        if (
+          request.lifetime === "request" &&
+          (!task ||
+            (request.taskId !== undefined && request.taskId !== task.id))
+        )
           throw new ApiError(409, "conflict");
         return this.insertLink(
           threadId,
@@ -400,11 +408,13 @@ export class Assistant {
     const asking = new Set(
       rows.filter((d) => d.status === "open").map((d) => d.row.taskId),
     );
-    // Statuses come from the same synchronous snapshot as the messages: a run that completes
-    // while exclusions are prepared would otherwise read as done without its reply.
+    // Statuses and links come from the same synchronous snapshot as the messages: a run that
+    // completes while exclusions are prepared would otherwise read as done without its reply,
+    // and a link could name a task this read does not show.
     const tasks = taskIds.map((taskId) =>
       this.task(taskId, asking.has(taskId)),
     );
+    const live = liveLinks(this.db, threadId);
     const excluded = new Map(
       await Promise.all(
         taskIds.map(async (id) => [id, await access.exclusions(id)] as const),
@@ -425,7 +435,6 @@ export class Assistant {
     });
     // The stored title predates current exclusions, so the shown one comes from the shown text.
     const first = messages.find((m) => m.author === "operator")?.text;
-    const live = liveLinks(this.db, threadId);
     // Usability follows the line a run would quote, under the lifetime it would use.
     const effective = effectiveLifetimes(live);
     const links = await Promise.all(
@@ -728,12 +737,16 @@ export class Assistant {
     const task = this.db
       .prepare("SELECT state FROM tasks WHERE id = ?")
       .get(taskId) as { state: string } | undefined;
+    const owed = !!this.db
+      .prepare(`SELECT 1 FROM questions WHERE taskId = ? AND ${owedAnswers}`)
+      .get(taskId);
     return {
       id: taskId,
       status: taskStatus(
         task?.state ?? "cancelled",
         runs.map((run) => run.status),
         asking,
+        owed,
         () => this.runner.admissible(),
       ),
       runs,
@@ -879,21 +892,23 @@ function runStatus(state: string): RunStatus {
 
 /**
  * A task's status: closed tasks keep their own state; an open task with an open decision is
- * waiting; otherwise it follows its latest run. With no run it is queued when an agent is
- * configured, otherwise waiting.
+ * waiting; otherwise it follows its latest run. With no run, or with a finished run and an
+ * answer its agent is still owed, it is queued when an agent is configured, otherwise waiting.
  */
 function taskStatus(
   taskState: string,
   runs: readonly RunStatus[],
   asking: boolean,
-  /** Reads the configuration, so it is asked only for an open task with no run. */
+  owed: boolean,
+  /** Reads the configuration, so it is asked only for an open task owed a run. */
   admissible: () => boolean,
 ): TaskStatus {
   if (taskState === "done") return "done";
   if (taskState === "cancelled") return "cancelled";
   if (asking) return "waiting";
   const latest = runs.at(-1);
-  if (latest === undefined) return admissible() ? "queued" : "waiting";
+  if (latest === undefined || (latest === "done" && owed))
+    return admissible() ? "queued" : "waiting";
   return latest;
 }
 

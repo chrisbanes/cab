@@ -226,6 +226,8 @@ export const assistantContextLinkCreateSchema = z
     commandId: uuid,
     threadId: uuid,
     lifetime: assistantContextLifetimeSchema,
+    /** For a request link: the task it is meant for, which must still be the one it binds to. */
+    taskId: uuid.optional(),
   })
   .strict();
 export type AssistantContextLinkCreate = z.infer<

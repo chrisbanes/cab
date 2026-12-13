@@ -32,7 +32,7 @@ and `/api/logout`.
 | `GET /today` | no query | `200` with the open decisions and the reading list |
 | `POST /decisions/{decisionId}/answer` | `{commandId, expectedRevision, answers}` | `200` with the decision |
 | `POST /decisions/{decisionId}/dismiss` | `{commandId, expectedRevision}` | `200` with the decision |
-| `POST /threads/{threadId}/context-links` | `{commandId, threadId, lifetime}` | `201` with the thread; `200` with it on a replay |
+| `POST /threads/{threadId}/context-links` | `{commandId, threadId, lifetime, taskId?}` | `201` with the thread; `200` with it on a replay |
 | `POST /threads/{threadId}/context-links/{linkId}/revoke` | `{commandId}` | `200` with the thread |
 
 `commandId` is a client-chosen UUID. `text` is 1 to 16,000 characters with at least
@@ -119,12 +119,14 @@ the same stored threads and questions as `GET /threads/{threadId}`.
 `answers` uses the decision's form: for each question id, `{optionIds, text}`. A plain
 question has one free-text question, `answer`. An answer to a native question goes to
 the runtime turn waiting for it; a runtime that sends the same request again asks it
-once, and the question first stored for it stands even if the retransmission differs. An answer to a plain or form question reaches the agent as a new run on the task's
-session, which appears in the thread's `tasks[].runs`; answers recorded while a run is in
-flight go in the next run. An answer counts as delivered once its run has handed the
-prompt to the runtime: if that run fails before then (its workspace, the runtime's launch
-or its handshake failed), the answer goes in the next run; if it fails after, the run
-shows `failed` and the answer is not sent again.
+once, and the question first stored for it stands even if the retransmission differs.
+An answer to a plain or form question reaches the agent as a new run, which appears in
+the thread's `tasks[].runs`, on the task's session, or on a new session if the configured
+runtime has changed since; answers recorded while a run is in flight go in the next run.
+An answer counts as delivered once its run has handed the prompt to the runtime: if that
+run fails before then (its workspace, the runtime's launch or its handshake failed), the
+answer goes in the next run; if it fails after, the run shows `failed` and the answer is
+not sent again.
 Dismissal records the disposition only, with no answer or approval, and wakes no agent;
 dismissing a native question releases the waiting turn without an answer.
 
@@ -207,6 +209,12 @@ reference or an instruction in any message grants neither access nor any action.
 
 `POST /threads/{threadId}/context-links` links `threadId` in the body to the thread in
 the path. A `request` link with no open task to bind to is refused with `409 conflict`.
+`taskId` names the task a `request` link is meant for: if that is no longer the task it
+would bind to (the thread's latest open task), it is refused with `409 conflict` and
+nothing is recorded, so a retry after a follow-up never moves it to the new task. The
+digest covers `taskId`. Without it, the link binds to the latest open task as it stands.
+A `thread` link takes no `taskId`: one is refused with `400 invalid-input`. The web app
+sends `taskId` for every `request` link: the thread's latest task as shown.
 Linking a thread already linked the same way returns that link. A thread can be linked
 both for the request and for the thread: each link is listed and removed on its own,
 and runs quote it once, as kept for the thread. `.../revoke` revokes a
@@ -282,8 +290,8 @@ A run is `queued`, `running`, `done` or `failed`.
 
 A task's status is `done` or `cancelled` once closed. An open task with an open
 decision is `waiting` for the operator. Otherwise it follows its latest run, so it is
-`done` once that run is. With no run it is `queued` when an agent is configured and
-`waiting` otherwise. Each task's status is its own: no task's status changes another's.
+`done` once that run is, unless an answer is still owed to its agent. With no run, or
+owed an answer, it is `queued` when an agent is configured and `waiting` otherwise. Each task's status is its own: no task's status changes another's.
 
 ## Storage
 
@@ -366,7 +374,7 @@ Errors use the body `{error: {code, message, fieldPaths?}}`.
 
 | Status | Code | When |
 | --- | --- | --- |
-| 400 | `invalid-input` | A request or query fails validation; a thread linked to itself, by a link or with a message |
+| 400 | `invalid-input` | A request or query fails validation; a thread linked to itself, by a link or with a message; a `thread` link with a `taskId` |
 | 401 | `unauthenticated` | No signed-in session |
 | 401 | `credential-invalid` | A missing, expired or revoked credential |
 | 403 | `forbidden` | A wrong `Origin` or CSRF token |
@@ -374,7 +382,7 @@ Errors use the body `{error: {code, message, fieldPaths?}}`.
 | 403 | `insufficient-scope` | A `read` credential sending any `POST` |
 | 404 | `not-found` | An unknown thread, decision or link, or a context link to an unknown thread |
 | 405 | `method-not-allowed` | Another method on a known path |
-| 409 | `conflict` | A `commandId` reused with a different request; a decision that changed since `expectedRevision` or is no longer open; a `request` link with no open task |
+| 409 | `conflict` | A `commandId` reused with a different request; a decision that changed since `expectedRevision` or is no longer open; a `request` link with no open task, or meant for a task it would no longer bind to |
 | 413 | `body-too-large` | A body over 64 KiB; for `POST /decisions/{decisionId}/answer`, over the structured-answer allowance (256 KiB of answers plus the command fields) |
 | 415 | `unsupported-media` | A body that is not JSON |
 | 503 | `redaction-limit` | Redaction exclusions past the installation bound |

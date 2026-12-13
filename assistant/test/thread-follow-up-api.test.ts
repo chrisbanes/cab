@@ -467,3 +467,123 @@ test("a recovery that fails leaves thread messages refused, and one that succeed
     ],
   );
 });
+
+test("a request link names the task it is for: once a follow-up starts another task, sending it conflicts and records nothing", async (t) => {
+  const f = await createFixture(t);
+  const client = await sessionClient(await f.startWeb());
+  const budget = await shown(
+    await client.post(threads, { commandId: randomUUID(), text: "Budget" }),
+  );
+  const trip = await shown(
+    await client.post(threads, { commandId: randomUUID(), text: "Trip" }),
+  );
+  const [task1] = trip.tasks.map((task) => task.id);
+  const linksOf = `${threads}/${trip.id}/context-links`;
+  const forTask1 = {
+    commandId: randomUUID(),
+    threadId: budget.id,
+    lifetime: "request",
+    taskId: task1,
+  };
+  const linked = await client.post(linksOf, forTask1);
+  assert.equal(linked.status, 201);
+  assert.deepEqual(
+    (await shown(linked)).context.links.map((l) => l.taskId),
+    [task1],
+  );
+  const pending = { ...forTask1, commandId: randomUUID() };
+
+  const followed = await shown(
+    await client.post(messagesOf(trip.id), {
+      commandId: randomUUID(),
+      text: "Flights",
+    }),
+  );
+  const task2 = followed.tasks[1]!.id;
+  const receipts = () =>
+    Number(
+      (
+        f.db.prepare("SELECT count(*) AS n FROM receipts").get() as {
+          n: number;
+        }
+      ).n,
+    );
+  const before = { ...counts(f), receipts: receipts() };
+  // Meant for Task 1, which is no longer the request it would bind to.
+  assert.deepEqual(await code(await client.post(linksOf, pending)), [
+    409,
+    "conflict",
+  ]);
+  // A task of another thread, and a thread link naming a task, are refused too.
+  assert.deepEqual(
+    await code(
+      await client.post(linksOf, {
+        ...pending,
+        commandId: randomUUID(),
+        taskId: budget.tasks[0]!.id,
+      }),
+    ),
+    [409, "conflict"],
+  );
+  assert.deepEqual(
+    await code(
+      await client.post(linksOf, {
+        ...pending,
+        commandId: randomUUID(),
+        lifetime: "thread",
+      }),
+    ),
+    [400, "invalid-input"],
+  );
+  assert.deepEqual({ ...counts(f), receipts: receipts() }, before);
+  // The recorded command replays unchanged, its id reused for Task 2 conflicts, and a new
+  // command meant for Task 2 binds there.
+  assert.equal((await client.post(linksOf, forTask1)).status, 200);
+  assert.deepEqual(
+    await code(await client.post(linksOf, { ...forTask1, taskId: task2 })),
+    [409, "conflict"],
+  );
+  const forTask2 = await shown(
+    await client.post(linksOf, {
+      ...pending,
+      commandId: randomUUID(),
+      taskId: task2,
+    }),
+  );
+  assert.deepEqual(
+    forTask2.context.links.map((l) => l.taskId),
+    [task1, task2],
+  );
+});
+
+test("an answer recorded while no agent is configured keeps its task owed a run, never done", async (t) => {
+  const f = await createFixture(t);
+  const client = await sessionClient(await f.startWeb());
+  const opened = await shown(
+    await client.post(threads, {
+      commandId: randomUUID(),
+      text: "Find a hotel",
+    }),
+  );
+  const taskId = opened.tasks[0]!.id;
+  await until(() => f.runtime.turns === 1);
+  f.runtime.ask(1, { question: "Which area?" });
+  f.runtime.reply(1, "Which area do you prefer?");
+  await untilTaskWorkSettles(f, taskId);
+  const [question] = (await read(client, opened.id)).decisions;
+
+  await f.configure({});
+  const answered = await client.post(
+    `/api/assistant/v1/decisions/${question!.id}/answer`,
+    {
+      commandId: randomUUID(),
+      expectedRevision: question!.revision,
+      answers: { answer: { optionIds: [], text: "Near the river" } },
+    },
+  );
+  assert.equal(answered.status, 200);
+  assert.deepEqual(statuses(await read(client, opened.id)), ["waiting"]);
+  assert.equal(runsOf(f, taskId).length, 1);
+  await f.configure({ agent: { runtime: "claude" } });
+  assert.deepEqual(statuses(await read(client, opened.id)), ["queued"]);
+});

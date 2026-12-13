@@ -8,6 +8,11 @@ import { ClientError } from "./api.js";
 import type { AssistantClient } from "./assistant-api.js";
 import { randomUUID } from "./browser-crypto.js";
 import { Button, StatusBadge } from "./components.js";
+import {
+  addedLink,
+  appliesToNextRequest,
+  nextRequestTask,
+} from "./context-presentation.js";
 import { useResource } from "./resource.js";
 
 const lifetimeLabels: Record<AssistantContextLifetime, string> = {
@@ -28,7 +33,8 @@ const withheldCopy: Record<string, string> = {
 };
 
 const refusalCopy: Record<string, string> = {
-  conflict: "This thread has no open request to add context for.",
+  conflict:
+    "This thread's current request has changed, or none is open. Choose again.",
   "not-found": "That thread no longer exists.",
   "invalid-input": "Choose another thread.",
 };
@@ -44,6 +50,8 @@ type Command =
       commandId: string;
       threadId: string;
       lifetime: AssistantContextLifetime;
+      /** The task a request link is meant for; null for a link kept for the thread. */
+      taskId: string | null;
     }
   | { kind: "revoke"; commandId: string; linkId: string };
 
@@ -76,12 +84,10 @@ export function ThreadContext({
   // A change whose outcome is unknown: Retry resends exactly it, under its own commandId.
   const [unconfirmed, setUnconfirmed] = useState<Command | null>(null);
   const { links, wiki } = thread.context;
-  // A request link binds to the latest task, so only links the next request already has hide
-  // a thread: another task's request link to it does not.
-  const latest = thread.tasks.at(-1)?.id;
+  // Only links the next request already has hide a thread: another task's request link does not.
   const linked = new Set(
     links
-      .filter((link) => link.lifetime === "thread" || link.taskId === latest)
+      .filter((link) => appliesToNextRequest(link, thread))
       .map((link) => link.threadId),
   );
   const taskName = (taskId: string | null) =>
@@ -104,6 +110,7 @@ export function ThreadContext({
                 commandId: command.commandId,
                 threadId: command.threadId,
                 lifetime: command.lifetime,
+                ...(command.taskId ? { taskId: command.taskId } : {}),
               },
               session.csrfToken,
             )
@@ -124,10 +131,7 @@ export function ThreadContext({
           links: context.links.filter((l) => l.id !== command.linkId),
         }));
       else {
-        const added = next.context.links.find(
-          (l) =>
-            l.threadId === command.threadId && l.lifetime === command.lifetime,
-        );
+        const added = addedLink(next.context.links, command);
         onChanged((context) =>
           added && !context.links.some((l) => l.id === added.id)
             ? { ...context, links: [...context.links, added] }
@@ -206,6 +210,8 @@ export function ThreadContext({
             commandId: randomUUID(),
             threadId: target,
             lifetime: keep ? "thread" : "request",
+            // Sent with the request, so a retry never binds it to a later task.
+            taskId: keep ? null : nextRequestTask(thread),
           });
         }}
       >
