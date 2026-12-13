@@ -51,7 +51,7 @@ const runner = (await import(
     allowEmpty: boolean;
   };
   hasBrowserCases(file: string, root?: string): boolean;
-  hasBrowserTestFiles(suite: string, root?: string): boolean;
+  hasTestFiles(suite: string, root?: string): boolean;
   selectTestFiles(
     files: string[],
     options: {
@@ -158,6 +158,7 @@ test("CI options reject ambiguous, empty and incompatible selections", () => {
     ["--allow-empty", "--allow-empty"],
     ["--allow-empty", "--fixture-preflight"],
     ["--allow-empty", "--shard=1/2"],
+    ["--allow-empty", "--browser-files-only"],
   ])
     assert.throws(() => runner.parseTestOptions(args), args.join(" "));
   assert.equal(runner.parseTestOptions(["--shard=3/3"]).shards, 3);
@@ -201,6 +202,8 @@ test("the assistant suite allows an empty selection only when no test could have
     assert.ok(runner.logicalSuites.includes("assistant"));
     assert.deepEqual(select("assistant", { allowEmpty: true }), []);
     assert.throws(() => select("assistant"), /No tests selected/);
+    // CI installs no browser for the assistant lanes until the suite has a test.
+    assert.equal(runner.hasTestFiles("assistant", directory), false);
 
     await writeTests(directory, {
       "test/assistant/reply.test.ts": passingTest,
@@ -208,41 +211,18 @@ test("the assistant suite allows an empty selection only when no test could have
     assert.deepEqual(select("assistant", { allowEmpty: true }), [
       "dist/test/assistant/reply.test.js",
     ]);
+    assert.equal(runner.hasTestFiles("assistant", directory), true);
     assert.ok(select("all").includes("dist/test/assistant/reply.test.js"));
-    // The browser lane has nothing to run, and CI installs no browser, until an assistant
-    // test registers browser cases in code; mentions in comments and literals do not count.
+
+    // The legacy browser lanes select files that mention a helper, aliased imports included.
     await writeTests(directory, {
-      "test/assistant/comment.test.ts": `// browserTest is intentionally absent here.\n/* browserSuite("x") */\n${passingTest}`,
-      "test/assistant/literal.test.ts": `const a = "browserTest(";\nconst b = 'browserSuite';\nconst c = \`\${a} browserTest(\`;\n${passingTest}`,
+      "test/operator/aliased.test.ts": `import { browserTest as test } from "../fixtures/browser-engines.js";\ntest("aliased", () => {});`,
+      "test/operator/plain.test.ts": passingTest,
     });
-    assert.deepEqual(
-      select("assistant", { allowEmpty: true, browserFilesOnly: true }),
-      [],
-    );
-    assert.equal(runner.hasBrowserTestFiles("assistant", directory), false);
-    await writeTests(directory, {
-      "test/assistant/inbox.test.ts": `browserTest("inbox", () => {});`,
-    });
-    assert.deepEqual(
-      select("assistant", { allowEmpty: true, browserFilesOnly: true }),
-      ["dist/test/assistant/inbox.test.js"],
-    );
-    assert.equal(runner.hasBrowserTestFiles("assistant", directory), true);
-    // Aliased helper imports, and helpers used inside a template interpolation, count too.
-    await writeTests(directory, {
-      "test/assistant/thread.test.ts": `import { browserTest as test } from "../fixtures/browser-engines.js";\ntest("thread", () => {});`,
-      "test/assistant/threads.test.ts": `import { browserSuite as suite } from "../fixtures/browser-engines.js";\nsuite("threads", () => {});`,
-      "test/assistant/title.test.ts": `const name = \`\${browserTest("title", () => {})}\`;`,
-    });
-    assert.deepEqual(
-      select("assistant", { allowEmpty: true, browserFilesOnly: true }),
-      [
-        "dist/test/assistant/inbox.test.js",
-        "dist/test/assistant/thread.test.js",
-        "dist/test/assistant/threads.test.js",
-        "dist/test/assistant/title.test.js",
-      ],
-    );
+    assert.deepEqual(select("operator", { browserFilesOnly: true }), [
+      "dist/test/operator/aliased.test.js",
+      "dist/test/operator/view.test.js",
+    ]);
 
     await rm(join(directory, "test/assistant"), { recursive: true });
     await rm(join(directory, "dist/test/assistant"), { recursive: true });
@@ -328,7 +308,6 @@ test("the runner reports an allowed empty assistant selection and the status of 
       {
         suite: "assistant",
         profile: "service",
-        browserFilesOnly: false,
         files: 0,
         allowedEmpty: true,
       },
@@ -349,26 +328,35 @@ test("the runner reports an allowed empty assistant selection and the status of 
     const failing = await run(["--profile=service", "--allow-empty"]);
     assert.notEqual(failing.code, 0, failing.output);
 
-    // A failing browser case registered through an aliased import fails the browser lane.
+    // The browser lane runs the whole suite, so a browser case behind a support helper,
+    // in a test file that names neither helper, still runs and fails there.
     await symlink(
       resolve("dist/test/fixtures"),
       join(directory, "dist/test/fixtures"),
     );
+    const support = `export { browserTest as inBrowser } from "../fixtures/browser-engines.js";\n`;
     await writeTests(directory, {
+      "test/assistant/support.ts": support,
+      "dist/test/assistant/support.js": support,
       "test/assistant/reply.test.ts": passingTest,
-      "test/assistant/thread.test.ts": `import { browserTest as test } from "../fixtures/browser-engines.js"; test("aliased browser case fails", () => { throw Error("assistant browser failure"); });`,
+      "test/assistant/thread.test.ts": `import { inBrowser } from "./support.js"; inBrowser("wrapped browser case", () => { throw Error("assistant browser failure"); });`,
     });
-    const browser = await run([
-      "--profile=chromium",
-      "--browser-files-only",
-      "--allow-empty",
-    ]);
+    const api = await run(["--profile=service", "--allow-empty"]);
+    assert.equal(api.code, 0, api.output);
+    assert.match(api.output, /files=2\n/);
+    assert.match(api.output, /skipped 1\b/);
+    const browser = await run(["--profile=chromium", "--allow-empty"]);
     assert.match(
       browser.output,
-      /suite=assistant profile=chromium shard=1\/1 browser-files-only files=1\n/,
+      /Test selection: suite=assistant profile=chromium shard=1\/1 files=2\n/,
     );
     assert.match(browser.output, /assistant browser failure/);
     assert.notEqual(browser.code, 0, browser.output);
+    await writeTests(directory, {
+      "test/assistant/thread.test.ts": `import { inBrowser } from "./support.js"; inBrowser("wrapped browser case", () => {});`,
+    });
+    const passingBrowser = await run(["--profile=chromium", "--allow-empty"]);
+    assert.equal(passingBrowser.code, 0, passingBrowser.output);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
@@ -401,8 +389,8 @@ test("CI lanes partition every test file once per profile, assistant tests inclu
       ["assistant", false],
     ],
   );
-  // The repository's sources plus a synthetic API and browser assistant test, so the
-  // partition holds once assistant tests exist.
+  // The repository's sources plus synthetic assistant tests, so the partition holds once
+  // assistant tests exist; one hides its browser case behind a support helper.
   const root = await mkdtemp(join(tmpdir(), "cab-test-lanes-"));
   try {
     await mkdir(join(root, "test"));
@@ -414,19 +402,18 @@ test("CI lanes partition every test file once per profile, assistant tests inclu
         recursive: true,
       });
     await writeTests(root, {
-      "test/assistant/synthetic-api.test.ts": `// Not a browserTest.\nconst note = "browserSuite";\n${passingTest}`,
+      "test/assistant/synthetic-api.test.ts": passingTest,
       "test/assistant/synthetic-browser.test.ts": `browserTest("x", () => {});`,
-      "test/assistant/synthetic-aliased.test.ts": `import { browserSuite as suite } from "../fixtures/browser-engines.js";\nsuite("x", () => {});`,
+      "test/assistant/synthetic-wrapped.test.ts": `import { inBrowser } from "./support.js";\ninBrowser("x", () => {});`,
     });
-    const syntheticBrowser = [
-      "dist/test/assistant/synthetic-aliased.test.js",
-      "dist/test/assistant/synthetic-browser.test.js",
-    ];
     const real = runner.discoverTestFiles(".");
+    const isAssistant = (file: string) =>
+      file.startsWith("dist/test/assistant/");
     const all = [
       ...real,
       "dist/test/assistant/synthetic-api.test.js",
-      ...syntheticBrowser,
+      "dist/test/assistant/synthetic-browser.test.js",
+      "dist/test/assistant/synthetic-wrapped.test.js",
     ].sort();
     for (const service of [false, true]) {
       const selected = lanes
@@ -434,7 +421,7 @@ test("CI lanes partition every test file once per profile, assistant tests inclu
         .flatMap((lane) =>
           runner.selectTestFiles(
             all,
-            { ...lane, browserFilesOnly: !service },
+            { ...lane, browserFilesOnly: !service && !lane.allowEmpty },
             {},
             root,
           ),
@@ -449,30 +436,14 @@ test("CI lanes partition every test file once per profile, assistant tests inclu
         service
           ? all
           : [
-              ...real.filter((file) => runner.hasBrowserCases(file)),
-              ...syntheticBrowser,
+              ...real.filter(
+                (file) => !isAssistant(file) && runner.hasBrowserCases(file),
+              ),
+              ...all.filter(isAssistant),
             ].sort(),
+        `service=${service}`,
       );
     }
-    // Against the earlier rule (a direct call anywhere in the text), the browser lanes gain
-    // the file that imports `browserTest as test` and drop this file, whose helper names
-    // appear only in fixture strings.
-    const directCall = (file: string) =>
-      /\bbrowser(Suite|Test)\(/.test(
-        readFileSync(
-          file.replace(/^dist\//, "").replace(/\.js$/, ".ts"),
-          "utf8",
-        ),
-      );
-    assert.deepEqual(
-      real
-        .filter((file) => directCall(file) !== runner.hasBrowserCases(file))
-        .map((file) => `${runner.hasBrowserCases(file) ? "+" : "-"} ${file}`),
-      [
-        "- dist/test/infrastructure/test-runner.test.js",
-        "+ dist/test/workspaces/operator-pdf-render-browser.test.js",
-      ],
-    );
   } finally {
     await rm(root, { recursive: true, force: true });
   }

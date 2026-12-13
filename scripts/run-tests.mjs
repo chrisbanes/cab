@@ -436,86 +436,32 @@ export function parseTestOptions(args) {
     );
   if (options.allowEmpty && (options.preflight || options.shards !== 1))
     throw Error("Allow empty requires no fixture preflight and no sharding");
+  if (options.allowEmpty && options.browserFilesOnly)
+    throw Error("Allow empty cannot be combined with browser files only");
   if (options.browserFilesOnly && options.profile === "service")
     throw Error("Browser files only requires a browser profile");
   return options;
 }
 
 /**
- * The source with comments and string and template literal text blanked, so only code
- * remains. Template interpolations stay code.
- * shortcut: regex literals are scanned as code; a quote or `//` inside one blanks at most the
- * rest of its line, and a backtick could blank further. Upgrade to a tokenizer if that bites.
- */
-export function codeOnly(text) {
-  let out = "",
-    i = 0,
-    depth = 0;
-  // The brace depth at which each open `${` returns to its template.
-  const interpolations = [];
-  const template = () => {
-    while (i < text.length)
-      if (text[i] === "\\") i += 2;
-      else if (text[i] === "`") {
-        i++;
-        return;
-      } else if (text[i] === "$" && text[i + 1] === "{") {
-        i += 2;
-        interpolations.push(depth);
-        return;
-      } else i++;
-  };
-  while (i < text.length) {
-    const c = text[i];
-    if (c === "/" && text[i + 1] === "/")
-      while (i < text.length && text[i] !== "\n") i++;
-    else if (c === "/" && text[i + 1] === "*") {
-      const end = text.indexOf("*/", i + 2);
-      i = end < 0 ? text.length : end + 2;
-    } else if (c === '"' || c === "'") {
-      i++;
-      while (i < text.length && text[i] !== c && text[i] !== "\n")
-        i += text[i] === "\\" ? 2 : 1;
-      i++;
-    } else if (c === "`") {
-      i++;
-      template();
-    } else if (c === "}" && interpolations.at(-1) === depth) {
-      interpolations.pop();
-      i++;
-      template();
-    } else {
-      if (c === "{") depth++;
-      else if (c === "}") depth--;
-      out += c;
-      i++;
-      continue;
-    }
-    out += " ";
-  }
-  return out;
-}
-
-/**
- * Whether a compiled test's source registers browser cases, as AGENTS.md requires them to:
- * `browserSuite` or `browserTest` used in code, directly or through an aliased import
- * (`browserTest as test`), not only mentioned in a comment or string.
+ * Whether a compiled test's source mentions `browserSuite` or `browserTest`, directly or
+ * through an aliased import (`browserTest as test`). It selects files for the legacy browser
+ * lanes and deliberately over-includes files that only mention a helper; those run their
+ * cases once more in a browser lane.
  */
 export const hasBrowserCases = (file, root = ".") =>
   /\bbrowser(Suite|Test)\b/.test(
-    codeOnly(
-      readFileSync(
-        resolve(root, file.replace(/^dist\//, "").replace(/\.js$/, ".ts")),
-        "utf8",
-      ),
+    readFileSync(
+      resolve(root, file.replace(/^dist\//, "").replace(/\.js$/, ".ts")),
+      "utf8",
     ),
   );
 
-/** Whether the browser lane for `suite` has files to run; CI installs browsers only then. */
-export const hasBrowserTestFiles = (suite, root = ".") =>
+/** Whether `suite` has test files; CI installs browsers for its lanes only then. */
+export const hasTestFiles = (suite, root = ".") =>
   selectTestFiles(
     discoverTestFiles(root),
-    { suite, shard: 1, shards: 1, browserFilesOnly: true, allowEmpty: true },
+    { suite, shard: 1, shards: 1, allowEmpty: true },
     {},
     root,
   ).length > 0;
@@ -804,7 +750,7 @@ async function runSelected(root, operatorCodexHome) {
     );
     if (process.env.GITHUB_ACTIONS === "true")
       process.stdout.write(
-        `::notice title=No tests selected::Suite ${options.suite} (${options.profile}${options.browserFilesOnly ? ", browser files only" : ""}) has no tests yet\n`,
+        `::notice title=No tests selected::Suite ${options.suite} (${options.profile}) has no tests yet\n`,
       );
     // CI requires every lane to upload evidence, including one that ran no tests.
     const directory = await createTestEvidenceDirectory(
@@ -818,7 +764,6 @@ async function runSelected(root, operatorCodexHome) {
         {
           suite: options.suite,
           profile: options.profile,
-          browserFilesOnly: options.browserFilesOnly,
           files: 0,
           allowedEmpty: true,
         },

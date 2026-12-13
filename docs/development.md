@@ -37,11 +37,12 @@ go in `test/assistant/`.
 CI runs on pull requests, pushes to `main`, manual dispatches and release calls. On
 each it runs the `changes` gate, then `quality` (build, type checks, lint and format,
 once) and two `assistant` lanes: `assistant-api` runs the assistant suite without
-browser executables, and `assistant-browser` runs, in Chromium, the assistant files
-that register browser cases. Both lanes pass `--allow-empty`, so while the suite has
-no tests, or no browser tests, they pass and print a `No tests selected` notice. The
-browser lane installs Chromium only when the runner's own selection finds a browser
-file. The assistant lanes have no WebKit path: run assistant WebKit cases with
+browser executables, and `assistant-browser` runs the whole assistant suite in
+Chromium. API cases run in both lanes; browser cases run only in the browser lane.
+Both lanes pass `--allow-empty`, so only while the suite has no tests do they pass
+and print a `No tests selected` notice. The browser lane installs Chromium once the
+suite has any test, as the runner's own selection reports. The assistant lanes have
+no WebKit path: run assistant WebKit cases with
 `--profile=all` in a cloud session.
 The required `check` context aggregates these jobs: it fails when any applicable job,
 including its failure evidence upload, is missing, failed, cancelled or unexpectedly
@@ -61,7 +62,7 @@ behaviour: it is covered only by local runs and these manual dispatches. Run the
 suites that cover a change locally, and dispatch them when a change could affect
 behaviour that only CI exercises, such as WebKit on Linux. With them, `check` also
 requires the `suites` job. It runs nine test jobs. Browser jobs run, in Chromium (and
-WebKit with `webkit`), only the test files that register browser cases
+WebKit with `webkit`), only the test files that mention a browser helper
 (`--browser-files-only`): one combined `integrations` lane for the coordination,
 sources, delivery, operations, infrastructure, execution and workspaces suites, and
 four operator shards. Four service jobs run every legacy test file without browser
@@ -138,12 +139,14 @@ npm run test:built -- --profile=all   # adds WebKit
 `chromium` is the default profile; `all` adds WebKit, and `service` excludes
 browser-dependent cases while retaining service assertions in mixed test files.
 Browser cases use `browserSuite` or `browserTest`; engine-specific cases declare
-their engine. A file that references either helper, including through an aliased
-import such as `browserTest as test`, counts as registering browser cases. Missing compiled tests, unknown suites/options and empty shards
+their engine. `--browser-files-only` serves the legacy browser lanes: it selects any
+file whose text mentions `browserSuite` or `browserTest`, including an aliased import
+such as `browserTest as test` and a mention in a comment or string. Missing compiled tests, unknown suites/options and empty shards
 fail explicitly. `--allow-empty` lets a selection of no tests pass, with
 `files=0 (no tests yet; allowed by --allow-empty)` on the selection line, a
 `manifest.json` evidence record and, in GitHub Actions, a `::notice`. It cannot be
-combined with `--fixture-preflight` or a shard other than `1/1`. With it, the run
+combined with `--fixture-preflight`, `--browser-files-only` or a shard other than
+`1/1`. With it, the run
 fails whenever the selected suites hold files that look like tests but are not
 discovered, such as `*.spec.ts` or `*.test.tsx`: name tests `*.test.ts`. `--suite=all` includes the assistant suite. Each normal test run writes `file-timings.ndjson` in its test evidence
 directory (set `CAB_TEST_EVIDENCE_DIR` to keep it after the run); CI uploads these with

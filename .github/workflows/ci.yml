@@ -95,19 +95,21 @@ jobs:
           if [ "$TEST_PROFILE" = service ]; then
             printf 'PLAYWRIGHT_BROWSERS_PATH=%s\n' "$RUNNER_TEMP/cab-no-browsers" >> "$GITHUB_ENV"
           fi
-      - name: Install Chromium for assistant browser cases
+      - name: Install Chromium for the assistant suite
         if: matrix.profile != 'service'
         timeout-minutes: 6
         run: |
           # The runner's own selection decides, so the install and the lane cannot drift.
-          has_browser_files="$(node --input-type=module -e 'const { hasBrowserTestFiles } = await import("./scripts/run-tests.mjs"); console.log(hasBrowserTestFiles(process.argv[1]))' "${{ matrix.suite }}")"
-          if [ "$has_browser_files" = true ]; then
+          has_test_files="$(node --input-type=module -e 'const { hasTestFiles } = await import("./scripts/run-tests.mjs"); console.log(hasTestFiles(process.argv[1]))' "${{ matrix.suite }}")"
+          if [ "$has_test_files" = true ]; then
             npx playwright install chromium
           else
-            echo "No assistant test registers browser cases; skipping the browser install"
+            echo "No assistant tests yet; skipping the browser install"
           fi
+      # The browser lane runs the whole suite in Chromium: API cases run in both lanes,
+      # browser cases only here.
       - name: Run assistant suite
-        run: npm run test:built -- --suite=${{ matrix.suite }} --shard=${{ matrix.shard }}/${{ matrix.shards }} --profile="$TEST_PROFILE" ${{ matrix.profile != 'service' && '--browser-files-only' || '' }} --allow-empty
+        run: npm run test:built -- --suite=${{ matrix.suite }} --shard=${{ matrix.shard }}/${{ matrix.shards }} --profile="$TEST_PROFILE" --allow-empty
       - name: Upload synthetic test evidence
         if: always()
         uses: actions/upload-artifact@v7.0.2

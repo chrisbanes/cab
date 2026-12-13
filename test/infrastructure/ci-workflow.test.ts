@@ -140,9 +140,11 @@ test("automatic events run only the assistant lanes and the legacy suites need a
     /LEGACY_SUITES: \$\{\{ \(github\.event_name == 'workflow_dispatch' && \(inputs\.legacy == true \|\| inputs\.webkit == true\)\) && 'true' \|\| 'false' \}\}/,
   );
   const assistant = job("assistant");
-  // The browser install asks the runner's own selection, so it cannot drift from the lane.
-  assert.match(assistant, /hasBrowserTestFiles\(process\.argv\[1\]\)/);
-  assert.doesNotMatch(assistant, /\bgrep\b/);
+  // The browser install asks the runner's own selection, so it cannot drift from the lane;
+  // the assistant browser lane runs the whole suite.
+  assert.match(assistant, /hasTestFiles\(process\.argv\[1\]\)/);
+  assert.doesNotMatch(assistant, /\bgrep\b|--browser-files-only/);
+  assert.match(job("suites"), /--browser-files-only/);
   assert.doesNotMatch(assistant, /\n {4}if:/);
   assert.equal(assistant.match(/^ {10}- \{ lane: assistant-/gm)?.length, 2);
   assert.match(
