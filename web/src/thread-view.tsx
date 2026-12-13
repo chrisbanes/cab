@@ -48,8 +48,13 @@ export function ThreadView({
     loader,
   );
   const thread = state.data;
-  const settled = thread?.tasks.every((task) =>
-    ["done", "failed", "cancelled"].includes(task.status),
+  // A lead can close its task before its turn ends, so a run still going may yet reply.
+  const settled = thread?.tasks.every(
+    (task) =>
+      ["done", "failed", "cancelled"].includes(task.status) &&
+      task.runs.every(
+        (run) => run.status === "done" || run.status === "failed",
+      ),
   );
   useEffect(() => {
     if (settled) return;

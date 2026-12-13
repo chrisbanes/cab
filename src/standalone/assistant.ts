@@ -131,6 +131,23 @@ export class Assistant {
     const thread = this.threads.thread(subjectThreadId);
     if (!thread) throw new OperatorApiError(404, "not-found");
     const taskIds = [...new Set(thread.messages.map((m) => m.taskId))];
+    // Statuses come from the same synchronous snapshot as the messages: a run that completes
+    // while exclusions are prepared would otherwise read as done without its reply.
+    const tasks = taskIds.map((taskId) => {
+      const runs = this.runs(taskId);
+      const task = this.db
+        .prepare("SELECT state FROM domain_tasks WHERE id = ?")
+        .get(taskId) as { state: string } | undefined;
+      return {
+        id: taskId,
+        status: assistantTaskStatus(
+          task?.state ?? "cancelled",
+          runs.map((run) => run.status),
+          task?.state === "open" && this.domain().admission(taskId).eligible,
+        ),
+        runs,
+      };
+    });
     const excluded = new Map(
       await Promise.all(
         taskIds.map(async (id) => [id, await exclusions(id)] as const),
@@ -155,22 +172,7 @@ export class Assistant {
         ...thread,
         title: first ? assistantThreadTitle(first) : "Untitled thread",
         messages,
-        tasks: taskIds.map((taskId) => {
-          const runs = this.runs(taskId);
-          const task = this.db
-            .prepare("SELECT state FROM domain_tasks WHERE id = ?")
-            .get(taskId) as { state: string } | undefined;
-          return {
-            id: taskId,
-            status: assistantTaskStatus(
-              task?.state ?? "cancelled",
-              runs.map((run) => run.status),
-              task?.state === "open" &&
-                this.domain().admission(taskId).eligible,
-            ),
-            runs,
-          };
-        }),
+        tasks,
       },
     });
     // Not a ZodError: a response that fails its own contract is a service fault, not bad input.

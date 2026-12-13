@@ -510,6 +510,29 @@ test("a run whose final answer was omitted adds no reply, even after an earlier 
   assert.equal(read.tasks[0]?.status, "waiting");
 });
 
+test("a run that completes during a read is shown with its reply or as still running, never done without it", async (t) => {
+  const { fixture, client } = await started(t);
+  const opened = (
+    await thread(
+      await client.post(threads, { commandId: randomUUID(), text: "Tidy up" }),
+    )
+  ).thread;
+  const taskId = opened.tasks[0]?.id ?? "";
+  await until(() => fixture.runtime.turns === 1);
+  pauseBuiltIn(fixture.service);
+  const read = await fixture.service.assistant().read(opened.id, async () => {
+    // The run finishes and records its reply while the read prepares exclusions.
+    fixture.runtime.reply(1, "All tidy.");
+    await untilTaskWorkSettles(fixture.service, taskId);
+    return [];
+  });
+  const replied = new Set(read.thread.messages.map((m) => m.runId));
+  const runs = read.thread.tasks.flatMap((task) => task.runs);
+  assert.equal(runs.length, 1);
+  for (const run of runs)
+    assert.ok(run.status !== "done" || replied.has(run.id), run.status);
+});
+
 test("a thread created but not shown answers outcome-unknown, and a replay returns it", async (t) => {
   const { fixture } = await started(t);
   const assistant = fixture.service.assistant();

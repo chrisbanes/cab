@@ -89,6 +89,27 @@ test("a message from the composer opens its thread, shows the work and then the 
   assert.equal(builtInTasks(f), 1);
 });
 
+test("a reply that follows its task closing still appears without a reload", async (_t, journey) => {
+  const { f, web, page } = await launch(journey);
+  await page.goto(`${web.origin}/threads/new`);
+  await page.getByLabel("Message").fill("Sort the receipts");
+  await page.getByRole("button", { name: "Send" }).click();
+  await page.getByRole("heading", { name: "Sort the receipts" }).waitFor();
+  await until(() => f.runtime.turns === 1);
+  const messages = page
+    .getByRole("list", { name: "Messages" })
+    .getByRole("listitem");
+  await messages.first().getByText("Running").waitFor();
+
+  // As a lead's completion does mid-turn: the task closes before the turn ends.
+  databaseOf(f.service)
+    .prepare("UPDATE domain_tasks SET state = 'done' WHERE projectId = ?")
+    .run(builtInProject.id);
+  await messages.first().getByText("Done").waitFor();
+  f.runtime.reply(1, "Sorted by month.");
+  await messages.nth(1).getByText("Sorted by month.").waitFor();
+});
+
 test("a failed submission keeps the message, survives a reload and retries the same request once", async (_t, journey) => {
   const { f, web, page } = await launch(journey);
   await page.goto(`${web.origin}/threads/new`);
