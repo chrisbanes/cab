@@ -53,7 +53,9 @@ the epoch.
 
 Each read redacts message text with the current exclusions: the secret values the
 assistant passes to its agent, from `secrets` in the data directory's `config.json`
-(none by default). Agent text is redacted as it is captured as well, so a stored
+(none by default). They reach Codex's environment; Claude's tool subprocesses do not
+see them, because Claude Code's subprocess scrub strips them. Either way they are
+exclusions. Agent text is redacted as it is captured as well, so a stored
 reply never holds a value that was secret when it arrived; text captured while the
 exclusions cannot be prepared is stored as omitted. The configuration is read on every
 use, so a value made private after a message was stored is redacted from then on.

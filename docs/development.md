@@ -80,7 +80,8 @@ npm run assistant -- credential revoke --data-dir DIR --id ID
 
 `runtime` is `claude` or `codex`; each runs with the service user's own login, from
 `claude` or `codex` on the `PATH`. Secrets are passed to the agent's environment and
-redacted from every read. The server listens on 127.0.0.1 only; `--origin` names the
+redacted from every read. Codex's commands see them; Claude's tool subprocesses do not,
+because Claude Code's subprocess scrub strips them, as in the legacy service. The server listens on 127.0.0.1 only; `--origin` names the
 address browsers use when it is reached through a proxy.
 
 ## Legacy task service

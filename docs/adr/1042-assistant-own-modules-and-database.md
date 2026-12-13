@@ -37,7 +37,8 @@ from the four changes below.
    default profile. Without one, a task waits (`waiting`).
 2. **Exclusions are the agent's secrets.** Redaction excludes the secret values the
    assistant passes to its agent, from `config.json` (none by default), instead of a
-   project's configured exclusions. Redaction, `null` withholding and
+   project's configured exclusions. Codex's commands see them; Claude's tool
+   subprocesses do not, because the subprocess scrub strips them, as in legacy. Redaction, `null` withholding and
    `503 redaction-limit` are unchanged.
 3. **Dismissal is final.** A dismissed decision cannot be restored; the assistant has no
    restore entry point.
