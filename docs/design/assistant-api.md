@@ -111,7 +111,9 @@ and sends nothing it could not store. Only a refusal given before anything is wr
 and keeps the text editable under a fresh one. Any other answer keeps the request,
 including a sign-in refusal: the session is checked again after the thread is written,
 so a `401` can follow a recorded start. A sign-in refusal of a request sent before
-signing in again does not end the new session. An answer that arrives
+signing in again does not end the new session. Discard forgets a kept request and makes
+its text editable again, to send under a new `commandId`; it warns that the message may
+already have been sent, to check the Inbox first. An answer that arrives
 after leaving the composer settles only its own request and does not navigate.
 
 ## Errors

@@ -124,7 +124,9 @@ export function ThreadComposer({
       {unknown && !sending && (
         <Alert variant="warning" id="thread-unknown">
           We couldn't confirm the message was received. Retry sends the same
-          message and never starts a second thread.
+          message and never starts a second thread. Discard lets you edit it,
+          but it may already have been sent: check the Inbox before sending it
+          again.
         </Alert>
       )}
       {refusal && (
@@ -139,6 +141,18 @@ export function ThreadComposer({
         >
           {sending ? "Sending…" : unknown ? "Retry" : "Send"}
         </Button>
+        {unknown && !sending && draft.sent && (
+          <Button
+            type="button"
+            variant="secondary"
+            // The text stays; a later send is a new request with a new command id.
+            onClick={() =>
+              update({ version: 1, text: draft.sent?.text ?? draft.text })
+            }
+          >
+            Discard
+          </Button>
+        )}
       </div>
     </form>
   );

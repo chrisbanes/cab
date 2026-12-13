@@ -132,6 +132,38 @@ test("a failed submission keeps the message, survives a reload and retries the s
   assert.equal(await page.getByLabel("Message").inputValue(), "");
 });
 
+test("discarding an unconfirmed request makes the message editable as a new one", async (_t, journey) => {
+  const { f, web, page } = await launch(journey);
+  await page.goto(`${web.origin}/threads/new`);
+  await page.getByLabel("Message").fill("Order the paint");
+  const bodies: string[] = [];
+  await page.route("**/api/assistant/v1/threads", async (route) => {
+    bodies.push(route.request().postData() ?? "");
+    await route.abort("connectionreset");
+  });
+  await page.getByRole("button", { name: "Send" }).click();
+  await page
+    .getByText("it may already have been sent: check the Inbox")
+    .waitFor();
+  await page.unroute("**/api/assistant/v1/threads");
+
+  await page.getByRole("button", { name: "Discard" }).click();
+  await page.getByRole("button", { name: "Send" }).waitFor();
+  assert.equal(await page.getByRole("button", { name: "Discard" }).count(), 0);
+  assert.equal(await page.getByLabel("Message").getAttribute("readonly"), null);
+  assert.equal(
+    await page.getByLabel("Message").inputValue(),
+    "Order the paint",
+  );
+  await page.getByLabel("Message").fill("Order the blue paint");
+  const sent = page.waitForRequest("**/api/assistant/v1/threads");
+  await page.getByRole("button", { name: "Send" }).click();
+  const second = JSON.parse((await sent).postData() ?? "{}");
+  assert.notEqual(second.commandId, JSON.parse(bodies[0] ?? "{}").commandId);
+  await page.getByRole("heading", { name: "Order the blue paint" }).waitFor();
+  assert.equal(builtInTasks(f), 1);
+});
+
 test("a retry refused for sign-in keeps the unconfirmed request, which replays once signed in again", async (_t, journey) => {
   const { f, web, page } = await launch(journey);
   await page.goto(`${web.origin}/threads/new`);
