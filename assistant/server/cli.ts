@@ -1,0 +1,111 @@
+#!/usr/bin/env node
+import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
+import { PasswordAuth } from "./auth.js";
+import { AssistantHttp } from "./http.js";
+import { AssistantService } from "./service.js";
+
+const usage = `Usage: cab-assistant <command> [--data-dir DIR]
+       cab-assistant --version
+
+Commands:
+  serve [--port N] [--origin URL]   Serve the assistant on 127.0.0.1 (default port 8788)
+  password                          Set the sign-in password, read from stdin
+  credential issue --name NAME --scope read|read-write
+  credential revoke --id ID
+
+The data directory defaults to ~/.cab-assistant. Its config.json names the agent:
+  {"agent": {"runtime": "claude" | "codex", "model"?: "...", "instructions"?: "..."},
+   "secrets"?: {"NAME": "value"}}`;
+
+async function stdin(): Promise<string> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of process.stdin) chunks.push(Buffer.from(chunk));
+  return Buffer.concat(chunks)
+    .toString("utf8")
+    .replace(/\r?\n$/, "");
+}
+
+async function main(argv: string[]): Promise<number> {
+  const { values, positionals } = parseArgs({
+    args: argv,
+    allowPositionals: true,
+    options: {
+      "data-dir": { type: "string" },
+      port: { type: "string" },
+      origin: { type: "string" },
+      name: { type: "string" },
+      scope: { type: "string" },
+      id: { type: "string" },
+      version: { type: "boolean" },
+    },
+  });
+  if (values.version) {
+    // dist/assistant/server/cli.js sits three levels below the package root.
+    const { version } = JSON.parse(
+      readFileSync(new URL("../../../package.json", import.meta.url), "utf8"),
+    ) as { version: string };
+    console.log(`cab-assistant ${version}`);
+    return 0;
+  }
+  const dataDir = resolve(
+    values["data-dir"] ?? join(homedir(), ".cab-assistant"),
+  );
+  const [command, action] = positionals;
+  if (command === "password") {
+    const service = await AssistantService.open({ dataDir });
+    await service.close();
+    await PasswordAuth.initialize(join(dataDir, "auth.json"), await stdin());
+    console.log("Password set.");
+    return 0;
+  }
+  if (command === "credential" && (action === "issue" || action === "revoke")) {
+    const service = await AssistantService.open({ dataDir });
+    try {
+      if (action === "issue") {
+        const issued = service.credentials.issue({
+          name: values.name,
+          scope: values.scope,
+        });
+        console.log(issued.token);
+      } else if (!service.credentials.revoke(values.id ?? "")) {
+        console.error("No such credential.");
+        return 1;
+      }
+      return 0;
+    } finally {
+      await service.close();
+    }
+  }
+  if (command === "serve") {
+    const service = await AssistantService.open({ dataDir });
+    const http = await AssistantHttp.start(service, {
+      port: Number(values.port ?? 8788),
+      ...(values.origin ? { origin: values.origin } : {}),
+      webDir: fileURLToPath(new URL("../public", import.meta.url)),
+    });
+    console.log(`cab-assistant serving ${http.origin}`);
+    await new Promise<void>((done) => {
+      process.once("SIGINT", done);
+      process.once("SIGTERM", done);
+    });
+    await http.close();
+    await service.close();
+    return 0;
+  }
+  console.error(usage);
+  return 2;
+}
+
+main(process.argv.slice(2)).then(
+  (code) => {
+    process.exitCode = code;
+  },
+  (error: unknown) => {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exitCode = 1;
+  },
+);

@@ -1,0 +1,403 @@
+import { randomUUID } from "node:crypto";
+import { mkdir } from "node:fs/promises";
+import { join } from "node:path";
+import { type Database, transaction } from "./db.js";
+import {
+  type QuestionAnswers,
+  type QuestionForm,
+  questionFormSchema,
+  questionToolArgumentsSchema,
+  questionToolRefusal,
+  type StructuredQuestionAnswers,
+} from "./questions.js";
+import type { Agent, Runtime, TurnHooks, TurnOutcome } from "./runtime.js";
+
+export interface RunnerOptions {
+  db: Database;
+  /** Each task's agent works in `workspaces/<taskId>` under this directory. */
+  dataDir: string;
+  /** The configured agent, or undefined when none is configured (tasks then wait). */
+  agent: () => Agent | undefined;
+  /** Secret values passed to the agent as environment variables. */
+  secrets: () => Readonly<Record<string, string>>;
+  runtime: (name: Agent["runtime"]) => Runtime;
+  now?: () => number;
+}
+
+interface NativeWaiter {
+  runId: string;
+  resolve: (answers: StructuredQuestionAnswers) => void;
+  reject: (error: Error) => void;
+}
+
+/**
+ * Runs a thread's task on the configured agent: one run at a time per task, each one turn
+ * of the task's agent session. A run starts for the task's first message, and again to carry
+ * answers to the agent's plain and form questions. Every write happens before the first await.
+ */
+export class Runner {
+  private readonly natives = new Map<string, NativeWaiter>();
+  private readonly running = new Set<Promise<void>>();
+  private readonly now: () => number;
+  private stopped = false;
+
+  constructor(private readonly options: RunnerOptions) {
+    this.now = options.now ?? Date.now;
+  }
+
+  private get db() {
+    return this.options.db;
+  }
+
+  /**
+   * Startup: runs in flight when the service stopped have failed; each finished run's reply a
+   * crash kept from being recorded is recorded now; tasks still owed a run get one.
+   */
+  recover(): void {
+    const now = this.now();
+    this.db
+      .prepare(
+        "UPDATE runs SET state = 'failed', finishedAt = ? WHERE state IN ('queued','running')",
+      )
+      .run(now);
+    for (const { id } of this.db
+      .prepare("SELECT id FROM runs WHERE state = 'done' ORDER BY rowid")
+      .all() as { id: string }[])
+      this.recordReply(id);
+    for (const { id } of this.db
+      .prepare("SELECT id FROM tasks WHERE state = 'open' ORDER BY rowid")
+      .all() as { id: string }[])
+      this.schedule(id);
+  }
+
+  /** Whether a task with no run can get one: an agent is configured. */
+  admissible(): boolean {
+    return this.options.agent() !== undefined;
+  }
+
+  /** Whether a native question's turn is still waiting for its answer. */
+  nativeLive(questionId: string): boolean {
+    return this.natives.has(questionId);
+  }
+
+  /** Hands a recorded native answer to the turn waiting for it. */
+  deliverNative(questionId: string, answers: StructuredQuestionAnswers): void {
+    const waiter = this.natives.get(questionId);
+    if (!waiter) throw new Error("Native question is no longer waiting");
+    this.natives.delete(questionId);
+    waiter.resolve(answers);
+  }
+
+  /**
+   * Starts the task's next run when it is open, has none in flight and is owed one: its first
+   * message, or answers its agent has not received.
+   */
+  schedule(taskId: string): void {
+    if (this.stopped) return;
+    const agent = this.options.agent();
+    if (!agent) return;
+    const runId = transaction(this.db, () => {
+      const task = this.db
+        .prepare("SELECT state FROM tasks WHERE id = ?")
+        .get(taskId) as { state: string } | undefined;
+      if (task?.state !== "open") return undefined;
+      if (
+        this.db
+          .prepare(
+            "SELECT 1 FROM runs WHERE taskId = ? AND state IN ('queued','running')",
+          )
+          .get(taskId)
+      )
+        return undefined;
+      const ran = this.db
+        .prepare("SELECT 1 FROM runs WHERE taskId = ?")
+        .get(taskId);
+      let prompt: string;
+      let answered: { id: string; prompt: string }[] = [];
+      if (!ran)
+        prompt = (
+          this.db
+            .prepare(
+              "SELECT text FROM messages WHERE taskId = ? AND author = 'operator' ORDER BY sequence LIMIT 1",
+            )
+            .get(taskId) as { text: string }
+        ).text;
+      else {
+        answered = (
+          this.db
+            .prepare(
+              "SELECT id, kind, prompt, form, answers FROM questions WHERE taskId = ? AND kind != 'native' AND status = 'answered' AND deliveredRunId IS NULL ORDER BY createdAt, rowid",
+            )
+            .all(taskId) as {
+            id: string;
+            kind: string;
+            prompt: string | null;
+            form: string | null;
+            answers: string;
+          }[]
+        ).map((row) => ({
+          id: row.id,
+          prompt: answerText(
+            row.form === null
+              ? plainForm(row.prompt ?? "")
+              : questionFormSchema.parse(JSON.parse(row.form)),
+            JSON.parse(row.answers) as QuestionAnswers,
+          ),
+        }));
+        if (!answered.length) return undefined;
+        prompt = `The operator answered your ${answered.length === 1 ? "question" : "questions"}:\n\n${answered.map((a) => a.prompt).join("\n\n")}`;
+      }
+      const id = randomUUID();
+      this.db
+        .prepare(
+          "INSERT INTO runs (id, taskId, state, prompt, turnId, createdAt, finishedAt) VALUES (?, ?, 'queued', ?, NULL, ?, NULL)",
+        )
+        .run(id, taskId, prompt, this.now());
+      for (const { id: questionId } of answered)
+        this.db
+          .prepare("UPDATE questions SET deliveredRunId = ? WHERE id = ?")
+          .run(id, questionId);
+      return id;
+    });
+    if (!runId) return;
+    const run = this.execute(runId, taskId, agent).finally(() =>
+      this.running.delete(run),
+    );
+    this.running.add(run);
+  }
+
+  /** Stops starting turns and waits for runs in flight; the caller then stops the runtimes. */
+  async stop(): Promise<void> {
+    this.stopped = true;
+    for (const [id, waiter] of this.natives) {
+      this.natives.delete(id);
+      waiter.reject(new Error("Service stopped"));
+    }
+    await Promise.allSettled([...this.running]);
+  }
+
+  private async execute(
+    runId: string,
+    taskId: string,
+    agent: Agent,
+  ): Promise<void> {
+    const task = this.db
+      .prepare("SELECT threadId, runtime, sessionId FROM tasks WHERE id = ?")
+      .get(taskId) as { runtime: string | null; sessionId: string | null };
+    const { prompt } = this.db
+      .prepare("SELECT prompt FROM runs WHERE id = ?")
+      .get(runId) as { prompt: string };
+    this.db
+      .prepare("UPDATE runs SET state = 'running' WHERE id = ?")
+      .run(runId);
+    let outcome: TurnOutcome = "failed";
+    try {
+      const workspace = join(this.options.dataDir, "workspaces", taskId);
+      await mkdir(workspace, { recursive: true, mode: 0o700 });
+      if (this.stopped) throw new Error("Service stopped");
+      outcome = await this.options.runtime(agent.runtime).runTurn(
+        {
+          // A session belongs to its runtime: another runtime starts its own.
+          sessionId: task.runtime === agent.runtime ? task.sessionId : null,
+          workspace,
+          prompt,
+          agent,
+          env: this.options.secrets(),
+        },
+        this.hooks(runId, taskId, agent),
+      );
+    } catch {
+      outcome = "failed";
+    }
+    for (const [id, waiter] of this.natives)
+      if (waiter.runId === runId) {
+        this.natives.delete(id);
+        waiter.reject(new Error("Turn ended"));
+      }
+    transaction(this.db, () => {
+      this.db
+        .prepare(
+          "UPDATE runs SET state = ?, finishedAt = ? WHERE id = ? AND state = 'running'",
+        )
+        .run(outcome === "completed" ? "done" : "failed", this.now(), runId);
+      if (outcome === "completed") this.recordReply(runId);
+    });
+    // Answers that arrived during the run go to the agent next.
+    this.schedule(taskId);
+  }
+
+  private hooks(runId: string, taskId: string, agent: Agent): TurnHooks {
+    return {
+      started: ({ sessionId, turnId }) => {
+        transaction(this.db, () => {
+          this.db
+            .prepare("UPDATE tasks SET runtime = ?, sessionId = ? WHERE id = ?")
+            .run(agent.runtime, sessionId, taskId);
+          this.db
+            .prepare("UPDATE runs SET turnId = ? WHERE id = ?")
+            .run(turnId, runId);
+        });
+      },
+      item: (item) => {
+        this.db
+          .prepare(
+            "INSERT INTO run_items (runId, itemId, lifecycle, text, omissionReason, createdAt) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(runId, itemId) DO NOTHING",
+          )
+          .run(
+            runId,
+            item.itemId,
+            item.kind,
+            item.kind === "completed" ? item.text : null,
+            item.kind === "omitted" ? item.reason : null,
+            this.now(),
+          );
+      },
+      ask: (input) => {
+        const parsed = questionToolArgumentsSchema.safeParse(input);
+        if (!parsed.success)
+          return {
+            success: false,
+            text: `Request refused. ${parsed.error.issues.map((i) => `${i.path.join(".") || "arguments"}: ${i.message}`).join("; ")}`,
+          };
+        const refusal = questionToolRefusal(parsed.data);
+        if (refusal) return { success: false, text: refusal };
+        const args = parsed.data;
+        // A plain question with context is stored as a one-question form, as legacy did.
+        const form: QuestionForm | undefined =
+          "form" in args
+            ? args.form
+            : args.context
+              ? {
+                  version: 1,
+                  questions: [
+                    {
+                      id: "answer",
+                      kind: "free-text",
+                      label: args.question,
+                      description: args.context,
+                      required: true,
+                      minLength: 1,
+                    },
+                  ],
+                }
+              : undefined;
+        this.insertQuestion(taskId, runId, {
+          kind: form ? "form" : "plain",
+          prompt: "question" in args && !form ? args.question : null,
+          form: form ? JSON.stringify(form) : null,
+          request: null,
+        });
+        return {
+          success: true,
+          text: "Question recorded. The operator's answer arrives in a later message; end your turn when you have nothing else to do.",
+        };
+      },
+      native: ({ questions }) => {
+        const id = this.insertQuestion(taskId, runId, {
+          kind: "native",
+          prompt: null,
+          form: null,
+          request: JSON.stringify(questions),
+        });
+        return new Promise((resolve, reject) =>
+          this.natives.set(id, { runId, resolve, reject }),
+        );
+      },
+    };
+  }
+
+  private insertQuestion(
+    taskId: string,
+    runId: string,
+    question: {
+      kind: "plain" | "form" | "native";
+      prompt: string | null;
+      form: string | null;
+      request: string | null;
+    },
+  ): string {
+    const id = randomUUID();
+    this.db
+      .prepare(
+        "INSERT INTO questions (id, taskId, runId, kind, prompt, form, request, status, answers, revision, deliveredRunId, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, 'open', NULL, 1, NULL, ?)",
+      )
+      .run(
+        id,
+        taskId,
+        runId,
+        question.kind,
+        question.prompt,
+        question.form,
+        question.request,
+        this.now(),
+      );
+    return id;
+  }
+
+  /** Records the run's final agent item once, if it completed: an omitted final answer adds none. */
+  private recordReply(runId: string): void {
+    const item = this.db
+      .prepare(
+        "SELECT r.taskId AS taskId, i.lifecycle AS lifecycle, i.text AS text FROM run_items i JOIN runs r ON r.id = i.runId WHERE i.runId = ? ORDER BY i.sequence DESC LIMIT 1",
+      )
+      .get(runId) as
+      | { taskId: string; lifecycle: string; text: string | null }
+      | undefined;
+    if (item?.lifecycle !== "completed" || item.text === null) return;
+    this.db
+      .prepare(
+        `INSERT INTO messages
+          (id, threadId, sequence, author, text, taskId, runId, commandId, payloadHash, createdAt)
+        SELECT ?, t.threadId,
+          (SELECT MAX(sequence) + 1 FROM messages WHERE threadId = t.threadId),
+          'agent', ?, ?, ?, NULL, NULL, ?
+        FROM tasks t WHERE t.id = ?
+        ON CONFLICT(runId) DO NOTHING`,
+      )
+      .run(
+        randomUUID(),
+        item.text,
+        item.taskId,
+        runId,
+        this.now(),
+        item.taskId,
+      );
+  }
+}
+
+/** The one-question form a plain question is shown and answered as. */
+export function plainForm(prompt: string): QuestionForm {
+  return {
+    version: 1,
+    questions: [
+      {
+        id: "answer",
+        kind: "free-text",
+        label: "Answer",
+        description: prompt,
+        required: true,
+        minLength: 1,
+      },
+    ],
+  };
+}
+
+/** An answered form as the agent reads it: each question, then the chosen options and text. */
+function answerText(form: QuestionForm, answers: QuestionAnswers): string {
+  return form.questions
+    .map((q) => {
+      const answer = answers[q.id];
+      const chosen = [
+        ...(q.kind === "free-text"
+          ? []
+          : (answer?.optionIds ?? []).map(
+              (id) => q.options.find((o) => o.id === id)?.label ?? id,
+            )),
+        ...(answer?.text ? [answer.text] : []),
+      ];
+      const asked =
+        q.id === "answer" && q.label === "Answer" ? q.description : q.label;
+      return `Question: ${asked ?? q.label}\nAnswer: ${chosen.join("; ") || "(no answer)"}`;
+    })
+    .join("\n\n");
+}

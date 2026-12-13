@@ -1,0 +1,625 @@
+import { createHash, randomUUID } from "node:crypto";
+import { z } from "zod";
+import {
+  type ApiErrorCode,
+  type AssistantDecision,
+  type AssistantDecisionResponse,
+  type AssistantInboxResponse,
+  type AssistantThreadResponse,
+  type AssistantTodayResponse,
+  assistantApiVersion,
+  assistantDecisionAnswerSchema,
+  assistantDecisionDismissSchema,
+  assistantDecisionResponseSchema,
+  assistantInboxResponseSchema,
+  assistantTextLimit,
+  assistantThreadResponseSchema,
+  assistantThreadStartSchema,
+  assistantTodayResponseSchema,
+} from "./contracts.js";
+import { type Database, transaction } from "./db.js";
+import {
+  nativeQuestionAnswers,
+  nativeQuestionForm,
+  type QuestionAnswers,
+  type QuestionForm,
+  questionFormSchema,
+  structuredQuestionSetSchema,
+  validateQuestionAnswers,
+} from "./questions.js";
+import { intact, sanitizeText } from "./redaction.js";
+import { plainForm, type Runner } from "./runner.js";
+
+/** A refusal with its HTTP status and public error code. */
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: ApiErrorCode,
+  ) {
+    super(code);
+  }
+}
+
+/** The task's current redaction exclusions, or undefined when they cannot be prepared safely. */
+export type TaskExclusions = (
+  taskId: string,
+) => Promise<readonly string[] | undefined>;
+
+/** What a caller lends the assistant for one operation. */
+export interface AssistantAccess {
+  exclusions: TaskExclusions;
+}
+
+type RunStatus = "queued" | "running" | "waiting" | "done" | "failed";
+type TaskStatus = RunStatus | "cancelled";
+
+/** A question row with its task's state, as decisions are derived from it. */
+interface QuestionRow {
+  id: string;
+  threadId: string;
+  taskId: string;
+  taskState: string;
+  kind: "plain" | "form" | "native";
+  prompt: string | null;
+  form: string | null;
+  request: string | null;
+  status: "open" | "answered" | "cancelled";
+  answers: string | null;
+  revision: number;
+  createdAt: number;
+  answeredAt: number | null;
+  dismissedAt: number | null;
+  cancelledAt: number | null;
+}
+
+const questionSelect = `SELECT q.id, t.threadId, q.taskId, t.state AS taskState, q.kind, q.prompt,
+    q.form, q.request, q.status, q.answers, q.revision, q.createdAt, q.answeredAt,
+    q.dismissedAt, q.cancelledAt
+  FROM questions q JOIN tasks t ON t.id = q.taskId`;
+
+/** A decision's question as shown: its kind, form and recorded answers. */
+interface Shown {
+  source: "plain" | "form" | "native";
+  form: QuestionForm | null;
+  answers: QuestionAnswers | null;
+}
+
+/** What a decision command's receipt records: its decision and the question revision it applied to. */
+const receiptSchema = z
+  .object({ decisionId: z.uuid(), revision: z.number().int().positive() })
+  .strict();
+
+/**
+ * The operations behind assistant API v1 (ADR-1041, ADR-1042): start a subject thread, read
+ * it, list threads, Today, and answer or dismiss decisions. Clients reach storage and
+ * execution only through these.
+ */
+export class Assistant {
+  constructor(
+    private readonly db: Database,
+    private readonly runner: Runner,
+    private readonly now: () => number = Date.now,
+  ) {}
+
+  /**
+   * Starts a thread with one task. The command id keys the thread, its first message and its
+   * task in one transaction, so a replay returns the same thread and a crash leaves everything
+   * or nothing. Every write happens before the first await, so callers check authority
+   * immediately before calling.
+   */
+  async start(
+    input: unknown,
+    access: AssistantAccess,
+  ): Promise<{ created: boolean; response: AssistantThreadResponse }> {
+    const { commandId, text } = assistantThreadStartSchema.parse(input);
+    const payloadHash = createHash("sha256")
+      .update(JSON.stringify({ text }))
+      .digest("hex");
+    const prior = this.db
+      .prepare("SELECT threadId, payloadHash FROM messages WHERE commandId = ?")
+      .get(commandId) as { threadId: string; payloadHash: string } | undefined;
+    if (prior) {
+      if (prior.payloadHash !== payloadHash)
+        throw new ApiError(409, "conflict");
+      return {
+        created: false,
+        response: await this.shown(prior.threadId, access),
+      };
+    }
+    const threadId = randomUUID(),
+      taskId = randomUUID(),
+      now = this.now(),
+      // Never a cut: exclusions match whole values, so a fragment of one would escape them.
+      title =
+        !/[\r\n]/.test(text) && text === text.trim() && [...text].length <= 120
+          ? text
+          : "Thread request";
+    transaction(this.db, () => {
+      this.db
+        .prepare("INSERT INTO threads (id, title, createdAt) VALUES (?, ?, ?)")
+        .run(threadId, title, now);
+      this.db
+        .prepare(
+          "INSERT INTO tasks (id, threadId, title, state, runtime, sessionId, createdAt) VALUES (?, ?, ?, 'open', NULL, NULL, ?)",
+        )
+        .run(taskId, threadId, title, now);
+      this.db
+        .prepare(
+          "INSERT INTO messages (id, threadId, sequence, author, text, taskId, runId, commandId, payloadHash, createdAt) VALUES (?, ?, 1, 'operator', ?, ?, NULL, ?, ?, ?)",
+        )
+        .run(randomUUID(), threadId, text, taskId, commandId, payloadHash, now);
+    });
+    this.runner.schedule(taskId);
+    return { created: true, response: await this.shown(threadId, access) };
+  }
+
+  /** A committed thread's response; failing to show it says nothing about the commit. */
+  private async shown(threadId: string, access: AssistantAccess) {
+    try {
+      return await this.read(threadId, access);
+    } catch {
+      throw new ApiError(503, "command-outcome-unknown");
+    }
+  }
+
+  /** Reads a thread without writing; message text is redacted with current exclusions. */
+  async read(
+    threadId: string,
+    access: AssistantAccess,
+  ): Promise<AssistantThreadResponse> {
+    const thread = this.db
+      .prepare("SELECT id, title, createdAt FROM threads WHERE id = ?")
+      .get(threadId) as
+      | { id: string; title: string; createdAt: number }
+      | undefined;
+    if (!thread) throw new ApiError(404, "not-found");
+    const stored = this.db
+      .prepare(
+        "SELECT id, author, text, createdAt, taskId, runId FROM messages WHERE threadId = ? ORDER BY sequence",
+      )
+      .all(threadId) as {
+      id: string;
+      author: "operator" | "agent";
+      text: string;
+      createdAt: number;
+      taskId: string;
+      runId: string | null;
+    }[];
+    const taskIds = [...new Set(stored.map((m) => m.taskId))];
+    // Statuses come from the same synchronous snapshot as the messages: a run that completes
+    // while exclusions are prepared would otherwise read as done without its reply.
+    const tasks = taskIds.map((taskId) => this.task(taskId));
+    const excluded = new Map(
+      await Promise.all(
+        taskIds.map(async (id) => [id, await access.exclusions(id)] as const),
+      ),
+    );
+    const decisions = this.questionRows("t.threadId = ?", threadId).map((row) =>
+      decision(
+        row,
+        this.shownQuestion(row, excluded.get(row.taskId)),
+        this.runner,
+      ),
+    );
+    const messages = stored.map((message) => {
+      const values = excluded.get(message.taskId);
+      const text = values && sanitizeText(message.text, values);
+      // Withheld rather than cut: a cut could split a redaction or misquote the agent.
+      return {
+        ...message,
+        text:
+          text !== undefined && text.length <= assistantTextLimit ? text : null,
+      };
+    });
+    // The stored title predates current exclusions, so the shown one comes from the shown text.
+    const first = messages.find((m) => m.author === "operator")?.text;
+    return validated(assistantThreadResponseSchema, {
+      apiVersion: assistantApiVersion,
+      thread: {
+        ...thread,
+        title: first ? threadTitle(first) : "Untitled thread",
+        messages,
+        tasks,
+        decisions,
+      },
+    });
+  }
+
+  /** One row per thread, newest activity first, with its count of open decisions. */
+  async inbox(access: AssistantAccess): Promise<AssistantInboxResponse> {
+    const rows = (await this.all(access))
+      .map((thread) => ({
+        threadId: thread.id,
+        title: thread.title,
+        updatedAt: Math.max(
+          thread.createdAt,
+          ...thread.messages.map((m) => m.createdAt),
+          ...thread.decisions.map((d) => d.disposedAt ?? d.createdAt),
+        ),
+        openDecisions: thread.decisions.filter((d) => d.status === "open")
+          .length,
+      }))
+      .sort(
+        (a, b) =>
+          b.updatedAt - a.updatedAt || a.threadId.localeCompare(b.threadId),
+      );
+    return validated(assistantInboxResponseSchema, {
+      apiVersion: assistantApiVersion,
+      rows,
+    });
+  }
+
+  /** Every open decision, oldest first, and each thread's latest shown reply to read. */
+  async today(access: AssistantAccess): Promise<AssistantTodayResponse> {
+    const threads = await this.all(access);
+    const decisions = threads
+      .flatMap((thread) => thread.decisions)
+      .filter((d) => d.status === "open")
+      // Stable: questions asked in the same millisecond keep the order they were asked.
+      .sort((a, b) => a.createdAt - b.createdAt);
+    const reading = threads
+      .flatMap((thread) => {
+        const reply = thread.messages.findLast(
+          (m) => m.author === "agent" && m.text !== null,
+        );
+        return reply
+          ? [
+              {
+                threadId: thread.id,
+                title: thread.title,
+                messageId: reply.id,
+                text: reply.text!,
+                createdAt: reply.createdAt,
+              },
+            ]
+          : [];
+      })
+      .sort((a, b) => b.createdAt - a.createdAt);
+    return validated(assistantTodayResponseSchema, {
+      apiVersion: assistantApiVersion,
+      decisions,
+      reading,
+    });
+  }
+
+  /**
+   * Answers an open decision. `authorized` checks the caller's authority again just before the
+   * write. A replay returns the decision as it now stands.
+   */
+  async answer(
+    decisionId: string,
+    input: unknown,
+    access: AssistantAccess,
+    authorized: () => void,
+  ): Promise<AssistantDecisionResponse> {
+    const request = assistantDecisionAnswerSchema.parse(input);
+    const located = this.located(decisionId);
+    const shown = this.shownQuestion(
+      located,
+      await access.exclusions(located.taskId),
+    );
+    authorized();
+    // Nothing awaits from here to the answer's write, so no other command or revocation lands between.
+    const applied = this.command(decisionId, "answer", request, () => {
+      // An answer the operator could not see is refused.
+      if (!shown.form) throw new ApiError(403, "forbidden");
+      validateQuestionAnswers(shown.form, request.answers);
+      if (shown.source === "plain" && !request.answers.answer?.text.trim())
+        throw new ApiError(400, "invalid-input");
+      // The recorded answers carry the revision; the native turn gets them once committed.
+      return (revision) =>
+        this.db
+          .prepare(
+            "UPDATE questions SET status = 'answered', answers = ?, answeredAt = ?, revision = revision + 1 WHERE id = ? AND status = 'open' AND dismissedAt IS NULL AND revision = ?",
+          )
+          .run(
+            JSON.stringify(request.answers),
+            this.now(),
+            decisionId,
+            revision,
+          );
+    });
+    if (applied)
+      try {
+        if (shown.source === "native")
+          this.runner.deliverNative(
+            decisionId,
+            nativeQuestionAnswers(shown.form!, request.answers),
+          );
+        else this.runner.schedule(located.taskId);
+      } catch {
+        // The answer was recorded, but handing it to its agent failed.
+        throw new ApiError(503, "command-outcome-unknown");
+      }
+    return this.disposed(decisionId, access);
+  }
+
+  /** Dismisses an open decision: it records the disposition only, with no answer. */
+  async dismiss(
+    decisionId: string,
+    input: unknown,
+    access: AssistantAccess,
+    authorized: () => void,
+  ): Promise<AssistantDecisionResponse> {
+    const request = assistantDecisionDismissSchema.parse(input);
+    authorized();
+    this.command(
+      decisionId,
+      "dismiss",
+      request,
+      () => (revision) =>
+        this.db
+          .prepare(
+            "UPDATE questions SET dismissedAt = ?, revision = revision + 1 WHERE id = ? AND status = 'open' AND dismissedAt IS NULL AND revision = ?",
+          )
+          .run(this.now(), decisionId, revision),
+    );
+    return this.disposed(decisionId, access);
+  }
+
+  /**
+   * Binds `commandId` to the whole request and applies its effect in one transaction, so a replay
+   * repeats nothing. A changed request under the key, a key another command used, or a decision
+   * not open at `expectedRevision` conflicts. `prepare` runs only for a fresh command: it checks
+   * the request and returns the effect. Returns whether the effect was applied now.
+   */
+  private command(
+    decisionId: string,
+    action: "answer" | "dismiss",
+    request: { commandId: string; expectedRevision: number },
+    prepare: () => (revision: number) => { changes: number | bigint },
+  ): boolean {
+    const payloadHash = createHash("sha256")
+      .update(JSON.stringify({ decisionId, action, request }))
+      .digest("hex");
+    return transaction(this.db, () => {
+      const prior = this.db
+        .prepare("SELECT payloadHash, result FROM receipts WHERE commandId = ?")
+        .get(request.commandId) as
+        | { payloadHash: string; result: string }
+        | undefined;
+      if (prior) {
+        if (prior.payloadHash !== payloadHash)
+          throw new ApiError(409, "conflict");
+        receiptResult(prior.result);
+        return false;
+      }
+      const row = this.located(decisionId);
+      if (
+        decisionStatus(row, this.askable(row)) !== "open" ||
+        decisionRevision(row, "open") !== request.expectedRevision
+      )
+        throw new ApiError(409, "conflict");
+      const effect = prepare();
+      if (Number(effect(row.revision).changes) !== 1)
+        throw new ApiError(409, "conflict");
+      this.db
+        .prepare(
+          "INSERT INTO receipts (commandId, payloadHash, result, createdAt) VALUES (?, ?, ?, ?)",
+        )
+        .run(
+          request.commandId,
+          payloadHash,
+          JSON.stringify({ decisionId, revision: row.revision }),
+          this.now(),
+        );
+      return true;
+    });
+  }
+
+  /** A recorded command's decision; failing to show it says nothing about the record. */
+  private async disposed(
+    decisionId: string,
+    access: AssistantAccess,
+  ): Promise<AssistantDecisionResponse> {
+    try {
+      const { taskId } = this.located(decisionId);
+      const excluded = await access.exclusions(taskId);
+      const row = this.located(decisionId);
+      return validated(assistantDecisionResponseSchema, {
+        apiVersion: assistantApiVersion,
+        decision: decision(row, this.shownQuestion(row, excluded), this.runner),
+      });
+    } catch {
+      throw new ApiError(503, "command-outcome-unknown");
+    }
+  }
+
+  /** Every thread, read as `read` shows it. */
+  private async all(access: AssistantAccess) {
+    // shortcut: reads every thread in full; list from an index once listing and search land (#1923).
+    const ids = (
+      this.db
+        .prepare("SELECT id FROM threads ORDER BY createdAt, rowid")
+        .all() as { id: string }[]
+    ).map((row) => row.id);
+    return (await Promise.all(ids.map((id) => this.read(id, access)))).map(
+      (response) => response.thread,
+    );
+  }
+
+  private task(taskId: string) {
+    const runs = (
+      this.db
+        .prepare(
+          "SELECT id, state FROM runs WHERE taskId = ? ORDER BY createdAt, rowid",
+        )
+        .all(taskId) as { id: string; state: string }[]
+    ).map((run) => ({ id: run.id, status: runStatus(run.state) }));
+    const task = this.db
+      .prepare("SELECT state FROM tasks WHERE id = ?")
+      .get(taskId) as { state: string } | undefined;
+    return {
+      id: taskId,
+      status: taskStatus(
+        task?.state ?? "cancelled",
+        runs.map((run) => run.status),
+        this.runner.admissible(),
+      ),
+      runs,
+    };
+  }
+
+  private questionRows(where: string, value: string): QuestionRow[] {
+    return this.db
+      .prepare(`${questionSelect} WHERE ${where} ORDER BY q.createdAt, q.rowid`)
+      .all(value) as unknown as QuestionRow[];
+  }
+
+  private located(decisionId: string): QuestionRow {
+    const [row] = this.questionRows("q.id = ?", decisionId);
+    if (!row) throw new ApiError(404, "not-found");
+    return row;
+  }
+
+  private askable(row: QuestionRow): boolean {
+    // A native question can take an answer only while its turn waits for one.
+    return row.kind !== "native" || this.runner.nativeLive(row.id);
+  }
+
+  /**
+   * The question as the current exclusions let it be shown: its form and answers whole, or
+   * none when they cannot be shown safely or the question cannot be shown as a form at all.
+   */
+  private shownQuestion(
+    row: QuestionRow,
+    excluded: readonly string[] | undefined,
+  ): Shown {
+    const withheld = { source: row.kind, form: null, answers: null };
+    let form: QuestionForm;
+    try {
+      form =
+        row.kind === "plain"
+          ? plainForm(row.prompt ?? "")
+          : row.kind === "form"
+            ? questionFormSchema.parse(JSON.parse(row.form ?? "null"))
+            : nativeQuestionForm(
+                structuredQuestionSetSchema.parse(
+                  JSON.parse(row.request ?? "null"),
+                ),
+              );
+    } catch {
+      // An agent's question too large to show as a form, say: withheld, never a failed read.
+      return withheld;
+    }
+    const answers =
+      row.answers === null
+        ? null
+        : (JSON.parse(row.answers) as QuestionAnswers);
+    return intact(form, excluded) && intact(answers, excluded)
+      ? { source: row.kind, form, answers }
+      : withheld;
+  }
+}
+
+/** A decision as shown: the question's redacted form and answers, the row's disposition. */
+function decision(
+  row: QuestionRow,
+  shown: Shown,
+  runner: Runner,
+): AssistantDecision {
+  const status = decisionStatus(
+    row,
+    row.kind !== "native" || runner.nativeLive(row.id),
+  );
+  const first = shown.form?.questions[0];
+  return {
+    id: row.id,
+    threadId: row.threadId,
+    taskId: row.taskId,
+    revision: decisionRevision(row, status),
+    status,
+    kind: row.kind,
+    // A plain question's text is its one field's description.
+    question:
+      (row.kind === "plain" ? first?.description : first?.label) ?? null,
+    form: shown.form,
+    answers: shown.form && shown.answers,
+    createdAt: row.createdAt,
+    disposedAt:
+      status === "answered"
+        ? row.answeredAt
+        : status === "dismissed"
+          ? row.dismissedAt
+          : status === "withdrawn"
+            ? row.cancelledAt
+            : null,
+  };
+}
+
+type DecisionStatus = AssistantDecision["status"];
+
+/**
+ * Where a decision stands. An answer and a dismissal outlive the task. `askable` is whether the
+ * question's requesting turn can still take an answer.
+ */
+function decisionStatus(row: QuestionRow, askable: boolean): DecisionStatus {
+  if (row.status === "answered") return "answered";
+  if (row.status !== "open") return "withdrawn";
+  if (row.dismissedAt !== null) return "dismissed";
+  return row.taskState === "open" && askable ? "open" : "withdrawn";
+}
+
+/**
+ * One opaque revision for the question and whether it is withdrawn. The question's revision
+ * only increases, so the decision's changes when it is answered or dismissed; the low bit
+ * changes when it is withdrawn, which can happen without the question changing.
+ */
+function decisionRevision(row: QuestionRow, status: DecisionStatus): number {
+  return 2 * row.revision + (status === "withdrawn" ? 1 : 0);
+}
+
+/** A stored receipt; malformed stored data is a service fault, not invalid input. */
+function receiptResult(result: string) {
+  try {
+    return receiptSchema.parse(JSON.parse(result));
+  } catch {
+    throw new Error("Stored assistant decision receipt is malformed");
+  }
+}
+
+/** A thread's shown title: the first non-empty line of its shown first message, at most 120 characters. */
+export function threadTitle(text: string): string {
+  const line =
+    text
+      .split(/\r?\n/)
+      .map((part) => part.trim())
+      .find(Boolean) ?? "";
+  const characters = [...line];
+  return characters.length <= 120
+    ? line
+    : `${characters.slice(0, 119).join("").trimEnd()}…`;
+}
+
+function runStatus(state: string): RunStatus {
+  return state === "running" || state === "done" || state === "failed"
+    ? state
+    : "queued";
+}
+
+/**
+ * A task's status: closed tasks keep their own state; an open task follows its latest run.
+ * With no run it is queued when an agent is configured, otherwise waiting; after a finished
+ * run an open task waits for the operator.
+ */
+function taskStatus(
+  taskState: string,
+  runs: readonly RunStatus[],
+  admissible: boolean,
+): TaskStatus {
+  if (taskState === "done") return "done";
+  if (taskState === "cancelled") return "cancelled";
+  const latest = runs.at(-1);
+  if (latest === undefined) return admissible ? "queued" : "waiting";
+  return latest === "done" ? "waiting" : latest;
+}
+
+/** Not a ZodError: a response that fails its own contract is a service fault, not bad input. */
+function validated<T>(
+  schema: { safeParse(value: unknown): { success: boolean; data?: T } },
+  value: unknown,
+): T {
+  const parsed = schema.safeParse(value);
+  if (!parsed.success) throw new Error("Assistant response failed validation");
+  return parsed.data as T;
+}
