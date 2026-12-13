@@ -382,6 +382,7 @@ export const logicalSuites = [
   "operator",
   "operations",
   "infrastructure",
+  "assistant",
 ];
 
 export function parseTestOptions(args) {
@@ -392,6 +393,7 @@ export function parseTestOptions(args) {
     shards: 1,
     preflight: false,
     browserFilesOnly: false,
+    allowEmpty: false,
   };
   const seen = new Set();
   for (const arg of args) {
@@ -400,6 +402,7 @@ export function parseTestOptions(args) {
     seen.add(key);
     if (arg === "--fixture-preflight") options.preflight = true;
     else if (arg === "--browser-files-only") options.browserFilesOnly = true;
+    else if (arg === "--allow-empty") options.allowEmpty = true;
     else if (arg.startsWith("--profile=")) options.profile = arg.slice(10);
     else if (arg.startsWith("--suite=")) options.suite = arg.slice(8);
     else if (arg.startsWith("--shard=")) {
@@ -431,29 +434,75 @@ export function parseTestOptions(args) {
     throw Error(
       "Fixture preflight requires all suites, no sharding and browser coverage",
     );
+  if (options.allowEmpty && (options.preflight || options.shards !== 1))
+    throw Error("Allow empty requires no fixture preflight and no sharding");
+  if (options.allowEmpty && options.browserFilesOnly)
+    throw Error("Allow empty cannot be combined with browser files only");
   if (options.browserFilesOnly && options.profile === "service")
     throw Error("Browser files only requires a browser profile");
   return options;
 }
 
-/** Whether a compiled test's source registers browser cases, as AGENTS.md requires them to. */
+/**
+ * Whether a compiled test's source mentions `browserSuite` or `browserTest`, directly or
+ * through an aliased import (`browserTest as test`). It selects files for the legacy browser
+ * lanes and deliberately over-includes files that only mention a helper; those run their
+ * cases once more in a browser lane.
+ */
 export const hasBrowserCases = (file, root = ".") =>
-  /\bbrowser(Suite|Test)\(/.test(
+  /\bbrowser(Suite|Test)\b/.test(
     readFileSync(
       resolve(root, file.replace(/^dist\//, "").replace(/\.js$/, ".ts")),
       "utf8",
     ),
   );
 
-export function selectTestFiles(files, options, timings = {}) {
+/** Whether `suite` has test files; CI installs browsers for its lanes only then. */
+export const hasTestFiles = (suite, root = ".") =>
+  selectTestFiles(
+    discoverTestFiles(root),
+    { suite, shard: 1, shards: 1, allowEmpty: true },
+    {},
+    root,
+  ).length > 0;
+
+/**
+ * Sources under the selected suites that look like tests but that discovery, which takes only
+ * `*.test.ts`, never selects.
+ */
+export function undiscoveredTestSources(suite, root = ".") {
+  const directories =
+    suite === "all" ? ["test"] : suite.split(",").map((name) => `test/${name}`);
+  return directories
+    .flatMap((directory) =>
+      globSync(
+        `${directory}/**/*.{test,spec}.{ts,tsx,mts,cts,js,jsx,mjs,cjs}`,
+        {
+          cwd: root,
+        },
+      ),
+    )
+    .filter((file) => !file.endsWith(".test.ts"))
+    .sort();
+}
+
+export function selectTestFiles(files, options, timings = {}, root = ".") {
   const selected = files.filter(
     (file) =>
       (options.suite === "all" ||
         options.suite
           .split(",")
           .some((suite) => file.startsWith(`dist/test/${suite}/`))) &&
-      (!options.browserFilesOnly || hasBrowserCases(file)),
+      (!options.browserFilesOnly || hasBrowserCases(file, root)),
   );
+  if (options.allowEmpty) {
+    const undiscovered = undiscoveredTestSources(options.suite, root);
+    if (undiscovered.length)
+      throw Error(
+        `Suite ${options.suite} has files that look like tests but are not discovered (name tests *.test.ts): ${undiscovered.join(", ")}`,
+      );
+    if (!selected.length) return [];
+  }
   if (!selected.length)
     throw Error(`No tests selected for suite ${options.suite}`);
   if (options.shards === 1) return selected;
@@ -694,10 +743,39 @@ async function runSelected(root, operatorCodexHome) {
           options.profile,
         ),
       );
+  const selection = `Test selection: suite=${options.suite} profile=${options.profile} shard=${options.shard}/${options.shards}${options.browserFilesOnly ? " browser-files-only" : ""} files=${files.length}`;
+  if (!files.length && options.allowEmpty) {
+    process.stdout.write(
+      `${selection} (no tests yet; allowed by --allow-empty)\n`,
+    );
+    if (process.env.GITHUB_ACTIONS === "true")
+      process.stdout.write(
+        `::notice title=No tests selected::Suite ${options.suite} (${options.profile}) has no tests yet\n`,
+      );
+    // CI requires every lane to upload evidence, including one that ran no tests.
+    const directory = await createTestEvidenceDirectory(
+      "test-runner",
+      `${options.suite} ${options.profile} empty selection`,
+    );
+    await writeTestEvidence(
+      directory,
+      "manifest.json",
+      JSON.stringify(
+        {
+          suite: options.suite,
+          profile: options.profile,
+          files: 0,
+          allowedEmpty: true,
+        },
+        null,
+        2,
+      ),
+    );
+    process.stdout.write(`Test evidence: ${directory}\n`);
+    return;
+  }
   if (!files.length) throw Error("No compiled test files found");
-  process.stdout.write(
-    `Test selection: suite=${options.suite} profile=${options.profile} shard=${options.shard}/${options.shards}${options.browserFilesOnly ? " browser-files-only" : ""} files=${files.length}\n`,
-  );
+  process.stdout.write(`${selection}\n`);
   const args = [
     ...testFileFlags,
     // Half the cores plus one: Node's default (cores - 1) overloads dev machines.

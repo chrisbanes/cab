@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import {
   chmod,
+  cp,
   mkdir,
   mkdtemp,
   readdir,
@@ -47,8 +48,10 @@ const runner = (await import(
     shards: number;
     preflight: boolean;
     browserFilesOnly: boolean;
+    allowEmpty: boolean;
   };
-  hasBrowserCases(file: string): boolean;
+  hasBrowserCases(file: string, root?: string): boolean;
+  hasTestFiles(suite: string, root?: string): boolean;
   selectTestFiles(
     files: string[],
     options: {
@@ -56,8 +59,10 @@ const runner = (await import(
       shard: number;
       shards: number;
       browserFilesOnly?: boolean;
+      allowEmpty?: boolean;
     },
     timings?: Record<string, number>,
+    root?: string,
   ): string[];
   runTestProcess(
     args: string[],
@@ -131,6 +136,7 @@ test("CI options reject ambiguous, empty and incompatible selections", () => {
     shards: 1,
     preflight: false,
     browserFilesOnly: false,
+    allowEmpty: false,
   });
   for (const args of [
     ["--profile=unknown"],
@@ -149,6 +155,10 @@ test("CI options reject ambiguous, empty and incompatible selections", () => {
     ["--fixture-preflight", "--suite=operator"],
     ["--fixture-preflight", "--shard=1/2"],
     ["--browser-files-only", "--profile=service"],
+    ["--allow-empty", "--allow-empty"],
+    ["--allow-empty", "--fixture-preflight"],
+    ["--allow-empty", "--shard=1/2"],
+    ["--allow-empty", "--browser-files-only"],
   ])
     assert.throws(() => runner.parseTestOptions(args), args.join(" "));
   assert.equal(runner.parseTestOptions(["--shard=3/3"]).shards, 3);
@@ -156,41 +166,287 @@ test("CI options reject ambiguous, empty and incompatible selections", () => {
     runner.parseTestOptions(["--browser-files-only"]).browserFilesOnly,
     true,
   );
+  assert.equal(runner.parseTestOptions(["--allow-empty"]).allowEmpty, true);
+  assert.equal(
+    runner.parseTestOptions(["--allow-empty", "--shard=1/1"]).allowEmpty,
+    true,
+  );
 });
 
-test("CI shards run each browser file once in browser lanes and every file once in service lanes", () => {
-  const all = runner.discoverTestFiles(".");
+/** Writes each source and its compiled copy under `root`, as `npm run build` would. */
+async function writeTests(root: string, sources: Record<string, string>) {
+  for (const [source, text] of Object.entries(sources))
+    for (const file of source.endsWith(".test.ts")
+      ? [source, `dist/${source.slice(0, -3)}.js`]
+      : [source]) {
+      await mkdir(join(root, file, ".."), { recursive: true });
+      await writeFile(join(root, file), text);
+    }
+}
+
+const passingTest = `import { test } from "node:test"; test("passes", () => {});`;
+
+test("the assistant suite allows an empty selection only when no test could have been selected", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "cab-test-assistant-"));
+  const select = (suite: string, extra = {}) =>
+    runner.selectTestFiles(
+      runner.discoverTestFiles(directory),
+      { suite, shard: 1, shards: 1, ...extra },
+      {},
+      directory,
+    );
+  try {
+    await writeTests(directory, {
+      "test/operator/view.test.ts": `browserSuite("view", () => {});`,
+    });
+    assert.ok(runner.logicalSuites.includes("assistant"));
+    assert.deepEqual(select("assistant", { allowEmpty: true }), []);
+    assert.throws(() => select("assistant"), /No tests selected/);
+    // CI installs no browser for the assistant lanes until the suite has a test.
+    assert.equal(runner.hasTestFiles("assistant", directory), false);
+
+    await writeTests(directory, {
+      "test/assistant/reply.test.ts": passingTest,
+    });
+    assert.deepEqual(select("assistant", { allowEmpty: true }), [
+      "dist/test/assistant/reply.test.js",
+    ]);
+    assert.equal(runner.hasTestFiles("assistant", directory), true);
+    assert.ok(select("all").includes("dist/test/assistant/reply.test.js"));
+
+    // The legacy browser lanes select files that mention a helper, aliased imports included.
+    await writeTests(directory, {
+      "test/operator/aliased.test.ts": `import { browserTest as test } from "../fixtures/browser-engines.js";\ntest("aliased", () => {});`,
+      "test/operator/plain.test.ts": passingTest,
+    });
+    assert.deepEqual(select("operator", { browserFilesOnly: true }), [
+      "dist/test/operator/aliased.test.js",
+      "dist/test/operator/view.test.js",
+    ]);
+
+    await rm(join(directory, "test/assistant"), { recursive: true });
+    await rm(join(directory, "dist/test/assistant"), { recursive: true });
+    for (const misnamed of [
+      "reply.spec.ts",
+      "reply.test.tsx",
+      "reply.test.js",
+    ]) {
+      await writeTests(directory, { [`test/assistant/${misnamed}`]: "" });
+      const undiscovered = new RegExp(
+        `not discovered.*test/assistant/${misnamed.replace(".", "\\.")}`,
+      );
+      assert.throws(
+        () => select("assistant", { allowEmpty: true }),
+        undiscovered,
+        misnamed,
+      );
+      // A discovered test beside it does not hide the misnamed one.
+      await writeTests(directory, {
+        "test/assistant/valid.test.ts": passingTest,
+      });
+      assert.throws(
+        () => select("assistant", { allowEmpty: true }),
+        undiscovered,
+        `${misnamed} beside a valid test`,
+      );
+      // Without --allow-empty, selection is unchanged.
+      assert.deepEqual(select("assistant"), [
+        "dist/test/assistant/valid.test.js",
+      ]);
+      await rm(join(directory, "test/assistant"), { recursive: true });
+      await rm(join(directory, "dist/test/assistant"), { recursive: true });
+    }
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("the runner reports an allowed empty assistant selection and the status of assistant tests", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "cab-test-assistant-run-"));
+  // An inherited NODE_TEST_CONTEXT makes the nested `node --test` skip its files.
+  const { NODE_TEST_CONTEXT: _context, ...environment } = process.env;
+  const run = async (args: string[]) => {
+    const child = spawn(
+      process.execPath,
+      [resolve("scripts/run-tests.mjs"), "--suite=assistant", ...args],
+      {
+        cwd: directory,
+        env: {
+          ...environment,
+          GITHUB_ACTIONS: "true",
+          CAB_TEST_EVIDENCE_DIR: join(directory, "evidence"),
+        },
+        stdio: ["ignore", "pipe", "pipe"],
+      },
+    );
+    let output = "";
+    child.stdout.on("data", (chunk) => (output += chunk));
+    child.stderr.on("data", (chunk) => (output += chunk));
+    const [code] = await once(child, "close");
+    return { code, output };
+  };
+  try {
+    // The runner passes its reporter by a path relative to the working directory.
+    await symlink(resolve("scripts"), join(directory, "scripts"));
+    await writeTests(directory, {
+      "test/operator/view.test.ts": passingTest,
+    });
+    const empty = await run(["--profile=service", "--allow-empty"]);
+    assert.equal(empty.code, 0, empty.output);
+    assert.match(
+      empty.output,
+      /Test selection: suite=assistant profile=service shard=1\/1 files=0 \(no tests yet; allowed by --allow-empty\)/,
+    );
+    assert.match(empty.output, /^::notice title=No tests selected::/m);
+    const evidence = await readdir(join(directory, "evidence"), {
+      recursive: true,
+    });
+    const manifest = evidence.find((file) => file.endsWith("manifest.json"));
+    assert.ok(manifest, evidence.join());
+    assert.deepEqual(
+      JSON.parse(await readFile(join(directory, "evidence", manifest), "utf8")),
+      {
+        suite: "assistant",
+        profile: "service",
+        files: 0,
+        allowedEmpty: true,
+      },
+    );
+    const strict = await run(["--profile=service"]);
+    assert.notEqual(strict.code, 0);
+    assert.match(strict.output, /No tests selected for suite assistant/);
+
+    await writeTests(directory, {
+      "test/assistant/reply.test.ts": passingTest,
+    });
+    const passing = await run(["--profile=service", "--allow-empty"]);
+    assert.equal(passing.code, 0, passing.output);
+    assert.match(passing.output, /files=1\n/);
+    await writeTests(directory, {
+      "test/assistant/reply.test.ts": `import { test } from "node:test"; test("fails", () => { throw Error("assistant failure"); });`,
+    });
+    const failing = await run(["--profile=service", "--allow-empty"]);
+    assert.notEqual(failing.code, 0, failing.output);
+
+    // The browser lane runs the whole suite, so a browser case behind a support helper,
+    // in a test file that names neither helper, still runs and fails there.
+    await symlink(
+      resolve("dist/test/fixtures"),
+      join(directory, "dist/test/fixtures"),
+    );
+    const support = `export { browserTest as inBrowser } from "../fixtures/browser-engines.js";\n`;
+    await writeTests(directory, {
+      "test/assistant/support.ts": support,
+      "dist/test/assistant/support.js": support,
+      "test/assistant/reply.test.ts": passingTest,
+      "test/assistant/thread.test.ts": `import { inBrowser } from "./support.js"; inBrowser("wrapped browser case", () => { throw Error("assistant browser failure"); });`,
+    });
+    const api = await run(["--profile=service", "--allow-empty"]);
+    assert.equal(api.code, 0, api.output);
+    assert.match(api.output, /files=2\n/);
+    assert.match(api.output, /skipped 1\b/);
+    const browser = await run(["--profile=chromium", "--allow-empty"]);
+    assert.match(
+      browser.output,
+      /Test selection: suite=assistant profile=chromium shard=1\/1 files=2\n/,
+    );
+    assert.match(browser.output, /assistant browser failure/);
+    assert.notEqual(browser.code, 0, browser.output);
+    await writeTests(directory, {
+      "test/assistant/thread.test.ts": `import { inBrowser } from "./support.js"; inBrowser("wrapped browser case", () => {});`,
+    });
+    const passingBrowser = await run(["--profile=chromium", "--allow-empty"]);
+    assert.equal(passingBrowser.code, 0, passingBrowser.output);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("CI lanes partition every test file once per profile, assistant tests included", async () => {
   const workflow = readFileSync(".github/workflows/ci.yml", "utf8");
   const lanes = [
     ...workflow.matchAll(
-      /- \{ lane: [\w-]+, suite: "?([\w,]+)"?, shard: (\d+), shards: (\d+)(, preflight: true)?(, profile: service)? \}/g,
+      /- \{ lane: ([\w-]+), suite: "?([\w,]+)"?, shard: (\d+), shards: (\d+)(, preflight: true)?(, profile: service)? \}/g,
     ),
   ].map((m) => ({
-    suite: m[1]!,
-    shard: Number(m[2]),
-    shards: Number(m[3]),
-    service: Boolean(m[5]),
+    allowEmpty: m[1]!.startsWith("assistant-"),
+    suite: m[2]!,
+    shard: Number(m[3]),
+    shards: Number(m[4]),
+    service: Boolean(m[6]),
   }));
   assert.equal(
     lanes.length,
     workflow.match(/^ {10}- \{ lane:/gm)?.length,
     "every matrix entry parses",
   );
-  const run = (service: boolean) =>
-    lanes
-      .filter((lane) => lane.service === service)
-      .flatMap((lane) =>
-        runner.selectTestFiles(all, { ...lane, browserFilesOnly: !service }),
-      );
-  const browser = run(false);
-  assert.equal(browser.length, new Set(browser).size);
   assert.deepEqual(
-    browser.sort(),
-    all.filter((file) => runner.hasBrowserCases(file)),
+    lanes
+      .filter((lane) => lane.allowEmpty)
+      .map((lane) => [lane.suite, lane.service]),
+    [
+      ["assistant", true],
+      ["assistant", false],
+    ],
   );
-  const service = run(true);
-  assert.equal(service.length, new Set(service).size);
-  assert.deepEqual(service.sort(), all);
+  // The repository's sources plus synthetic assistant tests, so the partition holds once
+  // assistant tests exist; one hides its browser case behind a support helper.
+  const root = await mkdtemp(join(tmpdir(), "cab-test-lanes-"));
+  try {
+    await mkdir(join(root, "test"));
+    for (const suite of runner.logicalSuites)
+      if (suite !== "assistant")
+        await symlink(resolve("test", suite), join(root, "test", suite));
+    if (existsSync("test/assistant"))
+      await cp(resolve("test/assistant"), join(root, "test/assistant"), {
+        recursive: true,
+      });
+    await writeTests(root, {
+      "test/assistant/synthetic-api.test.ts": passingTest,
+      "test/assistant/synthetic-browser.test.ts": `browserTest("x", () => {});`,
+      "test/assistant/synthetic-wrapped.test.ts": `import { inBrowser } from "./support.js";\ninBrowser("x", () => {});`,
+    });
+    const real = runner.discoverTestFiles(".");
+    const isAssistant = (file: string) =>
+      file.startsWith("dist/test/assistant/");
+    const all = [
+      ...real,
+      "dist/test/assistant/synthetic-api.test.js",
+      "dist/test/assistant/synthetic-browser.test.js",
+      "dist/test/assistant/synthetic-wrapped.test.js",
+    ].sort();
+    for (const service of [false, true]) {
+      const selected = lanes
+        .filter((lane) => lane.service === service)
+        .flatMap((lane) =>
+          runner.selectTestFiles(
+            all,
+            { ...lane, browserFilesOnly: !service && !lane.allowEmpty },
+            {},
+            root,
+          ),
+        );
+      assert.equal(
+        selected.length,
+        new Set(selected).size,
+        `service=${service}`,
+      );
+      assert.deepEqual(
+        selected.sort(),
+        service
+          ? all
+          : [
+              ...real.filter(
+                (file) => !isAssistant(file) && runner.hasBrowserCases(file),
+              ),
+              ...all.filter(isAssistant),
+            ].sort(),
+        `service=${service}`,
+      );
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 test("weighted shards separate heavy files and include newly added files", () => {

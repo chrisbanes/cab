@@ -28,28 +28,53 @@ without restoring TypeScript caches.
 
 Tests include deterministic scheduler, supervision, recovery, power and
 service-integration fixtures, coordination, inbox, interaction and
-completion tests, and the operator auth, HTTP and browser tests. CI
-builds once and runs nine test jobs. Browser jobs run only the test files that register
-browser cases (`--browser-files-only`): one lane for every suite except operator, and
-four operator shards. Four service jobs run every test file without browser
-executables, so each non-browser case runs once. The slowest shard sets the required
-check's time, so shards are balanced by measured file durations. Logical suites remain separate directories even when they
-share a CI lane. Runtime retention tests are split by terminal events, threads and
-native input so the expensive workloads can run on different service shards.
+completion tests, and the operator auth, HTTP and browser tests. These are the
+legacy suites: they cover the behaviour [ADR-1039](adr/1039-one-agent-per-task-behind-one-inbox.md)
+replaces. Tests for the assistant that replaces it ([ADR-1041](adr/1041-subject-threads-and-decisions.md),
+[#1918](https://github.com/chrisbanes/cab/issues/1918))
+go in `test/assistant/`.
 
-Shards use separate `all`, `chromium` and `service` weights in
+CI runs on pull requests, pushes to `main`, manual dispatches and release calls. On
+each it runs the `changes` gate, then `quality` (build, type checks, lint and format,
+once) and two `assistant` lanes: `assistant-api` runs the assistant suite without
+browser executables, and `assistant-browser` runs the whole assistant suite in
+Chromium. API cases run in both lanes; browser cases run only in the browser lane.
+Both lanes pass `--allow-empty`, so only while the suite has no tests do they pass
+and print a `No tests selected` notice. The browser lane installs Chromium once the
+suite has any test, as the runner's own selection reports. The assistant lanes have
+no WebKit path: run assistant WebKit cases with
+`--profile=all` in a cloud session.
+The required `check` context aggregates these jobs: it fails when any applicable job,
+including its failure evidence upload, is missing, failed, cancelled or unexpectedly
+skipped. Superseded PR runs are cancelled.
+
+The legacy suites run in CI only on request. Start them on a branch with:
+
+```sh
+gh workflow run ci.yml --ref BRANCH -f legacy=true                # Chromium and service lanes
+gh workflow run ci.yml --ref BRANCH -f legacy=true -f webkit=true # adds WebKit
+```
+
+`webkit` adds WebKit to the legacy browser lanes only, and alone also runs the legacy
+suites. Release calls declare no inputs and never run them.
+Pull requests, pushes to `main` and releases therefore do not test existing (legacy)
+behaviour: it is covered only by local runs and these manual dispatches. Run the legacy
+suites that cover a change locally, and dispatch them when a change could affect
+behaviour that only CI exercises, such as WebKit on Linux. With them, `check` also
+requires the `suites` job. It runs nine test jobs. Browser jobs run, in Chromium (and
+WebKit with `webkit`), only the test files that mention a browser helper
+(`--browser-files-only`): one combined `integrations` lane for the coordination,
+sources, delivery, operations, infrastructure, execution and workspaces suites, and
+four operator shards. Four service jobs run every legacy test file without browser
+executables, so each file runs once per profile; service assertions in a mixed file
+also run again in its browser lane. Logical suites remain separate directories even
+when they share a CI lane. Runtime retention
+tests are split by terminal events, threads and native input so the expensive
+workloads can run on different service shards.
+
+Shards use separate `all`, `chromium` and `service` weights in the checked-in
 `scripts/test-timings.json`. Weights measure complete file durations, including
-startup and imports; new files use the selected profile's median fallback. After each
-green `main` push, the `timings` job merges that run's Chromium and service receipts
-into the latest weights and saves them to the Actions cache. Each run restores the
-newest cached weights once, in `quality`, and every shard uses that exact copy; the
-checked-in file is the fallback when no cache exists. Cache entries are keyed on the
-checked-in file's hash, so committing new weights starts a fresh chain from them. The
-`timings` job is outside the required check and may fail without failing the run; a
-failed refresh only keeps the previous weights. After a partial rerun it merges only the
-rerun shards' receipts. The required
-`check` context aggregates static checks and all applicable test jobs, including
-their failure evidence uploads. Superseded PR runs are cancelled.
+startup and imports; new files use the selected profile's median fallback.
 
 To report CI failure history locally, authenticate `gh` and run:
 
@@ -83,6 +108,10 @@ Runs from before 2026-11-01T14:44Z (#1411) used a different workflow job layout,
 their aggregate `check` failures are never accounted for and stay `incomplete`. A
 window that includes such a failure reports `insufficient-evidence`, not `met` or
 `not-met`. Start a measurement window after #1411 to avoid this limit.
+The report accounts only for the layout from #1411 until the legacy suites became
+manual ([#1919](https://github.com/chrisbanes/cab/issues/1919)). Aggregate `check`
+failures in runs with the `assistant` lanes are never accounted for and stay
+`incomplete`.
 
 The lower rate bound is confirmed unrelated failures divided by the denominator;
 confirmed unrelated defaults to zero without positive causal evidence. The upper
@@ -95,17 +124,11 @@ that the target is met.
 
 Pull requests that change only Markdown at the repository root or under `docs/`
 skip the build and tests, and `check` passes on the skipped jobs. Changes to
-`docs/design/`, `docs/evidence/` and `docs/operations/`, which tests read, run all
-checks.
+`docs/design/`, `docs/evidence/` and `docs/operations/`, which tests read, run the
+automatic checks.
 
-Daily CI at 05:00 UTC skips the build and tests only when the previous scheduled
-run on the same branch completed successfully on the same commit. Changed commits,
-first nights and failed, cancelled or unfinished previous runs execute all checks;
-a history lookup failure fails CI. Manual workflow runs always
-run the complete checks. Nightly and release-tag suite jobs add WebKit; a manual
-run adds it when started with the `webkit` input. These triggers become available
-when the workflow reaches the default branch. Local `npm run check` runs all tests
-in Chromium. For focused checks after building, use:
+Manual workflow runs always run the build and the assistant lanes. Local
+`npm run check` runs all tests in Chromium. For focused checks after building, use:
 
 ```sh
 npm run test:built -- --suite=operator --shard=1/4
@@ -116,8 +139,16 @@ npm run test:built -- --profile=all   # adds WebKit
 `chromium` is the default profile; `all` adds WebKit, and `service` excludes
 browser-dependent cases while retaining service assertions in mixed test files.
 Browser cases use `browserSuite` or `browserTest`; engine-specific cases declare
-their engine. Missing compiled tests, unknown suites/options and empty shards
-fail explicitly. Each normal test run writes `file-timings.ndjson` in its test evidence
+their engine. `--browser-files-only` serves the legacy browser lanes: it selects any
+file whose text mentions `browserSuite` or `browserTest`, including an aliased import
+such as `browserTest as test` and a mention in a comment or string. Missing compiled tests, unknown suites/options and empty shards
+fail explicitly. `--allow-empty` lets a selection of no tests pass, with
+`files=0 (no tests yet; allowed by --allow-empty)` on the selection line, a
+`manifest.json` evidence record and, in GitHub Actions, a `::notice`. It cannot be
+combined with `--fixture-preflight`, `--browser-files-only` or a shard other than
+`1/1`. With it, the run
+fails whenever the selected suites hold files that look like tests but are not
+discovered, such as `*.spec.ts` or `*.test.tsx`: name tests `*.test.ts`. `--suite=all` includes the assistant suite. Each normal test run writes `file-timings.ndjson` in its test evidence
 directory (set `CAB_TEST_EVIDENCE_DIR` to keep it after the run); CI uploads these with
 the synthetic evidence. Refresh a profile from the evidence of a run, or any of
 its shards, using:
@@ -134,9 +165,8 @@ successful receipt keeps its old weight, and weights for files no longer in
 duplicate receipt for one file. A stale weight only unbalances shards; the runner
 falls back to the median for a file without one.
 The Chromium and service weights use hosted CI receipts; the `all` profile uses
-local measurements. CI keeps the cached Chromium and service weights current; refresh
-the checked-in fallback from a green `main` run when it drifts, and refresh `all` as
-runner performance changes.
+local measurements. Refresh the Chromium and service weights from a green manual
+legacy run when they drift, and refresh `all` as runner performance changes.
 
 When a browser fixture's `browser.close` does not complete, the fixture kills the
 process group of the browser that launch started and records `browser.kill` in the

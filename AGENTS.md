@@ -70,7 +70,10 @@ the installed Haze prototype until a reviewed cutover.
 ## Validation
 
 Group tests under `test/` by the behavior they protect: coordination, execution,
-sources, delivery, workspaces, operator, operations or infrastructure. Place CLI,
+sources, delivery, workspaces, operator, operations, infrastructure or assistant.
+Tests for the assistant ([ADR-1041](docs/adr/1041-subject-threads-and-decisions.md),
+[#1918](https://github.com/chrisbanes/cab/issues/1918)) go in
+`test/assistant/` and run automatically in CI; the other suites are legacy. Place CLI,
 HTTP and browser tests with the asserted behavior; keep interface-specific tests
 in operator and shared helpers in fixtures. Name tests and qualification harnesses
 for their behavior rather than milestone or issue numbers. Keep historical evidence
@@ -97,11 +100,16 @@ Locally, run only the suites that cover the change after `npm run build`, for ex
 changed. Do not run WebKit (`--profile=all`) on a macOS host, where its startup
 intermittently crashes; when the change affects WebKit-specific cases or behaviour,
 run it in a cloud session or dispatch CI on the pushed branch with
-`gh workflow run ci.yml --ref BRANCH -f webkit=true`. Run the full `npm run check` only for changes to shared test
+`gh workflow run ci.yml --ref BRANCH -f legacy=true -f webkit=true`. That dispatch covers
+the legacy suites' WebKit cases only: the assistant browser lane runs Chromium, so
+validate assistant WebKit cases in a cloud session; CI has no WebKit path for them. Run the full `npm run check` only for changes to shared test
 infrastructure, fixtures, store migrations or cross-suite contracts. The required
-`check` CI context is the full-suite gate: it runs the static checks and build
-once, then the runtime profiles documented in `docs/development.md`, and must pass
-at the final head before merge. Existing tests use real SQLite and a fake host.
+`check` CI context runs the static checks and build once, then the assistant lanes,
+and must pass at the final head before merge. CI runs the legacy suites only on a
+manual dispatch, so it does not test existing behaviour automatically: run the legacy
+suites covering a change locally, and dispatch them with
+`gh workflow run ci.yml --ref BRANCH -f legacy=true` when a change could affect
+behaviour that only CI exercises. Existing tests use real SQLite and a fake host.
 Claude Code cloud sessions get the toolchain from `scripts/cloud-environment-setup.sh`
 and dependencies from the `scripts/cloud-session-start.sh` SessionStart hook. Their
 GitHub proxy rejects GraphQL, so `gh issue`, `gh pr` and Projects v2 fail there; use

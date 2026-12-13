@@ -3,12 +3,15 @@ on:
   push:
     branches: [main]
   pull_request:
-  schedule:
-    - cron: "0 5 * * *"
+  # The legacy suites run only on request; release calls declare no inputs, so never run them.
   workflow_dispatch:
     inputs:
+      legacy:
+        description: Run the legacy test suites
+        type: boolean
+        default: false
       webkit:
-        description: Also run WebKit browser tests
+        description: Run the legacy test suites with WebKit browser tests
         type: boolean
         default: false
   workflow_call:
@@ -21,9 +24,6 @@ jobs:
   changes:
     runs-on: ubuntu-latest
     timeout-minutes: 2
-    permissions:
-      contents: read
-      actions: read
     outputs:
       run: ${{ steps.changes.outputs.run }}
     steps:
@@ -33,16 +33,12 @@ jobs:
           fetch-depth: 2
       - name: Check for changes that need the checks
         id: changes
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/check-changes.mjs
   quality:
     needs: changes
     if: needs.changes.outputs.run == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    outputs:
-      timings-key: ${{ steps.timings.outputs.cache-matched-key }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -53,14 +49,6 @@ jobs:
       - run: node --version && npm --version
       - run: npm ci
       - run: npm run check:static
-      # Pick the latest weights from main once, so every shard splits the same file list.
-      # Keyed on the checked-in file, so committing new weights starts a new cache chain.
-      - id: timings
-        uses: actions/cache/restore@v6
-        with:
-          path: scripts/test-timings.json
-          key: test-timings-${{ hashFiles('scripts/test-timings.json') }}-${{ github.run_id }}
-          restore-keys: test-timings-${{ hashFiles('scripts/test-timings.json') }}-
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: cab-build
@@ -68,8 +56,10 @@ jobs:
           path: dist
           retention-days: 1
           if-no-files-found: error
-  suites:
-    name: ${{ matrix.lane }}-${{ matrix.shard }}
+  # Tests for the assistant (ADR-1041, #1918) run on every applicable event. Until a suite has tests,
+  # its lanes pass and report that nothing was selected.
+  assistant:
+    name: ${{ matrix.lane }}
     needs: quality
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -77,19 +67,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Browser lanes run only files with browser cases; the service lanes run every
-          # non-browser case once, without browser executables.
-          - { lane: integrations, suite: "coordination,sources,delivery,operations,infrastructure,execution,workspaces", shard: 1, shards: 1, preflight: true }
-          - { lane: operator, suite: operator, shard: 1, shards: 4 }
-          - { lane: operator, suite: operator, shard: 2, shards: 4 }
-          - { lane: operator, suite: operator, shard: 3, shards: 4 }
-          - { lane: operator, suite: operator, shard: 4, shards: 4 }
-          - { lane: service, suite: all, shard: 1, shards: 4, profile: service }
-          - { lane: service, suite: all, shard: 2, shards: 4, profile: service }
-          - { lane: service, suite: all, shard: 3, shards: 4, profile: service }
-          - { lane: service, suite: all, shard: 4, shards: 4, profile: service }
+          - { lane: assistant-api, suite: assistant, shard: 1, shards: 1, profile: service }
+          - { lane: assistant-browser, suite: assistant, shard: 1, shards: 1 }
     env:
-      TEST_PROFILE: ${{ matrix.profile || ((github.event_name == 'schedule' || inputs.webkit == true || startsWith(github.ref, 'refs/tags/')) && 'all' || 'chromium') }}
+      TEST_PROFILE: ${{ matrix.profile || 'chromium' }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -103,12 +84,78 @@ jobs:
         with:
           name: cab-build
           path: dist
-      - if: needs.quality.outputs.timings-key != ''
-        uses: actions/cache/restore@v6
+      - name: Prepare writable test directories
+        env:
+          TMPDIR: ${{ runner.temp }}/cab-fixture-tmp
+          CAB_TEST_EVIDENCE_DIR: ${{ runner.temp }}/cab-test-evidence
+        run: |
+          mkdir -p "$TMPDIR" "$CAB_TEST_EVIDENCE_DIR"
+          test -w "$TMPDIR" && test -w "$CAB_TEST_EVIDENCE_DIR"
+          printf 'TMPDIR=%s\nCAB_TEST_EVIDENCE_DIR=%s\n' "$TMPDIR" "$CAB_TEST_EVIDENCE_DIR" >> "$GITHUB_ENV"
+          if [ "$TEST_PROFILE" = service ]; then
+            printf 'PLAYWRIGHT_BROWSERS_PATH=%s\n' "$RUNNER_TEMP/cab-no-browsers" >> "$GITHUB_ENV"
+          fi
+      - name: Install Chromium for the assistant suite
+        if: matrix.profile != 'service'
+        timeout-minutes: 6
+        run: |
+          # The runner's own selection decides, so the install and the lane cannot drift.
+          has_test_files="$(node --input-type=module -e 'const { hasTestFiles } = await import("./scripts/run-tests.mjs"); console.log(hasTestFiles(process.argv[1]))' "${{ matrix.suite }}")"
+          if [ "$has_test_files" = true ]; then
+            npx playwright install chromium
+          else
+            echo "No assistant tests yet; skipping the browser install"
+          fi
+      # The browser lane runs the whole suite in Chromium: API cases run in both lanes,
+      # browser cases only here.
+      - name: Run assistant suite
+        run: npm run test:built -- --suite=${{ matrix.suite }} --shard=${{ matrix.shard }}/${{ matrix.shards }} --profile="$TEST_PROFILE" --allow-empty
+      - name: Upload synthetic test evidence
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
         with:
-          path: scripts/test-timings.json
-          key: ${{ needs.quality.outputs.timings-key }}
-          fail-on-cache-miss: true
+          name: evidence-${{ matrix.lane }}-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/cab-test-evidence
+          retention-days: 3
+          if-no-files-found: error
+  # The legacy suites cover the behaviour ADR-1039 replaces. They run only on a manual
+  # dispatch with legacy or webkit set.
+  suites:
+    name: ${{ matrix.lane }}-${{ matrix.shard }}
+    needs: quality
+    if: github.event_name == 'workflow_dispatch' && (inputs.legacy == true || inputs.webkit == true)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Browser lanes run only files with browser cases; the service lanes run every
+          # non-browser case once, without browser executables.
+          - { lane: integrations, suite: "coordination,sources,delivery,operations,infrastructure,execution,workspaces", shard: 1, shards: 1, preflight: true }
+          - { lane: operator, suite: operator, shard: 1, shards: 4 }
+          - { lane: operator, suite: operator, shard: 2, shards: 4 }
+          - { lane: operator, suite: operator, shard: 3, shards: 4 }
+          - { lane: operator, suite: operator, shard: 4, shards: 4 }
+          - { lane: service, suite: "coordination,execution,sources,delivery,workspaces,operator,operations,infrastructure", shard: 1, shards: 4, profile: service }
+          - { lane: service, suite: "coordination,execution,sources,delivery,workspaces,operator,operations,infrastructure", shard: 2, shards: 4, profile: service }
+          - { lane: service, suite: "coordination,execution,sources,delivery,workspaces,operator,operations,infrastructure", shard: 3, shards: 4, profile: service }
+          - { lane: service, suite: "coordination,execution,sources,delivery,workspaces,operator,operations,infrastructure", shard: 4, shards: 4, profile: service }
+    env:
+      TEST_PROFILE: ${{ matrix.profile || (inputs.webkit == true && 'all' || 'chromium') }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm install --global "$(node -p 'require("./package.json").packageManager')"
+      - run: node --version && npm --version
+      - run: npm ci
+      - uses: actions/download-artifact@v8
+        with:
+          name: cab-build
+          path: dist
       - name: Prepare writable test directories
         env:
           TMPDIR: ${{ runner.temp }}/cab-fixture-tmp
@@ -145,48 +192,16 @@ jobs:
           path: ${{ runner.temp }}/cab-test-evidence
           retention-days: 3
           if-no-files-found: error
-  # Outside the required check: a failed refresh leaves the previous weights in use.
-  timings:
-    needs: suites
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.suites.result == 'success'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    continue-on-error: true
-    steps:
-      - uses: actions/checkout@v7
-      # Hash the checked-in file before the restore and merge change it.
-      - id: chain
-        run: echo "prefix=test-timings-${{ hashFiles('scripts/test-timings.json') }}-" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache/restore@v6
-        with:
-          path: scripts/test-timings.json
-          key: ${{ steps.chain.outputs.prefix }}${{ github.run_id }}
-          restore-keys: ${{ steps.chain.outputs.prefix }}
-      - uses: actions/setup-node@v7
-        with:
-          node-version-file: .nvmrc
-      - uses: actions/download-artifact@v8
-        with:
-          pattern: evidence-*-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/evidence
-      - name: Merge this run's file timings into the weights
-        run: |
-          major="$(node -p 'process.versions.node.split(".")[0]')"
-          node scripts/update-test-timings.mjs chromium "$major" "$RUNNER_TEMP/evidence"
-          node scripts/update-test-timings.mjs service "$major" "$RUNNER_TEMP/evidence"
-      - uses: actions/cache/save@v6
-        with:
-          path: scripts/test-timings.json
-          key: ${{ steps.chain.outputs.prefix }}${{ github.run_id }}-${{ github.run_attempt }}
   check:
     name: check
     if: always()
-    needs: [changes, quality, suites]
+    needs: [changes, quality, assistant, suites]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     env:
       RESULTS: ${{ toJSON(needs) }}
       RUN_CHECKS: ${{ needs.changes.outputs.run }}
+      LEGACY_SUITES: ${{ (github.event_name == 'workflow_dispatch' && (inputs.legacy == true || inputs.webkit == true)) && 'true' || 'false' }}
     steps:
       - uses: actions/checkout@v7
       - name: Require every applicable job to succeed
