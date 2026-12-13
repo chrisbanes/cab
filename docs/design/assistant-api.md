@@ -547,7 +547,9 @@ database newer than it understands. Sign-in sessions are held in memory, so a re
 signs browsers out; the password verifier is `auth.json` in the data directory. One
 service serves a data directory at a time: it holds an exclusive lock on `service.lock`,
 which the operating system releases when the process exits however it exits, and a
-second service on the same directory refuses to start until then. A service takes the
+second service on the same directory refuses to start until then. On shutdown the
+service waits for the Codex App Server to exit, force-killing it after a short grace
+period, before releasing the lock. A service takes the
 lock, then binds its port and reads `auth.json`, and only then recovers and starts runs,
 so a service that fails to start changes no run. `cab-assistant password` and
 `credential` change only `auth.json` or the credentials, so they are safe while the

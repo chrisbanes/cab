@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type TestContext, test } from "node:test";
@@ -373,4 +373,136 @@ on("response:23", () => send({ method: "turn/completed", params: { threadId: "th
       .map((m) => [m.id, m.result]),
   );
   assert.deepEqual(replies.get(23), replies.get(21));
+});
+
+/**
+ * A fake App Server that records its pid once ready. A stubborn one ignores SIGTERM and survives
+ * stdin EOF, so only SIGKILL ends it; a watchdog ends any that a failed test leaks.
+ */
+async function pidFake(t: TestContext, options: { stubborn: boolean }) {
+  const dir = await mkdtemp(join(tmpdir(), "cab-fake-pid-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const pidFile = join(dir, "pid");
+  const termFile = join(dir, "sigterm");
+  let pid: number | undefined;
+  const fake = await fakeCodex(
+    t,
+    `const fs = await import("node:fs");
+setTimeout(() => process.exit(0), 30_000).unref();
+${
+  options.stubborn
+    ? `process.on("SIGTERM", () => fs.writeFileSync(${JSON.stringify(termFile)}, "1"));
+setInterval(() => {}, 1000);`
+    : ""
+}
+fs.writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));
+on("turn/start", (m) => send({ id: m.id, result: { turn: { id: "turn-1" } } }));`,
+  );
+  return {
+    fake,
+    /** Waits until the fake has installed its handlers and written its pid. */
+    ready: async () => {
+      await until(() =>
+        readFile(pidFile, "utf8").then(
+          (v) => v !== "",
+          () => false,
+        ),
+      );
+      pid = Number(await readFile(pidFile, "utf8"));
+    },
+    alive: () => {
+      if (pid === undefined) return false;
+      try {
+        process.kill(pid, 0);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    /** Whether the fake has received SIGTERM. */
+    termed: () =>
+      readFile(termFile, "utf8").then(
+        () => true,
+        () => false,
+      ),
+  };
+}
+
+test("a service closing while the App Server ignores SIGTERM keeps its lock until the grace period kills it", async (t) => {
+  const app = await pidFake(t, { stubborn: true });
+  const dataDir = await mkdtemp(join(tmpdir(), "cab-assistant-"));
+  t.after(() => rm(dataDir, { recursive: true, force: true }));
+  await writeFile(
+    join(dataDir, "config.json"),
+    JSON.stringify({ agent: { runtime: "codex" } }),
+  );
+  const service = await AssistantService.open({
+    dataDir,
+    runtime: () => new CodexRuntime(app.fake.executable, { exitGraceMs: 4000 }),
+  });
+  let closing: Promise<void> | undefined;
+  const close = () => (closing ??= service.close());
+  t.after(() => close().catch(() => {}));
+  service.start();
+  await service.assistant.start(
+    { commandId: randomUUID(), text: "Plan the trip" },
+    service.access(),
+  );
+  await app.ready();
+  let closed = false;
+  const done = close().then(() => {
+    closed = true;
+  });
+  done.catch(() => {});
+  await until(app.termed);
+  assert.ok(app.alive());
+  assert.equal(closed, false);
+  await assert.rejects(
+    AssistantService.open({ dataDir }),
+    /Another cab-assistant is serving this data directory/,
+  );
+  // The fake exits on its own after 30s, so the bound shows that SIGKILL ended it.
+  let deadline: NodeJS.Timeout | undefined;
+  try {
+    await Promise.race([
+      done,
+      new Promise((_, reject) => {
+        deadline = setTimeout(
+          () => reject(new Error("close never escalated to SIGKILL")),
+          15_000,
+        );
+      }),
+    ]);
+  } finally {
+    clearTimeout(deadline);
+  }
+  assert.equal(app.alive(), false);
+});
+
+test("stopping a cooperative App Server returns once it exits, without a kill", async (t) => {
+  const app = await pidFake(t, { stubborn: false });
+  const runtime = new CodexRuntime(app.fake.executable, {
+    exitGraceMs: 10_000,
+  });
+  t.after(() => runtime.stop());
+  const workspace = await mkdtemp(join(tmpdir(), "cab-codex-workspace-"));
+  t.after(() => rm(workspace, { recursive: true, force: true }));
+  const turn = runtime
+    .runTurn(
+      {
+        sessionId: null,
+        workspace,
+        prompt: () => ({ text: "Plan the trip" }),
+        agent: { runtime: "codex" },
+        env: {},
+      },
+      recordingHooks().hooks,
+    )
+    .catch(() => {});
+  await app.ready();
+  const started = Date.now();
+  await runtime.stop();
+  await turn;
+  assert.equal(app.alive(), false);
+  assert.ok(Date.now() - started < 5000);
 });

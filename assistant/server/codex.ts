@@ -99,9 +99,14 @@ export class CodexRuntime implements Runtime {
   /** Server requests awaiting cab's reply, by RPC id; a retransmission is ignored. */
   private readonly requests = new Map<string, { resolved?: () => void }>();
   private stopped = false;
+  /** Terminated App Servers that have not exited yet. */
+  private readonly exits = new Set<Promise<void>>();
 
   /** `executable` replaces `codex` on the PATH; tests pass a fake App Server. */
-  constructor(private readonly executable?: string) {}
+  constructor(
+    private readonly executable?: string,
+    private readonly options: { exitGraceMs?: number } = {},
+  ) {}
 
   async runTurn(input: TurnInput, hooks: TurnHooks): Promise<TurnOutcome> {
     if (this.stopped) throw new Error("Runtime stopped");
@@ -199,6 +204,7 @@ export class CodexRuntime implements Runtime {
   async stop(): Promise<void> {
     this.stopped = true;
     this.fail(new Error("Runtime stopped"));
+    await Promise.all(this.exits);
   }
 
   /** The App Server once initialized; no request but the handshake goes to it before then. */
@@ -263,8 +269,11 @@ export class CodexRuntime implements Runtime {
     this.child = undefined;
     this.ready = undefined;
     this.requests.clear();
-    if (child && child.exitCode === null && child.signalCode === null)
-      child.kill("SIGTERM");
+    if (child) {
+      const exit = this.terminate(child);
+      this.exits.add(exit);
+      void exit.finally(() => this.exits.delete(exit));
+    }
     for (const [id, pending] of this.pending) {
       this.pending.delete(id);
       pending.reject(error);
@@ -273,6 +282,28 @@ export class CodexRuntime implements Runtime {
       this.turns.delete(threadId);
       turn.settle("failed");
     }
+  }
+
+  /** SIGTERM, then SIGKILL after the grace period; resolves once the process has exited. */
+  private terminate(child: ChildProcessWithoutNullStreams): Promise<void> {
+    // No pid means the spawn failed, so there is nothing to wait for.
+    if (
+      child.pid === undefined ||
+      child.exitCode !== null ||
+      child.signalCode !== null
+    )
+      return Promise.resolve();
+    return new Promise((resolve) => {
+      const timer = setTimeout(
+        () => child.kill("SIGKILL"),
+        this.options.exitGraceMs ?? 5000,
+      );
+      child.once("exit", () => {
+        clearTimeout(timer);
+        resolve();
+      });
+      child.kill("SIGTERM");
+    });
   }
 
   private send(message: unknown): void {
