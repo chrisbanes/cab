@@ -627,20 +627,27 @@ test("cancellation between repositories is held and reports no success", async (
   }
 });
 
-// The 2 s scan budget must only ever expire for the deliberately stalled call.
+// The 2 s scan budget must only ever expire for the deliberately stalled call,
+// which the fixture marks with a `ready` event from the same process.
 function assertOnlyStalledGitTerminated(
   controlled: ReturnType<typeof controlledGit>,
-  stalledCwd: string,
 ) {
   const events = controlled.events();
   const terminated = events.filter((e) => e.event === "term");
   assert.ok(terminated.length > 0, "the stalled Git call was never terminated");
-  for (const { pid } of terminated) {
-    const started = events.find((e) => e.event === "start" && e.pid === pid);
+  for (const term of terminated) {
+    const stalled = events.some(
+      (e) =>
+        e.event === "ready" &&
+        e.pid === term.pid &&
+        e.processStartedAt === term.processStartedAt,
+    );
+    const started = events.findLast(
+      (e) => e.event === "start" && e.pid === term.pid,
+    );
     assert.ok(
-      started?.command?.startsWith("--no-optional-locks status") &&
-        started.cwd === stalledCwd,
-      `Git call terminated that was not the stalled one (machine load?): ${started?.command} in ${started?.cwd}`,
+      stalled,
+      `Git call terminated before it stalled (machine load?): ${started?.command} in ${started?.cwd}`,
     );
   }
 }
@@ -672,7 +679,7 @@ test("an unobserved readback Git child marks the workspace uncertain and keeps t
           });
       }),
     );
-    assertOnlyStalledGitTerminated(controlled, repoA);
+    assertOnlyStalledGitTerminated(controlled);
     assert.equal(result.outcome, "held");
     assert.equal(result.binding?.gitUncertain, true);
     assert.equal(result.binding?.state, "held");
@@ -1018,7 +1025,7 @@ test("the service releases the trim lease after a refusal or a certain hold and 
   });
   const uncertain = await f.service.trimTaskWorkspace(taskId, "manual");
   controlled.setRule(undefined);
-  assertOnlyStalledGitTerminated(controlled, repo.workspacePath);
+  assertOnlyStalledGitTerminated(controlled);
   assert.equal(uncertain.outcome, "refused");
   assert.equal(uncertain.binding?.gitUncertain, true);
   assert.equal(leased(), true);
@@ -1032,6 +1039,7 @@ test("the service releases the trim lease after a refusal or a certain hold and 
   chmodSync(locked, 0o555);
   try {
     const held = await f.service.trimTaskWorkspace(other, "manual");
+    assertOnlyStalledGitTerminated(controlled);
     assert.equal(
       held.outcome === "held" && held.reason,
       "Workspace trimming stopped: filesystem error EACCES",
