@@ -142,7 +142,7 @@ reads as a pattern (`*`, `?`, `[`, `]`, `{`, `}`, `(`, `)`, `!` or `\`), or a co
 character, or is the filesystem root, is `unavailable`: rename it or point `wiki` at a
 path without them. Claude gets an available wiki by its real path as an additional
 directory, with its Edit and Write tools denied there and its sandboxed commands denied
-writing there; they still write only to the task's workspace. Codex's workspace-write
+writing there; they still write only to the task's workspace and its temporary base. Codex's workspace-write
 sandbox reads anywhere and writes only to the workspace, so it is unchanged. cab
 enforces nothing more. Claude's Read, Write and Edit tools are not otherwise confined to
 the workspace, so a wiki that is `unavailable` or not configured is protected from them
