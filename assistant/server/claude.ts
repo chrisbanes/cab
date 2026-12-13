@@ -109,8 +109,9 @@ function fileAccessHook(
     if (!writes && !readTools.has(tool)) return {};
     const dirs = writes ? writable : readable;
     try {
+      signal.throwIfAborted();
       if (
-        await fileAccessAllowed(tool, input.tool_input, workspace, dirs, signal)
+        await fileAccessAllowed(tool, input.tool_input, input.cwd, dirs, signal)
       )
         return {};
     } catch {
@@ -129,10 +130,13 @@ function fileAccessHook(
 async function fileAccessAllowed(
   tool: string,
   input: unknown,
-  workspace: string,
+  cwd: unknown,
   dirs: readonly string[],
   signal: AbortSignal,
 ): Promise<boolean> {
+  // Claude Code resolves a relative path, and runs a search without one, from the session's
+  // current directory, which a Bash `cd` moves; the hook input carries it.
+  if (typeof cwd !== "string") return false;
   const args =
     typeof input === "object" && input !== null
       ? (input as Record<string, unknown>)
@@ -149,15 +153,10 @@ async function fileAccessAllowed(
       return false;
   }
   const path = args[searches ? "path" : "file_path"];
-  // A search without a path runs in the working directory, the workspace.
-  if (searches && path === undefined) return true;
+  if (searches && path === undefined) return within(cwd, dirs, signal);
   if (typeof path !== "string" || !path || path.startsWith("~")) return false;
   // Joined, not resolved: the system resolves `..` through links.
-  return within(
-    path.startsWith("/") ? path : `${workspace}/${path}`,
-    dirs,
-    signal,
-  );
+  return within(path.startsWith("/") ? path : `${cwd}/${path}`, dirs, signal);
 }
 
 /**

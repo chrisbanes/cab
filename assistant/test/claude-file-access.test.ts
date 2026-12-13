@@ -64,13 +64,14 @@ async function fileAccess(t: TestContext, options: { wiki?: string } = {}) {
     tool_name: string,
     tool_input: unknown,
     signal = new AbortController().signal,
+    cwd: unknown = workspace,
   ) => {
     const output = (await (hook as HookCallback)(
       {
         hook_event_name: "PreToolUse",
         session_id: "s",
         transcript_path: "/nonexistent",
-        cwd: workspace,
+        cwd: cwd as string,
         tool_name,
         tool_input,
         tool_use_id: "t",
@@ -199,16 +200,40 @@ test("links in the workspace are judged by where they lead", async (t) => {
   );
 });
 
-test("relative and home paths are judged from the workspace, never lexically", async (t) => {
-  const { workspace, decide } = await fileAccess(t);
-  await mkdir(join(workspace, "docs"));
-  assert.equal(await decide("Read", { file_path: "docs/notes.md" }), undefined);
+test("relative paths and searches without a path are judged from the session's current directory, never lexically", async (t) => {
+  const { workspace, outside, decide } = await fileAccess(t);
+  const sub = join(workspace, "a");
+  await mkdir(sub);
+  const fromSub = (tool: string, args: unknown) =>
+    decide(tool, args, undefined, sub);
+  assert.equal(await fromSub("Read", { file_path: "notes.md" }), undefined);
+  assert.equal(await fromSub("Read", { file_path: "../notes.md" }), undefined);
   assert.equal(
-    await decide("Write", { file_path: "docs/new.md", content: "y" }),
+    await fromSub("Write", { file_path: "new.md", content: "y" }),
     undefined,
   );
+  assert.equal(await fromSub("Glob", { pattern: "*.md" }), undefined);
+  // From the workspace this would be <workspace>/f; from `a` it leaves the workspace.
+  const [parent, name] = workspace.split("/").slice(-2);
+  assert.equal(
+    await fromSub("Write", {
+      file_path: `../../${parent}/${name}/f`,
+      content: "y",
+    }),
+    "deny",
+  );
+  assert.equal(await fromSub("Read", { file_path: "../../x" }), "deny");
   assert.equal(await decide("Read", { file_path: "../x" }), "deny");
   assert.equal(await decide("Grep", { pattern: "x", path: "../" }), "deny");
+  // A `cd` out of the workspace takes a search without a path with it.
+  assert.equal(
+    await decide("Grep", { pattern: "x" }, undefined, outside),
+    "deny",
+  );
+  assert.equal(
+    await decide("Read", { file_path: "notes.md" }, undefined, 7),
+    "deny",
+  );
   assert.equal(await decide("Read", { file_path: "~/x" }), "deny");
   assert.equal(await decide("Grep", { pattern: "x", path: "~" }), "deny");
 });
@@ -242,6 +267,14 @@ test("a file tool call whose hook is aborted is refused", async (t) => {
   };
   assert.equal(await decide("Write", write), undefined);
   assert.equal(await decide("Write", write, AbortSignal.abort()), "deny");
+  assert.equal(
+    await decide("Glob", { pattern: "**/*.md" }, AbortSignal.abort()),
+    "deny",
+  );
+  assert.equal(
+    await decide("Grep", { pattern: "notes" }, AbortSignal.abort()),
+    "deny",
+  );
   // Aborted after the first filesystem call has started, before resolution finishes.
   const abort = new AbortController();
   const decision = decide("Write", write, abort.signal);
