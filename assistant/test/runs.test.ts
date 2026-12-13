@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
-import { setTimeout as delay } from "node:timers/promises";
 import {
   createFixture,
   type Fixture,
@@ -166,7 +165,11 @@ test("an answer whose run failed before its turn started reaches the agent at th
   assert.equal(runsOf(fixture, taskId).length, 3);
 });
 
-test("an answer that arrived during a run that failed before dispatch is delivered by a later run, without retrying in a loop", async (t) => {
+/** Two answers, the second arriving while a run that then fails before dispatch is held. */
+async function answersAroundPreDispatchFailure(
+  t: Parameters<typeof createFixture>[0],
+  followUpRefused: boolean,
+) {
   const fixture = await createFixture(t);
   const taskId = await started(fixture);
   fixture.runtime.ask(1, { question: "Which train should I take?" });
@@ -193,25 +196,32 @@ test("an answer that arrived during a run that failed before dispatch is deliver
   fixture.runtime.beforeDispatch = async () => {
     held = true;
     await gate;
-    fixture.runtime.refuseNext = true; // the run after this one fails before dispatch too
+    fixture.runtime.refuseNext = followUpRefused;
     throw new Error("Runtime could not start");
   };
-  await answer(open[0]!, "The 9:15");
-  await until(() => held);
-  await answer(open[1]!, "The Grand");
-  release();
-
+  try {
+    await answer(open[0]!, "The 9:15");
+    await until(() => held);
+    await answer(open[1]!, "The Grand");
+  } finally {
+    release();
+  }
   await until(() => runsOf(fixture, taskId).length === 3);
-  await untilTaskWorkSettles(fixture, taskId);
-  const prompts = fixture.db
-    .prepare(
-      "SELECT prompt FROM runs WHERE taskId = ? ORDER BY createdAt, rowid",
-    )
-    .all(taskId) as { prompt: string }[];
-  assert.match(prompts[2]?.prompt ?? "", /The 9:15/);
-  assert.match(prompts[2]?.prompt ?? "", /The Grand/);
-  // Every owed answer now rode a run that failed before dispatch: nothing retries.
-  await delay(100);
+  // A follow-up that starts stays running until its turn ends.
+  if (followUpRefused) await untilTaskWorkSettles(fixture, taskId);
+  return { fixture, taskId };
+}
+
+test("an answer that arrived during a run that failed before dispatch reaches the agent at a later run without a restart", async (t) => {
+  const { fixture, taskId } = await answersAroundPreDispatchFailure(t, false);
+  await until(() => fixture.runtime.turns === 2);
+  assert.match(fixture.runtime.prompts[1] ?? "", /The 9:15/);
+  assert.match(fixture.runtime.prompts[1] ?? "", /The Grand/);
+  assert.equal(runsOf(fixture, taskId).length, 3);
+});
+
+test("answers carried only by runs that failed before dispatch schedule no further run", async (t) => {
+  const { fixture, taskId } = await answersAroundPreDispatchFailure(t, true);
   assert.equal(runsOf(fixture, taskId).length, 3);
   assert.equal(fixture.runtime.turns, 1);
 });
