@@ -57,11 +57,14 @@ Pull requests, pushes to `main` and releases therefore do not test existing (leg
 behaviour: it is covered only by local runs and these manual dispatches. Run the legacy
 suites that cover a change locally, and dispatch them when a change could affect
 behaviour that only CI exercises, such as WebKit on Linux. With them, `check` also
-requires the `suites` job. It runs nine test jobs. Browser jobs run only the test
-files that register browser cases (`--browser-files-only`): one lane for every suite
-except operator and assistant, and four operator shards. Four service jobs run every
-legacy test file without browser executables, so each non-browser case runs once. Logical
-suites remain separate directories even when they share a CI lane. Runtime retention
+requires the `suites` job. It runs nine test jobs. Browser jobs run, in Chromium (and
+WebKit with `webkit`), only the test files that register browser cases
+(`--browser-files-only`): one combined `integrations` lane for the coordination,
+sources, delivery, operations, infrastructure, execution and workspaces suites, and
+four operator shards. Four service jobs run every legacy test file without browser
+executables, so each file runs once per profile; service assertions in a mixed file
+also run again in its browser lane. Logical suites remain separate directories even
+when they share a CI lane. Runtime retention
 tests are split by terminal events, threads and native input so the expensive
 workloads can run on different service shards.
 
@@ -117,8 +120,8 @@ that the target is met.
 
 Pull requests that change only Markdown at the repository root or under `docs/`
 skip the build and tests, and `check` passes on the skipped jobs. Changes to
-`docs/design/`, `docs/evidence/` and `docs/operations/`, which tests read, run all
-checks.
+`docs/design/`, `docs/evidence/` and `docs/operations/`, which tests read, run the
+automatic checks.
 
 Manual workflow runs always run the build and the assistant lanes. Local
 `npm run check` runs all tests in Chromium. For focused checks after building, use:
@@ -132,7 +135,8 @@ npm run test:built -- --profile=all   # adds WebKit
 `chromium` is the default profile; `all` adds WebKit, and `service` excludes
 browser-dependent cases while retaining service assertions in mixed test files.
 Browser cases use `browserSuite` or `browserTest`; engine-specific cases declare
-their engine. Missing compiled tests, unknown suites/options and empty shards
+their engine. A file that references either helper, including through an aliased
+import such as `browserTest as test`, counts as registering browser cases. Missing compiled tests, unknown suites/options and empty shards
 fail explicitly. `--allow-empty` lets a selection of no tests pass, with
 `files=0 (no tests yet; allowed by --allow-empty)` on the selection line, a
 `manifest.json` evidence record and, in GitHub Actions, a `::notice`. It cannot be

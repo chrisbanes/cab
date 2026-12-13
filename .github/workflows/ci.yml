@@ -100,7 +100,7 @@ jobs:
         timeout-minutes: 6
         run: |
           # Same rule as hasBrowserCases in scripts/run-tests.mjs.
-          if grep -rqE --include='*.test.ts' '\bbrowser(Suite|Test)\(' test/assistant 2>/dev/null; then
+          if grep -rqE --include='*.test.ts' '\bbrowser(Suite|Test)\b' test/assistant 2>/dev/null; then
             npx playwright install chromium
           else
             echo "No assistant test registers browser cases; skipping the browser install"

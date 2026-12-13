@@ -441,9 +441,12 @@ export function parseTestOptions(args) {
   return options;
 }
 
-/** Whether a compiled test's source registers browser cases, as AGENTS.md requires them to. */
+/**
+ * Whether a compiled test's source registers browser cases, as AGENTS.md requires them to.
+ * Any reference to the helpers counts, so an aliased import (`browserTest as test`) does too.
+ */
 export const hasBrowserCases = (file, root = ".") =>
-  /\bbrowser(Suite|Test)\(/.test(
+  /\bbrowser(Suite|Test)\b/.test(
     readFileSync(
       resolve(root, file.replace(/^dist\//, "").replace(/\.js$/, ".ts")),
       "utf8",
