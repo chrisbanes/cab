@@ -30,6 +30,8 @@ export interface TurnInput {
   agent: Agent;
   /** Secret values the agent gets as environment variables. */
   env: Readonly<Record<string, string>>;
+  /** A directory the agent may read but must not change: the configured wiki, when available. */
+  wiki?: string;
 }
 
 /** What a turn reports to cab while it runs. */

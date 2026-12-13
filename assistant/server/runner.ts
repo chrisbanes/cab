@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
+import { contextBlock, type WikiState, wikiState } from "./context.js";
 import { type Database, transaction } from "./db.js";
 import {
   nativeQuestionAnswers,
@@ -34,6 +35,8 @@ export interface RunnerOptions {
   /** The values redacted from agent text as it is captured; undefined when unavailable. */
   exclusions: () => readonly string[] | undefined;
   runtime: (name: Agent["runtime"]) => Runtime;
+  /** The configured wiki directory, or undefined when none is configured. */
+  wiki: () => string | undefined;
   now?: () => number;
 }
 
@@ -95,6 +98,11 @@ export class Runner {
     return this.options.agent() !== undefined;
   }
 
+  /** The configured wiki as it is now. */
+  wiki(): WikiState {
+    return wikiState(this.options.wiki());
+  }
+
   /** Whether a native question's turn is still waiting for its answer. */
   nativeLive(questionId: string): boolean {
     return this.natives.has(questionId);
@@ -124,7 +132,7 @@ export class Runner {
     if (this.stopped) return;
     const agent = this.options.agent();
     if (!agent) return;
-    const runId = transaction(this.db, () => {
+    const scheduled = transaction(this.db, () => {
       const task = this.db
         .prepare("SELECT state FROM tasks WHERE id = ?")
         .get(taskId) as { state: string } | undefined;
@@ -176,6 +184,9 @@ export class Runner {
         if (!answered.length) return undefined;
         prompt = `The operator answered your ${answered.length === 1 ? "question" : "questions"}:\n\n${answered.map((a) => a.prompt).join("\n\n")}`;
       }
+      // Context is checked again for every run: what was revoked or withheld since is gone.
+      const wiki = this.wiki();
+      prompt = `${contextBlock(this.db, taskId, wiki, this.options.exclusions())}\n\n${prompt}`;
       const id = randomUUID();
       this.db
         .prepare(
@@ -186,12 +197,15 @@ export class Runner {
         this.db
           .prepare("UPDATE questions SET deliveredRunId = ? WHERE id = ?")
           .run(id, questionId);
-      return id;
+      return { id, wiki: wiki.status === "available" ? wiki.path : undefined };
     });
-    if (!runId) return;
-    const run = this.execute(runId, taskId, agent).finally(() =>
-      this.running.delete(run),
-    );
+    if (!scheduled) return;
+    const run = this.execute(
+      scheduled.id,
+      taskId,
+      agent,
+      scheduled.wiki,
+    ).finally(() => this.running.delete(run));
     this.running.add(run);
   }
 
@@ -207,6 +221,8 @@ export class Runner {
     runId: string,
     taskId: string,
     agent: Agent,
+    /** The wiki the run's context names as available, read-only. */
+    wiki: string | undefined,
   ): Promise<void> {
     const task = this.db
       .prepare("SELECT threadId, runtime, sessionId FROM tasks WHERE id = ?")
@@ -231,6 +247,7 @@ export class Runner {
           prompt,
           agent,
           env,
+          ...(wiki ? { wiki } : {}),
         },
         this.hooks(runId, taskId, agent, Object.values(env)),
       );

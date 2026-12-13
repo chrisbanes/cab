@@ -41,6 +41,23 @@ const resultSchema = z.object({
 });
 
 /**
+ * Claude Code reads only its working directories, so a read-only directory is added as one, with
+ * its file edits denied. Sandboxed commands still write only where `allowWrite` lets them.
+ */
+export function readOnlyDirectory(path: string | undefined): {
+  additionalDirectories?: string[];
+  disallowedTools: string[];
+} {
+  if (!path) return { disallowedTools: [...disallowedTools] };
+  // `//` starts an absolute path in a permission rule.
+  const rule = `/${path.replace(/\/+$/, "")}/**`;
+  return {
+    additionalDirectories: [path],
+    disallowedTools: [...disallowedTools, `Edit(${rule})`, `Write(${rule})`],
+  };
+}
+
+/**
  * Native homes and login only: API keys and tokens never reach the agent. Secrets are applied
  * first, so none can override a control variable or restore a removed credential.
  */
@@ -108,7 +125,7 @@ export class ClaudeRuntime implements Runtime {
           permissionMode: "dontAsk",
           tools: [...turnTools],
           allowedTools: [...turnTools, `mcp__${mcpServerName}__*`],
-          disallowedTools: [...disallowedTools],
+          ...readOnlyDirectory(input.wiki),
           sandbox: {
             enabled: true,
             failIfUnavailable: true,

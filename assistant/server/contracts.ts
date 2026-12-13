@@ -79,6 +79,44 @@ export const assistantDecisionSchema = z
   .strict();
 export type AssistantDecision = z.infer<typeof assistantDecisionSchema>;
 
+/** A context link lives for one request (its task) or for the thread until revoked. */
+export const assistantContextLifetimeSchema = z.enum(["request", "thread"]);
+export type AssistantContextLifetime = z.infer<
+  typeof assistantContextLifetimeSchema
+>;
+
+/** What a thread's runs may consult besides the thread itself. */
+const assistantThreadContextSchema = z
+  .object({
+    wiki: z
+      .object({
+        status: z.enum(["not-configured", "available", "unavailable"]),
+      })
+      .strict(),
+    /** Live links only: unrevoked, and for a request link, its task still open. */
+    links: z.array(
+      z
+        .object({
+          id: uuid,
+          threadId: uuid,
+          /** Redacted like a thread title; null when it cannot be shown. */
+          title: z.string().min(1).max(512).nullable(),
+          lifetime: assistantContextLifetimeSchema,
+          taskId: uuid.nullable(),
+          createdAt: timestamp,
+          /** Whether the next run gets the thread quoted; `reason` says why not. */
+          usable: z.boolean(),
+          reason: z.literal("redaction-unavailable").optional(),
+        })
+        .strict(),
+    ),
+  })
+  .strict();
+
+const contextEntrySchema = z
+  .object({ threadId: uuid, lifetime: assistantContextLifetimeSchema })
+  .strict();
+
 export const assistantThreadSchema = z
   .object({
     id: uuid,
@@ -103,6 +141,7 @@ export const assistantThreadSchema = z
         })
         .strict(),
     ),
+    context: assistantThreadContextSchema,
   })
   .strict();
 export type AssistantThread = z.infer<typeof assistantThreadSchema>;
@@ -114,6 +153,16 @@ export const assistantThreadStartSchema = z
       .string()
       .max(assistantMessageLimit)
       .refine((text) => text.trim().length > 0, "Enter a message"),
+    /** Threads to link as the thread starts; a request link binds to its first task. */
+    context: z
+      .array(contextEntrySchema)
+      .max(8)
+      .refine(
+        (entries) =>
+          new Set(entries.map((e) => e.threadId)).size === entries.length,
+        "Link each thread once",
+      )
+      .optional(),
   })
   .strict();
 export type AssistantThreadStart = z.infer<typeof assistantThreadStartSchema>;
@@ -168,6 +217,25 @@ export const assistantTodayResponseSchema = z
   .strict();
 export type AssistantTodayResponse = z.infer<
   typeof assistantTodayResponseSchema
+>;
+
+/** Links another thread; a request link binds to the thread's latest open task. */
+export const assistantContextLinkCreateSchema = z
+  .object({
+    commandId: uuid,
+    threadId: uuid,
+    lifetime: assistantContextLifetimeSchema,
+  })
+  .strict();
+export type AssistantContextLinkCreate = z.infer<
+  typeof assistantContextLinkCreateSchema
+>;
+
+export const assistantContextLinkRevokeSchema = z
+  .object({ commandId: uuid })
+  .strict();
+export type AssistantContextLinkRevoke = z.infer<
+  typeof assistantContextLinkRevokeSchema
 >;
 
 export const assistantDecisionAnswerSchema = z
