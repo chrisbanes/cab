@@ -56,10 +56,12 @@ async function fileAccess(t: TestContext, options: { wiki?: string } = {}) {
     recordingHooks().hooks,
   );
   assert.equal(outcome, "completed");
-  const hook = configured?.hooks?.PreToolUse?.[0]?.hooks[0] as HookCallback;
-  const base = (configured?.sandbox?.filesystem?.allowWrite ?? [])[1]!;
+  const hook = configured?.hooks?.PreToolUse?.[0]?.hooks[0];
+  assert.equal(typeof hook, "function");
+  const base = configured?.sandbox?.filesystem?.allowWrite?.[1];
+  assert.match(base ?? "", new RegExp(`^${baseRoot}/ens-[0-9a-f]{16}$`));
   const decide = async (tool_name: string, tool_input: unknown) => {
-    const output = (await hook(
+    const output = (await (hook as HookCallback)(
       {
         hook_event_name: "PreToolUse",
         session_id: "s",
@@ -74,7 +76,7 @@ async function fileAccess(t: TestContext, options: { wiki?: string } = {}) {
     )) as { hookSpecificOutput?: { permissionDecision?: string } };
     return output.hookSpecificOutput?.permissionDecision;
   };
-  return { workspace, outside, base, decide };
+  return { workspace, outside, base: base!, decide };
 }
 
 test("Claude's file tools are refused outside the turn's directories", async (t) => {

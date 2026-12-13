@@ -23,7 +23,9 @@ import {
 } from "./runtime.js";
 
 const mcpServerName = "cab";
-const builtInTools = ["Read", "Glob", "Grep", "Write", "Edit", "Bash"];
+const readTools = new Set(["Read", "Glob", "Grep"]);
+const writeTools = new Set(["Write", "Edit"]);
+const builtInTools = [...readTools, ...writeTools, "Bash"];
 const turnTools = [...builtInTools, "Agent", "TodoWrite", "Skill"];
 const disallowedTools = [
   "AskUserQuestion",
@@ -86,9 +88,6 @@ export function permissionOptions(
   };
 }
 
-const readTools = new Set(["Read", "Glob", "Grep"]);
-const writeTools = new Set(["Write", "Edit"]);
-
 /**
  * cab's action policy for Claude's file tools, subagents' calls included: Read, Glob and Grep
  * stay within the workspace, the base or the granted wiki, and Write and Edit within the
@@ -109,7 +108,8 @@ function fileAccessHook(
     if (!readTools.has(tool) && !writeTools.has(tool)) return {};
     const dirs = writeTools.has(tool) ? writable : readable;
     try {
-      if (fileAccessAllowed(tool, input.tool_input, workspace, dirs)) return {};
+      if (await fileAccessAllowed(tool, input.tool_input, workspace, dirs))
+        return {};
     } catch {
       // Fails closed.
     }
@@ -123,12 +123,12 @@ function fileAccessHook(
   };
 }
 
-function fileAccessAllowed(
+async function fileAccessAllowed(
   tool: string,
   input: unknown,
   workspace: string,
   dirs: readonly string[],
-): boolean {
+): Promise<boolean> {
   const args =
     typeof input === "object" && input !== null
       ? (input as Record<string, unknown>)

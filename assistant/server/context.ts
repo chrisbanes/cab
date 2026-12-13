@@ -5,6 +5,7 @@ import {
   realpathSync,
   statSync,
 } from "node:fs";
+import { lstat, realpath, stat } from "node:fs/promises";
 import { basename, dirname } from "node:path";
 import type { Database } from "./db.js";
 import { sanitizeText } from "./redaction.js";
@@ -57,19 +58,19 @@ interface Prospect {
  * resolves it (lstat) but whose real path does not, which is a dangling link; a `.` or `..`
  * among the missing names; or any error but absence.
  */
-function prospect(path: string): Prospect {
+function* prospecting(path: string): Generator<FsCall, Prospect, unknown> {
   if (!path.startsWith("/")) throw new Error(`Not absolute: ${path}`);
   const missing: string[] = [];
   let at = `/${path.split("/").filter(Boolean).join("/")}`;
   let real: string;
   for (;;)
     try {
-      real = realpathSync(at);
+      real = (yield { call: "realpath", path: at }) as string;
       break;
     } catch (error) {
       if (!absent(error)) throw error;
       try {
-        lstatSync(at);
+        yield { call: "lstat", path: at };
       } catch (lstatError) {
         if (!absent(lstatError)) throw lstatError;
         const name = basename(at);
@@ -82,11 +83,57 @@ function prospect(path: string): Prospect {
     }
   const ids: string[] = [];
   for (let dir = real; ; dir = dirname(dir)) {
-    const { dev, ino } = statSync(dir);
+    const { dev, ino } = (yield { call: "stat", path: dir }) as {
+      dev: number;
+      ino: number;
+    };
     ids.unshift(`${dev}:${ino}`);
     if (dirname(dir) === dir) break;
   }
   return { ids, missing };
+}
+
+/** One filesystem call `prospecting` needs; a driver performs it, sync or async. */
+interface FsCall {
+  call: "realpath" | "lstat" | "stat";
+  path: string;
+}
+
+const syncCalls = { realpath: realpathSync, lstat: lstatSync, stat: statSync };
+const asyncCalls = { realpath, lstat, stat };
+
+/** `prospecting` driven with synchronous calls, for the checks made before a turn. */
+function prospect(path: string): Prospect {
+  const steps = prospecting(path);
+  let step = steps.next();
+  while (!step.done) {
+    let result: unknown;
+    try {
+      result = syncCalls[step.value.call](step.value.path);
+    } catch (error) {
+      step = steps.throw(error);
+      continue;
+    }
+    step = steps.next(result);
+  }
+  return step.value;
+}
+
+/** `prospecting` driven with asynchronous calls, off the event loop. */
+async function prospectAsync(path: string): Promise<Prospect> {
+  const steps = prospecting(path);
+  let step = steps.next();
+  while (!step.done) {
+    let result: unknown;
+    try {
+      result = await asyncCalls[step.value.call](step.value.path);
+    } catch (error) {
+      step = steps.throw(error);
+      continue;
+    }
+    step = steps.next(result);
+  }
+  return step.value;
 }
 
 /** Whether `p` is or would be `q` or one of its ancestors, by identity and then by name. */
@@ -387,10 +434,14 @@ export function contextBlock(
 }
 
 /** Whether absolute `path` is, or would be once created, one of `dirs` or inside one; false when it cannot be resolved. */
-export function within(path: string, dirs: readonly string[]): boolean {
+export async function within(
+  path: string,
+  dirs: readonly string[],
+): Promise<boolean> {
   try {
-    const p = prospect(path);
-    return dirs.some((d) => holds(prospect(d), p));
+    const p = await prospectAsync(path);
+    for (const dir of dirs) if (holds(await prospectAsync(dir), p)) return true;
+    return false;
   } catch {
     return false;
   }
