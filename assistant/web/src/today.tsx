@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import {
   canSupplyCustomText,
   type QuestionAnswers,
@@ -14,8 +20,10 @@ import type { AssistantClient } from "./assistant-api.js";
 import { randomUUID } from "./browser-crypto.js";
 import { Button, ResourceStatus, StatusBadge } from "./components.js";
 import {
+  deadlineNote,
   settledAnnouncement,
   settledElsewhereNote,
+  snoozeChoices,
   statusLabels,
 } from "./decision-presentation.js";
 import { answerSummary } from "./question-response-state.js";
@@ -47,6 +55,156 @@ function initialAnswers(form: QuestionForm): QuestionAnswers {
 
 type Settled = "answered" | "dismissed";
 
+const shownTime = (at: number) => new Date(at).toLocaleString();
+
+/** A keyed snooze, archive or restore request: `send` puts its fixed body under `commandId`. */
+interface Command {
+  send: (commandId: string) => Promise<unknown>;
+  commandId: string;
+  failure: string;
+}
+
+interface CommandState {
+  pending: boolean;
+  failed: string | null;
+  unconfirmed: Command | null;
+}
+
+const idle: CommandState = { pending: false, failed: null, unconfirmed: null };
+
+/** One subject's commands: `run` sends one, `busy` holds others, `notice` shows the outcome. */
+export interface CommandHandle {
+  run: (send: Command["send"], failure: string) => void;
+  busy: boolean;
+  notice: ReactNode;
+}
+
+/**
+ * Runs snooze, archive or restore requests, one at a time for each subject key. After an
+ * unknown outcome it keeps the request and offers Retry, which resends exactly it under the same
+ * command id (so a replay changes nothing more), or Discard; that subject's other actions wait
+ * meanwhile. Kept above the lists that show a subject, so it survives a move between them.
+ */
+export function useCommands(
+  onDone: (key: string) => void,
+): (key: string) => CommandHandle {
+  const [states, setStates] = useState<ReadonlyMap<string, CommandState>>(
+    () => new Map(),
+  );
+  const update = (key: string, change: Partial<CommandState>) =>
+    setStates((prior) =>
+      new Map(prior).set(key, { ...(prior.get(key) ?? idle), ...change }),
+    );
+  const send = async (key: string, command: Command) => {
+    update(key, { pending: true, failed: null });
+    try {
+      await command.send(command.commandId);
+      update(key, { unconfirmed: null });
+      onDone(key);
+    } catch (error) {
+      const code =
+        error instanceof ClientError ? error.code : "command-outcome-unknown";
+      if (code === "command-outcome-unknown") {
+        update(key, {
+          unconfirmed: command,
+          failed:
+            "We couldn't confirm this was recorded. Retry sends the same request.",
+        });
+        return;
+      }
+      update(key, {
+        unconfirmed: null,
+        failed:
+          code === "unauthenticated"
+            ? null
+            : code === "conflict"
+              ? `${command.failure} It changed meanwhile; showing the latest.`
+              : `${command.failure} Try again.`,
+      });
+      if (code === "conflict") onDone(key);
+    } finally {
+      update(key, { pending: false });
+    }
+  };
+  return (key) => {
+    const { pending, failed, unconfirmed } = states.get(key) ?? idle;
+    return {
+      run: (command, failure) =>
+        void send(key, { send: command, commandId: randomUUID(), failure }),
+      busy: pending || unconfirmed !== null,
+      notice: failed && (
+        <Alert variant={unconfirmed ? "warning" : "destructive"} role="alert">
+          {failed}
+          {unconfirmed && (
+            <span className="command-retry">
+              <Button
+                type="button"
+                disabled={pending}
+                onClick={() => void send(key, unconfirmed)}
+              >
+                Retry
+              </Button>
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={pending}
+                onClick={() => {
+                  update(key, { unconfirmed: null, failed: null });
+                  onDone(key);
+                }}
+              >
+                Discard
+              </Button>
+            </span>
+          )}
+        </Alert>
+      ),
+    };
+  };
+}
+
+/** Commands for one subject, kept with the component that calls it. */
+export function useCommand(onDone: () => void): CommandHandle {
+  return useCommands(onDone)("");
+}
+
+/** Snooze choices behind one Snooze disclosure; `label` names what is snoozed. */
+export function SnoozeMenu({
+  label,
+  disabled,
+  onSnooze,
+}: {
+  label: string;
+  disabled: boolean;
+  onSnooze: (until: number) => void;
+}) {
+  const menu = useRef<HTMLDetailsElement>(null);
+  return (
+    <details ref={menu} className="snooze-menu">
+      <summary className="snooze-summary" aria-label={label}>
+        Snooze
+      </summary>
+      <div className="snooze-choices">
+        {snoozeChoices.map((choice) => (
+          <Button
+            key={choice.label}
+            type="button"
+            variant="secondary"
+            disabled={disabled}
+            onClick={() => {
+              if (menu.current) menu.current.open = false;
+              // From the time of the click: the page may have been open a while.
+              onSnooze(choice.until(new Date()));
+            }}
+          >
+            {choice.label}
+          </Button>
+        ))}
+      </div>
+    </details>
+  );
+}
+
 /**
  * One decision: its question, evidence and each option's consequence, with Answer and
  * Dismiss while it is open, or its recorded disposition once it is not. A retry after an
@@ -57,7 +215,10 @@ export function DecisionCard({
   client,
   session,
   onSettled,
+  onSnoozed,
+  snoozing,
   threadLink,
+  highlighted,
 }: {
   decision: AssistantDecision;
   client: AssistantClient;
@@ -67,9 +228,28 @@ export function DecisionCard({
     decision: AssistantDecision,
     action: Settled | "conflict",
   ) => void;
+  /** The decision's snooze changed; the caller rereads it. */
+  onSnoozed: () => void;
+  /** Snooze commands kept by the caller, when the card may unmount while one is unconfirmed. */
+  snoozing?: CommandHandle;
   /** Today links each decision to its place in the thread. */
   threadLink?: boolean;
+  /** The decision a link opened, marked until the page is left. */
+  highlighted?: boolean;
 }) {
+  const own = useCommand(onSnoozed);
+  const snooze = snoozing ?? own;
+  const snoozeUntil = (until: number | null) =>
+    snooze.run(
+      (commandId) =>
+        client.snoozeDecision(
+          decision.id,
+          { commandId, until },
+          session.csrfToken,
+        ),
+      until === null ? "Couldn't end the snooze." : "Couldn't snooze.",
+    );
+  const deadline = deadlineNote(decision, shownTime);
   const [answers, setAnswers] = useState<QuestionAnswers>(() =>
     decision.form ? initialAnswers(decision.form) : {},
   );
@@ -144,6 +324,8 @@ export function DecisionCard({
       ? answerSummary(decision.form, decision.answers).lines
       : [];
   const frozen = sending || unconfirmed !== null;
+  // A snooze in flight or unconfirmed may move the card away, so no answer starts meanwhile.
+  const settling = sending || snooze.busy;
   const retrying = unconfirmed?.action;
   return (
     <article
@@ -152,6 +334,7 @@ export function DecisionCard({
       tabIndex={-1}
       aria-labelledby={headingId}
       data-status={decision.status}
+      data-highlighted={highlighted || undefined}
     >
       <h3 id={headingId} className="decision-question">
         {decision.question ?? "Question withheld: cab can't show it safely."}
@@ -169,6 +352,19 @@ export function DecisionCard({
           </a>
         )}
       </p>
+      {open && deadline && (
+        <p
+          className="body decision-deadline"
+          data-at-risk={decision.atRisk || undefined}
+        >
+          {deadline}
+        </p>
+      )}
+      {open && decision.snoozedUntil !== null && (
+        <p className="metadata muted">
+          Snoozed until {shownTime(decision.snoozedUntil)}
+        </p>
+      )}
       {decision.form && (
         <form
           id={formId}
@@ -176,7 +372,7 @@ export function DecisionCard({
           aria-labelledby={headingId}
           onSubmit={(event) => {
             event.preventDefault();
-            if (open && !sending && retrying !== "dismissed")
+            if (open && !settling && retrying !== "dismissed")
               void send("answered");
           }}
         >
@@ -219,13 +415,13 @@ export function DecisionCard({
           {/* An unconfirmed answer is retried even if its form is now withheld. */}
           {(retrying ? retrying === "answered" : decision.form !== null) &&
             (decision.form ? (
-              <Button type="submit" form={formId} disabled={sending}>
+              <Button type="submit" form={formId} disabled={settling}>
                 {retrying ? "Retry answer" : "Answer"}
               </Button>
             ) : (
               <Button
                 type="button"
-                disabled={sending}
+                disabled={settling}
                 onClick={() => void send("answered")}
               >
                 Retry answer
@@ -235,14 +431,32 @@ export function DecisionCard({
             <Button
               type="button"
               variant="secondary"
-              disabled={sending}
+              disabled={settling}
               onClick={() => void send("dismissed")}
             >
               {retrying ? "Retry dismiss" : "Dismiss"}
             </Button>
           )}
+          {decision.snoozedUntil === null ? (
+            <SnoozeMenu
+              label="Snooze decision"
+              // An answer or dismissal in flight or unconfirmed keeps its card in place.
+              disabled={snooze.busy || frozen}
+              onSnooze={snoozeUntil}
+            />
+          ) : (
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={snooze.busy || frozen}
+              onClick={() => snoozeUntil(null)}
+            >
+              End snooze
+            </Button>
+          )}
         </div>
       )}
+      {snooze.notice}
     </article>
   );
 }
@@ -383,10 +597,62 @@ export function focusAfterLeaving(
   );
 }
 
+/** A snoozed decision in Today: when it wakes, with End snooze for its own snooze. */
+function SnoozedDecision({
+  decision,
+  until,
+  client,
+  session,
+  command,
+}: {
+  decision: AssistantDecision;
+  until: number;
+  client: AssistantClient;
+  session: Session;
+  command: CommandHandle;
+}) {
+  const link = `/threads/${decision.threadId}?decision=${decision.id}`;
+  return (
+    <li className="snoozed-decision">
+      <a className="body" href={link}>
+        {decision.question ?? "Question withheld: cab can't show it safely."}
+      </a>
+      <p className="metadata muted">
+        {decision.snoozedUntil === null
+          ? `Its thread is snoozed until ${shownTime(until)}`
+          : `Snoozed until ${shownTime(until)}`}
+      </p>
+      {decision.snoozedUntil !== null && (
+        <Button
+          type="button"
+          variant="secondary"
+          disabled={command.busy}
+          onClick={() =>
+            command.run(
+              (commandId) =>
+                client.snoozeDecision(
+                  decision.id,
+                  { commandId, until: null },
+                  session.csrfToken,
+                ),
+              "Couldn't end the snooze.",
+            )
+          }
+        >
+          End snooze
+        </Button>
+      )}
+      {command.notice}
+    </li>
+  );
+}
+
 /**
- * Today: every open decision across threads, each answered or dismissed on its own, and a
- * separate reading list of each thread's latest reply. When a decision leaves, focus moves to
- * the next one, else the previous, else the Decisions heading, and a status line says why.
+ * Today: every open decision across threads no snooze hides (and any at risk despite one),
+ * each answered, dismissed or snoozed on its own; the snoozed ones, each with when it wakes;
+ * and a separate reading list of each thread's latest reply. When a decision leaves, focus
+ * moves to the next one, else the previous, else the Decisions heading, and a status line says
+ * why.
  */
 export function Today({
   client,
@@ -408,7 +674,10 @@ export function Today({
   // The decision holding focus, and the order shown, so a departure knows where focus goes.
   const focused = useRef<string | null>(null);
   const shown = useRef<string[]>([]);
-  const settledNote = useRef<string | null>(null);
+  // What this page recorded for one decision, announced only if that decision leaves.
+  const settledNote = useRef<{ id: string; text: string | null } | null>(null);
+  // Snoozes by decision id, above both lists: a poll that moves a decision keeps its Retry.
+  const snoozes = useCommands(() => void refresh());
   // A decision another client settled first, shown with its accepted answer.
   const [elsewhere, setElsewhere] = useState<AssistantDecision | null>(null);
   useEffect(() => {
@@ -423,11 +692,11 @@ export function Today({
     document.addEventListener("focusin", track);
     return () => document.removeEventListener("focusin", track);
   }, []);
-  const decisions = state.data?.decisions;
+  const today = state.data;
   useEffect(() => {
-    if (!decisions) return;
+    if (!today) return;
     const before = shown.current,
-      after = decisions.map((d) => d.id);
+      after = today.decisions.map((d) => d.id);
     shown.current = after;
     const left = focused.current;
     if (!left || after.includes(left) || !before.includes(left)) return;
@@ -437,15 +706,16 @@ export function Today({
       ? document.getElementById(`decision-${next}`)
       : heading.current
     )?.focus();
+    // Why it left comes from where it is now, never from another decision's note.
+    const note = settledNote.current;
+    const why = today.snoozed.some(({ decision }) => decision.id === left)
+      ? "Decision snoozed."
+      : (note?.id === left && note.text) || "That decision is no longer open.";
     setAnnouncement(
-      `${settledNote.current ?? "That decision is no longer open."} ${
-        next ? "Moved to the next decision." : "No decisions left."
-      }`,
+      `${why} ${next ? "Moved to the next decision." : "No decisions left."}`,
     );
-    settledNote.current = null;
-  }, [decisions]);
+  }, [today]);
 
-  const today = state.data;
   return (
     <div className="today">
       <p className="sr-only" role="status">
@@ -477,6 +747,7 @@ export function Today({
               session={session}
               threadLink
               onSettled={() => void refresh()}
+              onSnoozed={() => void refresh()}
             />
           </div>
         )}
@@ -492,11 +763,16 @@ export function Today({
                   client={client}
                   session={session}
                   threadLink
+                  onSnoozed={() => void refresh()}
+                  snoozing={snoozes(decision.id)}
                   onSettled={async (settled, action) => {
                     settledNote.current =
                       action === "conflict"
                         ? null
-                        : settledAnnouncement(settled.status);
+                        : {
+                            id: settled.id,
+                            text: settledAnnouncement(settled.status),
+                          };
                     if (action === "conflict") {
                       const current = (
                         await client
@@ -505,7 +781,10 @@ export function Today({
                       )?.thread.decisions.find((d) => d.id === settled.id);
                       if (current && current.status !== "open") {
                         setElsewhere(current);
-                        settledNote.current = settledElsewhereNote(current);
+                        settledNote.current = {
+                          id: current.id,
+                          text: settledElsewhereNote(current),
+                        };
                       }
                     }
                     void refresh();
@@ -516,6 +795,25 @@ export function Today({
           </ul>
         )}
       </section>
+      {today && today.snoozed.length > 0 && (
+        <section aria-labelledby="today-snoozed">
+          <h2 id="today-snoozed" className="today-heading">
+            Snoozed
+          </h2>
+          <ul className="snoozed-list">
+            {today.snoozed.map(({ decision, until }) => (
+              <SnoozedDecision
+                key={`${decision.id}:${decision.snoozedUntil}`}
+                decision={decision}
+                until={until}
+                client={client}
+                session={session}
+                command={snoozes(decision.id)}
+              />
+            ))}
+          </ul>
+        </section>
+      )}
       <section aria-labelledby="today-reading">
         <h2 id="today-reading" className="today-heading">
           Reading

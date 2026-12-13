@@ -1,5 +1,11 @@
 import assert from "node:assert/strict";
-import { randomBytes, randomUUID } from "node:crypto";
+import {
+  createDecipheriv,
+  createECDH,
+  hkdfSync,
+  randomBytes,
+  randomUUID,
+} from "node:crypto";
 import { readFileSync } from "node:fs";
 import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -10,6 +16,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { type Browser, chromium, type Page } from "playwright";
 import { PasswordAuth } from "../server/auth.js";
 import { AssistantHttp } from "../server/http.js";
+import type { PushRequest, PushTransport } from "../server/push.js";
 import type {
   QuestionForm,
   StructuredQuestionAnswers,
@@ -147,6 +154,8 @@ export async function createFixture(
   config: Config = { agent: { runtime: "claude" } },
   /** The service's clock, when a test controls time. */
   now?: () => number,
+  /** Where alerts go; by default they are dropped. */
+  pushTransport: PushTransport = async () => undefined,
 ) {
   const dataDir = await mkdtemp(join(tmpdir(), "cab-assistant-"));
   const password = randomBytes(12).toString("base64url");
@@ -163,6 +172,7 @@ export async function createFixture(
       dataDir,
       runtime: () => runtime,
       ...(now ? { now } : {}),
+      pushTransport,
     });
     if (recover) service.start();
     return service;
@@ -398,6 +408,7 @@ export function recordingHooks() {
     started: [] as { sessionId: string; turnId: string }[],
     items: [] as Parameters<TurnHooks["item"]>[0][],
     asked: [] as unknown[],
+    deadlines: [] as unknown[],
     natives: [] as {
       itemId: string;
       answer: (a: StructuredQuestionAnswers) => void;
@@ -414,6 +425,10 @@ export function recordingHooks() {
       recorded.asked.push(args);
       return { text: "Question recorded.", success: true };
     },
+    setDeadline: (args) => {
+      recorded.deadlines.push(args);
+      return { text: "Deadline set.", success: true };
+    },
     native: ({ itemId }) =>
       new Promise((resolve, reject) =>
         recorded.natives.push({
@@ -425,4 +440,91 @@ export function recordingHooks() {
     nativeResolved: (itemId) => void recorded.resolved.push(itemId),
   };
   return { hooks, recorded };
+}
+
+/**
+ * A push service that records every alert, answering `status` (201 by default; set per endpoint),
+ * and browser subscriptions whose payloads it can decrypt (RFC 8291), as a browser would.
+ */
+export function recordingPush() {
+  const sent: PushRequest[] = [];
+  const status = new Map<string, number>();
+  const browsers = new Map<
+    string,
+    { ecdh: ReturnType<typeof createECDH>; auth: Buffer }
+  >();
+  let respond:
+    | ((request: PushRequest) => Promise<number | undefined>)
+    | undefined;
+  return {
+    sent,
+    status,
+    /** Answers each send in place of `status` when set: it can hold or reject one. */
+    set respond(answer: typeof respond) {
+      respond = answer;
+    },
+    transport: (async (request) => {
+      sent.push(request);
+      return respond ? respond(request) : (status.get(request.endpoint) ?? 201);
+    }) satisfies PushTransport,
+    /**
+     * A new browser subscription's endpoint and keys, as `PushSubscription.toJSON()` has them;
+     * with `endpoint`, new keys for that endpoint, as a renewed subscription has.
+     */
+    subscription(
+      endpoint = `https://fcm.googleapis.com/fcm/send/${randomUUID()}`,
+    ) {
+      const ecdh = createECDH("prime256v1");
+      ecdh.generateKeys();
+      const auth = randomBytes(16);
+      browsers.set(endpoint, { ecdh, auth });
+      return {
+        endpoint,
+        keys: {
+          p256dh: ecdh.getPublicKey().toString("base64url"),
+          auth: auth.toString("base64url"),
+        },
+      };
+    },
+    /** The plaintext the browser behind `request.endpoint` reads from it. */
+    decrypt(request: PushRequest): unknown {
+      const browser = browsers.get(request.endpoint);
+      assert.ok(browser, "a recorded subscription");
+      const body = request.body;
+      const salt = body.subarray(0, 16);
+      const keyLength = body.readUInt8(20);
+      const serverKey = body.subarray(21, 21 + keyLength);
+      const sealed = body.subarray(21 + keyLength);
+      const hkdf = (
+        ikm: Buffer,
+        salt: Buffer,
+        info: string | Buffer,
+        length: number,
+      ) =>
+        Buffer.from(hkdfSync("sha256", ikm, salt, Buffer.from(info), length));
+      const ikm = hkdf(
+        browser.ecdh.computeSecret(serverKey),
+        browser.auth,
+        Buffer.concat([
+          Buffer.from("WebPush: info\0"),
+          browser.ecdh.getPublicKey(),
+          serverKey,
+        ]),
+        32,
+      );
+      const decipher = createDecipheriv(
+        "aes-128-gcm",
+        hkdf(ikm, salt, "Content-Encoding: aes128gcm\0", 16),
+        hkdf(ikm, salt, "Content-Encoding: nonce\0", 12),
+      );
+      decipher.setAuthTag(sealed.subarray(-16));
+      const padded = Buffer.concat([
+        decipher.update(sealed.subarray(0, -16)),
+        decipher.final(),
+      ]);
+      // The last record ends with the delimiter 2.
+      assert.equal(padded.at(-1), 2);
+      return JSON.parse(padded.subarray(0, -1).toString("utf8"));
+    },
+  };
 }

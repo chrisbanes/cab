@@ -2,8 +2,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { AssistantDecision } from "../server/contracts.js";
 import {
+  deadlineNote,
   settledAnnouncement,
   settledElsewhereNote,
+  snoozeChoices,
 } from "../web/src/decision-presentation.js";
 import { choiceForm } from "./fixtures.js";
 
@@ -21,6 +23,10 @@ const decision = (
   answers: null,
   createdAt: 1_000,
   disposedAt: 2_000,
+  snoozedUntil: null,
+  deadline: null,
+  preparationMinutes: 0,
+  atRisk: false,
   ...overrides,
 });
 
@@ -57,4 +63,31 @@ test("Today announces the status the service returned, not the action sent", () 
   // A replayed dismissal whose item was restored comes back open: no settled wording.
   assert.equal(settledAnnouncement("open"), null);
   assert.equal(settledAnnouncement("withdrawn"), null);
+});
+
+test("a decision's deadline note says whether it is at risk and how long it needs", () => {
+  const format = (at: number) => `T${at}`;
+  assert.equal(deadlineNote(decision({}), format), null);
+  assert.equal(
+    deadlineNote(decision({ deadline: 5_000 }), format),
+    "Due T5000",
+  );
+  assert.equal(
+    deadlineNote(
+      decision({ deadline: 5_000, preparationMinutes: 30, atRisk: true }),
+      format,
+    ),
+    "At risk: due T5000; allow 30 min to prepare",
+  );
+});
+
+test("snoozing offers an hour from now or 9:00 tomorrow", () => {
+  const now = new Date(2026, 11, 14, 22, 30);
+  assert.deepEqual(
+    snoozeChoices.map(({ label, until }) => [label, until(now)]),
+    [
+      ["For 1 hour", new Date(2026, 11, 14, 23, 30).getTime()],
+      ["Until tomorrow", new Date(2026, 11, 15, 9, 0).getTime()],
+    ],
+  );
 });

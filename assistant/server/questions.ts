@@ -215,15 +215,35 @@ export function validateQuestionAnswers(
   if (errors.length) throw new z.ZodError(errors);
   return answers;
 }
+/** A deadline as the agent gives it: ISO 8601 with a UTC offset, after 1970 as reads require. */
+const deadlineSchema = z.iso
+  .datetime({ offset: true })
+  .refine((value) => Date.parse(value) > 0, "Deadline must be after 1970");
+const preparationMinutesSchema = z.number().int().min(0).max(10080);
+/** Optional on a question: when it must be settled by, and how long the operator needs first. */
+const deadlineFields = {
+  deadline: deadlineSchema.optional(),
+  preparationMinutes: preparationMinutesSchema.optional(),
+};
 export const questionToolArgumentsSchema = z.union([
   z
     .object({
       question: z.string().min(1).max(16000),
       context: z.string().min(1).max(16000).optional(),
+      ...deadlineFields,
     })
     .strict(),
-  z.object({ form: questionFormSchema }).strict(),
+  z.object({ form: questionFormSchema, ...deadlineFields }).strict(),
 ]);
+
+/** `cab_set_deadline`: moves or clears (`deadline: null`) the deadline of one of the task's open decisions. */
+export const setDeadlineToolArgumentsSchema = z
+  .object({
+    decisionId: z.string().min(1).max(64),
+    deadline: deadlineSchema.nullable(),
+    preparationMinutes: preparationMinutesSchema.optional(),
+  })
+  .strict();
 
 // Request headline rules for agent-written questions and approvals. They apply
 // at the cab tools only; stored forms and native runtime questions are not checked.

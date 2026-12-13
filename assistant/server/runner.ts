@@ -17,6 +17,7 @@ import {
   questionFormSchema,
   questionToolArgumentsSchema,
   questionToolRefusal,
+  setDeadlineToolArgumentsSchema,
   type StructuredQuestionAnswers,
   structuredQuestionSetSchema,
 } from "./questions.js";
@@ -50,6 +51,8 @@ export interface RunnerOptions {
   /** The configured wiki directory, or undefined when none is configured. */
   wiki: () => string | undefined;
   now?: () => number;
+  /** A decision's deadline was set or moved: its attention needs evaluating. */
+  deadlineChanged?: () => void;
 }
 
 /** The turn waiting on a native question; a retransmitted request adds a waiter. */
@@ -385,6 +388,11 @@ export class Runner {
         const refusal = questionToolRefusal(parsed.data);
         if (refusal) return { success: false, text: refusal };
         const args = parsed.data;
+        if (args.preparationMinutes !== undefined && !args.deadline)
+          return {
+            success: false,
+            text: "Request refused. `preparationMinutes` needs a `deadline`.",
+          };
         // A plain question with context is stored as a one-question form, as legacy did.
         const form: QuestionForm | undefined =
           "form" in args
@@ -405,17 +413,68 @@ export class Runner {
                 }
               : undefined;
         const prompt = "question" in args && !form ? args.question : null;
-        this.insertQuestion(taskId, runId, {
+        const id = this.insertQuestion(taskId, runId, {
           kind: form ? "form" : "plain",
           prompt,
           form: form ? JSON.stringify(form) : null,
           request: null,
           // Fail closed: a question holding a secret, or captured without exclusions, is withheld.
           withheld: !intact({ prompt, form }, capturing()),
+          ...(args.deadline
+            ? {
+                deadline: Date.parse(args.deadline),
+                preparationMs: (args.preparationMinutes ?? 0) * 60_000,
+              }
+            : {}),
         });
+        if (args.deadline) this.options.deadlineChanged?.();
         return {
           success: true,
-          text: "Question recorded. The operator's answer arrives in a later message; end your turn when you have nothing else to do.",
+          text: `Question recorded as decision ${id}. The operator's answer arrives in a later message; end your turn when you have nothing else to do.`,
+        };
+      },
+      setDeadline: (input) => {
+        const parsed = setDeadlineToolArgumentsSchema.safeParse(input);
+        if (!parsed.success)
+          return {
+            success: false,
+            text: `Request refused. ${parsed.error.issues.map((i) => `${i.path.join(".") || "arguments"}: ${i.message}`).join("; ")}`,
+          };
+        const { decisionId, deadline, preparationMinutes } = parsed.data;
+        if (deadline === null && preparationMinutes !== undefined)
+          return {
+            success: false,
+            text: "Request refused. `preparationMinutes` needs a `deadline`.",
+          };
+        // Only an open plain or form decision this task asked; native questions take no deadline.
+        const changed = this.db
+          .prepare(
+            `UPDATE questions SET deadline = ?, preparationMs = COALESCE(?, CASE WHEN ? IS NULL THEN 0 ELSE preparationMs END)
+            WHERE id = ? AND taskId = ? AND kind != 'native' AND status = 'open' AND dismissedAt IS NULL
+              AND (SELECT state FROM tasks WHERE id = ?) = 'open'`,
+          )
+          .run(
+            deadline === null ? null : Date.parse(deadline),
+            preparationMinutes === undefined
+              ? null
+              : preparationMinutes * 60_000,
+            deadline,
+            decisionId,
+            taskId,
+            taskId,
+          ).changes;
+        if (Number(changed) !== 1)
+          return {
+            success: false,
+            text: "Request refused. That is not an open decision this task asked.",
+          };
+        this.options.deadlineChanged?.();
+        return {
+          success: true,
+          text:
+            deadline === null
+              ? "Deadline cleared."
+              : `Deadline set to ${deadline}.`,
         };
       },
       native: ({ itemId, questions }) => {
@@ -495,12 +554,14 @@ export class Runner {
       request: string | null;
       requestItemId?: string;
       withheld: boolean;
+      deadline?: number;
+      preparationMs?: number;
     },
   ): string {
     const id = randomUUID();
     this.db
       .prepare(
-        "INSERT INTO questions (id, taskId, runId, kind, prompt, form, request, requestItemId, withheld, status, answers, revision, deliveredRunId, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', NULL, 1, NULL, ?)",
+        "INSERT INTO questions (id, taskId, runId, kind, prompt, form, request, requestItemId, withheld, status, answers, revision, deliveredRunId, createdAt, deadline, preparationMs) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', NULL, 1, NULL, ?, ?, ?)",
       )
       .run(
         id,
@@ -513,6 +574,8 @@ export class Runner {
         question.requestItemId ?? null,
         question.withheld ? 1 : 0,
         this.now(),
+        question.deadline ?? null,
+        question.preparationMs ?? 0,
       );
     return id;
   }

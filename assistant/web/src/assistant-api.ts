@@ -4,12 +4,17 @@ import {
   assistantApiPrefix,
   assistantDecisionResponseSchema,
   assistantInboxResponseSchema,
+  assistantPushKeyResponseSchema,
+  assistantPushSubscriptionResponseSchema,
   assistantThreadResponseSchema,
   assistantTodayResponseSchema,
   type AssistantContextLinkCreate,
   type AssistantContextLinkRevoke,
   type AssistantDecisionAnswer,
   type AssistantDecisionDismiss,
+  type AssistantPushSubscribe,
+  type AssistantSnooze,
+  type AssistantThreadCommand,
   type AssistantThreadStart,
 } from "../../server/contracts.js";
 import { ClientError } from "./api.js";
@@ -78,11 +83,83 @@ export class AssistantClient {
     );
   }
 
-  readInbox(signal?: AbortSignal) {
+  /** The Inbox, or the archived or snoozed threads. */
+  readInbox(
+    signal?: AbortSignal,
+    view: "inbox" | "archived" | "snoozed" = "inbox",
+  ) {
     return this.request(
       assistantInboxResponseSchema,
-      `${assistantApiPrefix}/inbox`,
+      `${assistantApiPrefix}/inbox${view === "inbox" ? "" : `?view=${view}`}`,
       signal ? { signal } : {},
+    );
+  }
+
+  /** Archives or restores a thread. */
+  archiveThread(
+    threadId: string,
+    action: "archive" | "restore",
+    input: AssistantThreadCommand,
+    csrfToken: string,
+  ) {
+    return this.request(
+      assistantThreadResponseSchema,
+      `${assistantApiPrefix}/threads/${encodeURIComponent(threadId)}/${action}`,
+      post(input, csrfToken),
+    );
+  }
+
+  /** Snoozes a thread until `until`, or ends its snooze (`until: null`). */
+  snoozeThread(threadId: string, input: AssistantSnooze, csrfToken: string) {
+    return this.request(
+      assistantThreadResponseSchema,
+      `${assistantApiPrefix}/threads/${encodeURIComponent(threadId)}/snooze`,
+      post(input, csrfToken),
+    );
+  }
+
+  /** Snoozes a decision until `until`, or ends its snooze (`until: null`). */
+  snoozeDecision(
+    decisionId: string,
+    input: AssistantSnooze,
+    csrfToken: string,
+  ) {
+    return this.request(
+      assistantDecisionResponseSchema,
+      `${assistantApiPrefix}/decisions/${encodeURIComponent(decisionId)}/snooze`,
+      post(input, csrfToken),
+    );
+  }
+
+  pushKey() {
+    return this.request(
+      assistantPushKeyResponseSchema,
+      `${assistantApiPrefix}/push/key`,
+      {},
+    );
+  }
+
+  subscribePush(input: AssistantPushSubscribe, csrfToken: string) {
+    return this.request(
+      assistantPushSubscriptionResponseSchema,
+      `${assistantApiPrefix}/push/subscriptions`,
+      post(input, csrfToken),
+    );
+  }
+
+  revokePush(endpoint: string, csrfToken: string) {
+    return this.request(
+      assistantPushSubscriptionResponseSchema,
+      `${assistantApiPrefix}/push/subscriptions/revoke`,
+      post({ endpoint }, csrfToken),
+    );
+  }
+
+  pushStatus(endpoint: string, csrfToken: string) {
+    return this.request(
+      assistantPushSubscriptionResponseSchema,
+      `${assistantApiPrefix}/push/subscriptions/status`,
+      post({ endpoint }, csrfToken),
     );
   }
 

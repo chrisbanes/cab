@@ -2,21 +2,24 @@
 
 The first versioned service operations for the
 [personal assistant](../adr/1041-subject-threads-and-decisions.md): start a subject
-thread, send it follow-up messages, read it back, list threads, answer or dismiss its decisions, and control the
-context its runs may consult. The web app uses them for New thread, Threads, Today and
+thread, send it follow-up messages, read it back, list threads, answer, dismiss or snooze its
+decisions, archive or snooze threads, control the context its runs may consult, and alert the
+operator's browsers to decisions they would otherwise miss. The web app uses them for New thread, Threads, Today and
 the thread page; other clients use the
 same operations. `cab-assistant` serves them and the web app from its own process and
 data directory ([ADR-1042](../adr/1042-assistant-own-modules-and-database.md)).
 Schemas live in [`assistant/server/contracts.ts`](../../assistant/server/contracts.ts),
 shared by the service and the web app. The service validates every request and
-parses every response against them before sending it.
+parses every response against them before sending it. Version 1 responses gain fields
+additively as features land. The service serves the web app bundled with it, so the two
+always match; a tab still running an older build must reload.
 
 **Implemented:** starting a thread, follow-up messages that each start a task in it,
 reading a thread, recording each finished run's reply, one Inbox row per thread, Today,
-answering or dismissing decisions, and the wiki and context links. **Planned:** paged
-listing and search
-([#1923](https://github.com/chrisbanes/cab/issues/1923)), archive and snooze
-([#1924](https://github.com/chrisbanes/cab/issues/1924)), and approvals as decisions.
+answering, dismissing or snoozing decisions, archiving and snoozing threads, decision
+deadlines with push alerts, and the wiki and context links. **Planned:** paged listing and
+search ([#1923](https://github.com/chrisbanes/cab/issues/1923)), watches, and approvals as
+decisions.
 
 ## Operations
 
@@ -28,10 +31,18 @@ and `/api/logout`.
 | `POST /threads` | `{commandId, text, context?}` | `201` with the new thread; `200` with the same thread on a replay |
 | `POST /threads/{threadId}/messages` | `{commandId, text, context?}` | `201` with the thread; `200` with the same thread on a replay |
 | `GET /threads/{threadId}` | no query | `200` with the thread |
-| `GET /inbox` | no query | `200` with one row per thread |
+| `GET /inbox` | no query, `view=archived` or `view=snoozed` | `200` with one row per Inbox thread, or per archived or snoozed thread |
 | `GET /today` | no query | `200` with the open decisions and the reading list |
 | `POST /decisions/{decisionId}/answer` | `{commandId, expectedRevision, answers}` | `200` with the decision |
 | `POST /decisions/{decisionId}/dismiss` | `{commandId, expectedRevision}` | `200` with the decision |
+| `POST /decisions/{decisionId}/snooze` | `{commandId, until}` | `200` with the decision |
+| `POST /threads/{threadId}/archive` | `{commandId}` | `200` with the thread |
+| `POST /threads/{threadId}/restore` | `{commandId}` | `200` with the thread |
+| `POST /threads/{threadId}/snooze` | `{commandId, until}` | `200` with the thread |
+| `GET /push/key` | no query | `200` with `{apiVersion: 1, publicKey}` |
+| `POST /push/subscriptions` | `{endpoint, keys: {p256dh, auth}}` | `200` with `{apiVersion: 1, subscription: {active}}`: `false` for a revoked endpoint |
+| `POST /push/subscriptions/revoke` | `{endpoint}` | `200` with `{apiVersion: 1, subscription: {active: false}}` |
+| `POST /push/subscriptions/status` | `{endpoint}` | `200` with `{apiVersion: 1, subscription: {active}}` |
 | `POST /threads/{threadId}/context-links` | `{commandId, threadId, lifetime, taskId?}` | `201` with the thread; `200` with it on a replay |
 | `POST /threads/{threadId}/context-links/{linkId}/revoke` | `{commandId}` | `200` with the thread |
 
@@ -45,6 +56,8 @@ Starting a thread, sending a message and reading a thread return `{apiVersion: 1
 ```ts
 thread = {
   id, title, createdAt,               // title: the first message's first non-empty line, at most 120 characters
+  archivedAt,                         // when it was archived, or null
+  snoozedUntil,                       // when its snooze ends, or null when none is in force
   messages: [{ id, author: "operator" | "agent", text, createdAt, taskId, runId }],
   tasks: [{ id, status, runs: [{ id, status }] }],   // in the order their messages started them
   decisions: [decision],              // oldest first, including answered, dismissed and withdrawn ones
@@ -92,6 +105,9 @@ decision = {
   form,                               // the questions to answer: each description is evidence, each option's description its consequence
   answers,                            // the recorded answer, or null
   createdAt, disposedAt,              // disposedAt: when it was answered, dismissed or withdrawn, when known
+  snoozedUntil,                       // when its own snooze ends, or null when none is in force
+  deadline, preparationMinutes,       // when it must be settled by (or null), and how long before it the operator needs
+  atRisk,                             // open, with a deadline the operator would miss before next seeing it
 }
 ```
 
@@ -110,11 +126,16 @@ its turn's secrets or the exclusions when captured (or those could not be prepar
 be dismissed but not answered.
 
 `GET /inbox` returns `{apiVersion: 1, rows: [{threadId, title, updatedAt,
-openDecisions}]}`: one row per thread, newest activity first, counting its open
-decisions. `GET /today` returns `{apiVersion: 1, decisions, reading}`: every open
-decision across threads, oldest first, and a separate reading list of each thread's
-latest shown agent reply, newest first. Reading creates no decision. Both derive from
-the same stored threads and questions as `GET /threads/{threadId}`.
+openDecisions}]}`: one row per thread neither archived nor snoozed, newest activity first,
+counting its open decisions; `view=archived` lists the archived threads and `view=snoozed` the
+threads whose snooze is in force instead. `GET /today`
+returns `{apiVersion: 1, decisions, snoozed, reading}`: every open decision across threads,
+archived ones included, oldest first (by when it was asked, and questions asked in the same
+millisecond in the order they were recorded), that no snooze hides or that is at risk despite one;
+then `snoozed: [{decision, until}]`, the open decisions a snooze hides, each with when it
+wakes; and a separate reading list of each thread's latest shown agent reply, newest first.
+Reading creates no decision. All derive from the same stored threads and questions as
+`GET /threads/{threadId}`.
 
 `answers` uses the decision's form: for each question id, `{optionIds, text}`. A plain
 question has one free-text question, `answer`. An answer to a native question goes to
@@ -129,6 +150,68 @@ answer goes in the next run; if it fails after, the run shows `failed` and the a
 not sent again.
 Dismissal records the disposition only, with no answer or approval, and wakes no agent;
 dismissing a native question releases the waiting turn without an answer.
+
+## Attention
+
+Archiving a thread removes it from the Inbox and lists it under `view=archived`; restoring
+returns it. A snoozed thread is listed under `view=snoozed` until it wakes. A snooze sets when attention resumes (`until`, later than now) or ends it
+(`until: null`). A thread's snooze hides its Inbox row and its open decisions from Today; a
+decision's snooze hides that decision. The two are independent: ending or outliving one
+leaves the other, and a decision stays hidden while either is in force. Snoozes wake by the
+clock on every read, with no timer to miss across sleep or a restart. None of these changes a
+thread's messages, tasks, runs or decisions, or a decision's status, answers or revision, so
+a decision answered or dismissed meanwhile stays settled when its snooze ends. Only an open
+decision can be snoozed. A follow-up into an archived or snoozed thread neither restores nor
+wakes it.
+
+An agent gives a decision a deadline with `cab_ask_question`'s optional `deadline` (ISO 8601
+with a UTC offset, after 1970) and `preparationMinutes` (0 to 10,080, default 0), or moves or clears it
+with `cab_set_deadline {decisionId, deadline | null, preparationMinutes?}`. The ask result
+names the decision's id. `cab_set_deadline` accepts only an open plain or form decision of
+the calling task, keeps the preparation time when it is omitted and resets it when the
+deadline is cleared.
+
+A decision is at risk when it is open, has a deadline, and the operator's next look at it
+comes no earlier than the deadline less its preparation time. That next look is the later of
+now plus the routine check interval (`attention.checkIntervalMinutes` in `config.json`, 15 to
+1,440, default 240) and the end of any snooze covering the decision. An at-risk decision shows
+in Today despite its own or its thread's snooze, flagged `atRisk`; its snoozes stay, and its
+unaffected siblings stay hidden. A passed deadline leaves the decision open and answerable. A
+decision without a deadline is never at risk.
+
+The service evaluates risk at start (after recovery), every 30 seconds and after each change
+to a deadline, snooze or subscription. Each newly at-risk decision is recorded as an alert
+keyed by decision, deadline and preparation time before anything is sent, then pushed once to
+every active subscription; an unchanged risk alerts at most once, including across restarts,
+and a moved deadline or preparation time is a new risk. With no active subscription nothing
+is recorded, so a later subscription still gets the alert. A send that fails is not retried;
+a `404` or `410` from the push service revokes that subscription, unless it was renewed with
+new keys since the send.
+
+Each alert is Web Push with an RFC 8291 encrypted payload and RFC 8292 VAPID authorization.
+The payload holds only a fixed title and the same-origin link
+`/threads/{threadId}?decision={decisionId}`: never a title, question or answer. Opening the
+link signs in if needed, shows the thread with that decision marked and its current state, and
+takes no action. A subscription's `endpoint` must be `https` on a browser vendor's push service
+with no port, credentials or fragment; every push route compares endpoints in that canonical
+form. Subscriptions are keyed by endpoint, and a revoked endpoint stays revoked: a browser
+subscribing afresh gets a new endpoint. Subscribing makes a new endpoint active, or renews an
+active one's keys; for a revoked endpoint it changes nothing and answers `active: false`. At
+most 20 are active at once, and only a new endpoint counts against that. Revoking stops alerts
+to an endpoint for good, and records one cab has not seen, so a subscribe for it arriving late
+is refused. Status reports whether alerts go to an endpoint. A revoke or status for something
+that is no push endpoint answers `active: false` and writes nothing. No response carries an
+endpoint or keys. Push routes accept a browser session only.
+
+Known limits:
+
+- A page shows alerts as of its load or its last action there; another tab's change, or a
+  push service's later refusal, shows after a reload.
+- Two tabs acting within one request's round trip may leave an endpoint the browser no longer
+  holds active; its push service's first `404` or `410` revokes it.
+- An alert sent only to endpoints their push services refuse is not sent again to a later
+  subscription: each risk alerts at most once.
+- Revoked endpoints are kept, and never pruned.
 
 ## Context
 
@@ -299,7 +382,8 @@ configured and `waiting` otherwise; a latest `failed` run stays `failed`. Each t
 
 `assistant.sqlite` in the data directory (`~/.cab-assistant` by default) holds the
 threads, messages, tasks, runs and their agent items, questions, context links, command
-receipts and bearer credentials. Its migrations start at 1, and a service refuses a
+receipts, bearer credentials, push subscriptions and recorded alerts. The VAPID key pair is
+`push-vapid.json` in the data directory, owner-only, created on first use. Its migrations start at 1, and a service refuses a
 database newer than it understands. Sign-in sessions are held in memory, so a restart
 signs browsers out; the password verifier is `auth.json` in the data directory. One
 service serves a data directory at a time: it holds an exclusive lock on `service.lock`,
@@ -320,7 +404,8 @@ Every operation accepts one of two:
 - **Bearer credential.** `Authorization: Bearer` with a credential from
   `cab-assistant credential issue`: `GET` needs `read` scope and `POST` needs
   `read-write`. A `POST` checks the credential again after reading the body, just
-  before writing anything, and again before responding.
+  before writing anything, and again before responding. The push routes refuse a
+  credential with `403 forbidden`.
 
 ## Idempotency
 
@@ -349,11 +434,24 @@ start, message or command used. The thread (on a start), the message, its task a
 links commit in one transaction, so a crash leaves all of them or none, and a retry after
 an unknown outcome is always safe.
 
-A context link or revoke records its `commandId` and a digest of the whole request with
-its effect, in one transaction with the session or credential check. A replay applies
-nothing more and returns the thread as it now stands; the same `commandId` with another
-request is `409 conflict`. The web app keeps an unconfirmed context change in memory and
-offers Retry with the same `commandId`, or Discard.
+A context link or revoke, an archive, restore or snooze each record its `commandId` and a
+digest of the whole request with its effect, in one transaction with the session or credential
+check. A replay applies nothing more and returns the thread or decision as it now stands; the
+same `commandId` with another request is `409 conflict`. The web app keeps an unconfirmed
+context change, archive, restore or snooze in memory and offers Retry, which resends the same
+`commandId` and body (a snooze keeps the wake time chosen when it was first sent), or Discard.
+Today keeps a decision's unconfirmed snooze above its lists, so a poll that moves the decision
+between Decisions and Snoozed keeps Retry and Discard with it.
+
+Push requests carry no `commandId`: each sets or reads the state of one endpoint, and
+revocation is permanent for it, so repeating one is safe and a late one cannot undo a later
+opt-in. The web app remembers nothing about alerts. It reads their state, on load and after
+each action, from the browser's subscription and cab's status for its endpoint, and loading
+changes nothing. Alerts show on only when cab reports that endpoint active; a subscription cab
+sends nothing to shows off, saying alerts stopped; and when either read fails the page says it
+couldn't check. Turning alerts off revokes the endpoint and only then unsubscribes the browser,
+and only if it still holds that endpoint. A subscription not confirmed active, including one
+whose answer was lost, is revoked and dropped the same way.
 
 The web app stores the message and its `commandId` in the tab's session storage before
 sending: New thread under one key, and each thread's follow-up composer under its own, so
@@ -376,15 +474,16 @@ Errors use the body `{error: {code, message, fieldPaths?}}`.
 
 | Status | Code | When |
 | --- | --- | --- |
-| 400 | `invalid-input` | A request or query fails validation; a thread linked to itself, by a link or with a message; a `thread` link with a `taskId` |
+| 400 | `invalid-input` | A request or query fails validation; a thread linked to itself, by a link or with a message; a `thread` link with a `taskId`; a snooze ending no later than now; a push endpoint that is not a vendor push service, or keys that are not a P-256 point and 16-byte secret |
 | 401 | `unauthenticated` | No signed-in session |
 | 401 | `credential-invalid` | A missing, expired or revoked credential |
 | 403 | `forbidden` | A wrong `Origin` or CSRF token |
 | 403 | `forbidden` | Answering a decision whose question cannot be shown safely |
 | 403 | `insufficient-scope` | A `read` credential sending any `POST` |
+| 403 | `forbidden` | A bearer credential on a push route |
 | 404 | `not-found` | An unknown thread, decision or link, or a context link to an unknown thread |
 | 405 | `method-not-allowed` | Another method on a known path |
-| 409 | `conflict` | A `commandId` reused with a different request; a decision that changed since `expectedRevision` or is no longer open; a `request` link with no open task, or meant for a task it would no longer bind to |
+| 409 | `conflict` | A `commandId` reused with a different request; a decision that changed since `expectedRevision` or is no longer open; a `request` link with no open task, or meant for a task it would no longer bind to; snoozing a decision that is not open; a 21st active push subscription |
 | 413 | `body-too-large` | A body over 64 KiB; for `POST /decisions/{decisionId}/answer`, over the structured-answer allowance (256 KiB of answers plus the command fields) |
 | 415 | `unsupported-media` | A body that is not JSON |
 | 503 | `redaction-limit` | Redaction exclusions past the installation bound |

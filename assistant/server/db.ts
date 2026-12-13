@@ -120,6 +120,27 @@ const migrations: readonly string[] = [
     CHECK ((lifetime = 'request') = (taskId IS NOT NULL))
   );
   CREATE INDEX context_links_thread ON context_links(threadId);`,
+  // Attention: archive and snooze, decision deadlines, push subscriptions and the alert ledger.
+  `ALTER TABLE threads ADD COLUMN archivedAt INTEGER;
+  ALTER TABLE threads ADD COLUMN snoozedUntil INTEGER;
+  ALTER TABLE questions ADD COLUMN snoozedUntil INTEGER;
+  ALTER TABLE questions ADD COLUMN deadline INTEGER;
+  ALTER TABLE questions ADD COLUMN preparationMs INTEGER NOT NULL DEFAULT 0 CHECK(preparationMs >= 0);
+  CREATE TABLE push_subscriptions (
+    endpoint TEXT PRIMARY KEY,
+    p256dh TEXT NOT NULL,
+    auth TEXT NOT NULL,
+    createdAt INTEGER NOT NULL,
+    revokedAt INTEGER
+  );
+  -- One row per risk alerted: written before sending, so an unchanged risk alerts at most once.
+  CREATE TABLE alerts (
+    decisionId TEXT NOT NULL REFERENCES questions(id),
+    deadline INTEGER NOT NULL,
+    preparationMs INTEGER NOT NULL,
+    createdAt INTEGER NOT NULL,
+    PRIMARY KEY (decisionId, deadline, preparationMs)
+  );`,
 ];
 
 /** The newest schema this build writes. */

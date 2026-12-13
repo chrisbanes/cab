@@ -223,3 +223,100 @@
 .context-add .decision-actions p {
   margin: 0;
 }
+
+/* Archive and snooze: thread controls, the snooze choices, snoozed decisions and alerts. */
+.thread-attention {
+  display: grid;
+  gap: var(--space-8);
+  margin-bottom: var(--space-16);
+}
+
+.thread-attention > p {
+  margin: 0;
+}
+
+.thread-attention-actions,
+.snooze-choices {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--space-8);
+}
+
+.snooze-menu {
+  display: grid;
+  gap: var(--space-8);
+}
+
+.snooze-summary {
+  display: inline-flex;
+  align-items: center;
+  height: 2.25rem;
+  padding: 0 var(--space-12);
+  border: 1px solid var(--input);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+  list-style: none;
+}
+
+.snooze-summary::-webkit-details-marker {
+  display: none;
+}
+
+.snooze-summary:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+/* The decision a link opened: the list selection edge. */
+.decision[data-highlighted] {
+  border-left: 2px solid var(--accent-edge);
+  background: var(--overlay);
+}
+
+.decision-deadline {
+  margin: 0;
+}
+
+.decision-deadline[data-at-risk] {
+  color: var(--risk);
+}
+
+.snoozed-list {
+  display: grid;
+  gap: var(--space-8);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.snoozed-decision {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-8);
+}
+
+.snoozed-decision > p {
+  margin: 0;
+}
+
+.notifications {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.notifications > p {
+  margin: 0;
+}
+
+.thread-views,
+.command-retry {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-12);
+}
+
+.command-retry {
+  margin-top: var(--space-8);
+}

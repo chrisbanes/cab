@@ -297,3 +297,80 @@ on("thread/resume", (m) => process.stdout.write(JSON.stringify({ id: m.id, resul
     1,
   );
 });
+
+test("Codex offers both cab tools and routes each call to its own hook, refusing any other tool", async (t) => {
+  const { fake, runtime, input } = await codex(
+    t,
+    `const at = { threadId: "thread-1", turnId: "turn-1" };
+const call = (id, tool, args) => send({ id, method: "item/tool/call", params: { ...at, callId: "c" + id, tool, arguments: args } });
+on("turn/start", (m) => {
+  send({ id: m.id, result: { turn: { id: "turn-1" } } });
+  call(11, "cab_ask_question", { question: "Which train?", deadline: "2026-12-14T12:00:00Z", preparationMinutes: 30 });
+  call(12, "cab_set_deadline", { decisionId: "d-1", deadline: null });
+  call(13, "constructor", {});
+});
+on("response:13", () => send({ method: "turn/completed", params: { threadId: "thread-1", turn: { id: "turn-1", status: "completed" } } }));`,
+  );
+  const { hooks, recorded } = recordingHooks();
+  assert.equal(await runtime.runTurn(input, hooks), "completed");
+  const tools = (
+    fake.received().find((m) => m.method === "thread/start") as {
+      params: { dynamicTools: { name: string }[] };
+    }
+  ).params.dynamicTools.map((tool) => tool.name);
+  assert.deepEqual(tools, ["cab_ask_question", "cab_set_deadline"]);
+  assert.deepEqual(recorded.asked, [
+    {
+      question: "Which train?",
+      deadline: "2026-12-14T12:00:00Z",
+      preparationMinutes: 30,
+    },
+  ]);
+  assert.deepEqual(recorded.deadlines, [{ decisionId: "d-1", deadline: null }]);
+  const replies = new Map(
+    fake
+      .received()
+      .filter((m) => m.method === undefined)
+      .map((m) => [m.id, m.result]),
+  );
+  assert.deepEqual(replies.get(12), {
+    contentItems: [{ type: "inputText", text: "Deadline set." }],
+    success: true,
+  });
+  assert.deepEqual(replies.get(13), {
+    contentItems: [{ type: "inputText", text: "not authorized" }],
+    success: false,
+  });
+});
+
+test("Codex answers a replayed tool call with its first result and applies it once, so a later call stands", async (t) => {
+  const { fake, runtime, input } = await codex(
+    t,
+    `const at = { threadId: "thread-1", turnId: "turn-1" };
+const call = (id, callId, args) => send({ id, method: "item/tool/call", params: { ...at, callId, tool: "cab_set_deadline", arguments: args } });
+on("turn/start", (m) => {
+  send({ id: m.id, result: { turn: { id: "turn-1" } } });
+  call(21, "a", { decisionId: "d-1", deadline: "2026-12-14T12:00:00Z" });
+  call(22, "b", { decisionId: "d-1", deadline: "2026-12-14T09:00:00Z", preparationMinutes: 30 });
+  call(23, "a", { decisionId: "d-1", deadline: "2026-12-14T12:00:00Z" });
+});
+on("response:23", () => send({ method: "turn/completed", params: { threadId: "thread-1", turn: { id: "turn-1", status: "completed" } } }));`,
+  );
+  const { hooks, recorded } = recordingHooks();
+  assert.equal(await runtime.runTurn(input, hooks), "completed");
+  assert.deepEqual(recorded.deadlines, [
+    { decisionId: "d-1", deadline: "2026-12-14T12:00:00Z" },
+    {
+      decisionId: "d-1",
+      deadline: "2026-12-14T09:00:00Z",
+      preparationMinutes: 30,
+    },
+  ]);
+  const replies = new Map(
+    fake
+      .received()
+      .filter((m) => m.method === undefined)
+      .map((m) => [m.id, m.result]),
+  );
+  assert.deepEqual(replies.get(23), replies.get(21));
+});

@@ -4,10 +4,12 @@ import { z } from "zod";
 import { resolveOnPath } from "./executable.js";
 import {
   questionToolArgumentsSchema,
+  setDeadlineToolArgumentsSchema,
   structuredQuestionSetSchema,
 } from "./questions.js";
 import {
   askQuestionTool,
+  setDeadlineTool,
   type Runtime,
   type TurnHooks,
   type TurnInput,
@@ -73,12 +75,14 @@ interface ActiveTurn {
   early: { id?: RpcId; method: string; params: unknown }[];
   /** Agent message text streamed so far, by item; a reply past the bounds is omitted. */
   texts: Map<string, { chunks: string[]; bytes: number } | "size-limit">;
+  /** Each cab tool call's result by `callId`: a replayed call gets it again, applied once. */
+  calls: Map<string, { text: string; success: boolean }>;
   settle: (outcome: TurnOutcome) => void;
 }
 
 /**
  * Codex through its App Server, trimmed from the legacy runtime to thread turns: one App
- * Server process, one Codex thread per task, `cab_ask_question` as a dynamic tool and native
+ * Server process, one Codex thread per task, `cab_ask_question` and `cab_set_deadline` as dynamic tools and native
  * `request_user_input` questions. Every other server request is denied.
  */
 export class CodexRuntime implements Runtime {
@@ -123,6 +127,12 @@ export class CodexRuntime implements Runtime {
           description: askQuestionTool.description,
           inputSchema: z.toJSONSchema(questionToolArgumentsSchema),
         },
+        {
+          type: "function",
+          name: setDeadlineTool.name,
+          description: setDeadlineTool.description,
+          inputSchema: z.toJSONSchema(setDeadlineToolArgumentsSchema),
+        },
       ],
     };
     const threadId = threadSchema.parse(
@@ -145,6 +155,7 @@ export class CodexRuntime implements Runtime {
       hooks,
       early: [],
       texts: new Map(),
+      calls: new Map(),
       settle,
     };
     this.turns.set(threadId, active);
@@ -454,14 +465,23 @@ export class CodexRuntime implements Runtime {
       const active = call.success ? this.turn(params, method, id) : undefined;
       if (active === "deferred") return;
       this.requests.set(key, {});
-      if (!call.success || !active || call.data.tool !== askQuestionTool.name) {
+      const handler =
+        call.success && active
+          ? new Map<string, TurnHooks["ask"]>([
+              [askQuestionTool.name, active.hooks.ask],
+              [setDeadlineTool.name, active.hooks.setDeadline],
+            ]).get(call.data.tool)
+          : undefined;
+      if (!call.success || !handler) {
         reply({
           contentItems: [{ type: "inputText", text: "not authorized" }],
           success: false,
         });
         return;
       }
-      const answer = active.hooks.ask(call.data.arguments);
+      const answer =
+        active?.calls.get(call.data.callId) ?? handler(call.data.arguments);
+      active?.calls.set(call.data.callId, answer);
       reply({
         contentItems: [{ type: "inputText", text: answer.text }],
         success: answer.success,

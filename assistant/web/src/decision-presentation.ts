@@ -29,3 +29,36 @@ export function settledElsewhereNote(decision: AssistantDecision): string {
     recorded ? `: ${recorded}` : ""
   }.`;
 }
+
+/**
+ * What a decision's deadline says on its card: at risk, or simply due, with any preparation
+ * time; null without a deadline. `format` renders a time.
+ */
+export function deadlineNote(
+  decision: Pick<
+    AssistantDecision,
+    "deadline" | "preparationMinutes" | "atRisk"
+  >,
+  format: (at: number) => string,
+): string | null {
+  if (decision.deadline === null) return null;
+  const preparation = decision.preparationMinutes
+    ? `; allow ${decision.preparationMinutes} min to prepare`
+    : "";
+  return `${decision.atRisk ? "At risk: due" : "Due"} ${format(decision.deadline)}${preparation}`;
+}
+
+/** The snooze choices, each ending a snooze from `now`: in an hour, or 9:00 tomorrow locally. */
+export const snoozeChoices: { label: string; until: (now: Date) => number }[] =
+  [
+    { label: "For 1 hour", until: (now) => now.getTime() + 60 * 60 * 1000 },
+    {
+      label: "Until tomorrow",
+      until: (now) => {
+        const tomorrow = new Date(now);
+        tomorrow.setDate(tomorrow.getDate() + 1);
+        tomorrow.setHours(9, 0, 0, 0);
+        return tomorrow.getTime();
+      },
+    },
+  ];

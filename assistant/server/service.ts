@@ -4,6 +4,7 @@ import { isAbsolute, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { ApiError, Assistant, type AssistantAccess } from "./assistant.js";
+import { Attention, defaultCheckIntervalMinutes } from "./attention.js";
 import { ClaudeRuntime } from "./claude.js";
 import { CodexRuntime } from "./codex.js";
 import { CredentialStore } from "./credentials.js";
@@ -12,6 +13,7 @@ import {
   redactionExclusionLimits,
   withinRedactionLimits,
 } from "./redaction.js";
+import { fetchPushTransport, type PushTransport } from "./push.js";
 import { Runner } from "./runner.js";
 import { type Agent, agentSchema, type Runtime } from "./runtime.js";
 
@@ -19,11 +21,18 @@ import { type Agent, agentSchema, type Runtime } from "./runtime.js";
  * `config.json` in the data directory, read on every use so edits apply without a restart.
  * `agent` is the one agent every task runs on; `secrets` are environment variables passed to it,
  * and their values are redacted from everything the assistant shows. `wiki` is a directory every
- * run may read in place, never change.
+ * run may read in place, never change. `attention.checkIntervalMinutes` is how often the operator
+ * routinely checks cab: a decision whose deadline would pass before then alerts them.
  */
 export const configSchema = z
   .object({
     agent: agentSchema.optional(),
+    attention: z
+      .object({
+        checkIntervalMinutes: z.number().int().min(15).max(1440).optional(),
+      })
+      .strict()
+      .optional(),
     secrets: z
       .record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/), z.string())
       .optional(),
@@ -37,11 +46,14 @@ export interface ServiceOptions {
   /** The runtime for each agent runtime name; tests pass a fake. */
   runtime?: (name: Agent["runtime"]) => Runtime;
   now?: () => number;
+  /** Where alerts are posted; tests pass a recording one. */
+  pushTransport?: PushTransport;
 }
 
 /** The assistant service (ADR-1042): its own data directory, database and runtimes. */
 export class AssistantService {
   readonly assistant: Assistant;
+  readonly attention: Attention;
   readonly credentials: CredentialStore;
   readonly authFile: string;
   private readonly runner: Runner;
@@ -54,6 +66,18 @@ export class AssistantService {
   ) {
     this.authFile = join(options.dataDir, "auth.json");
     this.credentials = new CredentialStore(db);
+    const now = options.now ?? Date.now;
+    const checkIntervalMs = () =>
+      (this.config()?.attention?.checkIntervalMinutes ??
+        defaultCheckIntervalMinutes) * 60_000;
+    this.attention = new Attention({
+      db,
+      now,
+      checkIntervalMs,
+      keyFile: join(options.dataDir, "push-vapid.json"),
+      transport: options.pushTransport ?? fetchPushTransport,
+    });
+    const attentionChanged = () => void this.attention.evaluate();
     this.runner = new Runner({
       db,
       dataDir: options.dataDir,
@@ -68,9 +92,14 @@ export class AssistantService {
       },
       runtime: (name) => this.runtime(name),
       wiki: () => this.config()?.wiki,
-      ...(options.now ? { now: options.now } : {}),
+      now,
+      deadlineChanged: attentionChanged,
     });
-    this.assistant = new Assistant(db, this.runner, options.now);
+    this.assistant = new Assistant(db, this.runner, {
+      now,
+      checkIntervalMs,
+      attentionChanged,
+    });
   }
 
   /**
@@ -92,9 +121,13 @@ export class AssistantService {
     }
   }
 
-  /** Recovers and starts runs: in-flight runs failed, finished replies recorded, owed runs started. */
+  /**
+   * Recovers and starts runs (in-flight runs failed, finished replies recorded, owed runs
+   * started), then evaluates attention now and every 30 seconds.
+   */
   start(): void {
     this.runner.recover();
+    this.attention.start();
   }
 
   /** The current configuration, or undefined when `config.json` is unreadable or invalid. */
@@ -138,11 +171,13 @@ export class AssistantService {
   }
 
   async close(): Promise<void> {
-    // The runner stops starting turns before the runtimes end the ones in flight.
+    // The runner stops starting turns first; then alert sends settle and the runtimes end the
+    // turns in flight, all before the database closes.
     const stopping = this.runner.stop();
-    await Promise.allSettled(
-      [...this.runtimes.values()].map((runtime) => runtime.stop()),
-    );
+    await Promise.allSettled([
+      this.attention.stop(),
+      ...[...this.runtimes.values()].map((runtime) => runtime.stop()),
+    ]);
     await stopping;
     this.db.close();
     this.lock.close();

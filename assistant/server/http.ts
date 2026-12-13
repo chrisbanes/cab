@@ -12,6 +12,8 @@ import {
   type ApiErrorCode,
   apiErrorSchema,
   assistantApiPrefix,
+  assistantApiVersion,
+  assistantPushKeyResponseSchema,
   sessionSchema,
 } from "./contracts.js";
 import { PasswordAuth, type Session } from "./auth.js";
@@ -41,14 +43,25 @@ const REVOKE = new RegExp(
   `^${assistantApiPrefix}/threads/([^/]+)/context-links/([^/]+)/revoke$`,
 );
 const DECISION = new RegExp(
-  `^${assistantApiPrefix}/decisions/([^/]+)/(answer|dismiss)$`,
+  `^${assistantApiPrefix}/decisions/([^/]+)/(answer|dismiss|snooze)$`,
 );
+const THREAD_COMMAND = new RegExp(
+  `^${assistantApiPrefix}/threads/([^/]+)/(archive|restore|snooze)$`,
+);
+/** Push routes serve a signed-in browser only. */
+const PUSH_KEY = `${assistantApiPrefix}/push/key`;
+const PUSH_SUBSCRIPTIONS = `${assistantApiPrefix}/push/subscriptions`;
+const PUSH_REVOKE = `${PUSH_SUBSCRIPTIONS}/revoke`;
+const PUSH_STATUS = `${PUSH_SUBSCRIPTIONS}/status`;
 const READS = new Set([
   `${assistantApiPrefix}/inbox`,
   `${assistantApiPrefix}/today`,
 ]);
 /** The pages the web app renders; any other address gets the app with 404. */
-const PAGE = /^\/(?:|login|today|threads|threads\/new|threads\/[0-9a-f-]{36})$/;
+const PAGE =
+  /^\/(?:|login|today|threads|threads\/new|threads\/archived|threads\/snoozed|threads\/[0-9a-f-]{36})$/;
+/** The push service worker: served from the root so its scope is the whole app, never cached. */
+const WORKER = "/service-worker.js";
 
 const RESPONSE_HEADERS = {
   "cache-control": "no-store",
@@ -339,35 +352,64 @@ export class AssistantHttp {
         method: "GET" | "POST";
         kind: "session" | "login" | "logout" | "start" | "read" | "command";
         path: string;
+        sessionOnly?: true;
       }
     | undefined {
+    if (path === PUSH_KEY)
+      return { method: "GET", kind: "read", path, sessionOnly: true };
+    if (
+      path === PUSH_SUBSCRIPTIONS ||
+      path === PUSH_REVOKE ||
+      path === PUSH_STATUS
+    )
+      return { method: "POST", kind: "command", path, sessionOnly: true };
     if (path === "/api/session")
       return { method: "GET", kind: "session", path };
     if (path === "/api/login") return { method: "POST", kind: "login", path };
     if (path === "/api/logout") return { method: "POST", kind: "logout", path };
     if (path === THREADS || MESSAGES.test(path))
       return { method: "POST", kind: "start", path };
-    if (DECISION.test(path) || LINKS.test(path) || REVOKE.test(path))
+    if (
+      DECISION.test(path) ||
+      THREAD_COMMAND.test(path) ||
+      LINKS.test(path) ||
+      REVOKE.test(path)
+    )
       return { method: "POST", kind: "command", path };
     if (THREAD.test(path) || READS.has(path))
       return { method: "GET", kind: "read", path };
     return undefined;
   }
 
-  /** A GET read: one thread, the Inbox or Today. None takes a query. */
-  private read(
+  /**
+   * A GET read: one thread, the Inbox (or with `view=archived` or `view=snoozed`, those threads),
+   * Today, or the push key. No other query is accepted.
+   */
+  private async read(
     service: AssistantService,
     path: string,
     query: URLSearchParams,
   ) {
-    if ([...query].length) throw new ApiError(400, "invalid-input");
+    const view = query.get("view");
+    const listed =
+      path.endsWith("/inbox") &&
+      [...query].length === 1 &&
+      (view === "archived" || view === "snoozed")
+        ? view
+        : undefined;
+    if ([...query].length && !listed) throw new ApiError(400, "invalid-input");
+    if (path === PUSH_KEY)
+      return assistantPushKeyResponseSchema.parse({
+        apiVersion: assistantApiVersion,
+        publicKey: await service.attention.publicKey(),
+      });
     const assistant = service.assistant,
       access = service.access();
     const thread = THREAD.exec(path);
     if (thread)
       return assistant.read(decodeSegment(thread[1] ?? "") ?? "", access);
     return path.endsWith("/inbox")
-      ? assistant.inbox(access)
+      ? assistant.inbox(access, listed ?? "inbox")
       : assistant.today(access);
   }
 
@@ -390,8 +432,9 @@ export class AssistantHttp {
   }
 
   /**
-   * Answers or dismisses the decision a decision path names, or links or revokes a thread's
-   * context; `authorized` runs inside its write transaction. Returns the status and body.
+   * Answers, dismisses or snoozes the decision a decision path names; archives, restores or
+   * snoozes a thread; links or revokes a thread's context; or makes a push endpoint active,
+   * revokes it or reports whether it is active. `authorized` runs inside its write transaction. Returns the status and body.
    */
   private async command(
     service: AssistantService,
@@ -424,12 +467,35 @@ export class AssistantHttp {
           authorized,
         ),
       };
+    const threadCommand = THREAD_COMMAND.exec(path);
+    if (threadCommand)
+      return {
+        status: 200,
+        body: await assistant.threadCommand(
+          segment(threadCommand[1]),
+          threadCommand[2] as "archive" | "restore" | "snooze",
+          body,
+          access,
+          authorized,
+        ),
+      };
+    if (path === PUSH_SUBSCRIPTIONS)
+      return { status: 200, body: assistant.subscribe(body, authorized) };
+    if (path === PUSH_REVOKE)
+      return {
+        status: 200,
+        body: assistant.revokeSubscription(body, authorized),
+      };
+    if (path === PUSH_STATUS)
+      return { status: 200, body: assistant.subscriptionStatus(body) };
     const [, id, action] = DECISION.exec(path) ?? [];
     return {
       status: 200,
       body: await (action === "answer"
         ? assistant.answer(segment(id), body, access, authorized)
-        : assistant.dismiss(segment(id), body, access, authorized)),
+        : action === "dismiss"
+          ? assistant.dismiss(segment(id), body, access, authorized)
+          : assistant.snoozeDecision(segment(id), body, access, authorized)),
     };
   }
 
@@ -458,7 +524,10 @@ export class AssistantHttp {
       token === undefined ? undefined : service.credentials.verify(token);
     const credential = verify();
     if (!credential) return deny(401, "credential-invalid");
-    if (["session", "login", "logout"].includes(route.kind))
+    if (
+      ["session", "login", "logout"].includes(route.kind) ||
+      route.sessionOnly
+    )
       return deny(403, "forbidden");
     if (route.kind === "read") {
       writeJson(
@@ -621,7 +690,9 @@ export class AssistantHttp {
       return;
     }
     const asset = path.startsWith("/assets/") || path === "/favicon.svg";
-    const file = normalize(join(webDir, asset ? path : "index.html"));
+    const file = normalize(
+      join(webDir, asset || path === WORKER ? path : "index.html"),
+    );
     if (!file.startsWith(normalize(webDir) + sep)) {
       response.writeHead(404, RESPONSE_HEADERS).end("Not found");
       return;
@@ -633,14 +704,17 @@ export class AssistantHttp {
       response.writeHead(404, RESPONSE_HEADERS).end("Not found");
       return;
     }
-    response.writeHead(asset || PAGE.test(path) ? 200 : 404, {
-      ...RESPONSE_HEADERS,
-      "content-type":
-        CONTENT_TYPES[extname(file)] ?? "application/octet-stream",
-      ...(asset
-        ? { "cache-control": "public, max-age=31536000, immutable" }
-        : {}),
-    });
+    response.writeHead(
+      asset || path === WORKER || PAGE.test(path) ? 200 : 404,
+      {
+        ...RESPONSE_HEADERS,
+        "content-type":
+          CONTENT_TYPES[extname(file)] ?? "application/octet-stream",
+        ...(asset
+          ? { "cache-control": "public, max-age=31536000, immutable" }
+          : {}),
+      },
+    );
     response.end(method === "HEAD" ? undefined : body);
   }
 }

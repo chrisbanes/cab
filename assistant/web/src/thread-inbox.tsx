@@ -8,26 +8,38 @@ import "./assistant.css";
 
 const pollMs = 5000;
 
-/** The assistant's Inbox: one row per thread, newest activity first, with its open decisions. */
+/**
+ * The assistant's Inbox: one row per thread neither archived nor snoozed, newest activity
+ * first, with its open decisions; or with `archived` or `snoozed`, those threads.
+ */
 export function ThreadInbox({
   client,
   session,
+  view = "inbox",
 }: {
   client: AssistantClient;
   session: Session;
+  view?: "inbox" | "archived" | "snoozed";
 }) {
   const loader = useCallback(
-    (signal: AbortSignal) => client.readInbox(signal),
-    [client],
+    (signal: AbortSignal) => client.readInbox(signal, view),
+    [client, view],
   );
   const { state, refresh, poll } = useResource<AssistantInboxResponse>(
-    session.csrfToken,
+    `${session.csrfToken}:${view}`,
     loader,
   );
   useEffect(() => {
     const timer = setInterval(() => void poll(), pollMs);
     return () => clearInterval(timer);
   }, [poll]);
+  const other = (
+    <p className="body thread-views">
+      {view !== "inbox" && <a href="/threads">Back to threads</a>}
+      {view !== "snoozed" && <a href="/threads/snoozed">Snoozed threads</a>}
+      {view !== "archived" && <a href="/threads/archived">Archived threads</a>}
+    </p>
+  );
   if (!state.data)
     return (
       <ResourceStatus
@@ -38,27 +50,47 @@ export function ThreadInbox({
     );
   if (state.data.rows.length === 0)
     return (
-      <p className="body muted">
-        No threads yet. Start one with <a href="/threads/new">New thread</a>.
-      </p>
+      <>
+        {view !== "inbox" ? (
+          <p className="body muted">No {view} threads.</p>
+        ) : (
+          <p className="body muted">
+            No threads here. Start one with{" "}
+            <a href="/threads/new">New thread</a>.
+          </p>
+        )}
+        {other}
+      </>
     );
   return (
-    <ul className="thread-rows" aria-label="Threads">
-      {state.data.rows.map((row) => (
-        <li key={row.threadId} className="thread-row">
-          <a className="body" href={`/threads/${row.threadId}`}>
-            {row.title}
-          </a>
-          <StatusBadge tone={row.openDecisions > 0 ? "warning" : "neutral"}>
-            {row.openDecisions === 1
-              ? "1 decision"
-              : `${row.openDecisions} decisions`}
-          </StatusBadge>
-          <span className="metadata muted">
-            {new Date(row.updatedAt).toLocaleString()}
-          </span>
-        </li>
-      ))}
-    </ul>
+    <>
+      <ul
+        className="thread-rows"
+        aria-label={
+          view === "archived"
+            ? "Archived threads"
+            : view === "snoozed"
+              ? "Snoozed threads"
+              : "Threads"
+        }
+      >
+        {state.data.rows.map((row) => (
+          <li key={row.threadId} className="thread-row">
+            <a className="body" href={`/threads/${row.threadId}`}>
+              {row.title}
+            </a>
+            <StatusBadge tone={row.openDecisions > 0 ? "warning" : "neutral"}>
+              {row.openDecisions === 1
+                ? "1 decision"
+                : `${row.openDecisions} decisions`}
+            </StatusBadge>
+            <span className="metadata muted">
+              {new Date(row.updatedAt).toLocaleString()}
+            </span>
+          </li>
+        ))}
+      </ul>
+      {other}
+    </>
   );
 }

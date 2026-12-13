@@ -8,9 +8,13 @@ import {
 import { z } from "zod";
 import { literalPath } from "./context.js";
 import { resolveOnPath } from "./executable.js";
-import { questionToolArgumentsSchema } from "./questions.js";
+import {
+  questionToolArgumentsSchema,
+  setDeadlineToolArgumentsSchema,
+} from "./questions.js";
 import {
   askQuestionTool,
+  setDeadlineTool,
   type Runtime,
   type TurnHooks,
   type TurnInput,
@@ -111,10 +115,18 @@ function askQuestionShape(): z.ZodRawShape {
   return shape;
 }
 
+/** A cab tool's result as the SDK returns it to the agent. */
+function toolResult(answer: { text: string; success: boolean }) {
+  return {
+    content: [{ type: "text" as const, text: answer.text }],
+    ...(answer.success ? {} : { isError: true }),
+  };
+}
+
 /**
  * Claude Code through the Agent SDK, trimmed from the legacy runtime to thread turns: one
- * `query()` per turn in the task's workspace, sandboxed to it, with `cab_ask_question` as the
- * only cab tool. The task's session id is the Claude session id.
+ * `query()` per turn in the task's workspace, sandboxed to it, with `cab_ask_question` and
+ * `cab_set_deadline` as the cab tools. The task's session id is the Claude session id.
  */
 export class ClaudeRuntime implements Runtime {
   private readonly turns = new Set<AbortController>();
@@ -174,13 +186,13 @@ export class ClaudeRuntime implements Runtime {
                   askQuestionTool.name,
                   askQuestionTool.description,
                   askQuestionShape(),
-                  async (args) => {
-                    const answer = hooks.ask(args);
-                    return {
-                      content: [{ type: "text" as const, text: answer.text }],
-                      ...(answer.success ? {} : { isError: true }),
-                    };
-                  },
+                  async (args) => toolResult(hooks.ask(args)),
+                ),
+                tool(
+                  setDeadlineTool.name,
+                  setDeadlineTool.description,
+                  setDeadlineToolArgumentsSchema.shape,
+                  async (args) => toolResult(hooks.setDeadline(args)),
                 ),
               ],
             }),

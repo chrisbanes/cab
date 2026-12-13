@@ -75,6 +75,14 @@ export const assistantDecisionSchema = z
     answers: questionAnswersSchema.nullable(),
     createdAt: timestamp,
     disposedAt: timestamp.nullable(),
+    /** When the decision's own snooze ends; null when it has none in force. */
+    snoozedUntil: timestamp.nullable(),
+    /** When the decision must be settled by, as its task set it; null when it has none. */
+    deadline: timestamp.nullable(),
+    /** How long before the deadline the operator needs to act. */
+    preparationMinutes: z.number().int().min(0).max(10080),
+    /** Open, with a deadline the operator would miss before their next check. */
+    atRisk: z.boolean(),
   })
   .strict();
 export type AssistantDecision = z.infer<typeof assistantDecisionSchema>;
@@ -123,6 +131,10 @@ export const assistantThreadSchema = z
     id: uuid,
     title: z.string().min(1).max(512),
     createdAt: timestamp,
+    /** When the thread was archived; null when it is in the Inbox. */
+    archivedAt: timestamp.nullable(),
+    /** When the thread's snooze ends; null when it has none in force. */
+    snoozedUntil: timestamp.nullable(),
     messages: z.array(assistantMessageSchema),
     /** Every decision the thread's tasks asked, oldest first, including disposed ones. */
     decisions: z.array(assistantDecisionSchema),
@@ -198,11 +210,19 @@ export type AssistantInboxResponse = z.infer<
   typeof assistantInboxResponseSchema
 >;
 
-/** Today: every open decision, oldest first, and a separate reading list that asks nothing. */
+/**
+ * Today: every open decision no snooze hides, oldest first, then those a snooze hides with
+ * when they wake, and a separate reading list that asks nothing.
+ */
 export const assistantTodayResponseSchema = z
   .object({
     apiVersion: z.literal(assistantApiVersion),
     decisions: z.array(assistantDecisionSchema),
+    snoozed: z.array(
+      z
+        .object({ decision: assistantDecisionSchema, until: timestamp })
+        .strict(),
+    ),
     reading: z.array(
       z
         .object({
@@ -270,6 +290,66 @@ export const assistantDecisionResponseSchema = z
   .strict();
 export type AssistantDecisionResponse = z.infer<
   typeof assistantDecisionResponseSchema
+>;
+
+/** Archives or restores a thread. */
+export const assistantThreadCommandSchema = z
+  .object({ commandId: uuid })
+  .strict();
+export type AssistantThreadCommand = z.infer<
+  typeof assistantThreadCommandSchema
+>;
+
+/** Snoozes a thread or decision until a later time, or ends its snooze (`until: null`). */
+export const assistantSnoozeSchema = z
+  .object({ commandId: uuid, until: timestamp.nullable() })
+  .strict();
+export type AssistantSnooze = z.infer<typeof assistantSnoozeSchema>;
+
+/** The service's VAPID public key, base64url, for `PushManager.subscribe`. */
+export const assistantPushKeyResponseSchema = z
+  .object({
+    apiVersion: z.literal(assistantApiVersion),
+    publicKey: z.string().regex(/^[A-Za-z0-9_-]{87}$/),
+  })
+  .strict();
+
+const pushEndpoint = z.string().min(1).max(2048);
+
+/**
+ * A browser's push subscription, as `PushSubscription.toJSON()` gives it. Push requests are
+ * keyed by endpoint and safe to repeat, so they carry no `commandId`.
+ */
+export const assistantPushSubscribeSchema = z
+  .object({
+    endpoint: pushEndpoint,
+    keys: z
+      .object({
+        p256dh: z.string().min(1).max(128),
+        auth: z.string().min(1).max(64),
+      })
+      .strict(),
+  })
+  .strict();
+export type AssistantPushSubscribe = z.infer<
+  typeof assistantPushSubscribeSchema
+>;
+
+/** Names a browser's push subscription, to revoke it or ask whether it is active. */
+export const assistantPushEndpointSchema = z
+  .object({ endpoint: pushEndpoint })
+  .strict();
+export type AssistantPushEndpoint = z.infer<typeof assistantPushEndpointSchema>;
+
+/** Whether alerts go to that endpoint: never the endpoint or keys themselves. */
+export const assistantPushSubscriptionResponseSchema = z
+  .object({
+    apiVersion: z.literal(assistantApiVersion),
+    subscription: z.object({ active: z.boolean() }).strict(),
+  })
+  .strict();
+export type AssistantPushSubscriptionResponse = z.infer<
+  typeof assistantPushSubscriptionResponseSchema
 >;
 
 /** The error body every refusal uses: `{error: {code, message, fieldPaths?}}`. */
