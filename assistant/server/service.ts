@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { ApiError, Assistant, type AssistantAccess } from "./assistant.js";
@@ -18,7 +18,8 @@ import { type Agent, agentSchema, type Runtime } from "./runtime.js";
 /**
  * `config.json` in the data directory, read on every use so edits apply without a restart.
  * `agent` is the one agent every task runs on; `secrets` are environment variables passed to it,
- * and their values are redacted from everything the assistant shows.
+ * and their values are redacted from everything the assistant shows. `wiki` is a directory every
+ * run may read in place, never change.
  */
 export const configSchema = z
   .object({
@@ -26,6 +27,7 @@ export const configSchema = z
     secrets: z
       .record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/), z.string())
       .optional(),
+    wiki: z.string().min(1).max(4096).refine(isAbsolute).optional(),
   })
   .strict();
 export type Config = z.infer<typeof configSchema>;
@@ -65,6 +67,7 @@ export class AssistantService {
         }
       },
       runtime: (name) => this.runtime(name),
+      wiki: () => this.config()?.wiki,
       ...(options.now ? { now: options.now } : {}),
     });
     this.assistant = new Assistant(db, this.runner, options.now);

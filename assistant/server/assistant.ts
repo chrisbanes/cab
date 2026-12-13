@@ -8,6 +8,8 @@ import {
   type AssistantThreadResponse,
   type AssistantTodayResponse,
   assistantApiVersion,
+  assistantContextLinkCreateSchema,
+  assistantContextLinkRevokeSchema,
   assistantDecisionAnswerSchema,
   assistantDecisionDismissSchema,
   assistantDecisionResponseSchema,
@@ -17,6 +19,13 @@ import {
   assistantThreadStartSchema,
   assistantTodayResponseSchema,
 } from "./contracts.js";
+import {
+  type ContextLifetime,
+  effectiveLifetimes,
+  liveLinks,
+  quotedLink,
+  type Withheld,
+} from "./context.js";
 import { type Database, transaction } from "./db.js";
 import {
   nativeQuestionAnswers,
@@ -113,8 +122,9 @@ export class Assistant {
     access: AssistantAccess,
     authorized: () => void = () => {},
   ): Promise<{ created: boolean; response: AssistantThreadResponse }> {
-    const { commandId, text } = assistantThreadStartSchema.parse(input);
-    const payloadHash = digest({ text });
+    const { commandId, text, context } =
+      assistantThreadStartSchema.parse(input);
+    const payloadHash = digest({ text, context });
     const prior = this.db
       .prepare("SELECT threadId, payloadHash FROM messages WHERE commandId = ?")
       .get(commandId) as { threadId: string; payloadHash: string } | undefined;
@@ -136,6 +146,13 @@ export class Assistant {
           : "Thread request";
     transaction(this.db, () => {
       authorized();
+      // A start and the commands in `receipts` share one key space.
+      if (
+        this.db
+          .prepare("SELECT 1 FROM receipts WHERE commandId = ?")
+          .get(commandId)
+      )
+        throw new ApiError(409, "conflict");
       this.db
         .prepare("INSERT INTO threads (id, title, createdAt) VALUES (?, ?, ?)")
         .run(threadId, title, now);
@@ -149,9 +166,153 @@ export class Assistant {
           "INSERT INTO messages (id, threadId, sequence, author, text, taskId, runId, commandId, payloadHash, createdAt) VALUES (?, ?, 1, 'operator', ?, ?, NULL, ?, ?, ?)",
         )
         .run(randomUUID(), threadId, text, taskId, commandId, payloadHash, now);
+      for (const entry of context ?? [])
+        this.insertLink(threadId, entry.threadId, entry.lifetime, taskId);
     });
     this.runner.schedule(taskId);
     return { created: true, response: await this.shown(threadId, access) };
+  }
+
+  /**
+   * Links another thread to this one's runs. A request link binds to the thread's latest open
+   * task, so it ends with that request; a thread link is kept until revoked. `commandId` keys the
+   * whole request in `receipts`, so a replay links nothing more.
+   */
+  async link(
+    threadId: string,
+    input: unknown,
+    access: AssistantAccess,
+    authorized: () => void,
+  ): Promise<{ created: boolean; response: AssistantThreadResponse }> {
+    const request = assistantContextLinkCreateSchema.parse(input);
+    const created = this.receipted(
+      request.commandId,
+      { threadId, action: "link", request },
+      authorized,
+      () => {
+        this.existingThread(threadId);
+        if (request.threadId === threadId)
+          throw new ApiError(400, "invalid-input");
+        const task = this.db
+          .prepare(
+            "SELECT id FROM tasks WHERE threadId = ? AND state = 'open' ORDER BY createdAt DESC, rowid DESC LIMIT 1",
+          )
+          .get(threadId) as { id: string } | undefined;
+        if (request.lifetime === "request" && !task)
+          throw new ApiError(409, "conflict");
+        return this.insertLink(
+          threadId,
+          request.threadId,
+          request.lifetime,
+          task?.id ?? null,
+        );
+      },
+    );
+    return { created, response: await this.shown(threadId, access) };
+  }
+
+  /** Revokes a link: no later run gets it. The row is kept for audit; a replay changes nothing. */
+  async unlink(
+    threadId: string,
+    linkId: string,
+    input: unknown,
+    access: AssistantAccess,
+    authorized: () => void,
+  ): Promise<AssistantThreadResponse> {
+    const request = assistantContextLinkRevokeSchema.parse(input);
+    this.receipted(
+      request.commandId,
+      { threadId, linkId, action: "revoke", request },
+      authorized,
+      () => {
+        this.existingThread(threadId);
+        if (
+          !this.db
+            .prepare(
+              "SELECT 1 FROM context_links WHERE id = ? AND threadId = ?",
+            )
+            .get(linkId, threadId)
+        )
+          throw new ApiError(404, "not-found");
+        this.db
+          .prepare(
+            "UPDATE context_links SET revokedAt = ? WHERE id = ? AND revokedAt IS NULL",
+          )
+          .run(this.now(), linkId);
+        return linkId;
+      },
+    );
+    return this.shown(threadId, access);
+  }
+
+  /**
+   * Applies a link command once: `commandId` and a digest of the whole request go in `receipts`
+   * with the effect, in one transaction with the authority check. A replay applies nothing;
+   * the same key with another request conflicts. Returns whether the effect was applied now.
+   */
+  private receipted(
+    commandId: string,
+    request: unknown,
+    authorized: () => void,
+    effect: () => string,
+  ): boolean {
+    const payloadHash = digest(request);
+    return transaction(this.db, () => {
+      authorized();
+      const prior = this.db
+        .prepare("SELECT payloadHash FROM receipts WHERE commandId = ?")
+        .get(commandId) as { payloadHash: string } | undefined;
+      if (prior || this.startedBy(commandId)) {
+        if (prior?.payloadHash !== payloadHash)
+          throw new ApiError(409, "conflict");
+        return false;
+      }
+      const linkId = effect();
+      this.db
+        .prepare(
+          "INSERT INTO receipts (commandId, payloadHash, result, createdAt) VALUES (?, ?, ?, ?)",
+        )
+        .run(commandId, payloadHash, JSON.stringify({ linkId }), this.now());
+      return true;
+    });
+  }
+
+  /** Whether a thread start used `commandId`, which no other command may reuse. */
+  private startedBy(commandId: string): boolean {
+    return !!this.db
+      .prepare("SELECT 1 FROM messages WHERE commandId = ?")
+      .get(commandId);
+  }
+
+  private existingThread(threadId: string): void {
+    if (!this.db.prepare("SELECT 1 FROM threads WHERE id = ?").get(threadId))
+      throw new ApiError(404, "not-found");
+  }
+
+  /** Links `targetThreadId`, or returns the same live link when there is one already. */
+  private insertLink(
+    threadId: string,
+    targetThreadId: string,
+    lifetime: ContextLifetime,
+    taskId: string | null,
+  ): string {
+    this.existingThread(targetThreadId);
+    const boundTo = lifetime === "request" ? taskId : null;
+    const live = this.db
+      .prepare(
+        "SELECT id FROM context_links WHERE threadId = ? AND targetThreadId = ? AND lifetime = ? AND taskId IS ? AND revokedAt IS NULL",
+      )
+      .get(threadId, targetThreadId, lifetime, boundTo) as
+      | { id: string }
+      | undefined;
+    if (live) return live.id;
+    const id = randomUUID();
+    this.db
+      .prepare(
+        "INSERT INTO context_links (id, threadId, targetThreadId, lifetime, taskId, createdAt, revokedAt) VALUES (?, ?, ?, ?, ?, ?, NULL)",
+      )
+      .run(id, threadId, targetThreadId, lifetime, boundTo, this.now());
+    return id;
   }
 
   /** A committed thread's response; failing to show it says nothing about the commit. */
@@ -214,6 +375,28 @@ export class Assistant {
     });
     // The stored title predates current exclusions, so the shown one comes from the shown text.
     const first = messages.find((m) => m.author === "operator")?.text;
+    const live = liveLinks(this.db, threadId);
+    // Usability follows the line a run would quote, under the lifetime it would use.
+    const effective = effectiveLifetimes(live);
+    const links = await Promise.all(
+      live.map(async (link) => {
+        const target = await this.linkedThread(
+          link.targetThreadId,
+          effective.get(link.targetThreadId) ?? link.lifetime,
+          access,
+        );
+        return {
+          id: link.id,
+          threadId: link.targetThreadId,
+          title: target.title,
+          lifetime: link.lifetime,
+          taskId: link.taskId,
+          createdAt: link.createdAt,
+          usable: !target.withheld,
+          ...(target.withheld ? { reason: target.withheld } : {}),
+        };
+      }),
+    );
     return validated(assistantThreadResponseSchema, {
       apiVersion: assistantApiVersion,
       thread: {
@@ -222,8 +405,38 @@ export class Assistant {
         messages,
         tasks,
         decisions,
+        context: {
+          wiki: { status: this.runner.wiki().status },
+          links,
+        },
       },
     });
+  }
+
+  /**
+   * A linked thread's title, shown as its own read shows it, or null when it cannot be; and why
+   * the next run would quote nothing from it, by the same rule the run applies.
+   */
+  private async linkedThread(
+    threadId: string,
+    lifetime: ContextLifetime,
+    access: AssistantAccess,
+  ): Promise<{ title: string | null; withheld?: Withheld }> {
+    const first = this.db
+      .prepare(
+        "SELECT text, taskId FROM messages WHERE threadId = ? AND author = 'operator' ORDER BY sequence LIMIT 1",
+      )
+      .get(threadId) as { text: string; taskId: string } | undefined;
+    const excluded = first && (await access.exclusions(first.taskId));
+    const text = excluded && sanitizeText(first.text, excluded);
+    const { withheld } = quotedLink(this.db, threadId, lifetime, excluded);
+    return {
+      title:
+        text && text.length <= assistantTextLimit
+          ? threadTitle(text) || null
+          : null,
+      ...(withheld ? { withheld } : {}),
+    };
   }
 
   /** One row per thread, newest activity first, with its count of open decisions. */
@@ -387,6 +600,8 @@ export class Assistant {
         .get(request.commandId) as
         | { payloadHash: string; result: string }
         | undefined;
+      if (this.startedBy(request.commandId))
+        throw new ApiError(409, "conflict");
       if (prior) {
         if (prior.payloadHash !== payloadHash)
           throw new ApiError(409, "conflict");

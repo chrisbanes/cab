@@ -36,7 +36,8 @@ export async function until(
 }
 
 interface FakeTurn {
-  input: TurnInput;
+  /** The turn's input, with the prompt and wiki as the runtime received them. */
+  input: Omit<TurnInput, "prompt"> & { prompt: string; wiki?: string };
   hooks: TurnHooks;
   sessionId: string;
   turnId: string;
@@ -50,32 +51,38 @@ export class FakeRuntime implements Runtime {
   refuseNext = false;
   /** Fails the next turn after dispatching its prompt, as a lost `turn/start` reply does. */
   loseNext = false;
+  /** Awaited by the next turn just before it builds and hands over its prompt. */
+  beforeDispatch: (() => Promise<void>) | undefined;
   private readonly started: FakeTurn[] = [];
 
   get turns(): number {
     return this.started.length;
   }
 
-  runTurn(input: TurnInput, hooks: TurnHooks): Promise<TurnOutcome> {
+  async runTurn(input: TurnInput, hooks: TurnHooks): Promise<TurnOutcome> {
     if (this.refuseNext) {
       this.refuseNext = false;
-      return Promise.reject(new Error("Runtime could not start"));
+      throw new Error("Runtime could not start");
     }
+    const before = this.beforeDispatch;
+    this.beforeDispatch = undefined;
+    if (before) await before();
+    const { text, wiki } = input.prompt([input.workspace]);
     hooks.dispatched();
     if (this.loseNext) {
       this.loseNext = false;
-      return Promise.reject(new Error("turn/start timed out"));
+      throw new Error("turn/start timed out");
     }
     return new Promise((settle) => {
       const turn = {
-        input,
+        input: { ...input, prompt: text, ...(wiki ? { wiki } : {}) },
         hooks,
         sessionId: input.sessionId ?? randomUUID(),
         turnId: `fixture-turn-${this.started.length + 1}`,
         settle,
       };
       this.started.push(turn);
-      this.prompts.push(input.prompt);
+      this.prompts.push(text);
       hooks.started({ sessionId: turn.sessionId, turnId: turn.turnId });
     });
   }
@@ -394,6 +401,7 @@ export function recordingHooks() {
   };
   const hooks: TurnHooks = {
     dispatched: () => void recorded.dispatched++,
+    writable: () => {},
     started: (at) => void recorded.started.push(at),
     item: (item) => void recorded.items.push(item),
     ask: (args) => {

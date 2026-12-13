@@ -6,6 +6,7 @@ import {
   tool,
 } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
+import { literalPath } from "./context.js";
 import { resolveOnPath } from "./executable.js";
 import { questionToolArgumentsSchema } from "./questions.js";
 import {
@@ -39,6 +40,42 @@ const resultSchema = z.object({
   subtype: z.string(),
   is_error: z.boolean().optional(),
 });
+
+/**
+ * What a turn may read and write. Sandboxed commands write only to the workspace and the
+ * temporary base. The bare Read, Write and Edit allow rules are not confined to the workspace,
+ * so a read-only directory (the wiki) is kept read-only by its Edit and Write deny rules and
+ * the sandbox's denyWrite; it is also added as a working directory to name it as one to read.
+ * A path a rule would read as a pattern is not granted at all.
+ */
+export function permissionOptions(
+  workspace: string,
+  base: string,
+  readOnly: string | undefined,
+) {
+  const wiki = readOnly && literalPath(readOnly) ? readOnly : undefined;
+  // `//` starts an absolute path in a permission rule.
+  const rule = wiki && `/${wiki}/**`;
+  return {
+    ...(wiki ? { additionalDirectories: [wiki] } : {}),
+    disallowedTools: [
+      ...disallowedTools,
+      ...(rule ? [`Edit(${rule})`, `Write(${rule})`] : []),
+    ],
+    sandbox: {
+      enabled: true,
+      failIfUnavailable: true,
+      // The SDK allows retrying a command unsandboxed unless told not to.
+      allowUnsandboxedCommands: false,
+      autoAllowBashIfSandboxed: true,
+      network: { allowedDomains: [] },
+      filesystem: {
+        allowWrite: [workspace, base],
+        ...(wiki ? { denyWrite: [wiki] } : {}),
+      },
+    },
+  };
+}
 
 /**
  * Native homes and login only: API keys and tokens never reach the agent. Secrets are applied
@@ -83,22 +120,42 @@ export class ClaudeRuntime implements Runtime {
   private readonly turns = new Set<AbortController>();
   private stopped = false;
 
+  private readonly executable: () => Promise<string>;
+  private readonly start: typeof query;
+  private readonly baseRoot: string;
+
+  /** Tests replace finding the executable, the SDK's `query()` and where temporary bases go. */
+  constructor(
+    seams: {
+      executable?: () => Promise<string>;
+      query?: typeof query;
+      baseRoot?: string;
+    } = {},
+  ) {
+    this.executable = seams.executable ?? (() => resolveOnPath("claude"));
+    this.start = seams.query ?? query;
+    // Short, so `<base>/claude-<uid>` fits an AF_UNIX socket path.
+    this.baseRoot = seams.baseRoot ?? "/tmp";
+  }
+
   async runTurn(input: TurnInput, hooks: TurnHooks): Promise<TurnOutcome> {
     if (this.stopped) throw new Error("Runtime stopped");
-    const executable = await resolveOnPath("claude");
+    const executable = await this.executable();
     const sessionId = input.sessionId ?? randomUUID();
-    // A short per-task base, so `<base>/claude-<uid>` fits an AF_UNIX socket path.
-    const base = `/tmp/ens-${createHash("sha256").update(input.workspace).digest("hex").slice(0, 16)}`;
+    // A per-task base under the short root.
+    const base = `${this.baseRoot}/ens-${createHash("sha256").update(input.workspace).digest("hex").slice(0, 16)}`;
+    hooks.writable([input.workspace, base]);
     await mkdir(base, { recursive: true, mode: 0o700 });
     // Stopped while finding the executable: launch nothing.
     if (this.stopped) throw new Error("Runtime stopped");
+    const { text, wiki } = input.prompt([input.workspace, base]);
     const abort = new AbortController();
     this.turns.add(abort);
     let result: z.infer<typeof resultSchema> | undefined;
     try {
       hooks.dispatched();
-      const stream = query({
-        prompt: input.prompt,
+      const stream = this.start({
+        prompt: text,
         options: {
           cwd: input.workspace,
           pathToClaudeCodeExecutable: executable,
@@ -108,16 +165,7 @@ export class ClaudeRuntime implements Runtime {
           permissionMode: "dontAsk",
           tools: [...turnTools],
           allowedTools: [...turnTools, `mcp__${mcpServerName}__*`],
-          disallowedTools: [...disallowedTools],
-          sandbox: {
-            enabled: true,
-            failIfUnavailable: true,
-            // The SDK allows retrying a command unsandboxed unless told not to.
-            allowUnsandboxedCommands: false,
-            autoAllowBashIfSandboxed: true,
-            network: { allowedDomains: [] },
-            filesystem: { allowWrite: [input.workspace, base] },
-          },
+          ...permissionOptions(input.workspace, base, wiki),
           mcpServers: {
             [mcpServerName]: createSdkMcpServer({
               name: mcpServerName,

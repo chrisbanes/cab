@@ -1,6 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
+import {
+  contextBlock,
+  type WikiState,
+  wikiOverlaps,
+  wikiState,
+} from "./context.js";
 import { type Database, transaction } from "./db.js";
 import {
   nativeQuestionAnswers,
@@ -34,6 +40,8 @@ export interface RunnerOptions {
   /** The values redacted from agent text as it is captured; undefined when unavailable. */
   exclusions: () => readonly string[] | undefined;
   runtime: (name: Agent["runtime"]) => Runtime;
+  /** The configured wiki directory, or undefined when none is configured. */
+  wiki: () => string | undefined;
   now?: () => number;
 }
 
@@ -95,6 +103,14 @@ export class Runner {
     return this.options.agent() !== undefined;
   }
 
+  /** The configured wiki as a read reports it: against the data directory and every workspace. */
+  wiki(): WikiState {
+    return wikiState(this.options.wiki(), [
+      this.options.dataDir,
+      join(this.options.dataDir, "workspaces"),
+    ]);
+  }
+
   /** Whether a native question's turn is still waiting for its answer. */
   nativeLive(questionId: string): boolean {
     return this.natives.has(questionId);
@@ -124,7 +140,7 @@ export class Runner {
     if (this.stopped) return;
     const agent = this.options.agent();
     if (!agent) return;
-    const runId = transaction(this.db, () => {
+    const scheduled = transaction(this.db, () => {
       const task = this.db
         .prepare("SELECT state FROM tasks WHERE id = ?")
         .get(taskId) as { state: string } | undefined;
@@ -188,11 +204,17 @@ export class Runner {
           .run(id, questionId);
       return id;
     });
-    if (!runId) return;
-    const run = this.execute(runId, taskId, agent).finally(() =>
+    if (!scheduled) return;
+    const run = this.execute(scheduled, taskId, agent).finally(() =>
       this.running.delete(run),
     );
     this.running.add(run);
+  }
+
+  /** cab never grants the wiki as writable: a turn whose writable directory overlaps it fails. */
+  private refuseWiki(dirs: readonly string[]): void {
+    if (wikiOverlaps(this.options.wiki(), dirs))
+      throw new Error("A writable directory of the turn overlaps the wiki");
   }
 
   /** Stops starting turns and waits for runs in flight; the caller then stops the runtimes. */
@@ -211,7 +233,7 @@ export class Runner {
     const task = this.db
       .prepare("SELECT threadId, runtime, sessionId FROM tasks WHERE id = ?")
       .get(taskId) as { runtime: string | null; sessionId: string | null };
-    const { prompt } = this.db
+    const { prompt: request } = this.db
       .prepare("SELECT prompt FROM runs WHERE id = ?")
       .get(runId) as { prompt: string };
     this.db
@@ -221,6 +243,7 @@ export class Runner {
     const env = this.options.secrets();
     try {
       const workspace = join(this.options.dataDir, "workspaces", taskId);
+      this.refuseWiki([workspace]);
       await mkdir(workspace, { recursive: true, mode: 0o700 });
       if (this.stopped) throw new Error("Service stopped");
       outcome = await this.options.runtime(agent.runtime).runTurn(
@@ -228,7 +251,27 @@ export class Runner {
           // A session belongs to its runtime: another runtime starts its own.
           sessionId: task.runtime === agent.runtime ? task.sessionId : null,
           workspace,
-          prompt,
+          // The runtime calls this as it hands the prompt over, so what was revoked, withheld
+          // or closed until then is gone, and the run's prompt is what the agent receives.
+          prompt: (writable) =>
+            transaction(this.db, () => {
+              const { state } = this.db
+                .prepare("SELECT state FROM tasks WHERE id = ?")
+                .get(taskId) as { state: string };
+              if (state !== "open") throw new Error("Task is no longer open");
+              // Checked again: a directory may have been swapped since it was created.
+              this.refuseWiki([workspace, ...writable]);
+              const wiki = wikiState(this.options.wiki(), [
+                this.options.dataDir,
+              ]);
+              const text = `${contextBlock(this.db, taskId, wiki, this.options.exclusions())}\n\n${request}`;
+              this.db
+                .prepare("UPDATE runs SET prompt = ? WHERE id = ?")
+                .run(text, runId);
+              return wiki.status === "available"
+                ? { text, wiki: wiki.path }
+                : { text };
+            }),
           agent,
           env,
         },
@@ -268,6 +311,7 @@ export class Runner {
       return current && [...new Set([...current, ...given.filter(Boolean)])];
     };
     return {
+      writable: (dirs) => this.refuseWiki(dirs),
       dispatched: () => {
         this.db
           .prepare("UPDATE runs SET dispatchedAt = ? WHERE id = ?")

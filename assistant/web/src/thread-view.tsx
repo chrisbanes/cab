@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
   AssistantTaskStatus,
   AssistantThread,
@@ -7,6 +7,7 @@ import type { Session } from "../../server/contracts.js";
 import type { AssistantClient } from "./assistant-api.js";
 import { ResourceStatus, StatusBadge } from "./components.js";
 import { useResource } from "./resource.js";
+import { type ContextPatch, ThreadContext } from "./thread-context.js";
 import { DecisionCard } from "./today.js";
 import "./assistant.css";
 
@@ -26,7 +27,8 @@ const statusLabels: Record<
 
 /**
  * One subject thread: each operator message, the status of the work it started and the
- * agent's reply, in order, then every decision its work asked with its history. It rereads
+ * agent's reply, in order, then every decision its work asked with its history, then the
+ * context its runs may consult. It rereads
  * until the work settles, so a reply appears on its own. `decision` (from `?decision=`) is
  * scrolled to and focused once it loads; opening it answers nothing.
  */
@@ -43,16 +45,39 @@ export function ThreadView({
   decision: string | null;
   onTitle: (title: string | null) => void;
 }) {
+  // Reads are numbered as they start. A confirmed context change patches the context of every
+  // read that started before it was confirmed, and is dropped once a read started after it
+  // succeeds: a failed reread never brings back what was removed, and the patch touches only
+  // its own link, never newer links, messages or decisions.
+  const reads = useRef(0);
   const loader = useCallback(
-    async (signal: AbortSignal) =>
-      (await client.readThread(threadId, signal)).thread,
+    async (signal: AbortSignal) => {
+      const generation = ++reads.current;
+      return {
+        generation,
+        thread: (await client.readThread(threadId, signal)).thread,
+      };
+    },
     [client, threadId],
   );
-  const { state, refresh, poll } = useResource<AssistantThread>(
+  const { state, refresh, poll } = useResource(
     `${session.csrfToken}:${threadId}`,
     loader,
   );
-  const thread = state.data;
+  const [patches, setPatches] = useState<
+    { confirmed: number; patch: ContextPatch }[]
+  >([]);
+  const read = state.data;
+  const thread = useMemo<AssistantThread | null>(
+    () =>
+      read && {
+        ...read.thread,
+        context: patches
+          .filter((p) => read.generation <= p.confirmed)
+          .reduce((context, p) => p.patch(context), read.thread.context),
+      },
+    [read, patches],
+  );
   // A lead can close its task before its turn ends, so a run still going may yet reply.
   const settled = thread?.tasks.every(
     (task) =>
@@ -104,6 +129,13 @@ export function ThreadView({
       starters.set(message.taskId, message.id);
   return (
     <>
+      {state.error && (
+        <ResourceStatus
+          state={state}
+          retry={() => void refresh()}
+          label="Thread messages"
+        />
+      )}
       <ol className="thread-messages" aria-label="Messages">
         {thread.messages.map((message) => {
           const task = tasks.get(message.taskId);
@@ -159,6 +191,18 @@ export function ThreadView({
           </ul>
         </section>
       )}
+      <ThreadContext
+        client={client}
+        session={session}
+        thread={thread}
+        onChanged={(patch) => {
+          if (patch) {
+            const confirmed = reads.current;
+            setPatches((current) => [...current, { confirmed, patch }]);
+          }
+          void refresh();
+        }}
+      />
     </>
   );
 }

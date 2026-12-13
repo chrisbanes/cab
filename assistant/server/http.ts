@@ -33,6 +33,12 @@ const ANSWER_JSON_BYTES =
   2;
 const THREADS = `${assistantApiPrefix}/threads`;
 const THREAD = new RegExp(`^${assistantApiPrefix}/threads/([^/]+)$`);
+const LINKS = new RegExp(
+  `^${assistantApiPrefix}/threads/([^/]+)/context-links$`,
+);
+const REVOKE = new RegExp(
+  `^${assistantApiPrefix}/threads/([^/]+)/context-links/([^/]+)/revoke$`,
+);
 const DECISION = new RegExp(
   `^${assistantApiPrefix}/decisions/([^/]+)/(answer|dismiss)$`,
 );
@@ -330,7 +336,7 @@ export class AssistantHttp {
   private route(path: string):
     | {
         method: "GET" | "POST";
-        kind: "session" | "login" | "logout" | "start" | "read" | "settle";
+        kind: "session" | "login" | "logout" | "start" | "read" | "command";
         path: string;
       }
     | undefined {
@@ -339,7 +345,8 @@ export class AssistantHttp {
     if (path === "/api/login") return { method: "POST", kind: "login", path };
     if (path === "/api/logout") return { method: "POST", kind: "logout", path };
     if (path === THREADS) return { method: "POST", kind: "start", path };
-    if (DECISION.test(path)) return { method: "POST", kind: "settle", path };
+    if (DECISION.test(path) || LINKS.test(path) || REVOKE.test(path))
+      return { method: "POST", kind: "command", path };
     if (THREAD.test(path) || READS.has(path))
       return { method: "GET", kind: "read", path };
     return undefined;
@@ -362,23 +369,48 @@ export class AssistantHttp {
       : assistant.today(access);
   }
 
-  /** Answers or dismisses the decision a decision path names; `authorized` runs inside its write transaction. */
-  private settle(
+  /**
+   * Answers or dismisses the decision a decision path names, or links or revokes a thread's
+   * context; `authorized` runs inside its write transaction. Returns the status and body.
+   */
+  private async command(
     service: AssistantService,
     path: string,
     body: unknown,
     authorized: () => void,
-  ) {
-    const [, id = "", action] = DECISION.exec(path) ?? [];
-    const decisionId = decodeSegment(id) ?? "";
-    return action === "answer"
-      ? service.assistant.answer(decisionId, body, service.access(), authorized)
-      : service.assistant.dismiss(
-          decisionId,
+  ): Promise<{ status: number; body: unknown }> {
+    const assistant = service.assistant,
+      access = service.access(),
+      segment = (part: string | undefined) => decodeSegment(part ?? "") ?? "";
+    const link = LINKS.exec(path);
+    if (link) {
+      const linked = await assistant.link(
+        segment(link[1]),
+        body,
+        access,
+        authorized,
+      );
+      return { status: linked.created ? 201 : 200, body: linked.response };
+    }
+    const revoke = REVOKE.exec(path);
+    if (revoke)
+      return {
+        status: 200,
+        body: await assistant.unlink(
+          segment(revoke[1]),
+          segment(revoke[2]),
           body,
-          service.access(),
+          access,
           authorized,
-        );
+        ),
+      };
+    const [, id, action] = DECISION.exec(path) ?? [];
+    return {
+      status: 200,
+      body: await (action === "answer"
+        ? assistant.answer(segment(id), body, access, authorized)
+        : assistant.dismiss(segment(id), body, access, authorized)),
+    };
   }
 
   private bodyLimit(path: string) {
@@ -444,12 +476,12 @@ export class AssistantHttp {
     // The body upload and the question read can outlast the credential.
     let revoked = false;
     try {
-      const settled = await this.settle(service, route.path, body, () => {
+      const settled = await this.command(service, route.path, body, () => {
         revoked = !verify();
         if (revoked) throw new ApiError(401, "unauthenticated");
       });
       if (!verify()) return deny(401, "credential-invalid");
-      writeJson(response, 200, settled);
+      writeJson(response, settled.status, settled.body);
     } catch (error) {
       if (!revoked) throw error;
       deny(401, "credential-invalid");
@@ -556,11 +588,11 @@ export class AssistantHttp {
       writeJson(response, started.created ? 201 : 200, started.response);
       return;
     }
-    const settled = await this.settle(service, route.path, body, () => {
+    const settled = await this.command(service, route.path, body, () => {
       if (!current(session)) throw new ApiError(401, "unauthenticated");
     });
     if (!current(session)) return deny(401, "unauthenticated");
-    writeJson(response, 200, settled);
+    writeJson(response, settled.status, settled.body);
   }
 
   /** The web app: built assets, and the app's page for every other GET. */

@@ -128,7 +128,9 @@ owns delivery scope and status.
   clients call the API with a bearer credential. Threads lists one row per thread with
   its count of open decisions; Today, the home page, shows each question an agent asked
   as its own decision, answered or dismissed on its own, beside the latest replies to
-  read. Follow-up messages, snooze, archive and watches from
+  read. Each run may also read the configured wiki in place, and any thread the
+  operator linked for one request or kept for the thread; the thread page shows that
+  context and removes a link. Follow-up messages, snooze, archive and watches from
   [ADR-1041](docs/adr/1041-subject-threads-and-decisions.md) are not built yet.
 - **Draft with lead.** In the task composer, a rough idea goes to the project lead,
   who reads the project's linked repositories in a throwaway copy with network off
@@ -340,8 +342,9 @@ npm run assistant -- serve             # http://127.0.0.1:8788
 ```
 
 The data directory defaults to `~/.cab-assistant`. Its `config.json` names the agent,
-for example `{"agent": {"runtime": "claude"}}`, and any secrets passed to it, which
-every read redacts. `cab-assistant credential issue --name NAME --scope read-write`
+for example `{"agent": {"runtime": "claude"}}`, any secrets passed to it, which
+every read redacts, and an optional `wiki` directory the agent reads and cab never grants as writable
+([its deployment requirements](docs/development.md)). `cab-assistant credential issue --name NAME --scope read-write`
 issues a bearer credential for another client.
 
 ## Read further

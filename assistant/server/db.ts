@@ -105,6 +105,21 @@ const migrations: readonly string[] = [
     lastUsedAt INTEGER,
     revokedAt INTEGER
   );`,
+  // Context links: the operator's permission for a thread's runs to read another thread.
+  `CREATE TABLE context_links (
+    id TEXT PRIMARY KEY,
+    threadId TEXT NOT NULL REFERENCES threads(id),
+    targetThreadId TEXT NOT NULL REFERENCES threads(id),
+    lifetime TEXT NOT NULL CHECK(lifetime IN ('request','thread')),
+    -- request: the task the link is bound to; thread: null, kept until revoked.
+    taskId TEXT REFERENCES tasks(id),
+    createdAt INTEGER NOT NULL,
+    -- Revoked links are kept for audit and never used again.
+    revokedAt INTEGER,
+    CHECK (threadId != targetThreadId),
+    CHECK ((lifetime = 'request') = (taskId IS NOT NULL))
+  );
+  CREATE INDEX context_links_thread ON context_links(threadId);`,
 ];
 
 /** The newest schema this build writes. */
