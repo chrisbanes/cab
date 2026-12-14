@@ -7,7 +7,7 @@ import {
   wikiOverlaps,
   wikiState,
 } from "./context.js";
-import { type Database, transaction } from "./db.js";
+import { type Database, lastSequence, transaction } from "./db.js";
 import {
   nativeQuestionAnswers,
   nativeQuestionForm,
@@ -681,7 +681,7 @@ export class Runner {
         `INSERT INTO messages
           (id, threadId, sequence, author, text, taskId, runId, commandId, payloadHash, createdAt)
         SELECT ?, t.threadId,
-          (SELECT MAX(sequence) + 1 FROM messages WHERE threadId = t.threadId),
+          ${lastSequence("t.threadId")} + 1,
           'agent', ?, ?, ?, NULL, NULL, ?
         FROM tasks t WHERE t.id = ?
         ON CONFLICT(runId) DO NOTHING`,

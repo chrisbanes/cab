@@ -514,6 +514,33 @@ test("a thread never reuses the sequences its moved-out tasks left, so each move
   );
 });
 
+test("a reply recorded after its thread's later tasks moved out comes after their moved-to entries", async (t) => {
+  const s = await setup(t);
+  // "one" is still running when the others leave; its reply comes after them.
+  const one = await s.thread("one");
+  const a = one.threadId;
+  const two = await s.followUp(a, "two");
+  await s.settle(two, "two done");
+  const three = await s.followUp(a, "three");
+  await s.settle(three, "three done");
+  const b = (await s.thread("elsewhere")).threadId;
+  for (const task of [two, three])
+    await s.move(a, task.taskId, {
+      revision: (await s.read(a)).context.revision,
+      to: { threadId: b },
+    });
+  await s.settle(one, "one done");
+  const thread = await s.read(a);
+  assert.deepEqual(
+    thread.messages.map((m) => m.text),
+    ["one", "one done"],
+  );
+  assert.deepEqual(
+    thread.moves.map((m) => m.beforeMessageId),
+    [thread.messages[1]!.id, thread.messages[1]!.id],
+  );
+});
+
 test("a created task's origin names the thread its source task is in now", async (t) => {
   const s = await setup(t);
   const source = await s.thread("Plan the trip");
