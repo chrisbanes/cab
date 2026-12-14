@@ -44,6 +44,28 @@ const firstLine = (text: string) =>
     .map((line) => line.trim())
     .find(Boolean) ?? "";
 
+/** Links to the tasks a run started, each in its own new thread. */
+export function StartedTasks({
+  created,
+}: {
+  created:
+    | { taskId: string; threadId: string; title: string | null }[]
+    | undefined;
+}) {
+  if (!created?.length) return null;
+  return (
+    <ul className="metadata" aria-label="Started tasks">
+      {created.map((c) => (
+        <li key={c.taskId}>
+          <a href={`/threads/${c.threadId}?task=${c.taskId}`}>
+            {`Started ${c.title ?? "a task in a new thread"}`}
+          </a>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 /**
  * One subject thread: each operator message, the status of the task it started and the
  * agent's reply, in order, then a follow-up composer, the thread's tasks, every decision its
@@ -350,20 +372,42 @@ export function ThreadView({
       <ol className="thread-messages" aria-label="Messages">
         {thread.messages.map((message) => {
           const task = tasks.get(message.taskId);
-          const status =
-            task && starters.get(task.id)?.id === message.id
-              ? statusLabels[task.status]
-              : undefined;
+          const starts = task && starters.get(task.id)?.id === message.id;
+          const status = starts ? statusLabels[task.status] : undefined;
+          // An agent wrote a created task's first message, though it is stored as a request.
+          const origin = starts ? task.origin : undefined;
           return (
             <li
               key={message.id}
               className="thread-message"
-              data-author={message.author}
+              data-author={origin ? "agent" : message.author}
             >
               <p className="metadata muted thread-message-meta">
-                <span>{message.author === "operator" ? "You" : "Agent"}</span>
+                <span>
+                  {origin
+                    ? "An agent"
+                    : message.author === "operator"
+                      ? "You"
+                      : "Agent"}
+                </span>
                 {taskLink(message.taskId)}
               </p>
+              {origin && (
+                <p className="metadata thread-message-meta">
+                  <a href={`/threads/${origin.threadId}?task=${origin.taskId}`}>
+                    {`Came from ${origin.threadTitle ?? "another thread"}`}
+                  </a>
+                  <span className="muted">
+                    {` · its run of ${new Date(origin.runAt).toLocaleString()}`}
+                  </span>
+                  {origin.watchId && (
+                    <>
+                      {" · "}
+                      <a href={`/automations/${origin.watchId}`}>Watch</a>
+                    </>
+                  )}
+                </p>
+              )}
               {message.text === null ? (
                 <p className="body muted">
                   Withheld: cab can't show this message safely.
@@ -411,6 +455,9 @@ export function ThreadView({
                       : `${task.runs.length} runs`}
                   </span>
                 </p>
+                <StartedTasks
+                  created={task.runs.flatMap((run) => run.created ?? [])}
+                />
               </li>
             );
           })}

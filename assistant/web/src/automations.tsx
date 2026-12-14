@@ -14,6 +14,7 @@ import type { AssistantClient } from "./assistant-api.js";
 import { randomUUID } from "./browser-crypto.js";
 import { Button, ResourceStatus, StatusBadge } from "./components.js";
 import { useResource } from "./resource.js";
+import { StartedTasks } from "./thread-view.js";
 import { useCommand } from "./today.js";
 import { Alert } from "./ui/alert.js";
 import { Textarea } from "./ui/textarea.js";
@@ -871,6 +872,9 @@ function WatchRuns({
                     </Button>
                   )}
                 </p>
+                <StartedTasks
+                  created={o.attempts.flatMap((a) => a.created ?? [])}
+                />
               </li>
             );
           })}
