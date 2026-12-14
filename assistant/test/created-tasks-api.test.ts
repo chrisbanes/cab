@@ -304,6 +304,13 @@ test("a created task whose title or brief holds a secret, or breaks the title ru
   });
   assert.equal(spanning.success, false);
   assert.match(spanning.text, /looks like one/);
+  // The key is stored as the message's command id, so it is checked too.
+  const keyed = s.f.runtime.createTask(source.turn, {
+    ...brief,
+    key: "vault-7731-alpha",
+  });
+  assert.equal(keyed.success, false);
+  assert.match(keyed.text, /holds a secret/);
   // While the exclusions can't be prepared, nothing can be checked: try later.
   await s.f.secret("x".repeat(64 * 1024 + 1));
   const unchecked = s.f.runtime.createTask(source.turn, brief);
@@ -501,4 +508,59 @@ test("a replayed creation never starts a run, even one the created task is owed,
     .prepare("SELECT prompt FROM runs WHERE taskId = ?")
     .get(waiting.taskId) as { prompt: string };
   assert.match(prompt, /Find flights to Tokyo/);
+});
+
+test("only submitted text is checked, ill-formed text is refused, and a failed write is refused without a write while a failed start waits for recovery", async (t) => {
+  const s = await setup(t);
+  const source = await s.thread("Plan the Tokyo trip");
+  // A secret that is a field's name refuses nothing that doesn't hold it.
+  await s.f.secret("title");
+  await s.create(source.turn, {
+    key: "visa",
+    title: "Check the visa rules",
+    brief: "Confirm entry requirements.",
+  });
+  assert.equal(s.count("task_origins"), 1);
+  await s.f.secret();
+  // A lone surrogate would be stored as U+FFFD, colliding with another key.
+  const surrogate = s.f.runtime.createTask(source.turn, {
+    ...brief,
+    key: "\uD800",
+  });
+  assert.equal(surrogate.success, false);
+  assert.match(surrogate.text, /ill-formed Unicode/);
+
+  // A write that fails is refused, commits nothing and leaves the service running.
+  s.f.db.exec(
+    "CREATE TEMP TRIGGER fail_origin BEFORE INSERT ON task_origins BEGIN SELECT RAISE(ABORT, 'disk full'); END",
+  );
+  const before = { threads: s.count("threads"), tasks: s.count("tasks") };
+  const failed = s.f.runtime.createTask(source.turn, { ...brief, key: "k2" });
+  assert.equal(failed.success, false);
+  assert.match(failed.text, /couldn't be recorded; try again later/);
+  assert.deepEqual(
+    { threads: s.count("threads"), tasks: s.count("tasks") },
+    before,
+  );
+  s.f.db.exec("DROP TRIGGER fail_origin");
+
+  // A start that fails after the commit still reports the task; recovery runs it.
+  s.f.db.exec(
+    "CREATE TEMP TRIGGER fail_run BEFORE INSERT ON runs BEGIN SELECT RAISE(ABORT, 'disk full'); END",
+  );
+  const unstarted = s.f.runtime.createTask(source.turn, {
+    ...brief,
+    key: "k3",
+    title: "Find flights to Tokyo",
+  });
+  assert.equal(unstarted.success, true);
+  const { taskId } = s.f.db
+    .prepare("SELECT taskId FROM task_origins ORDER BY rowid DESC LIMIT 1")
+    .get() as { taskId: string };
+  assert.equal(s.count("task_origins"), 2);
+  s.f.db.exec("DROP TRIGGER fail_run");
+  await s.restart();
+  await until(
+    () => !!s.f.db.prepare("SELECT 1 FROM runs WHERE taskId = ?").get(taskId),
+  );
 });

@@ -586,11 +586,15 @@ stored as a request (`author: "operator"`) keyed by the command ID `origin:<runI
 the same run calling again with the same key, title and brief gets the same task and
 writes nothing; the same key with another title or brief is refused and writes nothing.
 The same key from another run is a new call. A call is refused, writing nothing, when the
-title, the brief or the joined first message holds a current exclusion value or text
-redaction would change (such as `token:`, `password=`, `api_key=`, `Authorization:`,
-`bearer …` or a URL with credentials); when the exclusions cannot be prepared, with a
-separate refusal saying the text can't be checked now and to try again later; when the
-calling task is no longer open; or when its root task already has 20 created tasks.
+key, title or brief holds ill-formed Unicode (a lone surrogate, which SQLite would store
+changed); when the key, the title, the brief or the joined first message holds a current
+exclusion value or text redaction would change (such as `token:`, `password=`, `api_key=`,
+`Authorization:`, `bearer …` or a URL with credentials); when the exclusions cannot be
+prepared, with a separate refusal saying the text can't be checked now and to try again
+later; when the calling task is no longer open; when its root task already has 20 created
+tasks; or when the write fails, with a refusal saying the task couldn't be recorded and to
+try again later. A run that can't be started after the write commits leaves the task for
+recovery at the next start, and the call still succeeds.
 A task's root is the root of the task that created it, or that task itself when an agent
 did not create it; the count covers every generation and is read in the write's
 transaction, so it holds across restarts.

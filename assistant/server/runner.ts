@@ -529,16 +529,32 @@ export class Runner {
         };
       },
       createTask: (input) => {
-        const result = createTask(this.db, {
-          runId,
-          taskId,
-          input,
-          excluded: capturing(),
-          now: this.now(),
-        });
+        // A storage failure stays inside the tool call: it must never end the service.
+        let result: ReturnType<typeof createTask>;
+        try {
+          result = createTask(this.db, {
+            runId,
+            taskId,
+            input,
+            excluded: capturing(),
+            now: this.now(),
+          });
+        } catch {
+          return {
+            success: false,
+            text: "Request refused. The task couldn't be recorded; try again later.",
+          };
+        }
         // After commit, and only for a new task: a replay writes nothing, and a committed task
         // that got no run starts at the next recovery, as an operator's start does.
-        if (result.created) this.schedule(result.created);
+        if (result.created)
+          try {
+            this.schedule(result.created);
+          } catch {
+            console.warn(
+              "cab-assistant: a created task's run could not be started",
+            );
+          }
         return { success: result.success, text: result.text };
       },
       native: ({ itemId, questions }) => {

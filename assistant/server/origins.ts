@@ -8,12 +8,18 @@ import { intact, sanitizeText } from "./redaction.js";
 /** The most tasks agents may create under one root task, counting every generation. */
 export const createdTaskCap = 20;
 
+// SQLite stores ill-formed UTF-16 as U+FFFD, so two such keys or texts would become one.
+const wellFormed = z
+  .string()
+  // A lone surrogate is its own code point under the u flag; a pair is not.
+  .refine((s) => !/\p{Cs}/u.test(s), "contains ill-formed Unicode");
+
 /** `cab_create_task`: starts a task in a new top-level thread. */
 export const createTaskToolArgumentsSchema = z
   .object({
-    key: z.string().min(1).max(128),
-    title: z.string().min(1).max(512),
-    brief: z.string().min(1).max(16000),
+    key: wellFormed.min(1).max(128),
+    title: wellFormed.min(1).max(512),
+    brief: wellFormed.min(1).max(16000),
   })
   .strict();
 
@@ -85,9 +91,10 @@ export function createTask(
       return refused(
         "The title and brief can't be checked for secrets right now; try again later.",
       );
-    if (checked !== text || !intact({ title, brief }, call.excluded))
+    // Values only: a field's name is never the agent's text.
+    if (checked !== text || !intact([key, title, brief], call.excluded))
       return refused(
-        "The title or brief holds a secret or something that looks like one: a private value, or text such as `token:`, `password=`, `api_key=`, `Authorization:`, `bearer …` or a URL with credentials. Leave it out.",
+        "The key, title or brief holds a secret or something that looks like one: a private value, or text such as `token:`, `password=`, `api_key=`, `Authorization:`, `bearer …` or a URL with credentials. Leave it out.",
       );
     const source = db
       .prepare(
@@ -155,7 +162,7 @@ export function createdByRun(
   for (const { runId, ...task } of db
     .prepare(
       `SELECT o.runId, o.taskId, t.threadId FROM task_origins o JOIN tasks t ON t.id = o.taskId
-        WHERE o.${by} = ? ORDER BY o.createdAt, o.rowid`,
+        WHERE o.${by} = ? ORDER BY o.rowid`,
     )
     .all(id) as { runId: string; taskId: string; threadId: string }[])
     created.set(runId, [...(created.get(runId) ?? []), task]);
