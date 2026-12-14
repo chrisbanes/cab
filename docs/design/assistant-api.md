@@ -19,7 +19,8 @@ ignores fields it does not know. A change that removes, renames or changes a fie
 **Implemented:** starting a thread, follow-up messages that each start a task in it,
 reading a thread, recording each finished run's reply, one Inbox row per thread, Today,
 answering, dismissing or snoozing decisions, archiving and snoozing threads, decision
-deadlines with push alerts, the wiki and context links, watches, thread search and pins.
+deadlines with push alerts, the wiki and context links, watches, thread search and pins,
+and moving a task to another thread or a new one.
 **Planned:** paged listing, filing watch findings
 ([#1927](https://github.com/chrisbanes/cab/issues/1927)), agent-created watches
 ([#1964](https://github.com/chrisbanes/cab/issues/1964)), and approvals as decisions.
@@ -50,6 +51,7 @@ and `/api/logout`.
 | `POST /push/subscriptions/status` | `{endpoint}` | `200` with `{apiVersion: 1, subscription: {active}}` |
 | `POST /threads/{threadId}/context-links` | `{commandId, threadId, lifetime, taskId?}` | `201` with the thread; `200` with it on a replay |
 | `POST /threads/{threadId}/context-links/{linkId}/revoke` | `{commandId}` | `200` with the thread |
+| `POST /threads/{threadId}/tasks/{taskId}/move` | `{commandId, revision, to: {threadId} \| {newThread: true}}` | `200` with the source thread, the same on a replay |
 | `GET /watches` | no query | `200` with every watch, newest first, each with its latest 10 occurrences |
 | `POST /watches` | `{commandId, homeThreadId, instruction, intervalMinutes}` | `201` with the new watch; `200` with it on a replay |
 | `GET /watches/{watchId}` | no query | `200` with the watch, every occurrence and its context |
@@ -82,6 +84,7 @@ thread = {
     wiki: { status: "not-configured" | "available" | "unavailable" },
     links: [{ id, threadId, title, lifetime: "request" | "thread", taskId, createdAt, usable, reason? }],
   },
+  moves: [move],                      // each task moved out of or into this thread, oldest first: see Moving tasks
 }
 ```
 
@@ -101,7 +104,8 @@ use, so a value made private after a message was stored is redacted from then on
 `text` is `null` when it cannot be shown safely: the exclusions cannot be prepared,
 or the redacted text is longer than 65,536 characters. The title comes from the first
 message as shown, so it is redacted the same way, and is `Untitled thread` when that
-message is withheld. A read that exceeds the installation's redaction limit fails with
+message is withheld. A thread every request has moved out of takes its title from the
+first one moved out. A read that exceeds the installation's redaction limit fails with
 `503 redaction-limit`. A start that recorded its thread but cannot show it answers
 `503 command-outcome-unknown` instead, so a client keeps the `commandId`.
 
@@ -496,7 +500,7 @@ not, `reason` is `redaction-unavailable` (the exclusions cannot be prepared) or
 A thread's `context` also carries `requestTaskId`, the task a `request` link added now
 binds to (its latest open task that is not a watch occurrence's, as above), or `null` when
 none is open, and `revision`, a positive integer read in one snapshot with the links. It
-only grows: each link, each revoke and each new task in the thread raises it, and a replay
+only grows: each link, each revoke, each new task and each task moved in or out raises it, and a replay
 that links or revokes nothing leaves it. Of two snapshots the one with the larger `revision` is newer, and equal
 ones are the same: a client shows the newest whole snapshot it has seen from any read or
 link or revoke response, and never merges two. The web app does so per thread and
@@ -616,6 +620,54 @@ the other thread's title as its own read shows it, redacted with current exclusi
 as an agent's, with a `Came from` link to the task it came from, and lists each task's
 created tasks as `Started` links; a watch's run history lists them per run.
 
+## Moving tasks
+
+`POST /threads/{threadId}/tasks/{taskId}/move` moves one task, a misfiled request, to another
+thread (`to: {threadId}`) or to a new top-level thread (`to: {newThread: true}`). `revision`
+is the source thread's `context.revision` as last read. The task's messages move with it,
+after the destination's own messages and in their original order; its runs, decisions and
+origin follow it, so its decisions keep their state and answers, Today names the
+destination, and each thread's Inbox count of open decisions changes with it. Its
+unrevoked `request` links move too, so its next run keeps them; one to the destination
+itself is revoked instead and stays in the source for audit. Revoked links and the source's
+kept links stay. A new thread is created like a start: titled by the task's first message,
+in the Inbox, neither archived nor pinned. Archive, snooze and pin of an existing thread
+are unchanged. A move counts as activity in both threads' Inbox rows; the moved messages
+keep their own times.
+
+After a move, the task's runs see the destination: its earlier messages, its kept links,
+the task's own request links and the wiki, as for a task created there. They no longer
+see the source or its kept links, and the source gains nothing.
+
+The thread read records each move as history in both threads:
+
+```ts
+move = {
+  id, taskId,
+  direction: "out" | "in",            // out: moved away from this thread; in: moved into it
+  threadId,                           // out: where it went; in: where it came from
+  threadTitle,                        // that thread's title as its own read shows it, or null
+  taskTitle,                          // the first line of the task's first message, redacted with its exclusions, or null
+  movedAt,
+  beforeMessageId,                    // out: the first message still here at or after where the task was, or null at the end; in: null
+}
+```
+
+Moving a task back is another move: both entries stay in each thread, and the task
+appears only in its current thread. The web app shows each `out` entry where the task
+was, as `Moved "<task>" to <thread>` linking to `/threads/{threadId}?task={taskId}`, and
+`Moved from <thread>` on the task in its new thread, linking back. Each task that can move
+offers `Move to…`, choosing a thread or `New thread`; focus goes to the new moved-to link.
+
+The move is keyed in `receipts` like a context link: a replay moves nothing more and
+returns the source thread. It is checked and written in one transaction, so a refusal or a
+failed write leaves nothing moved. It is refused when the thread, the task or the
+destination is unknown, or the task is not in the thread (`404 not-found`); when the
+destination is the task's own thread (`400 invalid-input`); and when `revision` is stale,
+a run of the task is queued or running, or the task is a watch occurrence's, which keeps
+its home thread's run history (`409 conflict`). A task created by an occurrence's run can
+move. Replaying the start or message that began a moved task returns the thread it is in now.
+
 ## Tool-call replay
 
 Codex can send a cab tool call again. For the length of a turn, cab keeps each cab tool
@@ -643,7 +695,7 @@ configured and `waiting` otherwise; a latest `failed` run stays `failed`. Each t
 
 `assistant.sqlite` in the data directory (`~/.cab-assistant` by default) holds the
 threads, messages, tasks, runs and their agent items, questions, context links, watches
-with their occurrences, links and per-watch link exclusions, created tasks' origins, command receipts, bearer credentials, push subscriptions
+with their occurrences, links and per-watch link exclusions, created tasks' origins, task moves, command receipts, bearer credentials, push subscriptions
 and recorded alerts. The VAPID key pair is
 `push-vapid.json` in the data directory, owner-only, created on first use. Its migrations start at 1, and a service refuses a
 database newer than it understands. Sign-in sessions are held in memory, so a restart
@@ -744,16 +796,16 @@ Errors use the body `{error: {code, message, fieldPaths?}}`.
 
 | Status | Code | When |
 | --- | --- | --- |
-| 400 | `invalid-input` | A request or query fails validation; a thread linked to itself, by a link or with a message; a watch linked to its home thread; a `thread` link with a `taskId`; a snooze ending no later than now; a push endpoint that is not a vendor push service, or keys that are not a P-256 point and 16-byte secret |
+| 400 | `invalid-input` | A request or query fails validation; a thread linked to itself, by a link or with a message; a task moved to its own thread; a watch linked to its home thread; a `thread` link with a `taskId`; a snooze ending no later than now; a push endpoint that is not a vendor push service, or keys that are not a P-256 point and 16-byte secret |
 | 401 | `unauthenticated` | No signed-in session |
 | 401 | `credential-invalid` | A missing, expired or revoked credential |
 | 403 | `forbidden` | A wrong `Origin` or CSRF token |
 | 403 | `forbidden` | Answering a decision whose question cannot be shown safely |
 | 403 | `insufficient-scope` | A `read` credential sending any `POST` |
 | 403 | `forbidden` | A bearer credential on a push route |
-| 404 | `not-found` | An unknown thread, decision, watch, occurrence or link, or a context link or watch to an unknown thread; a watch thread-link command naming no kept link of its home thread |
+| 404 | `not-found` | An unknown thread, decision, watch, occurrence or link, a task not in the thread it is moved from, or a context link or watch to an unknown thread; a watch thread-link command naming no kept link of its home thread |
 | 405 | `method-not-allowed` | Another method on a known path |
-| 409 | `conflict` | A `commandId` reused with a different request; a decision that changed since `expectedRevision` or is no longer open; a `request` link with no open task, or meant for a task it would no longer bind to; snoozing a decision that is not open; a 21st active push subscription; a watch edit or removal at a stale `revision` or on a removed watch; cancelling an occurrence no longer pending; linking a removed watch, or revoking or restoring a thread link for one; revoking for a watch a kept link the thread already revoked |
+| 409 | `conflict` | A `commandId` reused with a different request; a decision that changed since `expectedRevision` or is no longer open; a `request` link with no open task, or meant for a task it would no longer bind to; snoozing a decision that is not open; a 21st active push subscription; a watch edit or removal at a stale `revision` or on a removed watch; cancelling an occurrence no longer pending; linking a removed watch, or revoking or restoring a thread link for one; revoking for a watch a kept link the thread already revoked; moving a task at a stale `revision`, with a run queued or running, or that is a watch occurrence's |
 | 413 | `body-too-large` | A body over 64 KiB; for `POST /decisions/{decisionId}/answer`, over the structured-answer allowance (256 KiB of answers plus the command fields) |
 | 415 | `unsupported-media` | A body that is not JSON |
 | 503 | `redaction-limit` | Redaction exclusions past the installation bound |

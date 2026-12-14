@@ -66,6 +66,13 @@ created is the root of every task created beneath it, through any number of gene
 and at most 20 are created under one root.
 _Avoid_: Child task, delegated task; the assistant keeps no parent or child threads
 
+**Move**:
+Re-homing a misfiled **Task**, with its **Messages**, runs, **Decisions** and request-only
+**Context links**, in another **Thread** or a new top-level one. The source keeps a
+moved-to link where the task was and the destination a moved-from link on the task; moving
+it back is another move, and both stay as history. A **Watch run**'s own task never moves.
+_Avoid_: Re-parenting, which moves a thread
+
 **Origin**:
 Where a **Created task** came from: the **Agent run**, its task and thread, and the
 **Watch** when that run was a **Watch run**. It is shown to the operator only and grants
