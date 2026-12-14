@@ -296,9 +296,12 @@ export class Watches {
     access: AssistantAccess,
   ): Promise<AssistantWatchResponse> {
     const row = this.row(watchId);
+    // Read every row before the first await, so a link changed meanwhile cannot split the response.
+    const targets = watchTargets(this.db, watchId, row.homeThreadId);
+    const inherited = inheritedLinks(this.db, watchId, row.homeThreadId);
+    const own = watchLinks(this.db, watchId);
     const watch = await this.shownWatch(row, access);
     // Usability follows the lifetime the run quotes a target under; its head length sets the byte bound.
-    const targets = watchTargets(this.db, watchId, row.homeThreadId);
     const shownLink = async (
       link: { id: string; targetThreadId: string; createdAt: number },
       lifetime: "thread" | "watch",
@@ -324,18 +327,12 @@ export class Watches {
         context: {
           wiki: { status: this.options.runner.wiki().status },
           inherited: await Promise.all(
-            inheritedLinks(this.db, watchId, row.homeThreadId).map(
-              async (link) => ({
-                ...(await shownLink(link, "thread")),
-                excluded: link.excluded,
-              }),
-            ),
+            inherited.map(async (link) => ({
+              ...(await shownLink(link, "thread")),
+              excluded: link.excluded,
+            })),
           ),
-          links: await Promise.all(
-            watchLinks(this.db, watchId).map((link) =>
-              shownLink(link, "watch"),
-            ),
-          ),
+          links: await Promise.all(own.map((link) => shownLink(link, "watch"))),
         },
       },
     });

@@ -1534,3 +1534,58 @@ test("a link kept by both the home thread and its watch shows the usability its 
     ],
   );
 });
+
+test("a watch read shows every link as it stood when the read began, even if links change while it waits", async (t) => {
+  const s = await setup(t);
+  const home = await s.thread("Watch supplier prices");
+  const target = await s.thread("Price sources");
+  const linked = await s.post(`/threads/${home}/context-links`, {
+    threadId: target,
+    lifetime: "thread",
+  });
+  assert.equal(linked.status, 201);
+  const homeLink = assistantThreadResponseSchema.parse(await linked.json())
+    .thread.context.links[0]!;
+  const watch = await s.create(home, 60, "Check supplier prices");
+  const own = await s.command(`/watches/${watch.id}/context-links`, {
+    threadId: target,
+  });
+  assert.equal(own.status, 201);
+  const ownLink = own.watch!.context.links[0]!;
+
+  // The read waits in its first await, on the installation's exclusions.
+  const held = gate();
+  const read = s.f.service.watches.read(watch.id, {
+    exclusions: async () => {
+      await held.wait();
+      return [];
+    },
+  } as never);
+  await held.reached;
+  assert.equal(
+    (
+      await s.post(
+        `/watches/${watch.id}/context-links/${ownLink.id}/revoke`,
+        {},
+      )
+    ).status,
+    200,
+  );
+  assert.equal(
+    (await s.post(`/threads/${home}/context-links/${homeLink.id}/revoke`, {}))
+      .status,
+    200,
+  );
+  held.release();
+
+  const { context } = (await read).watch;
+  assert.deepEqual(
+    context.inherited.map((l) => l.id),
+    [homeLink.id],
+  );
+  assert.deepEqual(
+    context.links.map((l) => l.id),
+    [ownLink.id],
+  );
+  assert.deepEqual((await s.watch(watch.id)).context.links, []);
+});
