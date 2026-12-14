@@ -78,6 +78,7 @@ export function fileFinding(
       .prepare("SELECT watchId FROM watch_occurrences WHERE taskId = ?")
       .get(call.taskId) as { watchId: string } | undefined;
     if (!watch) return refuse("Only a watch's run can file a finding.");
+    // Before the replay check: a closed task's run is refused even for a finding already filed.
     if (source.state !== "open") return refuse("This task is no longer open.");
     const { watchId } = watch;
     const prior = db

@@ -621,12 +621,19 @@ export class Runner {
           this.releaseClosed(result.superseded);
           // Withdrawn decisions leave the alert schedule.
           if (result.superseded.length) this.options.deadlineChanged?.();
-          if (result.created) this.schedule(result.created);
         } catch {
           console.warn(
-            "cab-assistant: a filed finding's run could not be started",
+            "cab-assistant: a replaced finding's questions could not be released",
           );
         }
+        if (result.created)
+          try {
+            this.schedule(result.created);
+          } catch {
+            console.warn(
+              "cab-assistant: a filed finding's run could not be started",
+            );
+          }
         return { success: result.success, text: result.text };
       },
       native: ({ itemId, questions }) => {

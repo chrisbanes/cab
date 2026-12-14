@@ -733,8 +733,9 @@ version that asks nothing is how an event is cancelled. The web app shows it on 
 `Replaces an earlier decision`, linking to `/threads/{threadId}?decision={decisionId}`.
 
 A finding is meaningful when it raises a decision. An archived thread returns to the Inbox
-when a finding task now in it asks a decision after the thread was archived, until it is
-archived again, which sets `archivedAt` to now; a quiet finding, a replay or a version that
+when a finding task now in it asked a decision that is not withdrawn after the thread was
+archived (one a replaced version's still-running turn asks is born withdrawn and never
+counts), until it is archived again, which sets `archivedAt` to now; a quiet finding, a replay or a version that
 asks nothing leaves it archived. Watches keep running whether their home thread or a
 finding's thread is archived.
 

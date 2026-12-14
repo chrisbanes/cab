@@ -1516,12 +1516,14 @@ export class Assistant {
 }
 
 /**
- * When a finding task now in the thread `thread` (an SQL expression) last asked a decision, or
- * null if none has: a later one than the thread's archive brings it back to the Inbox.
+ * When a finding task now in the thread `thread` (an SQL expression) last asked a decision that
+ * is not withdrawn, or null if none has: a later one than the thread's archive brings it back to
+ * the Inbox. A replaced version's turn can still ask after its task closed; that one never counts.
  */
 function findingAskedAt(thread: string): string {
   return `(SELECT MAX(q.createdAt) FROM questions q JOIN tasks t ON t.id = q.taskId
-    JOIN task_findings f ON f.taskId = t.id WHERE t.threadId = ${thread})`;
+    JOIN task_findings f ON f.taskId = t.id WHERE t.threadId = ${thread}
+      AND (q.status = 'answered' OR q.dismissedAt IS NOT NULL OR (q.status = 'open' AND t.state = 'open')))`;
 }
 
 /** A decision as shown: the question's redacted form and answers, the row's disposition. */

@@ -357,12 +357,13 @@ test("ambiguous subjects never merge, and subjects match only within their own w
   );
   assert.equal(cAgain.threadId, c.threadId);
 
-  // The same key from another watch matches nothing of this one's.
+  // The same key from another watch matches nothing of this one's, even one thread's alone.
   const other = await s.file(
     bankTurn,
-    finding({ subjects: ["acct:A"], event: "a" }),
+    finding({ subjects: ["acct:C"], event: "a" }),
   );
-  assert.ok(![a.threadId, b.threadId, both.threadId].includes(other.threadId));
+  assert.notEqual(other.threadId, c.threadId);
+  assert.match(other.text, /in new thread/);
 });
 
 test("replaying an event and change from the same or a later run, also after a restart, writes nothing and names where it went", async (t) => {
@@ -484,6 +485,13 @@ test("a finding from a task that is not an open watch run, with a secret or ill-
   const closed = s.f.runtime.fileFinding(turn, finding({ event: "late" }));
   assert.equal(closed.success, false);
   assert.match(closed.text, /no longer open/);
+  // Even a replay of what it filed.
+  const closedReplay = s.f.runtime.fileFinding(
+    turn,
+    finding({ event: "notice-1" }),
+  );
+  assert.equal(closedReplay.success, false);
+  assert.match(closedReplay.text, /no longer open/);
   assert.deepEqual(s.counts(), settled);
 });
 
@@ -696,6 +704,14 @@ test("two events on one subject stay independent, and a changed event follows it
   assert.equal((await s.decision(security.threadId, db)).status, "withdrawn");
   assert.equal((await s.decision(a.threadId, da)).status, "answered");
   assert.equal(s.taskState(a.taskId), "open");
+  // The successor's decision names where the moved predecessor is now, not where it was filed.
+  const db2 = s.ask(b2.turn, {
+    question: "Was the confirmed Paris sign-in you?",
+  });
+  assert.deepEqual((await s.decision(security.threadId, db2)).follows, {
+    decisionId: db,
+    threadId: security.threadId,
+  });
   // Replaying the change files nothing more.
   const before = s.counts();
   assert.match(
@@ -749,6 +765,9 @@ test("an archived thread stays archived for quiet, replayed and withdrawing find
   const turn = await s.run(w.watchId);
   const first = await s.file(turn, finding());
   await s.settle(first.turn);
+  // Its turn is left running, so it can still ask once a newer version has replaced it.
+  const stale = await s.file(turn, finding({ event: "late-fee" }));
+  assert.equal(stale.threadId, first.threadId);
   const archive = async (threadId: string) => {
     s.advance(60_000);
     assert.equal(
@@ -759,6 +778,19 @@ test("an archived thread stays archived for quiet, replayed and withdrawing find
   };
   await archive(first.threadId);
   await archive(w.homeThreadId);
+  assert.ok(!(await s.inbox()).includes(first.threadId));
+
+  // A replaced version's still-running turn asks: born withdrawn, it brings nothing back.
+  const waived = await s.file(
+    turn,
+    finding({ event: "late-fee", change: "waived" }),
+  );
+  await s.settle(waived.turn, "Nothing to do.");
+  assert.equal(s.taskState(stale.taskId), "cancelled");
+  const late = s.ask(stale.turn, { question: "Should I pay the late fee?" });
+  s.f.runtime.complete(stale.turn);
+  await untilTaskWorkSettles(s.f, stale.taskId);
+  assert.equal((await s.decision(first.threadId, late)).status, "withdrawn");
   assert.ok(!(await s.inbox()).includes(first.threadId));
 
   // A quiet finding, its replay and a version that asks nothing leave it archived.
