@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type {
   AssistantTaskStatus,
   AssistantThread,
@@ -46,19 +53,28 @@ export function ThreadView({
   client,
   session,
   threadId,
+  generation,
+  signedIn,
   decision,
   task: linkedTask,
   visit,
   onTitle,
+  onShown,
 }: {
   client: AssistantClient;
   session: Session;
   threadId: string;
+  /** The sign-in its reads belong to: a new one discards them and reads again. */
+  generation: number;
+  /** Signed out, it reads nothing until signed in again. */
+  signedIn: boolean;
   decision: string | null;
   task: string | null;
   /** Changes with each navigation, so following the same task link again refocuses it. */
   visit: number;
   onTitle: (title: string | null) => void;
+  /** Called once per sign-in, after the thread is first shown in it, before it is painted. */
+  onShown?: () => void;
 }) {
   // Reads are numbered as they start. A confirmed context change patches the context of every
   // read that started before it was confirmed, and is dropped once a read started after it
@@ -75,11 +91,18 @@ export function ThreadView({
     },
     [client, threadId],
   );
-  const { state, refresh, poll } = useResource(
-    `${session.csrfToken}:${threadId}`,
-    loader,
-  );
-  const attention = useCommand(() => void refresh());
+  // Signed out, the scope is held, so nothing new is read until signed in again; a thread
+  // first opened then is read once signed in.
+  const scope = useRef<string | null>(null);
+  if (signedIn) scope.current = `${generation}:${threadId}`;
+  const { state, refresh, poll } = useResource(scope.current, loader);
+  // An answer that arrives later rereads the scope shown then, never the one it started in.
+  const latest = useRef({ refresh, signedIn });
+  latest.current = { refresh, signedIn };
+  const reread = useCallback(() => {
+    if (latest.current.signedIn) void latest.current.refresh();
+  }, []);
+  const attention = useCommand(reread);
   const [patches, setPatches] = useState<
     { confirmed: number; patch: ContextPatch }[]
   >([]);
@@ -107,10 +130,10 @@ export function ThreadView({
     thread?.snoozedUntil != null ||
     thread?.decisions.some((d) => d.snoozedUntil !== null);
   useEffect(() => {
-    if (settled && !snoozed) return;
+    if (!signedIn || (settled && !snoozed)) return;
     const timer = setInterval(() => void poll(), pollMs);
     return () => clearInterval(timer);
-  }, [poll, settled, snoozed]);
+  }, [poll, settled, snoozed, signedIn]);
   useEffect(() => {
     onTitle(thread?.title ?? null);
   }, [onTitle, thread?.title]);
@@ -141,6 +164,31 @@ export function ThreadView({
     setTaskTarget(linkedTask ? { id: linkedTask, visit } : null);
   }, [linkedTask, visit]);
   const shown = thread !== null;
+  const announced = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    if (!shown || announced.current === generation) return;
+    announced.current = generation;
+    onShown?.();
+  }, [shown, onShown, generation]);
+  // Once shown, the follow-up composer stays while the thread is read again, so what is typed
+  // there keeps its caret through a new sign-in.
+  const everShown = useRef(false);
+  if (shown) everShown.current = true;
+  const followUp = everShown.current && (
+    <section
+      key="follow-up"
+      className="thread-follow-up"
+      aria-labelledby="thread-follow-up"
+    >
+      <h2 id="thread-follow-up">Follow up</h2>
+      <ThreadComposer
+        client={client}
+        session={session}
+        threadId={threadId}
+        onStarted={reread}
+      />
+    </section>
+  );
   useEffect(() => {
     if (!shown || !taskTarget) return;
     const item = document.getElementById(`task-${taskTarget.id}`);
@@ -152,11 +200,14 @@ export function ThreadView({
 
   if (!thread)
     return (
-      <ResourceStatus
-        state={state}
-        retry={() => void refresh()}
-        label="Thread messages"
-      />
+      <>
+        <ResourceStatus
+          state={state}
+          retry={() => void refresh()}
+          label="Thread messages"
+        />
+        {followUp}
+      </>
     );
   const tasks = new Map(thread.tasks.map((task) => [task.id, task]));
   // Only the thread's own requests are numbered; a watch's runs are named as such, and
@@ -277,15 +328,7 @@ export function ThreadView({
           );
         })}
       </ol>
-      <section className="thread-follow-up" aria-labelledby="thread-follow-up">
-        <h2 id="thread-follow-up">Follow up</h2>
-        <ThreadComposer
-          client={client}
-          session={session}
-          threadId={thread.id}
-          onStarted={() => void refresh()}
-        />
-      </section>
+      {followUp}
       <section className="thread-tasks" aria-labelledby="thread-tasks">
         <h2 id="thread-tasks">Tasks</h2>
         <ol className="task-list">
@@ -336,10 +379,10 @@ export function ThreadView({
                   client={client}
                   session={session}
                   highlighted={d.id === decision}
-                  onSnoozed={() => void refresh()}
+                  onSnoozed={reread}
                   onSettled={(settled) => {
                     setFocusTarget({ id: settled.id, from: d.revision });
-                    void refresh();
+                    reread();
                   }}
                 />
               </li>
@@ -356,7 +399,7 @@ export function ThreadView({
             const confirmed = reads.current;
             setPatches((current) => [...current, { confirmed, patch }]);
           }
-          void refresh();
+          reread();
         }}
       />
     </>

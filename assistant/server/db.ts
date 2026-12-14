@@ -197,6 +197,8 @@ const migrations: readonly string[] = [
   CREATE INDEX watch_link_exclusions_watch ON watch_link_exclusions(watchId);`,
   `-- The agent (runtime, model, instructions) the task's session started on, as JSON; null until it starts.
   ALTER TABLE tasks ADD COLUMN agent TEXT;`,
+  `-- When the operator pinned the thread; null while it is not pinned.
+  ALTER TABLE threads ADD COLUMN pinnedAt INTEGER;`,
 ];
 
 /** The newest schema this build writes. */

@@ -374,3 +374,143 @@
 .watch-confirm::backdrop {
   background: rgb(0 0 0 / 0.4);
 }
+
+/* Threads: the thread list beside the selected thread; narrow screens show one or the other. */
+.page.thread-workspace {
+  display: grid;
+  grid-template-columns: clamp(270px, 26vw, 370px) minmax(0, 1fr);
+  height: 100dvh;
+  max-width: none;
+  padding: 0;
+}
+
+.thread-workspace[data-collapsed] {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.thread-workspace-list {
+  min-height: 0;
+  overflow: auto;
+  padding: var(--space-20) var(--space-12);
+  border-right: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.thread-workspace-list[hidden] {
+  display: none;
+}
+
+.thread-workspace-reading {
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  padding: var(--space-20);
+}
+
+.thread-workspace-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-12);
+  min-height: 32px;
+  margin-bottom: var(--space-12);
+}
+
+.thread-list {
+  display: grid;
+  gap: var(--space-12);
+}
+
+.thread-list > .page-heading {
+  margin: 0;
+}
+
+.thread-search {
+  min-height: 36px;
+  padding: 0 var(--space-12);
+  border: 1px solid var(--input);
+  border-radius: var(--radius-md);
+  background: var(--background);
+  color: var(--foreground);
+  font: inherit;
+}
+
+.thread-list-section {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.thread-list-section > h3 {
+  margin: var(--space-8) var(--space-8) 0;
+}
+
+.thread-list .thread-rows {
+  gap: var(--space-4);
+}
+
+.thread-list .thread-row {
+  padding: var(--space-8);
+  border-left: 2px solid transparent;
+  border-radius: var(--radius-md);
+}
+
+.thread-list .thread-row:has(> a[aria-current]) {
+  border-left-color: var(--accent-edge);
+  background: var(--overlay);
+}
+
+.thread-list .thread-row > a[data-thread-row] {
+  flex: 1 1 100%;
+  overflow-wrap: anywhere;
+}
+
+.thread-row-excerpt {
+  flex: 1 1 100%;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.thread-pin {
+  margin-left: auto;
+}
+
+@media (max-width: 676px) {
+  .page.thread-workspace {
+    display: block;
+    height: auto;
+  }
+
+  .thread-workspace-list {
+    overflow: visible;
+    border-right: 0;
+    background: none;
+  }
+
+  .thread-workspace[data-selected] .thread-workspace-list,
+  .thread-workspace:not([data-selected]) .thread-workspace-reading {
+    display: none;
+  }
+}
+
+/* A session that ended: sign-in covers the page, which stays as it was until signed in again. */
+.signed-out {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  overflow: auto;
+  background: var(--background);
+}
+
+.shell[data-signed-out] {
+  visibility: hidden;
+}
+
+@media (max-width: 676px) {
+  .thread-search,
+  .thread-pin {
+    min-height: 44px;
+  }
+
+  .thread-pin {
+    min-width: 44px;
+  }
+}

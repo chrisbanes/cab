@@ -5,7 +5,9 @@ import {
   type AssistantDecision,
   type AssistantDecisionResponse,
   type AssistantInboxResponse,
+  type AssistantPinResponse,
   type AssistantPushSubscriptionResponse,
+  type AssistantSearchResponse,
   type AssistantThreadResponse,
   type AssistantTodayResponse,
   assistantApiVersion,
@@ -15,9 +17,14 @@ import {
   assistantDecisionDismissSchema,
   assistantDecisionResponseSchema,
   assistantInboxResponseSchema,
+  assistantPinResponseSchema,
+  assistantPinSchema,
   assistantPushSubscribeSchema,
   assistantPushEndpointSchema,
   assistantPushSubscriptionResponseSchema,
+  assistantSearchExcerptLimit,
+  assistantSearchResponseSchema,
+  assistantSearchResultLimit,
   assistantSnoozeSchema,
   assistantTextLimit,
   assistantThreadCommandSchema,
@@ -584,7 +591,7 @@ export class Assistant {
   ): Promise<AssistantThreadResponse> {
     const thread = this.db
       .prepare(
-        "SELECT id, title, createdAt, archivedAt, snoozedUntil FROM threads WHERE id = ?",
+        "SELECT id, title, createdAt, archivedAt, snoozedUntil, pinnedAt FROM threads WHERE id = ?",
       )
       .get(threadId) as
       | {
@@ -593,6 +600,7 @@ export class Assistant {
           createdAt: number;
           archivedAt: number | null;
           snoozedUntil: number | null;
+          pinnedAt: number | null;
         }
       | undefined;
     if (!thread) throw new ApiError(404, "not-found");
@@ -725,7 +733,7 @@ export class Assistant {
   ): Promise<AssistantInboxResponse> {
     const clock = this.clock();
     const gaps = this.options.watchGaps?.() ?? new Map<string, WatchGap>();
-    const routine = this.occurrenceTasks();
+    const row = this.inboxRow(gaps);
     const rows = (
       await this.all(access, clock, (thread) =>
         view === "archived"
@@ -739,33 +747,96 @@ export class Assistant {
               ),
       )
     )
-      .map((thread) => {
-        const gap = gaps.get(thread.id);
-        return {
-          threadId: thread.id,
-          title: thread.title,
-          // A watch's routine runs never move a row; only its persistent gap does.
-          updatedAt: Math.max(
-            thread.createdAt,
-            ...thread.messages
-              .filter((m) => !routine.has(m.taskId))
-              .map((m) => m.createdAt),
-            ...thread.decisions.map((d) => d.disposedAt ?? d.createdAt),
-            gap?.since ?? 0,
-          ),
-          openDecisions: thread.decisions.filter((d) => d.status === "open")
-            .length,
-          ...(gap ? { watchGap: gap } : {}),
-        };
-      })
-      .sort(
-        (a, b) =>
-          b.updatedAt - a.updatedAt || a.threadId.localeCompare(b.threadId),
-      );
+      .map(row)
+      .sort(newestFirst);
     return validated(assistantInboxResponseSchema, {
       apiVersion: assistantApiVersion,
       rows,
     });
+  }
+
+  /**
+   * Every thread, archived and snoozed ones included, whose shown title or shown message text
+   * holds `query`, ignoring case; newest activity first, at most 50. Withheld text never
+   * matches, and redacted text matches only as shown, so an excluded value never makes a thread
+   * match or appears in an excerpt.
+   */
+  async search(
+    query: string,
+    access: AssistantAccess,
+  ): Promise<AssistantSearchResponse> {
+    const needle = fold(query).text;
+    const row = this.inboxRow(this.options.watchGaps?.() ?? new Map());
+    const results = (await this.all(access, this.clock()))
+      .flatMap((thread) => {
+        let excerpt: string | null = null;
+        for (const message of thread.messages) {
+          excerpt = message.text ? excerptOf(message.text, needle) : null;
+          if (excerpt) break;
+        }
+        if (!excerpt && !fold(thread.title).text.includes(needle)) return [];
+        return [{ ...row(thread), excerpt, parentPath: [] }];
+      })
+      .sort(newestFirst)
+      .slice(0, assistantSearchResultLimit);
+    return validated(assistantSearchResponseSchema, {
+      apiVersion: assistantApiVersion,
+      results,
+    });
+  }
+
+  /**
+   * Pins or unpins a thread. A state, not a command: pinning a pinned thread keeps when it was
+   * first pinned, and unpinning an unpinned one succeeds. `authorized` runs in its transaction.
+   */
+  pin(
+    threadId: string,
+    input: unknown,
+    authorized: () => void,
+  ): AssistantPinResponse {
+    const { pinned } = assistantPinSchema.parse(input);
+    const pinnedAt = transaction(this.db, () => {
+      authorized();
+      const row = this.db
+        .prepare(
+          "UPDATE threads SET pinnedAt = CASE WHEN ? THEN coalesce(pinnedAt, ?) END WHERE id = ? RETURNING pinnedAt",
+        )
+        .get(pinned ? 1 : 0, this.now(), threadId) as
+        | { pinnedAt: number | null }
+        | undefined;
+      if (!row) throw new ApiError(404, "not-found");
+      return row.pinnedAt;
+    });
+    return validated(assistantPinResponseSchema, {
+      apiVersion: assistantApiVersion,
+      threadId,
+      pinnedAt,
+    });
+  }
+
+  /** A thread's Inbox row, given each home thread's watch gap. */
+  private inboxRow(gaps: ReadonlyMap<string, WatchGap>) {
+    const routine = this.occurrenceTasks();
+    return (thread: AssistantThreadResponse["thread"]) => {
+      const gap = gaps.get(thread.id);
+      return {
+        threadId: thread.id,
+        title: thread.title,
+        // A watch's routine runs never move a row; only its persistent gap does.
+        updatedAt: Math.max(
+          thread.createdAt,
+          ...thread.messages
+            .filter((m) => !routine.has(m.taskId))
+            .map((m) => m.createdAt),
+          ...thread.decisions.map((d) => d.disposedAt ?? d.createdAt),
+          gap?.since ?? 0,
+        ),
+        pinnedAt: thread.pinnedAt,
+        openDecisions: thread.decisions.filter((d) => d.status === "open")
+          .length,
+        ...(gap ? { watchGap: gap } : {}),
+      };
+    };
   }
 
   /**
@@ -1020,7 +1091,7 @@ export class Assistant {
       snoozedUntil: number | null;
     }) => boolean = () => true,
   ) {
-    // shortcut: reads every kept thread in full; list from an index once listing and search land (#1923).
+    // shortcut: reads every kept thread in full, search included; index shown text once threads number in the thousands.
     const ids = (
       this.db
         .prepare(
@@ -1162,6 +1233,62 @@ function decision(
     preparationMinutes: Math.floor(row.preparationMs / 60_000),
     atRisk: status === "open" && atRisk(row, now, checkIntervalMs),
   };
+}
+
+function newestFirst(
+  a: { updatedAt: number; threadId: string },
+  b: { updatedAt: number; threadId: string },
+) {
+  return b.updatedAt - a.updatedAt || a.threadId.localeCompare(b.threadId);
+}
+
+/**
+ * `text` lowercased as a whole, so context rules such as Greek final sigma apply the same way to
+ * text and query, and where each of its characters starts in the result.
+ */
+function fold(text: string): {
+  chars: string[];
+  starts: number[];
+  text: string;
+} {
+  const chars = Array.from(text);
+  const starts: number[] = [];
+  let length = 0;
+  for (const char of chars) {
+    starts.push(length);
+    length += char.toLocaleLowerCase().length;
+  }
+  const folded = text.toLocaleLowerCase();
+  // Offsets hold only while lowering in context keeps each character's length; otherwise
+  // match the text lowered a character at a time, whose offsets they are.
+  return {
+    chars,
+    starts,
+    text:
+      folded.length === length
+        ? folded
+        : chars.map((char) => char.toLocaleLowerCase()).join(""),
+  };
+}
+
+/** Up to 160 characters of `text` around the first match of folded `needle`, or null without one. */
+function excerptOf(text: string, needle: string): string | null {
+  const folded = fold(text);
+  const at = folded.text.indexOf(needle);
+  if (at < 0) return null;
+  // The characters the match starts and ends in.
+  const first = folded.starts.findLastIndex((start) => start <= at);
+  const after = folded.starts.findIndex((start) => start >= at + needle.length);
+  const end = after < 0 ? folded.chars.length : after;
+  const room = Math.max(0, assistantSearchExcerptLimit - (end - first));
+  const from = Math.max(
+    0,
+    Math.min(
+      first - Math.floor(room / 2),
+      folded.chars.length - assistantSearchExcerptLimit,
+    ),
+  );
+  return folded.chars.slice(from, from + assistantSearchExcerptLimit).join("");
 }
 
 /** A snooze's end: null ends it; a set one must be later than now. */
