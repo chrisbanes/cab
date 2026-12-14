@@ -445,17 +445,20 @@ pattern that is absolute, starts with `~` or has a `..` segment. The persisted t
 results are `<session_id>/tool-results` beside the session's transcript, as Claude Code
 reports both to the hook. Other Claude Code files outside those directories, such as skill
 files, are refused by Read, Glob and Grep: a skill's `SKILL.md` still reaches the turn
-through the Skill tool, and Bash can still read its other files. The hook gives no decision
-on any tool but Read, Glob, Grep, Write and Edit. Native extensions are not bounded
-by `dontAsk` or `allowedTools`. Claude loads every filesystem settings source, user, project
-and local, so the user's MCP servers, plugins and hooks start in every turn. `dontAsk` runs
-tools pre-approved by `allowedTools`, `settings.json` allow rules or a hook
-([Agent SDK permissions](https://code.claude.com/docs/en/agent-sdk/permissions)), so a
-`permissions.allow` rule or a hook that returns `allow`, from user settings or from the
-workspace's project or local settings, can approve an MCP tool `allowedTools` does not
-name. Only a deny rule or a refusal by cab's `PreToolUse` hook stops it, and the hook does
-not yet enforce the connector tool list. The file
-limit does not cover Bash, which can read anywhere (the sandbox limits only its
+through the Skill tool, and Bash can still read its other files. The hook decides only
+Read, Glob, Grep, Write and Edit calls: it does not yet enforce the
+[connector tool list](../SPEC.md#connector-tool-list), so it gives no decision on an MCP
+tool. Neither `dontAsk` nor `allowedTools` bounds native extensions. A turn does not pass
+`settingSources`, so Claude Code loads the service user's settings and any project or
+local settings for the workspace, and the service user's MCP servers, plugins and hooks
+start in every turn. `dontAsk` denies a call instead of prompting, but tools pre-approved
+by `allowedTools`, `settings.json` allow rules or a hook run as normal
+([Agent SDK permissions](https://code.claude.com/docs/en/agent-sdk/permissions)), so an
+allow rule in the service user's settings, or a hook that returns `allow`, can approve an
+MCP tool `allowedTools` does not name. Whether a workspace allow rule applies follows
+Claude Code's
+[workspace trust](https://code.claude.com/docs/en/permissions#project-allow-rules-and-workspace-trust).
+The file limit does not cover Bash, which can read anywhere (the sandbox limits only its
 writes and network); hard links, which share a file's identity wherever they are; or a
 path changed between the check and the tool's use of it. A wiki that is `unavailable` or
 not configured is therefore kept from Bash reads only by the operator's own filesystem
