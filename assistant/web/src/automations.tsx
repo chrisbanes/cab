@@ -559,15 +559,22 @@ export function WatchDetail({
             key={saves}
             watch={watch}
             busy={command.busy}
-            onSave={(change) =>
+            onSave={(change, revision, rebase) =>
               command.run(async (commandId) => {
-                const saved = await client.updateWatch(
-                  watch.id,
-                  { commandId, revision: watch.revision, ...change },
-                  session.csrfToken,
-                );
-                setSaves((n) => n + 1);
-                return saved;
+                try {
+                  const saved = await client.updateWatch(
+                    watch.id,
+                    { commandId, revision, ...change },
+                    session.csrfToken,
+                  );
+                  setSaves((n) => n + 1);
+                  return saved;
+                } catch (error) {
+                  // The notice shows the latest; a second Save is then a deliberate overwrite.
+                  if (error instanceof ClientError && error.code === "conflict")
+                    rebase();
+                  throw error;
+                }
               }, "Couldn't save.")
             }
           />
@@ -603,9 +610,10 @@ export function WatchDetail({
           >
             <h2 id="watch-confirm-title">Remove this watch?</h2>
             <p id="watch-confirm-body" className="body">
-              It will never run again, and a pending run is cancelled. Its runs
-              and their messages in the home thread are kept. To stop it for a
-              while instead, pause it.
+              It will never run again, and a pending run is cancelled. A run
+              already handed to the agent can still finish and add its reply to
+              the home thread. Its runs and their messages in the home thread
+              are kept. To stop it for a while instead, pause it.
             </p>
             <div className="decision-actions">
               <Button
@@ -749,9 +757,15 @@ function WatchEdit({
 }: {
   watch: AssistantWatchDetail;
   busy: boolean;
-  onSave: (change: { instruction?: string; intervalMinutes?: number }) => void;
+  onSave: (
+    change: { instruction?: string; intervalMinutes?: number },
+    revision: number,
+    rebase: () => void,
+  ) => void;
 }) {
   const [edited, setEdited] = useState<WatchEdited>({});
+  // The revision the draft was started from, so a save never overwrites a change made since.
+  const [base, setBase] = useState<number | null>(null);
   const withheld = watch.instruction === null;
   const change = watchEditChange(watch, edited);
   const changed = change !== null && Object.keys(change).length > 0;
@@ -760,7 +774,8 @@ function WatchEdit({
       className="watch-form"
       onSubmit={(event) => {
         event.preventDefault();
-        if (!busy && change && changed) onSave(change);
+        if (!busy && change && changed)
+          onSave(change, base ?? watch.revision, () => setBase(null));
       }}
     >
       <WatchFields
@@ -770,7 +785,8 @@ function WatchEdit({
         }
         disabled={busy}
         withheld={withheld}
-        onChange={(fields) =>
+        onChange={(fields) => {
+          setBase((prior) => prior ?? watch.revision);
           setEdited((prior) => ({
             ...prior,
             ...(fields.instruction !==
@@ -781,8 +797,8 @@ function WatchEdit({
             (prior.intervalMinutes ?? String(watch.intervalMinutes))
               ? { intervalMinutes: fields.intervalMinutes }
               : {}),
-          }))
-        }
+          }));
+        }}
       />
       <div className="decision-actions">
         <Button type="submit" disabled={busy || !changed}>

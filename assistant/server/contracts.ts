@@ -145,6 +145,8 @@ export const assistantThreadSchema = z
     snoozedUntil: timestamp.nullable(),
     /** When the operator pinned the thread; null when it is not pinned. */
     pinnedAt: timestamp.nullable(),
+    /** Present while a watch homed here has a persistent gap: that watch and when it began. */
+    watchGap: z.object({ watchId: uuid, since: timestamp }).strict().optional(),
     messages: z.array(assistantMessageSchema),
     /** Every decision the thread's tasks asked, oldest first, including disposed ones. */
     decisions: z.array(assistantDecisionSchema),

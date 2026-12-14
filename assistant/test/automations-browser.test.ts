@@ -102,6 +102,11 @@ test("a watch is created from its thread, then edited, paused, resumed and remov
   await dialog
     .getByText("Its runs and their messages in the home thread are kept")
     .waitFor();
+  await dialog
+    .getByText(
+      "A run already handed to the agent can still finish and add its reply to the home thread",
+    )
+    .waitFor();
   assert.equal(
     await page.evaluate(() => document.activeElement?.textContent),
     "Keep watch",
@@ -269,6 +274,55 @@ test("a schedule edit sends only what was typed, even after a poll changed the s
   );
 });
 
+test("an edit started before the watch changed elsewhere is refused on save and keeps its typed text", async (t, browser) => {
+  const { f, web, page } = await signedInPage(t, browser);
+  const home = await start(f, "Watch the backups");
+  const { response } = await f.service.watches.create(
+    {
+      commandId: randomUUID(),
+      homeThreadId: home,
+      instruction: "Check the backups",
+      intervalMinutes: 60,
+    },
+    f.service.access(),
+    () => {},
+  );
+  const id = response.watch.id;
+  await page.clock.install();
+  await page.goto(`${web.origin}/automations/${id}`);
+  const instruction = page.getByLabel("Instruction");
+  await instruction.fill("Check the backups and restore one");
+  await f.service.watches.update(
+    id,
+    {
+      commandId: randomUUID(),
+      revision: response.watch.revision,
+      instruction: "Check the nightly backups",
+    },
+    f.service.access(),
+    () => {},
+  );
+  await page.clock.runFor(5000);
+  await page
+    .getByRole("region", { name: "Watch" })
+    .getByText("Check the nightly backups")
+    .waitFor();
+  await page.getByRole("button", { name: "Save" }).click();
+  await page.getByText("Couldn't save. It changed meanwhile").waitFor();
+  assert.equal(
+    await instruction.inputValue(),
+    "Check the backups and restore one",
+  );
+  assert.equal(
+    (
+      f.db.prepare("SELECT instruction FROM watches").get() as {
+        instruction: string;
+      }
+    ).instruction,
+    "Check the nightly backups",
+  );
+});
+
 test("an instruction typed but not saved survives pausing the watch", async (t, browser) => {
   const { f, web, page } = await signedInPage(t, browser);
   const home = await start(f, "Watch the newsletter");
@@ -390,6 +444,57 @@ test("a home thread with a persistent watch gap shows it on its Inbox row, linke
     `/automations/${response.watch.id}`,
   );
   await page.getByText("This watch hasn't succeeded since").waitFor();
+});
+
+test("an archived thread a watch gap brought back to the Inbox offers Archive, which hides it again", async (t, browser) => {
+  const { f, web, page } = await signedInPage(t, browser);
+  const home = await start(f, "Watch the certificates");
+  await start(f, "Another subject");
+  await until(() => f.runtime.turns === 2);
+  f.runtime.reply(1, "Watching.");
+  f.runtime.reply(2, "Noted.");
+  await f.service.watches.create(
+    {
+      commandId: randomUUID(),
+      homeThreadId: home,
+      instruction: "Check the certificates",
+      intervalMinutes: 60,
+    },
+    f.service.access(),
+    () => {},
+  );
+  await f.service.assistant.threadCommand(
+    home,
+    "archive",
+    { commandId: randomUUID() },
+    f.service.access(),
+    () => {},
+  );
+  // A persistent gap that began after the archive returns the thread to the Inbox.
+  const { archivedAt } = f.db
+    .prepare("SELECT archivedAt FROM threads WHERE id = ?")
+    .get(home) as { archivedAt: number };
+  f.db.prepare("UPDATE watches SET gapSince = ?").run(archivedAt + 1);
+  await until(() => Date.now() > archivedAt + 1);
+  await page.goto(`${web.origin}/threads/${home}`);
+  const row = page
+    .getByRole("list", { name: "Recent" })
+    .getByRole("listitem")
+    .filter({ hasText: "Watch the certificates" });
+  await row.waitFor();
+  const attention = page.getByRole("region", { name: "Thread attention" });
+  await attention.getByRole("button", { name: "Restore" }).waitFor();
+  const archive = attention.getByRole("button", { name: "Archive" });
+  await archive.click();
+  await archive.waitFor({ state: "detached" });
+  await attention.getByRole("button", { name: "Restore" }).waitFor();
+  await page.getByRole("link", { name: "Threads" }).click();
+  await page
+    .getByRole("list", { name: "Recent" })
+    .getByRole("listitem")
+    .filter({ hasText: "Another subject" })
+    .waitFor();
+  await row.waitFor({ state: "detached" });
 });
 
 test("a thread names its watch runs apart from its requests, and a request link added there binds to its own latest request", async (t, browser) => {

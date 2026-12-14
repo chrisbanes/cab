@@ -702,10 +702,12 @@ export class Assistant {
         };
       }),
     );
+    const watchGap = this.options.watchGaps?.().get(threadId);
     return validated(assistantThreadResponseSchema, {
       apiVersion: assistantApiVersion,
       thread: {
         ...thread,
+        ...(watchGap ? { watchGap } : {}),
         snoozedUntil: snoozing(thread.snoozedUntil, clock.now)
           ? thread.snoozedUntil
           : null,
