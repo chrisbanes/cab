@@ -97,7 +97,7 @@ export type AssistantContextLifetime = z.infer<
 const assistantThreadContextSchema = z
   .object({
     /**
-     * Only grows: every link, revoke and new task in the thread raises it, and a replay that
+     * Only grows: every link, revoke, new task and task moved in or out raises it, and a replay that
      * changes nothing leaves it. Of two snapshots the larger is newer; equal ones are the same.
      * Anything that later closes a thread's own task must also raise it.
      */
@@ -141,6 +141,27 @@ const createdTaskSchema = z
     threadId: uuid,
     /** Redacted like a thread title; null when it cannot be shown. */
     title: z.string().min(1).max(512).nullable(),
+  })
+  .strict();
+
+/**
+ * A task moved out of this thread (`out`: `threadId` is where it went) or into it (`in`:
+ * `threadId` is where it came from). Titles are redacted like a thread title; null when they
+ * cannot be shown.
+ */
+const assistantTaskMoveEntrySchema = z
+  .object({
+    id: uuid,
+    taskId: uuid,
+    direction: z.enum(["out", "in"]),
+    threadId: uuid,
+    threadTitle: z.string().min(1).max(512).nullable(),
+    taskTitle: z.string().min(1).max(512).nullable(),
+    movedAt: timestamp,
+    /** For `out`: the first message still here at or after where the task was; null at the end, and for `in`. */
+    beforeMessageId: uuid.nullable(),
+    /** For `out`: where the task was in this thread, to order entries before the same message; null for `in`. */
+    position: z.number().int().positive().nullable(),
   })
   .strict();
 
@@ -199,9 +220,28 @@ export const assistantThreadSchema = z
         .strict(),
     ),
     context: assistantThreadContextSchema,
+    /** Each task moved out of or into this thread, oldest first; kept as history. */
+    moves: z.array(assistantTaskMoveEntrySchema),
   })
   .strict();
 export type AssistantThread = z.infer<typeof assistantThreadSchema>;
+export type AssistantTaskMoveEntry = z.infer<
+  typeof assistantTaskMoveEntrySchema
+>;
+
+/** Moves one task, with its messages, to another thread or a new top-level one. */
+export const assistantTaskMoveSchema = z
+  .object({
+    commandId: uuid,
+    /** The source thread's `context.revision` as last read: a stale one conflicts. */
+    revision: z.number().int().positive().safe(),
+    to: z.union([
+      z.object({ threadId: uuid }).strict(),
+      z.object({ newThread: z.literal(true) }).strict(),
+    ]),
+  })
+  .strict();
+export type AssistantTaskMove = z.infer<typeof assistantTaskMoveSchema>;
 
 export const assistantThreadStartSchema = z
   .object({

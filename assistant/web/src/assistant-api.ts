@@ -18,6 +18,7 @@ import {
   type AssistantDecisionDismiss,
   type AssistantPushSubscribe,
   type AssistantSnooze,
+  type AssistantTaskMove,
   type AssistantThreadCommand,
   type AssistantThreadStart,
   type AssistantWatchCreate,
@@ -140,6 +141,20 @@ export class AssistantClient {
     return this.request(
       assistantThreadResponseSchema,
       `${assistantApiPrefix}/threads/${encodeURIComponent(threadId)}/context-links/${encodeURIComponent(linkId)}/revoke`,
+      post(input, csrfToken),
+    );
+  }
+
+  /** Moves a task to another thread or a new one; returns the thread it moved from. */
+  moveTask(
+    threadId: string,
+    taskId: string,
+    input: AssistantTaskMove,
+    csrfToken: string,
+  ) {
+    return this.request(
+      assistantThreadResponseSchema,
+      `${assistantApiPrefix}/threads/${encodeURIComponent(threadId)}/tasks/${encodeURIComponent(taskId)}/move`,
       post(input, csrfToken),
     );
   }

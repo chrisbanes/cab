@@ -214,6 +214,21 @@ export const migrations: readonly string[] = [
   CREATE INDEX task_origins_root ON task_origins(rootTaskId);
   CREATE INDEX task_origins_source ON task_origins(sourceTaskId);
   CREATE INDEX task_origins_watch ON task_origins(watchId);`,
+  // Task moves: each move of a task to another thread, kept as history in both threads.
+  `CREATE TABLE task_moves (
+    id TEXT PRIMARY KEY,
+    taskId TEXT NOT NULL REFERENCES tasks(id),
+    fromThreadId TEXT NOT NULL REFERENCES threads(id),
+    toThreadId TEXT NOT NULL REFERENCES threads(id),
+    -- The task's first message sequence in the source: where its moved-to entry stays.
+    fromSequence INTEGER NOT NULL,
+    -- How many of the task's request links moved with it, so the source's revision never falls.
+    movedLinks INTEGER NOT NULL CHECK(movedLinks >= 0),
+    createdAt INTEGER NOT NULL,
+    CHECK (fromThreadId != toThreadId)
+  );
+  CREATE INDEX task_moves_from ON task_moves(fromThreadId);
+  CREATE INDEX task_moves_to ON task_moves(toThreadId);`,
 ];
 
 /** The newest schema this build writes. */
@@ -243,6 +258,18 @@ export function openDatabase(file: string): Database {
     db.close();
     throw error;
   }
+}
+
+/**
+ * The last message sequence the thread `thread` (an SQL expression, used twice) has used: its
+ * last message, or where a task moved out of it was, whichever is later. Every allocator numbers
+ * after it, so no message takes a moved task's place and each moved-to entry stays where its
+ * task was.
+ */
+export function lastSequence(thread: string): string {
+  return `MAX(
+    (SELECT COALESCE(MAX(sequence), 0) FROM messages WHERE threadId = ${thread}),
+    (SELECT COALESCE(MAX(fromSequence), 0) FROM task_moves WHERE fromThreadId = ${thread}))`;
 }
 
 /** Runs `action` in one immediate transaction; nested calls join the outer one. */

@@ -16,6 +16,7 @@ import { Button, ResourceStatus, StatusBadge } from "./components.js";
 import { useResource } from "./resource.js";
 import { ThreadComposer } from "./thread-composer.js";
 import { newerContext } from "./context-presentation.js";
+import { TaskMove } from "./task-move.js";
 import { ThreadContext } from "./thread-context.js";
 import { DecisionCard, SnoozeMenu, useCommand } from "./today.js";
 import "./assistant.css";
@@ -43,6 +44,39 @@ const firstLine = (text: string) =>
     .split(/\r?\n/)
     .map((line) => line.trim())
     .find(Boolean) ?? "";
+
+type Move = AssistantThread["moves"][number];
+
+/** Where a task moved out of this thread went: a link to it in its new thread. */
+function MovedTo({ move }: { move: Move }) {
+  return (
+    <li className="thread-message thread-move">
+      <p className="metadata">
+        <a
+          id={`move-${move.id}`}
+          href={`/threads/${move.threadId}?task=${move.taskId}`}
+        >
+          {`Moved “${move.taskTitle ?? "a task"}” to ${move.threadTitle ?? "another thread"}`}
+        </a>
+        <span className="muted">
+          {` · ${new Date(move.movedAt).toLocaleString()}`}
+        </span>
+      </p>
+    </li>
+  );
+}
+
+/** Where a task in this thread was moved from, linking back. */
+function MovedFrom({ move }: { move: Move | undefined }) {
+  if (!move) return null;
+  return (
+    <p className="metadata thread-message-meta">
+      <a href={`/threads/${move.threadId}`}>
+        {`Moved from ${move.threadTitle ?? "another thread"}`}
+      </a>
+    </p>
+  );
+}
 
 /** Links to the tasks a run started, each in its own new thread. */
 export function StartedTasks({
@@ -250,6 +284,17 @@ export function ThreadView({
       />
     </section>
   );
+  // After a move, focus goes to the moved-to link it left, once a read shows it.
+  const [movedTo, setMovedTo] = useState<string | null>(null);
+  const shownMoves = thread?.moves.map((m) => m.id).join(" ") ?? "";
+  useEffect(() => {
+    if (!movedTo || !shownMoves.split(" ").includes(movedTo)) return;
+    setMovedTo(null);
+    // Only when focus was lost with the moved task, never from wherever the operator went meanwhile.
+    const active = document.activeElement;
+    if (active && active !== document.body) return;
+    document.getElementById(`move-${movedTo}`)?.focus();
+  }, [movedTo, shownMoves]);
   useEffect(() => {
     if (!shown || !taskTarget) return;
     const item = document.getElementById(`task-${taskTarget.id}`);
@@ -282,6 +327,22 @@ export function ThreadView({
   for (const message of thread.messages)
     if (message.author === "operator" && !starters.has(message.taskId))
       starters.set(message.taskId, message);
+  // Each moved-to entry stays where its task was: before the first message still here after
+  // it, or at the end. A task moved here shows the latest move that brought it.
+  const movedOut = new Map<string | null, Move[]>();
+  const movedIn = new Map<string, Move>();
+  for (const move of thread.moves)
+    if (move.direction === "out")
+      movedOut.set(move.beforeMessageId, [
+        ...(movedOut.get(move.beforeMessageId) ?? []),
+        move,
+      ]);
+    else movedIn.set(move.taskId, move);
+  // Entries before the same message keep the order their tasks had, whatever order they moved in.
+  const movedBefore = (messageId: string | null) =>
+    (movedOut.get(messageId) ?? [])
+      .toSorted((a, b) => (a.position ?? 0) - (b.position ?? 0))
+      .map((move) => <MovedTo key={move.id} move={move} />);
   const taskLink = (taskId: string) => (
     <a href={`/threads/${thread.id}?task=${taskId}`}>{taskName(taskId)}</a>
   );
@@ -376,7 +437,8 @@ export function ThreadView({
           const status = starts ? statusLabels[task.status] : undefined;
           // An agent wrote a created task's first message, though it is stored as a request.
           const origin = starts ? task.origin : undefined;
-          return (
+          return [
+            ...movedBefore(message.id),
             <li
               key={message.id}
               className="thread-message"
@@ -408,6 +470,7 @@ export function ThreadView({
                   )}
                 </p>
               )}
+              {starts && <MovedFrom move={movedIn.get(message.taskId)} />}
               {message.text === null ? (
                 <p className="body muted">
                   Withheld: cab can't show this message safely.
@@ -420,9 +483,10 @@ export function ThreadView({
                   <StatusBadge tone={status.tone}>{status.label}</StatusBadge>
                 </p>
               )}
-            </li>
-          );
+            </li>,
+          ];
         })}
+        {movedBefore(null)}
       </ol>
       {followUp}
       <section className="thread-tasks" aria-labelledby="thread-tasks">
@@ -455,9 +519,30 @@ export function ThreadView({
                       : `${task.runs.length} runs`}
                   </span>
                 </p>
+                <MovedFrom move={movedIn.get(task.id)} />
                 <StartedTasks
                   created={task.runs.flatMap((run) => run.created ?? [])}
                 />
+                {/* A watch occurrence's task keeps its home thread's run history. */}
+                {!task.watchId && (
+                  <TaskMove
+                    client={client}
+                    session={session}
+                    thread={thread}
+                    taskId={task.id}
+                    taskName={taskName(task.id)}
+                    disabled={["queued", "running"].includes(
+                      task.runs.at(-1)?.status ?? "",
+                    )}
+                    onMoved={(confirmed) => {
+                      const left = confirmed?.moves.findLast(
+                        (m) => m.direction === "out" && m.taskId === task.id,
+                      );
+                      if (left) setMovedTo(left.id);
+                      reread();
+                    }}
+                  />
+                )}
               </li>
             );
           })}

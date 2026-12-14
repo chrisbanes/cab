@@ -43,6 +43,9 @@ const LINKS = new RegExp(
 const REVOKE = new RegExp(
   `^${assistantApiPrefix}/threads/([^/]+)/context-links/([^/]+)/revoke$`,
 );
+const MOVE = new RegExp(
+  `^${assistantApiPrefix}/threads/([^/]+)/tasks/([^/]+)/move$`,
+);
 const DECISION = new RegExp(
   `^${assistantApiPrefix}/decisions/([^/]+)/(answer|dismiss|snooze)$`,
 );
@@ -400,7 +403,8 @@ export class AssistantHttp {
       THREAD_COMMAND.test(path) ||
       PIN.test(path) ||
       LINKS.test(path) ||
-      REVOKE.test(path)
+      REVOKE.test(path) ||
+      MOVE.test(path)
     )
       return { method: "POST", kind: "command", path };
     if (path === WATCHES || WATCH.test(path))
@@ -487,7 +491,7 @@ export class AssistantHttp {
 
   /**
    * Answers, dismisses or snoozes the decision a decision path names; archives, restores or
-   * snoozes a thread; pins or unpins it; links or revokes a thread's context; creates, edits, removes or links a
+   * snoozes a thread; pins or unpins it; links or revokes a thread's context; moves a task; creates, edits, removes or links a
    * watch or cancels its occurrence; or makes a push endpoint active,
    * revokes it or reports whether it is active. `authorized` runs inside its write transaction. Returns the status and body.
    */
@@ -586,6 +590,18 @@ export class AssistantHttp {
         body: await assistant.unlink(
           segment(revoke[1]),
           segment(revoke[2]),
+          body,
+          access,
+          authorized,
+        ),
+      };
+    const move = MOVE.exec(path);
+    if (move)
+      return {
+        status: 200,
+        body: await assistant.moveTask(
+          segment(move[1]),
+          segment(move[2]),
           body,
           access,
           authorized,
