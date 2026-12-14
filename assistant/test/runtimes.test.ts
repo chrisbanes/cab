@@ -617,3 +617,78 @@ test("Claude offers the cab tools on its cab MCP server, each calling its own ho
   });
   assert.deepEqual(recorded.created, [args]);
 });
+
+test("a Codex cab_create_task whose write fails is answered as a tool error, and the turn and service go on", async (t) => {
+  const fake = await fakeCodex(
+    t,
+    `const at = { threadId: "thread-1", turnId: "turn-1" };
+const call = (id, tool, args) => send({ id, method: "item/tool/call", params: { ...at, callId: "c" + id, tool, arguments: args } });
+on("turn/start", (m) => {
+  send({ id: m.id, result: { turn: { id: "turn-1" } } });
+  call(21, "cab_create_task", { key: "visa", title: "Check the visa rules", brief: "For Japan." });
+});
+on("response:21", () => call(22, "cab_ask_question", { question: "Which train?" }));
+on("response:22", () => {
+  send({ method: "item/completed", params: { ...at, item: { id: "m1", type: "agentMessage", text: "Asked about the train." } } });
+  send({ method: "turn/completed", params: { threadId: "thread-1", turn: { id: "turn-1", status: "completed" } } });
+});`,
+  );
+  const dataDir = await mkdtemp(join(tmpdir(), "cab-assistant-"));
+  t.after(() => rm(dataDir, { recursive: true, force: true }));
+  await writeFile(
+    join(dataDir, "config.json"),
+    JSON.stringify({ agent: { runtime: "codex" } }),
+  );
+  const service = await AssistantService.open({
+    dataDir,
+    runtime: () => new CodexRuntime(fake.executable),
+  });
+  t.after(() => service.close());
+  // The real store fails every origin write, as a full disk would.
+  service.db.exec(
+    "CREATE TEMP TRIGGER fail_origin BEFORE INSERT ON task_origins BEGIN SELECT RAISE(ABORT, 'disk full'); END",
+  );
+  service.start();
+  const { response } = await service.assistant.start(
+    { commandId: randomUUID(), text: "Plan the trip" },
+    service.access(),
+  );
+  const taskId = response.thread.tasks[0]!.id;
+  await until(
+    () =>
+      (
+        service.db
+          .prepare("SELECT state FROM runs WHERE taskId = ?")
+          .get(taskId) as { state: string } | undefined
+      )?.state === "done",
+  );
+  const replies = new Map(
+    fake
+      .received()
+      .filter((m) => m.method === undefined)
+      .map((m) => [m.id, m.result]),
+  );
+  assert.deepEqual(replies.get(21), {
+    contentItems: [
+      {
+        type: "inputText",
+        text: "Request refused. The task couldn't be recorded; try again later.",
+      },
+    ],
+    success: false,
+  });
+  // A later call in the same turn is answered, and the service keeps serving.
+  assert.equal(
+    (replies.get(22) as { success: boolean } | undefined)?.success,
+    true,
+  );
+  const read = await service.assistant.read(
+    response.thread.id,
+    service.access(),
+  );
+  assert.equal(read.thread.decisions.length, 1);
+  assert.equal(
+    service.db.prepare("SELECT COUNT(*) AS n FROM threads").get()?.n,
+    1,
+  );
+});

@@ -542,7 +542,22 @@ test("only submitted text is checked, ill-formed text is refused, and a failed w
     { threads: s.count("threads"), tasks: s.count("tasks") },
     before,
   );
+  // The service keeps serving: reads and an operator's start still work.
+  const inbox = await s.get("/inbox");
+  assert.equal(inbox.status, 200);
+  assert.ok(
+    assistantInboxResponseSchema
+      .parse(await inbox.json())
+      .rows.some((r) => r.threadId === source.threadId),
+  );
+  await s.thread("Book a table for Friday");
   s.f.db.exec("DROP TRIGGER fail_origin");
+  // Once storage recovers, a new call with a fresh key creates its task.
+  await s.create(source.turn, {
+    ...brief,
+    key: "k2-after",
+    title: "Check the rail pass",
+  });
 
   // A start that fails after the commit still reports the task; recovery runs it.
   s.f.db.exec(
@@ -557,7 +572,7 @@ test("only submitted text is checked, ill-formed text is refused, and a failed w
   const { taskId } = s.f.db
     .prepare("SELECT taskId FROM task_origins ORDER BY rowid DESC LIMIT 1")
     .get() as { taskId: string };
-  assert.equal(s.count("task_origins"), 2);
+  assert.equal(s.count("task_origins"), 3);
   s.f.db.exec("DROP TRIGGER fail_run");
   await s.restart();
   await until(
