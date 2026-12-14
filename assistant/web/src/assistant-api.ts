@@ -26,7 +26,11 @@ import {
   type AssistantWatchRemove,
   type AssistantWatchUpdate,
 } from "../../server/contracts.js";
-import { questionAnswersSchema } from "../../server/questions.js";
+import {
+  answersOf,
+  questionAnswerSchema,
+  questionAnswersSchema,
+} from "../../server/questions.js";
 import { ClientError } from "./api.js";
 
 const lenientSchemas = new WeakMap<z.ZodType, z.ZodType>();
@@ -37,16 +41,18 @@ const lenientSchemas = new WeakMap<z.ZodType, z.ZodType>();
  * does not know, so a new kind of schema fails a test instead of staying strict silently.
  */
 export function lenient<S extends z.ZodType>(schema: S): S {
-  // shortcut: a decision's answers are a transform that parses each entry strictly, so
-  // they stay strict; the service only echoes what the operator sent. Derive them when
-  // an answer entry gains a service-written field.
-  if (schema === (questionAnswersSchema as z.ZodType)) return schema;
   const known = lenientSchemas.get(schema);
   if (known) return known as S;
   const def = schema._zod.def as z.core.$ZodTypeDef & Record<string, unknown>;
   const inner = (key: string) =>
     lenient(def[key] as z.ZodType) as unknown as z.core.$ZodType;
   let derived: z.ZodType;
+  // A decision's answers are a transform over entries, not an object: derive them from the entry.
+  if (schema === (questionAnswersSchema as z.ZodType)) {
+    derived = answersOf(lenient(questionAnswerSchema));
+    lenientSchemas.set(schema, derived);
+    return derived as S;
+  }
   switch (def.type) {
     case "object":
       derived = schema.clone({

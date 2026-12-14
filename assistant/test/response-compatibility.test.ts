@@ -4,10 +4,19 @@ import { test } from "node:test";
 import type { z } from "zod";
 import { validated } from "../server/assistant.js";
 import * as contracts from "../server/contracts.js";
-import { questionFormSchema } from "../server/questions.js";
+import {
+  questionAnswersSchema,
+  questionFormSchema,
+} from "../server/questions.js";
 import { assistantThreadResponseSchema } from "../server/contracts.js";
 import { AssistantClient, lenient } from "../web/src/assistant-api.js";
-import { choiceForm, createFixture, sessionClient } from "./fixtures.js";
+import {
+  choiceForm,
+  createFixture,
+  sessionClient,
+  until,
+  untilTaskWorkSettles,
+} from "./fixtures.js";
 
 type Json = Record<string, unknown>;
 const extend = <T extends object>(value: T, extra: Json): T =>
@@ -23,6 +32,38 @@ async function threadResponse(t: Parameters<typeof createFixture>[0]) {
   });
   assert.equal(response.status, 201);
   return assistantThreadResponseSchema.parse(await response.json());
+}
+
+/** A real response to answering a thread's one question, as the service sends it. */
+async function answeredDecisionResponse(
+  t: Parameters<typeof createFixture>[0],
+) {
+  const f = await createFixture(t);
+  const client = await sessionClient(await f.startWeb());
+  const api = "/api/assistant/v1";
+  const opened = assistantThreadResponseSchema.parse(
+    await (
+      await client.post(`${api}/threads`, {
+        commandId: randomUUID(),
+        text: "Write the guide",
+      })
+    ).json(),
+  ).thread;
+  await until(() => f.runtime.turns === 1);
+  assert.equal((await f.runtime.ask(1, { form: choiceForm })).success, true);
+  f.runtime.reply(1, "One choice first.");
+  await untilTaskWorkSettles(f, opened.tasks[0]!.id);
+  const [decision] = assistantThreadResponseSchema.parse(
+    await (await client.get(`${api}/threads/${opened.id}`)).json(),
+  ).thread.decisions;
+  assert.ok(decision);
+  const response = await client.post(`${api}/decisions/${decision.id}/answer`, {
+    commandId: randomUUID(),
+    expectedRevision: decision.revision,
+    answers: { choice: { optionIds: ["members"], text: "" } },
+  });
+  assert.equal(response.status, 200);
+  return contracts.assistantDecisionResponseSchema.parse(await response.json());
 }
 
 /** The client's outcome when the service answers `body` to both a POST and a GET. */
@@ -128,6 +169,61 @@ test("a lenient schema keeps the checks and union members of the schema it deriv
     form.safeParse({
       ...choiceForm,
       questions: [{ ...choiceForm.questions[0], kind: "unknown-kind" }],
+    }).success,
+    false,
+  );
+});
+
+test("the web app ignores fields it does not know in a decision's answer entries, and still checks the known ones", async (t) => {
+  const real = await answeredDecisionResponse(t);
+  assert.deepEqual(real.decision.answers, {
+    choice: { optionIds: ["members"], text: "" },
+  });
+  const withEntry = (entry: Json) => ({
+    ...real,
+    decision: { ...real.decision, answers: { choice: entry } },
+  });
+  const decide = (body: unknown) =>
+    new AssistantClient(
+      async () => new Response(JSON.stringify(body)),
+    ).dismissDecision(
+      real.decision.id,
+      { commandId: randomUUID(), expectedRevision: 1 },
+      "csrf",
+    );
+
+  assert.deepEqual(
+    await decide(
+      withEntry({ optionIds: ["members"], text: "", futureField: 1 }),
+    ),
+    real,
+  );
+  for (const entry of [
+    { optionIds: ["members"] },
+    { optionIds: "members", text: "" },
+  ])
+    await assert.rejects(decide(withEntry(entry)), {
+      code: "command-outcome-unknown",
+    });
+});
+
+test("the service still refuses to send an answer entry with a field the contract does not name", async (t) => {
+  const real = await answeredDecisionResponse(t);
+  assert.doesNotThrow(() =>
+    validated(contracts.assistantDecisionResponseSchema, real),
+  );
+  assert.throws(() =>
+    validated(contracts.assistantDecisionResponseSchema, {
+      ...real,
+      decision: {
+        ...real.decision,
+        answers: { choice: { optionIds: [], text: "", futureField: 1 } },
+      },
+    }),
+  );
+  assert.equal(
+    questionAnswersSchema.safeParse({
+      choice: { optionIds: [], text: "", futureField: 1 },
     }).success,
     false,
   );
