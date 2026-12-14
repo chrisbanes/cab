@@ -480,9 +480,17 @@ export function WatchDetail({
   const command = useCommand(() => void refresh());
   // Bumped only when the operator's own save succeeds, so the form keeps typed text otherwise.
   const [saves, setSaves] = useState(0);
+  // The revision the draft was started from, so a save never overwrites a change made since.
+  const [base, setBase] = useState<number | null>(null);
+  // After a refused save, the next read pins the draft to the revision it shows.
+  const [pinAfter, setPinAfter] = useState<{ data: unknown } | null>(null);
   const confirm = useRef<HTMLDialogElement>(null);
   const removeButton = useRef<HTMLButtonElement>(null);
   const watch = state.data?.watch;
+  if (pinAfter && watch && state.data !== pinAfter.data) {
+    setPinAfter(null);
+    setBase(watch.revision);
+  }
   if (!watch)
     return (
       <ResourceStatus
@@ -501,15 +509,17 @@ export function WatchDetail({
     },
     failure: string,
   ) =>
-    command.run(
-      (commandId) =>
-        client.updateWatch(
-          watch.id,
-          { commandId, revision: watch.revision, ...change },
-          session.csrfToken,
-        ),
-      failure,
-    );
+    command.run(async (commandId) => {
+      const sent = watch.revision;
+      const saved = await client.updateWatch(
+        watch.id,
+        { commandId, revision: sent, ...change },
+        session.csrfToken,
+      );
+      // The operator's own pause or resume doesn't make their draft stale.
+      setBase((prior) => (prior === sent ? saved.watch.revision : prior));
+      return saved;
+    }, failure);
   return (
     <>
       {state.error && (
@@ -559,20 +569,22 @@ export function WatchDetail({
             key={saves}
             watch={watch}
             busy={command.busy}
-            onSave={(change, revision, rebase) =>
+            onEdit={() => setBase((prior) => prior ?? watch.revision)}
+            onSave={(change) =>
               command.run(async (commandId) => {
                 try {
                   const saved = await client.updateWatch(
                     watch.id,
-                    { commandId, revision, ...change },
+                    { commandId, revision: base ?? watch.revision, ...change },
                     session.csrfToken,
                   );
                   setSaves((n) => n + 1);
+                  setBase(null);
                   return saved;
                 } catch (error) {
-                  // The notice shows the latest; a second Save is then a deliberate overwrite.
+                  // The notice shows the latest; a second Save then overwrites only that.
                   if (error instanceof ClientError && error.code === "conflict")
-                    rebase();
+                    setPinAfter({ data: state.data });
                   throw error;
                 }
               }, "Couldn't save.")
@@ -753,19 +765,15 @@ function watchEditChange(
 function WatchEdit({
   watch,
   busy,
+  onEdit,
   onSave,
 }: {
   watch: AssistantWatchDetail;
   busy: boolean;
-  onSave: (
-    change: { instruction?: string; intervalMinutes?: number },
-    revision: number,
-    rebase: () => void,
-  ) => void;
+  onEdit: () => void;
+  onSave: (change: { instruction?: string; intervalMinutes?: number }) => void;
 }) {
   const [edited, setEdited] = useState<WatchEdited>({});
-  // The revision the draft was started from, so a save never overwrites a change made since.
-  const [base, setBase] = useState<number | null>(null);
   const withheld = watch.instruction === null;
   const change = watchEditChange(watch, edited);
   const changed = change !== null && Object.keys(change).length > 0;
@@ -774,8 +782,7 @@ function WatchEdit({
       className="watch-form"
       onSubmit={(event) => {
         event.preventDefault();
-        if (!busy && change && changed)
-          onSave(change, base ?? watch.revision, () => setBase(null));
+        if (!busy && change && changed) onSave(change);
       }}
     >
       <WatchFields
@@ -786,7 +793,7 @@ function WatchEdit({
         disabled={busy}
         withheld={withheld}
         onChange={(fields) => {
-          setBase((prior) => prior ?? watch.revision);
+          onEdit();
           setEdited((prior) => ({
             ...prior,
             ...(fields.instruction !==

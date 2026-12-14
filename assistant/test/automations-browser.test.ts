@@ -313,14 +313,16 @@ test("an edit started before the watch changed elsewhere is refused on save and 
     await instruction.inputValue(),
     "Check the backups and restore one",
   );
-  assert.equal(
+  const stored = () =>
     (
       f.db.prepare("SELECT instruction FROM watches").get() as {
         instruction: string;
       }
-    ).instruction,
-    "Check the nightly backups",
-  );
+    ).instruction;
+  assert.equal(stored(), "Check the nightly backups");
+  // Seen the latest, a second Save overwrites it on purpose.
+  await page.getByRole("button", { name: "Save" }).click();
+  await until(() => stored() === "Check the backups and restore one");
 });
 
 test("an instruction typed but not saved survives pausing the watch", async (t, browser) => {
@@ -349,6 +351,13 @@ test("an instruction typed but not saved survives pausing the watch", async (t, 
     await instruction.inputValue(),
     "Check the newsletter queue and bounces",
   );
+  // The operator's own pause doesn't make the draft stale.
+  await page.getByRole("button", { name: "Save" }).click();
+  await page
+    .getByRole("region", { name: "Watch" })
+    .getByText("Check the newsletter queue and bounces")
+    .waitFor();
+  assert.equal(await page.getByText("It changed meanwhile").count(), 0);
 });
 
 test("a watch whose instruction can't be shown keeps it on a schedule edit and takes a typed replacement", async (t, browser) => {
