@@ -75,7 +75,10 @@ interface ActiveTurn {
   early: { id?: RpcId; method: string; params: unknown }[];
   /** Agent message text streamed so far, by item; a reply past the bounds is omitted. */
   texts: Map<string, { chunks: string[]; bytes: number } | "size-limit">;
-  /** Each cab tool call's result by `callId`: a replayed call gets it again, applied once. */
+  /**
+   * Each cab tool call's result by tool and `callId`: a replay of the same call gets it again,
+   * applied once; another tool under that `callId` is a new call.
+   */
   calls: Map<string, { text: string; success: boolean }>;
   settle: (outcome: TurnOutcome) => void;
 }
@@ -510,9 +513,9 @@ export class CodexRuntime implements Runtime {
         });
         return;
       }
-      const answer =
-        active?.calls.get(call.data.callId) ?? handler(call.data.arguments);
-      active?.calls.set(call.data.callId, answer);
+      const callKey = JSON.stringify([call.data.tool, call.data.callId]);
+      const answer = active?.calls.get(callKey) ?? handler(call.data.arguments);
+      active?.calls.set(callKey, answer);
       reply({
         contentItems: [{ type: "inputText", text: answer.text }],
         success: answer.success,
