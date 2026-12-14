@@ -699,8 +699,11 @@ use it: any other task's call is refused, a task an occurrence's run created inc
 files what the run found as a task the operator sees, and cab, not the agent, decides its
 thread. `subjects` are 1 to 16 identifiers of what the finding is about, such as links or
 account, booking or policy IDs; `event` identifies the one occurrence (a notice, a sign-in)
-and `change` its version (a status or last-updated value). Each is 1 to 512 characters and
-compared exactly, within the watch alone: another watch's keys never match. `title` and
+and `change` one source version of it (a version or message ID, not a status that can
+recur): different for every revision of the event, and the same when the same version is
+reported again. cab takes a new `change` as the newest version in the order filings arrive,
+so a run files only a version newer than what it has already seen. Each is 1 to 512
+characters and compared exactly, within the watch alone: another watch's keys never match. `title` and
 `brief` follow `cab_create_task`'s rules and make the task's first message the same way.
 
 Placement, in one transaction with the task, its first message and its origin:
