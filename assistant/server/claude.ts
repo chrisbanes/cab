@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir } from "node:fs/promises";
+import { basename, dirname, isAbsolute } from "node:path";
 import {
   createSdkMcpServer,
   type HookCallback,
@@ -91,7 +92,8 @@ export function permissionOptions(
 /**
  * cab's action policy for Claude's file tools, and for subagents' calls, which reach the same hook: Read, Glob and Grep
  * stay within the workspace, the base or the granted wiki, and Write and Edit within the
- * workspace or the base. Paths are judged as the system resolves them (`within`), never
+ * workspace or the base. Read, Glob and Grep may also reach the session's own persisted tool
+ * results (`persistedToolResults`). Paths are judged as the system resolves them (`within`), never
  * lexically. Allowing returns no decision, so the wiki's deny rules still apply; anything that
  * cannot be judged is refused.
  */
@@ -107,7 +109,15 @@ function fileAccessHook(
     const tool = input.tool_name;
     const writes = writeTools.has(tool);
     if (!writes && !readTools.has(tool)) return {};
-    const dirs = writes ? writable : readable;
+    const results = persistedToolResults(
+      input.transcript_path,
+      input.session_id,
+    );
+    const dirs = writes
+      ? writable
+      : results
+        ? [...readable, results]
+        : readable;
     try {
       signal.throwIfAborted();
       if (
@@ -125,6 +135,29 @@ function fileAccessHook(
       },
     };
   };
+}
+
+/**
+ * Where Claude Code saves a tool output too large to return: `<session_id>/tool-results` beside
+ * the session's own transcript. Nothing unless both values fit that shape.
+ */
+function persistedToolResults(
+  transcript: unknown,
+  session: unknown,
+): string | undefined {
+  if (
+    typeof transcript !== "string" ||
+    !isAbsolute(transcript) ||
+    typeof session !== "string" ||
+    !session ||
+    session === "." ||
+    session === ".." ||
+    /[/\0]/.test(session) ||
+    basename(transcript) !== `${session}.jsonl`
+  )
+    return undefined;
+  // Concatenated, not joined: `join` would resolve `..` lexically before `within` follows links.
+  return `${dirname(transcript)}/${session}/tool-results`;
 }
 
 async function fileAccessAllowed(

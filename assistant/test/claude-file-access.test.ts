@@ -8,7 +8,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import { type TestContext, test } from "node:test";
 import type { HookCallback, Options } from "@anthropic-ai/claude-agent-sdk";
 import { ClaudeRuntime } from "../server/claude.js";
@@ -280,4 +280,108 @@ test("a file tool call whose hook is aborted is refused", async (t) => {
   const decision = decide("Write", write, abort.signal);
   abort.abort();
   assert.equal(await decision, "deny");
+});
+
+test("Claude may read, but not change, its own session's persisted tool results", async (t) => {
+  const { workspace } = await fileAccess(t);
+  const projects = await realpath(await directory(t, "cab-projects-"));
+  const transcript = join(projects, "sess.jsonl");
+  const results = join(projects, "sess", "tool-results");
+  await mkdir(results, { recursive: true });
+  await mkdir(join(projects, "other", "tool-results"), { recursive: true });
+  const file = join(results, "b31zrceup.txt");
+  const sibling = join(projects, "sess", "notes.txt");
+  const otherFile = join(projects, "other", "tool-results", "x.txt");
+  for (const f of [file, sibling, otherFile]) await writeFile(f, "x");
+  // The helper's hook ignores the transcript, so capture one that sees these values.
+  let configured: Options | undefined;
+  const runtime = new ClaudeRuntime({
+    executable: async () => "/nonexistent/claude",
+    query: ((params: { options: Options }) => {
+      configured = params.options;
+      return (async function* () {
+        yield { type: "result", subtype: "success", is_error: false };
+      })();
+    }) as unknown as NonNullable<
+      NonNullable<ConstructorParameters<typeof ClaudeRuntime>[0]>["query"]
+    >,
+    baseRoot: await directory(t, "cab-base-"),
+  });
+  t.after(() => runtime.stop());
+  await runtime.runTurn(
+    {
+      sessionId: null,
+      workspace,
+      prompt: () => ({ text: "Tidy the notes" }),
+      agent: { runtime: "claude" },
+      env: {},
+    },
+    recordingHooks().hooks,
+  );
+  const hook = configured?.hooks?.PreToolUse?.[0]?.hooks[0] as HookCallback;
+  const decide = async (
+    tool_name: string,
+    tool_input: unknown,
+    session: Record<string, unknown> = {
+      session_id: "sess",
+      transcript_path: transcript,
+    },
+  ) => {
+    const output = (await hook(
+      {
+        hook_event_name: "PreToolUse",
+        ...(session as { session_id: string; transcript_path: string }),
+        cwd: workspace,
+        tool_name,
+        tool_input,
+        tool_use_id: "t",
+      },
+      "t",
+      { signal: new AbortController().signal },
+    )) as { hookSpecificOutput?: { permissionDecision?: string } };
+    return output.hookSpecificOutput?.permissionDecision;
+  };
+
+  assert.equal(await decide("Read", { file_path: file }), undefined);
+  assert.equal(
+    await decide("Grep", { pattern: "x", path: results }),
+    undefined,
+  );
+  assert.equal(
+    await decide("Glob", { pattern: "*.txt", path: results }),
+    undefined,
+  );
+  assert.equal(
+    await decide("Write", { file_path: file, content: "y" }),
+    "deny",
+  );
+  assert.equal(
+    await decide("Edit", { file_path: file, old_string: "x", new_string: "y" }),
+    "deny",
+  );
+  assert.equal(await decide("Read", { file_path: sibling }), "deny");
+  assert.equal(await decide("Read", { file_path: otherFile }), "deny");
+
+  for (const session of [
+    { session_id: "sess" },
+    { session_id: "sess", transcript_path: "sess.jsonl" },
+    { session_id: "sess", transcript_path: 7 },
+    { session_id: "", transcript_path: join(projects, ".jsonl") },
+    { session_id: "..", transcript_path: join(projects, "...jsonl") },
+    {
+      session_id: "a/sess",
+      transcript_path: join(projects, "a", "sess.jsonl"),
+    },
+    { session_id: "sess", transcript_path: join(projects, "other.jsonl") },
+  ]) {
+    const path = session.transcript_path;
+    const read = join(
+      dirname(typeof path === "string" && isAbsolute(path) ? path : transcript),
+      session.session_id,
+      "tool-results",
+      "x.txt",
+    );
+    assert.equal(await decide("Read", { file_path: file }, session), "deny");
+    assert.equal(await decide("Read", { file_path: read }, session), "deny");
+  }
 });
