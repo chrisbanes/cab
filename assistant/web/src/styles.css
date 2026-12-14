@@ -177,6 +177,12 @@ p {
   flex: 1;
 }
 
+.shell:has(> .page.thread-workspace) {
+  /* The thread workspace fills the viewport and scrolls inside its panes. */
+  height: 100dvh;
+  grid-template-rows: minmax(0, 1fr);
+}
+
 .nav-link {
   display: flex;
   align-items: center;
@@ -231,5 +237,14 @@ p {
 
   .shell-nav ul {
     flex-direction: row;
+  }
+
+  .shell:has(> .page.thread-workspace) {
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+
+  /* Row 2 even when signed out, with no nav in row 1. */
+  .page.thread-workspace {
+    grid-row: 2;
   }
 }
