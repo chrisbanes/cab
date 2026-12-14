@@ -320,13 +320,15 @@ export function App() {
     <SignIn
       session={session}
       expired={expired}
+      // The address when the sign-in settles, not when it was sent: the operator may have moved.
       onSignedIn={(next) => {
         signedIn(next);
-        if (pathname === "/login") navigate("/today");
+        if (window.location.pathname === "/login") navigate("/today");
       }}
       onRefused={async () => {
         const next = await reload();
-        if (next?.authenticated && pathname === "/login") navigate("/today");
+        if (next?.authenticated && window.location.pathname === "/login")
+          navigate("/today");
       }}
     />
   ) : null;

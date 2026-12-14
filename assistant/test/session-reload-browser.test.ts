@@ -383,3 +383,65 @@ test("a refused sign-in whose re-read finds a new anonymous session lets the nex
   await a.locator("main.page h1").waitFor();
   assert.equal(logins, 2);
 });
+
+/** Shows the sign-in form at /threads, then moves to /login within the page, so Back returns. */
+async function loginAfterThreads(page: Page, web: { origin: string }) {
+  await page.goto(`${web.origin}/threads`);
+  await page.getByLabel("Password").waitFor();
+  // The form has no links, so the move to /login is made as an in-app link would make it.
+  await page.evaluate(() => {
+    window.history.pushState(null, "", "/login");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+  });
+}
+
+test("a refused sign-in whose re-read settles after the operator went back stays at that address", async (t, browser) => {
+  const f = await createFixture(t);
+  const web = await f.startWeb();
+  const context = await browser.newContext();
+  const a = await context.newPage();
+  a.setDefaultTimeout(5000);
+  await loginAfterThreads(a, web);
+  // Another tab signs in, so this tab's sign-in is refused and its re-read finds the session.
+  await signIn(await context.newPage(), web, "/login");
+  const reread = latch();
+  const rereadStarted = latch();
+  await a.route("**/api/session", async (route) => {
+    const response = await route.fetch();
+    rereadStarted.release();
+    await reread.released;
+    await route.fulfill({ response });
+  });
+  await a.getByLabel("Password").fill(web.password);
+  await a.getByRole("button", { name: "Sign in", exact: true }).click();
+  await rereadStarted.released;
+  await a.goBack();
+  assert.equal(new URL(a.url()).pathname, "/threads");
+  reread.release();
+  await a.locator("main.page h1").waitFor();
+  assert.equal(new URL(a.url()).pathname, "/threads");
+});
+
+test("a sign-in whose reply arrives after the operator went back stays at that address", async (t, browser) => {
+  const f = await createFixture(t);
+  const web = await f.startWeb();
+  const page = await browser.newPage();
+  page.setDefaultTimeout(5000);
+  await loginAfterThreads(page, web);
+  const reply = latch();
+  const replied = latch();
+  await page.route("**/api/login", async (route) => {
+    const response = await route.fetch();
+    replied.release();
+    await reply.released;
+    await route.fulfill({ response });
+  });
+  await page.getByLabel("Password").fill(web.password);
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await replied.released;
+  await page.goBack();
+  assert.equal(new URL(page.url()).pathname, "/threads");
+  reply.release();
+  await page.locator("main.page h1").waitFor();
+  assert.equal(new URL(page.url()).pathname, "/threads");
+});
