@@ -619,6 +619,8 @@ export class Runner {
         // a new task is started; a committed one that got no run starts at the next recovery.
         try {
           this.releaseClosed(result.superseded);
+          // Withdrawn decisions leave the alert schedule.
+          if (result.superseded.length) this.options.deadlineChanged?.();
           if (result.created) this.schedule(result.created);
         } catch {
           console.warn(

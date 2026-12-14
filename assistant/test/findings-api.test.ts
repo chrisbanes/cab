@@ -3,12 +3,15 @@ import { randomUUID } from "node:crypto";
 import { type TestContext, test } from "node:test";
 import {
   assistantInboxResponseSchema,
+  assistantPushSubscriptionResponseSchema,
   assistantThreadResponseSchema,
+  assistantTodayResponseSchema,
   assistantWatchResponseSchema,
 } from "../server/contracts.js";
 import { createdTaskCap } from "../server/origins.js";
 import {
   createFixture,
+  recordingPush,
   sessionClient,
   until,
   untilTaskWorkSettles,
@@ -36,10 +39,18 @@ const written = [
 /** A signed-in client on a service whose clock the test drives, with watch-run helpers. */
 async function setup(t: TestContext) {
   let now = start;
-  const f = await createFixture(t, { agent: { runtime: "claude" } }, () => now);
+  const push = recordingPush();
+  const f = await createFixture(
+    t,
+    { agent: { runtime: "claude" } },
+    () => now,
+    push.transport,
+  );
   let client = await sessionClient(await f.startWeb());
   const s = {
     f,
+    push,
+    now: () => now,
     advance: (ms: number) => {
       now += ms;
     },
@@ -141,6 +152,57 @@ async function setup(t: TestContext) {
       await until(() => f.runtime.turns === turns + 1);
       return { ...s.origin(turns + 1), turn: turns + 1, text: result.text };
     },
+    /** The agent in `turn` asks; the decision's id. */
+    ask(turn: number, args: Record<string, unknown>) {
+      const asked = f.runtime.ask(turn, args);
+      assert.equal(asked.success, true, asked.text);
+      return /decision ([0-9a-f-]{36})/.exec(asked.text)![1]!;
+    },
+    async decision(threadId: string, id: string) {
+      const found = (await s.readThread(threadId)).decisions.find(
+        (d) => d.id === id,
+      );
+      assert.ok(found);
+      return found;
+    },
+    /** Answers a decision through the API; the response status. */
+    async answer(threadId: string, id: string, text = "Yes") {
+      const { revision } = await s.decision(threadId, id);
+      return (
+        await s.post(`/decisions/${id}/answer`, {
+          expectedRevision: revision,
+          answers: { answer: { optionIds: [], text } },
+        })
+      ).status;
+    },
+    /** Every decision id Today lists, snoozed ones included. */
+    async today() {
+      const today = assistantTodayResponseSchema.parse(
+        await (await s.get("/today")).json(),
+      );
+      return [
+        ...today.decisions.map((d) => d.id),
+        ...today.snoozed.map((d) => d.decision.id),
+      ];
+    },
+    async subscribe() {
+      const response = await client.post(
+        `${api}/push/subscriptions`,
+        push.subscription(),
+      );
+      assert.equal(response.status, 200);
+      assert.equal(
+        assistantPushSubscriptionResponseSchema.parse(await response.json())
+          .subscription.active,
+        true,
+      );
+    },
+    taskState: (taskId: string) =>
+      (
+        f.db.prepare("SELECT state FROM tasks WHERE id = ?").get(taskId) as {
+          state: string;
+        }
+      ).state,
     /** Moves a task through the API, as the operator does. */
     async move(threadId: string, taskId: string, to: unknown) {
       const { context } = await s.readThread(threadId);
@@ -477,4 +539,206 @@ test("a failed write is refused without a write and the service keeps serving; a
     await until(
       () => !!s.f.db.prepare("SELECT 1 FROM runs WHERE taskId = ?").get(id),
     );
+});
+
+const iso = (at: number) => new Date(at).toISOString();
+
+test("a changed event replaces its earlier version: the open decision is withdrawn and no answer, snooze end or deadline revives it", async (t) => {
+  const s = await setup(t);
+  await s.subscribe();
+  const w = await s.watch();
+  const turn = await s.run(w.watchId);
+  const v1 = await s.file(turn, finding());
+  const d1 = s.ask(v1.turn, {
+    question: "Should I renew with the same insurer?",
+    // Beyond the next routine check, so it is not at risk while open.
+    deadline: iso(s.now() + 6 * hour),
+    preparationMinutes: 30,
+  });
+  // The earlier version's turn still waits on a native question.
+  const native = s.f.runtime.native(v1.turn, [
+    {
+      id: "cover",
+      header: "Cover",
+      question: "Keep the same cover?",
+      isOther: false,
+      isSecret: false as const,
+      options: [{ label: "Yes", description: "Renew as it is" }],
+    },
+  ]);
+  assert.equal(
+    (await s.post(`/decisions/${d1}/snooze`, { until: s.now() + hour })).status,
+    200,
+  );
+  assert.ok((await s.today()).includes(d1));
+
+  const v2 = await s.file(turn, finding({ change: "amended" }));
+  assert.equal(v2.threadId, v1.threadId);
+  assert.match(v2.text, /replacing this event's earlier version/);
+  assert.equal(s.taskState(v1.taskId), "cancelled");
+  assert.equal(s.taskState(v2.taskId), "open");
+  assert.ok((await native) instanceof Error);
+  assert.equal((await s.decision(v1.threadId, d1)).status, "withdrawn");
+  assert.ok(!(await s.today()).includes(d1));
+  assert.equal(await s.answer(v1.threadId, d1), 409);
+
+  // Past the snooze's end and the deadline, it stays withdrawn and never alerts.
+  s.advance(7 * hour);
+  await s.f.service.attention.evaluate();
+  assert.equal((await s.decision(v1.threadId, d1)).status, "withdrawn");
+  assert.ok(!(await s.today()).includes(d1));
+  assert.equal(s.push.sent.length, 0);
+  assert.equal(s.count("alerts"), 0);
+});
+
+test("an answered decision keeps its answers when its event changes; a successor's decisions follow the latest earlier one, and a version asking nothing withdraws without a new decision", async (t) => {
+  const s = await setup(t);
+  const w = await s.watch();
+  const turn = await s.run(w.watchId);
+  const v1 = await s.file(turn, finding());
+  const d1 = s.ask(v1.turn, {
+    question: "Should I renew with the same insurer?",
+  });
+  s.f.runtime.complete(v1.turn);
+  await untilTaskWorkSettles(s.f, v1.taskId);
+  const answerTurn = s.f.runtime.turns + 1;
+  assert.equal(await s.answer(v1.threadId, d1, "Yes, renew"), 200);
+  await until(() => s.f.runtime.turns === answerTurn);
+  await s.settle(answerTurn);
+
+  const v2 = await s.file(turn, finding({ change: "amended" }));
+  const answered = await s.decision(v1.threadId, d1);
+  assert.equal(answered.status, "answered");
+  assert.deepEqual(answered.answers, {
+    answer: { optionIds: [], text: "Yes, renew" },
+  });
+  assert.equal(answered.follows, undefined);
+  const d2 = s.ask(v2.turn, { question: "Should I accept the amended price?" });
+  assert.deepEqual((await s.decision(v2.threadId, d2)).follows, {
+    decisionId: d1,
+    threadId: v1.threadId,
+  });
+
+  // A version that asks nothing is a cancellation: d2 is withdrawn, nothing new is asked.
+  const v3 = await s.file(turn, finding({ change: "cancelled" }));
+  await s.settle(v3.turn, "The insurer withdrew the notice.");
+  const thread = await s.readThread(v1.threadId);
+  assert.deepEqual(
+    [v1, v2, v3].map((v) => s.taskState(v.taskId)),
+    ["cancelled", "cancelled", "open"],
+  );
+  assert.deepEqual(
+    thread.decisions.map((d) => [d.id, d.status]),
+    [
+      [d1, "answered"],
+      [d2, "withdrawn"],
+    ],
+  );
+  assert.deepEqual(
+    thread.decisions.map((d) => d.follows),
+    [undefined, { decisionId: d1, threadId: v1.threadId }],
+  );
+
+  // A fourth version's decision follows the nearest earlier one that asked: d2.
+  const v4 = await s.file(turn, finding({ change: "reissued" }));
+  const d4 = s.ask(v4.turn, {
+    question: "Should I renew at the reissued price?",
+  });
+  assert.deepEqual((await s.decision(v4.threadId, d4)).follows, {
+    decisionId: d2,
+    threadId: v1.threadId,
+  });
+});
+
+test("two events on one subject stay independent, and a changed event follows its earlier version to where the operator moved it", async (t) => {
+  const s = await setup(t);
+  const w = await s.watch();
+  const security = await s.thread("Account security");
+  await s.settle(security.turn, "Noted.");
+  const turn = await s.run(w.watchId);
+  const subjects = ["acct:bank-main"];
+  const a = await s.file(
+    turn,
+    finding({
+      subjects,
+      event: "sign-in-london",
+      title: "Check the London sign-in",
+    }),
+  );
+  const b = await s.file(
+    turn,
+    finding({
+      subjects,
+      event: "sign-in-paris",
+      title: "Check the Paris sign-in",
+    }),
+  );
+  assert.equal(b.threadId, a.threadId);
+  const da = s.ask(a.turn, { question: "Was the London sign-in you?" });
+  const db = s.ask(b.turn, { question: "Was the Paris sign-in you?" });
+  s.f.runtime.complete(a.turn);
+  s.f.runtime.complete(b.turn);
+  await untilTaskWorkSettles(s.f, a.taskId);
+  await untilTaskWorkSettles(s.f, b.taskId);
+  const answerTurn = s.f.runtime.turns + 1;
+  assert.equal(await s.answer(a.threadId, da), 200);
+  await until(() => s.f.runtime.turns === answerTurn);
+  await s.settle(answerTurn);
+  assert.equal((await s.decision(b.threadId, db)).status, "open");
+
+  // The operator moves the Paris sign-in; its new version follows it, and London's is left.
+  await s.move(b.threadId, b.taskId, { threadId: security.threadId });
+  const b2 = await s.file(
+    turn,
+    finding({ subjects, event: "sign-in-paris", change: "confirmed" }),
+  );
+  assert.equal(b2.threadId, security.threadId);
+  assert.equal((await s.decision(security.threadId, db)).status, "withdrawn");
+  assert.equal((await s.decision(a.threadId, da)).status, "answered");
+  assert.equal(s.taskState(a.taskId), "open");
+  // Replaying the change files nothing more.
+  const before = s.counts();
+  assert.match(
+    s.f.runtime.fileFinding(
+      turn,
+      finding({ subjects, event: "sign-in-paris", change: "confirmed" }),
+    ).text,
+    /already filed/,
+  );
+  assert.deepEqual(s.counts(), before);
+});
+
+test("a changed event across a restart, and its replay after the restart, give the same result", async (t) => {
+  const s = await setup(t);
+  const w = await s.watch();
+  const turn = await s.run(w.watchId);
+  const v1 = await s.file(turn, finding());
+  const d1 = s.ask(v1.turn, {
+    question: "Should I renew with the same insurer?",
+  });
+  s.f.runtime.complete(v1.turn);
+  await untilTaskWorkSettles(s.f, v1.taskId);
+  await s.settle(turn);
+
+  await s.restart();
+  const next = await s.run(w.watchId);
+  const v2 = await s.file(next, finding({ change: "amended" }));
+  assert.equal(v2.threadId, v1.threadId);
+  assert.equal((await s.decision(v1.threadId, d1)).status, "withdrawn");
+  await s.settle(v2.turn);
+  await s.settle(next);
+
+  await s.restart();
+  const later = await s.run(w.watchId);
+  const before = s.counts();
+  const replay = s.f.runtime.fileFinding(later, finding({ change: "amended" }));
+  assert.equal(
+    replay.text,
+    `This finding was already filed as task ${v2.taskId} in thread ${v1.threadId}; nothing changed.`,
+  );
+  // An older change after a newer one is not new either.
+  assert.match(s.f.runtime.fileFinding(later, finding()).text, /already filed/);
+  assert.deepEqual(s.counts(), before);
+  assert.equal(s.taskState(v2.taskId), "open");
+  assert.equal((await s.decision(v1.threadId, d1)).status, "withdrawn");
 });

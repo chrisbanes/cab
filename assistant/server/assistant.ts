@@ -786,12 +786,19 @@ export class Assistant {
         taskIds.map(async (id) => [id, await access.exclusions(id)] as const),
       ),
     );
+    const follows = new Map(
+      [...new Set(rows.map(({ row }) => row.taskId))].map((id) => [
+        id,
+        this.follows(id),
+      ]),
+    );
     const decisions = rows.map(({ row, status }) =>
       decision(
         row,
         this.shownQuestion(row, excluded.get(row.taskId)),
         status,
         clock,
+        follows.get(row.taskId),
       ),
     );
     const messages = stored.map((message) => {
@@ -1322,11 +1329,32 @@ export class Assistant {
           this.shownQuestion(row, excluded),
           decisionStatus(row, this.askable(row)),
           this.clock(),
+          this.follows(row.taskId),
         ),
       });
     } catch {
       throw new ApiError(503, "command-outcome-unknown");
     }
+  }
+
+  /**
+   * The decision a finding task's decisions replace: the latest one asked by the nearest earlier
+   * version of its event that asked any, in the thread its task is in now.
+   */
+  private follows(
+    taskId: string,
+  ): { decisionId: string; threadId: string } | undefined {
+    const row = this.db
+      .prepare(
+        `WITH RECURSIVE chain(taskId, depth) AS (
+          SELECT previousTaskId, 1 FROM task_findings WHERE taskId = ? AND previousTaskId IS NOT NULL
+          UNION ALL SELECT f.previousTaskId, c.depth + 1 FROM task_findings f JOIN chain c ON f.taskId = c.taskId
+            WHERE f.previousTaskId IS NOT NULL)
+        SELECT q.id AS decisionId, t.threadId FROM chain c JOIN questions q ON q.taskId = c.taskId
+          JOIN tasks t ON t.id = q.taskId ORDER BY c.depth, q.createdAt DESC, q.rowid DESC LIMIT 1`,
+      )
+      .get(taskId) as { decisionId: string; threadId: string } | undefined;
+    return row && { ...row };
   }
 
   /** The tasks watch occurrences started: routine work, kept out of Inbox activity and Today reading. */
@@ -1487,6 +1515,7 @@ function decision(
   shown: Shown,
   status: DecisionStatus,
   { now, checkIntervalMs }: Clock,
+  follows?: { decisionId: string; threadId: string },
 ): AssistantDecision {
   const first = shown.form?.questions[0];
   return {
@@ -1514,6 +1543,7 @@ function decision(
     deadline: row.deadline,
     preparationMinutes: Math.floor(row.preparationMs / 60_000),
     atRisk: status === "open" && atRisk(row, now, checkIntervalMs),
+    ...(follows ? { follows } : {}),
   };
 }
 

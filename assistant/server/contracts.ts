@@ -93,6 +93,11 @@ export const assistantDecisionSchema = z
     preparationMinutes: z.number().int().min(0).max(10080),
     /** Open, with a deadline the operator would miss before their next check. */
     atRisk: z.boolean(),
+    /**
+     * The decision this one replaces: the latest one an earlier version of the same finding
+     * event asked, where its task is now. Absent for any other decision.
+     */
+    follows: z.object({ decisionId: uuid, threadId: uuid }).strict().optional(),
   })
   .strict();
 export type AssistantDecision = z.infer<typeof assistantDecisionSchema>;
