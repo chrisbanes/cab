@@ -139,8 +139,31 @@ test("a run's created task starts in a new Inbox thread with its origin, replays
   assert.equal(s.count("threads"), 2);
   assert.equal(s.f.runtime.turns, turns);
 
+  // The same task's next run, carrying an answer, gets nothing from the created thread.
+  assert.equal(
+    s.f.runtime.ask(source.turn, { question: "Which week suits you?" }).success,
+    true,
+  );
+  s.f.runtime.reply(source.turn, "Which week suits you?");
+  const { decisions } = await s.readThread(source.threadId);
+  const answered = s.f.runtime.turns + 1;
+  assert.equal(
+    (
+      await s.post(`/decisions/${decisions[0]!.id}/answer`, {
+        expectedRevision: decisions[0]!.revision,
+        answers: { answer: { optionIds: [], text: "The second week" } },
+      })
+    ).status,
+    200,
+  );
+  await until(() => s.f.runtime.turns === answered);
+  assert.equal(s.origin(answered).taskId, source.taskId);
+  const answeredPrompt = s.f.runtime.prompts[answered - 1]!;
+  assert.match(answeredPrompt, /The second week/);
+  assert.doesNotMatch(answeredPrompt, /passport|visa rules/i);
+  s.f.runtime.reply(answered, "Planned.");
+
   // The same key from another run is a new call.
-  s.f.runtime.reply(source.turn, "Planned.");
   const follow = s.f.runtime.turns + 1;
   assert.equal(
     (
@@ -272,7 +295,20 @@ test("a created task whose title or brief holds a secret, or breaks the title ru
     brief: "Rotate vault-7731-alpha",
   });
   assert.equal(secret.success, false);
-  assert.match(secret.text, /secret/);
+  assert.match(secret.text, /holds a secret/);
+  // A pattern that spans the title and brief is caught in the text stored.
+  const spanning = s.f.runtime.createTask(source.turn, {
+    key: "rotate",
+    title: "Rotate the API token:",
+    brief: "Find the owner and ask them.",
+  });
+  assert.equal(spanning.success, false);
+  assert.match(spanning.text, /looks like one/);
+  // While the exclusions can't be prepared, nothing can be checked: try later.
+  await s.f.secret("x".repeat(64 * 1024 + 1));
+  const unchecked = s.f.runtime.createTask(source.turn, brief);
+  assert.equal(unchecked.success, false);
+  assert.match(unchecked.text, /can't be checked .* try again later/);
   const titled = s.f.runtime.createTask(source.turn, {
     ...brief,
     title: `Look at ${randomUUID()}`,

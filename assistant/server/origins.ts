@@ -3,7 +3,7 @@ import { z } from "zod";
 import { digest, insertTask, taskTitle } from "./assistant.js";
 import { type Database, transaction } from "./db.js";
 import { headlineProblems } from "./questions.js";
-import { intact } from "./redaction.js";
+import { intact, sanitizeText } from "./redaction.js";
 
 /** The most tasks agents may create under one root task, counting every generation. */
 export const createdTaskCap = 20;
@@ -63,6 +63,7 @@ export function createTask(
   // Not a UUID, so it never meets a client's command id.
   const commandId = `origin:${call.runId}:${key}`;
   const payloadHash = digest({ title, brief });
+  const text = `${title}\n\n${brief}`;
   return transaction(db, () => {
     const prior = db
       .prepare(
@@ -77,9 +78,17 @@ export function createTask(
         : refused(
             "This key already started a task with a different title or brief; use a new key for a new task.",
           );
-    // Fail closed: a secret, or text that can't be checked, never becomes a thread.
-    if (!intact({ title, brief }, call.excluded))
-      return refused("The title or brief holds a secret; leave it out.");
+    // Fail closed: a secret, or text that can't be checked, never becomes a thread. The
+    // joined text is checked too, so a pattern can't span the title and brief unseen.
+    const checked = call.excluded && sanitizeText(text, call.excluded);
+    if (checked === undefined)
+      return refused(
+        "The title and brief can't be checked for secrets right now; try again later.",
+      );
+    if (checked !== text || !intact({ title, brief }, call.excluded))
+      return refused(
+        "The title or brief holds a secret or something that looks like one: a private value, or text such as `token:`, `password=`, `api_key=`, `Authorization:`, `bearer …` or a URL with credentials. Leave it out.",
+      );
     const source = db
       .prepare(
         `SELECT t.threadId, t.state, o.watchId,
@@ -109,7 +118,7 @@ export function createTask(
     const taskId = insertTask(db, {
       threadId,
       // The first line is the thread's shown title.
-      text: `${title}\n\n${brief}`,
+      text,
       commandId,
       payloadHash,
       now: call.now,

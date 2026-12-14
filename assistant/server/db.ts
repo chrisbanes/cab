@@ -212,7 +212,8 @@ export const migrations: readonly string[] = [
     createdAt INTEGER NOT NULL
   );
   CREATE INDEX task_origins_root ON task_origins(rootTaskId);
-  CREATE INDEX task_origins_run ON task_origins(runId);`,
+  CREATE INDEX task_origins_source ON task_origins(sourceTaskId);
+  CREATE INDEX task_origins_watch ON task_origins(watchId);`,
 ];
 
 /** The newest schema this build writes. */

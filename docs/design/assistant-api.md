@@ -74,7 +74,7 @@ thread = {
   pinnedAt,                           // when the operator pinned it, or null
   watchGap?: { watchId, since },      // while a watch homed here has a persistent gap
   messages: [{ id, author: "operator" | "agent", text, createdAt, taskId, runId }],
-  tasks: [{ id, status, watchId?, runs: [{ id, status }] }],   // in the order their messages started them; watchId on a watch occurrence's task
+  tasks: [{ id, status, watchId?, origin?, runs: [{ id, status, created? }] }],   // in the order their messages started them; watchId on a watch occurrence's task; origin and created: see Created tasks
   decisions: [decision],              // oldest first, including answered, dismissed and withdrawn ones
   context: {
     wiki: { status: "not-configured" | "available" | "unavailable" },
@@ -206,7 +206,7 @@ watch = {
   createdAt, removedAt,
   gap,                                // { since } while active with a persistent gap, else null
   occurrences: [{ id, occurrenceAt, missedSlots, taskId, outcome, createdAt, finishedAt,
-    attempts: [{ state, createdAt, finishedAt }],  // every run of its task, oldest first
+    attempts: [{ state, createdAt, finishedAt, created? }],  // every run of its task, oldest first; created: see Created tasks
     recovered }],                     // newest first
   context: {
     wiki: { status },
@@ -586,8 +586,11 @@ stored as a request (`author: "operator"`) keyed by the command ID `origin:<runI
 the same run calling again with the same key, title and brief gets the same task and
 writes nothing; the same key with another title or brief is refused and writes nothing.
 The same key from another run is a new call. A call is refused, writing nothing, when the
-title or brief holds a current exclusion value or the exclusions cannot be prepared, when
-the calling task is no longer open, or when its root task already has 20 created tasks.
+title, the brief or the joined first message holds a current exclusion value or text
+redaction would change (such as `token:`, `password=`, `api_key=`, `Authorization:`,
+`bearer …` or a URL with credentials); when the exclusions cannot be prepared, with a
+separate refusal saying the text can't be checked now and to try again later; when the
+calling task is no longer open; or when its root task already has 20 created tasks.
 A task's root is the root of the task that created it, or that task itself when an agent
 did not create it; the count covers every generation and is read in the write's
 transaction, so it holds across restarts.
