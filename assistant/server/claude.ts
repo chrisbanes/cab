@@ -10,6 +10,7 @@ import {
 import { z } from "zod";
 import { literalPath, within } from "./context.js";
 import { resolveOnPath } from "./executable.js";
+import { fileFindingToolArgumentsSchema } from "./findings.js";
 import { createTaskToolArgumentsSchema } from "./origins.js";
 import {
   questionToolArgumentsSchema,
@@ -18,6 +19,7 @@ import {
 import {
   askQuestionTool,
   createTaskTool,
+  fileFindingTool,
   setDeadlineTool,
   type Runtime,
   type TurnHooks,
@@ -321,6 +323,12 @@ export class ClaudeRuntime implements Runtime {
                   createTaskTool.description,
                   createTaskToolArgumentsSchema.shape,
                   async (args) => toolResult(hooks.createTask(args)),
+                ),
+                tool(
+                  fileFindingTool.name,
+                  fileFindingTool.description,
+                  fileFindingToolArgumentsSchema.shape,
+                  async (args) => toolResult(hooks.fileFinding(args)),
                 ),
               ],
             }),

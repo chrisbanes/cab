@@ -133,6 +133,11 @@ export class FakeRuntime implements Runtime {
     return this.turn(turn).hooks.createTask(args);
   }
 
+  /** The agent calls `cab_file_finding` during the turn. */
+  fileFinding(turn: number, args: unknown) {
+    return this.turn(turn).hooks.fileFinding(args);
+  }
+
   /**
    * The runtime asks a native question during the turn; resolves with the delivered answer, or
    * the error that released the turn without one. Reusing `itemId` retransmits the request.
@@ -420,6 +425,7 @@ export function recordingHooks() {
     asked: [] as unknown[],
     deadlines: [] as unknown[],
     created: [] as unknown[],
+    filed: [] as unknown[],
     natives: [] as {
       itemId: string;
       answer: (a: StructuredQuestionAnswers) => void;
@@ -443,6 +449,10 @@ export function recordingHooks() {
     createTask: (args) => {
       recorded.created.push(args);
       return { text: "Task started.", success: true };
+    },
+    fileFinding: (args) => {
+      recorded.filed.push(args);
+      return { text: "Finding filed.", success: true };
     },
     native: ({ itemId }) =>
       new Promise((resolve, reject) =>
