@@ -20,7 +20,7 @@ const rnd = () => {
 };
 const pick = (a) => a[Math.floor(rnd() * a.length)];
 const id = (p) => {
-  const s = statSync(p);
+  const s = statSync(p, { bigint: true });
   return `${s.dev}:${s.ino}`;
 };
 const absent = (e) => e.code === "ENOENT";
