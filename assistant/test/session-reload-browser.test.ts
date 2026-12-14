@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { browserTest as test, signedInPage, until } from "./fixtures.js";
+import {
+  browserTest as test,
+  createFixture,
+  signedInPage,
+  signIn,
+  until,
+} from "./fixtures.js";
 
 /** A promise and the function that settles it, so a route can hold until the test says so. */
 function latch() {
@@ -86,4 +92,65 @@ test("concurrent 401s during a sign-out cause one session read, and a later sign
   );
   assert.equal(await page.getByLabel("Password").count(), 0);
   assert.equal(sessionReads.length, 2);
+});
+
+/** Two tabs of one browser, both showing the sign-in form; the second tab then signs in. */
+async function twoTabsOneSignedIn(
+  t: Parameters<typeof createFixture>[0],
+  browser: Parameters<typeof signedInPage>[1],
+) {
+  const f = await createFixture(t);
+  const web = await f.startWeb();
+  const context = await browser.newContext();
+  const a = await context.newPage();
+  const b = await context.newPage();
+  a.setDefaultTimeout(5000);
+  b.setDefaultTimeout(5000);
+  await a.goto(`${web.origin}/login`);
+  await a.getByLabel("Password").waitFor();
+  await signIn(b, web, "/login");
+  const logins: number[] = [];
+  a.on("request", (r) => {
+    if (r.url().endsWith("/api/login")) logins.push(1);
+  });
+  return { web, a, logins };
+}
+
+for (const [name, wrong] of [
+  [
+    "a correct password in a tab left open before another tab signed in succeeds on one attempt",
+    false,
+  ],
+  [
+    "a wrong password in a tab left open before another tab signed in still ends signed in, as the session is already authenticated",
+    true,
+  ],
+] as const) {
+  test(name, async (t, browser) => {
+    const { web, a, logins } = await twoTabsOneSignedIn(t, browser);
+    await a
+      .getByLabel("Password")
+      .fill(wrong ? "not-the-password" : web.password);
+    await a.getByRole("button", { name: "Sign in", exact: true }).click();
+    await a.locator("main.page h1").waitFor();
+    assert.equal(logins.length, 1);
+    await a.waitForURL("**/today");
+  });
+}
+
+test("a refused sign-in shows one generic error and the retry uses a fresh token", async (t, browser) => {
+  const f = await createFixture(t);
+  const web = await f.startWeb();
+  const page = await browser.newPage();
+  page.setDefaultTimeout(5000);
+  await page.goto(`${web.origin}/login`);
+  await page.getByLabel("Password").fill("not-the-password");
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await page
+    .getByRole("alert")
+    .getByText("Sign-in failed. Check the password and try again.")
+    .waitFor();
+  await page.getByLabel("Password").fill(web.password);
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await page.locator("main.page h1").waitFor();
 });
