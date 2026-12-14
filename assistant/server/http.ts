@@ -660,11 +660,10 @@ export class AssistantHttp {
     )
       return deny(403, "forbidden");
     if (route.kind === "read") {
-      writeJson(
-        response,
-        200,
-        await this.read(service, route.path, url.searchParams),
-      );
+      // The read can outlast the credential; check it again before replying.
+      const body = await this.read(service, route.path, url.searchParams);
+      if (!verify()) return deny(401, "credential-invalid");
+      writeJson(response, 200, body);
       return;
     }
     if (credential.scope !== "read-write")
@@ -740,11 +739,10 @@ export class AssistantHttp {
     if (route.kind !== "login" && !session?.authenticated)
       return deny(401, "unauthenticated");
     if (route.kind === "read") {
-      writeJson(
-        response,
-        200,
-        await this.read(service, route.path, url.searchParams),
-      );
+      // The read can outlast the session; check it again before replying.
+      const body = await this.read(service, route.path, url.searchParams);
+      if (!current(session)) return deny(401, "unauthenticated");
+      writeJson(response, 200, body);
       return;
     }
     if (
