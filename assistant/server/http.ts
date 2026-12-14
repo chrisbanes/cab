@@ -778,14 +778,9 @@ export class AssistantHttp {
     if (route.kind === "logout") {
       z.object({}).strict().parse(body);
       this.auth.logout(session.id);
-      writeJson(
-        response,
-        200,
-        { authenticated: false },
-        {
-          "set-cookie": `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0${secure ? "; Secure" : ""}`,
-        },
-      );
+      // The cookie stays: clearing it would also clear one a sign-in set while this request
+      // was in flight. A cookie naming the ended session authenticates nothing.
+      writeJson(response, 200, { authenticated: false });
       return;
     }
     if (route.kind === "start") {

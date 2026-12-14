@@ -255,3 +255,50 @@ test("a sign-out whose reply never arrives gives up and shows the sign-in form",
   await page.clock.fastForward(sessionRequestTimeoutMs);
   await page.getByLabel("Password").waitFor();
 });
+
+/** Pauses the page's timers before it loads, so polls never run and only the test makes calls. */
+async function pauseTimers(page: Page) {
+  const now = Date.now();
+  await page.clock.install({ time: now - 1000 });
+  await page.clock.pauseAt(now);
+}
+
+test("a sign-in made while a sign-out's reply is held stays signed in once that reply arrives", async (t, browser) => {
+  const f = await createFixture(t);
+  const web = await f.startWeb();
+  const page = await browser.newPage();
+  page.setDefaultTimeout(5000);
+  await pauseTimers(page);
+  await signIn(page, web, "/today");
+  const logoutDone = latch();
+  const logoutAnswer = latch();
+  // The sign-out reaches the server, but its answer is held back from the app.
+  await page.route("**/api/logout", async (route) => {
+    const response = await route.fetch();
+    logoutDone.release();
+    await logoutAnswer.released;
+    await route.fulfill({ response });
+  });
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await logoutDone.released;
+  // The ended session's next call is refused, which shows the sign-in form.
+  await page.getByRole("link", { name: "Threads" }).click();
+  await page.getByLabel("Password").fill(web.password);
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await page.locator("main.page h1").waitFor();
+  let sessionReads = 0;
+  page.on("request", (r) => {
+    if (r.url().endsWith("/api/session")) sessionReads++;
+  });
+  const replied = page.waitForResponse("**/api/logout");
+  logoutAnswer.release();
+  await replied;
+  // A later call succeeds with the newer sign-in, and the sign-out's reply read nothing again.
+  const called = page.waitForResponse(
+    (r) => r.url().includes("/api/assistant/v1/") && r.ok(),
+  );
+  await page.getByRole("link", { name: "Today" }).click();
+  await called;
+  assert.equal(sessionReads, 0);
+  assert.equal(await page.getByLabel("Password").count(), 0);
+});

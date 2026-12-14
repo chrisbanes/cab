@@ -416,6 +416,7 @@ export function App() {
             <Button
               variant="secondary"
               onClick={async () => {
+                const current = scope();
                 await bounded((signal) =>
                   fetch("/api/logout", {
                     method: "POST",
@@ -428,6 +429,8 @@ export function App() {
                     signal,
                   }),
                 ).catch(() => undefined);
+                // A sign-in made while the sign-out was pending is newer: it stays.
+                if (!current()) return;
                 generation.current++;
                 setKept(null);
                 setSession(null);
