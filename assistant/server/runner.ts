@@ -567,6 +567,7 @@ export class Runner {
             now: this.now(),
           });
         } catch {
+          console.warn("cab-assistant: a task could not be recorded");
           return {
             success: false,
             text: "Request refused. The task couldn't be recorded; try again later.",

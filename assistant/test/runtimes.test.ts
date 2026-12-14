@@ -648,6 +648,7 @@ on("response:22", () => {
   service.db.exec(
     "CREATE TEMP TRIGGER fail_origin BEFORE INSERT ON task_origins BEGIN SELECT RAISE(ABORT, 'disk full'); END",
   );
+  const warn = t.mock.method(console, "warn", () => {});
   service.start();
   const { response } = await service.assistant.start(
     { commandId: randomUUID(), text: "Plan the trip" },
@@ -661,6 +662,11 @@ on("response:22", () => {
           .prepare("SELECT state FROM runs WHERE taskId = ?")
           .get(taskId) as { state: string } | undefined
       )?.state === "done",
+  );
+  // One fixed warning, with no error text or arguments.
+  assert.deepEqual(
+    warn.mock.calls.map((c) => c.arguments),
+    [["cab-assistant: a task could not be recorded"]],
   );
   const replies = new Map(
     fake

@@ -579,3 +579,22 @@ test("only submitted text is checked, ill-formed text is refused, and a failed w
     () => !!s.f.db.prepare("SELECT 1 FROM runs WHERE taskId = ?").get(taskId),
   );
 });
+
+test("a run's created tasks are listed in call order even when the clock stepped back between them", async (t) => {
+  const s = await setup(t);
+  const source = await s.thread("Plan the Tokyo trip");
+  await s.create(source.turn, { ...brief, key: "first", title: "First task" });
+  s.advance(-hour);
+  await s.create(source.turn, {
+    ...brief,
+    key: "second",
+    title: "Second task",
+  });
+  s.advance(-hour);
+  await s.create(source.turn, { ...brief, key: "third", title: "Third task" });
+  const thread = await s.readThread(source.threadId);
+  assert.deepEqual(
+    thread.tasks[0]!.runs[0]!.created?.map((c) => c.title),
+    ["First task", "Second task", "Third task"],
+  );
+});
