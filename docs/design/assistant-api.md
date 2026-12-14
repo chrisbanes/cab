@@ -512,8 +512,12 @@ agent named by `agent` in `config.json` (Claude or Codex, with an optional model
 instructions) runs the task in its own workspace directory under the data directory.
 A task keeps the agent its session started on until it finishes; a change to `agent`
 applies to tasks started after it.
-Without a configured agent the task waits, and the thread shows it as `waiting`; it
-starts once an agent is configured and the service restarts.
+A started task with a stored agent continues on it. A new task without a configured
+agent, or any task while `config.json` is unreadable or invalid, waits, and the thread
+shows it as `waiting`. A new task starts once an agent is configured, and a task held by
+`config.json` once the file is valid again, when the service restarts and recovery
+schedules every open task; a started task then continues on its stored agent, configured
+or not.
 
 When a run of a thread's task completes, cab records one agent message holding the
 run's final agent text. A run replies at most once. A run in flight when the service

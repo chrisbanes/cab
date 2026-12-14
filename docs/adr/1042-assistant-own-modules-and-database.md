@@ -34,7 +34,8 @@ from the four changes below.
 
 1. **One configured agent.** The agent in the data directory's `config.json` (Claude or
    Codex, with an optional model and instructions) replaces the built-in project's
-   default profile. Without one, a task waits (`waiting`).
+   default profile. A started task with a stored agent continues on it; a new task, or any task while
+   `config.json` is unreadable or invalid, waits (`waiting`).
 2. **Exclusions are the agent's secrets.** Redaction excludes the secret values the
    assistant passes to its agent, from `config.json` (none by default), instead of a
    project's configured exclusions. Codex's commands see them; Claude's tool
