@@ -254,12 +254,13 @@ export function resolveReal(path: string): string {
   if (!path.startsWith("/")) throw new Error(`Not absolute: ${path}`);
   const fail = (code: string, at: string) =>
     Object.assign(new Error(`${code}: ${at}`), { code });
-  const todo = components(path);
+  // Names still to resolve, the next one last, so taking one and adding a target stay cheap.
+  const todo = components(path).reverse();
   let real: string[] = [];
   let directory = true;
   let links = 0;
   while (todo.length) {
-    const name = todo.shift()!;
+    const name = todo.pop()!;
     const at = `/${[...real, name].join("/")}`;
     if (!directory) throw fail("ENOTDIR", at);
     if (name === ".") continue;
@@ -272,7 +273,7 @@ export function resolveReal(path: string): string {
       if (++links > maxLinks) throw fail("ELOOP", at);
       const target = readlinkSync(at);
       if (target.startsWith("/")) real = [];
-      todo.unshift(...components(target));
+      todo.push(...components(target).reverse());
       continue;
     }
     real.push(name);
