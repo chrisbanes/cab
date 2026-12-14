@@ -128,7 +128,8 @@ still waiting for the answer. A decision is `withdrawn` when its task closes, it
 question is cancelled, or, for a native question, its turn ends, the runtime settles
 the request itself, or the service restarts; a withdrawn decision can be neither answered nor dismissed. Dismissal is
 final: a dismissed decision cannot be restored, a deliberate change (3) in
-[ADR-1042](../adr/1042-assistant-own-modules-and-database.md). An answer and a dismissal stay on
+[ADR-1042](../adr/1042-assistant-own-modules-and-database.md). A decision that is no
+longer open never becomes open again. An answer and a dismissal stay on
 record after the task closes.
 `question`, `form` and `answers` are exactly what the task's question read shows:
 `null` when the current exclusions cannot show them whole, or when the question cannot

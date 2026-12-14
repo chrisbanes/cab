@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import type { Page } from "playwright";
+import type { Page, Route } from "playwright";
 import {
   browserTest as test,
   type Fixture,
@@ -149,7 +149,8 @@ test("when a decision leaves Today, focus moves to the next, then the previous, 
 /** Answers a decision as another client would, through the same service API. */
 async function answerElsewhere(f: Fixture, id: string, text: string) {
   const assistant = f.service.assistant;
-  const revision = (await assistant.today(f.service.access())).decisions.find(
+  const { decisions, snoozed } = await assistant.today(f.service.access());
+  const revision = [...decisions, ...snoozed.map((s) => s.decision)].find(
     (d) => d.id === id,
   )?.revision;
   assert.ok(revision);
@@ -169,12 +170,15 @@ test("answering decisions another client already answered shows each accepted an
   const { f, page } = await signedInPage(t, browser);
   const [hotel, train, day] = await askedThree(f, page);
   assert.ok(hotel && train && day);
-  // Freshly opened, so Today's poll cannot refresh a stale card before its click.
-  await page.getByRole("link", { name: "Today" }).click();
+  // Polls held, so Today is read again only after each conflict.
+  await todayWithPollsHeld(page);
   const elsewhere = page.locator(".decision-elsewhere");
   const trainCard = page.locator(`#decision-${train}`);
   await trainCard.getByLabel("Answer").fill("The 9:15");
   await answerElsewhere(f, train, "The 7:40");
+  const refreshed = page.waitForResponse(
+    (r) => new URL(r.url()).pathname.endsWith("/today") && r.ok(),
+  );
   await trainCard.getByRole("button", { name: "Answer" }).click();
   await elsewhere
     .getByText("Already answered elsewhere: Q1 · The 7:40.")
@@ -185,6 +189,8 @@ test("answering decisions another client already answered shows each accepted an
     "answered",
   );
   assert.equal(await elsewhere.getByLabel("Answer").inputValue(), "The 7:40");
+  // Focus moves as soon as the reread lands; settle the next one only once the refresh has too.
+  await refreshed;
 
   // A second conflict shows that decision's own accepted answer, not the first one's.
   const dayCard = page.locator(`#decision-${day}`);
@@ -368,4 +374,222 @@ test("a question and option an agent names `constructor` and `other` render, set
   await settled.getByRole("heading", { name: "Which room?" }).waitFor();
   assert.equal(await settled.getAttribute("data-status"), "dismissed");
   assert.equal(await settled.getByLabel("Garden room").isChecked(), false);
+});
+
+/** Opens Today with its timers held, so Today is read again only when a test says. */
+async function todayWithPollsHeld(page: Page) {
+  // Paused before Today mounts, so a slow first read cannot let a poll start meanwhile.
+  const now = Date.now();
+  await page.clock.install({ time: now - 60_000 });
+  await page.clock.pauseAt(now);
+  await page.reload();
+  await page.getByRole("link", { name: "Today" }).click();
+  await page.locator(".decision-list > li").first().waitFor();
+}
+
+/** Fails every read of Today from now on. */
+const failToday = (page: Page) =>
+  page.route("**/today", (route) => route.abort());
+
+/** The next read of Today to fail; with polls held, the refresh a settlement asks for. */
+const todayFails = (page: Page) =>
+  page.waitForEvent("requestfailed", (r) =>
+    new URL(r.url()).pathname.endsWith("/today"),
+  );
+
+/** A gate a route waits at until released, and whether a request reached it. */
+function gate() {
+  let release!: () => void;
+  const opened = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const state = { held: false, release };
+  return {
+    state,
+    hold: async (route: Route) => {
+      state.held = true;
+      await opened;
+      await route.fallback();
+    },
+  };
+}
+
+const threadOf = (f: Fixture) =>
+  (f.db.prepare("SELECT threadId FROM tasks").get() as { threadId: string })
+    .threadId;
+
+test("a decision answered elsewhere shows once, with its accepted answer, even when Today's refresh fails", async (t, browser) => {
+  const { f, page } = await signedInPage(t, browser);
+  const [, train] = await askedThree(f, page);
+  assert.ok(train);
+  await todayWithPollsHeld(page);
+  const card = page.locator(`#decision-${train}`);
+  await card.getByLabel("Answer").fill("The 9:15");
+  await failToday(page);
+  await answerElsewhere(f, train, "The 7:40");
+  const refreshFailed = todayFails(page);
+  await card.getByRole("button", { name: "Answer" }).click();
+  await refreshFailed;
+  const elsewhere = page.locator(".decision-elsewhere");
+  await elsewhere
+    .getByText("Already answered elsewhere: Q1 · The 7:40.")
+    .waitFor();
+  assert.equal(await card.count(), 1);
+  assert.equal(await elsewhere.locator(`#decision-${train}`).count(), 1);
+  assert.equal(await card.getByLabel("Answer").inputValue(), "The 7:40");
+});
+
+test("a decision settled elsewhere at the revision Today listed still shows once", async (t, browser) => {
+  const { f, page } = await signedInPage(t, browser);
+  const [, train] = await askedThree(f, page);
+  assert.ok(train);
+  await todayWithPollsHeld(page);
+  const listed = (
+    await f.service.assistant.today(f.service.access())
+  ).decisions.find((d) => d.id === train)?.revision;
+  assert.ok(listed);
+  // The reread reports it settled, at the same revision the listing showed it open.
+  await page.route(`**/threads/${threadOf(f)}`, async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    for (const decision of body.thread.decisions)
+      if (decision.id === train) decision.revision = listed;
+    await route.fulfill({ response, json: body });
+  });
+  const card = page.locator(`#decision-${train}`);
+  await card.getByLabel("Answer").fill("The 9:15");
+  await failToday(page);
+  await answerElsewhere(f, train, "The 7:40");
+  const refreshFailed = todayFails(page);
+  await card.getByRole("button", { name: "Answer" }).click();
+  await refreshFailed;
+  const elsewhere = page.locator(".decision-elsewhere");
+  await elsewhere
+    .getByText("Already answered elsewhere: Q1 · The 7:40.")
+    .waitFor();
+  assert.equal(await card.count(), 1);
+  assert.equal(await elsewhere.locator(`#decision-${train}`).count(), 1);
+});
+
+test("a late reread after a conflict keeps another decision's unconfirmed answer and shows the conflicted one once", async (t, browser) => {
+  const { f, page } = await signedInPage(t, browser);
+  const [, train, day] = await askedThree(f, page);
+  assert.ok(train && day);
+  await todayWithPollsHeld(page);
+
+  // The day's answer cannot be confirmed, so its card holds it for Retry.
+  const dayCard = page.locator(`#decision-${day}`);
+  await dayCard.getByLabel("Answer").fill("Monday");
+  await page.route(`**/decisions/${day}/answer`, (route) => route.abort());
+  await dayCard.getByRole("button", { name: "Answer" }).click();
+  await dayCard.getByRole("button", { name: "Retry answer" }).waitFor();
+
+  // The train conflicts, and its reread of the thread waits at the gate.
+  const reread = gate();
+  await page.route(`**/threads/${threadOf(f)}`, reread.hold);
+  const trainCard = page.locator(`#decision-${train}`);
+  await trainCard.getByLabel("Answer").fill("The 9:15");
+  await answerElsewhere(f, train, "The 7:40");
+  await trainCard.getByRole("button", { name: "Answer" }).click();
+  await until(() => reread.state.held);
+
+  // A poll lands first: the refreshed listing no longer has the train.
+  const polled = page.waitForResponse(
+    (r) => new URL(r.url()).pathname.endsWith("/today") && r.ok(),
+  );
+  await page.clock.runFor(5000);
+  await polled;
+  await until(async () => (await trainCard.count()) === 0);
+  assert.equal(await dayCard.getByLabel("Answer").inputValue(), "Monday");
+
+  const refreshed = page.waitForResponse(
+    (r) => new URL(r.url()).pathname.endsWith("/today") && r.ok(),
+  );
+  reread.state.release();
+  await refreshed;
+  await page
+    .locator(".decision-elsewhere")
+    .getByText("Already answered elsewhere: Q1 · The 7:40.")
+    .waitFor();
+  assert.equal(await trainCard.count(), 1);
+  assert.equal(await dayCard.getByLabel("Answer").inputValue(), "Monday");
+  await dayCard.getByRole("button", { name: "Retry answer" }).waitFor();
+});
+
+test("a snoozed decision answered elsewhere leaves Snoozed when its earlier answer conflicts, even when Today's refresh fails", async (t, browser) => {
+  const { f, page } = await signedInPage(t, browser);
+  const [, train] = await askedThree(f, page);
+  assert.ok(train);
+  await todayWithPollsHeld(page);
+  const card = page.locator(`#decision-${train}`);
+  await card.getByLabel("Answer").fill("The 9:15");
+  const sent = gate();
+  await page.route(`**/decisions/${train}/answer`, sent.hold);
+  await card.getByRole("button", { name: "Answer" }).click();
+  await until(() => sent.state.held);
+
+  // Elsewhere, it is snoozed, a poll moves it to Snoozed, and then it is answered.
+  await f.service.assistant.snoozeDecision(
+    train,
+    { commandId: crypto.randomUUID(), until: Date.now() + 3_600_000 },
+    f.service.access(),
+    () => {},
+  );
+  const row = page
+    .getByRole("region", { name: "Snoozed" })
+    .locator(".snoozed-decision")
+    .filter({ hasText: "Which train" });
+  await page.clock.runFor(5000);
+  await row.waitFor();
+  await answerElsewhere(f, train, "The 7:40");
+
+  await failToday(page);
+  const refreshFailed = todayFails(page);
+  sent.state.release();
+  await refreshFailed;
+  await page
+    .locator(".decision-elsewhere")
+    .getByText("Already answered elsewhere: Q1 · The 7:40.")
+    .waitFor();
+  assert.equal(await row.count(), 0);
+  assert.equal(await page.locator(`#decision-${train}`).count(), 1);
+});
+
+test("a decision withdrawn elsewhere shows once, even when Today's refresh fails", async (t, browser) => {
+  const { f, page } = await signedInPage(t, browser);
+  await page.getByRole("link", { name: "New thread" }).click();
+  await page.getByLabel("Message").fill("Plan the trip");
+  await page.getByRole("button", { name: "Send" }).click();
+  await until(() => f.runtime.turns === 1);
+  // A native question is withdrawn when the turn that asked it ends.
+  void f.runtime.native(1, [
+    {
+      id: "seat",
+      header: "Seat",
+      question: "Window or aisle?",
+      isOther: false,
+      isSecret: false,
+      options: [{ label: "Window", description: "Sit by the window" }],
+    },
+  ]);
+  await until(
+    () => f.db.prepare("SELECT id FROM questions").get() !== undefined,
+  );
+  await todayWithPollsHeld(page);
+  const { id, taskId } = f.db
+    .prepare("SELECT id, taskId FROM questions")
+    .get() as { id: string; taskId: string };
+  await failToday(page);
+  f.runtime.reply(1, "Never mind the seat.");
+  await untilTaskWorkSettles(f, taskId);
+
+  const card = page.locator(`#decision-${id}`);
+  const refreshFailed = todayFails(page);
+  await card.getByRole("button", { name: "Dismiss" }).click();
+  await refreshFailed;
+  const elsewhere = page.locator(".decision-elsewhere");
+  await elsewhere.getByText("Already withdrawn elsewhere.").waitFor();
+  assert.equal(await card.count(), 1);
+  assert.equal(await elsewhere.locator(`#decision-${id}`).count(), 1);
+  await page.getByText("Nothing to decide.").waitFor();
 });
