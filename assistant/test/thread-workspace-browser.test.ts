@@ -1215,7 +1215,12 @@ test("a pin made after another takes focus alone, and never from where the opera
   await fourth.took;
   await search.focus();
   await page.keyboard.press("Tab");
-  const tabbed = await labels();
+  // The element itself, since two controls can share a label.
+  const tabbed = await page.evaluateHandle(() => document.activeElement);
+  assert.equal(
+    await tabbed.evaluate((element) => element === document.body),
+    false,
+  );
   fourth.release();
   await fourth.done;
   const unpinAgainB = pinned.getByRole("button", {
@@ -1224,7 +1229,10 @@ test("a pin made after another takes focus alone, and never from where the opera
   });
   await unpinAgainB.waitFor();
   await settled(unpinAgainB);
-  assert.equal(await labels(), tabbed);
+  assert.equal(
+    await tabbed.evaluate((element) => element === document.activeElement),
+    true,
+  );
   assert.doesNotMatch((await labels()) ?? "", /dentist/);
 });
 
