@@ -138,14 +138,28 @@ export function fileFinding(
       source,
       now: call.now,
     });
+    // The latest version's latest decision, or the one it replaced when it asked none. Fixed
+    // now, so a replaced version's still-running turn asking later never changes it.
+    const follows = latest
+      ? ((
+          db
+            .prepare(
+              `SELECT COALESCE(
+                (SELECT id FROM questions WHERE taskId = ?1 ORDER BY createdAt DESC, rowid DESC LIMIT 1),
+                (SELECT followsDecisionId FROM task_findings WHERE taskId = ?1)) AS id`,
+            )
+            .get(latest.taskId) as { id: string | null }
+        ).id ?? null)
+      : null;
     db.prepare(
-      "INSERT INTO task_findings (taskId, watchId, eventKey, changeKey, previousTaskId, createdAt) VALUES (?, ?, ?, ?, ?, ?)",
+      "INSERT INTO task_findings (taskId, watchId, eventKey, changeKey, previousTaskId, followsDecisionId, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?)",
     ).run(
       started.taskId,
       watchId,
       event,
       change,
       latest?.taskId ?? null,
+      follows,
       call.now,
     );
     const subject = db.prepare(

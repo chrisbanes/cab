@@ -727,15 +727,16 @@ nothing: no watch is copied and no context link is written, the result names onl
 and thread, and the finding task's runs see their own thread as any task there does.
 
 Each decision of a finding task whose event had an earlier version carries
-`follows: {decisionId, threadId}`: the latest decision asked by the nearest earlier version
-that asked any, and the thread that version's task is in now; it is absent otherwise. A
+`follows: {decisionId, threadId}`: the latest decision asked, by the time this version was
+filed, by the nearest earlier version that had asked any (a replaced version's turn asking
+later never changes it), and the thread that version's task is in now; it is absent otherwise. A
 version that asks nothing is how an event is cancelled. The web app shows it on the card as
 `Replaces an earlier decision`, linking to `/threads/{threadId}?decision={decisionId}`.
 
 A finding is meaningful when it raises a decision. An archived thread returns to the Inbox
 when a finding task now in it asked a decision that is not withdrawn after the thread was
-archived (one a replaced version's still-running turn asks is born withdrawn and never
-counts), until it is archived again, which sets `archivedAt` to now; a quiet finding, a replay or a version that
+archived (one a replaced version's still-running turn asks is born withdrawn, and a native
+question counts only while its turn waits on it), until it is archived again, which sets `archivedAt` to now; a quiet finding, a replay or a version that
 asks nothing leaves it archived. Watches keep running whether their home thread or a
 finding's thread is archived.
 

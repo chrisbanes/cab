@@ -237,6 +237,9 @@ export const migrations: readonly string[] = [
     changeKey TEXT NOT NULL,
     -- The event's latest finding when this one was filed; null for an event's first.
     previousTaskId TEXT REFERENCES tasks(id),
+    -- The decision this one's decisions replace, fixed when it was filed: the latest one the
+    -- nearest earlier version had asked by then; null when none had asked.
+    followsDecisionId TEXT REFERENCES questions(id),
     createdAt INTEGER NOT NULL,
     UNIQUE(watchId, eventKey, changeKey)
   );

@@ -833,3 +833,92 @@ test("an archived thread stays archived for quiet, replayed and withdrawing find
   assert.ok(!inbox.includes(first.threadId));
   assert.ok(!inbox.includes(w.homeThreadId));
 });
+
+test("a replaced version's late question never becomes the decision its successor replaces", async (t) => {
+  const s = await setup(t);
+  const w = await s.watch();
+  const turn = await s.run(w.watchId);
+  const v1 = await s.file(turn, finding());
+  const d1 = s.ask(v1.turn, {
+    question: "Should I renew with the same insurer?",
+  });
+  s.advance(1000);
+  const v2 = await s.file(turn, finding({ change: "amended" }));
+  const d2 = s.ask(v2.turn, { question: "Should I accept the amended price?" });
+  s.advance(1000);
+  // v1's turn is still running after its task was replaced, and asks again.
+  const d3 = s.ask(v1.turn, { question: "Should I pay by card?" });
+  assert.equal((await s.decision(v1.threadId, d3)).status, "withdrawn");
+  assert.deepEqual((await s.decision(v2.threadId, d2)).follows, {
+    decisionId: d1,
+    threadId: v1.threadId,
+  });
+});
+
+test("a finding's native question brings an archived thread back only while its turn waits on it", async (t) => {
+  const s = await setup(t);
+  const w = await s.watch();
+  const turn = await s.run(w.watchId);
+  const first = await s.file(turn, finding());
+  await s.settle(first.turn);
+  s.advance(60_000);
+  assert.equal(
+    (await s.post(`/threads/${first.threadId}/archive`, {})).status,
+    200,
+  );
+  s.advance(60_000);
+  const asking = await s.file(turn, finding({ event: "direct-debit" }));
+  assert.equal(asking.threadId, first.threadId);
+  const native = s.f.runtime.native(asking.turn, [
+    {
+      id: "debit",
+      header: "Debit",
+      question: "Keep paying by direct debit?",
+      isOther: false,
+      isSecret: false as const,
+      options: [{ label: "Yes", description: "Keep the direct debit" }],
+    },
+  ]);
+  assert.ok((await s.inbox()).includes(first.threadId));
+
+  // The turn ends without an answer: the question is withdrawn and the thread is archived again.
+  s.f.runtime.complete(asking.turn);
+  await untilTaskWorkSettles(s.f, asking.taskId);
+  assert.ok((await native) instanceof Error);
+  const { decisions } = await s.readThread(first.threadId);
+  assert.deepEqual(
+    decisions.map((d) => d.status),
+    ["withdrawn"],
+  );
+  assert.ok(!(await s.inbox()).includes(first.threadId));
+  // After a restart, the stored question still counts for nothing.
+  await s.restart();
+  assert.ok(!(await s.inbox()).includes(first.threadId));
+});
+
+test("a replacement whose write fails leaves the earlier version and its decision open, and a retry replaces it", async (t) => {
+  const s = await setup(t);
+  const w = await s.watch();
+  const turn = await s.run(w.watchId);
+  const v1 = await s.file(turn, finding());
+  const d1 = s.ask(v1.turn, {
+    question: "Should I renew with the same insurer?",
+  });
+  s.f.db.exec(
+    "CREATE TEMP TRIGGER fail_subject BEFORE INSERT ON finding_subjects BEGIN SELECT RAISE(ABORT, 'disk full'); END",
+  );
+  const before = s.counts();
+  const failed = s.f.runtime.fileFinding(turn, finding({ change: "amended" }));
+  assert.equal(failed.success, false);
+  assert.match(failed.text, /couldn't be recorded; try again later/);
+  assert.deepEqual(s.counts(), before);
+  assert.equal(s.taskState(v1.taskId), "open");
+  assert.equal((await s.decision(v1.threadId, d1)).status, "open");
+  assert.ok((await s.today()).includes(d1));
+
+  s.f.db.exec("DROP TRIGGER fail_subject");
+  const v2 = await s.file(turn, finding({ change: "amended" }));
+  assert.equal(v2.threadId, v1.threadId);
+  assert.equal(s.taskState(v1.taskId), "cancelled");
+  assert.equal((await s.decision(v1.threadId, d1)).status, "withdrawn");
+});

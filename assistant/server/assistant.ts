@@ -500,9 +500,14 @@ export class Assistant {
           const gap = this.options.watchGaps?.().get(threadId);
           this.db
             .prepare(
-              `UPDATE threads SET archivedAt = CASE WHEN ? THEN CASE WHEN archivedAt IS NULL OR archivedAt < MAX(?, COALESCE(${findingAskedAt("threads.id")}, -1)) THEN ? ELSE archivedAt END END WHERE id = ?`,
+              "UPDATE threads SET archivedAt = CASE WHEN ? THEN CASE WHEN archivedAt IS NULL OR archivedAt < ? THEN ? ELSE archivedAt END END WHERE id = ?",
             )
-            .run(action === "archive" ? 1 : 0, gap?.since ?? -1, now, threadId);
+            .run(
+              action === "archive" ? 1 : 0,
+              Math.max(gap?.since ?? -1, this.findingAskedAt(threadId) ?? -1),
+              now,
+              threadId,
+            );
         }
         return {};
       },
@@ -1340,20 +1345,17 @@ export class Assistant {
   }
 
   /**
-   * The decision a finding task's decisions replace: the latest one asked by the nearest earlier
-   * version of its event that asked any, in the thread its task is in now.
+   * The decision a finding task's decisions replace, as recorded when it was filed, in the
+   * thread its task is in now.
    */
   private follows(
     taskId: string,
   ): { decisionId: string; threadId: string } | undefined {
     const row = this.db
       .prepare(
-        `WITH RECURSIVE chain(taskId, depth) AS (
-          SELECT previousTaskId, 1 FROM task_findings WHERE taskId = ? AND previousTaskId IS NOT NULL
-          UNION ALL SELECT f.previousTaskId, c.depth + 1 FROM task_findings f JOIN chain c ON f.taskId = c.taskId
-            WHERE f.previousTaskId IS NOT NULL)
-        SELECT q.id AS decisionId, t.threadId FROM chain c JOIN questions q ON q.taskId = c.taskId
-          JOIN tasks t ON t.id = q.taskId ORDER BY c.depth, q.createdAt DESC, q.rowid DESC LIMIT 1`,
+        `SELECT q.id AS decisionId, t.threadId FROM task_findings f
+          JOIN questions q ON q.id = f.followsDecisionId JOIN tasks t ON t.id = q.taskId
+          WHERE f.taskId = ?`,
       )
       .get(taskId) as { decisionId: string; threadId: string } | undefined;
     return row && { ...row };
@@ -1386,21 +1388,48 @@ export class Assistant {
     const ids = (
       this.db
         .prepare(
-          `SELECT th.id, th.archivedAt, th.snoozedUntil, ${findingAskedAt("th.id")} AS findingAskedAt
-          FROM threads th ORDER BY th.createdAt, th.rowid`,
+          "SELECT id, archivedAt, snoozedUntil FROM threads ORDER BY createdAt, rowid",
         )
         .all() as {
         id: string;
         archivedAt: number | null;
         snoozedUntil: number | null;
-        findingAskedAt: number | null;
       }[]
     )
-      .filter(keep)
+      .filter((row) =>
+        keep({ ...row, findingAskedAt: this.findingAskedAt(row.id) }),
+      )
       .map((row) => row.id);
     return (
       await Promise.all(ids.map((id) => this.read(id, access, clock)))
     ).map((response) => response.thread);
+  }
+
+  /**
+   * When a finding task now in the thread last asked a decision that is not withdrawn, as the
+   * thread read shows it (a native one only while its turn waits), or null if none has: a later
+   * one than the thread's archive brings it back to the Inbox. A replaced version's turn can
+   * still ask after its task closed; that one never counts.
+   */
+  private findingAskedAt(threadId: string): number | null {
+    const findings = new Set(
+      (
+        this.db
+          .prepare(
+            "SELECT f.taskId FROM task_findings f JOIN tasks t ON t.id = f.taskId WHERE t.threadId = ?",
+          )
+          .all(threadId) as { taskId: string }[]
+      ).map((row) => row.taskId),
+    );
+    if (!findings.size) return null;
+    const asked = this.questionRows("t.threadId = ?", threadId)
+      .filter(
+        (row) =>
+          findings.has(row.taskId) &&
+          decisionStatus(row, this.askable(row)) !== "withdrawn",
+      )
+      .map((row) => row.createdAt);
+    return asked.length ? Math.max(...asked) : null;
   }
 
   /** A task with its runs; `asking` is whether it has an open decision. */
@@ -1513,17 +1542,6 @@ export class Assistant {
       ? { source: row.kind, form, answers }
       : withheld;
   }
-}
-
-/**
- * When a finding task now in the thread `thread` (an SQL expression) last asked a decision that
- * is not withdrawn, or null if none has: a later one than the thread's archive brings it back to
- * the Inbox. A replaced version's turn can still ask after its task closed; that one never counts.
- */
-function findingAskedAt(thread: string): string {
-  return `(SELECT MAX(q.createdAt) FROM questions q JOIN tasks t ON t.id = q.taskId
-    JOIN task_findings f ON f.taskId = t.id WHERE t.threadId = ${thread}
-      AND (q.status = 'answered' OR q.dismissedAt IS NOT NULL OR (q.status = 'open' AND t.state = 'open')))`;
 }
 
 /** A decision as shown: the question's redacted form and answers, the row's disposition. */
