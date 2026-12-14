@@ -307,11 +307,7 @@ export function ThreadView({
   if (!thread)
     return (
       <>
-        <ResourceStatus
-          state={state}
-          retry={() => void refresh()}
-          label="Thread messages"
-        />
+        <ResourceStatus state={state} retry={reread} label="Thread messages" />
         {followUp}
       </>
     );
@@ -366,11 +362,7 @@ export function ThreadView({
   return (
     <>
       {state.error && (
-        <ResourceStatus
-          state={state}
-          retry={() => void refresh()}
-          label="Thread messages"
-        />
+        <ResourceStatus state={state} retry={reread} label="Thread messages" />
       )}
       <section className="thread-attention" aria-label="Thread attention">
         {(thread.archivedAt !== null || thread.snoozedUntil !== null) && (
