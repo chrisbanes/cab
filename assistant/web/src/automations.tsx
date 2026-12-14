@@ -484,6 +484,9 @@ export function WatchDetail({
   const [base, setBase] = useState<number | null>(null);
   // After a refused save, the next read pins the draft to the revision it shows.
   const [pinAfter, setPinAfter] = useState<typeof state.data>(null);
+  // The latest shown read, so a refused save pins after the read that follows it, not a poll's.
+  const shown = useRef(state.data);
+  shown.current = state.data;
   const confirm = useRef<HTMLDialogElement>(null);
   const removeButton = useRef<HTMLButtonElement>(null);
   const watch = state.data?.watch;
@@ -582,7 +585,7 @@ export function WatchDetail({
                 } catch (error) {
                   // The notice shows the latest; a second Save then overwrites only that.
                   if (error instanceof ClientError && error.code === "conflict")
-                    setPinAfter(state.data);
+                    setPinAfter(shown.current);
                   throw error;
                 }
               }, "Couldn't save.")

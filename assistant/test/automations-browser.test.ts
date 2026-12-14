@@ -325,6 +325,74 @@ test("an edit started before the watch changed elsewhere is refused on save and 
   await until(() => stored() === "Check the backups and restore one");
 });
 
+test("a save refused after a poll landed while it was sent pins the draft to the refusal's read", async (t, browser) => {
+  const { f, web, page } = await signedInPage(t, browser);
+  const home = await start(f, "Watch the renewals");
+  const { response } = await f.service.watches.create(
+    {
+      commandId: randomUUID(),
+      homeThreadId: home,
+      instruction: "Check the renewals",
+      intervalMinutes: 60,
+    },
+    f.service.access(),
+    () => {},
+  );
+  const id = response.watch.id;
+  await page.clock.install();
+  await page.goto(`${web.origin}/automations/${id}`);
+  const instruction = page.getByLabel("Instruction");
+  await instruction.fill("Check the renewals due this week");
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let arrived = () => {};
+  const sent = new Promise<void>((resolve) => {
+    arrived = resolve;
+  });
+  let hold = true;
+  await page.route(`**/api/assistant/v1/watches/${id}`, async (route) => {
+    if (route.request().method() !== "POST" || !hold) return route.continue();
+    hold = false;
+    arrived();
+    await held;
+    await route.continue();
+  });
+  await page.getByRole("button", { name: "Save" }).click();
+  await sent;
+  // A poll lands while the save waits; the watch then changes elsewhere.
+  const polled = page.waitForResponse(
+    (r) => r.url().endsWith(`/watches/${id}`) && r.request().method() === "GET",
+  );
+  await page.clock.runFor(5000);
+  await polled;
+  await f.service.watches.update(
+    id,
+    {
+      commandId: randomUUID(),
+      revision: response.watch.revision,
+      instruction: "Check the overdue renewals",
+    },
+    f.service.access(),
+    () => {},
+  );
+  release();
+  await page.getByText("Couldn't save. It changed meanwhile").waitFor();
+  await page
+    .getByRole("region", { name: "Watch" })
+    .getByText("Check the overdue renewals")
+    .waitFor();
+  const stored = () =>
+    (
+      f.db.prepare("SELECT instruction FROM watches").get() as {
+        instruction: string;
+      }
+    ).instruction;
+  await page.getByRole("button", { name: "Save" }).click();
+  await until(() => stored() === "Check the renewals due this week");
+});
+
 test("a pause replayed after a change made elsewhere leaves a typed edit to be refused on save", async (t, browser) => {
   const { f, web, page } = await signedInPage(t, browser);
   const home = await start(f, "Watch the invoices");
