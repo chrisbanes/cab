@@ -8,6 +8,7 @@ import {
   assistantMessageLimit,
   type Session,
   watchIntervalLimits,
+  watchQuietStreakLimit,
 } from "../../server/contracts.js";
 import { ClientError } from "./api.js";
 import type { AssistantClient } from "./assistant-api.js";
@@ -72,6 +73,79 @@ const instructionLine = (watch: AssistantWatch) =>
 
 const when = (at: number) => new Date(at).toLocaleString();
 
+/** How long something ran, rounded to seconds, minutes, or hours and minutes. */
+function durationLabel(ms: number): string {
+  if (ms < 60_000) return `${Math.round(ms / 1000)} s`;
+  const minutes = Math.round(ms / 60_000);
+  return minutes < 60
+    ? `${minutes} min`
+    : `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
+}
+
+/** The newest run with an outcome and the quiet streak, as the list and a watch show them. */
+function LastRun({ health }: { health: AssistantWatch["health"] }) {
+  if (!health.lastRun) return <span className="muted">No finished runs</span>;
+  const outcome = outcomeLabels[health.lastRun.outcome];
+  return (
+    <>
+      <StatusBadge tone={outcome.tone}>
+        Last run: {outcome.label}, {when(health.lastRun.at)}
+      </StatusBadge>
+      {health.quietStreak > 0 && (
+        <span className="muted">
+          {health.quietStreak === 1
+            ? "1 quiet run in a row"
+            : `${health.quietStreak === watchQuietStreakLimit ? `${watchQuietStreakLimit}+` : health.quietStreak} quiet runs in a row`}
+        </span>
+      )}
+    </>
+  );
+}
+
+const healthRows: [
+  string,
+  (w: AssistantWatch["health"]["windows"][number]) => string,
+][] = [
+  ["Runs", (w) => `${w.checks}`],
+  ["Decisions raised", (w) => `${w.decisions.raised}`],
+  ["Answered", (w) => `${w.decisions.answered}`],
+  ["Dismissed", (w) => `${w.decisions.dismissed}`],
+  ["Snoozed", (w) => `${w.decisions.snoozed}`],
+  ["Unanswered", (w) => `${w.decisions.unanswered}`],
+  ["Run time", (w) => durationLabel(w.runTimeMs)],
+];
+
+/** How much a watch ran and what it asked over the last 14 and 30 days. */
+function WatchHealth({ health }: { health: AssistantWatch["health"] }) {
+  return (
+    <section className="watch-runs" aria-labelledby="watch-health">
+      <h2 id="watch-health">Recent activity</h2>
+      <table className="watch-health metadata">
+        <thead>
+          <tr>
+            <td />
+            {health.windows.map((w) => (
+              <th key={w.days} scope="col">
+                Last {w.days} days
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {healthRows.map(([label, value]) => (
+            <tr key={label}>
+              <th scope="row">{label}</th>
+              {health.windows.map((w) => (
+                <td key={w.days}>{value(w)}</td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </section>
+  );
+}
+
 /** The badge a watch in a persistent gap carries: it has not succeeded for several runs. */
 function GapBadge({ since }: { since: number }) {
   return (
@@ -119,7 +193,6 @@ export function Automations({
   return (
     <ul className="thread-rows watch-rows" aria-label="Watches">
       {state.data.watches.map((watch) => {
-        const last = watch.occurrences[0];
         const status = stateLabels[watch.state];
         return (
           <li key={watch.id} className="watch-row">
@@ -134,13 +207,7 @@ export function Automations({
               {watch.nextDueAt !== null && (
                 <span className="muted">Next run {when(watch.nextDueAt)}</span>
               )}
-              {last ? (
-                <StatusBadge tone={outcomeLabels[last.outcome].tone}>
-                  Last run: {outcomeLabels[last.outcome].label}
-                </StatusBadge>
-              ) : (
-                <span className="muted">No runs yet</span>
-              )}
+              <LastRun health={watch.health} />
               {watch.gap && <GapBadge since={watch.gap.since} />}
               <span className="muted">{createdByLabel(watch)}</span>
             </p>
@@ -542,6 +609,7 @@ export function WatchDetail({
           {watch.nextDueAt !== null && (
             <span className="muted">Next run {when(watch.nextDueAt)}</span>
           )}
+          <LastRun health={watch.health} />
           <span className="muted">{createdByLabel(watch)}</span>
         </p>
         <p className="metadata muted">
@@ -661,6 +729,7 @@ export function WatchDetail({
           </dialog>
         </section>
       )}
+      <WatchHealth health={watch.health} />
       <WatchRuns
         watch={watch}
         busy={command.busy}
@@ -848,6 +917,18 @@ function WatchRuns({
                   {o.attempts.length > 1 && (
                     <span className="muted">
                       {`${o.attempts.length} attempts, ${o.attempts.filter((a) => a.state === "failed").length} failed`}
+                    </span>
+                  )}
+                  {o.attempts.some((a) => a.durationMs !== null) && (
+                    <span className="muted">
+                      Took{" "}
+                      {o.attempts
+                        .flatMap((a) =>
+                          a.durationMs === null
+                            ? []
+                            : [durationLabel(a.durationMs)],
+                        )
+                        .join(", ")}
                     </span>
                   )}
                   {o.missedSlots > 0 && (

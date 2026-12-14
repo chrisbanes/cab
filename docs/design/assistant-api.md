@@ -211,8 +211,14 @@ watch = {
   nextDueAt,                          // when it next runs; null unless active
   createdAt, removedAt,
   gap,                                // { since } while active with a persistent gap, else null
+  health: {                           // see Health
+    lastRun: { occurrenceId, outcome: "quiet" | "failed" | "cancelled", at } | null,
+    quietStreak,
+    windows: [{ days: 14 | 30, checks, quiet, failed, cancelled, pending,
+      decisions: { raised, answered, dismissed, snoozed, unanswered }, runTimeMs }],
+  },
   occurrences: [{ id, occurrenceAt, missedSlots, taskId, outcome, createdAt, finishedAt,
-    attempts: [{ state, createdAt, finishedAt, created? }],  // every run of its task, oldest first; created: see Created tasks
+    attempts: [{ state, createdAt, finishedAt, durationMs, created? }],  // every run of its task, oldest first; created: see Created tasks
     recovered }],                     // newest first
   context: {
     wiki: { status },
@@ -254,9 +260,26 @@ once its task is, `failed` when its latest run failed, `quiet` once its latest r
 `done` and its task closed, and `pending` otherwise, including while a decision it asked
 is open. A watch's question is a decision like any other and follows Today's rules.
 `attempts` lists every run of the occurrence's task, so an earlier attempt stays listed
-whatever its latest run did. `recovered` marks a quiet occurrence whose nearest older occurrence
+whatever its latest run did. An attempt's `durationMs` is from when its prompt was handed to
+the agent to when it finished, never below 0; it is null until both happened, so an attempt that failed
+before its prompt was handed over has none. `recovered` marks a quiet occurrence whose nearest older occurrence
 that was quiet or unsuccessful (see Gaps) was unsuccessful; it is fixed when the occurrence
 settles quiet, and later events never change it.
+
+**Health.** `health` is derived on every read from all the watch's occurrences, in a list as in
+a watch's own read, whatever the occurrences shown. `lastRun` is the newest occurrence with an
+outcome other than `pending` among the latest 1000, and `at` is when its latest run finished,
+or when it was cancelled; it is null while none of them has an outcome. `quietStreak` counts, from that
+occurrence back and skipping pending ones, the consecutive `quiet` occurrences that raised no
+decision and created no task; it stops at the first that failed, was cancelled, or was quiet
+but raised a decision or created a task. It counts over the latest 1000 occurrences, so it
+saturates at 1000. `windows` holds the last 14 and the last 30 days,
+rolling back from the read. In each, `checks` counts the occurrences whose `occurrenceAt` falls
+in it, and `quiet`, `failed`, `cancelled` and `pending` split them by `outcome`. `runTimeMs`
+sums `durationMs` over their attempts. `decisions` counts the decisions raised in the window
+by the watch's occurrence tasks and by the tasks their runs created: `answered`, `dismissed`,
+`snoozed` (with a snooze recorded, current or past, that was not ended) and `unanswered` (raised less answered
+and dismissed).
 
 **Gaps.** An occurrence is unsuccessful when its latest run failed, or when it is still
 pending one interval (the watch's interval when the occurrence started) after it started.
@@ -309,8 +332,9 @@ is `404 not-found`, revoking one the thread already revoked is `409 conflict`, a
 `409 conflict` on a removed watch.
 
 The web app's Automations page lists each watch with its state, schedule, next run, last
-outcome, gap and creator, and opens it to edit, pause, resume or remove it (after a
-confirmation that states removal is final and history is kept), see and cancel its runs,
+run and quiet streak, gap and creator, and opens it to edit, pause, resume or remove it (after a
+confirmation that states removal is final and history is kept), see its runs, decisions and
+run time over the last 14 and 30 days, see each run's attempt durations and cancel its runs,
 open each in its home thread, add or remove its own threads, and remove or restore, for this
 watch only, each thread its home thread keeps. Watch this thread, on the
 thread page, creates a watch homed there. The thread page numbers only the thread's own

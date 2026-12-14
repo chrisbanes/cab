@@ -349,6 +349,22 @@
   gap: var(--space-8);
 }
 
+.watch-health {
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+.watch-health th,
+.watch-health td {
+  padding: var(--space-4) var(--space-12) var(--space-4) 0;
+  text-align: left;
+}
+
+.watch-health th[scope="row"] {
+  font-weight: normal;
+  color: var(--muted-foreground);
+}
+
 .watch-instruction {
   white-space: pre-wrap;
   overflow-wrap: anywhere;

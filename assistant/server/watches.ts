@@ -24,6 +24,7 @@ import {
   assistantWatchRemoveSchema,
   assistantWatchResponseSchema,
   assistantWatchUpdateSchema,
+  watchQuietStreakLimit,
 } from "./contracts.js";
 import { inheritedLinks, watchLinks, watchTargets } from "./context.js";
 import { type Database, transaction } from "./db.js";
@@ -36,6 +37,9 @@ const tickEveryMs = 30_000;
 const gapAfter = 3;
 /** A watch list shows each watch's latest occurrences only. */
 const listedOccurrences = 10;
+/** The rolling windows a watch's health is counted over, in days. */
+const healthWindows = [14, 30] as const;
+const day = 24 * 60 * 60_000;
 
 interface WatchRow {
   id: string;
@@ -795,7 +799,8 @@ export class Watches {
     const created = createdByRun(this.db, "watchId", row.id);
     const runs = this.db
       .prepare(
-        `SELECT r.taskId, r.id, r.state, r.createdAt, r.finishedAt FROM runs r
+        `SELECT r.taskId, r.id, r.state, r.createdAt, r.finishedAt,
+          MAX(0, r.finishedAt - r.dispatchedAt) AS durationMs FROM runs r
           JOIN watch_occurrences o ON o.taskId = r.taskId
           WHERE o.watchId = ? AND o.occurrenceAt >= ? ORDER BY r.rowid`,
       )
@@ -848,6 +853,7 @@ export class Watches {
         row.state === "active" && row.gapSince !== null
           ? { since: row.gapSince }
           : null,
+      health: this.health(row.id),
       occurrences: occurrences.map((o) => ({
         id: o.id,
         occurrenceAt: o.occurrenceAt,
@@ -862,6 +868,95 @@ export class Watches {
         attempts: attempts.get(o.taskId) ?? [],
         recovered: o.recovered === 1,
       })),
+    };
+  }
+
+  /**
+   * The watch's proof of life and signal-to-noise, from every occurrence, never the listed ones
+   * only: its newest outcome, its streak of runs that were quiet and raised and created nothing,
+   * and per window what its occurrences came to and the decisions they and the tasks they
+   * created raised.
+   */
+  private health(watchId: string): AssistantWatch["health"] {
+    const now = this.options.now();
+    let lastRun: AssistantWatch["health"]["lastRun"] = null;
+    let quietStreak = 0;
+    const raisedOrCreated = this.db.prepare(
+      `SELECT EXISTS (SELECT 1 FROM questions WHERE taskId = ?1)
+        OR EXISTS (SELECT 1 FROM task_origins WHERE sourceTaskId = ?1) AS noisy`,
+    );
+    for (const o of this.newestOccurrences(watchId, watchQuietStreakLimit)) {
+      const outcome = outcomeOf(o);
+      if (outcome === "pending") continue;
+      lastRun ??= {
+        occurrenceId: o.id,
+        outcome,
+        at: (outcome === "cancelled" ? o.cancelledAt : o.finishedAt)!,
+      };
+      if (
+        outcome !== "quiet" ||
+        (raisedOrCreated.get(o.taskId) as { noisy: number }).noisy
+      )
+        break;
+      quietStreak++;
+    }
+    // Counted as outcomeOf derives each outcome; pending is what is left.
+    const occurrences = this.db.prepare(
+      `SELECT COUNT(*) AS checks,
+          COALESCE(SUM(t.state = 'cancelled'), 0) AS cancelled,
+          COALESCE(SUM(t.state != 'cancelled' AND r.state = 'failed'), 0) AS failed,
+          COALESCE(SUM(t.state = 'done' AND r.state = 'done'), 0) AS quiet,
+          COALESCE(SUM((SELECT SUM(MAX(0, finishedAt - dispatchedAt)) FROM runs
+            WHERE taskId = o.taskId AND dispatchedAt IS NOT NULL AND finishedAt IS NOT NULL)), 0) AS runTimeMs
+        FROM watch_occurrences o JOIN tasks t ON t.id = o.taskId
+        LEFT JOIN runs r ON r.rowid = (SELECT MAX(rowid) FROM runs WHERE taskId = o.taskId)
+        WHERE o.watchId = ? AND o.occurrenceAt >= ?`,
+    );
+    // One scan of questions (none is indexed by time) serves every window.
+    const raised = this.db
+      .prepare(
+        `SELECT createdAt, status = 'answered' AS answered, dismissedAt IS NOT NULL AS dismissed,
+          snoozedUntil IS NOT NULL AS snoozed
+        FROM questions q WHERE createdAt >= ?2 AND (
+          EXISTS (SELECT 1 FROM watch_occurrences o WHERE o.taskId = q.taskId AND o.watchId = ?1)
+          OR EXISTS (SELECT 1 FROM task_origins t WHERE t.taskId = q.taskId AND t.watchId = ?1))`,
+      )
+      .all(watchId, now - Math.max(...healthWindows) * day) as {
+      createdAt: number;
+      answered: number;
+      dismissed: number;
+      snoozed: number;
+    }[];
+    return {
+      lastRun,
+      quietStreak,
+      windows: healthWindows.map((days) => {
+        const since = now - days * day;
+        const o = occurrences.get(watchId, since) as Record<
+          "checks" | "quiet" | "failed" | "cancelled" | "runTimeMs",
+          number
+        >;
+        const inWindow = raised.filter((q) => q.createdAt >= since);
+        const d = {
+          raised: inWindow.length,
+          answered: inWindow.filter((q) => q.answered).length,
+          dismissed: inWindow.filter((q) => q.dismissed).length,
+          snoozed: inWindow.filter((q) => q.snoozed).length,
+        };
+        return {
+          days,
+          checks: o.checks,
+          quiet: o.quiet,
+          failed: o.failed,
+          cancelled: o.cancelled,
+          pending: o.checks - o.quiet - o.failed - o.cancelled,
+          decisions: {
+            ...d,
+            unanswered: d.raised - d.answered - d.dismissed,
+          },
+          runTimeMs: o.runTimeMs,
+        };
+      }),
     };
   }
 }
