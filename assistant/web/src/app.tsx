@@ -101,10 +101,12 @@ function SignIn({
   session,
   expired,
   onSignedIn,
+  onRefused,
 }: {
   session: Session;
   expired: boolean;
   onSignedIn: (session: Session) => void;
+  onRefused: () => Promise<void>;
 }) {
   const [password, setPassword] = useState(""),
     [pending, setPending] = useState(false),
@@ -131,6 +133,9 @@ function SignIn({
       if (!response.ok) throw new Error("Sign-in refused");
       onSignedIn(sessionSchema.parse(await response.json()));
     } catch {
+      // The refusal may mean another tab changed the session: re-read it, and stay pending until
+      // then so a quick retry cannot send the stale CSRF token. Only now is the sign-in failed.
+      await onRefused();
       // One message for every failure: it must not reveal account or lockout detail.
       setError(true);
     } finally {
@@ -229,10 +234,19 @@ export function App() {
   /** Reads the session after any read in flight; a read from an earlier generation is dropped. */
   const reload = useCallback(() => {
     const current = scope();
-    reads.current = reads.current.then(readSession).then(
-      (next) => current() && signedIn(next),
-      () => current() && setUnavailable(true),
+    const read = reads.current.then(readSession).then(
+      (next) => {
+        if (!current()) return undefined;
+        signedIn(next);
+        return next;
+      },
+      () => {
+        if (current()) setUnavailable(true);
+        return undefined;
+      },
     );
+    reads.current = read;
+    return read;
   }, [scope, signedIn]);
   const load = useCallback(() => {
     setUnavailable(false);
@@ -249,6 +263,7 @@ export function App() {
           refocus.current = document.activeElement;
           setExpired(true);
           setSession(null);
+          setUnavailable(false);
           reload();
         },
         scope,
@@ -279,6 +294,10 @@ export function App() {
       onSignedIn={(next) => {
         signedIn(next);
         if (pathname === "/login") navigate("/today");
+      }}
+      onRefused={async () => {
+        const next = await reload();
+        if (next?.authenticated && pathname === "/login") navigate("/today");
       }}
     />
   ) : null;
