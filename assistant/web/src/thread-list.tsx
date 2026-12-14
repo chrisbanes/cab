@@ -4,6 +4,7 @@ import {
   type ReactNode,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -213,6 +214,21 @@ export function ThreadList({
   };
 
   const nav = useRef<HTMLElement>(null);
+  // A pin made from the keyboard keeps focus on its thread's pin, wherever the row moves to.
+  const refocusPin = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    const threadId = refocusPin.current;
+    if (!threadId || pinning.has(threadId)) return;
+    refocusPin.current = null;
+    const button = nav.current
+      ?.querySelector(`a[data-thread-row="${threadId}"]`)
+      ?.closest("li")
+      ?.querySelector<HTMLElement>(".thread-pin");
+    const active = document.activeElement;
+    // Only when focus was lost with the old button, never taken from where it went since.
+    if (button && (!active || active === document.body || active === button))
+      button.focus();
+  });
   const search = useRef<HTMLInputElement>(null);
   const rowLinks = () => [
     ...(nav.current?.querySelectorAll<HTMLAnchorElement>(
@@ -285,7 +301,11 @@ export function ThreadList({
           aria-label={`${isPinned ? "Unpin" : "Pin"} ${row.title}`}
           title={isPinned ? "Unpin" : "Pin"}
           disabled={pinning.has(row.threadId)}
-          onClick={() => void togglePin(row)}
+          onClick={(event) => {
+            // A click from the keyboard has no pointer detail.
+            if (event.detail === 0) refocusPin.current = row.threadId;
+            void togglePin(row);
+          }}
         >
           {isPinned ? (
             <PinOff aria-hidden="true" />

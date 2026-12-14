@@ -1093,3 +1093,26 @@ test("a query typed as the session ends is searched only once signed in again", 
   await until(() => seen.some((call) => call.includes("q=denti")));
   await results.getByRole("link", { name: "Book the dentist" }).waitFor();
 });
+
+test("pinning from the keyboard keeps focus on the pin as its row moves between Recent and Pinned", async (t, browser) => {
+  const { list } = await workspace(t, browser, desktop, [
+    "Renew the passport",
+    "Book the dentist",
+  ]);
+  const pin = list
+    .getByRole("list", { name: "Recent" })
+    .getByRole("button", { name: "Pin Renew the passport", exact: true });
+  await pin.focus();
+  await pin.press("Enter");
+  const unpin = list
+    .getByRole("list", { name: "Pinned" })
+    .getByRole("button", { name: "Unpin Renew the passport", exact: true });
+  await unpin.waitFor();
+  await until(() => focused(unpin));
+  await unpin.press("Enter");
+  const pinAgain = list
+    .getByRole("list", { name: "Recent" })
+    .getByRole("button", { name: "Pin Renew the passport", exact: true });
+  await pinAgain.waitFor();
+  await until(() => focused(pinAgain));
+});
