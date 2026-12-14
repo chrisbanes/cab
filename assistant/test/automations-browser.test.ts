@@ -39,7 +39,7 @@ test("Automations lists each watch and opens it, its home thread and back", asyn
   await row.getByText("Every hour").waitFor();
   await row.getByText("Active", { exact: true }).waitFor();
   await row.getByText("Created by you").waitFor();
-  await row.getByText("No runs yet").waitFor();
+  await row.getByText("No finished runs").waitFor();
 
   await row.getByRole("link", { name: "Check the release status" }).click();
   await page.getByRole("heading", { level: 1, name: "Watch" }).waitFor();
@@ -537,6 +537,65 @@ test("a watch whose instruction can't be shown keeps it on a schedule edit and t
     () => stored().instruction === "Check the mailing list and digest it",
   );
   assert.equal(stored().intervalMinutes, 90);
+});
+
+test("a watch shows its last run and quiet streak in Automations, and its recent activity on its page", async (t, browser) => {
+  const { f, web, page } = await signedInPage(t, browser);
+  const home = await start(f, "Watch the build queue");
+  await until(() => f.runtime.turns === 1);
+  f.runtime.reply(1, "Watching.");
+  const { response } = await f.service.watches.create(
+    {
+      commandId: randomUUID(),
+      homeThreadId: home,
+      instruction: "Check the build queue",
+      intervalMinutes: 60,
+    },
+    f.service.access(),
+    () => {},
+  );
+  // The first run asks a decision and stays pending; the next two are quiet.
+  for (let turn = 2; turn <= 4; turn++) {
+    // Due now, at a slot of its own each time.
+    f.db.prepare("UPDATE watches SET nextDueAt = ?").run(turn);
+    f.service.watches.tick();
+    await until(() => f.runtime.turns === turn);
+    if (turn === 2)
+      assert.equal(
+        f.runtime.ask(turn, { question: "Clear the queue?" }).success,
+        true,
+      );
+    f.runtime.reply(turn, "Queue is fine.");
+    await until(
+      () =>
+        !f.db
+          .prepare("SELECT 1 FROM runs WHERE state IN ('queued','running')")
+          .get(),
+    );
+  }
+  await page.goto(`${web.origin}/automations`);
+  const row = page.getByRole("list", { name: "Watches" }).getByRole("listitem");
+  await row.getByText("Last run: Quiet,").waitFor();
+  await row.getByText("2 quiet runs in a row").waitFor();
+
+  await row.getByRole("link", { name: "Check the build queue" }).click();
+  await page.getByRole("heading", { level: 1, name: "Watch" }).waitFor();
+  assert.equal(
+    new URL(page.url()).pathname,
+    `/automations/${response.watch.id}`,
+  );
+  const activity = page.getByRole("region", { name: "Recent activity" });
+  await activity.getByRole("columnheader", { name: "Last 14 days" }).waitFor();
+  await activity.getByRole("columnheader", { name: "Last 30 days" }).waitFor();
+  await activity.getByRole("row", { name: "Runs 3 3" }).waitFor();
+  await activity.getByRole("row", { name: "Decisions raised 1 1" }).waitFor();
+  await activity.getByRole("row", { name: "Unanswered 1 1" }).waitFor();
+  await activity.getByRole("row", { name: /^Run time / }).waitFor();
+  await page
+    .getByRole("list", { name: "Runs" })
+    .getByText(/^Took \d+ s$/)
+    .first()
+    .waitFor();
 });
 
 test("a home thread with a persistent watch gap shows it on its Inbox row, linked to the watch", async (t, browser) => {

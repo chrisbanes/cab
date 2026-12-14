@@ -544,6 +544,8 @@ const watchOccurrenceSchema = z
           state: z.enum(["queued", "running", "done", "failed"]),
           createdAt: timestamp,
           finishedAt: timestamp.nullable(),
+          /** From handing over its prompt to finishing; null until both happened. */
+          durationMs: z.number().int().nonnegative().nullable(),
           /** Present when the attempt created tasks: each in its own new thread, oldest first. */
           created: z.array(createdTaskSchema).optional(),
         })
@@ -554,6 +556,52 @@ const watchOccurrenceSchema = z
   })
   .strict();
 export type AssistantWatchOccurrence = z.infer<typeof watchOccurrenceSchema>;
+
+const count = z.number().int().nonnegative();
+
+/** A watch's proof of life and signal-to-noise, from every occurrence it has. */
+const watchHealthSchema = z
+  .object({
+    /** The newest occurrence with an outcome, and when it got it; null while none has. */
+    lastRun: z
+      .object({
+        occurrenceId: uuid,
+        outcome: assistantWatchOutcomeSchema.exclude(["pending"]),
+        at: timestamp,
+      })
+      .strict()
+      .nullable(),
+    /** Newest occurrences with an outcome in a row that were quiet and raised and created nothing. */
+    quietStreak: count,
+    /** The last 14 and 30 days, rolling back from the read. */
+    windows: z.array(
+      z
+        .object({
+          days: z.union([z.literal(14), z.literal(30)]),
+          /** Occurrences in the window, each counted once under its outcome. */
+          checks: count,
+          quiet: count,
+          failed: count,
+          cancelled: count,
+          pending: count,
+          /** Raised in the window by its occurrences and the tasks they created. */
+          decisions: z
+            .object({
+              raised: count,
+              answered: count,
+              dismissed: count,
+              /** Snoozed at least once, whatever came of them. */
+              snoozed: count,
+              unanswered: count,
+            })
+            .strict(),
+          /** Its occurrences' finished runs, from handover to finishing. */
+          runTimeMs: count,
+        })
+        .strict(),
+    ),
+  })
+  .strict();
 
 const watchSchema = z
   .object({
@@ -574,6 +622,7 @@ const watchSchema = z
     removedAt: timestamp.nullable(),
     /** Present while it is active with a persistent gap: since when the gap was found. */
     gap: z.object({ since: timestamp }).strict().nullable(),
+    health: watchHealthSchema,
     /** Newest first: the latest 10 in a list, every one in a watch's own read. */
     occurrences: z.array(watchOccurrenceSchema),
   })
