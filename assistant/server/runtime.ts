@@ -37,6 +37,8 @@ export interface TurnInput {
   agent: Agent;
   /** Secret values the agent gets as environment variables. */
   env: Readonly<Record<string, string>>;
+  /** Aborted when the operator stops the task: the runtime ends the turn as best it can. */
+  signal?: AbortSignal;
 }
 
 /** Tokens and cost a turn's runtime reported for that turn. */

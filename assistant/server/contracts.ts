@@ -23,13 +23,17 @@ export const assistantTextLimit = 65536;
 const uuid = z.string().uuid();
 const timestamp = z.number().int().nonnegative().safe();
 
-/** Status of a run, from its execution state; `waiting` is held for a person or a limit. */
+/**
+ * Status of a run, from its execution state; `waiting` is held for a person or a limit, and
+ * `stopped` is the run the operator stopped, never a failure.
+ */
 export const assistantRunStatusSchema = z.enum([
   "queued",
   "running",
   "waiting",
   "done",
   "failed",
+  "stopped",
 ]);
 /** Status of a task: its own state while closed, otherwise from its runs and admission. */
 export const assistantTaskStatusSchema = z.enum([
@@ -204,6 +208,8 @@ export const assistantThreadSchema = z
         .object({
           id: uuid,
           status: assistantTaskStatusSchema,
+          /** Present when the operator stopped the task (its status is then `cancelled`). */
+          stoppedAt: timestamp.optional(),
           /** Present on a watch occurrence's task: the watch that started it. */
           watchId: uuid.optional(),
           /** Present on a task an agent created: the run, task and thread it came from. */
@@ -226,6 +232,9 @@ export const assistantThreadSchema = z
               .object({
                 id: z.string().min(1).max(512),
                 status: assistantRunStatusSchema,
+                startedAt: timestamp,
+                /** Null while it is queued or running. */
+                finishedAt: timestamp.nullable(),
                 /** Present when the run created tasks: each in its own new thread, oldest first. */
                 created: z.array(createdTaskSchema).optional(),
               })
@@ -572,7 +581,8 @@ const watchOccurrenceSchema = z
     attempts: z.array(
       z
         .object({
-          state: z.enum(["queued", "running", "done", "failed"]),
+          /** `stopped`: the operator stopped its task, so it never counts as a failure. */
+          state: z.enum(["queued", "running", "done", "failed", "stopped"]),
           createdAt: timestamp,
           finishedAt: timestamp.nullable(),
           /** From handing over its prompt to finishing, at least 0; null until both happened. */

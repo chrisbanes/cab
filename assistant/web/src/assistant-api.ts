@@ -165,6 +165,20 @@ export class AssistantClient {
     );
   }
 
+  /** Stops a queued or running task; returns its thread, which shows it as it settled. */
+  stopTask(
+    threadId: string,
+    taskId: string,
+    input: { commandId: string },
+    csrfToken: string,
+  ) {
+    return this.request(
+      assistantThreadResponseSchema,
+      `${assistantApiPrefix}/threads/${encodeURIComponent(threadId)}/tasks/${encodeURIComponent(taskId)}/stop`,
+      post(input, csrfToken),
+    );
+  }
+
   readThread(threadId: string, signal?: AbortSignal) {
     return this.request(
       assistantThreadResponseSchema,

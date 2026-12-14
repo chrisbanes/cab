@@ -468,6 +468,67 @@ export class Assistant {
   }
 
   /**
+   * Stops a task in `threadId` whose run is queued or running, or that has no run yet: it closes
+   * as cancelled with a stop record, a watch occurrence's task as cancelled too, and after commit
+   * its turn is interrupted. A task with nothing in flight is left as it is. Keyed in `receipts`,
+   * so a replay stops nothing more and returns the thread.
+   */
+  async stopTask(
+    threadId: string,
+    taskId: string,
+    input: unknown,
+    access: AssistantAccess,
+    authorized: () => void,
+  ): Promise<AssistantThreadResponse> {
+    const request = assistantThreadCommandSchema.parse(input);
+    const applied = this.receipted(
+      request.commandId,
+      { threadId, taskId, action: "stop", request },
+      authorized,
+      () => {
+        // An unknown thread holds no task, so this is its 404 too.
+        const task = this.db
+          .prepare("SELECT state FROM tasks WHERE id = ? AND threadId = ?")
+          .get(taskId, threadId) as { state: string } | undefined;
+        if (!task) throw new ApiError(404, "not-found");
+        const stoppable =
+          task.state === "open" &&
+          !!this.db
+            .prepare(
+              `SELECT 1 WHERE EXISTS (SELECT 1 FROM runs WHERE taskId = ?1 AND state IN ('queued','running'))
+                OR NOT EXISTS (SELECT 1 FROM runs WHERE taskId = ?1)`,
+            )
+            .get(taskId);
+        if (!stoppable) return {};
+        const now = this.now();
+        this.db
+          .prepare("UPDATE tasks SET state = 'cancelled' WHERE id = ?")
+          .run(taskId);
+        this.db
+          .prepare(
+            "INSERT INTO task_stops (taskId, threadId, commandId, stoppedAt) VALUES (?, ?, ?, ?)",
+          )
+          .run(taskId, threadId, request.commandId, now);
+        this.db
+          .prepare(
+            "UPDATE watch_occurrences SET cancelledAt = ? WHERE taskId = ? AND cancelledAt IS NULL",
+          )
+          .run(now, taskId);
+        return { stopped: taskId };
+      },
+    );
+    if (applied)
+      try {
+        this.runner.interrupt(taskId);
+      } catch {
+        console.warn(
+          "cab-assistant: a stopped task's turn could not be interrupted",
+        );
+      }
+    return this.shown(threadId, access);
+  }
+
+  /**
    * Archives or restores a thread, or snoozes it or ends its snooze. None changes its messages,
    * tasks, runs or decisions. Keyed in `receipts`, so a replay changes nothing more.
    */
@@ -683,7 +744,8 @@ export class Assistant {
    * The thread's context revision. Link rows are never deleted, so each link, revoke and task
    * raises it, and a replay that inserts or revokes nothing leaves it. A move out takes a task
    * and its moved links away, so it counts them back and one more; a move in already raises it
-   * by the task it brings. Anything that later closes a thread's own task must raise it too.
+   * by the task it brings. Anything that later closes a thread's own task must raise it too: a
+   * stop counts once in the thread it happened in, even after the task moves on.
    */
   private contextRevision(threadId: string): number {
     const { revision } = this.db
@@ -691,9 +753,10 @@ export class Assistant {
         `SELECT 1
           + (SELECT COUNT(*) + COUNT(revokedAt) FROM context_links WHERE threadId = ?)
           + (SELECT COUNT(*) FROM tasks WHERE threadId = ?)
-          + (SELECT COALESCE(SUM(2 + movedLinks), 0) FROM task_moves WHERE fromThreadId = ?) AS revision`,
+          + (SELECT COALESCE(SUM(2 + movedLinks), 0) FROM task_moves WHERE fromThreadId = ?)
+          + (SELECT COUNT(*) FROM task_stops WHERE threadId = ?) AS revision`,
       )
-      .get(threadId, threadId, threadId) as { revision: number };
+      .get(threadId, threadId, threadId, threadId) as { revision: number };
     return revision;
   }
 
@@ -1444,16 +1507,29 @@ export class Assistant {
   /** A task with its runs; `asking` is whether it has an open decision. */
   private task(taskId: string, asking: boolean) {
     const created = createdByRun(this.db, "sourceTaskId", taskId);
-    const runs = (
-      this.db
-        .prepare(
-          // Insertion order: the clock can go back, and the latest run decides the status.
-          "SELECT id, state FROM runs WHERE taskId = ? ORDER BY rowid",
-        )
-        .all(taskId) as { id: string; state: string }[]
-    ).map((run) => ({
+    const stop = this.db
+      .prepare("SELECT stoppedAt FROM task_stops WHERE taskId = ?")
+      .get(taskId) as { stoppedAt: number } | undefined;
+    const stored = this.db
+      .prepare(
+        // Insertion order: the clock can go back, and the latest run decides the status.
+        "SELECT id, state, createdAt, finishedAt FROM runs WHERE taskId = ? ORDER BY rowid",
+      )
+      .all(taskId) as {
+      id: string;
+      state: string;
+      createdAt: number;
+      finishedAt: number | null;
+    }[];
+    const runs = stored.map((run, i) => ({
       id: run.id,
-      status: runStatus(run.state),
+      // A stopped task runs no more, so its latest run, failed, is the one the stop ended.
+      status:
+        stop && run.state === "failed" && i === stored.length - 1
+          ? ("stopped" as const)
+          : runStatus(run.state),
+      startedAt: run.createdAt,
+      finishedAt: run.finishedAt,
       ...(created.has(run.id) ? { created: created.get(run.id)! } : {}),
     }));
     const origin = this.db
@@ -1482,11 +1558,12 @@ export class Assistant {
       .get(taskId) as { watchId: string } | undefined;
     return {
       id: taskId,
+      ...(stop ? { stoppedAt: stop.stoppedAt } : {}),
       ...(watch ? { watchId: watch.watchId } : {}),
       ...(origin ? { origin } : {}),
       status: taskStatus(
         task?.state ?? "cancelled",
-        runs.map((run) => run.status),
+        stored.map((run) => runStatus(run.state)),
         asking,
         owed,
         () => this.runner.admissible(),

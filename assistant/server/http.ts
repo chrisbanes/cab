@@ -43,8 +43,8 @@ const LINKS = new RegExp(
 const REVOKE = new RegExp(
   `^${assistantApiPrefix}/threads/([^/]+)/context-links/([^/]+)/revoke$`,
 );
-const MOVE = new RegExp(
-  `^${assistantApiPrefix}/threads/([^/]+)/tasks/([^/]+)/move$`,
+const TASK_COMMAND = new RegExp(
+  `^${assistantApiPrefix}/threads/([^/]+)/tasks/([^/]+)/(move|stop)$`,
 );
 const DECISION = new RegExp(
   `^${assistantApiPrefix}/decisions/([^/]+)/(answer|dismiss|snooze)$`,
@@ -404,7 +404,7 @@ export class AssistantHttp {
       PIN.test(path) ||
       LINKS.test(path) ||
       REVOKE.test(path) ||
-      MOVE.test(path)
+      TASK_COMMAND.test(path)
     )
       return { method: "POST", kind: "command", path };
     if (path === WATCHES || WATCH.test(path))
@@ -595,13 +595,17 @@ export class AssistantHttp {
           authorized,
         ),
       };
-    const move = MOVE.exec(path);
-    if (move)
+    const task = TASK_COMMAND.exec(path);
+    if (task)
       return {
         status: 200,
-        body: await assistant.moveTask(
-          segment(move[1]),
-          segment(move[2]),
+        body: await (task[3] === "stop"
+          ? assistant.stopTask
+          : assistant.moveTask
+        ).call(
+          assistant,
+          segment(task[1]),
+          segment(task[2]),
           body,
           access,
           authorized,

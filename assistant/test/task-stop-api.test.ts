@@ -1,0 +1,275 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { type TestContext, test } from "node:test";
+import {
+  assistantThreadResponseSchema,
+  assistantWatchResponseSchema,
+} from "../server/contracts.js";
+import {
+  createFixture,
+  sessionClient,
+  until,
+  untilTaskWorkSettles,
+} from "./fixtures.js";
+
+const api = "/api/assistant/v1";
+const minute = 60_000;
+const start = Date.parse("2026-12-14T09:00:00Z");
+
+/** A signed-in client on a service whose clock the test drives. */
+async function setup(t: TestContext) {
+  let now = start;
+  const f = await createFixture(t, { agent: { runtime: "claude" } }, () => now);
+  const client = await sessionClient(await f.startWeb());
+  const s = {
+    f,
+    now: () => now,
+    advance: (ms: number) => {
+      now += ms;
+    },
+    post: (path: string, body: Record<string, unknown>) =>
+      client.post(`${api}${path}`, body),
+    async watch(id: string) {
+      return assistantWatchResponseSchema.parse(
+        await (await client.get(`${api}/watches/${id}`)).json(),
+      ).watch;
+    },
+    async readThread(threadId: string) {
+      return assistantThreadResponseSchema.parse(
+        await (await client.get(`${api}/threads/${threadId}`)).json(),
+      ).thread;
+    },
+    /** Starts a thread whose task's turn is left running. */
+    async thread(text: string) {
+      const turn = f.runtime.turns + 1;
+      const response = await s.post("/threads", {
+        commandId: randomUUID(),
+        text,
+      });
+      assert.equal(response.status, 201);
+      const { thread } = assistantThreadResponseSchema.parse(
+        await response.json(),
+      );
+      await until(() => f.runtime.turns === turn);
+      return { threadId: thread.id, taskId: thread.tasks[0]!.id, turn };
+    },
+    /** Stops the task; returns the status and, when it succeeded, the thread. */
+    async stop(threadId: string, taskId: string, commandId = randomUUID()) {
+      const response = await s.post(
+        `/threads/${threadId}/tasks/${taskId}/stop`,
+        { commandId },
+      );
+      const json = await response.json();
+      return {
+        status: response.status,
+        thread: response.ok
+          ? assistantThreadResponseSchema.parse(json).thread
+          : undefined,
+        code: response.ok
+          ? undefined
+          : (json as { error: { code: string } }).error.code,
+      };
+    },
+    count: (table: string, where = "1") =>
+      (
+        f.db
+          .prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE ${where}`)
+          .get() as { n: number }
+      ).n,
+    agentMessages: (taskId: string) =>
+      (
+        f.db
+          .prepare(
+            "SELECT COUNT(*) AS n FROM messages WHERE taskId = ? AND author = 'agent'",
+          )
+          .get(taskId) as { n: number }
+      ).n,
+  };
+  return s;
+}
+
+test("stopping a running task interrupts its turn, records no reply, reads stopped and raises the revision; a follow-up is accepted", async (t) => {
+  const s = await setup(t);
+  const task = await s.thread("Summarise the long report");
+  const before = await s.readThread(task.threadId);
+  assert.equal(before.tasks[0]!.status, "running");
+  assert.equal(before.tasks[0]!.runs[0]!.startedAt, start);
+  assert.equal(before.tasks[0]!.runs[0]!.finishedAt, null);
+
+  s.advance(minute);
+  const stopped = await s.stop(task.threadId, task.taskId);
+  assert.equal(stopped.status, 200);
+  assert.equal(s.f.runtime.turn(task.turn).interrupted, true);
+  await untilTaskWorkSettles(s.f, task.taskId);
+
+  const thread = await s.readThread(task.threadId);
+  const read = thread.tasks[0]!;
+  assert.equal(read.status, "cancelled");
+  assert.equal(read.stoppedAt, start + minute);
+  assert.equal(read.runs[0]!.status, "stopped");
+  assert.equal(read.runs[0]!.finishedAt, start + minute);
+  assert.equal(s.agentMessages(task.taskId), 0);
+  assert.ok(thread.context.revision > before.context.revision);
+
+  // Nothing is in flight now, so the thread takes a follow-up and runs it.
+  const turn = s.f.runtime.turns + 1;
+  const followUp = await s.post(`/threads/${task.threadId}/messages`, {
+    commandId: randomUUID(),
+    text: "Just the first page, then",
+  });
+  assert.equal(followUp.status, 201);
+  await until(() => s.f.runtime.turns === turn);
+});
+
+test("a task stopped before its prompt is handed over never starts a turn", async (t) => {
+  const s = await setup(t);
+  let release!: () => void;
+  s.f.runtime.beforeDispatch = () =>
+    new Promise<void>((resolve) => {
+      release = resolve;
+    });
+  const response = await s.post("/threads", {
+    commandId: randomUUID(),
+    text: "Draft the newsletter",
+  });
+  const { thread } = assistantThreadResponseSchema.parse(await response.json());
+  const taskId = thread.tasks[0]!.id;
+  await until(() => release !== undefined);
+  assert.equal((await s.readThread(thread.id)).tasks[0]!.status, "running");
+
+  assert.equal((await s.stop(thread.id, taskId)).status, 200);
+  release();
+  await untilTaskWorkSettles(s.f, taskId);
+
+  assert.equal(s.f.runtime.turns, 0);
+  const run = s.f.db
+    .prepare("SELECT state, dispatchedAt FROM runs WHERE taskId = ?")
+    .get(taskId) as { state: string; dispatchedAt: number | null };
+  assert.deepEqual({ ...run }, { state: "failed", dispatchedAt: null });
+  const read = (await s.readThread(thread.id)).tasks[0]!;
+  assert.equal(read.status, "cancelled");
+  assert.equal(read.runs[0]!.status, "stopped");
+});
+
+test("a stop replayed returns the thread and writes nothing more; its key on another task conflicts; an unknown task is not found", async (t) => {
+  const s = await setup(t);
+  const task = await s.thread("Plan the trip");
+  const other = await s.thread("Book the hotel");
+  const commandId = randomUUID();
+  const first = await s.stop(task.threadId, task.taskId, commandId);
+  assert.equal(first.status, 200);
+  await untilTaskWorkSettles(s.f, task.taskId);
+  const stops = s.count("task_stops");
+  const receipts = s.count("receipts");
+  const revision = (await s.readThread(task.threadId)).context.revision;
+
+  const replay = await s.stop(task.threadId, task.taskId, commandId);
+  assert.equal(replay.status, 200);
+  assert.equal(replay.thread!.tasks[0]!.status, "cancelled");
+  assert.equal(replay.thread!.context.revision, revision);
+  assert.equal(s.count("task_stops"), stops);
+  assert.equal(s.count("receipts"), receipts);
+
+  const reused = await s.stop(other.threadId, other.taskId, commandId);
+  assert.deepEqual([reused.status, reused.code], [409, "conflict"]);
+  assert.equal(s.f.runtime.turn(other.turn).interrupted, false);
+
+  // Another thread's task, and a task that does not exist, are not in this thread.
+  for (const taskId of [other.taskId, randomUUID()]) {
+    const missing = await s.stop(task.threadId, taskId);
+    assert.deepEqual([missing.status, missing.code], [404, "not-found"]);
+  }
+  assert.equal(s.count("task_stops"), stops);
+});
+
+test("a turn that completes before the stop keeps its reply, and the stop changes nothing", async (t) => {
+  const s = await setup(t);
+  const task = await s.thread("Check the forecast");
+  s.f.runtime.reply(task.turn, "Sunny all week.");
+  await untilTaskWorkSettles(s.f, task.taskId);
+  const before = await s.readThread(task.threadId);
+
+  const stopped = await s.stop(task.threadId, task.taskId);
+  assert.equal(stopped.status, 200);
+  const read = stopped.thread!.tasks[0]!;
+  assert.equal(read.status, "done");
+  assert.equal(read.stoppedAt, undefined);
+  assert.equal(read.runs[0]!.status, "done");
+  assert.equal(stopped.thread!.context.revision, before.context.revision);
+  assert.equal(s.agentMessages(task.taskId), 1);
+  assert.equal(s.count("task_stops"), 0);
+  assert.equal(
+    s.f.db.prepare("SELECT state FROM tasks WHERE id = ?").get(task.taskId)
+      ?.state,
+    "open",
+  );
+});
+
+test("a turn that completes after the stop records no reply, and its tools are refused", async (t) => {
+  const s = await setup(t);
+  s.f.runtime.holdInterrupts = true;
+  const task = await s.thread("Reconcile the accounts");
+  assert.equal((await s.stop(task.threadId, task.taskId)).status, 200);
+  assert.equal(s.f.runtime.turn(task.turn).interrupted, true);
+
+  const questions = s.count("questions");
+  const tasks = s.count("tasks");
+  const asked = s.f.runtime.ask(task.turn, { question: "Which account?" });
+  assert.deepEqual(asked, {
+    success: false,
+    text: "Request refused. The task was stopped.",
+  });
+  const created = s.f.runtime.createTask(task.turn, {
+    key: "split",
+    title: "Reconcile savings",
+    brief: "Reconcile the savings account",
+  });
+  assert.equal(created.success, false);
+  assert.equal(s.count("questions"), questions);
+  assert.equal(s.count("tasks"), tasks);
+
+  s.f.runtime.reply(task.turn, "All reconciled.");
+  await untilTaskWorkSettles(s.f, task.taskId);
+  assert.equal(s.agentMessages(task.taskId), 0);
+  const read = (await s.readThread(task.threadId)).tasks[0]!;
+  assert.equal(read.status, "cancelled");
+  assert.equal(read.runs[0]!.status, "stopped");
+});
+
+test("a stopped watch occurrence reads cancelled with a stopped attempt, never a watch failure", async (t) => {
+  const s = await setup(t);
+  const home = await s.thread("Release notes home");
+  s.f.runtime.reply(home.turn, "Noted.");
+  await untilTaskWorkSettles(s.f, home.taskId);
+  const created = await s.post("/watches", {
+    commandId: randomUUID(),
+    homeThreadId: home.threadId,
+    instruction: "Check the release status",
+    intervalMinutes: 60,
+  });
+  assert.equal(created.status, 201);
+  const { watch } = assistantWatchResponseSchema.parse(await created.json());
+  const turn = s.f.runtime.turns + 1;
+  s.advance(60 * minute);
+  s.f.service.watches.tick();
+  await until(() => s.f.runtime.turns === turn);
+  const occurrence = (await s.watch(watch.id)).occurrences[0]!;
+
+  s.advance(minute);
+  assert.equal((await s.stop(home.threadId, occurrence.taskId)).status, 200);
+  await untilTaskWorkSettles(s.f, occurrence.taskId);
+
+  const after = await s.watch(watch.id);
+  assert.equal(after.occurrences[0]!.outcome, "cancelled");
+  assert.deepEqual(
+    after.occurrences[0]!.attempts.map((a) => a.state),
+    ["stopped"],
+  );
+  assert.equal(after.health.windows[0]!.failed, 0);
+  assert.equal(after.health.windows[0]!.cancelled, 1);
+  assert.equal(after.health.lastRun?.outcome, "cancelled");
+  const cancelledAt = s.f.db
+    .prepare("SELECT cancelledAt FROM watch_occurrences WHERE taskId = ?")
+    .get(occurrence.taskId)?.cancelledAt;
+  assert.equal(cancelledAt, start + 61 * minute);
+});

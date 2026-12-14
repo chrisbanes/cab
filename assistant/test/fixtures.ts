@@ -50,6 +50,8 @@ interface FakeTurn {
   sessionId: string;
   turnId: string;
   settle: (outcome: TurnOutcome) => void;
+  /** Whether the operator's stop aborted the turn. */
+  interrupted: boolean;
 }
 
 /** A runtime whose turns the test drives: it says things, asks questions and ends turns. */
@@ -63,6 +65,8 @@ export class FakeRuntime implements Runtime {
   loseNext = false;
   /** Awaited by the next turn just before it builds and hands over its prompt. */
   beforeDispatch: (() => Promise<void>) | undefined;
+  /** Keeps an interrupted turn open, for the test to end, as a slow runtime does. */
+  holdInterrupts = false;
   private readonly started: FakeTurn[] = [];
 
   get turns(): number {
@@ -84,13 +88,18 @@ export class FakeRuntime implements Runtime {
       throw new Error("turn/start timed out");
     }
     return new Promise((settle) => {
-      const turn = {
+      const turn: FakeTurn = {
         input: { ...input, prompt: text, ...(wiki ? { wiki } : {}) },
         hooks,
         sessionId: input.sessionId ?? randomUUID(),
         turnId: `fixture-turn-${this.started.length + 1}`,
         settle,
+        interrupted: false,
       };
+      input.signal?.addEventListener("abort", () => {
+        turn.interrupted = true;
+        if (!this.holdInterrupts) settle("failed");
+      });
       this.started.push(turn);
       this.prompts.push(text);
       hooks.started({ sessionId: turn.sessionId, turnId: turn.turnId });

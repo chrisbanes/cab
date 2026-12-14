@@ -801,7 +801,11 @@ export class Watches {
     const created = createdByRun(this.db, "watchId", row.id);
     const runs = this.db
       .prepare(
-        `SELECT r.taskId, r.id, r.state, r.createdAt, r.finishedAt,
+        // A stopped task's latest run, failed, is the one the operator stopped: never a failure.
+        `SELECT r.taskId, r.id,
+          CASE WHEN r.state = 'failed' AND EXISTS (SELECT 1 FROM task_stops WHERE taskId = r.taskId)
+            AND r.rowid = (SELECT MAX(rowid) FROM runs WHERE taskId = r.taskId) THEN 'stopped' ELSE r.state END AS state,
+          r.createdAt, r.finishedAt,
           MAX(0, r.finishedAt - r.dispatchedAt) AS durationMs, r.usage AS storedUsage FROM runs r
           JOIN watch_occurrences o ON o.taskId = r.taskId
           WHERE o.watchId = ? AND o.occurrenceAt >= ? ORDER BY r.rowid`,

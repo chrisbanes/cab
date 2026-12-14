@@ -114,7 +114,11 @@ export class CodexRuntime implements Runtime {
   /** `executable` replaces `codex` on the PATH; tests pass a fake App Server. */
   constructor(
     private readonly executable?: string,
-    private readonly options: { exitGraceMs?: number } = {},
+    private readonly options: {
+      exitGraceMs?: number;
+      /** How long a stopped turn may take to end before it settles failed here. */
+      interruptGraceMs?: number;
+    } = {},
   ) {}
 
   async runTurn(input: TurnInput, hooks: TurnHooks): Promise<TurnOutcome> {
@@ -185,9 +189,44 @@ export class CodexRuntime implements Runtime {
       settle,
     };
     this.turns.set(threadId, active);
+    // The operator's stop: `turn/interrupt` once the turn has its id, best effort, and the turn
+    // settles failed after a grace period if Codex never completes it.
+    const interrupt = () => {
+      if (active.turnId === undefined) return;
+      this.request("turn/interrupt", { threadId, turnId: active.turnId }).catch(
+        () => {},
+      );
+    };
+    let grace: ReturnType<typeof setTimeout> | undefined;
+    const stopTurn = () => {
+      interrupt();
+      grace = setTimeout(() => {
+        if (this.turns.get(threadId) !== active) return;
+        this.turns.delete(threadId);
+        active.settle("failed");
+      }, this.options.interruptGraceMs ?? 10_000);
+    };
+    input.signal?.addEventListener("abort", stopTurn, { once: true });
     try {
-      // A transport lost since the thread call is a failure before dispatch.
+      return await this.dispatch(input, threadId, active, done, interrupt);
+    } finally {
+      input.signal?.removeEventListener("abort", stopTurn);
+      clearTimeout(grace);
+    }
+  }
+
+  private async dispatch(
+    input: TurnInput,
+    threadId: string,
+    active: ActiveTurn,
+    done: Promise<TurnOutcome>,
+    interrupt: () => void,
+  ): Promise<TurnOutcome> {
+    const { hooks } = active;
+    try {
+      // A transport lost since the thread call, or a stop, is a failure before dispatch.
       if (!this.child) throw new Error("Runtime unavailable");
+      if (input.signal?.aborted) throw new Error("Turn stopped");
       // Codex is given no wiki: its sandbox already reads anywhere and writes only here.
       const { text } = input.prompt([input.workspace]);
       hooks.dispatched();
@@ -211,12 +250,15 @@ export class CodexRuntime implements Runtime {
       this.turns.delete(threadId);
       throw error;
     }
+    // Stopped while `turn/start` was answering: interrupt it now it has an id.
+    if (input.signal?.aborted) interrupt();
     hooks.started({ sessionId: threadId, turnId: active.turnId });
     for (const { id, method, params } of active.early.splice(0))
       if (id === undefined) this.notify(method, params);
       else this.serverRequest(id, method, params);
     try {
-      return await done;
+      const outcome = await done;
+      return input.signal?.aborted ? "failed" : outcome;
     } finally {
       if (this.turns.get(threadId) === active) this.turns.delete(threadId);
     }

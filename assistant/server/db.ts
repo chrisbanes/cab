@@ -254,6 +254,15 @@ export const migrations: readonly string[] = [
   CREATE INDEX finding_subjects_watch ON finding_subjects(watchId, subjectKey);`,
   // What a finished run's runtime reported using, as JSON; null when it reported nothing.
   `ALTER TABLE runs ADD COLUMN usage TEXT;`,
+  // Task stops: the operator stopped a task, once; its run reads stopped, not failed.
+  `CREATE TABLE task_stops (
+    taskId TEXT PRIMARY KEY REFERENCES tasks(id),
+    -- The thread the task was in when stopped; never changes, so its revision never falls.
+    threadId TEXT NOT NULL REFERENCES threads(id),
+    commandId TEXT NOT NULL UNIQUE,
+    stoppedAt INTEGER NOT NULL
+  );
+  CREATE INDEX task_stops_thread ON task_stops(threadId);`,
 ];
 
 /** The newest schema this build writes. */
