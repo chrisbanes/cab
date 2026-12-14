@@ -185,10 +185,16 @@ export function ThreadContext({
   useEffect(() => {
     if (!removed || frozen) return;
     setRemoved(null);
-    // Focus moves only when it was lost with the row or is still in the list, never from
-    // wherever the operator went meanwhile.
+    // Focus moves only when it was lost with the row (on the removed row, detached or on the
+    // page), never from wherever else the operator went meanwhile, another row included.
     const active = document.activeElement;
-    if (active && active !== document.body && !list.current?.contains(active))
+    const row = removes.current.get(removed)?.closest("li");
+    if (
+      active &&
+      active !== document.body &&
+      active.isConnected &&
+      !row?.contains(active)
+    )
       return;
     const next = focusAfterLeaving(
       removedFrom.current,

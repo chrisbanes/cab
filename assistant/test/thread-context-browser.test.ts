@@ -316,6 +316,21 @@ test("an addition answered late, after another client removed and added it again
     await linked.getByRole("button", { name: /^Remove / }).count(),
     1,
   );
+  // Removing the one row revokes the re-added link, and leaves the stale one as it was.
+  const revokedAt = (id: string) =>
+    (
+      f.db
+        .prepare("SELECT revokedAt FROM context_links WHERE id = ?")
+        .get(id) as { revokedAt: number | null }
+    ).revokedAt;
+  const staleRevokedAt = revokedAt(first);
+  assert.notEqual(staleRevokedAt, null);
+  assert.equal(revokedAt(again), null);
+  await page.unroute(threadRead(trip));
+  await linked.getByRole("button", { name: /^Remove / }).click();
+  await linked.waitFor({ state: "detached" });
+  assert.notEqual(revokedAt(again), null);
+  assert.equal(revokedAt(first), staleRevokedAt);
 });
 
 test("a settled thread still shows another client's removal without a reload", async (t, browser) => {
@@ -452,4 +467,87 @@ test("after a confirmed Remove, focus moves to the next row's Remove, else the p
   );
   await remove("Household budget").click();
   await until(async () => (await focused()) === "context-thread");
+});
+
+test("a Remove answered late leaves focus on another row's link the operator went to meanwhile", async (t, browser) => {
+  const { f, web, page, budget, trip } = await linkedTrip(t, browser);
+  const renovation = await start(f, "Kitchen renovation");
+  for (const target of [budget, renovation])
+    await link(f, trip, target, "thread");
+  await page.goto(`${web.origin}/threads/${trip}`);
+  const linked = page
+    .getByRole("region", { name: "Context" })
+    .getByRole("list", { name: "Linked threads" });
+  const revoke = await hold(page);
+  await linked
+    .getByRole("button", {
+      name: "Remove Household budget, Kept for this thread",
+    })
+    .click();
+  await revoke.captured;
+  const other = linked.getByRole("link", { name: "Kitchen renovation" });
+  await other.focus();
+  revoke.release();
+  await linked
+    .getByRole("link", { name: "Household budget" })
+    .waitFor({ state: "detached" });
+  await until(
+    async () =>
+      await linked
+        .getByRole("button", { name: /^Remove / })
+        .first()
+        .isEnabled(),
+  );
+  assert.equal(await other.evaluate((a) => a === document.activeElement), true);
+});
+
+test("a Remove answered late, with focus lost to the page meanwhile, still moves focus to the next row's Remove", async (t, browser) => {
+  const { f, web, page, budget, trip } = await linkedTrip(t, browser);
+  const renovation = await start(f, "Kitchen renovation");
+  for (const target of [budget, renovation])
+    await link(f, trip, target, "thread");
+  await page.goto(`${web.origin}/threads/${trip}`);
+  const linked = page
+    .getByRole("region", { name: "Context" })
+    .getByRole("list", { name: "Linked threads" });
+  const revoke = await hold(page);
+  await linked
+    .getByRole("button", {
+      name: "Remove Household budget, Kept for this thread",
+    })
+    .click();
+  await revoke.captured;
+  await page.evaluate(() => (document.activeElement as HTMLElement).blur());
+  revoke.release();
+  await until(
+    async () =>
+      (await page.evaluate(() =>
+        document.activeElement?.getAttribute("aria-label"),
+      )) === "Remove Kitchen renovation, Kept for this thread",
+  );
+});
+
+test("with no request open, a pick can only be added by keeping it for the thread", async (t, browser) => {
+  const { f, web, page, trip } = await linkedTrip(t, browser);
+  const turn =
+    f.runtime.prompts.findIndex((p) => p.endsWith("\n\nPlan the holiday")) + 1;
+  f.runtime.reply(turn, "Planned.");
+  // Every task of the thread is closed, so no request is open.
+  f.db.prepare("UPDATE tasks SET state = 'done' WHERE threadId = ?").run(trip);
+  await page.goto(`${web.origin}/threads/${trip}`);
+  await page.getByRole("region", { name: "Tasks" }).getByText("Done").waitFor();
+  const context = page.getByRole("region", { name: "Context" });
+  await context.getByLabel("Add a thread").selectOption("Household budget");
+  const add = context.getByRole("button", { name: "Add" });
+  await context
+    .getByText("No request is open. Keep it for the thread instead.")
+    .waitFor();
+  assert.equal(
+    await context.getByLabel("Keep for this thread").isChecked(),
+    false,
+  );
+  assert.equal(await add.isDisabled(), true);
+  await context.getByLabel("Keep for this thread").check();
+  assert.equal(await add.isEnabled(), true);
+  assert.equal(f.db.prepare("SELECT 1 FROM context_links").get(), undefined);
 });
