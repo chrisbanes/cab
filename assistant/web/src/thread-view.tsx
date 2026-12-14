@@ -44,6 +44,39 @@ const firstLine = (text: string) =>
     .map((line) => line.trim())
     .find(Boolean) ?? "";
 
+type Move = AssistantThread["moves"][number];
+
+/** Where a task moved out of this thread went: a link to it in its new thread. */
+function MovedTo({ move }: { move: Move }) {
+  return (
+    <li className="thread-message thread-move">
+      <p className="metadata">
+        <a
+          id={`move-${move.id}`}
+          href={`/threads/${move.threadId}?task=${move.taskId}`}
+        >
+          {`Moved “${move.taskTitle ?? "a task"}” to ${move.threadTitle ?? "another thread"}`}
+        </a>
+        <span className="muted">
+          {` · ${new Date(move.movedAt).toLocaleString()}`}
+        </span>
+      </p>
+    </li>
+  );
+}
+
+/** Where a task in this thread was moved from, linking back. */
+function MovedFrom({ move }: { move: Move | undefined }) {
+  if (!move) return null;
+  return (
+    <p className="metadata thread-message-meta">
+      <a href={`/threads/${move.threadId}`}>
+        {`Moved from ${move.threadTitle ?? "another thread"}`}
+      </a>
+    </p>
+  );
+}
+
 /** Links to the tasks a run started, each in its own new thread. */
 export function StartedTasks({
   created,
@@ -282,6 +315,21 @@ export function ThreadView({
   for (const message of thread.messages)
     if (message.author === "operator" && !starters.has(message.taskId))
       starters.set(message.taskId, message);
+  // Each moved-to entry stays where its task was: before the first message still here after
+  // it, or at the end. A task moved here shows the latest move that brought it.
+  const movedOut = new Map<string | null, Move[]>();
+  const movedIn = new Map<string, Move>();
+  for (const move of thread.moves)
+    if (move.direction === "out")
+      movedOut.set(move.beforeMessageId, [
+        ...(movedOut.get(move.beforeMessageId) ?? []),
+        move,
+      ]);
+    else movedIn.set(move.taskId, move);
+  const movedBefore = (messageId: string | null) =>
+    (movedOut.get(messageId) ?? []).map((move) => (
+      <MovedTo key={move.id} move={move} />
+    ));
   const taskLink = (taskId: string) => (
     <a href={`/threads/${thread.id}?task=${taskId}`}>{taskName(taskId)}</a>
   );
@@ -376,7 +424,8 @@ export function ThreadView({
           const status = starts ? statusLabels[task.status] : undefined;
           // An agent wrote a created task's first message, though it is stored as a request.
           const origin = starts ? task.origin : undefined;
-          return (
+          return [
+            ...movedBefore(message.id),
             <li
               key={message.id}
               className="thread-message"
@@ -408,6 +457,7 @@ export function ThreadView({
                   )}
                 </p>
               )}
+              {starts && <MovedFrom move={movedIn.get(message.taskId)} />}
               {message.text === null ? (
                 <p className="body muted">
                   Withheld: cab can't show this message safely.
@@ -420,9 +470,10 @@ export function ThreadView({
                   <StatusBadge tone={status.tone}>{status.label}</StatusBadge>
                 </p>
               )}
-            </li>
-          );
+            </li>,
+          ];
         })}
+        {movedBefore(null)}
       </ol>
       {followUp}
       <section className="thread-tasks" aria-labelledby="thread-tasks">
@@ -455,6 +506,7 @@ export function ThreadView({
                       : `${task.runs.length} runs`}
                   </span>
                 </p>
+                <MovedFrom move={movedIn.get(task.id)} />
                 <StartedTasks
                   created={task.runs.flatMap((run) => run.created ?? [])}
                 />
