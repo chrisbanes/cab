@@ -922,3 +922,73 @@ test("a replacement whose write fails leaves the earlier version and its decisio
   assert.equal(s.taskState(v1.taskId), "cancelled");
   assert.equal((await s.decision(v1.threadId, d1)).status, "withdrawn");
 });
+
+test("a finding never starts in its watch's home thread, even when a match or its event's earlier version is there", async (t) => {
+  const s = await setup(t);
+  const w = await s.watch();
+  const turn = await s.run(w.watchId);
+  const v1 = await s.file(turn, finding());
+  const d1 = s.ask(v1.turn, {
+    question: "Should I renew with the same insurer?",
+  });
+  s.f.runtime.complete(v1.turn);
+  await untilTaskWorkSettles(s.f, v1.taskId);
+  // The operator moves it into the watch's home thread.
+  await s.move(v1.threadId, v1.taskId, { threadId: w.homeThreadId });
+
+  const matched = await s.file(turn, finding({ event: "claim-letter" }));
+  assert.notEqual(matched.threadId, w.homeThreadId);
+  assert.match(matched.text, /in new thread/);
+
+  const v2 = await s.file(turn, finding({ change: "amended" }));
+  assert.notEqual(v2.threadId, w.homeThreadId);
+  assert.match(
+    v2.text,
+    /replacing this event's earlier version, in new thread/,
+  );
+  assert.equal(s.taskState(v1.taskId), "cancelled");
+  const d2 = s.ask(v2.turn, { question: "Should I accept the amended price?" });
+  assert.deepEqual((await s.decision(v2.threadId, d2)).follows, {
+    decisionId: d1,
+    threadId: w.homeThreadId,
+  });
+  // The home thread holds no finding task but the one the operator moved there.
+  const home = await s.readThread(w.homeThreadId);
+  assert.deepEqual(
+    home.tasks.filter((x) => x.origin).map((x) => x.id),
+    [v1.taskId],
+  );
+});
+
+test("the decision a successor replaces is the predecessor's last asked, even when the clock stepped back", async (t) => {
+  const s = await setup(t);
+  const w = await s.watch();
+  const turn = await s.run(w.watchId);
+  const v1 = await s.file(turn, finding());
+  s.ask(v1.turn, { question: "Should I renew with the same insurer?" });
+  s.advance(-60_000);
+  const last = s.ask(v1.turn, { question: "Should I pay annually?" });
+  const v2 = await s.file(turn, finding({ change: "amended" }));
+  const d2 = s.ask(v2.turn, { question: "Should I accept the amended price?" });
+  assert.equal((await s.decision(v2.threadId, d2)).follows?.decisionId, last);
+});
+
+test("Today's reading skips a reply a replaced version gives after its replacement", async (t) => {
+  const s = await setup(t);
+  const w = await s.watch();
+  const turn = await s.run(w.watchId);
+  const v1 = await s.file(turn, finding());
+  const v2 = await s.file(turn, finding({ change: "amended" }));
+  s.advance(1000);
+  await s.settle(v2.turn, "Renew at the amended price.");
+  s.advance(1000);
+  // v1's turn was already running, so it finishes and replies after its replacement.
+  await s.settle(v1.turn, "Renew at last year's price.");
+  const reading = assistantTodayResponseSchema
+    .parse(await (await s.get("/today")).json())
+    .reading.filter((r) => r.threadId === v1.threadId);
+  assert.deepEqual(
+    reading.map((r) => r.text),
+    ["Renew at the amended price."],
+  );
+});

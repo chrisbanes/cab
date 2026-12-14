@@ -1007,7 +1007,7 @@ export class Assistant {
                 thread,
                 clock.now,
                 gaps.get(thread.id)?.since ?? null,
-                thread.findingAskedAt,
+                () => this.findingAskedAt(thread.id),
               ),
       )
     )
@@ -1148,6 +1148,16 @@ export class Assistant {
       until !== null && !decision.atRisk ? [{ decision, until }] : [],
     );
     const routine = this.occurrenceTasks();
+    // A finding version a newer one replaced: its late reply is obsolete advice.
+    const replaced = new Set(
+      (
+        this.db
+          .prepare(
+            "SELECT f.taskId FROM task_findings f JOIN tasks t ON t.id = f.taskId WHERE t.state = 'cancelled'",
+          )
+          .all() as { taskId: string }[]
+      ).map((row) => row.taskId),
+    );
     const reading = threads
       .flatMap((thread) => {
         // A watch's routine replies are read in Automations, not Today. The newest by time, ties by
@@ -1155,7 +1165,10 @@ export class Assistant {
         const reply = thread.messages
           .filter(
             (m) =>
-              m.author === "agent" && m.text !== null && !routine.has(m.taskId),
+              m.author === "agent" &&
+              m.text !== null &&
+              !routine.has(m.taskId) &&
+              !replaced.has(m.taskId),
           )
           .reduce<(typeof thread.messages)[number] | undefined>(
             (newest, m) =>
@@ -1380,8 +1393,6 @@ export class Assistant {
       id: string;
       archivedAt: number | null;
       snoozedUntil: number | null;
-      /** When a finding task now in the thread last asked a decision; null if none has. */
-      findingAskedAt: number | null;
     }) => boolean = () => true,
   ) {
     // shortcut: reads every kept thread in full, search included; index shown text once threads number in the thousands.
@@ -1396,9 +1407,7 @@ export class Assistant {
         snoozedUntil: number | null;
       }[]
     )
-      .filter((row) =>
-        keep({ ...row, findingAskedAt: this.findingAskedAt(row.id) }),
-      )
+      .filter(keep)
       .map((row) => row.id);
     return (
       await Promise.all(ids.map((id) => this.read(id, access, clock)))

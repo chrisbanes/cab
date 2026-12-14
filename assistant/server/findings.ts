@@ -75,8 +75,12 @@ export function fileFinding(
     const source = originSource(db, call.taskId);
     // A task a watch run created is not a watch run, so its origin's watch does not count.
     const watch = db
-      .prepare("SELECT watchId FROM watch_occurrences WHERE taskId = ?")
-      .get(call.taskId) as { watchId: string } | undefined;
+      .prepare(
+        "SELECT o.watchId, w.homeThreadId FROM watch_occurrences o JOIN watches w ON w.id = o.watchId WHERE o.taskId = ?",
+      )
+      .get(call.taskId) as
+      | { watchId: string; homeThreadId: string }
+      | undefined;
     if (!watch) return refuse("Only a watch's run can file a finding.");
     // Before the replay check: a closed task's run is refused even for a finding already filed.
     if (source.state !== "open") return refuse("This task is no longer open.");
@@ -128,6 +132,9 @@ export function fileFinding(
       // Ambiguity never merges: only one matching thread is a clear match.
       threadId = threads.length === 1 ? threads[0]!.threadId : null;
     }
+    // Never the watch's own home thread: a task there would get the home thread's kept links,
+    // including any the operator excluded for this watch's runs.
+    if (threadId === watch.homeThreadId) threadId = null;
     const started = startOriginTask(db, {
       threadId,
       text,
@@ -145,7 +152,7 @@ export function fileFinding(
           db
             .prepare(
               `SELECT COALESCE(
-                (SELECT id FROM questions WHERE taskId = ?1 ORDER BY createdAt DESC, rowid DESC LIMIT 1),
+                (SELECT id FROM questions WHERE taskId = ?1 ORDER BY rowid DESC LIMIT 1),
                 (SELECT followsDecisionId FROM task_findings WHERE taskId = ?1)) AS id`,
             )
             .get(latest.taskId) as { id: string | null }
@@ -168,7 +175,7 @@ export function fileFinding(
     for (const key of new Set(subjects))
       subject.run(started.taskId, watchId, key);
     const placed = latest
-      ? `replacing this event's earlier version, in its thread ${started.threadId}`
+      ? `replacing this event's earlier version, in ${threadId === null ? "new " : ""}thread ${started.threadId}`
       : threadId === null
         ? `in new thread ${started.threadId}`
         : `in thread ${started.threadId}, where its subject is filed`;

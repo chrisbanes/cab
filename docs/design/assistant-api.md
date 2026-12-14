@@ -711,12 +711,19 @@ Placement, in one transaction with the task, its first message and its origin:
   still open close as `cancelled`, so their open decisions are `withdrawn` (answering one is
   `409 conflict`, and no snooze end or deadline revives or alerts it) while answered ones
   keep their answers. A turn of theirs waiting on a native question goes on without an
-  answer; a run already dispatched runs to its end. The new task starts in the thread the
+  answer; a run already dispatched runs to its end, and Today's reading list skips its reply.
+  An answer still owed to a replaced version stays on record but is not delivered; the newer
+  version asks again if action is still needed. The new task starts in the thread the
   event's latest finding is in now.
 - **New event.** It starts in the one thread that now holds an earlier finding task of the
   same watch sharing any subject, so a move by the operator teaches cab where a subject
   lives. When no thread or several do, it starts in a new top-level thread, as
   `cab_create_task` does: an ambiguous match never merges.
+
+A finding never starts in its own watch's home thread: when the match, or a changed
+event's current thread, is the home thread, it starts in a new top-level thread instead (a
+changed event still replaces its earlier versions). A task there would get the home thread's
+kept links, including any the operator excluded for the watch's runs.
 
 A finding task carries the same `origin` as a created task (with the watch's `watchId`), is
 listed in its run's `created`, counts toward the 20 tasks its root may start (a replay counts
