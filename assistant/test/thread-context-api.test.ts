@@ -4,6 +4,7 @@ import { test } from "node:test";
 import {
   type AssistantThreadResponse,
   assistantThreadResponseSchema,
+  assistantWatchResponseSchema,
 } from "../server/contracts.js";
 import {
   createFixture,
@@ -63,6 +64,8 @@ test("links and revokes are idempotent by commandId and refuse self links, unkno
   const budget = await start("Household budget");
   const trip = await start("Plan the holiday");
   assert.deepEqual(trip.context, {
+    revision: 2,
+    requestTaskId: trip.tasks[0]!.id,
     wiki: { status: "not-configured" },
     links: [],
   });
@@ -434,4 +437,96 @@ test("a start and a context command never share a commandId, in either order", a
     ).status,
     200,
   );
+});
+
+test("the context revision rises with each link, revoke and task, not with a replay, and names the task a request link binds to", async (t) => {
+  let now = Date.parse("2026-12-14T09:00:00Z");
+  const fixture = await createFixture(
+    t,
+    { agent: { runtime: "claude" } },
+    () => now,
+  );
+  const client = await sessionClient(await fixture.startWeb());
+  const post = async (path: string, body: Record<string, unknown>) => {
+    const response = await client.post(path, body);
+    assert.ok(response.ok, `status ${response.status}`);
+    return (await shown(response)).thread;
+  };
+  const read = async (threadId: string) =>
+    (await shown(await client.get(`${threads}/${threadId}`))).thread;
+  const budget = await post(threads, {
+    commandId: randomUUID(),
+    text: "Household budget",
+  });
+  const trip = await post(threads, {
+    commandId: randomUUID(),
+    text: "Plan the holiday",
+  });
+  const first = trip.tasks[0]!.id;
+  assert.deepEqual(
+    [trip.context.revision, trip.context.requestTaskId],
+    [2, first],
+  );
+
+  const add = {
+    commandId: randomUUID(),
+    threadId: budget.id,
+    lifetime: "request",
+  };
+  const linked = await post(linksOf(trip.id), add);
+  assert.equal(linked.context.revision, 3);
+  // A replay, and the same link under a new key, return the live link and change nothing.
+  assert.equal((await post(linksOf(trip.id), add)).context.revision, 3);
+  assert.equal(
+    (await post(linksOf(trip.id), { ...add, commandId: randomUUID() })).context
+      .revision,
+    3,
+  );
+  const revokePath = `${linksOf(trip.id)}/${linked.context.links[0]!.id}/revoke`;
+  const revoke = { commandId: randomUUID() };
+  assert.equal((await post(revokePath, revoke)).context.revision, 4);
+  assert.equal((await post(revokePath, revoke)).context.revision, 4);
+  assert.equal(
+    (await post(revokePath, { commandId: randomUUID() })).context.revision,
+    4,
+  );
+
+  const followed = await post(`${threads}/${trip.id}/messages`, {
+    commandId: randomUUID(),
+    text: "Book the ferry too",
+  });
+  const second = followed.tasks[1]!.id;
+  assert.deepEqual(
+    [followed.context.revision, followed.context.requestTaskId],
+    [5, second],
+  );
+
+  // A watch occurrence's task is newer, but a request link never binds to it.
+  const turn = fixture.runtime.turns + 1;
+  const created = await client.post("/api/assistant/v1/watches", {
+    commandId: randomUUID(),
+    homeThreadId: trip.id,
+    instruction: "Check ferry prices",
+    intervalMinutes: 60,
+  });
+  assert.equal(created.status, 201);
+  const watch = assistantWatchResponseSchema.parse(await created.json()).watch;
+  now += 60 * 60_000;
+  fixture.service.watches.tick();
+  await until(() => fixture.runtime.turns >= turn);
+  const watched = await read(trip.id);
+  assert.deepEqual(
+    watched.tasks.map((task) => task.watchId),
+    [undefined, undefined, watch.id],
+  );
+  assert.deepEqual(
+    [watched.context.revision, watched.context.requestTaskId],
+    [6, second],
+  );
+
+  // With no open request there is nothing to bind to.
+  fixture.db
+    .prepare("UPDATE tasks SET state = 'done' WHERE id IN (?, ?)")
+    .run(first, second);
+  assert.equal((await read(trip.id)).context.requestTaskId, null);
 });

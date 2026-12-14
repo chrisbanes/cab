@@ -15,7 +15,8 @@ import type { AssistantClient } from "./assistant-api.js";
 import { Button, ResourceStatus, StatusBadge } from "./components.js";
 import { useResource } from "./resource.js";
 import { ThreadComposer } from "./thread-composer.js";
-import { type ContextPatch, ThreadContext } from "./thread-context.js";
+import { newerContext } from "./context-presentation.js";
+import { ThreadContext } from "./thread-context.js";
 import { DecisionCard, SnoozeMenu, useCommand } from "./today.js";
 import "./assistant.css";
 
@@ -44,10 +45,11 @@ const firstLine = (text: string) =>
  * One subject thread: each operator message, the status of the task it started and the
  * agent's reply, in order, then a follow-up composer, the thread's tasks, every decision its
  * tasks asked with its history, and the context its runs may consult. Each message and
- * decision names its task. It rereads until the work settles, so a reply appears on its own.
- * `decision` (from `?decision=`) and `task` (from `?task=`) are scrolled to and focused once
- * they load, and the linked decision is marked; opening a decision answers nothing. The thread
- * can be archived or restored and snoozed or woken here.
+ * decision names its task. It rereads on an interval, settled or not, so a reply or another
+ * client's change appears on its own. `decision` (from `?decision=`) and `task` (from
+ * `?task=`) are scrolled to and focused once they load, and the linked decision is marked;
+ * opening a decision answers nothing. The thread can be archived or restored and snoozed or
+ * woken here.
  */
 export function ThreadView({
   client,
@@ -76,19 +78,9 @@ export function ThreadView({
   /** Called once per sign-in, after the thread is first shown in it, before it is painted. */
   onShown?: () => void;
 }) {
-  // Reads are numbered as they start. A confirmed context change patches the context of every
-  // read that started before it was confirmed, and is dropped once a read started after it
-  // succeeds: a failed reread never brings back what was removed, and the patch touches only
-  // its own link, never newer links, messages or decisions.
-  const reads = useRef(0);
   const loader = useCallback(
-    async (signal: AbortSignal) => {
-      const generation = ++reads.current;
-      return {
-        generation,
-        thread: (await client.readThread(threadId, signal)).thread,
-      };
-    },
+    async (signal: AbortSignal) =>
+      (await client.readThread(threadId, signal)).thread,
     [client, threadId],
   );
   // Signed out, the scope is held, so nothing new is read until signed in again; a thread
@@ -103,37 +95,44 @@ export function ThreadView({
     if (latest.current.signedIn) void latest.current.refresh();
   }, []);
   const attention = useCommand(reread);
-  const [patches, setPatches] = useState<
-    { confirmed: number; patch: ContextPatch }[]
-  >([]);
+  // The context shown is the newest whole snapshot any read or confirmed change returned in
+  // this scope, by the server's revision: a late or failed read never brings back an older one,
+  // and two snapshots are never merged. Messages, tasks and decisions come only from reads.
+  const [kept, setKept] = useState<{
+    scope: string | null;
+    context: AssistantThread["context"];
+  } | null>(null);
+  const offer = useCallback((context: AssistantThread["context"]) => {
+    const shown = scope.current;
+    setKept((current) =>
+      current?.scope === shown &&
+      newerContext(current.context, context) === current.context
+        ? current
+        : { scope: shown, context },
+    );
+  }, []);
   const read = state.data;
+  useEffect(() => {
+    if (read) offer(read.context);
+  }, [read, offer]);
   const thread = useMemo<AssistantThread | null>(
     () =>
       read && {
-        ...read.thread,
-        context: patches
-          .filter((p) => read.generation <= p.confirmed)
-          .reduce((context, p) => p.patch(context), read.thread.context),
+        ...read,
+        context: newerContext(
+          read.context,
+          kept?.scope === scope.current ? kept.context : null,
+        ),
       },
-    [read, patches],
+    [read, kept],
   );
-  // A lead can close its task before its turn ends, so a run still going may yet reply.
-  const settled = thread?.tasks.every(
-    (task) =>
-      ["done", "failed", "cancelled"].includes(task.status) &&
-      task.runs.every(
-        (run) => run.status === "done" || run.status === "failed",
-      ),
-  );
-  // A snooze in force ends on its own, so a settled thread keeps polling until it has.
-  const snoozed =
-    thread?.snoozedUntil != null ||
-    thread?.decisions.some((d) => d.snoozedUntil !== null);
+  // A settled thread keeps polling too: another client can still change its context, a run may
+  // yet reply, and a snooze in force ends on its own.
   useEffect(() => {
-    if (!signedIn || (settled && !snoozed)) return;
+    if (!signedIn) return;
     const timer = setInterval(() => void poll(), pollMs);
     return () => clearInterval(timer);
-  }, [poll, settled, snoozed, signedIn]);
+  }, [poll, signedIn]);
   useEffect(() => {
     onTitle(thread?.title ?? null);
   }, [onTitle, thread?.title]);
@@ -394,11 +393,8 @@ export function ThreadView({
         client={client}
         session={session}
         thread={{ ...thread, tasks: requests }}
-        onChanged={(patch) => {
-          if (patch) {
-            const confirmed = reads.current;
-            setPatches((current) => [...current, { confirmed, patch }]);
-          }
+        onChanged={(changed) => {
+          if (changed) offer(changed.context);
           reread();
         }}
       />

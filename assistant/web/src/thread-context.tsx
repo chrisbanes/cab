@@ -7,12 +7,8 @@ import type {
 import { ClientError } from "./api.js";
 import type { AssistantClient } from "./assistant-api.js";
 import { randomUUID } from "./browser-crypto.js";
-import { Button, StatusBadge } from "./components.js";
-import {
-  addedLink,
-  appliesToNextRequest,
-  nextRequestTask,
-} from "./context-presentation.js";
+import { Button, ResourceStatus, StatusBadge } from "./components.js";
+import { appliesToNextRequest } from "./context-presentation.js";
 import { useResource } from "./resource.js";
 
 const lifetimeLabels: Record<AssistantContextLifetime, string> = {
@@ -39,11 +35,6 @@ const refusalCopy: Record<string, string> = {
   "invalid-input": "Choose another thread.",
 };
 
-/** A confirmed change's effect on a thread's context: only the link it added or removed. */
-export type ContextPatch = (
-  context: AssistantThread["context"],
-) => AssistantThread["context"];
-
 type Command =
   | {
       kind: "link";
@@ -69,14 +60,22 @@ export function ThreadContext({
   client: AssistantClient;
   session: Session;
   thread: AssistantThread;
-  /** After a confirmed change: its effect on the context, applied at once, then reread. */
-  onChanged: (patch?: ContextPatch) => void;
+  /** After a change: the thread a confirmed one returned, whose context is offered, then reread. */
+  onChanged: (thread?: AssistantThread) => void;
 }) {
   const loader = useCallback(
     (signal: AbortSignal) => client.readInbox(signal),
     [client],
   );
-  const { state: inbox } = useResource(`${session.csrfToken}:context`, loader);
+  const { state: inbox, refresh: refreshInbox } = useResource(
+    `${session.csrfToken}:context`,
+    loader,
+  );
+  // A confirmed change, a conflict and a Discard reread the thread and the threads to choose from.
+  const changed = (next?: AssistantThread) => {
+    onChanged(next);
+    void refreshInbox();
+  };
   // A pick belongs to the request shown when it was made.
   const [chosen, setChosen] = useState<{
     threadId: string;
@@ -87,11 +86,11 @@ export function ThreadContext({
   const [notice, setNotice] = useState<string | null>(null);
   // A change whose outcome is unknown: Retry resends exactly it, under its own commandId.
   const [unconfirmed, setUnconfirmed] = useState<Command | null>(null);
-  const { links, wiki } = thread.context;
+  const { links, wiki, requestTaskId: next } = thread.context;
   // Only links the next request already has hide a thread: another task's request link does not.
   const linked = new Set(
     links
-      .filter((link) => appliesToNextRequest(link, thread))
+      .filter((link) => appliesToNextRequest(link, thread.context))
       .map((link) => link.threadId),
   );
   const taskName = (taskId: string | null) =>
@@ -99,7 +98,6 @@ export function ThreadContext({
   const choices = (inbox.data?.rows ?? []).filter(
     (row) => row.threadId !== thread.id && !linked.has(row.threadId),
   );
-  const next = nextRequestTask(thread);
   // A pick made for an earlier request, or linked since from elsewhere, is no longer a choice:
   // nothing is selected or sent.
   const moved = chosen !== null && chosen.taskId !== next;
@@ -113,6 +111,12 @@ export function ThreadContext({
     unconfirmed || !moved ? notice : "A new request started. Choose again.";
   const picker = useRef<HTMLSelectElement>(null);
   const add = useRef<HTMLButtonElement>(null);
+  const removes = useRef(new Map<string, HTMLButtonElement>());
+  // After a confirmed Remove, focus goes to the next row's Remove, else the previous row's,
+  // else the picker.
+  const [focusAfter, setFocusAfter] = useState<(string | undefined)[] | null>(
+    null,
+  );
   // A pick dropped while Add had focus: focus goes back to the picker, not the page.
   useEffect(() => {
     if (!target && document.activeElement === add.current)
@@ -121,9 +125,10 @@ export function ThreadContext({
 
   const send = async (command: Command) => {
     setSending(true);
-    setNotice(null);
+    // Retrying keeps the explanation of the unconfirmed change until it is confirmed.
+    if (command !== unconfirmed) setNotice(null);
     try {
-      const { thread: next } =
+      const { thread: confirmed } =
         command.kind === "link"
           ? await client.linkContext(
               thread.id,
@@ -142,23 +147,15 @@ export function ThreadContext({
               session.csrfToken,
             );
       setUnconfirmed(null);
+      setNotice(null);
       if (command.kind === "link") {
         setChosen(null);
         setKeep(false);
+      } else {
+        const at = links.findIndex((l) => l.id === command.linkId);
+        setFocusAfter(at < 0 ? [] : [links[at + 1]?.id, links[at - 1]?.id]);
       }
-      if (command.kind === "revoke")
-        onChanged((context) => ({
-          ...context,
-          links: context.links.filter((l) => l.id !== command.linkId),
-        }));
-      else {
-        const added = addedLink(next.context.links, command);
-        onChanged((context) =>
-          added && !context.links.some((l) => l.id === added.id)
-            ? { ...context, links: [...context.links, added] }
-            : context,
-        );
-      }
+      changed(confirmed);
     } catch (error) {
       const code =
         error instanceof ClientError ? error.code : "command-outcome-unknown";
@@ -173,7 +170,7 @@ export function ThreadContext({
         // The request it was for has changed: reread, as Discard does, and pick again.
         if (code === "conflict") {
           setChosen(null);
-          onChanged();
+          changed();
         }
       }
     } finally {
@@ -181,6 +178,14 @@ export function ThreadContext({
     }
   };
   const frozen = sending || unconfirmed !== null;
+  useEffect(() => {
+    if (!focusAfter || frozen) return;
+    setFocusAfter(null);
+    const row = focusAfter
+      .map((id) => id && removes.current.get(id))
+      .find(Boolean);
+    (row || picker.current)?.focus();
+  }, [focusAfter, frozen]);
 
   return (
     <section className="thread-context" aria-labelledby="thread-context">
@@ -208,6 +213,10 @@ export function ThreadContext({
                 </span>
               )}
               <Button
+                ref={(button) => {
+                  if (button) removes.current.set(link.id, button);
+                  else removes.current.delete(link.id);
+                }}
                 variant="secondary"
                 disabled={frozen}
                 // Links to one thread differ by lifetime and task, so each Remove names its own.
@@ -230,7 +239,7 @@ export function ThreadContext({
         className="context-add"
         onSubmit={(event) => {
           event.preventDefault();
-          if (frozen || !target) return;
+          if (frozen || !target || (!keep && !next)) return;
           void send({
             kind: "link",
             commandId: randomUUID(),
@@ -283,7 +292,9 @@ export function ThreadContext({
           <p id="context-recipient" className="metadata muted">
             {keep
               ? "For every request in this thread, until removed."
-              : `For ${taskName(next)} only.`}
+              : next
+                ? `For ${taskName(next)} only.`
+                : "No request is open. Keep it for the thread instead."}
           </p>
           <Button
             ref={add}
@@ -293,13 +304,20 @@ export function ThreadContext({
               if (event.currentTarget.disabled) picker.current?.focus();
             }}
             variant="secondary"
-            disabled={frozen || !target}
+            disabled={frozen || !target || (!keep && !next)}
             aria-describedby="context-recipient"
           >
             Add
           </Button>
         </div>
       </form>
+      {inbox.error && (
+        <ResourceStatus
+          state={inbox}
+          retry={() => void refreshInbox()}
+          label="Threads to add"
+        />
+      )}
       {/* Always mounted, so each new status is announced. */}
       <p className="body" role="status">
         {status}
@@ -315,7 +333,7 @@ export function ThreadContext({
             onClick={() => {
               setUnconfirmed(null);
               setNotice(null);
-              onChanged();
+              changed();
             }}
           >
             Discard
