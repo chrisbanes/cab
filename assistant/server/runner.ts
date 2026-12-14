@@ -21,6 +21,7 @@ import {
   type StructuredQuestionAnswers,
   structuredQuestionSetSchema,
 } from "./questions.js";
+import { createTask } from "./origins.js";
 import { intact, sanitizeText } from "./redaction.js";
 import {
   type Agent,
@@ -526,6 +527,35 @@ export class Runner {
               ? "Deadline cleared."
               : `Deadline set to ${deadline}.`,
         };
+      },
+      createTask: (input) => {
+        // A storage failure stays inside the tool call: it must never end the service.
+        let result: ReturnType<typeof createTask>;
+        try {
+          result = createTask(this.db, {
+            runId,
+            taskId,
+            input,
+            excluded: capturing(),
+            now: this.now(),
+          });
+        } catch {
+          return {
+            success: false,
+            text: "Request refused. The task couldn't be recorded; try again later.",
+          };
+        }
+        // After commit, and only for a new task: a replay writes nothing, and a committed task
+        // that got no run starts at the next recovery, as an operator's start does.
+        if (result.created)
+          try {
+            this.schedule(result.created);
+          } catch {
+            console.warn(
+              "cab-assistant: a created task's run could not be started",
+            );
+          }
+        return { success: result.success, text: result.text };
       },
       native: ({ itemId, questions }) => {
         const prior = this.db

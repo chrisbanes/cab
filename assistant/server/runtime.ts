@@ -57,6 +57,8 @@ export interface TurnHooks {
   ask(args: unknown): { text: string; success: boolean };
   /** `cab_set_deadline`: moves or clears a deadline and returns the tool's result text. */
   setDeadline(args: unknown): { text: string; success: boolean };
+  /** `cab_create_task`: starts a task in a new thread and returns the tool's result text. */
+  createTask(args: unknown): { text: string; success: boolean };
   /**
    * A native runtime question (Codex `request_user_input`), identified by its item: a
    * retransmitted request is the same question. Resolves with the operator's answer; rejects,
@@ -91,4 +93,11 @@ export const setDeadlineTool = {
   name: "cab_set_deadline",
   description:
     "Move or clear the deadline of an open decision this task asked with `cab_ask_question`. Pass its `decisionId`, the new `deadline` (ISO 8601 with a UTC offset) or null to clear it, and optionally `preparationMinutes` (how long the operator needs before the deadline; kept when omitted, 0 when cleared). Decisions of other tasks, and answered, dismissed or withdrawn ones, are refused.",
+} as const;
+
+/** The cab tool that starts a task in a new top-level thread. */
+export const createTaskTool = {
+  name: "cab_create_task",
+  description:
+    "Start a separate task in a new top-level thread of the operator's Inbox, run by its own agent. Pass a `key` unique to this task within your turn (a repeated call with the same key returns the same task), a `title` (one plain line of at most 120 characters, no IDs, SHAs or failure codes) and a `brief`: everything the new task needs, since it can't read this thread and nothing from it reaches you. Secrets are refused. Use it only for work that should stand on its own.",
 } as const;

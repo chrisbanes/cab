@@ -134,6 +134,16 @@ const contextEntrySchema = z
   .object({ threadId: uuid, lifetime: assistantContextLifetimeSchema })
   .strict();
 
+/** A task an agent's run started in another thread; its title is null when it can't be shown. */
+const createdTaskSchema = z
+  .object({
+    taskId: uuid,
+    threadId: uuid,
+    /** Redacted like a thread title; null when it cannot be shown. */
+    title: z.string().min(1).max(512).nullable(),
+  })
+  .strict();
+
 /** A watch's persistent gap: which watch, and since when. */
 const watchGapSchema = z.object({ watchId: uuid, since: timestamp }).strict();
 
@@ -160,11 +170,28 @@ export const assistantThreadSchema = z
           status: assistantTaskStatusSchema,
           /** Present on a watch occurrence's task: the watch that started it. */
           watchId: uuid.optional(),
+          /** Present on a task an agent created: the run, task and thread it came from. */
+          origin: z
+            .object({
+              runId: z.string().min(1).max(512),
+              taskId: uuid,
+              threadId: uuid,
+              /** Redacted like a thread title; null when it cannot be shown. */
+              threadTitle: z.string().min(1).max(512).nullable(),
+              /** The watch whose occurrence the run was. */
+              watchId: uuid.optional(),
+              /** When the run it came from was created. */
+              runAt: timestamp,
+            })
+            .strict()
+            .optional(),
           runs: z.array(
             z
               .object({
                 id: z.string().min(1).max(512),
                 status: assistantRunStatusSchema,
+                /** Present when the run created tasks: each in its own new thread, oldest first. */
+                created: z.array(createdTaskSchema).optional(),
               })
               .strict(),
           ),
@@ -477,6 +504,8 @@ const watchOccurrenceSchema = z
           state: z.enum(["queued", "running", "done", "failed"]),
           createdAt: timestamp,
           finishedAt: timestamp.nullable(),
+          /** Present when the attempt created tasks: each in its own new thread, oldest first. */
+          created: z.array(createdTaskSchema).optional(),
         })
         .strict(),
     ),

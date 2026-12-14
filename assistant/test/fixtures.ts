@@ -128,6 +128,11 @@ export class FakeRuntime implements Runtime {
     return this.turn(turn).hooks.ask(args);
   }
 
+  /** The agent calls `cab_create_task` during the turn. */
+  createTask(turn: number, args: unknown) {
+    return this.turn(turn).hooks.createTask(args);
+  }
+
   /**
    * The runtime asks a native question during the turn; resolves with the delivered answer, or
    * the error that released the turn without one. Reusing `itemId` retransmits the request.
@@ -414,6 +419,7 @@ export function recordingHooks() {
     items: [] as Parameters<TurnHooks["item"]>[0][],
     asked: [] as unknown[],
     deadlines: [] as unknown[],
+    created: [] as unknown[],
     natives: [] as {
       itemId: string;
       answer: (a: StructuredQuestionAnswers) => void;
@@ -433,6 +439,10 @@ export function recordingHooks() {
     setDeadline: (args) => {
       recorded.deadlines.push(args);
       return { text: "Deadline set.", success: true };
+    },
+    createTask: (args) => {
+      recorded.created.push(args);
+      return { text: "Task started.", success: true };
     },
     native: ({ itemId }) =>
       new Promise((resolve, reject) =>
