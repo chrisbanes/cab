@@ -1116,3 +1116,92 @@ test("pinning from the keyboard keeps focus on the pin as its row moves between 
   await pinAgain.waitFor();
   await until(() => focused(pinAgain));
 });
+
+test("an open thread slows its reads once nothing changes and speeds up on focus or a change", async (t, browser) => {
+  const f = await createFixture(t);
+  const web = await f.startWeb();
+  const id = await start(f, "Plan the move");
+  const page = await browser.newPage({ viewport: desktop });
+  page.setDefaultTimeout(5000);
+  await signIn(page, web, "/threads");
+  // Paused before the thread opens, so its reads happen only when the test moves the clock.
+  const now = Date.now();
+  await page.clock.install({ time: now - 60_000 });
+  await page.clock.pauseAt(now);
+  let reads = 0;
+  page.on("requestfinished", (r) => {
+    if (
+      r.method() === "GET" &&
+      new URL(r.url()).pathname.endsWith(`/threads/${id}`)
+    )
+      reads++;
+  });
+  await page.goto(`${web.origin}/threads/${id}`);
+  await heading(page, "Plan the move").waitFor();
+  await until(() => reads > 0);
+  /** Lets a finished read reach the page and the next one be scheduled. */
+  const settle = async () => {
+    for (let i = 0; i < 3; i++)
+      await page.evaluate(
+        () =>
+          new Promise<void>((resolve) => {
+            const channel = new MessageChannel();
+            channel.port1.onmessage = () => resolve();
+            channel.port2.postMessage(0);
+          }),
+      );
+  };
+  /** The reads `action` causes, once they have finished. */
+  const readsAfter = async (action: () => Promise<unknown>) => {
+    const before = reads;
+    await action();
+    await until(() => reads - before >= 1);
+    await settle();
+    return reads - before;
+  };
+  const run = (ms: number) => page.clock.runFor(ms);
+  // Moves time on without firing the intervening reads, as a long quiet spell does.
+  const skip = (ms: number) => page.clock.fastForward(ms);
+  const quiet = async (ms: number) => {
+    const before = reads;
+    await run(ms);
+    await settle();
+    return reads - before;
+  };
+
+  // Every 2 s at first.
+  for (let i = 0; i < 3; i++)
+    assert.equal(await readsAfter(() => run(2000)), 1);
+  // After 60 s in which nothing changed: every 15 s.
+  assert.equal(await readsAfter(() => skip(60_000)), 1);
+  assert.equal(await quiet(2000), 0);
+  assert.equal(await quiet(10_000), 0);
+  assert.equal(await readsAfter(() => run(3000)), 1);
+  // Focus reads at once and returns to every 2 s.
+  const focus = () =>
+    page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  assert.equal(await readsAfter(focus), 1);
+  assert.equal(await readsAfter(() => run(2000)), 1);
+  // The same when the page becomes visible again.
+  assert.equal(await readsAfter(() => skip(60_000)), 1);
+  assert.equal(await quiet(2000), 0);
+  const visible = () =>
+    page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  assert.equal(await readsAfter(visible), 1);
+  assert.equal(await readsAfter(() => run(2000)), 1);
+  // A command of the view reads at once and returns to every 2 s.
+  assert.equal(await readsAfter(() => skip(60_000)), 1);
+  assert.equal(
+    await readsAfter(() =>
+      page.getByRole("button", { name: "Archive" }).click(),
+    ),
+    1,
+  );
+  assert.equal(await readsAfter(() => run(2000)), 1);
+  // A change another client makes, seen by a slow read, returns to every 2 s.
+  assert.equal(await readsAfter(() => skip(60_000)), 1);
+  f.runtime.reply(1, "The van is booked for Friday.");
+  assert.equal(await readsAfter(() => run(15_000)), 1);
+  await page.getByText("The van is booked for Friday.").waitFor();
+  assert.equal(await readsAfter(() => run(2000)), 1);
+});
