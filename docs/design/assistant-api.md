@@ -729,7 +729,9 @@ period, before releasing the lock. A service takes the
 lock, then binds its port and reads `auth.json`, and only then recovers and starts runs,
 so a service that fails to start changes no run. `cab-assistant password` and
 `credential` change only `auth.json` or the credentials, so they are safe while the
-service runs; a credential revoked then is refused at its next use.
+service runs; a credential revoked then is refused at its next use. `credential` refuses,
+and changes nothing, while the database has a pending migration and a service holds the
+data directory: restart the service on the new build first.
 
 ## Authentication
 

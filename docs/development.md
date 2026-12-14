@@ -73,7 +73,8 @@ npm run assistant -- credential revoke --data-dir DIR --id ID
 `--data-dir` defaults to `~/.cab-assistant`. It holds `assistant.sqlite`, `auth.json`
 (the password verifier), `config.json`, a workspace directory per task, and
 `service.lock`, which the serving service holds locked. Only one `serve` runs per data
-directory; `password` and `credential` can run alongside it.
+directory; `password` and `credential` can run alongside it, except that `credential`
+refuses while a schema migration is pending (restart `serve` on the new build first).
 `config.json` is read on every use:
 
 ```json
