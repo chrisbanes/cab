@@ -549,6 +549,7 @@ agent named by `agent` in `config.json` (Claude or Codex, with an optional model
 instructions) runs the task in its own workspace directory under the data directory.
 A task keeps the agent its session started on until it finishes; a change to `agent`
 applies to tasks started after it.
+A run can also start a task in a new thread with `cab_create_task` (see [Created tasks](#created-tasks)).
 A started task with a stored agent continues on it. A new task without a configured
 agent, or any task while `config.json` is unreadable or invalid, waits, and the thread
 shows it as `waiting`. A new task starts once an agent is configured, and a task held by
@@ -567,6 +568,44 @@ the service begins stopping, starting a thread or sending a message is refused w
 `503 unavailable` and records nothing, so no message is ordered ahead of a reply still
 to be recorded. Reads never write. A run that captured no text, or whose final answer
 was omitted, adds no reply.
+
+## Created tasks
+
+Every turn offers the agent `cab_create_task {key, title, brief}` (a Claude `cab` MCP tool
+and a Codex dynamic tool). It starts a task in a new top-level thread, which appears in
+the Inbox like any other. `key` is 1 to 128 characters; `title` follows the question
+headline rules (one line, at most 120 characters, no IDs, SHAs or failure codes, no
+surrounding spaces); `brief` is 1 to 16,000 characters with a non-space character. The
+new thread's first message is `title`, a blank line and `brief`, so `title` is its shown
+title, and that message is the new task's first prompt. The result names only the new
+task and thread.
+
+The thread, its first message, its task and the task's origin are written in one
+transaction, and the task's first run is scheduled after it commits. The first message is
+stored as a request (`author: "operator"`) keyed by the command ID `origin:<runId>:<key>`:
+the same run calling again with the same key, title and brief gets the same task and
+writes nothing; the same key with another title or brief is refused and writes nothing.
+The same key from another run is a new call. A call is refused, writing nothing, when the
+title or brief holds a current exclusion value or the exclusions cannot be prepared, when
+the calling task is no longer open, or when its root task already has 20 created tasks.
+A task's root is the root of the task that created it, or that task itself when an agent
+did not create it; the count covers every generation and is read in the write's
+transaction, so it holds across restarts.
+
+Creating a task grants nothing either way. No context link is added, and neither task's
+prompt carries the other thread's text or the origin. The new task learns only its brief;
+the creating task gets only the tool result. The origin is for the operator.
+
+Reads show the origin. A created task in a thread read carries
+`origin: {runId, taskId, threadId, threadTitle, watchId?, runAt}`: the run, task and
+thread it came from, the watch whose occurrence that run was, and when the run was
+created. Each run of a thread's task that created tasks carries
+`created: [{taskId, threadId, title}]`, oldest first, and so does each `attempts[]` entry
+of a watch occurrence. Both fields are absent when empty. `threadTitle` and `title` are
+the other thread's title as its own read shows it, redacted with current exclusions, or
+`null` when it cannot be shown. The thread page shows a created thread's first message
+as an agent's, with a `Came from` link to the task it came from, and lists each task's
+created tasks as `Started` links; a watch's run history lists them per run.
 
 ## Tool-call replay
 
@@ -595,7 +634,7 @@ configured and `waiting` otherwise; a latest `failed` run stays `failed`. Each t
 
 `assistant.sqlite` in the data directory (`~/.cab-assistant` by default) holds the
 threads, messages, tasks, runs and their agent items, questions, context links, watches
-with their occurrences, links and per-watch link exclusions, command receipts, bearer credentials, push subscriptions
+with their occurrences, links and per-watch link exclusions, created tasks' origins, command receipts, bearer credentials, push subscriptions
 and recorded alerts. The VAPID key pair is
 `push-vapid.json` in the data directory, owner-only, created on first use. Its migrations start at 1, and a service refuses a
 database newer than it understands. Sign-in sessions are held in memory, so a restart

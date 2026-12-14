@@ -59,6 +59,18 @@ longer when explicitly retained for a thread or **Watch**. Only a link grants
 access: a thread id or instruction quoted in any text grants nothing.
 _Avoid_: A finding's source link
 
+**Created task**:
+A **Task** an **Agent run** started in a new top-level **Thread**, from a title and
+brief. It runs on its own: nothing from either thread reaches the other. A task no agent
+created is the root of every task created beneath it, through any number of generations,
+and at most 20 are created under one root.
+_Avoid_: Child task, delegated task; the assistant keeps no parent or child threads
+
+**Origin**:
+Where a **Created task** came from: the **Agent run**, its task and thread, and the
+**Watch** when that run was a **Watch run**. It is shown to the operator only and grants
+no access either way, unlike a **Context link**.
+
 **Wiki**:
 The operator's own notes directory. Every **Agent run** may read it in place as an
 authoritative reference; cab never copies it and the agent never changes it.
