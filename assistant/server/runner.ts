@@ -42,7 +42,9 @@ export interface RunnerOptions {
   db: Database;
   /** Each task's agent works in `workspaces/<taskId>` under this directory. */
   dataDir: string;
-  /** The configured agent, or undefined when none is configured (tasks then wait). */
+  /** Whether config.json is readable and valid; no run starts without it. */
+  configured: () => boolean;
+  /** The configured agent, or undefined when none is configured (new tasks then wait). */
   agent: () => Agent | undefined;
   /** Secret values passed to the agent as environment variables. */
   secrets: () => Readonly<Record<string, string>>;
@@ -176,7 +178,7 @@ export class Runner {
    * message, or answers its agent has not received.
    */
   schedule(taskId: string): void {
-    if (this.stopped) return;
+    if (this.stopped || !this.options.configured()) return;
     const configured = this.options.agent();
     const scheduled = transaction(this.db, () => {
       const task = this.db

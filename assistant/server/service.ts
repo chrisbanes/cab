@@ -83,6 +83,7 @@ export class AssistantService {
     this.runner = new Runner({
       db,
       dataDir: options.dataDir,
+      configured: () => this.config() !== undefined,
       agent: () => this.config()?.agent,
       secrets: () => this.config()?.secrets ?? {},
       exclusions: () => {
