@@ -742,3 +742,62 @@ test("a changed event across a restart, and its replay after the restart, give t
   assert.equal(s.taskState(v2.taskId), "open");
   assert.equal((await s.decision(v1.threadId, d1)).status, "withdrawn");
 });
+
+test("an archived thread stays archived for quiet, replayed and withdrawing findings, returns once for a finding that asks, and its watch keeps running", async (t) => {
+  const s = await setup(t);
+  const w = await s.watch();
+  const turn = await s.run(w.watchId);
+  const first = await s.file(turn, finding());
+  await s.settle(first.turn);
+  const archive = async (threadId: string) => {
+    s.advance(60_000);
+    assert.equal(
+      (await s.post(`/threads/${threadId}/archive`, {})).status,
+      200,
+    );
+    s.advance(60_000);
+  };
+  await archive(first.threadId);
+  await archive(w.homeThreadId);
+  assert.ok(!(await s.inbox()).includes(first.threadId));
+
+  // A quiet finding, its replay and a version that asks nothing leave it archived.
+  const quiet = await s.file(turn, finding({ event: "statement-q4" }));
+  assert.equal(quiet.threadId, first.threadId);
+  await s.settle(quiet.turn, "Nothing to do.");
+  assert.match(
+    s.f.runtime.fileFinding(turn, finding({ event: "statement-q4" })).text,
+    /already filed/,
+  );
+  const withdrawing = await s.file(
+    turn,
+    finding({ event: "statement-q4", change: "corrected" }),
+  );
+  await s.settle(withdrawing.turn, "Nothing to do.");
+  assert.ok(!(await s.inbox()).includes(first.threadId));
+  assert.ok((await s.inbox("archived")).includes(first.threadId));
+
+  // A finding that asks brings it back.
+  const asking = await s.file(turn, finding({ event: "price-rise" }));
+  const decision = s.ask(asking.turn, {
+    question: "Should I accept the higher renewal price?",
+  });
+  s.f.runtime.complete(asking.turn);
+  await untilTaskWorkSettles(s.f, asking.taskId);
+  assert.ok((await s.inbox()).includes(first.threadId));
+  await s.settle(turn);
+
+  // Archived again, it stays archived, and the decision stays in Today.
+  await archive(first.threadId);
+  assert.ok(!(await s.inbox()).includes(first.threadId));
+  assert.ok((await s.today()).includes(decision));
+
+  // The watch keeps running with its home thread archived; a quiet run leaves both archived.
+  const occurrences = s.count("watch_occurrences");
+  const next = await s.run(w.watchId);
+  assert.equal(s.count("watch_occurrences"), occurrences + 1);
+  await s.settle(next, "Nothing new.");
+  const inbox = await s.inbox();
+  assert.ok(!inbox.includes(first.threadId));
+  assert.ok(!inbox.includes(w.homeThreadId));
+});

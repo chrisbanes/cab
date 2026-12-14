@@ -495,11 +495,12 @@ export class Assistant {
             .run(until, threadId);
         } else {
           const now = this.now();
-          // Archiving a thread a watch gap brought back hides it again: archived from now.
+          // Archiving a thread a watch gap or a finding's decision brought back hides it again:
+          // archived from now.
           const gap = this.options.watchGaps?.().get(threadId);
           this.db
             .prepare(
-              "UPDATE threads SET archivedAt = CASE WHEN ? THEN CASE WHEN archivedAt IS NULL OR archivedAt < ? THEN ? ELSE archivedAt END END WHERE id = ?",
+              `UPDATE threads SET archivedAt = CASE WHEN ? THEN CASE WHEN archivedAt IS NULL OR archivedAt < MAX(?, COALESCE(${findingAskedAt("threads.id")}, -1)) THEN ? ELSE archivedAt END END WHERE id = ?`,
             )
             .run(action === "archive" ? 1 : 0, gap?.since ?? -1, now, threadId);
         }
@@ -1001,6 +1002,7 @@ export class Assistant {
                 thread,
                 clock.now,
                 gaps.get(thread.id)?.since ?? null,
+                thread.findingAskedAt,
               ),
       )
     )
@@ -1376,18 +1378,22 @@ export class Assistant {
       id: string;
       archivedAt: number | null;
       snoozedUntil: number | null;
+      /** When a finding task now in the thread last asked a decision; null if none has. */
+      findingAskedAt: number | null;
     }) => boolean = () => true,
   ) {
     // shortcut: reads every kept thread in full, search included; index shown text once threads number in the thousands.
     const ids = (
       this.db
         .prepare(
-          "SELECT id, archivedAt, snoozedUntil FROM threads ORDER BY createdAt, rowid",
+          `SELECT th.id, th.archivedAt, th.snoozedUntil, ${findingAskedAt("th.id")} AS findingAskedAt
+          FROM threads th ORDER BY th.createdAt, th.rowid`,
         )
         .all() as {
         id: string;
         archivedAt: number | null;
         snoozedUntil: number | null;
+        findingAskedAt: number | null;
       }[]
     )
       .filter(keep)
@@ -1507,6 +1513,15 @@ export class Assistant {
       ? { source: row.kind, form, answers }
       : withheld;
   }
+}
+
+/**
+ * When a finding task now in the thread `thread` (an SQL expression) last asked a decision, or
+ * null if none has: a later one than the thread's archive brings it back to the Inbox.
+ */
+function findingAskedAt(thread: string): string {
+  return `(SELECT MAX(q.createdAt) FROM questions q JOIN tasks t ON t.id = q.taskId
+    JOIN task_findings f ON f.taskId = t.id WHERE t.threadId = ${thread})`;
 }
 
 /** A decision as shown: the question's redacted form and answers, the row's disposition. */
