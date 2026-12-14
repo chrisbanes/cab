@@ -2434,8 +2434,9 @@ Codex's ([ADR-1008](adr/1008-claude-code-execution-harness.md)):
 
 - `dontAsk` permissions with an explicit tool allowlist and a `PreToolUse` hook.
   cab-assistant's hook checks only file-tool paths and gives no decision on other tools;
-  the legacy service's hook denies calls outside policy, and its task turn at
-  `escalate-approval` uses `auto` instead. cab-assistant has no sandbox levels
+  the legacy service's hook denies calls outside policy, including MCP tools off the
+  connector tool list, and its task turn at `escalate-approval` uses `auto` instead.
+  cab-assistant has no sandbox levels
   ([ADR-1042](adr/1042-assistant-own-modules-and-database.md)). The allowlist and
   `dontAsk` do not bound native extensions, and the hook does not yet enforce the
   [connector tool list](#connector-tool-list): see
