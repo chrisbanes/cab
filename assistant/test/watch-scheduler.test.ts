@@ -6,22 +6,15 @@ import {
   assistantWatchResponseSchema,
 } from "../server/contracts.js";
 import { Runner } from "../server/runner.js";
-import {
-  createFixture,
-  runsOf,
-  sessionClient,
-  until,
-  untilTaskWorkSettles,
-} from "./fixtures.js";
+import { createFixture, runsOf, sessionClient } from "./fixtures.js";
 
 const api = "/api/assistant/v1";
 const hour = 60 * 60_000;
-const settle = () => new Promise((resolve) => setTimeout(resolve, 50));
 
 /** A signed-in client on a service whose clock the test drives. */
 async function setup(t: TestContext) {
   let now = Date.parse("2026-12-14T09:00:00Z");
-  const f = await createFixture(t, { agent: { runtime: "claude" } }, () => now);
+  const f = await createFixture(t, {}, () => now);
   const client = await sessionClient(await f.startWeb());
   const post = (path: string, body: Record<string, unknown>) =>
     client.post(`${api}${path}`, { commandId: randomUUID(), ...body });
@@ -31,16 +24,12 @@ async function setup(t: TestContext) {
       now += ms;
     },
     tick: () => f.service.watches.tick(),
+    /** Starts a thread with no agent configured, so no turn starts. */
     async thread(text: string) {
-      const turn = f.runtime.turns + 1;
       const response = await post("/threads", { text });
-      const { thread } = assistantThreadResponseSchema.parse(
-        await response.json(),
-      );
-      await until(() => f.runtime.turns === turn);
-      f.runtime.reply(turn, `Noted: ${text}`);
-      await untilTaskWorkSettles(f, thread.tasks[0]!.id);
-      return thread.id;
+      assert.equal(response.status, 201);
+      return assistantThreadResponseSchema.parse(await response.json()).thread
+        .id;
     },
     async create(homeThreadId: string, instruction: string) {
       const response = await post("/watches", {
@@ -63,7 +52,6 @@ async function setup(t: TestContext) {
 test("a failed start of one waiting occurrence does not stop the scheduler starting the next", async (t) => {
   const s = await setup(t);
   const home = await s.thread("Watch the queues");
-  await s.f.configure({});
   const first = await s.create(home, "Check the build queue");
   const second = await s.create(home, "Check the deploy queue");
   s.advance(hour);
@@ -73,13 +61,10 @@ test("a failed start of one waiting occurrence does not stop the scheduler start
     ...(await s.taskIds(second.id)),
   ];
   assert.equal(tasks.length, 2);
-  assert.deepEqual(
-    tasks.map((id) => runsOf(s.f, id).length),
-    [0, 0],
-  );
+  const runs = () => tasks.map((id) => runsOf(s.f, id).length).sort();
+  assert.deepEqual(runs(), [0, 0]);
 
   await s.f.configure({ agent: { runtime: "claude" } });
-  const turns = s.f.runtime.turns;
   t.mock.method(
     Runner.prototype,
     "schedule",
@@ -88,20 +73,10 @@ test("a failed start of one waiting occurrence does not stop the scheduler start
     },
     { times: 1 },
   );
-  const started = () => tasks.filter((id) => runsOf(s.f, id).length > 0).length;
   s.tick();
-  await until(() => s.f.runtime.turns === turns + 1);
-  assert.equal(started(), 1);
-
+  assert.deepEqual(runs(), [0, 1]);
   s.tick();
-  await until(() => s.f.runtime.turns === turns + 2);
-  assert.equal(started(), 2);
-
+  assert.deepEqual(runs(), [1, 1]);
   s.tick();
-  await settle();
-  assert.equal(s.f.runtime.turns, turns + 2);
-  assert.deepEqual(
-    tasks.map((id) => runsOf(s.f, id).length),
-    [1, 1],
-  );
+  assert.deepEqual(runs(), [1, 1]);
 });
