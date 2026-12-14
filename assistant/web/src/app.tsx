@@ -35,10 +35,34 @@ const isPlainClick = (event: MouseEvent) =>
   !event.shiftKey &&
   !event.altKey;
 
-async function readSession(): Promise<Session> {
-  const response = await fetch("/api/session", { credentials: "same-origin" });
-  if (!response.ok) throw new Error("Session unavailable");
-  return sessionSchema.parse(await response.json());
+/** How long a session read, sign-in or sign-out may take before the app gives up on it. */
+const sessionRequestTimeoutMs = 10_000;
+
+/**
+ * Runs `request` with a signal aborted once the session request timeout passes, so a request
+ * that never settles, body included, still fails. A timer, so a test's clock can drive it.
+ */
+async function bounded<T>(
+  request: (signal: AbortSignal) => Promise<T>,
+): Promise<T> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), sessionRequestTimeoutMs);
+  try {
+    return await request(controller.signal);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function readSession(): Promise<Session> {
+  return bounded(async (signal) => {
+    const response = await fetch("/api/session", {
+      credentials: "same-origin",
+      signal,
+    });
+    if (!response.ok) throw new Error("Session unavailable");
+    return sessionSchema.parse(await response.json());
+  });
 }
 
 /**
@@ -121,20 +145,25 @@ function SignIn({
     setPending(true);
     setError(false);
     try {
-      const response = await fetch("/api/login", {
-        method: "POST",
-        credentials: "same-origin",
-        headers: {
-          "content-type": "application/json",
-          "x-csrf-token": session.csrfToken,
-        },
-        body: JSON.stringify({ password }),
+      const signedIn = await bounded(async (signal) => {
+        const response = await fetch("/api/login", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: {
+            "content-type": "application/json",
+            "x-csrf-token": session.csrfToken,
+          },
+          body: JSON.stringify({ password }),
+          signal,
+        });
+        if (!response.ok) throw new Error("Sign-in refused");
+        return sessionSchema.parse(await response.json());
       });
-      if (!response.ok) throw new Error("Sign-in refused");
-      onSignedIn(sessionSchema.parse(await response.json()));
+      onSignedIn(signedIn);
     } catch {
       // The refusal may mean another tab changed the session: re-read it, and stay pending until
       // then so a quick retry cannot send the stale CSRF token. Only now is the sign-in failed.
+      // A sign-in that timed out is refused too; the re-read finds it if the server accepted it.
       await onRefused();
       // One message for every failure: it must not reveal account or lockout detail.
       setError(true);
@@ -387,15 +416,18 @@ export function App() {
             <Button
               variant="secondary"
               onClick={async () => {
-                await fetch("/api/logout", {
-                  method: "POST",
-                  credentials: "same-origin",
-                  headers: {
-                    "content-type": "application/json",
-                    "x-csrf-token": active.csrfToken,
-                  },
-                  body: "{}",
-                }).catch(() => undefined);
+                await bounded((signal) =>
+                  fetch("/api/logout", {
+                    method: "POST",
+                    credentials: "same-origin",
+                    headers: {
+                      "content-type": "application/json",
+                      "x-csrf-token": active.csrfToken,
+                    },
+                    body: "{}",
+                    signal,
+                  }),
+                ).catch(() => undefined);
                 generation.current++;
                 setKept(null);
                 setSession(null);

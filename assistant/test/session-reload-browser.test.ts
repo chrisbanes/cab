@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import type { Page } from "playwright";
 import {
   browserTest as test,
   createFixture,
@@ -175,4 +176,82 @@ test("a refused sign-in shows one generic error, and the correct password then s
   await page.getByLabel("Password").fill(web.password);
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await page.locator("main.page h1").waitFor();
+});
+
+// Mirrors `sessionRequestTimeoutMs` in assistant/web/src/app.tsx.
+const sessionRequestTimeoutMs = 10_000;
+
+/**
+ * Holds the page's next request to `url` and never answers it; with `reachServer`, the server
+ * handles it first. The returned promise settles once the request is held.
+ */
+async function holdForever(page: Page, url: string, reachServer = false) {
+  const held = latch();
+  await page.route(
+    url,
+    async (route) => {
+      if (reachServer) await route.fetch();
+      held.release();
+      await new Promise(() => {});
+    },
+    { times: 1 },
+  );
+  return held.released;
+}
+
+test("a session read that never settles gives up as unavailable, and Try again reaches the sign-in form", async (t, browser) => {
+  const f = await createFixture(t);
+  const web = await f.startWeb();
+  const page = await browser.newPage();
+  page.setDefaultTimeout(5000);
+  await page.clock.install();
+  const held = holdForever(page, "**/api/session");
+  await page.goto(`${web.origin}/login`);
+  await held;
+  await page.getByRole("status").getByText("Loading sign-in…").waitFor();
+  await page.clock.fastForward(sessionRequestTimeoutMs);
+  await page
+    .getByRole("alert")
+    .getByText("Sign-in service unavailable.")
+    .waitFor();
+  await page.getByRole("button", { name: "Try again" }).click();
+  await page.getByLabel("Password").waitFor();
+});
+
+test("a sign-in that never settles gives up as refused, with the form usable again", async (t, browser) => {
+  const f = await createFixture(t);
+  const web = await f.startWeb();
+  const page = await browser.newPage();
+  page.setDefaultTimeout(5000);
+  await page.clock.install();
+  await page.goto(`${web.origin}/login`);
+  const held = holdForever(page, "**/api/login");
+  await page.getByLabel("Password").fill(web.password);
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await held;
+  await page.clock.fastForward(sessionRequestTimeoutMs);
+  await page
+    .getByRole("alert")
+    .getByText("Sign-in failed. Check the password and try again.")
+    .waitFor();
+  assert.equal(await page.getByLabel("Password").isEnabled(), true);
+  await page.getByLabel("Password").fill(web.password);
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await page.locator("main.page h1").waitFor();
+});
+
+test("a sign-out whose reply never arrives gives up and shows the sign-in form", async (t, browser) => {
+  const f = await createFixture(t);
+  const web = await f.startWeb();
+  const page = await browser.newPage();
+  page.setDefaultTimeout(5000);
+  await page.clock.install();
+  await signIn(page, web, "/today");
+  // Assistant calls get no answer, so no 401 from the ended session reaches the form first.
+  await page.route("**/api/assistant/v1/**", () => new Promise(() => {}));
+  const held = holdForever(page, "**/api/logout", true);
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await held;
+  await page.clock.fastForward(sessionRequestTimeoutMs);
+  await page.getByLabel("Password").waitFor();
 });
