@@ -127,17 +127,16 @@ export function formStrings(form: QuestionForm): string[] {
     ...(q.id === cabAnswerId ? [] : [q.id]),
     q.label,
     ...(q.description === undefined ? [] : [q.description]),
-    ...[q.preselected ?? []].flat(),
     ...(q.kind === "free-text"
-      ? []
-      : [
-          ...(q.recommended ?? []),
-          ...q.options.flatMap((o) => [
-            o.id,
-            o.label,
-            ...(o.description === undefined ? [] : [o.description]),
-          ]),
-        ]),
+      ? q.preselected === undefined
+        ? []
+        : [q.preselected]
+      : // `recommended` and `preselected` repeat option ids.
+        q.options.flatMap((o) => [
+          o.id,
+          o.label,
+          ...(o.description === undefined ? [] : [o.description]),
+        ])),
   ]);
 }
 

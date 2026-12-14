@@ -9,6 +9,7 @@ import {
   assistantTodayResponseSchema,
   type AssistantDecision,
 } from "../server/contracts.js";
+import { intact } from "../server/redaction.js";
 import {
   nativeQuestionForm,
   type StructuredQuestionSet,
@@ -996,4 +997,94 @@ test("a question is withheld only for what the agent or operator wrote, never fo
       ["answered", null, null],
     ],
   );
+});
+
+const animals = [
+  "Quokka",
+  "wombat",
+  "Numbat",
+  "Bilby",
+  "Dingo",
+  "Emu",
+  "Koala",
+  "kiwi",
+];
+
+/**
+ * A clean question, then one holding each private value in a different field the agent writes:
+ * an option label, an option id, an option description, a question description, a free-text
+ * preselection, a plain prompt, a question label and a question id.
+ */
+async function askedWithPrivateField(setup: Setup) {
+  const { fixture, client } = setup;
+  const opened = assistantThreadResponseSchema.parse(
+    await (
+      await client.post(`${api}/threads`, {
+        commandId: randomUUID(),
+        text: "Plan the trip",
+      })
+    ).json(),
+  ).thread;
+  await until(() => fixture.runtime.turns === 1);
+  const [form] = hotel.form.questions;
+  const one = (question: Record<string, unknown>) => ({
+    form: { ...hotel.form, questions: [{ ...form, ...question }] },
+  });
+  const [station, harbour] = form!.options;
+  for (const args of [
+    { question: "Which train should I take?" },
+    one({ options: [{ ...station, label: "Station Quokka" }, harbour] }),
+    one({
+      options: [{ ...station, id: "wombat" }, harbour],
+      recommended: ["wombat"],
+    }),
+    one({ options: [{ ...station, description: "Numbat nearby." }, harbour] }),
+    one({ description: "A Bilby is nearby." }),
+    {
+      form: {
+        version: 1,
+        questions: [
+          {
+            id: "note",
+            kind: "free-text",
+            label: "Anything else I should know?",
+            required: false,
+            preselected: "Dingo",
+          },
+        ],
+      },
+    },
+    { question: "Which Emu should I take?" },
+    one({ label: "Which Koala hotel?" }),
+    one({ id: "kiwi" }),
+  ])
+    assert.equal((await fixture.runtime.ask(1, args)).success, true);
+  return opened.id;
+}
+
+async function assertOnlyCleanShown(client: Client, threadId: string) {
+  assert.deepEqual(
+    (await read.thread(client, threadId)).decisions.map((d) => d.question),
+    ["Which train should I take?", ...animals.map(() => null)],
+  );
+}
+
+test("a question holding a private value in any field the agent wrote is withheld once those values become private", async (t) => {
+  const setup = await started(t);
+  const threadId = await askedWithPrivateField(setup);
+  await setup.fixture.secret(...animals);
+  await assertOnlyCleanShown(setup.client, threadId);
+});
+
+test("a question captured holding a private value stays withheld after that value is rotated away", async (t) => {
+  const setup = await started(t);
+  await setup.fixture.secret(...animals);
+  const threadId = await askedWithPrivateField(setup);
+  await setup.fixture.secret("unrelated");
+  await assertOnlyCleanShown(setup.client, threadId);
+});
+
+test("a string over the display bound is not intact, and one at it is", () => {
+  assert.equal(intact(["x".repeat(16000)], []), true);
+  assert.equal(intact(["x".repeat(16001)], []), false);
 });
