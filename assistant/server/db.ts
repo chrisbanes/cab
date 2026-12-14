@@ -6,7 +6,7 @@ export type Database = DatabaseSync;
  * The assistant's own schema (ADR-1042). Each entry is one migration; `PRAGMA user_version`
  * records how many have run. Append new migrations; never edit a released one.
  */
-const migrations: readonly string[] = [
+export const migrations: readonly string[] = [
   `CREATE TABLE threads (
     id TEXT PRIMARY KEY,
     title TEXT NOT NULL,
