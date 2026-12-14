@@ -221,6 +221,7 @@ export function App() {
   const [expired, setExpired] = useState(false);
   // One sign-out at a time: an overlapping one's reply would be taken for a newer sign-in's.
   const [signingOut, setSigningOut] = useState(false);
+  const [signOutIncomplete, setSignOutIncomplete] = useState(false);
   const [threadTitle, setThreadTitle] = useState<string | null>(null);
   // Each sign-in starts a new generation: a 401 from an earlier one must not end the current,
   // and reads of an earlier one are discarded.
@@ -228,6 +229,9 @@ export function App() {
   const [signedInGeneration, setSignedInGeneration] = useState(0);
   // The generation whose expiry was handled, so it is handled once.
   const expiredGeneration = useRef<number | null>(null);
+  // The generation a sign-out did not complete for: if it ends later, the abandoned sign-out
+  // took effect, so the workspace goes as for a completed one.
+  const abandonedGeneration = useRef<number | null>(null);
   // The session the app was last signed in with, kept while signed out so the thread workspace
   // stays as it was under the sign-in form; signing out discards it.
   const [kept, setKept] = useState<Session | null>(null);
@@ -238,6 +242,7 @@ export function App() {
       generation.current++;
       setSignedInGeneration(generation.current);
       setExpired(false);
+      setSignOutIncomplete(false);
       setKept(next);
     }
     setSession(next);
@@ -291,6 +296,13 @@ export function App() {
         () => {
           if (expiredGeneration.current === generation.current) return;
           expiredGeneration.current = generation.current;
+          if (abandonedGeneration.current === generation.current) {
+            generation.current++;
+            setKept(null);
+            setSession(null);
+            load();
+            return;
+          }
           refocus.current = document.activeElement;
           setExpired(true);
           setSession(null);
@@ -299,7 +311,7 @@ export function App() {
         },
         scope,
       ),
-    [reload, scope],
+    [load, reload, scope],
   );
   const gate = !session ? (
     <main className="login">
@@ -423,8 +435,9 @@ export function App() {
               onClick={async () => {
                 const current = scope();
                 setSigningOut(true);
+                setSignOutIncomplete(false);
                 try {
-                  await bounded((signal) =>
+                  const ok = await bounded((signal) =>
                     fetch("/api/logout", {
                       method: "POST",
                       credentials: "same-origin",
@@ -435,20 +448,49 @@ export function App() {
                       body: "{}",
                       signal,
                     }),
-                  ).catch(() => undefined);
+                  ).then(
+                    (response) => response.ok,
+                    () => false,
+                  );
+                  // A sign-in made while the sign-out was pending is newer: it stays.
+                  if (!current()) return;
+                  // Only a read can say whether an unconfirmed sign-out took effect, but not
+                  // while an ended session's form is showing: a sign-in there could lose its
+                  // cookie to the read.
+                  if (!ok && expiredGeneration.current !== generation.current) {
+                    // A 401 meanwhile must not queue a second read: every exit below moves the
+                    // generation, so the mark cannot outlive it.
+                    expiredGeneration.current = generation.current;
+                    const next = await reload();
+                    if (next?.authenticated) {
+                      abandonedGeneration.current = generation.current;
+                      setSignOutIncomplete(true);
+                      return;
+                    }
+                    // Signed out, or unreadable: as for a completed sign-out.
+                    if (!current()) return;
+                    generation.current++;
+                    setKept(null);
+                    if (!next) setSession(null);
+                    return;
+                  }
+                  generation.current++;
+                  setKept(null);
+                  setSession(null);
+                  load();
                 } finally {
+                  // Held until the re-read settles, so a second sign-out cannot overlap it.
                   setSigningOut(false);
                 }
-                // A sign-in made while the sign-out was pending is newer: it stays.
-                if (!current()) return;
-                generation.current++;
-                setKept(null);
-                setSession(null);
-                load();
               }}
             >
               Sign out
             </Button>
+            {signOutIncomplete && (
+              <p role="alert" className="body">
+                Couldn't sign out. You're still signed in. Try again.
+              </p>
+            )}
           </nav>
         )}
         {page === "threads" || page === "thread" ? (
