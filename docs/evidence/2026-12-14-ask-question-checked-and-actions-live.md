@@ -33,7 +33,8 @@ was stopped by its exact PID and verified exited.
 
 ## Description length
 
-The description is 1,445 characters (previously 1,093). Neither runtime documents a limit
+The description ran live at 1,445 characters and, after review dropped a clause about the
+primary button, is 1,387 (previously 1,093). Neither runtime documents a limit
 the code relies on, so each was probed: one tool whose 6,000-character description carries a
 marker every 500 characters, offered through the same path cab uses, and a prompt asking the
 model to list the markers it sees.
