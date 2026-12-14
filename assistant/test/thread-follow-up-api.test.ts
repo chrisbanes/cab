@@ -571,7 +571,7 @@ test("a request link names the task it is for: once a follow-up starts another t
   );
 });
 
-test("an answer recorded while no agent is configured keeps its task owed a run, never done", async (t) => {
+test("an answer recorded while a task has no stored agent and none is configured keeps it owed a run, never done", async (t) => {
   const f = await createFixture(t);
   const client = await sessionClient(await f.startWeb());
   const opened = await shown(
@@ -587,6 +587,8 @@ test("an answer recorded while no agent is configured keeps its task owed a run,
   await untilTaskWorkSettles(f, taskId);
   const [question] = (await read(client, opened.id)).decisions;
 
+  // A task started before agents were kept has none stored.
+  f.db.prepare("UPDATE tasks SET agent = NULL WHERE id = ?").run(taskId);
   await f.configure({});
   const answered = await client.post(
     `/api/assistant/v1/decisions/${question!.id}/answer`,
