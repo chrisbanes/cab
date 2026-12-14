@@ -735,3 +735,23 @@ test("Sign out cannot be pressed again while a sign-out is in flight", async (t,
   answer.release();
   await page.getByLabel("Password").waitFor();
 });
+
+test("Sign out is enabled again after a sign-out and a new sign-in, and works a second time", async (t, browser) => {
+  const f = await createFixture(t);
+  const web = await f.startWeb();
+  const page = await browser.newPage();
+  page.setDefaultTimeout(5000);
+  await pauseTimers(page);
+  await signIn(page, web, "/today");
+  for (const again of [false, true]) {
+    if (again) {
+      await page.getByLabel("Password").fill(web.password);
+      await page.getByRole("button", { name: "Sign in", exact: true }).click();
+      await page.locator("main.page h1").waitFor();
+    }
+    const signOut = page.getByRole("button", { name: "Sign out" });
+    assert.equal(await signOut.isEnabled(), true);
+    await signOut.click();
+    await page.getByLabel("Password").waitFor();
+  }
+});
