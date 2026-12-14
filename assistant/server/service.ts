@@ -124,7 +124,7 @@ export class AssistantService {
 
   /**
    * Opens the data directory as its only service. No run starts until `start`. Maintenance
-   * commands open the database alone and never take the lock.
+   * commands open the database alone and take the lock only to apply a pending migration.
    */
   static async open(options: ServiceOptions): Promise<AssistantService> {
     await mkdir(options.dataDir, { recursive: true, mode: 0o700 });
@@ -220,17 +220,19 @@ export class AssistantService {
 
 /**
  * Holds `file` for this process: an exclusive SQLite lock the OS releases when the process
- * exits, however it exits. Another holder makes this throw.
+ * exits, however it exits. Another holder makes this throw `held`.
  */
-function acquire(file: string): DatabaseSync {
+export function acquire(
+  file: string,
+  held = "Another cab-assistant is serving this data directory",
+): DatabaseSync {
   const lock = new DatabaseSync(file);
   try {
     lock.exec("PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE");
     return lock;
   } catch (error) {
     lock.close();
-    if ((error as { errcode?: number }).errcode === 5)
-      throw new Error("Another cab-assistant is serving this data directory");
+    if ((error as { errcode?: number }).errcode === 5) throw new Error(held);
     throw error;
   }
 }

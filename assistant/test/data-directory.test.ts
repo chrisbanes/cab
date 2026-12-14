@@ -6,10 +6,12 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { PasswordAuth } from "../server/auth.js";
+import { schemaVersion } from "../server/db.js";
 import { AssistantService } from "../server/service.js";
 import { createFixture, fakeCodex, runsOf, until } from "./fixtures.js";
 
@@ -62,6 +64,57 @@ test("credential commands leave the serving service's runs alone", async (t) => 
   assert.equal(fixture.runtime.turns, 1);
   // The serving service still takes the new credential.
   assert.ok(fixture.service.credentials.verify(issued.stdout.trim()));
+});
+
+test("a credential command that must migrate is refused while a service holds the directory", async (t) => {
+  const fixture = await createFixture(t);
+  fixture.db.exec(`PRAGMA user_version = ${schemaVersion - 1}`);
+  await assert.rejects(
+    run(process.execPath, [
+      cli,
+      "credential",
+      "issue",
+      "--data-dir",
+      fixture.dataDir,
+      "--name",
+      "phone",
+      "--scope",
+      "read",
+    ]),
+    (error: { code?: number; stderr?: string }) =>
+      error.code === 1 && /restart the service/.test(error.stderr ?? ""),
+  );
+  const row = fixture.db.prepare("PRAGMA user_version").get() as {
+    user_version: number;
+  };
+  assert.equal(row.user_version, schemaVersion - 1);
+});
+
+test("a credential command migrates a pending schema under the lock when no service runs", async (t) => {
+  const dataDir = await mkdtemp(join(tmpdir(), "cab-assistant-"));
+  t.after(() => rm(dataDir, { recursive: true, force: true }));
+  const issued = await run(process.execPath, [
+    cli,
+    "credential",
+    "issue",
+    "--data-dir",
+    dataDir,
+    "--name",
+    "phone",
+    "--scope",
+    "read",
+  ]);
+  assert.match(issued.stdout, /^ens_/);
+  const check = new DatabaseSync(join(dataDir, "assistant.sqlite"));
+  const row = check.prepare("PRAGMA user_version").get() as {
+    user_version: number;
+  };
+  check.close();
+  assert.equal(row.user_version, schemaVersion);
+  // The lock was released.
+  const service = await AssistantService.open({ dataDir });
+  t.after(() => service.close());
+  assert.ok(service.credentials.verify(issued.stdout.trim()));
 });
 
 test("of two services opening one data directory, only one serves it", async (t) => {

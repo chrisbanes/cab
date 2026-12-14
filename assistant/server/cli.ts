@@ -4,12 +4,13 @@ import { mkdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { DatabaseSync } from "node:sqlite";
 import { parseArgs } from "node:util";
 import { PasswordAuth } from "./auth.js";
 import { CredentialStore } from "./credentials.js";
-import { openDatabase } from "./db.js";
+import { openDatabase, schemaVersion } from "./db.js";
 import { AssistantHttp } from "./http.js";
-import { AssistantService } from "./service.js";
+import { acquire, AssistantService } from "./service.js";
 
 const usage = `Usage: cab-assistant <command> [--data-dir DIR]
        cab-assistant --version
@@ -59,7 +60,8 @@ async function main(argv: string[]): Promise<number> {
   );
   const [command, action] = positionals;
   // Maintenance commands touch only what they change: never the runner or its recovery,
-  // so they are safe while `serve` runs.
+  // so they are safe while `serve` runs. The one exception is a pending schema migration,
+  // which `credential` applies only while holding the data-directory lock.
   if (command === "password") {
     await mkdir(dataDir, { recursive: true, mode: 0o700 });
     await PasswordAuth.initialize(join(dataDir, "auth.json"), await stdin());
@@ -68,22 +70,40 @@ async function main(argv: string[]): Promise<number> {
   }
   if (command === "credential" && (action === "issue" || action === "revoke")) {
     await mkdir(dataDir, { recursive: true, mode: 0o700 });
-    const db = openDatabase(join(dataDir, "assistant.sqlite"));
+    const file = join(dataDir, "assistant.sqlite");
+    const probe = new DatabaseSync(file);
+    const version = Number(
+      (probe.prepare("PRAGMA user_version").get() as { user_version: number })
+        .user_version,
+    );
+    probe.close();
+    const lock =
+      version < schemaVersion
+        ? acquire(
+            join(dataDir, "service.lock"),
+            "A cab-assistant is serving this data directory on an older version and this command must migrate its database: restart the service on this version first",
+          )
+        : undefined;
     try {
-      const credentials = new CredentialStore(db);
-      if (action === "issue") {
-        const issued = credentials.issue({
-          name: values.name,
-          scope: values.scope,
-        });
-        console.log(issued.token);
-      } else if (!credentials.revoke(values.id ?? "")) {
-        console.error("No such credential.");
-        return 1;
+      const db = openDatabase(file);
+      try {
+        const credentials = new CredentialStore(db);
+        if (action === "issue") {
+          const issued = credentials.issue({
+            name: values.name,
+            scope: values.scope,
+          });
+          console.log(issued.token);
+        } else if (!credentials.revoke(values.id ?? "")) {
+          console.error("No such credential.");
+          return 1;
+        }
+        return 0;
+      } finally {
+        db.close();
       }
-      return 0;
     } finally {
-      db.close();
+      lock?.close();
     }
   }
   if (command === "serve") {
