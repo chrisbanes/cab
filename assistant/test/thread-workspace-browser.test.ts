@@ -1117,6 +1117,140 @@ test("pinning from the keyboard keeps focus on the pin as its row moves between 
   await until(() => focused(pinAgain));
 });
 
+test("pinning with Space or a pointer click keeps focus on the pin as its row moves", async (t, browser) => {
+  const { list } = await workspace(t, browser, desktop, [
+    "Renew the passport",
+    "Book the dentist",
+  ]);
+  const recent = list.getByRole("list", { name: "Recent" });
+  const pinned = list.getByRole("list", { name: "Pinned" });
+  // Space, then a pointer click (detail >= 1) as assistive tech sends it.
+  const pin = recent.getByRole("button", {
+    name: "Pin Renew the passport",
+    exact: true,
+  });
+  await pin.focus();
+  await pin.press("Space");
+  const unpin = pinned.getByRole("button", {
+    name: "Unpin Renew the passport",
+    exact: true,
+  });
+  await unpin.waitFor();
+  await until(() => focused(unpin));
+  await unpin.click();
+  const pinAgain = recent.getByRole("button", {
+    name: "Pin Renew the passport",
+    exact: true,
+  });
+  await pinAgain.waitFor();
+  await until(() => focused(pinAgain));
+});
+
+test("a pin made after another takes focus alone, and never from where the operator went", async (t, browser) => {
+  const { page, ids, list } = await workspace(t, browser, desktop, [
+    "Renew the passport",
+    "Book the dentist",
+  ]);
+  const recent = list.getByRole("list", { name: "Recent" });
+  const pinned = list.getByRole("list", { name: "Pinned" });
+  const search = list.getByRole("searchbox", { name: "Search threads" });
+  const labels = () =>
+    page.evaluate(() => document.activeElement?.getAttribute("aria-label"));
+  // A moved pin is enabled again only once its reread is in, when the refocus would fire.
+  const settled = (pin: Locator) =>
+    until(async () => !(await pin.isDisabled()));
+  const first = await holdAnswers(page, `**/threads/${ids[0]}/pin`);
+  const second = await holdAnswers(page, `**/threads/${ids[1]}/pin`);
+
+  // A pinned from the keyboard, then B by pointer: A settling leaves focus off A's pin.
+  const pinA = recent.getByRole("button", {
+    name: "Pin Renew the passport",
+    exact: true,
+  });
+  await pinA.focus();
+  await pinA.press("Enter");
+  await recent
+    .getByRole("button", { name: "Pin Book the dentist", exact: true })
+    .click();
+  await Promise.all([first.took, second.took]);
+  first.release();
+  await first.done;
+  const unpinA = pinned.getByRole("button", {
+    name: "Unpin Renew the passport",
+    exact: true,
+  });
+  await unpinA.waitFor();
+  await settled(unpinA);
+  assert.doesNotMatch((await labels()) ?? "", /passport/);
+  second.release();
+  const unpinB = pinned.getByRole("button", {
+    name: "Unpin Book the dentist",
+    exact: true,
+  });
+  await unpinB.waitFor();
+  await until(() => focused(unpinB));
+
+  // A pointer pin held while the operator clicks elsewhere is not pulled back.
+  const third = await holdAnswers(page, `**/threads/${ids[1]}/pin`);
+  await unpinB.click();
+  await third.took;
+  await search.click();
+  third.release();
+  await third.done;
+  const repinB = recent.getByRole("button", {
+    name: "Pin Book the dentist",
+    exact: true,
+  });
+  await repinB.waitFor();
+  await settled(repinB);
+  assert.equal(await focused(search), true);
+
+  // The same by Tab.
+  const fourth = await holdAnswers(page, `**/threads/${ids[1]}/pin`);
+  const pinB = recent.getByRole("button", {
+    name: "Pin Book the dentist",
+    exact: true,
+  });
+  await pinB.click();
+  await fourth.took;
+  await search.focus();
+  await page.keyboard.press("Tab");
+  const tabbed = await labels();
+  fourth.release();
+  await fourth.done;
+  const unpinAgainB = pinned.getByRole("button", {
+    name: "Unpin Book the dentist",
+    exact: true,
+  });
+  await unpinAgainB.waitFor();
+  await settled(unpinAgainB);
+  assert.equal(await labels(), tabbed);
+  assert.doesNotMatch((await labels()) ?? "", /dentist/);
+});
+
+test("pinning a search result keeps focus on that result's pin", async (t, browser) => {
+  const { list } = await workspace(t, browser, desktop, [
+    "Renew the passport",
+    "Book the dentist",
+  ]);
+  await list
+    .getByRole("searchbox", { name: "Search threads" })
+    .fill("passport");
+  const results = list.getByRole("list", { name: "Results" });
+  const pin = results.getByRole("button", {
+    name: "Pin Renew the passport",
+    exact: true,
+  });
+  await pin.focus();
+  await pin.press("Enter");
+  const unpin = results.getByRole("button", {
+    name: "Unpin Renew the passport",
+    exact: true,
+  });
+  await unpin.waitFor();
+  await until(() => focused(unpin));
+});
+
 test("an open thread slows its reads once nothing changes and speeds up on focus or a change", async (t, browser) => {
   const f = await createFixture(t);
   const web = await f.startWeb();
