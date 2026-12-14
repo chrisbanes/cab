@@ -65,7 +65,10 @@ other developers.
 - **Watches and Automations.** Recurring watches run from their home thread on a fixed
   interval (every 5 minutes to once a week). Quiet runs stay out of Inbox and Today;
   repeated failures surface once. Automations lists every watch with its runs, failures,
-  and recoveries, and lets you edit, pause, resume, or remove it.
+  and recoveries, and lets you edit, pause, resume, or remove it. A watch's run files each
+  finding in the thread its subject is in, or a new thread when there is no clear one; a
+  repeated notice files nothing, a changed one replaces the earlier version, and a finding
+  that asks a decision brings an archived thread back once.
 - **Wiki and context links.** Agents read a configured local wiki directory in place
   (never copied, never granted writable) plus explicit per-request or per-thread context
   links. Secret values configured for the agent are redacted on capture and on read.
@@ -88,12 +91,9 @@ other developers.
   [#2044](https://github.com/chrisbanes/cab/issues/2044)).** Agents state what they
   checked, word options as actions, support one-key recommended clearing, and offer
   one-tap next steps with undo.
-- **Subject-matched watch findings
-  ([#1927](https://github.com/chrisbanes/cab/issues/1927)), watch replay
-  ([#1993](https://github.com/chrisbanes/cab/issues/1993)), and proposed standing
-  instructions ([#1991](https://github.com/chrisbanes/cab/issues/1991)).** File findings
-  into the right thread without duplicate noise, test watch changes against past runs, and
-  shorten Today over time.
+- **Watch replay ([#1993](https://github.com/chrisbanes/cab/issues/1993)) and proposed
+  standing instructions ([#1991](https://github.com/chrisbanes/cab/issues/1991)).** Test
+  watch changes against past runs, and shorten Today over time.
 - **First-run setup, starter watches, and npm release
   ([#1981](https://github.com/chrisbanes/cab/issues/1981),
   [#1267](https://github.com/chrisbanes/cab/issues/1267)).** Zero-config login detection,

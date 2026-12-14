@@ -50,7 +50,11 @@ One check made by a **Watch**. It can produce several **Findings** or finish qui
 
 **Finding**:
 A result worth filing in a **Thread**, with a link back to the **Watch** and the
-**Watch run** that produced it.
+**Watch run** that produced it. Three identities, each compared within its watch: its
+subjects (what it is about, such as an account or policy ID) choose the thread, the one
+holding that watch's earlier findings on a shared subject, else a new one; its event (one
+notice or sign-in) keeps two occurrences on one subject independent; its change (the
+event's version) makes a repeat a no-op and a new version replace the earlier one.
 _Avoid_: Run status
 
 **Context link**:

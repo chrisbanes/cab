@@ -21,6 +21,7 @@ import {
   type StructuredQuestionAnswers,
   structuredQuestionSetSchema,
 } from "./questions.js";
+import { fileFinding } from "./findings.js";
 import { createTask } from "./origins.js";
 import {
   formStrings,
@@ -177,6 +178,17 @@ export class Runner {
     this.natives.delete(questionId);
     for (const waiter of native?.waiters ?? [])
       waiter.reject(new Error(reason));
+  }
+
+  /** Lets turns waiting on a native question of these closed tasks go on without an answer. */
+  private releaseClosed(taskIds: readonly string[]): void {
+    for (const taskId of taskIds)
+      for (const { id } of this.db
+        .prepare(
+          "SELECT id FROM questions WHERE taskId = ? AND kind = 'native' AND status = 'open'",
+        )
+        .all(taskId) as { id: string }[])
+        this.releaseNative(id, "Cancelled");
   }
 
   /**
@@ -581,6 +593,45 @@ export class Runner {
           } catch {
             console.warn(
               "cab-assistant: a created task's run could not be started",
+            );
+          }
+        return { success: result.success, text: result.text };
+      },
+      fileFinding: (input) => {
+        // A storage failure stays inside the tool call: it must never end the service.
+        let result: ReturnType<typeof fileFinding>;
+        try {
+          result = fileFinding(this.db, {
+            runId,
+            taskId,
+            input,
+            excluded: capturing(),
+            now: this.now(),
+          });
+        } catch {
+          console.warn("cab-assistant: a finding could not be recorded");
+          return {
+            success: false,
+            text: "Request refused. The finding couldn't be recorded; try again later.",
+          };
+        }
+        // After commit: the replaced versions' waiting turns go on without an answer, and only
+        // a new task is started; a committed one that got no run starts at the next recovery.
+        try {
+          this.releaseClosed(result.superseded);
+          // Withdrawn decisions leave the alert schedule.
+          if (result.superseded.length) this.options.deadlineChanged?.();
+        } catch {
+          console.warn(
+            "cab-assistant: a replaced finding's questions could not be released",
+          );
+        }
+        if (result.created)
+          try {
+            this.schedule(result.created);
+          } catch {
+            console.warn(
+              "cab-assistant: a filed finding's run could not be started",
             );
           }
         return { success: result.success, text: result.text };

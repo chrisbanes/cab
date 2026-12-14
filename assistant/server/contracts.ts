@@ -1,6 +1,16 @@
 import { z } from "zod";
 import { questionAnswersSchema, questionFormSchema } from "./questions.js";
 
+// SQLite stores ill-formed UTF-16 as U+FFFD, so two such keys or texts would become one.
+export const wellFormed = z
+  .string()
+  // A lone surrogate is its own code point under the u flag; a pair is not.
+  .refine((s) => !/\p{Cs}/u.test(s), "contains ill-formed Unicode");
+
+/** A run's created task's title and brief, as `cab_create_task` and `cab_file_finding` take them. */
+export const titleSchema = wellFormed.min(1).max(512);
+export const briefSchema = wellFormed.min(1).max(16000);
+
 /** Assistant API v1 (docs/design/assistant-api.md): subject threads, shared by the service and clients. */
 export const assistantApiVersion = 1;
 export const assistantApiPrefix = "/api/assistant/v1";
@@ -83,6 +93,11 @@ export const assistantDecisionSchema = z
     preparationMinutes: z.number().int().min(0).max(10080),
     /** Open, with a deadline the operator would miss before their next check. */
     atRisk: z.boolean(),
+    /**
+     * The decision this one replaces: the latest one an earlier version of the same finding
+     * event asked, where its task is now. Absent for any other decision.
+     */
+    follows: z.object({ decisionId: uuid, threadId: uuid }).strict().optional(),
   })
   .strict();
 export type AssistantDecision = z.infer<typeof assistantDecisionSchema>;

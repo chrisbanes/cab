@@ -229,6 +229,29 @@ export const migrations: readonly string[] = [
   );
   CREATE INDEX task_moves_from ON task_moves(fromThreadId);
   CREATE INDEX task_moves_to ON task_moves(toThreadId);`,
+  // Findings: a watch run's task filed by event and change, and the subjects it is about.
+  `CREATE TABLE task_findings (
+    taskId TEXT PRIMARY KEY REFERENCES tasks(id),
+    watchId TEXT NOT NULL REFERENCES watches(id),
+    eventKey TEXT NOT NULL,
+    changeKey TEXT NOT NULL,
+    -- The event's latest finding when this one was filed; null for an event's first.
+    previousTaskId TEXT REFERENCES tasks(id),
+    -- The decision this one's decisions replace, fixed when it was filed: the latest one the
+    -- nearest earlier version had asked by then; null when none had asked.
+    followsDecisionId TEXT REFERENCES questions(id),
+    createdAt INTEGER NOT NULL,
+    UNIQUE(watchId, eventKey, changeKey)
+  );
+  CREATE INDEX task_findings_event ON task_findings(watchId, eventKey);
+  CREATE TABLE finding_subjects (
+    taskId TEXT NOT NULL REFERENCES task_findings(taskId),
+    -- Copied from the finding, so a subject is matched within its watch alone.
+    watchId TEXT NOT NULL REFERENCES watches(id),
+    subjectKey TEXT NOT NULL,
+    PRIMARY KEY (taskId, subjectKey)
+  );
+  CREATE INDEX finding_subjects_watch ON finding_subjects(watchId, subjectKey);`,
 ];
 
 /** The newest schema this build writes. */

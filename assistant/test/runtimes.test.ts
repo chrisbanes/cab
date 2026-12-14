@@ -308,6 +308,7 @@ on("turn/start", (m) => {
   call(11, "cab_ask_question", { question: "Which train?", deadline: "2026-12-14T12:00:00Z", preparationMinutes: 30 });
   call(12, "cab_set_deadline", { decisionId: "d-1", deadline: null });
   call(14, "cab_create_task", { key: "visa", title: "Check the visa rules", brief: "For Japan." });
+  call(15, "cab_file_finding", { subjects: ["policy-1"], event: "renewal", change: "v1", title: "Renew the policy", brief: "Due soon." });
   call(13, "constructor", {});
 });
 on("response:13", () => send({ method: "turn/completed", params: { threadId: "thread-1", turn: { id: "turn-1", status: "completed" } } }));`,
@@ -323,6 +324,7 @@ on("response:13", () => send({ method: "turn/completed", params: { threadId: "th
     "cab_ask_question",
     "cab_set_deadline",
     "cab_create_task",
+    "cab_file_finding",
   ]);
   assert.deepEqual(recorded.asked, [
     {
@@ -347,6 +349,19 @@ on("response:13", () => send({ method: "turn/completed", params: { threadId: "th
   });
   assert.deepEqual(replies.get(14), {
     contentItems: [{ type: "inputText", text: "Task started." }],
+    success: true,
+  });
+  assert.deepEqual(recorded.filed, [
+    {
+      subjects: ["policy-1"],
+      event: "renewal",
+      change: "v1",
+      title: "Renew the policy",
+      brief: "Due soon.",
+    },
+  ]);
+  assert.deepEqual(replies.get(15), {
+    contentItems: [{ type: "inputText", text: "Finding filed." }],
     success: true,
   });
   assert.deepEqual(replies.get(13), {
@@ -606,6 +621,7 @@ test("Claude offers the cab tools on its cab MCP server, each calling its own ho
     "cab_ask_question",
     "cab_set_deadline",
     "cab_create_task",
+    "cab_file_finding",
   ]);
   const args = {
     key: "visa",
@@ -616,6 +632,17 @@ test("Claude offers the cab tools on its cab MCP server, each calling its own ho
     content: [{ type: "text", text: "Task started." }],
   });
   assert.deepEqual(recorded.created, [args]);
+  const finding = {
+    subjects: ["policy-1"],
+    event: "renewal",
+    change: "v1",
+    title: "Renew the policy",
+    brief: "Due soon.",
+  };
+  assert.deepEqual(await tools.cab_file_finding!.handler(finding), {
+    content: [{ type: "text", text: "Finding filed." }],
+  });
+  assert.deepEqual(recorded.filed, [finding]);
 });
 
 test("a Codex cab_create_task whose write fails is answered as a tool error, and the turn and service go on", async (t) => {

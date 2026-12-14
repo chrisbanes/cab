@@ -2,6 +2,7 @@ import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { z } from "zod";
 import { resolveOnPath } from "./executable.js";
+import { fileFindingToolArgumentsSchema } from "./findings.js";
 import { createTaskToolArgumentsSchema } from "./origins.js";
 import {
   questionToolArgumentsSchema,
@@ -12,6 +13,7 @@ import {
 import {
   askQuestionTool,
   createTaskTool,
+  fileFindingTool,
   setDeadlineTool,
   type Runtime,
   type TurnHooks,
@@ -150,6 +152,12 @@ export class CodexRuntime implements Runtime {
           name: createTaskTool.name,
           description: createTaskTool.description,
           inputSchema: z.toJSONSchema(createTaskToolArgumentsSchema),
+        },
+        {
+          type: "function",
+          name: fileFindingTool.name,
+          description: fileFindingTool.description,
+          inputSchema: z.toJSONSchema(fileFindingToolArgumentsSchema),
         },
       ],
     };
@@ -530,6 +538,7 @@ export class CodexRuntime implements Runtime {
               [askQuestionTool.name, active.hooks.ask],
               [setDeadlineTool.name, active.hooks.setDeadline],
               [createTaskTool.name, active.hooks.createTask],
+              [fileFindingTool.name, active.hooks.fileFinding],
             ]).get(call.data.tool)
           : undefined;
       if (!call.success || !handler) {

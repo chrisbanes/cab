@@ -59,6 +59,8 @@ export interface TurnHooks {
   setDeadline(args: unknown): { text: string; success: boolean };
   /** `cab_create_task`: starts a task in a new thread and returns the tool's result text. */
   createTask(args: unknown): { text: string; success: boolean };
+  /** `cab_file_finding`: files a watch run's finding and returns the tool's result text. */
+  fileFinding(args: unknown): { text: string; success: boolean };
   /**
    * A native runtime question (Codex `request_user_input`), identified by its item: a
    * retransmitted request is the same question. Resolves with the operator's answer; rejects,
@@ -100,4 +102,11 @@ export const createTaskTool = {
   name: "cab_create_task",
   description:
     "Start a separate task in a new top-level thread of the operator's Inbox, run by its own agent. Pass a `key` unique to this task within your turn (a repeated call with the same key returns the same task), a `title` (one plain line of at most 120 characters, no IDs, SHAs or failure codes) and a `brief`: everything the new task needs, since it can't read this thread and nothing from it reaches you. Secrets are refused. Use it only for work that should stand on its own.",
+} as const;
+
+/** The cab tool a watch's run files a finding with; cab decides which thread it goes to. */
+export const fileFindingTool = {
+  name: "cab_file_finding",
+  description:
+    "From a watch's run only: file something the watch found as a task the operator sees, run by its own agent. cab picks the thread. Pass `subjects`: the links or identifiers of what it is about (an account, a booking, a policy), as exact strings; a finding goes to the one thread where this watch filed findings sharing any of them, otherwise to a new thread. Pass `event`, an identifier of the one occurrence (a notice, a sign-in), and `change`, an identifier of one source version of the event (a version or message ID, not a status that can recur): different for every revision, and the same when that version is reported again. The same event and change again changes nothing, and a new change replaces the event's earlier version, withdrawing its open decisions; cab takes a new `change` as the newest version in the order filings arrive, so file only a version newer than what this run has already seen. Pass a `title` (one plain line of at most 120 characters, no IDs, SHAs or failure codes) and a `brief`: everything the task needs, since cab passes it the brief, not this run's context. Secrets are refused. Ask the operator from the finding's task, not here.",
 } as const;

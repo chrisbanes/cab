@@ -18,20 +18,23 @@ export const snoozing = (until: number | null, now: number) =>
   until !== null && until > now;
 
 /**
- * Whether a thread has a row in the Inbox: no snooze is in force, and it is not archived, or a
- * persistent gap of a watch homed there began (`gapSince`) after it was archived. Archiving
- * again during the gap, or the gap clearing, hides it again. The one place Inbox visibility is
- * decided, so later rules extend it here.
+ * Whether a thread has a row in the Inbox: no snooze is in force, and it is not archived, or
+ * since it was archived a persistent gap of a watch homed there began (`gapSince`) or a finding
+ * task in it asked a decision not withdrawn (`findingAskedAt`, the latest one's creation, read
+ * only when nothing else decides). Archiving again, or the gap clearing, hides it again. The one place Inbox visibility is decided, so
+ * later rules extend it here.
  */
 export function inboxVisible(
   thread: { archivedAt: number | null; snoozedUntil: number | null },
   now: number,
   gapSince: number | null = null,
+  findingAskedAt: () => number | null = () => null,
 ): boolean {
+  const since = (at: number | null) =>
+    at !== null && thread.archivedAt !== null && at > thread.archivedAt;
   return (
     !snoozing(thread.snoozedUntil, now) &&
-    (thread.archivedAt === null ||
-      (gapSince !== null && gapSince > thread.archivedAt))
+    (thread.archivedAt === null || since(gapSince) || since(findingAskedAt()))
   );
 }
 

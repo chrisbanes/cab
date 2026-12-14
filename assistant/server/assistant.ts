@@ -495,13 +495,19 @@ export class Assistant {
             .run(until, threadId);
         } else {
           const now = this.now();
-          // Archiving a thread a watch gap brought back hides it again: archived from now.
+          // Archiving a thread a watch gap or a finding's decision brought back hides it again:
+          // archived from now.
           const gap = this.options.watchGaps?.().get(threadId);
           this.db
             .prepare(
               "UPDATE threads SET archivedAt = CASE WHEN ? THEN CASE WHEN archivedAt IS NULL OR archivedAt < ? THEN ? ELSE archivedAt END END WHERE id = ?",
             )
-            .run(action === "archive" ? 1 : 0, gap?.since ?? -1, now, threadId);
+            .run(
+              action === "archive" ? 1 : 0,
+              Math.max(gap?.since ?? -1, this.findingAskedAt(threadId) ?? -1),
+              now,
+              threadId,
+            );
         }
         return {};
       },
@@ -786,12 +792,19 @@ export class Assistant {
         taskIds.map(async (id) => [id, await access.exclusions(id)] as const),
       ),
     );
+    const follows = new Map(
+      [...new Set(rows.map(({ row }) => row.taskId))].map((id) => [
+        id,
+        this.follows(id),
+      ]),
+    );
     const decisions = rows.map(({ row, status }) =>
       decision(
         row,
         this.shownQuestion(row, excluded.get(row.taskId)),
         status,
         clock,
+        follows.get(row.taskId),
       ),
     );
     const messages = stored.map((message) => {
@@ -994,6 +1007,7 @@ export class Assistant {
                 thread,
                 clock.now,
                 gaps.get(thread.id)?.since ?? null,
+                () => this.findingAskedAt(thread.id),
               ),
       )
     )
@@ -1134,6 +1148,16 @@ export class Assistant {
       until !== null && !decision.atRisk ? [{ decision, until }] : [],
     );
     const routine = this.occurrenceTasks();
+    // A finding version a newer one replaced: its late reply is obsolete advice.
+    const replaced = new Set(
+      (
+        this.db
+          .prepare(
+            "SELECT f.taskId FROM task_findings f JOIN tasks t ON t.id = f.taskId WHERE t.state = 'cancelled'",
+          )
+          .all() as { taskId: string }[]
+      ).map((row) => row.taskId),
+    );
     const reading = threads
       .flatMap((thread) => {
         // A watch's routine replies are read in Automations, not Today. The newest by time, ties by
@@ -1141,7 +1165,10 @@ export class Assistant {
         const reply = thread.messages
           .filter(
             (m) =>
-              m.author === "agent" && m.text !== null && !routine.has(m.taskId),
+              m.author === "agent" &&
+              m.text !== null &&
+              !routine.has(m.taskId) &&
+              !replaced.has(m.taskId),
           )
           .reduce<(typeof thread.messages)[number] | undefined>(
             (newest, m) =>
@@ -1322,11 +1349,29 @@ export class Assistant {
           this.shownQuestion(row, excluded),
           decisionStatus(row, this.askable(row)),
           this.clock(),
+          this.follows(row.taskId),
         ),
       });
     } catch {
       throw new ApiError(503, "command-outcome-unknown");
     }
+  }
+
+  /**
+   * The decision a finding task's decisions replace, as recorded when it was filed, in the
+   * thread its task is in now.
+   */
+  private follows(
+    taskId: string,
+  ): { decisionId: string; threadId: string } | undefined {
+    const row = this.db
+      .prepare(
+        `SELECT q.id AS decisionId, t.threadId FROM task_findings f
+          JOIN questions q ON q.id = f.followsDecisionId JOIN tasks t ON t.id = q.taskId
+          WHERE f.taskId = ?`,
+      )
+      .get(taskId) as { decisionId: string; threadId: string } | undefined;
+    return row && { ...row };
   }
 
   /** The tasks watch occurrences started: routine work, kept out of Inbox activity and Today reading. */
@@ -1367,6 +1412,33 @@ export class Assistant {
     return (
       await Promise.all(ids.map((id) => this.read(id, access, clock)))
     ).map((response) => response.thread);
+  }
+
+  /**
+   * When a finding task now in the thread last asked a decision that is not withdrawn, as the
+   * thread read shows it (a native one only while its turn waits), or null if none has: a later
+   * one than the thread's archive brings it back to the Inbox. A replaced version's turn can
+   * still ask after its task closed; that one never counts.
+   */
+  private findingAskedAt(threadId: string): number | null {
+    const findings = new Set(
+      (
+        this.db
+          .prepare(
+            "SELECT f.taskId FROM task_findings f JOIN tasks t ON t.id = f.taskId WHERE t.threadId = ?",
+          )
+          .all(threadId) as { taskId: string }[]
+      ).map((row) => row.taskId),
+    );
+    if (!findings.size) return null;
+    const asked = this.questionRows("t.threadId = ?", threadId)
+      .filter(
+        (row) =>
+          findings.has(row.taskId) &&
+          decisionStatus(row, this.askable(row)) !== "withdrawn",
+      )
+      .map((row) => row.createdAt);
+    return asked.length ? Math.max(...asked) : null;
   }
 
   /** A task with its runs; `asking` is whether it has an open decision. */
@@ -1487,6 +1559,7 @@ function decision(
   shown: Shown,
   status: DecisionStatus,
   { now, checkIntervalMs }: Clock,
+  follows?: { decisionId: string; threadId: string },
 ): AssistantDecision {
   const first = shown.form?.questions[0];
   return {
@@ -1514,6 +1587,7 @@ function decision(
     deadline: row.deadline,
     preparationMinutes: Math.floor(row.preparationMs / 60_000),
     atRisk: status === "open" && atRisk(row, now, checkIntervalMs),
+    ...(follows ? { follows } : {}),
   };
 }
 
