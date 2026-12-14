@@ -1156,6 +1156,9 @@ test("a pin made after another takes focus alone, and never from where the opera
   const search = list.getByRole("searchbox", { name: "Search threads" });
   const labels = () =>
     page.evaluate(() => document.activeElement?.getAttribute("aria-label"));
+  // A moved pin is enabled again only once its reread is in, when the refocus would fire.
+  const settled = (pin: Locator) =>
+    until(async () => !(await pin.isDisabled()));
   const first = await holdAnswers(page, `**/threads/${ids[0]}/pin`);
   const second = await holdAnswers(page, `**/threads/${ids[1]}/pin`);
 
@@ -1172,9 +1175,12 @@ test("a pin made after another takes focus alone, and never from where the opera
   await Promise.all([first.took, second.took]);
   first.release();
   await first.done;
-  await pinned
-    .getByRole("button", { name: "Unpin Renew the passport", exact: true })
-    .waitFor();
+  const unpinA = pinned.getByRole("button", {
+    name: "Unpin Renew the passport",
+    exact: true,
+  });
+  await unpinA.waitFor();
+  await settled(unpinA);
   assert.doesNotMatch((await labels()) ?? "", /passport/);
   second.release();
   const unpinB = pinned.getByRole("button", {
@@ -1191,9 +1197,12 @@ test("a pin made after another takes focus alone, and never from where the opera
   await search.click();
   third.release();
   await third.done;
-  await recent
-    .getByRole("button", { name: "Pin Book the dentist", exact: true })
-    .waitFor();
+  const repinB = recent.getByRole("button", {
+    name: "Pin Book the dentist",
+    exact: true,
+  });
+  await repinB.waitFor();
+  await settled(repinB);
   assert.equal(await focused(search), true);
 
   // The same by Tab.
@@ -1209,9 +1218,12 @@ test("a pin made after another takes focus alone, and never from where the opera
   const tabbed = await labels();
   fourth.release();
   await fourth.done;
-  await pinned
-    .getByRole("button", { name: "Unpin Book the dentist", exact: true })
-    .waitFor();
+  const unpinAgainB = pinned.getByRole("button", {
+    name: "Unpin Book the dentist",
+    exact: true,
+  });
+  await unpinAgainB.waitFor();
+  await settled(unpinAgainB);
   assert.equal(await labels(), tabbed);
   assert.doesNotMatch((await labels()) ?? "", /dentist/);
 });
