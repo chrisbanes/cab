@@ -109,9 +109,12 @@ async function twoTabsOneSignedIn(
   await a.goto(`${web.origin}/login`);
   await a.getByLabel("Password").waitFor();
   await signIn(b, web, "/login");
-  const logins: number[] = [];
+  const logins = { count: 0 };
   a.on("request", (r) => {
-    if (r.url().endsWith("/api/login")) logins.push(1);
+    if (r.url().endsWith("/api/login")) logins.count++;
+  });
+  await a.evaluate(() => {
+    (window as unknown as { sameDocument: boolean }).sameDocument = true;
   });
   return { web, a, logins };
 }
@@ -128,17 +131,36 @@ for (const [name, wrong] of [
 ] as const) {
   test(name, async (t, browser) => {
     const { web, a, logins } = await twoTabsOneSignedIn(t, browser);
+    // Hold the re-read after the refusal: the form is pending, with no failure shown yet.
+    const reread = latch();
+    const rereadStarted = latch();
+    await a.route("**/api/session", async (route) => {
+      const response = await route.fetch();
+      rereadStarted.release();
+      await reread.released;
+      await route.fulfill({ response });
+    });
     await a
       .getByLabel("Password")
       .fill(wrong ? "not-the-password" : web.password);
     await a.getByRole("button", { name: "Sign in", exact: true }).click();
+    await rereadStarted.released;
+    assert.equal(await a.getByRole("alert").count(), 0);
+    reread.release();
     await a.locator("main.page h1").waitFor();
-    assert.equal(logins.length, 1);
     await a.waitForURL("**/today");
+    assert.equal(logins.count, 1);
+    assert.equal(
+      await a.evaluate(
+        () => (window as unknown as { sameDocument?: boolean }).sameDocument,
+      ),
+      true,
+    );
+    assert.equal(await a.getByRole("alert").count(), 0);
   });
 }
 
-test("a refused sign-in shows one generic error and the retry uses a fresh token", async (t, browser) => {
+test("a refused sign-in shows one generic error, and the correct password then succeeds", async (t, browser) => {
   const f = await createFixture(t);
   const web = await f.startWeb();
   const page = await browser.newPage();

@@ -133,11 +133,11 @@ function SignIn({
       if (!response.ok) throw new Error("Sign-in refused");
       onSignedIn(sessionSchema.parse(await response.json()));
     } catch {
+      // The refusal may mean another tab changed the session: re-read it, and stay pending until
+      // then so a quick retry cannot send the stale CSRF token. Only now is the sign-in failed.
+      await onRefused();
       // One message for every failure: it must not reveal account or lockout detail.
       setError(true);
-      // The refusal may mean another tab changed the session: re-read it, and stay pending until
-      // then so a quick retry cannot send the stale CSRF token.
-      await onRefused();
     } finally {
       setPassword("");
       setPending(false);
@@ -263,6 +263,7 @@ export function App() {
           refocus.current = document.activeElement;
           setExpired(true);
           setSession(null);
+          setUnavailable(false);
           reload();
         },
         scope,
