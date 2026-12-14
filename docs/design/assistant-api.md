@@ -531,6 +531,19 @@ the service begins stopping, starting a thread or sending a message is refused w
 to be recorded. Reads never write. A run that captured no text, or whose final answer
 was omitted, adds no reply.
 
+## Tool-call replay
+
+Codex can send a cab tool call again. For the length of a turn, cab keeps each cab tool
+result keyed by tool and call ID: a repeat of the same tool and call ID gets the first
+result again without applying it a second time, and a different tool under the same
+call ID runs as a new call with its own result. Claude Code reaches cab's tools through
+the Agent SDK's in-process MCP server. The SDK passes each `mcp_message` control request
+straight to that server without retrying it, and skips a duplicate of a request whose
+`request_id` is still in flight. The SDK's `initialize` response lists pending requests
+for a client that joins a session that is already initialized; cab starts one Claude Code
+process per turn through `query()` and is its only client. cab does not deduplicate
+Claude tool calls, so it gives no exactly-once guarantee for them.
+
 ## Statuses
 
 A run is `queued`, `running`, `done` or `failed`.
