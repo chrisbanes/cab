@@ -27,6 +27,7 @@ import {
 } from "./contracts.js";
 import { inheritedLinks, watchLinks, watchTargets } from "./context.js";
 import { type Database, transaction } from "./db.js";
+import { createdByRun } from "./origins.js";
 import { sanitizeText } from "./redaction.js";
 import { owedAnswers, type Runner } from "./runner.js";
 
@@ -794,17 +795,35 @@ export class Watches {
     limit?: number,
   ): Promise<AssistantWatch> {
     const occurrences = this.occurrences(row.id, limit);
-    const attempts = new Map<string, AssistantWatchOccurrence["attempts"]>();
-    for (const { taskId, ...run } of this.db
+    const created = createdByRun(this.db, "watchId", row.id);
+    const runs = this.db
       .prepare(
-        `SELECT r.taskId, r.state, r.createdAt, r.finishedAt FROM runs r
+        `SELECT r.taskId, r.id, r.state, r.createdAt, r.finishedAt FROM runs r
           JOIN watch_occurrences o ON o.taskId = r.taskId
           WHERE o.watchId = ? AND o.occurrenceAt >= ? ORDER BY r.rowid`,
       )
       .all(row.id, occurrences.at(-1)?.occurrenceAt ?? 0) as unknown as ({
       taskId: string;
-    } & AssistantWatchOccurrence["attempts"][number])[])
-      attempts.set(taskId, [...(attempts.get(taskId) ?? []), run]);
+      id: string;
+    } & AssistantWatchOccurrence["attempts"][number])[];
+    // Titles only for the attempts shown, as their own reads show them.
+    const titles = new Map<string, string | null>();
+    for (const { threadId } of runs.flatMap((r) => created.get(r.id) ?? []))
+      titles.set(
+        threadId,
+        await this.options.assistant.shownTitle(threadId, access),
+      );
+    const attempts = new Map<string, AssistantWatchOccurrence["attempts"]>();
+    for (const { taskId, id, ...run } of runs) {
+      const made = created.get(id)?.map((c) => ({
+        ...c,
+        title: titles.get(c.threadId) ?? null,
+      }));
+      attempts.set(taskId, [
+        ...(attempts.get(taskId) ?? []),
+        { ...run, ...(made ? { created: made } : {}) },
+      ]);
+    }
     // Exclusions are the installation's: a watch has no task of its own to name.
     const excluded = await access.exclusions(row.id);
     const instruction = excluded && sanitizeText(row.instruction, excluded);

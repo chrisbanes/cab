@@ -136,3 +136,20 @@ function started(taskId: string, threadId: string): CreateTaskResult {
     text: `Task ${taskId} started in new thread ${threadId}. It runs on its own; nothing from it reaches this task.`,
   };
 }
+
+/** The tasks runs created, oldest first, keyed by run: of one source task, or of one watch's runs. */
+export function createdByRun(
+  db: Database,
+  by: "sourceTaskId" | "watchId",
+  id: string,
+): Map<string, { taskId: string; threadId: string }[]> {
+  const created = new Map<string, { taskId: string; threadId: string }[]>();
+  for (const { runId, ...task } of db
+    .prepare(
+      `SELECT o.runId, o.taskId, t.threadId FROM task_origins o JOIN tasks t ON t.id = o.taskId
+        WHERE o.${by} = ? ORDER BY o.createdAt, o.rowid`,
+    )
+    .all(id) as { runId: string; taskId: string; threadId: string }[])
+    created.set(runId, [...(created.get(runId) ?? []), task]);
+  return created;
+}

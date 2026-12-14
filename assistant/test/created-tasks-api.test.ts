@@ -287,3 +287,99 @@ test("a created task whose title or brief holds a secret, or breaks the title ru
   assert.equal(s.count("threads"), 1);
   assert.equal(s.count("task_origins"), 0);
 });
+
+test("after a restart, the created thread names its origin, the originating run and the watch attempt list it, and withheld titles stay withheld", async (t) => {
+  const s = await setup(t);
+  const home = await s.thread("Track the release with the vault-7731 key");
+  const homeRun = s.f.db
+    .prepare("SELECT id, createdAt FROM runs WHERE taskId = ?")
+    .get(home.taskId) as { id: string; createdAt: number };
+  const fromHome = await s.create(home.turn, {
+    ...brief,
+    key: "home",
+    title: "Write the release notes",
+    brief: "Draft them from the changelog with the k-9902 token.",
+  });
+  s.f.runtime.reply(home.turn, "Tracking.");
+  const response = await s.post("/watches", {
+    homeThreadId: home.threadId,
+    instruction: "Check the release status",
+    intervalMinutes: 60,
+  });
+  const watch = assistantWatchResponseSchema.parse(await response.json()).watch;
+  const turn = s.f.runtime.turns + 1;
+  s.advance(hour);
+  s.f.service.watches.tick();
+  await until(() => s.f.runtime.turns === turn);
+  const fromWatch = await s.create(turn, brief);
+  const watchRun = s.f.db
+    .prepare("SELECT id, createdAt FROM runs WHERE turnId = ?")
+    .get(`fixture-turn-${turn}`) as { id: string; createdAt: number };
+
+  await s.restart();
+  const created = await s.readThread(fromHome.threadId);
+  assert.deepEqual(created.tasks[0]!.origin, {
+    runId: homeRun.id,
+    taskId: home.taskId,
+    threadId: home.threadId,
+    threadTitle: "Track the release with the vault-7731 key",
+    runAt: homeRun.createdAt,
+  });
+  assert.deepEqual((await s.readThread(fromWatch.threadId)).tasks[0]!.origin, {
+    runId: watchRun.id,
+    taskId: s.origin(turn).taskId,
+    threadId: home.threadId,
+    threadTitle: "Track the release with the vault-7731 key",
+    watchId: watch.id,
+    runAt: watchRun.createdAt,
+  });
+  const source = await s.readThread(home.threadId);
+  assert.deepEqual(source.tasks[0]!.runs[0]!.created, [
+    {
+      taskId: fromHome.taskId,
+      threadId: fromHome.threadId,
+      title: "Write the release notes",
+    },
+  ]);
+  assert.equal(source.tasks[0]!.origin, undefined);
+  const attempt = (await s.get(`/watches/${watch.id}`)).json();
+  assert.deepEqual(
+    assistantWatchResponseSchema.parse(await attempt).watch.occurrences[0]!
+      .attempts[0]!.created,
+    [
+      {
+        taskId: fromWatch.taskId,
+        threadId: fromWatch.threadId,
+        title: brief.title,
+      },
+    ],
+  );
+  // The created thread's own run lists nothing it didn't create.
+  assert.equal(created.tasks[0]!.runs[0]!.created, undefined);
+
+  // Values made private later are redacted from both titles, and none shows while they can't be.
+  await s.f.secret("vault-7731", "release notes");
+  assert.equal(
+    (await s.readThread(fromHome.threadId)).tasks[0]!.origin?.threadTitle,
+    "Track the release with the [redacted] key",
+  );
+  assert.equal(
+    (await s.readThread(home.threadId)).tasks[0]!.runs[0]!.created?.[0]?.title,
+    "Write the [redacted]",
+  );
+  await s.f.secret("vault-7731", "x".repeat(64 * 1024 + 1));
+  assert.equal(
+    (await s.readThread(fromHome.threadId)).tasks[0]!.origin?.threadTitle,
+    null,
+  );
+  assert.equal(
+    (await s.readThread(home.threadId)).tasks[0]!.runs[0]!.created?.[0]?.title,
+    null,
+  );
+  assert.equal(
+    assistantWatchResponseSchema.parse(
+      await (await s.get(`/watches/${watch.id}`)).json(),
+    ).watch.occurrences[0]!.attempts[0]!.created?.[0]?.title,
+    null,
+  );
+});

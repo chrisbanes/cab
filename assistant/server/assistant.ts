@@ -48,6 +48,7 @@ import {
   type Withheld,
 } from "./context.js";
 import { type Database, transaction } from "./db.js";
+import { createdByRun } from "./origins.js";
 import {
   nativeQuestionAnswers,
   nativeQuestionForm,
@@ -681,6 +682,22 @@ export class Assistant {
           text !== undefined && text.length <= assistantTextLimit ? text : null,
       };
     });
+    // Other threads' titles, shown as their own reads show them.
+    const titles = new Map(
+      await Promise.all(
+        [
+          ...new Set(
+            tasks.flatMap((task) => [
+              ...(task.origin ? [task.origin.threadId] : []),
+              ...task.runs.flatMap((run) =>
+                (run.created ?? []).map((c) => c.threadId),
+              ),
+            ]),
+          ),
+        ].map(async (id) => [id, await this.shownTitle(id, access)] as const),
+      ),
+    );
+    const titled = (id: string) => titles.get(id) ?? null;
     // The stored title predates current exclusions, so the shown one comes from the shown text.
     const first = messages.find((m) => m.author === "operator")?.text;
     // Usability follows the line a run would quote, under the lifetime it would use.
@@ -714,7 +731,32 @@ export class Assistant {
           : null,
         title: first ? threadTitle(first) : "Untitled thread",
         messages,
-        tasks,
+        tasks: tasks.map(({ origin, runs, ...task }) => ({
+          ...task,
+          ...(origin
+            ? {
+                origin: {
+                  runId: origin.runId,
+                  taskId: origin.taskId,
+                  threadId: origin.threadId,
+                  threadTitle: titled(origin.threadId),
+                  ...(origin.watchId ? { watchId: origin.watchId } : {}),
+                  runAt: origin.runAt,
+                },
+              }
+            : {}),
+          runs: runs.map(({ created, ...run }) => ({
+            ...run,
+            ...(created
+              ? {
+                  created: created.map((c) => ({
+                    ...c,
+                    title: titled(c.threadId),
+                  })),
+                }
+              : {}),
+          })),
+        })),
         decisions,
         context: {
           revision,
@@ -735,6 +777,17 @@ export class Assistant {
     lifetime: QuotedLifetime,
     access: AssistantAccess,
   ): Promise<{ title: string | null; withheld?: Withheld }> {
+    const { title, excluded } = await this.firstLine(threadId, access);
+    const { withheld } = quotedLink(this.db, threadId, lifetime, excluded);
+    return { title, ...(withheld ? { withheld } : {}) };
+  }
+
+  /** Another thread's title, shown as its own read shows it, or null when it cannot be. */
+  async shownTitle(threadId: string, access: AssistantAccess) {
+    return (await this.firstLine(threadId, access)).title;
+  }
+
+  private async firstLine(threadId: string, access: AssistantAccess) {
     const first = this.db
       .prepare(
         "SELECT text, taskId FROM messages WHERE threadId = ? AND author = 'operator' ORDER BY sequence LIMIT 1",
@@ -742,13 +795,12 @@ export class Assistant {
       .get(threadId) as { text: string; taskId: string } | undefined;
     const excluded = first && (await access.exclusions(first.taskId));
     const text = excluded && sanitizeText(first.text, excluded);
-    const { withheld } = quotedLink(this.db, threadId, lifetime, excluded);
     return {
+      excluded,
       title:
         text && text.length <= assistantTextLimit
           ? threadTitle(text) || null
           : null,
-      ...(withheld ? { withheld } : {}),
     };
   }
 
@@ -1141,6 +1193,7 @@ export class Assistant {
 
   /** A task with its runs; `asking` is whether it has an open decision. */
   private task(taskId: string, asking: boolean) {
+    const created = createdByRun(this.db, "sourceTaskId", taskId);
     const runs = (
       this.db
         .prepare(
@@ -1148,7 +1201,25 @@ export class Assistant {
           "SELECT id, state FROM runs WHERE taskId = ? ORDER BY rowid",
         )
         .all(taskId) as { id: string; state: string }[]
-    ).map((run) => ({ id: run.id, status: runStatus(run.state) }));
+    ).map((run) => ({
+      id: run.id,
+      status: runStatus(run.state),
+      ...(created.has(run.id) ? { created: created.get(run.id)! } : {}),
+    }));
+    const origin = this.db
+      .prepare(
+        `SELECT o.runId, o.sourceTaskId AS taskId, o.sourceThreadId AS threadId, o.watchId, r.createdAt AS runAt
+          FROM task_origins o JOIN runs r ON r.id = o.runId WHERE o.taskId = ?`,
+      )
+      .get(taskId) as
+      | {
+          runId: string;
+          taskId: string;
+          threadId: string;
+          watchId: string | null;
+          runAt: number;
+        }
+      | undefined;
     const task = this.db
       .prepare("SELECT state FROM tasks WHERE id = ?")
       .get(taskId) as { state: string } | undefined;
@@ -1161,6 +1232,7 @@ export class Assistant {
     return {
       id: taskId,
       ...(watch ? { watchId: watch.watchId } : {}),
+      ...(origin ? { origin } : {}),
       status: taskStatus(
         task?.state ?? "cancelled",
         runs.map((run) => run.status),
