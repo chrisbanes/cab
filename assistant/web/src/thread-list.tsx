@@ -96,10 +96,12 @@ export function ThreadList({
   const tooLong = Array.from(q).length > assistantSearchQueryLimit;
   // The query is sent once typing pauses; results belong to the query and sign-in they answer.
   const [sent, setSent] = useState("");
+  // Signed out, what is typed waits to be sent until signed in again.
   useEffect(() => {
+    if (!signedIn) return;
     const timer = setTimeout(() => setSent(tooLong ? "" : q), searchDelayMs);
     return () => clearTimeout(timer);
-  }, [q, tooLong]);
+  }, [q, tooLong, signedIn]);
   const searchLoader = useCallback(
     async (signal: AbortSignal) => {
       const startedAt = Date.now();
@@ -174,6 +176,7 @@ export function ThreadList({
     const pin = row.pinnedAt === null;
     setPinning((current) => new Set(current).add(row.threadId));
     setPinError(null);
+    let signedOut = false;
     try {
       const { pinnedAt } = await client.setPin(
         row.threadId,
@@ -185,6 +188,8 @@ export function ThreadList({
       );
     } catch (error) {
       const code = error instanceof ClientError ? error.code : null;
+      // Refused for sign-in, it is found signed out before any render can say so.
+      signedOut = code === "unauthenticated";
       // One refused for sign-in is unconfirmed: the new sign-in reads whether it applied.
       if (code !== "unauthenticated")
         setPinError({
@@ -195,7 +200,7 @@ export function ThreadList({
     }
     // Signed out, the new sign-in reads again.
     const now = latest.current;
-    if (now.signedIn)
+    if (!signedOut && now.signedIn)
       await Promise.all([
         now.refreshInbox(),
         now.searchable && now.refreshSearch(),

@@ -1016,3 +1016,80 @@ test("a pin answered after the query changed leaves the new results shown", asyn
   await pin.done;
   assert.deepEqual(await shown, [1]);
 });
+
+/** Every assistant API call from now on, as its method and path with its query. */
+function record(page: Page) {
+  const seen: string[] = [];
+  page.on("request", (request) => {
+    if (!request.url().includes("/api/assistant/")) return;
+    const url = new URL(request.url());
+    seen.push(`${request.method()} ${url.pathname}${url.search}`);
+  });
+  return seen;
+}
+
+for (const searching of [false, true])
+  test(`a pin refused because the session ended reads nothing after it${searching ? ", with a search shown" : ""}`, async (t, browser) => {
+    const { page, list, ids } = await workspace(t, browser, desktop, [
+      "Renew the passport",
+    ]);
+    if (searching) {
+      await list
+        .getByRole("searchbox", { name: "Search threads" })
+        .fill("passport");
+      await list.getByRole("list", { name: "Results" }).waitFor();
+    }
+    const pin = list.getByRole("button", {
+      name: "Pin Renew the passport",
+      exact: true,
+    });
+    await pin.waitFor();
+    // Straight after a poll, so the pin is the first call to meet the ended session.
+    await page.waitForResponse((r) => r.url().endsWith("/inbox"));
+    await endSession(page);
+    const seen = record(page);
+    await pin.click();
+    await page.getByLabel("Password").waitFor();
+    await page.waitForTimeout(1000);
+    assert.deepEqual(seen, [`POST /api/assistant/v1/threads/${ids[0]}/pin`]);
+  });
+
+test("a query typed as the session ends is searched only once signed in again", async (t, browser) => {
+  const { web, page, list } = await workspace(t, browser, desktop, [
+    "Book the dentist",
+    "Book the dental hygienist",
+  ]);
+  const search = list.getByRole("searchbox", { name: "Search threads" });
+  const results = list.getByRole("list", { name: "Results" });
+  await search.fill("dent");
+  await results.getByRole("link", { name: "Book the dentist" }).waitFor();
+  await endSession(page);
+  // The next poll is held, then meets the ended session before the typing is sent.
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let caught = () => {};
+  const polled = new Promise<void>((resolve) => {
+    caught = resolve;
+  });
+  await page.route("**/api/assistant/v1/**", async (route) => {
+    caught();
+    await held;
+    await route.continue().catch(() => undefined);
+  });
+  await polled;
+  const seen = record(page);
+  await search.press("End");
+  await search.press("i");
+  release();
+  await page.getByLabel("Password").waitFor();
+  await page.waitForTimeout(1000);
+  assert.equal(
+    seen.some((call) => call.includes("q=denti")),
+    false,
+  );
+  await signInAgain(page, web);
+  await until(() => seen.some((call) => call.includes("q=denti")));
+  await results.getByRole("link", { name: "Book the dentist" }).waitFor();
+});
