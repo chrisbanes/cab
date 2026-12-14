@@ -868,11 +868,14 @@ on("turn/start", (m) => {
 });
 on("response:31", () => send({ id: 32, method: "item/tool/requestUserInput", params: { ...at, itemId: "item-1", questions: ${JSON.stringify(seat)} } }));
 on("response:32", () => send({ id: 33, method: "item/tool/call", params: { ...at, callId: "c33", tool: "cab_set_deadline", arguments: {} } }));
-on("response:33", () => send({ method: "turn/completed", params: { threadId: "thread-1", turn: { id: "turn-1", status: "completed" } } }));`,
+on("response:33", () => send({ id: 34, method: "item/tool/call", params: { ...at, callId: "c31", tool: "cab_ask_question", arguments: { question: "Which train?" } } }));
+on("response:34", () => send({ method: "turn/completed", params: { threadId: "thread-1", turn: { id: "turn-1", status: "completed" } } }));`,
   );
   const warn = t.mock.method(console, "warn", () => {});
   const { hooks } = recordingHooks();
+  let asks = 0;
   hooks.ask = () => {
+    asks++;
     throw new Error("secret-error-text");
   };
   hooks.native = () => {
@@ -899,9 +902,15 @@ on("response:33", () => send({ method: "turn/completed", params: { threadId: "th
     contentItems: [{ type: "inputText", text: "Deadline set." }],
     success: true,
   });
-  // Fixed warning only: no error text or arguments.
+  // A replay of the failed call gets its refusal again, without running the hook a second time.
+  assert.deepEqual(replies.get(34)?.result, replies.get(31)?.result);
+  assert.equal(asks, 1);
+  // One fixed warning per failure: no error text or arguments.
   assert.deepEqual(
     warn.mock.calls.map((c) => c.arguments),
-    [["cab-assistant: a cab tool call could not be handled"]],
+    [
+      ["cab-assistant: a cab tool call could not be handled"],
+      ["cab-assistant: a native question could not be handled"],
+    ],
   );
 });

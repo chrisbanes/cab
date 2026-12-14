@@ -544,7 +544,6 @@ export class CodexRuntime implements Runtime {
       if (!answer) {
         try {
           answer = handler(call.data.arguments);
-          active?.calls.set(callKey, answer);
         } catch {
           // A throwing hook is a failed tool call, never an exception out of the message handler.
           console.warn("cab-assistant: a cab tool call could not be handled");
@@ -553,6 +552,8 @@ export class CodexRuntime implements Runtime {
             success: false,
           };
         }
+        // The failure too, so a replay resends it instead of running the hook again.
+        active?.calls.set(callKey, answer);
       }
       reply({
         contentItems: [{ type: "inputText", text: answer.text }],
@@ -576,9 +577,14 @@ export class CodexRuntime implements Runtime {
         resolved: () => active.hooks.nativeResolved(itemId),
       });
       // A hook that throws denies the request, as a rejected one does.
-      new Promise<StructuredQuestionAnswers>((resolve) =>
-        resolve(active.hooks.native({ itemId, questions })),
-      ).then(
+      let asked: Promise<StructuredQuestionAnswers>;
+      try {
+        asked = active.hooks.native({ itemId, questions });
+      } catch {
+        console.warn("cab-assistant: a native question could not be handled");
+        asked = Promise.reject(new Error("Native question failed"));
+      }
+      asked.then(
         (answers) => reply({ answers }),
         // Dismissed or no longer answerable: the turn goes on without an answer.
         () => deny(),
