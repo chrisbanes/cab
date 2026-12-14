@@ -214,7 +214,7 @@ export function ThreadList({
   };
 
   const nav = useRef<HTMLElement>(null);
-  // A pin made from the keyboard keeps focus on its thread's pin, wherever the row moves to.
+  // The latest pin activation, from any input, keeps focus on its thread's pin as the row moves.
   const refocusPin = useRef<string | null>(null);
   useLayoutEffect(() => {
     const threadId = refocusPin.current;
@@ -301,9 +301,9 @@ export function ThreadList({
           aria-label={`${isPinned ? "Unpin" : "Pin"} ${row.title}`}
           title={isPinned ? "Unpin" : "Pin"}
           disabled={pinning.has(row.threadId)}
-          onClick={(event) => {
-            // A click from the keyboard has no pointer detail.
-            if (event.detail === 0) refocusPin.current = row.threadId;
+          onClick={() => {
+            // Assistive tech sends pointer-style clicks, so every activation counts; the latest wins.
+            refocusPin.current = row.threadId;
             void togglePin(row);
           }}
         >
