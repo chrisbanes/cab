@@ -12,7 +12,9 @@ Schemas live in [`assistant/server/contracts.ts`](../../assistant/server/contrac
 shared by the service and the web app. The service validates every request and
 parses every response against them before sending it. Version 1 responses gain fields
 additively as features land. The service serves the web app bundled with it, so the two
-always match; a tab still running an older build must reload.
+always match. Additive response fields are compatible with open tabs: the web app
+ignores fields it does not know. A change that removes, renames or changes a field bumps
+`apiVersion`.
 
 **Implemented:** starting a thread, follow-up messages that each start a task in it,
 reading a thread, recording each finished run's reply, one Inbox row per thread, Today,

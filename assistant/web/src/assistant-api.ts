@@ -25,7 +25,68 @@ import {
   type AssistantWatchRemove,
   type AssistantWatchUpdate,
 } from "../../server/contracts.js";
+import { questionAnswersSchema } from "../../server/questions.js";
 import { ClientError } from "./api.js";
+
+const lenientSchemas = new WeakMap<z.ZodType, z.ZodType>();
+
+/**
+ * The schema without its `.strict()` catchalls, so unknown response fields at any depth
+ * are stripped, not refused. Known fields and checks stay. It throws on any container it
+ * does not know, so a new kind of schema fails a test instead of staying strict silently.
+ */
+export function lenient<S extends z.ZodType>(schema: S): S {
+  // shortcut: a decision's answers are a transform that parses each entry strictly, so
+  // they stay strict; the service only echoes what the operator sent. Derive them when
+  // an answer entry gains a service-written field.
+  if (schema === (questionAnswersSchema as z.ZodType)) return schema;
+  const known = lenientSchemas.get(schema);
+  if (known) return known as S;
+  const def = schema._zod.def as z.core.$ZodTypeDef & Record<string, unknown>;
+  const inner = (key: string) =>
+    lenient(def[key] as z.ZodType) as unknown as z.core.$ZodType;
+  let derived: z.ZodType;
+  switch (def.type) {
+    case "object":
+      derived = schema.clone({
+        ...def,
+        catchall: undefined,
+        shape: Object.fromEntries(
+          Object.entries(def.shape as Record<string, z.ZodType>).map(
+            ([key, value]) => [key, lenient(value)],
+          ),
+        ),
+      } as never);
+      break;
+    case "array":
+      derived = schema.clone({ ...def, element: inner("element") } as never);
+      break;
+    case "union": // the question form's discriminated union
+      derived = schema.clone({
+        ...def,
+        options: (def.options as z.ZodType[]).map(lenient),
+      } as never);
+      break;
+    case "optional":
+    case "nullable":
+      derived = schema.clone({
+        ...def,
+        innerType: inner("innerType"),
+      } as never);
+      break;
+    case "string":
+    case "number":
+    case "boolean":
+    case "enum":
+    case "literal":
+      derived = schema;
+      break;
+    default:
+      throw new Error(`No lenient form of a ${def.type} schema`);
+  }
+  lenientSchemas.set(schema, derived);
+  return derived as S;
+}
 
 /** Assistant API v1 over the signed-in browser session; responses are validated before use. */
 export class AssistantClient {
@@ -347,14 +408,14 @@ export class AssistantClient {
       throw new ClientError(unknown, 503);
     }
     if (!response.ok) {
-      const error = apiErrorSchema.safeParse(body);
+      const error = lenient(apiErrorSchema).safeParse(body);
       throw new ClientError(
         error.success ? error.data.error.code : unknown,
         response.status,
         error.success ? (error.data.error.fieldPaths ?? []) : [],
       );
     }
-    const value = schema.safeParse(body);
+    const value = lenient(schema).safeParse(body);
     if (!value.success) throw new ClientError(unknown, 503);
     return value.data;
   }
