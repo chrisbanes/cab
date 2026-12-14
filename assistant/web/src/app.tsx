@@ -218,10 +218,19 @@ export function App() {
         : document.querySelector<HTMLElement>(".thread-workspace h1");
     target?.focus({ preventScroll: true });
   }, [session]);
+  /** Reads the session; a read that outlives its generation (a sign-in or sign-out) is dropped. */
+  const reload = useCallback(() => {
+    const started = generation.current;
+    const current = () => started === generation.current;
+    readSession().then(
+      (next) => current() && signedIn(next),
+      () => current() && setUnavailable(true),
+    );
+  }, [signedIn]);
   const load = useCallback(() => {
     setUnavailable(false);
-    readSession().then(signedIn, () => setUnavailable(true));
-  }, [signedIn]);
+    reload();
+  }, [reload]);
   useEffect(load, [load]);
   const client = useMemo(
     () =>
@@ -233,14 +242,14 @@ export function App() {
           refocus.current = document.activeElement;
           setExpired(true);
           setSession(null);
-          readSession().then(signedIn, () => setUnavailable(true));
+          reload();
         },
         () => {
           const captured = generation.current;
           return () => captured === generation.current;
         },
       ),
-    [signedIn],
+    [reload],
   );
   const gate = !session ? (
     <main className="login">
