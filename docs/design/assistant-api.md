@@ -268,8 +268,8 @@ settles quiet, and later events never change it.
 
 **Health.** `health` is derived on every read from all the watch's occurrences, in a list as in
 a watch's own read, whatever the occurrences shown. `lastRun` is the newest occurrence with an
-outcome other than `pending`, and `at` is when its latest run finished, or when it was
-cancelled; it is null while no occurrence has an outcome. `quietStreak` counts, from that
+outcome other than `pending` among the latest 1000, and `at` is when its latest run finished,
+or when it was cancelled; it is null while none of them has an outcome. `quietStreak` counts, from that
 occurrence back and skipping pending ones, the consecutive `quiet` occurrences that raised no
 decision and created no task; it stops at the first that failed, was cancelled, or was quiet
 but raised a decision or created a task. It counts over the latest 1000 occurrences, so it
