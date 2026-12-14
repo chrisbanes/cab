@@ -12,6 +12,7 @@ import {
   assistantWatchListResponseSchema,
   assistantWatchResponseSchema,
 } from "../server/contracts.js";
+import { quotedLink } from "../server/context.js";
 import { migrations, openDatabase, schemaVersion } from "../server/db.js";
 import { Runner } from "../server/runner.js";
 import { Watches } from "../server/watches.js";
@@ -1462,4 +1463,69 @@ test("an occurrence queued with no agent configured starts at the next scheduler
   await until(() => s.f.runtime.turns === turns + 1);
   assert.equal(runsOf(s.f, occurrence!.taskId).length, 1);
   assert.deepEqual(outcomes(await s.watch(watch.id)), ["pending"]);
+});
+
+test("a link kept by both the home thread and its watch shows the usability its run gets, under the lifetime the run quotes it with", async (t) => {
+  const s = await setup(t);
+  const home = await s.thread("Watch supplier prices");
+  const target = await s.thread("Price sources");
+  assert.equal(
+    (
+      await s.post(`/threads/${home}/context-links`, {
+        threadId: target,
+        lifetime: "thread",
+      })
+    ).status,
+    201,
+  );
+  const watch = await s.create(home, 60, "Check supplier prices");
+  assert.equal(
+    (
+      await s.command(`/watches/${watch.id}/context-links`, {
+        threadId: target,
+      })
+    ).status,
+    201,
+  );
+  // Two messages of this size never fit one quote, so a quote is the newest alone.
+  // Padded until that quote is exactly 64 KiB under "watch", it is one byte too long under the
+  // longer "thread" head: only the lifetime the run uses (thread) cannot quote it.
+  const [older, newest] = s.f.db
+    .prepare(
+      "SELECT id, text FROM messages WHERE threadId = ? ORDER BY sequence DESC LIMIT 2",
+    )
+    .all(target)
+    .reverse() as { id: string; text: string }[];
+  const setText = s.f.db.prepare("UPDATE messages SET text = ? WHERE id = ?");
+  setText.run("a".repeat(60 * 1024), older!.id);
+  const watchBytes = () =>
+    Buffer.byteLength(quotedLink(s.f.db, target, "watch", []).line);
+  const base = "a".repeat(62 * 1024);
+  setText.run(base, newest!.id);
+  setText.run(base + "a".repeat(64 * 1024 - watchBytes()), newest!.id);
+  assert.equal(watchBytes(), 64 * 1024);
+  assert.equal(quotedLink(s.f.db, target, "watch", []).withheld, undefined);
+  assert.equal(quotedLink(s.f.db, target, "thread", []).withheld, "too-large");
+
+  const run = await s.occur(watch.id, hour);
+  const line = s.f.runtime.prompts[run.turn - 1]!.split("\n").find((l) =>
+    l.startsWith(`{"threadId":"${target}"`),
+  );
+  assert.deepEqual(JSON.parse(line!), {
+    threadId: target,
+    lifetime: "thread",
+    withheld: "too-large",
+  });
+  const { context } = await s.watch(watch.id);
+  assert.deepEqual(
+    [...context.inherited, ...context.links].map((l) => [
+      l.threadId,
+      l.usable,
+      l.reason,
+    ]),
+    [
+      [target, false, "too-large"],
+      [target, false, "too-large"],
+    ],
+  );
 });
