@@ -294,18 +294,11 @@ export class Assistant {
         this.existingThread(threadId);
         if (request.threadId === threadId)
           throw new ApiError(400, "invalid-input");
-        const task = this.db
-          .prepare(
-            // A task and its starter message commit together, so rowid order is starter order, as reads and clients show it.
-            // A watch occurrence's run never uses its home thread's links, so none binds to it.
-            "SELECT id FROM tasks WHERE threadId = ? AND state = 'open' AND id NOT IN (SELECT taskId FROM watch_occurrences) ORDER BY rowid DESC LIMIT 1",
-          )
-          .get(threadId) as { id: string } | undefined;
+        const task = this.requestTask(threadId);
         // A request link meant for another task, or with none to bind to, would land elsewhere.
         if (
           request.lifetime === "request" &&
-          (!task ||
-            (request.taskId !== undefined && request.taskId !== task.id))
+          (!task || (request.taskId !== undefined && request.taskId !== task))
         )
           throw new ApiError(409, "conflict");
         return {
@@ -313,7 +306,7 @@ export class Assistant {
             threadId,
             request.threadId,
             request.lifetime,
-            task?.id ?? null,
+            task,
           ),
         };
       },
@@ -548,6 +541,34 @@ export class Assistant {
       throw new ApiError(404, "not-found");
   }
 
+  /** The task a request link added now binds to: the thread's newest open own request. */
+  private requestTask(threadId: string): string | null {
+    const task = this.db
+      .prepare(
+        // A task and its starter message commit together, so rowid order is starter order, as reads and clients show it.
+        // A watch occurrence's run never uses its home thread's links, so none binds to it.
+        "SELECT id FROM tasks WHERE threadId = ? AND state = 'open' AND id NOT IN (SELECT taskId FROM watch_occurrences) ORDER BY rowid DESC LIMIT 1",
+      )
+      .get(threadId) as { id: string } | undefined;
+    return task?.id ?? null;
+  }
+
+  /**
+   * The thread's context revision. Link rows are never deleted, so each link, revoke and task
+   * raises it, and a replay that inserts or revokes nothing leaves it. Anything that later
+   * closes a thread's own task must raise it too.
+   */
+  private contextRevision(threadId: string): number {
+    const { revision } = this.db
+      .prepare(
+        `SELECT 1
+          + (SELECT COUNT(*) + COUNT(revokedAt) FROM context_links WHERE threadId = ?)
+          + (SELECT COUNT(*) FROM tasks WHERE threadId = ?) AS revision`,
+      )
+      .get(threadId, threadId) as { revision: number };
+    return revision;
+  }
+
   /** Links `targetThreadId`, or returns the same live link when there is one already. */
   private insertLink(
     threadId: string,
@@ -632,6 +653,9 @@ export class Assistant {
       this.task(taskId, asking.has(taskId)),
     );
     const live = liveLinks(this.db, threadId);
+    // One snapshot with the links: a client keeps the newest revision and never merges two.
+    const revision = this.contextRevision(threadId);
+    const requestTaskId = this.requestTask(threadId);
     const excluded = new Map(
       await Promise.all(
         taskIds.map(async (id) => [id, await access.exclusions(id)] as const),
@@ -690,6 +714,8 @@ export class Assistant {
         tasks,
         decisions,
         context: {
+          revision,
+          requestTaskId,
           wiki: { status: this.runner.wiki().status },
           links,
         },

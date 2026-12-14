@@ -196,7 +196,25 @@ test("adding context for a request that has since changed is refused, then shows
     .getByRole("listitem");
   await tasks.first().getByText("Done").waitFor();
 
-  // Settled, so the page does not see the follow-up until it rereads.
+  // Reads wait, so the page does not see the follow-up until they go on.
+  let reads!: () => void;
+  const readGate = new Promise<void>((resolve) => {
+    reads = resolve;
+  });
+  let held!: () => void;
+  const readHeld = new Promise<void>((resolve) => {
+    held = resolve;
+  });
+  const threadRead = `**/api/assistant/v1/threads/${trip.id}`;
+  await page.route(threadRead, async (route) => {
+    if (route.request().method() === "GET") {
+      held();
+      await readGate;
+    }
+    await route.fallback();
+  });
+  // A poll is held, so none in flight before the gate can read the follow-up.
+  await readHeld;
   await f.service.assistant.followUp(
     trip.id,
     { commandId: randomUUID(), text: "Book the flights" },
@@ -208,6 +226,8 @@ test("adding context for a request that has since changed is refused, then shows
   await context
     .getByText("This thread's current request has changed, or none is open.")
     .waitFor();
+  reads();
+  await page.unroute(threadRead);
   await tasks.nth(1).getByText("Book the flights").waitFor();
   await context.getByText("For Task 2 only.").waitFor();
   assert.equal(await context.getByLabel("Add a thread").inputValue(), "");
@@ -258,7 +278,9 @@ test("an Add whose answer was lost keeps its explanation when a new request star
 
   // The service records the link, but its answer never arrives.
   const linksPath = `**/api/assistant/v1/threads/${trip.id}/context-links`;
+  const sent: unknown[] = [];
   await page.route(linksPath, async (route) => {
+    sent.push(route.request().postDataJSON());
     await route.fetch();
     await route.abort();
   });
@@ -286,7 +308,22 @@ test("an Add whose answer was lost keeps its explanation when a new request star
   await context.getByRole("button", { name: "Discard" }).waitFor();
 
   await page.unroute(linksPath);
+  const replay = page.waitForRequest(
+    (request) =>
+      request.method() === "POST" && request.url().endsWith("/context-links"),
+  );
   await retry.click();
+  // The replay resends the original change: its key and the task it was meant for.
+  const { commandId, taskId } = (await replay).postDataJSON() as {
+    commandId: string;
+    taskId: string;
+  };
+  const [original] = sent as { commandId: string; taskId: string }[];
+  assert.equal(original!.taskId, task1);
+  assert.deepEqual(
+    { commandId, taskId },
+    { commandId: original!.commandId, taskId: original!.taskId },
+  );
   await retry.waitFor({ state: "detached" });
   await unknown.waitFor({ state: "detached" });
   await context

@@ -478,7 +478,7 @@ would bind to (the thread's latest open task), it is refused with `409 conflict`
 nothing is recorded, so a retry after a follow-up never moves it to the new task. The
 digest covers `taskId`. Without it, the link binds to the latest open task as it stands.
 A `thread` link takes no `taskId`: one is refused with `400 invalid-input`. The web app
-sends `taskId` for every `request` link: the thread's latest task as shown.
+sends `taskId` for every `request` link: the context's `requestTaskId` as shown.
 Linking a thread already linked the same way returns that link. A thread can be linked
 both for the request and for the thread: each link is listed and removed on its own,
 and runs quote it once, as kept for the thread. `.../revoke` revokes a
@@ -489,10 +489,22 @@ as its own read shows it, or `null` when it cannot be shown. `usable` is whether
 next run gets any of the thread quoted, by the same rule the run applies; when it does
 not, `reason` is `redaction-unavailable` (the exclusions cannot be prepared) or
 `too-large` (the thread's newest message alone is past the bound).
+
+A thread's `context` also carries `requestTaskId`, the task a `request` link added now
+binds to (its latest open task that is not a watch occurrence's, as above), or `null` when
+none is open, and `revision`, a positive integer read in one snapshot with the links. It
+only grows: each link, each revoke and each new task in the thread raises it, and a replay
+that links or revokes nothing leaves it. Of two snapshots the one with the larger `revision` is newer, and equal
+ones are the same: a client shows the newest whole snapshot it has seen from any read or
+link or revoke response, and never merges two. The web app does so per thread and
+sign-in, while messages, tasks and decisions come only from reads, and it rereads a
+thread page on an interval, settled or not, so another client's change appears.
 The web app shows the context under the thread: the wiki's status and each link with
 its title, its lifetime (This request only or Kept for this thread) and Remove. Add
-picks another thread from the Inbox; Keep for this thread starts unchecked. Linking at
-start is offered through the API only.
+picks another thread from the Inbox, which a failed read lets the operator read again;
+Keep for this thread starts unchecked. Each confirmed change rereads the thread and the
+Inbox, and after a Remove focus moves to the next row's Remove, else the previous row's,
+else the picker. Linking at start is offered through the API only.
 
 **What a run receives.** Each run's input starts with a fixed block built at the moment
 its prompt is handed to the runtime (Claude's `query()`, Codex's `turn/start`), after

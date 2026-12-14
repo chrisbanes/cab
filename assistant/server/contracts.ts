@@ -96,6 +96,14 @@ export type AssistantContextLifetime = z.infer<
 /** What a thread's runs may consult besides the thread itself. */
 const assistantThreadContextSchema = z
   .object({
+    /**
+     * Only grows: every link, revoke and new task in the thread raises it, and a replay that
+     * changes nothing leaves it. Of two snapshots the larger is newer; equal ones are the same.
+     * Anything that later closes a thread's own task must also raise it.
+     */
+    revision: z.number().int().positive(),
+    /** The task a `request` link added now binds to; null when none is open. */
+    requestTaskId: uuid.nullable(),
     wiki: z
       .object({
         status: z.enum(["not-configured", "available", "unavailable"]),

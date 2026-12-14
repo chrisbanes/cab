@@ -1,26 +1,17 @@
 import type { AssistantThread } from "../../server/contracts.js";
 
-type Link = AssistantThread["context"]["links"][number];
-
-/** The task a request link added now is meant for: the thread's latest, as the server binds it. */
-// shortcut: assumes the latest task is open (nothing closes a task yet); read the target from the server once tasks can close.
-export const nextRequestTask = (thread: Pick<AssistantThread, "tasks">) =>
-  thread.tasks.at(-1)?.id ?? null;
+type Context = AssistantThread["context"];
+type Link = Context["links"][number];
 
 /** Whether a link already applies to the next request, so its thread is not offered again. */
 export const appliesToNextRequest = (
   link: Link,
-  thread: Pick<AssistantThread, "tasks">,
-) => link.lifetime === "thread" || link.taskId === nextRequestTask(thread);
+  context: Pick<Context, "requestTaskId">,
+) => link.lifetime === "thread" || link.taskId === context.requestTaskId;
 
-/** The link a confirmed add created or returned: its thread, under its lifetime and task. */
-export const addedLink = (
-  links: readonly Link[],
-  added: Pick<Link, "threadId" | "lifetime" | "taskId">,
-) =>
-  links.find(
-    (link) =>
-      link.threadId === added.threadId &&
-      link.lifetime === added.lifetime &&
-      link.taskId === added.taskId,
-  );
+/**
+ * The newer of two whole context snapshots, by the server's revision: never a merge of both.
+ * Equal revisions are the same snapshot, so the first is kept.
+ */
+export const newerContext = (shown: Context, other: Context | null) =>
+  other && other.revision > shown.revision ? other : shown;
