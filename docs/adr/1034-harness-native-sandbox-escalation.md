@@ -65,7 +65,10 @@ A store migration maps `dangerouslySkipSandbox: true` to `unsandboxed`, everythi
     no second Inbox item opens.
   - **At `escalate-auto-review`:** the hook still denies every call outside today's allowlist
     before the classifier sees it, so the classifier decides only escalated Bash. Undecided calls
-    reach the Inbox through `canUseTool`. Claude Code reports no classifier decision as such:
+    reach the Inbox through `canUseTool`. cab-assistant has no sandbox levels
+    ([ADR-1042](1042-assistant-own-modules-and-database.md)), and its hook checks only file-tool paths and gives no decision on other
+    tools, which its tool list, `allowedTools`/`disallowedTools` and `dontAsk` bound; native
+    extensions can bypass those. Claude Code reports no classifier decision as such:
     cab records an approval when an escalated call runs with no `canUseTool` callback, and a
     denial from a `permission_denied` message whose reason type is `classifier`. Neither has a
     risk level, and only Claude Code's reason is kept as a denial's rationale.

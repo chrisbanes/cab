@@ -2433,14 +2433,18 @@ another version is a disclosed limit
 Codex's ([ADR-1008](adr/1008-claude-code-execution-harness.md)):
 
 - `dontAsk` permissions with an explicit tool allowlist and a `PreToolUse` hook that
-  denies calls outside policy. A task turn at `escalate-approval` uses `auto` instead.
-  The allowlist and `dontAsk` do not bound native extensions, and cab-assistant's hook
-  does not yet enforce the [connector tool list](#connector-tool-list): see
+  checks only file-tool paths and gives no decision on other tools. The legacy service's
+  task turn at `escalate-approval` uses `auto` instead; cab-assistant has no sandbox
+  levels ([ADR-1042](adr/1042-assistant-own-modules-and-database.md)). The allowlist and
+  `dontAsk` do not bound native extensions, and the hook does not enforce the
+  [connector tool list](#connector-tool-list): see
   [Native harness setup](#execution-and-recovery).
 - Shell commands run in Claude Code's Seatbelt sandbox with no network and no
-  unsandboxed retry. At `escalate-approval`, a command runs outside it only after the
-  operator approves it.
-- A sandbox self-test runs before each turn; if it fails, the work waits visibly.
+  unsandboxed retry. In the legacy service at `escalate-approval`, a command runs outside
+  it only after the operator approves it. cab-assistant sets `failIfUnavailable`, so a
+  turn without a working sandbox fails instead of running unsandboxed.
+- In the legacy service, a sandbox self-test runs before each turn; if it fails, the work
+  waits visibly. cab-assistant has no self-test.
 - Each task has its own sandbox temporary directory (`CLAUDE_CODE_TMPDIR`); its shell
   sees `TMPDIR` as the CLI's per-user directory inside it.
 - File-editing tools are confined by the hook, not by the OS sandbox.
