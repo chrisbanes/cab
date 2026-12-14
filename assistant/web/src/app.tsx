@@ -219,6 +219,8 @@ export function App() {
   const [session, setSession] = useState<Session | null>(null);
   const [unavailable, setUnavailable] = useState(false);
   const [expired, setExpired] = useState(false);
+  // One sign-out at a time: an overlapping one's reply would be taken for a newer sign-in's.
+  const [signingOut, setSigningOut] = useState(false);
   const [threadTitle, setThreadTitle] = useState<string | null>(null);
   // Each sign-in starts a new generation: a 401 from an earlier one must not end the current,
   // and reads of an earlier one are discarded.
@@ -417,20 +419,26 @@ export function App() {
             <Notifications client={client} session={active} />
             <Button
               variant="secondary"
+              disabled={signingOut}
               onClick={async () => {
                 const current = scope();
-                await bounded((signal) =>
-                  fetch("/api/logout", {
-                    method: "POST",
-                    credentials: "same-origin",
-                    headers: {
-                      "content-type": "application/json",
-                      "x-csrf-token": active.csrfToken,
-                    },
-                    body: "{}",
-                    signal,
-                  }),
-                ).catch(() => undefined);
+                setSigningOut(true);
+                try {
+                  await bounded((signal) =>
+                    fetch("/api/logout", {
+                      method: "POST",
+                      credentials: "same-origin",
+                      headers: {
+                        "content-type": "application/json",
+                        "x-csrf-token": active.csrfToken,
+                      },
+                      body: "{}",
+                      signal,
+                    }),
+                  ).catch(() => undefined);
+                } finally {
+                  setSigningOut(false);
+                }
                 // A sign-in made while the sign-out was pending is newer: it stays.
                 if (!current()) return;
                 generation.current++;

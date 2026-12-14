@@ -445,3 +445,27 @@ test("a sign-in whose reply arrives after the operator went back stays at that a
   await page.locator("main.page h1").waitFor();
   assert.equal(new URL(page.url()).pathname, "/threads");
 });
+
+test("Sign out cannot be pressed again while a sign-out is in flight", async (t, browser) => {
+  const f = await createFixture(t);
+  const web = await f.startWeb();
+  const page = await browser.newPage();
+  page.setDefaultTimeout(5000);
+  // No poll can meet the ended session and show the form before the button is checked.
+  await pauseTimers(page);
+  await signIn(page, web, "/today");
+  const answer = latch();
+  const reached = latch();
+  await page.route("**/api/logout", async (route) => {
+    const response = await route.fetch();
+    reached.release();
+    await answer.released;
+    await route.fulfill({ response });
+  });
+  const signOut = page.getByRole("button", { name: "Sign out" });
+  await signOut.click();
+  await reached.released;
+  assert.equal(await signOut.isDisabled(), true);
+  answer.release();
+  await page.getByLabel("Password").waitFor();
+});
