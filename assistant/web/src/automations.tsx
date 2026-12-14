@@ -477,17 +477,17 @@ export function WatchDetail({
     const timer = setInterval(() => void poll(), pollMs);
     return () => clearInterval(timer);
   }, [poll]);
-  const command = useCommand(() => void refresh());
+  const command = useCommand(refresh);
   // Bumped only when the operator's own save succeeds, so the form keeps typed text otherwise.
   const [saves, setSaves] = useState(0);
   // The revision the draft was started from, so a save never overwrites a change made since.
   const [base, setBase] = useState<number | null>(null);
   // After a refused save, the next read pins the draft to the revision it shows.
-  const [pinAfter, setPinAfter] = useState<{ data: unknown } | null>(null);
+  const [pinAfter, setPinAfter] = useState<typeof state.data>(null);
   const confirm = useRef<HTMLDialogElement>(null);
   const removeButton = useRef<HTMLButtonElement>(null);
   const watch = state.data?.watch;
-  if (pinAfter && watch && state.data !== pinAfter.data) {
+  if (pinAfter && watch && state.data !== pinAfter) {
     setPinAfter(null);
     setBase(watch.revision);
   }
@@ -501,14 +501,7 @@ export function WatchDetail({
     );
   const status = stateLabels[watch.state];
   const removed = watch.state === "removed";
-  const update = (
-    change: {
-      instruction?: string;
-      intervalMinutes?: number;
-      state?: "active" | "paused";
-    },
-    failure: string,
-  ) =>
+  const update = (change: { state: "active" | "paused" }, failure: string) =>
     command.run(async (commandId) => {
       const sent = watch.revision;
       const saved = await client.updateWatch(
@@ -516,8 +509,13 @@ export function WatchDetail({
         { commandId, revision: sent, ...change },
         session.csrfToken,
       );
-      // The operator's own pause or resume doesn't make their draft stale.
-      setBase((prior) => (prior === sent ? saved.watch.revision : prior));
+      // The operator's own pause or resume doesn't make their draft stale, unless a replay's
+      // answer also carries a change made elsewhere: then Save is refused and pins instead.
+      setBase((prior) =>
+        prior === sent && saved.watch.revision === sent + 1
+          ? saved.watch.revision
+          : prior,
+      );
       return saved;
     }, failure);
   return (
@@ -584,7 +582,7 @@ export function WatchDetail({
                 } catch (error) {
                   // The notice shows the latest; a second Save then overwrites only that.
                   if (error instanceof ClientError && error.code === "conflict")
-                    setPinAfter({ data: state.data });
+                    setPinAfter(state.data);
                   throw error;
                 }
               }, "Couldn't save.")

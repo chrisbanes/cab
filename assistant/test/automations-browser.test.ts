@@ -325,7 +325,66 @@ test("an edit started before the watch changed elsewhere is refused on save and 
   await until(() => stored() === "Check the backups and restore one");
 });
 
-test("an instruction typed but not saved survives pausing the watch", async (t, browser) => {
+test("a pause replayed after a change made elsewhere leaves a typed edit to be refused on save", async (t, browser) => {
+  const { f, web, page } = await signedInPage(t, browser);
+  const home = await start(f, "Watch the invoices");
+  const { response } = await f.service.watches.create(
+    {
+      commandId: randomUUID(),
+      homeThreadId: home,
+      instruction: "Check the invoices",
+      intervalMinutes: 60,
+    },
+    f.service.access(),
+    () => {},
+  );
+  const id = response.watch.id;
+  await page.goto(`${web.origin}/automations/${id}`);
+  const instruction = page.getByLabel("Instruction");
+  await instruction.fill("Check the invoices and chase late ones");
+  // The pause is applied, but its answer is lost.
+  let lose = true;
+  await page.route(`**/api/assistant/v1/watches/${id}`, async (route) => {
+    if (route.request().method() !== "POST" || !lose) return route.continue();
+    lose = false;
+    await route.fetch();
+    await route.abort();
+  });
+  await page.getByRole("button", { name: "Pause" }).click();
+  await page.getByRole("button", { name: "Retry" }).waitFor();
+  const paused = await f.service.watches.read(id, f.service.access());
+  await f.service.watches.update(
+    id,
+    {
+      commandId: randomUUID(),
+      revision: paused.watch.revision,
+      instruction: "Check the overdue invoices",
+    },
+    f.service.access(),
+    () => {},
+  );
+  await page.getByRole("button", { name: "Retry" }).click();
+  await page
+    .getByRole("region", { name: "Watch" })
+    .getByText("Check the overdue invoices")
+    .waitFor();
+  await page.getByRole("button", { name: "Save" }).click();
+  await page.getByText("Couldn't save. It changed meanwhile").waitFor();
+  assert.equal(
+    await instruction.inputValue(),
+    "Check the invoices and chase late ones",
+  );
+  assert.equal(
+    (
+      f.db.prepare("SELECT instruction FROM watches").get() as {
+        instruction: string;
+      }
+    ).instruction,
+    "Check the overdue invoices",
+  );
+});
+
+test("an instruction typed but not saved survives pausing the watch and then saves", async (t, browser) => {
   const { f, web, page } = await signedInPage(t, browser);
   const home = await start(f, "Watch the newsletter");
   const { response } = await f.service.watches.create(
