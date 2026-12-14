@@ -375,6 +375,44 @@ on("response:23", () => send({ method: "turn/completed", params: { threadId: "th
   assert.deepEqual(replies.get(23), replies.get(21));
 });
 
+test("Codex runs another tool under a replayed callId as its own call, never answering with the first tool's result", async (t) => {
+  const { fake, runtime, input } = await codex(
+    t,
+    `const at = { threadId: "thread-1", turnId: "turn-1" };
+const call = (id, tool, args) => send({ id, method: "item/tool/call", params: { ...at, callId: "a", tool, arguments: args } });
+const deadline = { decisionId: "d-1", deadline: "2026-12-14T12:00:00Z" };
+on("turn/start", (m) => {
+  send({ id: m.id, result: { turn: { id: "turn-1" } } });
+  call(31, "cab_set_deadline", deadline);
+  call(32, "cab_set_deadline", deadline);
+  call(33, "cab_ask_question", { question: "Which train?" });
+});
+on("response:33", () => send({ method: "turn/completed", params: { threadId: "thread-1", turn: { id: "turn-1", status: "completed" } } }));`,
+  );
+  const { hooks, recorded } = recordingHooks();
+  assert.equal(await runtime.runTurn(input, hooks), "completed");
+  assert.deepEqual(recorded.deadlines, [
+    { decisionId: "d-1", deadline: "2026-12-14T12:00:00Z" },
+  ]);
+  assert.deepEqual(recorded.asked, [{ question: "Which train?" }]);
+  const replies = new Map(
+    fake
+      .received()
+      .filter((m) => m.method === undefined)
+      .map((m) => [m.id, m.result]),
+  );
+  const deadlineSet = {
+    contentItems: [{ type: "inputText", text: "Deadline set." }],
+    success: true,
+  };
+  assert.deepEqual(replies.get(31), deadlineSet);
+  assert.deepEqual(replies.get(32), deadlineSet);
+  assert.deepEqual(replies.get(33), {
+    contentItems: [{ type: "inputText", text: "Question recorded." }],
+    success: true,
+  });
+});
+
 /**
  * A fake App Server that records its pid once ready. A stubborn one ignores SIGTERM and survives
  * stdin EOF, so only SIGKILL ends it; a watchdog ends any that a failed test leaks.
