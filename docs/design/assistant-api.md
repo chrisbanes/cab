@@ -408,15 +408,16 @@ directory without overlapping either of those directories is `unavailable` inste
 its runs go on without it. cab claims no sandbox of its own.
 As its own action policy for the tools it configures, cab limits Claude's
 file tools, and subagents' calls, which reach the same hook: Read, Glob and Grep reach only the workspace, the
-base and an available wiki, and Write and Edit only the workspace and the base, so the
+base, an available wiki and the session's own persisted tool results, and Write and Edit only the workspace and the base, so the
 wiki stays read-only. A path is judged as the system resolves it, by the same identity
 and not-yet-created checks as the wiki: a link is judged by where it leads, a dangling
 link or a path cab cannot resolve is refused, a relative path, and a Glob or Grep without one, is taken
 from the session's current directory, which a Bash `cd` can move, with `..` resolved
 through links, and a `~` path is refused, as is a Glob
-pattern that is absolute, starts with `~` or has a `..` segment. Claude Code's own files
-outside those directories, such as persisted tool results and skill files, are refused
-too. The limit does not cover Bash, which can read anywhere (the sandbox limits only its
+pattern that is absolute, starts with `~` or has a `..` segment. The persisted tool
+results are `<session_id>/tool-results` beside the session's transcript, as Claude Code
+reports both to the hook. Other Claude Code files outside those directories, such as skill
+files, are refused. The limit does not cover Bash, which can read anywhere (the sandbox limits only its
 writes and network); hard links, which share a file's identity wherever they are; or a
 path changed between the check and the tool's use of it. A wiki that is `unavailable` or
 not configured is therefore kept from Bash reads only by the operator's own filesystem
