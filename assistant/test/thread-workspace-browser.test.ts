@@ -1339,3 +1339,92 @@ test("an open thread slows its reads once nothing changes and speeds up on focus
   await page.getByText("The van is booked for Friday.").waitFor();
   assert.equal(await readsAfter(() => run(2000)), 1);
 });
+
+/**
+ * An open thread under a paused clock, as the cadence test sets one up, whose reads can be made
+ * to fail. `readsAfter` counts the reads that finish; `failed` counts those it refused.
+ */
+async function pausedThread(t: TestContext, browser: Browser) {
+  const f = await createFixture(t);
+  const web = await f.startWeb();
+  const id = await start(f, "Plan the move");
+  const page = await browser.newPage({ viewport: desktop });
+  page.setDefaultTimeout(5000);
+  await signIn(page, web, "/threads");
+  const now = Date.now();
+  await page.clock.install({ time: now - 60_000 });
+  await page.clock.pauseAt(now);
+  let reads = 0;
+  let failed = 0;
+  let failing = false;
+  page.on("requestfinished", (r) => {
+    if (
+      r.method() === "GET" &&
+      new URL(r.url()).pathname.endsWith(`/threads/${id}`)
+    )
+      reads++;
+  });
+  await page.route(`**/api/assistant/v1/threads/${id}`, (route) => {
+    if (!failing || route.request().method() !== "GET") return route.continue();
+    failed++;
+    return route.abort();
+  });
+  await page.goto(`${web.origin}/threads/${id}`);
+  await heading(page, "Plan the move").waitFor();
+  await until(() => reads > 0);
+  const settle = async () => {
+    for (let i = 0; i < 3; i++)
+      await page.evaluate(
+        () =>
+          new Promise<void>((resolve) => {
+            const channel = new MessageChannel();
+            channel.port1.onmessage = () => resolve();
+            channel.port2.postMessage(0);
+          }),
+      );
+  };
+  return {
+    page,
+    web,
+    failed: () => failed,
+    fail: (on: boolean) => {
+      failing = on;
+    },
+    settle,
+    readsAfter: async (action: () => Promise<unknown>) => {
+      const before = reads;
+      await action();
+      await until(() => reads - before >= 1);
+      await settle();
+      return reads - before;
+    },
+    run: (ms: number) => page.clock.runFor(ms),
+    skip: (ms: number) => page.clock.fastForward(ms),
+  };
+}
+
+test("after a quiet spell, retrying a failed thread read reads at once and returns to every 2 s", async (t, browser) => {
+  const { page, fail, failed, readsAfter, run, skip } = await pausedThread(
+    t,
+    browser,
+  );
+  fail(true);
+  await skip(60_000);
+  await until(() => failed() > 0);
+  const retry = page.getByRole("button", { name: "Try again" });
+  await retry.waitFor();
+  fail(false);
+  assert.equal(await readsAfter(() => retry.click()), 1);
+  assert.equal(await readsAfter(() => run(2000)), 1);
+});
+
+test("after a quiet spell, signing in again polls the thread within 2 s", async (t, browser) => {
+  const { page, web, readsAfter, run, skip } = await pausedThread(t, browser);
+  assert.equal(await readsAfter(() => skip(60_000)), 1);
+  // The session ends under the thread, and the next slow read finds it ended.
+  await endSession(page);
+  await run(15_000);
+  await page.getByText("Your session ended.").waitFor();
+  await readsAfter(() => signInAgain(page, web));
+  assert.equal(await readsAfter(() => run(2000)), 1);
+});
