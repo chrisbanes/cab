@@ -218,15 +218,22 @@ export function App() {
         : document.querySelector<HTMLElement>(".thread-workspace h1");
     target?.focus({ preventScroll: true });
   }, [session]);
-  /** Reads the session; a read that outlives its generation (a sign-in or sign-out) is dropped. */
+  /** Whether the sign-in generation seen now is still the current one. */
+  const scope = useCallback(() => {
+    const captured = generation.current;
+    return () => captured === generation.current;
+  }, []);
+  // The tail of the session reads. One at a time: a read still in flight when the sign-in form
+  // shows could land after the sign-in, and its cookie would replace the one the sign-in set.
+  const reads = useRef<Promise<unknown>>(Promise.resolve());
+  /** Reads the session after any read in flight; a read from an earlier generation is dropped. */
   const reload = useCallback(() => {
-    const started = generation.current;
-    const current = () => started === generation.current;
-    readSession().then(
+    const current = scope();
+    reads.current = reads.current.then(readSession).then(
       (next) => current() && signedIn(next),
       () => current() && setUnavailable(true),
     );
-  }, [signedIn]);
+  }, [scope, signedIn]);
   const load = useCallback(() => {
     setUnavailable(false);
     reload();
@@ -244,12 +251,9 @@ export function App() {
           setSession(null);
           reload();
         },
-        () => {
-          const captured = generation.current;
-          return () => captured === generation.current;
-        },
+        scope,
       ),
-    [reload],
+    [reload, scope],
   );
   const gate = !session ? (
     <main className="login">
