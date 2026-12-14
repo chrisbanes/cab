@@ -25,7 +25,7 @@ import {
   assistantWatchResponseSchema,
   assistantWatchUpdateSchema,
 } from "./contracts.js";
-import { inheritedLinks, watchLinks } from "./context.js";
+import { inheritedLinks, watchLinks, watchTargets } from "./context.js";
 import { type Database, transaction } from "./db.js";
 import { sanitizeText } from "./redaction.js";
 import { owedAnswers, type Runner } from "./runner.js";
@@ -296,13 +296,15 @@ export class Watches {
   ): Promise<AssistantWatchResponse> {
     const row = this.row(watchId);
     const watch = await this.shownWatch(row, access);
+    // Usability follows the lifetime the run quotes a target under; its head length sets the byte bound.
+    const targets = watchTargets(this.db, watchId, row.homeThreadId);
     const shownLink = async (
       link: { id: string; targetThreadId: string; createdAt: number },
       lifetime: "thread" | "watch",
     ) => {
       const target = await this.options.assistant.linkedThread(
         link.targetThreadId,
-        lifetime,
+        targets.get(link.targetThreadId) ?? lifetime,
         access,
       );
       return {

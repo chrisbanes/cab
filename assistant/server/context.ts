@@ -470,7 +470,7 @@ export function effectiveLifetimes(
 }
 
 /** A watch run's linked threads: inherited kept links it did not revoke, then its own. */
-function watchTargets(
+export function watchTargets(
   db: Database,
   watchId: string,
   homeThreadId: string,
