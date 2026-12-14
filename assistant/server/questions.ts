@@ -110,7 +110,7 @@ export const questionFormSchema = z
       issue([], "Question payload exceeds limit");
   });
 export type QuestionForm = z.infer<typeof questionFormSchema>;
-const questionAnswerSchema = z
+export const questionAnswerSchema = z
   .object({ optionIds: z.array(identity).max(100), text: prose })
   .strict();
 // Parse own entries explicitly: Zod record intentionally omits __proto__, which
@@ -144,16 +144,16 @@ export function ownEntriesRecord<V>(
     return invalid ? z.NEVER : Object.fromEntries(entries);
   });
 }
-export const questionAnswersSchema = ownEntriesRecord(
-  identity,
-  questionAnswerSchema,
-).superRefine((answers, ctx) => {
-  if (
-    new TextEncoder().encode(JSON.stringify(answers)).byteLength >
-    questionPayloadLimit
-  )
-    ctx.addIssue({ code: "custom", message: "Answer payload exceeds limit" });
-});
+/** A decision's answers by question identity, each entry checked by `entry`, within the payload limit. */
+export const answersOf = <V>(entry: z.ZodType<V>) =>
+  ownEntriesRecord(identity, entry).superRefine((answers, ctx) => {
+    if (
+      new TextEncoder().encode(JSON.stringify(answers)).byteLength >
+      questionPayloadLimit
+    )
+      ctx.addIssue({ code: "custom", message: "Answer payload exceeds limit" });
+  });
+export const questionAnswersSchema = answersOf(questionAnswerSchema);
 export type QuestionAnswers = z.infer<typeof questionAnswersSchema>;
 export function validateQuestionAnswers(
   form: QuestionForm,

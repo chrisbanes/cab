@@ -14,7 +14,7 @@ import {
   useState,
 } from "react";
 import { type Session, sessionSchema } from "../../server/contracts.js";
-import { AssistantClient } from "./assistant-api.js";
+import { AssistantClient, lenient } from "./assistant-api.js";
 import { Automations, WatchCreate, WatchDetail } from "./automations.js";
 import { Button } from "./components.js";
 import { Notifications } from "./notifications.js";
@@ -61,7 +61,7 @@ function readSession(): Promise<Session> {
       signal,
     });
     if (!response.ok) throw new Error("Session unavailable");
-    return sessionSchema.parse(await response.json());
+    return lenient(sessionSchema).parse(await response.json());
   });
 }
 
@@ -157,7 +157,7 @@ function SignIn({
           signal,
         });
         if (!response.ok) throw new Error("Sign-in refused");
-        return sessionSchema.parse(await response.json());
+        return lenient(sessionSchema).parse(await response.json());
       });
       onSignedIn(signedIn);
     } catch {
