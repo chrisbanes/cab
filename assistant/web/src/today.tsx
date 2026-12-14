@@ -675,10 +675,14 @@ export function Today({
     (signal: AbortSignal) => client.readToday(signal),
     [client],
   );
-  const { state, refresh, poll } = useResource<AssistantTodayResponse>(
-    session.csrfToken,
-    loader,
-  );
+  const {
+    state,
+    refresh: read,
+    poll,
+  } = useResource<AssistantTodayResponse>(session.csrfToken, loader);
+  // A newer refresh aborts the read before it, yet that read still resolves; waiters follow the latest.
+  const latest = useRef<Promise<void>>(Promise.resolve());
+  const refresh = useCallback(() => (latest.current = read()), [read]);
   const [announcement, setAnnouncement] = useState("");
   const heading = useRef<HTMLHeadingElement>(null);
   // The decision holding focus, and the order shown, so a departure knows where focus goes.
@@ -687,7 +691,13 @@ export function Today({
   // What this page recorded for one decision, announced only if that decision leaves.
   const settledNote = useRef<{ id: string; text: string | null } | null>(null);
   // Snoozes by decision id, above both lists: a poll that moves a decision keeps its Retry.
-  const snoozes = useCommands(() => refresh());
+  const snoozes = useCommands(async () => {
+    void refresh();
+    for (let seen: Promise<void> | undefined; seen !== latest.current; ) {
+      seen = latest.current;
+      await seen;
+    }
+  });
   // A decision another client settled first, shown with its accepted answer.
   const [elsewhere, setElsewhere] = useState<AssistantDecision | null>(null);
   // Decisions a conflict reread found no longer open; one never reopens (assistant-api.md, Decisions).
