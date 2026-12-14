@@ -818,16 +818,21 @@ subscription login, instructions, skills, plugins, MCP connections and hooks
 ([ADR-1021](adr/1021-profile-skill-plugins-and-subagents.md)). cab does not copy
 credentials, create a login link or force credential storage. Native extensions
 are trusted and may act outside cab tools; shell controls are not universal effect
-containment. Claude's turn does not pass the Agent SDK's `settingSources`, so every
-filesystem settings source loads, and the user's MCP servers, plugins and hooks start in
-every Claude turn. Its `dontAsk` mode denies instead of prompting, but tools pre-approved
-by `allowed_tools`, `settings.json` allow rules or a hook run as normal
-([Agent SDK permissions](https://code.claude.com/docs/en/agent-sdk/permissions)). A user
-`permissions.allow` rule, or a user hook that returns `allow`, can therefore approve a
-tool that cab neither lists nor disallows, so neither `dontAsk` nor cab's tool list bounds
-native extensions. A skill's `SKILL.md` reaches the turn through the Skill tool; the
-file-access hook refuses the skill's other files. Codex keeps explicit approval policy `never`, workspace-write,
-`tools.update_plan.enabled=true` and disabled subagents. Its configuration follows
+containment. Claude's turn does not pass the Agent SDK's `settingSources`, so every filesystem
+settings source loads: user, project and local settings, the last two from the task's
+workspace. The user's MCP servers, plugins and hooks start in every Claude turn.
+`dontAsk` denies instead of prompting, but tools pre-approved by `allowedTools`,
+`settings.json` allow rules or a hook run as normal
+([Agent SDK permissions](https://code.claude.com/docs/en/agent-sdk/permissions)). A
+`permissions.allow` rule or a hook that returns `allow`, from user settings or from the
+workspace's project or local settings, can therefore approve an MCP tool that
+`allowedTools` does not name. Neither `dontAsk` nor `allowedTools` bounds native
+extensions; only a deny rule or a refusal by cab's `PreToolUse` hook does. cab-assistant's
+hook refuses file-tool paths only and does not yet enforce the
+[connector tool list](#connector-tool-list). A skill's `SKILL.md` reaches the turn
+through the Skill tool. The hook refuses Read, Glob and Grep on the skill's other files
+outside cab's directories; Bash can still read them. Codex keeps explicit approval policy
+`never`, workspace-write, `tools.update_plan.enabled=true` and disabled subagents. Its configuration follows
 the App Server lifecycle, so restart it after configuration changes. Claude loads
 native configuration per query and checks subscription identity plus the connected
 SDK provenance of the reserved `cab` MCP server before releasing a prompt.
@@ -2429,7 +2434,7 @@ Codex's ([ADR-1008](adr/1008-claude-code-execution-harness.md)):
 - `dontAsk` permissions with an explicit tool allowlist and a `PreToolUse` hook that
   confines the Read, Glob, Grep, Write and Edit tools to cab's directories and gives no
   decision on any other tool. A task turn at `escalate-approval` uses `auto` instead.
-  Neither bounds native extensions: see Native harness setup.
+  The allowlist and `dontAsk` do not bound native extensions: see Native harness setup.
 - Shell commands run in Claude Code's Seatbelt sandbox with no network and no
   unsandboxed retry. At `escalate-approval`, a command runs outside it only after the
   operator approves it.
@@ -2437,14 +2442,15 @@ Codex's ([ADR-1008](adr/1008-claude-code-execution-harness.md)):
 - Each task has its own sandbox temporary directory (`CLAUDE_CODE_TMPDIR`); its shell
   sees `TMPDIR` as the CLI's per-user directory inside it.
 - File-editing tools are confined by the hook, not by the OS sandbox.
-- Claude loads every filesystem settings source and the user's trusted MCP servers,
-  plugins and hooks alongside cab instructions.
+- Claude loads every filesystem settings source (user, project and local) and the
+  user's trusted MCP servers, plugins and hooks alongside cab instructions. An allow rule
+  or hook in them can approve an MCP tool `allowedTools` does not name: see Native
+  harness setup.
 - Agents ask questions only through `cab_ask_question`.
 
 Each runtime's effective policy lists its disclosed limits. For Claude, the
 subprocess environment scrub is qualified for sandboxed Bash only and is not applied at the
-escalate levels; inherited hooks may perform external effects beyond cab tools, user allow rules and
-hooks that return `allow` can approve tools outside cab's tool list, and a
+escalate levels; inherited hooks may perform external effects beyond cab tools, and a
 listed connector tool runs with whatever the connector allows. On both harnesses a reviewer
 refusing a connector call a message steered the agent to make is unproven
 ([live record](evidence/2026-12-02-connector-review-live.md)), so tools that send or delete stay
