@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type TestContext, test } from "node:test";
-import { turnEnvironment } from "../server/claude.js";
+import { ClaudeRuntime, turnEnvironment } from "../server/claude.js";
 import { CodexRuntime } from "../server/codex.js";
 import type { TurnInput } from "../server/runtime.js";
 import { AssistantService } from "../server/service.js";
@@ -298,7 +298,7 @@ on("thread/resume", (m) => process.stdout.write(JSON.stringify({ id: m.id, resul
   );
 });
 
-test("Codex offers both cab tools and routes each call to its own hook, refusing any other tool", async (t) => {
+test("Codex offers the cab tools and routes each call to its own hook, refusing any other tool", async (t) => {
   const { fake, runtime, input } = await codex(
     t,
     `const at = { threadId: "thread-1", turnId: "turn-1" };
@@ -307,6 +307,7 @@ on("turn/start", (m) => {
   send({ id: m.id, result: { turn: { id: "turn-1" } } });
   call(11, "cab_ask_question", { question: "Which train?", deadline: "2026-12-14T12:00:00Z", preparationMinutes: 30 });
   call(12, "cab_set_deadline", { decisionId: "d-1", deadline: null });
+  call(14, "cab_create_task", { key: "visa", title: "Check the visa rules", brief: "For Japan." });
   call(13, "constructor", {});
 });
 on("response:13", () => send({ method: "turn/completed", params: { threadId: "thread-1", turn: { id: "turn-1", status: "completed" } } }));`,
@@ -318,7 +319,11 @@ on("response:13", () => send({ method: "turn/completed", params: { threadId: "th
       params: { dynamicTools: { name: string }[] };
     }
   ).params.dynamicTools.map((tool) => tool.name);
-  assert.deepEqual(tools, ["cab_ask_question", "cab_set_deadline"]);
+  assert.deepEqual(tools, [
+    "cab_ask_question",
+    "cab_set_deadline",
+    "cab_create_task",
+  ]);
   assert.deepEqual(recorded.asked, [
     {
       question: "Which train?",
@@ -327,6 +332,9 @@ on("response:13", () => send({ method: "turn/completed", params: { threadId: "th
     },
   ]);
   assert.deepEqual(recorded.deadlines, [{ decisionId: "d-1", deadline: null }]);
+  assert.deepEqual(recorded.created, [
+    { key: "visa", title: "Check the visa rules", brief: "For Japan." },
+  ]);
   const replies = new Map(
     fake
       .received()
@@ -335,6 +343,10 @@ on("response:13", () => send({ method: "turn/completed", params: { threadId: "th
   );
   assert.deepEqual(replies.get(12), {
     contentItems: [{ type: "inputText", text: "Deadline set." }],
+    success: true,
+  });
+  assert.deepEqual(replies.get(14), {
+    contentItems: [{ type: "inputText", text: "Task started." }],
     success: true,
   });
   assert.deepEqual(replies.get(13), {
@@ -543,4 +555,65 @@ test("stopping a cooperative App Server returns once it exits, without a kill", 
   await turn;
   assert.equal(app.alive(), false);
   assert.ok(Date.now() - started < 5000);
+});
+
+test("Claude offers the cab tools on its cab MCP server, each calling its own hook", async (t) => {
+  const workspace = await mkdtemp(join(tmpdir(), "cab-claude-workspace-"));
+  const baseRoot = await mkdtemp(join(tmpdir(), "cab-claude-base-"));
+  t.after(() => rm(workspace, { recursive: true, force: true }));
+  t.after(() => rm(baseRoot, { recursive: true, force: true }));
+  let servers: Record<string, unknown> | undefined;
+  const runtime = new ClaudeRuntime({
+    executable: async () => "/nonexistent/claude",
+    query: ((params: { options: { mcpServers: Record<string, unknown> } }) => {
+      servers = params.options.mcpServers;
+      return (async function* () {
+        yield { type: "result", subtype: "success", is_error: false };
+      })();
+    }) as unknown as NonNullable<
+      NonNullable<ConstructorParameters<typeof ClaudeRuntime>[0]>["query"]
+    >,
+    baseRoot,
+  });
+  t.after(() => runtime.stop());
+  const { hooks, recorded } = recordingHooks();
+  assert.equal(
+    await runtime.runTurn(
+      {
+        sessionId: null,
+        workspace,
+        prompt: () => ({ text: "Plan the trip" }),
+        agent: { runtime: "claude" },
+        env: {},
+      },
+      hooks,
+    ),
+    "completed",
+  );
+  // The SDK server's registered tools, as the MCP server holds them.
+  assert.ok(servers);
+  const tools = (
+    servers.cab as {
+      instance: {
+        _registeredTools: Record<
+          string,
+          { handler: (args: unknown) => Promise<unknown> }
+        >;
+      };
+    }
+  ).instance._registeredTools;
+  assert.deepEqual(Object.keys(tools), [
+    "cab_ask_question",
+    "cab_set_deadline",
+    "cab_create_task",
+  ]);
+  const args = {
+    key: "visa",
+    title: "Check the visa rules",
+    brief: "For Japan.",
+  };
+  assert.deepEqual(await tools.cab_create_task!.handler(args), {
+    content: [{ type: "text", text: "Task started." }],
+  });
+  assert.deepEqual(recorded.created, [args]);
 });

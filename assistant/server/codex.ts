@@ -2,6 +2,7 @@ import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { z } from "zod";
 import { resolveOnPath } from "./executable.js";
+import { createTaskToolArgumentsSchema } from "./origins.js";
 import {
   questionToolArgumentsSchema,
   setDeadlineToolArgumentsSchema,
@@ -9,6 +10,7 @@ import {
 } from "./questions.js";
 import {
   askQuestionTool,
+  createTaskTool,
   setDeadlineTool,
   type Runtime,
   type TurnHooks,
@@ -85,7 +87,7 @@ interface ActiveTurn {
 
 /**
  * Codex through its App Server, trimmed from the legacy runtime to thread turns: one App
- * Server process, one Codex thread per task, `cab_ask_question` and `cab_set_deadline` as dynamic tools and native
+ * Server process, one Codex thread per task, `cab_ask_question`, `cab_set_deadline` and `cab_create_task` as dynamic tools and native
  * `request_user_input` questions. Every other server request is denied.
  */
 export class CodexRuntime implements Runtime {
@@ -140,6 +142,12 @@ export class CodexRuntime implements Runtime {
           name: setDeadlineTool.name,
           description: setDeadlineTool.description,
           inputSchema: z.toJSONSchema(setDeadlineToolArgumentsSchema),
+        },
+        {
+          type: "function",
+          name: createTaskTool.name,
+          description: createTaskTool.description,
+          inputSchema: z.toJSONSchema(createTaskToolArgumentsSchema),
         },
       ],
     };
@@ -504,6 +512,7 @@ export class CodexRuntime implements Runtime {
           ? new Map<string, TurnHooks["ask"]>([
               [askQuestionTool.name, active.hooks.ask],
               [setDeadlineTool.name, active.hooks.setDeadline],
+              [createTaskTool.name, active.hooks.createTask],
             ]).get(call.data.tool)
           : undefined;
       if (!call.success || !handler) {

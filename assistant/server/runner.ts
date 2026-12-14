@@ -21,6 +21,7 @@ import {
   type StructuredQuestionAnswers,
   structuredQuestionSetSchema,
 } from "./questions.js";
+import { createTask } from "./origins.js";
 import { intact, sanitizeText } from "./redaction.js";
 import {
   type Agent,
@@ -526,6 +527,18 @@ export class Runner {
               ? "Deadline cleared."
               : `Deadline set to ${deadline}.`,
         };
+      },
+      createTask: (input) => {
+        const result = createTask(this.db, {
+          runId,
+          taskId,
+          input,
+          excluded: capturing(),
+          now: this.now(),
+        });
+        // After commit; a replay schedules nothing new, as a task with a run gets no other.
+        if (result.taskId) this.schedule(result.taskId);
+        return { success: result.success, text: result.text };
       },
       native: ({ itemId, questions }) => {
         const prior = this.db

@@ -10,12 +10,14 @@ import {
 import { z } from "zod";
 import { literalPath, within } from "./context.js";
 import { resolveOnPath } from "./executable.js";
+import { createTaskToolArgumentsSchema } from "./origins.js";
 import {
   questionToolArgumentsSchema,
   setDeadlineToolArgumentsSchema,
 } from "./questions.js";
 import {
   askQuestionTool,
+  createTaskTool,
   setDeadlineTool,
   type Runtime,
   type TurnHooks,
@@ -236,8 +238,8 @@ function toolResult(answer: { text: string; success: boolean }) {
 
 /**
  * Claude Code through the Agent SDK, trimmed from the legacy runtime to thread turns: one
- * `query()` per turn in the task's workspace, sandboxed to it, with `cab_ask_question` and
- * `cab_set_deadline` as the cab tools. The task's session id is the Claude session id.
+ * `query()` per turn in the task's workspace, sandboxed to it, with `cab_ask_question`,
+ * `cab_set_deadline` and `cab_create_task` as the cab tools. The task's session id is the Claude session id.
  */
 export class ClaudeRuntime implements Runtime {
   private readonly turns = new Set<AbortController>();
@@ -313,6 +315,12 @@ export class ClaudeRuntime implements Runtime {
                   setDeadlineTool.description,
                   setDeadlineToolArgumentsSchema.shape,
                   async (args) => toolResult(hooks.setDeadline(args)),
+                ),
+                tool(
+                  createTaskTool.name,
+                  createTaskTool.description,
+                  createTaskToolArgumentsSchema.shape,
+                  async (args) => toolResult(hooks.createTask(args)),
                 ),
               ],
             }),

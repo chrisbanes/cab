@@ -199,6 +199,20 @@ export const migrations: readonly string[] = [
   ALTER TABLE tasks ADD COLUMN agent TEXT;`,
   `-- When the operator pinned the thread; null while it is not pinned.
   ALTER TABLE threads ADD COLUMN pinnedAt INTEGER;`,
+  // Created tasks: where a task an agent started came from. Grants no access either way.
+  `CREATE TABLE task_origins (
+    taskId TEXT PRIMARY KEY REFERENCES tasks(id),
+    runId TEXT NOT NULL REFERENCES runs(id),
+    sourceTaskId TEXT NOT NULL REFERENCES tasks(id),
+    sourceThreadId TEXT NOT NULL REFERENCES threads(id),
+    -- The watch whose occurrence the run was; null otherwise.
+    watchId TEXT REFERENCES watches(id),
+    -- The first task of the chain, which the cap on created tasks counts under.
+    rootTaskId TEXT NOT NULL REFERENCES tasks(id),
+    createdAt INTEGER NOT NULL
+  );
+  CREATE INDEX task_origins_root ON task_origins(rootTaskId);
+  CREATE INDEX task_origins_run ON task_origins(runId);`,
 ];
 
 /** The newest schema this build writes. */

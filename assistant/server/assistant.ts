@@ -1419,7 +1419,7 @@ function taskStatus(
 }
 
 /** A task's stored title: the text when it is already a whole title, never a cut of it. */
-function taskTitle(text: string): string {
+export function taskTitle(text: string): string {
   // Never a cut: exclusions match whole values, so a fragment of one would escape them.
   return !/[\r\n]/.test(text) && text === text.trim() && [...text].length <= 120
     ? text
