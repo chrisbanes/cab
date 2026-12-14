@@ -214,6 +214,22 @@ export const migrations: readonly string[] = [
   CREATE INDEX task_origins_root ON task_origins(rootTaskId);
   CREATE INDEX task_origins_source ON task_origins(sourceTaskId);
   CREATE INDEX task_origins_watch ON task_origins(watchId);`,
+  // Task moves: each move of a task to another thread, kept as history in both threads.
+  `CREATE TABLE task_moves (
+    id TEXT PRIMARY KEY,
+    taskId TEXT NOT NULL REFERENCES tasks(id),
+    fromThreadId TEXT NOT NULL REFERENCES threads(id),
+    toThreadId TEXT NOT NULL REFERENCES threads(id),
+    -- The task's first message sequence in the source: where its moved-to entry stays.
+    fromSequence INTEGER NOT NULL,
+    -- How many of the task's request links moved with it, so the source's revision never falls.
+    movedLinks INTEGER NOT NULL CHECK(movedLinks >= 0),
+    createdAt INTEGER NOT NULL,
+    CHECK (fromThreadId != toThreadId)
+  );
+  CREATE INDEX task_moves_from ON task_moves(fromThreadId);
+  CREATE INDEX task_moves_to ON task_moves(toThreadId);
+  CREATE INDEX task_moves_task ON task_moves(taskId);`,
 ];
 
 /** The newest schema this build writes. */

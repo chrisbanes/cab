@@ -26,6 +26,7 @@ import {
   assistantSearchResponseSchema,
   assistantSearchResultLimit,
   assistantSnoozeSchema,
+  assistantTaskMoveSchema,
   assistantTextLimit,
   assistantThreadCommandSchema,
   assistantThreadResponseSchema,
@@ -350,6 +351,114 @@ export class Assistant {
   }
 
   /**
+   * Moves a task, with its messages and live request links, from `threadId` to another thread
+   * or a new top-level one; its runs, decisions and origin follow it through the task. The
+   * source keeps a moved-to entry where the task was, the destination a moved-from entry.
+   * Keyed in `receipts`, so a replay moves nothing more and returns the same source thread.
+   * Every refusal is checked in the write transaction, so it writes nothing.
+   */
+  async moveTask(
+    threadId: string,
+    taskId: string,
+    input: unknown,
+    access: AssistantAccess,
+    authorized: () => void,
+  ): Promise<AssistantThreadResponse> {
+    const request = assistantTaskMoveSchema.parse(input);
+    this.receipted(
+      request.commandId,
+      { threadId, taskId, action: "move", request },
+      authorized,
+      () => {
+        this.existingThread(threadId);
+        if (
+          !this.db
+            .prepare("SELECT 1 FROM tasks WHERE id = ? AND threadId = ?")
+            .get(taskId, threadId)
+        )
+          throw new ApiError(404, "not-found");
+        const to = "threadId" in request.to ? request.to.threadId : null;
+        if (to === threadId) throw new ApiError(400, "invalid-input");
+        if (to !== null) this.existingThread(to);
+        if (
+          request.revision !== this.contextRevision(threadId) ||
+          // A run in flight would reply into the thread it started from; a watch occurrence's
+          // task keeps its home thread's run history.
+          this.db
+            .prepare(
+              `SELECT 1 FROM runs WHERE taskId = ? AND state IN ('queued','running')
+              UNION ALL SELECT 1 FROM watch_occurrences WHERE taskId = ?`,
+            )
+            .get(taskId, taskId)
+        )
+          throw new ApiError(409, "conflict");
+        const now = this.now();
+        const destination = to ?? randomUUID();
+        if (to === null) {
+          const first = this.db
+            .prepare(
+              "SELECT text FROM messages WHERE taskId = ? AND author = 'operator' ORDER BY sequence LIMIT 1",
+            )
+            .get(taskId) as { text: string };
+          this.db
+            .prepare(
+              "INSERT INTO threads (id, title, createdAt) VALUES (?, ?, ?)",
+            )
+            .run(destination, taskTitle(first.text), now);
+        }
+        const messages = this.db
+          .prepare(
+            "SELECT id, sequence FROM messages WHERE taskId = ? ORDER BY sequence",
+          )
+          .all(taskId) as { id: string; sequence: number }[];
+        const { last } = this.db
+          .prepare(
+            "SELECT COALESCE(MAX(sequence), 0) AS last FROM messages WHERE threadId = ?",
+          )
+          .get(destination) as { last: number };
+        const rehome = this.db.prepare(
+          "UPDATE messages SET threadId = ?, sequence = ? WHERE id = ?",
+        );
+        for (const [i, message] of messages.entries())
+          rehome.run(destination, last + 1 + i, message.id);
+        this.db
+          .prepare("UPDATE tasks SET threadId = ? WHERE id = ?")
+          .run(destination, taskId);
+        // A request link to the destination would link the thread to itself: its content is
+        // now the task's own thread. Revoked links stay where they were, for audit.
+        this.db
+          .prepare(
+            "UPDATE context_links SET revokedAt = ? WHERE taskId = ? AND threadId = ? AND targetThreadId = ? AND revokedAt IS NULL",
+          )
+          .run(now, taskId, threadId, destination);
+        const movedLinks = Number(
+          this.db
+            .prepare(
+              "UPDATE context_links SET threadId = ? WHERE taskId = ? AND threadId = ? AND revokedAt IS NULL",
+            )
+            .run(destination, taskId, threadId).changes,
+        );
+        const moveId = randomUUID();
+        this.db
+          .prepare(
+            "INSERT INTO task_moves (id, taskId, fromThreadId, toThreadId, fromSequence, movedLinks, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?)",
+          )
+          .run(
+            moveId,
+            taskId,
+            threadId,
+            destination,
+            messages[0]!.sequence,
+            movedLinks,
+            now,
+          );
+        return { moveId, threadId: destination };
+      },
+    );
+    return this.shown(threadId, access);
+  }
+
+  /**
    * Archives or restores a thread, or snoozes it or ends its snooze. None changes its messages,
    * tasks, runs or decisions. Keyed in `receipts`, so a replay changes nothing more.
    */
@@ -546,9 +655,10 @@ export class Assistant {
   private requestTask(threadId: string): string | null {
     const task = this.db
       .prepare(
-        // A task and its starter message commit together, so rowid order is starter order, as reads and clients show it.
+        // Newest by starter message, as reads and clients show tasks: a moved task is newest where it lands.
         // A watch occurrence's run never uses its home thread's links, so none binds to it.
-        "SELECT id FROM tasks WHERE threadId = ? AND state = 'open' AND id NOT IN (SELECT taskId FROM watch_occurrences) ORDER BY rowid DESC LIMIT 1",
+        `SELECT t.id FROM tasks t WHERE t.threadId = ? AND t.state = 'open' AND t.id NOT IN (SELECT taskId FROM watch_occurrences)
+          ORDER BY (SELECT MIN(sequence) FROM messages WHERE taskId = t.id) DESC LIMIT 1`,
       )
       .get(threadId) as { id: string } | undefined;
     return task?.id ?? null;
@@ -556,17 +666,21 @@ export class Assistant {
 
   /**
    * The thread's context revision. Link rows are never deleted, so each link, revoke and task
-   * raises it, and a replay that inserts or revokes nothing leaves it. Anything that later
-   * closes a thread's own task must raise it too.
+   * raises it, and a replay that inserts or revokes nothing leaves it. A move out takes a task
+   * and its moved links away, so it counts them back and one more; a move in counts once more
+   * than the task and links it brings. Anything that later closes a thread's own task must
+   * raise it too.
    */
   private contextRevision(threadId: string): number {
     const { revision } = this.db
       .prepare(
         `SELECT 1
           + (SELECT COUNT(*) + COUNT(revokedAt) FROM context_links WHERE threadId = ?)
-          + (SELECT COUNT(*) FROM tasks WHERE threadId = ?) AS revision`,
+          + (SELECT COUNT(*) FROM tasks WHERE threadId = ?)
+          + (SELECT COALESCE(SUM(2 + movedLinks), 0) FROM task_moves WHERE fromThreadId = ?)
+          + (SELECT COUNT(*) FROM task_moves WHERE toThreadId = ?) AS revision`,
       )
-      .get(threadId, threadId) as { revision: number };
+      .get(threadId, threadId, threadId, threadId) as { revision: number };
     return revision;
   }
 
@@ -655,6 +769,7 @@ export class Assistant {
     const tasks = taskIds.map((taskId) =>
       this.task(taskId, asking.has(taskId)),
     );
+    const moveRows = this.moveRows(threadId);
     const live = liveLinks(this.db, threadId);
     // One snapshot with the links: a client keeps the newest revision and never merges two.
     const revision = this.contextRevision(threadId);
@@ -698,8 +813,18 @@ export class Assistant {
       ),
     );
     const titled = (id: string) => titles.get(id) ?? null;
+    const moves = await Promise.all(
+      moveRows.map(async ({ text, ...move }) => ({
+        ...move,
+        threadTitle: await this.shownTitle(move.threadId, access),
+        taskTitle: shownLine(text, await access.exclusions(move.taskId)),
+      })),
+    );
     // The stored title predates current exclusions, so the shown one comes from the shown text.
-    const first = messages.find((m) => m.author === "operator")?.text;
+    const first = stored.some((m) => m.author === "operator")
+      ? messages.find((m) => m.author === "operator")?.text
+      : // Every request moved out: the earliest one moved out names it.
+        (await this.firstLine(threadId, access)).title;
     // Usability follows the line a run would quote, under the lifetime it would use.
     const effective = effectiveLifetimes(live);
     const links = await Promise.all(
@@ -764,6 +889,7 @@ export class Assistant {
           wiki: { status: this.runner.wiki().status },
           links,
         },
+        moves,
       },
     });
   }
@@ -787,21 +913,55 @@ export class Assistant {
     return (await this.firstLine(threadId, access)).title;
   }
 
+  /**
+   * The thread's shown title from its first operator message; a thread every request moved out
+   * of takes the earliest one moved out instead.
+   */
   private async firstLine(threadId: string, access: AssistantAccess) {
-    const first = this.db
+    const first = (this.db
       .prepare(
         "SELECT text, taskId FROM messages WHERE threadId = ? AND author = 'operator' ORDER BY sequence LIMIT 1",
       )
-      .get(threadId) as { text: string; taskId: string } | undefined;
+      .get(threadId) ??
+      this.db
+        .prepare(
+          `SELECT m.text, m.taskId FROM task_moves mv JOIN messages m ON m.taskId = mv.taskId AND m.author = 'operator'
+          WHERE mv.fromThreadId = ? ORDER BY mv.rowid, m.sequence LIMIT 1`,
+        )
+        .get(threadId)) as { text: string; taskId: string } | undefined;
     const excluded = first && (await access.exclusions(first.taskId));
-    const text = excluded && sanitizeText(first.text, excluded);
-    return {
-      excluded,
-      title:
-        text && text.length <= assistantTextLimit
-          ? threadTitle(text) || null
-          : null,
-    };
+    return { excluded, title: first ? shownLine(first.text, excluded) : null };
+  }
+
+  /** The thread's moved-to and moved-from entries, oldest first, from one snapshot. */
+  private moveRows(threadId: string) {
+    return (
+      this.db
+        .prepare(
+          `SELECT mv.id, mv.taskId, mv.fromThreadId, mv.toThreadId, mv.createdAt AS movedAt,
+            (SELECT text FROM messages WHERE taskId = mv.taskId AND author = 'operator' ORDER BY sequence LIMIT 1) AS text,
+            CASE WHEN mv.fromThreadId = ?1 THEN
+              (SELECT id FROM messages WHERE threadId = ?1 AND sequence >= mv.fromSequence ORDER BY sequence LIMIT 1)
+            END AS beforeMessageId
+          FROM task_moves mv WHERE mv.fromThreadId = ?1 OR mv.toThreadId = ?1 ORDER BY mv.rowid`,
+        )
+        .all(threadId) as {
+        id: string;
+        taskId: string;
+        fromThreadId: string;
+        toThreadId: string;
+        movedAt: number;
+        text: string;
+        beforeMessageId: string | null;
+      }[]
+    ).map(({ fromThreadId, toThreadId, ...row }) => {
+      const out = fromThreadId === threadId;
+      return {
+        ...row,
+        direction: out ? ("out" as const) : ("in" as const),
+        threadId: out ? toThreadId : fromThreadId,
+      };
+    });
   }
 
   /**
@@ -910,6 +1070,8 @@ export class Assistant {
             .filter((m) => !routine.has(m.taskId))
             .map((m) => m.createdAt),
           ...thread.decisions.map((d) => d.disposedAt ?? d.createdAt),
+          // A task moved out or in is activity in both threads.
+          ...thread.moves.map((m) => m.movedAt),
           gap?.since ?? 0,
         ),
         pinnedAt: thread.pinnedAt,
@@ -1447,6 +1609,17 @@ function receiptResult(result: string) {
   } catch {
     throw new Error("Stored assistant decision receipt is malformed");
   }
+}
+
+/** `text`'s shown first line once redacted with `excluded`; null when it cannot be shown safely. */
+function shownLine(
+  text: string,
+  excluded: readonly string[] | undefined,
+): string | null {
+  const shown = excluded && sanitizeText(text, excluded);
+  return shown && shown.length <= assistantTextLimit
+    ? threadTitle(shown) || null
+    : null;
 }
 
 /** A thread's shown title: the first non-empty line of its shown first message, at most 120 characters. */

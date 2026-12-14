@@ -1,0 +1,480 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { type TestContext, test } from "node:test";
+import { ApiError } from "../server/assistant.js";
+import { createFixture, until, untilTaskWorkSettles } from "./fixtures.js";
+
+const minute = 60_000;
+const start = Date.parse("2026-12-14T09:00:00Z");
+const ok = () => {};
+
+/** Every table a move could write, as rows in a stable order. */
+const moveTables = [
+  "threads",
+  "tasks",
+  "messages",
+  "runs",
+  "questions",
+  "context_links",
+  "task_moves",
+  "receipts",
+];
+
+/** A service whose clock the test drives, with the assistant called directly. */
+async function setup(t: TestContext) {
+  let now = start;
+  const f = await createFixture(t, { agent: { runtime: "claude" } }, () => now);
+  const access = () => f.service.access();
+  const assistant = () => f.service.assistant;
+  const s = {
+    f,
+    advance(ms: number) {
+      now += ms;
+    },
+    now: () => now,
+    /** Starts a thread whose task's turn is left running; returns ids and the turn. */
+    async thread(
+      text: string,
+      context?: { threadId: string; lifetime: string }[],
+    ) {
+      const turn = f.runtime.turns + 1;
+      const { response } = await assistant().start(
+        { commandId: randomUUID(), text, ...(context ? { context } : {}) },
+        access(),
+      );
+      await until(() => f.runtime.turns === turn);
+      return {
+        threadId: response.thread.id,
+        taskId: response.thread.tasks[0]!.id,
+        turn,
+      };
+    },
+    /** A follow-up whose task's turn is left running. */
+    async followUp(
+      threadId: string,
+      text: string,
+      context?: { threadId: string; lifetime: string }[],
+    ) {
+      const turn = f.runtime.turns + 1;
+      const { response } = await assistant().followUp(
+        threadId,
+        { commandId: randomUUID(), text, ...(context ? { context } : {}) },
+        access(),
+      );
+      await until(() => f.runtime.turns === turn);
+      return { threadId, taskId: response.thread.tasks.at(-1)!.id, turn };
+    },
+    /** Replies and finishes the turn, and waits until its task's run has settled. */
+    async settle(task: { taskId: string; turn: number }, reply: string) {
+      f.runtime.reply(task.turn, reply);
+      await untilTaskWorkSettles(f, task.taskId);
+    },
+    /** The agent asks and ends its turn: the task waits on an open decision, with no run in flight. */
+    async ask(task: { taskId: string; turn: number }) {
+      assert.equal(
+        f.runtime.ask(task.turn, { question: "Which day?" }).success,
+        true,
+      );
+      f.runtime.complete(task.turn);
+      await untilTaskWorkSettles(f, task.taskId);
+    },
+    read: async (threadId: string) =>
+      (await assistant().read(threadId, access())).thread,
+    move: (
+      threadId: string,
+      taskId: string,
+      body: { commandId?: string; revision: number; to: unknown },
+    ) =>
+      assistant().moveTask(
+        threadId,
+        taskId,
+        { commandId: randomUUID(), ...body },
+        access(),
+        ok,
+      ),
+    snapshot: () =>
+      Object.fromEntries(
+        moveTables.map((table) => [
+          table,
+          f.db.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all(),
+        ]),
+      ),
+    access,
+  };
+  return s;
+}
+
+/** Whether `error` is the refusal `status` with `code`. */
+const refused = (status: number, code: string) => (error: unknown) =>
+  error instanceof ApiError && error.status === status && error.code === code;
+
+test("moving a task between threads moves its messages, runs, decisions and request link, leaves entries in both, and survives a restart", async (t) => {
+  const s = await setup(t);
+  const kept = await s.thread("Kept notes K-KEPT");
+  await s.settle(kept, "K-KEPT-REPLY");
+  const requested = await s.thread("Request notes R-REQ");
+  await s.settle(requested, "R-REQ-REPLY");
+  const a1 = await s.thread("Alpha first A-FIRST");
+  await s.settle(a1, "A-FIRST-REPLY");
+  const a = a1.threadId;
+  await s.f.service.assistant.link(
+    a,
+    { commandId: randomUUID(), threadId: kept.threadId, lifetime: "thread" },
+    s.access(),
+    ok,
+  );
+  const a2 = await s.followUp(a, "Alpha misfiled A-MISFILED", [
+    { threadId: requested.threadId, lifetime: "request" },
+  ]);
+  await s.ask(a2);
+  const a3 = await s.followUp(a, "Alpha later A-LATER");
+  await s.settle(a3, "A-LATER-REPLY");
+  // The destination's own request is open too, and was started after the moved one.
+  const b1 = await s.thread("Beta home B-HOME");
+  await s.ask(b1);
+  const b = b1.threadId;
+  await s.f.service.assistant.threadCommand(
+    a,
+    "archive",
+    { commandId: randomUUID() },
+    s.access(),
+    ok,
+  );
+  const sourceBefore = await s.read(a);
+  const destinationBefore = await s.read(b);
+  const decision = sourceBefore.decisions.find((d) => d.taskId === a2.taskId)!;
+  assert.equal(decision.status, "open");
+  const moved = sourceBefore.messages.filter((m) => m.taskId === a2.taskId);
+  assert.ok(moved.length > 0);
+
+  s.advance(5 * minute);
+  const commandId = randomUUID();
+  const request = {
+    commandId,
+    revision: sourceBefore.context.revision,
+    to: { threadId: b },
+  };
+  const { thread: source } = await s.move(a, a2.taskId, request);
+
+  // The source keeps the moved-to entry where the task was, and nothing of the task.
+  const later = sourceBefore.messages.find((m) => m.taskId === a3.taskId)!;
+  assert.deepEqual(source.moves, [
+    {
+      id: source.moves[0]!.id,
+      taskId: a2.taskId,
+      direction: "out",
+      threadId: b,
+      threadTitle: "Beta home B-HOME",
+      taskTitle: "Alpha misfiled A-MISFILED",
+      movedAt: s.now(),
+      beforeMessageId: later.id,
+    },
+  ]);
+  assert.ok(source.messages.every((m) => m.taskId !== a2.taskId));
+  assert.ok(source.tasks.every((task) => task.id !== a2.taskId));
+  assert.ok(source.decisions.every((d) => d.taskId !== a2.taskId));
+  assert.deepEqual(
+    source.context.links.map((l) => [l.threadId, l.lifetime]),
+    [[kept.threadId, "thread"]],
+  );
+  assert.ok(source.context.revision > sourceBefore.context.revision);
+  // Archive, snooze and pin of either thread are the move's business only as before.
+  assert.equal(source.archivedAt, sourceBefore.archivedAt);
+  assert.equal(source.title, sourceBefore.title);
+
+  // The destination has the task after its own messages, in order, with its runs and decision.
+  const destination = await s.read(b);
+  assert.deepEqual(
+    destination.messages.slice(destinationBefore.messages.length),
+    moved,
+  );
+  const task = destination.tasks.find((x) => x.id === a2.taskId)!;
+  assert.equal(task.status, "waiting");
+  assert.equal(task.runs.length, 1);
+  assert.deepEqual(
+    destination.decisions.find((d) => d.id === decision.id),
+    { ...decision, threadId: b },
+  );
+  assert.deepEqual(destination.moves, [
+    {
+      id: source.moves[0]!.id,
+      taskId: a2.taskId,
+      direction: "in",
+      threadId: a,
+      threadTitle: "Alpha first A-FIRST",
+      taskTitle: "Alpha misfiled A-MISFILED",
+      movedAt: s.now(),
+      beforeMessageId: null,
+    },
+  ]);
+  assert.deepEqual(
+    destination.context.links.map((l) => [l.threadId, l.lifetime, l.taskId]),
+    [[requested.threadId, "request", a2.taskId]],
+  );
+  assert.ok(destination.context.revision > destinationBefore.context.revision);
+  assert.equal(destination.archivedAt, null);
+  // The newest open request is the one shown last, not the one inserted last.
+  assert.equal(destination.context.requestTaskId, a2.taskId);
+
+  // Today names the destination; the Inbox counts follow the task; a move is activity in both.
+  const today = await s.f.service.assistant.today(s.access());
+  assert.equal(today.decisions.find((d) => d.id === decision.id)?.threadId, b);
+  const inbox = await s.f.service.assistant.inbox(s.access());
+  const row = inbox.rows.find((r) => r.threadId === b)!;
+  assert.deepEqual([row.openDecisions, row.updatedAt], [2, s.now()]);
+  const archived = await s.f.service.assistant.inbox(s.access(), "archived");
+  const sourceRow = archived.rows.find((r) => r.threadId === a)!;
+  assert.deepEqual(
+    [sourceRow.openDecisions, sourceRow.updatedAt],
+    [0, s.now()],
+  );
+
+  // A replay returns the same source thread and moves nothing more; a stale revision conflicts.
+  const written = s.snapshot();
+  assert.deepEqual((await s.move(a, a2.taskId, request)).thread, source);
+  assert.deepEqual(s.snapshot(), written);
+  await assert.rejects(
+    s.move(a, a3.taskId, {
+      revision: sourceBefore.context.revision,
+      to: { threadId: b },
+    }),
+    refused(409, "conflict"),
+  );
+  assert.deepEqual(s.snapshot(), written);
+
+  // The next run sees the destination and its own request link, never the source or its kept link.
+  const turn = s.f.runtime.turns + 1;
+  await s.f.service.assistant.answer(
+    decision.id,
+    {
+      commandId: randomUUID(),
+      expectedRevision: decision.revision,
+      answers: { answer: { optionIds: [], text: "Friday" } },
+    },
+    s.access(),
+    ok,
+  );
+  await until(() => s.f.runtime.turns === turn);
+  const prompt = s.f.runtime.prompts.at(-1)!;
+  assert.match(prompt, /B-HOME/);
+  assert.match(prompt, /R-REQ/);
+  for (const absent of ["A-FIRST", "A-LATER", "K-KEPT"])
+    assert.doesNotMatch(prompt, new RegExp(absent));
+  // Its reply lands in its new thread.
+  await s.settle({ taskId: a2.taskId, turn }, "MOVED-REPLY");
+  assert.equal((await s.read(b)).messages.at(-1)?.text, "MOVED-REPLY");
+
+  // A restart keeps all of it.
+  const shown = [await s.read(a), await s.read(b)];
+  await s.f.reopen();
+  assert.deepEqual([await s.read(a), await s.read(b)], shown);
+});
+
+test("a task moved to a new thread starts a top-level thread, and moving it back keeps both entries in each", async (t) => {
+  const s = await setup(t);
+  const a1 = await s.thread("Plan the garden");
+  await s.settle(a1, "Planted.");
+  const a = a1.threadId;
+  const a2 = await s.followUp(a, "Book the dentist");
+  await s.settle(a2, "Booked.");
+  s.f.service.assistant.pin(a, { pinned: true }, ok);
+  const before = await s.read(a);
+
+  s.advance(minute);
+  const { thread: source } = await s.move(a, a2.taskId, {
+    revision: before.context.revision,
+    to: { newThread: true },
+  });
+  const n = source.moves[0]!.threadId;
+  assert.equal(source.pinnedAt, before.pinnedAt);
+  assert.equal(source.archivedAt, null);
+  const created = await s.read(n);
+  assert.equal(created.title, "Book the dentist");
+  assert.deepEqual(
+    [created.archivedAt, created.pinnedAt, created.createdAt],
+    [null, null, s.now()],
+  );
+  assert.deepEqual(
+    created.tasks.map((task) => task.id),
+    [a2.taskId],
+  );
+  assert.deepEqual(
+    created.messages.map((m) => m.text),
+    ["Book the dentist", "Booked."],
+  );
+  const inbox = await s.f.service.assistant.inbox(s.access());
+  assert.ok(inbox.rows.some((r) => r.threadId === n));
+
+  // Moving it back is another move: it returns after the source's messages, both entries stay.
+  s.advance(minute);
+  await s.move(n, a2.taskId, {
+    revision: created.context.revision,
+    to: { threadId: a },
+  });
+  const restored = await s.read(a);
+  assert.deepEqual(
+    restored.messages.map((m) => m.text),
+    ["Plan the garden", "Planted.", "Book the dentist", "Booked."],
+  );
+  assert.deepEqual(
+    restored.moves.map((m) => [m.direction, m.threadId, m.taskTitle]),
+    [
+      ["out", n, "Book the dentist"],
+      ["in", n, "Book the dentist"],
+    ],
+  );
+  // The entry stays where the task was, before the message now after it: its own, moved back.
+  assert.equal(restored.moves[0]!.beforeMessageId, restored.messages[2]!.id);
+  const emptied = await s.read(n);
+  assert.deepEqual(emptied.messages, []);
+  assert.deepEqual(emptied.tasks, []);
+  // A thread every request left keeps the title of the first one moved out.
+  assert.equal(emptied.title, "Book the dentist");
+  assert.deepEqual(
+    emptied.moves.map((m) => [m.direction, m.threadId, m.threadTitle]),
+    [
+      ["in", a, "Plan the garden"],
+      ["out", a, "Plan the garden"],
+    ],
+  );
+  assert.ok(emptied.context.revision > created.context.revision);
+
+  await s.f.reopen();
+  assert.deepEqual(await s.read(a), restored);
+  assert.deepEqual(await s.read(n), emptied);
+});
+
+test("a move is refused, writing nothing, for an in-flight run, a watch occurrence's task, the same thread or anything unknown", async (t) => {
+  const s = await setup(t);
+  const a1 = await s.thread("Track the parcel");
+  await s.settle(a1, "Tracked.");
+  const a = a1.threadId;
+  const other = await s.thread("Other subject");
+  await s.settle(other, "Done.");
+  const b = other.threadId;
+  const finished = await s.followUp(a, "Finished later");
+  const { response } = await s.f.service.watches.create(
+    {
+      commandId: randomUUID(),
+      homeThreadId: a,
+      instruction: "Check",
+      intervalMinutes: 60,
+    },
+    s.access(),
+    ok,
+  );
+  const watchId = response.watch.id;
+  s.f.runtime.complete(finished.turn);
+  await untilTaskWorkSettles(s.f, finished.taskId);
+  // A new follow-up's run is left in flight; the watch's occurrence runs and finishes.
+  const inFlight = await s.followUp(a, "Run in flight");
+  const turn = s.f.runtime.turns + 1;
+  s.advance(60 * minute);
+  s.f.service.watches.tick();
+  await until(() => s.f.runtime.turns === turn);
+  const occurrence = (await s.f.service.watches.read(watchId, s.access())).watch
+    .occurrences[0]!.taskId;
+  s.f.runtime.reply(turn, "Checked.");
+  await untilTaskWorkSettles(s.f, occurrence);
+
+  const { revision } = (await s.read(a)).context;
+  const written = s.snapshot();
+  const cases: [Promise<unknown>, number, string][] = [
+    [
+      s.move(a, inFlight.taskId, { revision, to: { threadId: b } }),
+      409,
+      "conflict",
+    ],
+    [s.move(a, occurrence, { revision, to: { threadId: b } }), 409, "conflict"],
+    [
+      s.move(a, a1.taskId, { revision, to: { threadId: a } }),
+      400,
+      "invalid-input",
+    ],
+    [
+      s.move(randomUUID(), a1.taskId, { revision, to: { threadId: b } }),
+      404,
+      "not-found",
+    ],
+    [
+      s.move(a, randomUUID(), { revision, to: { threadId: b } }),
+      404,
+      "not-found",
+    ],
+    [
+      s.move(a, other.taskId, { revision, to: { threadId: b } }),
+      404,
+      "not-found",
+    ],
+    [
+      s.move(a, a1.taskId, { revision, to: { threadId: randomUUID() } }),
+      404,
+      "not-found",
+    ],
+  ];
+  for (const [refusal, status, code] of cases)
+    await assert.rejects(refusal, refused(status, code));
+  assert.deepEqual(s.snapshot(), written);
+  // A task whose run finished can move.
+  const { thread } = await s.move(a, finished.taskId, {
+    revision,
+    to: { threadId: b },
+  });
+  assert.equal(thread.moves.length, 1);
+});
+
+test("a write failure inside a move leaves nothing moved, and the service keeps serving", async (t) => {
+  const s = await setup(t);
+  const a1 = await s.thread("First request");
+  await s.settle(a1, "First reply.");
+  const a = a1.threadId;
+  const linked = await s.thread("Linked");
+  await s.settle(linked, "Linked reply.");
+  const a2 = await s.followUp(a, "Second request", [
+    { threadId: linked.threadId, lifetime: "request" },
+  ]);
+  await s.settle(a2, "Second reply.");
+  const b = (await s.thread("Elsewhere")).threadId;
+  const { revision } = (await s.read(a)).context;
+  const written = s.snapshot();
+  // The last write of the move fails, after its messages, task and links were rewritten.
+  s.f.db.exec(
+    "CREATE TEMP TRIGGER fail_move BEFORE INSERT ON task_moves BEGIN SELECT RAISE(ABORT, 'disk I/O error'); END",
+  );
+  const request = { commandId: randomUUID(), revision, to: { threadId: b } };
+  await assert.rejects(s.move(a, a2.taskId, request), /disk I\/O error/);
+  assert.deepEqual(s.snapshot(), written);
+  s.f.db.exec("DROP TRIGGER fail_move");
+  // Nothing recorded the command, so sending it again moves the task once.
+  const { thread } = await s.move(a, a2.taskId, request);
+  assert.equal(thread.moves.length, 1);
+  assert.ok((await s.read(b)).tasks.some((task) => task.id === a2.taskId));
+});
+
+test("a request link to the destination is revoked by the move and kept in the source for audit", async (t) => {
+  const s = await setup(t);
+  const b1 = await s.thread("Destination");
+  await s.settle(b1, "Here.");
+  const a1 = await s.thread("Source");
+  await s.settle(a1, "There.");
+  const a2 = await s.followUp(a1.threadId, "Belongs in the destination", [
+    { threadId: b1.threadId, lifetime: "request" },
+  ]);
+  await s.ask(a2);
+  const before = await s.read(a1.threadId);
+  s.advance(minute);
+  const { thread: source } = await s.move(a1.threadId, a2.taskId, {
+    revision: before.context.revision,
+    to: { threadId: b1.threadId },
+  });
+  assert.deepEqual(source.context.links, []);
+  assert.ok(source.context.revision > before.context.revision);
+  assert.deepEqual(
+    s.f.db
+      .prepare("SELECT threadId, revokedAt FROM context_links WHERE taskId = ?")
+      .all(a2.taskId)
+      .map((row) => ({ ...row })),
+    [{ threadId: a1.threadId, revokedAt: s.now() }],
+  );
+  assert.deepEqual((await s.read(b1.threadId)).context.links, []);
+});
