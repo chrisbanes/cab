@@ -48,7 +48,7 @@ import {
   quotedLink,
   type Withheld,
 } from "./context.js";
-import { type Database, transaction } from "./db.js";
+import { type Database, lastSequence, transaction } from "./db.js";
 import { createdByRun } from "./origins.js";
 import {
   nativeQuestionAnswers,
@@ -370,7 +370,7 @@ export class Assistant {
       { threadId, taskId, action: "move", request },
       authorized,
       () => {
-        this.existingThread(threadId);
+        // An unknown thread holds no task, so this is its 404 too.
         if (
           !this.db
             .prepare("SELECT 1 FROM tasks WHERE id = ? AND threadId = ?")
@@ -412,10 +412,8 @@ export class Assistant {
           )
           .all(taskId) as { id: string; sequence: number }[];
         const { last } = this.db
-          .prepare(
-            "SELECT COALESCE(MAX(sequence), 0) AS last FROM messages WHERE threadId = ?",
-          )
-          .get(destination) as { last: number };
+          .prepare(`SELECT ${lastSequence("?")} AS last`)
+          .get(destination, destination) as { last: number };
         const rehome = this.db.prepare(
           "UPDATE messages SET threadId = ?, sequence = ? WHERE id = ?",
         );
@@ -667,9 +665,8 @@ export class Assistant {
   /**
    * The thread's context revision. Link rows are never deleted, so each link, revoke and task
    * raises it, and a replay that inserts or revokes nothing leaves it. A move out takes a task
-   * and its moved links away, so it counts them back and one more; a move in counts once more
-   * than the task and links it brings. Anything that later closes a thread's own task must
-   * raise it too.
+   * and its moved links away, so it counts them back and one more; a move in already raises it
+   * by the task it brings. Anything that later closes a thread's own task must raise it too.
    */
   private contextRevision(threadId: string): number {
     const { revision } = this.db
@@ -677,10 +674,9 @@ export class Assistant {
         `SELECT 1
           + (SELECT COUNT(*) + COUNT(revokedAt) FROM context_links WHERE threadId = ?)
           + (SELECT COUNT(*) FROM tasks WHERE threadId = ?)
-          + (SELECT COALESCE(SUM(2 + movedLinks), 0) FROM task_moves WHERE fromThreadId = ?)
-          + (SELECT COUNT(*) FROM task_moves WHERE toThreadId = ?) AS revision`,
+          + (SELECT COALESCE(SUM(2 + movedLinks), 0) FROM task_moves WHERE fromThreadId = ?) AS revision`,
       )
-      .get(threadId, threadId, threadId, threadId) as { revision: number };
+      .get(threadId, threadId, threadId) as { revision: number };
     return revision;
   }
 
@@ -823,8 +819,8 @@ export class Assistant {
     // The stored title predates current exclusions, so the shown one comes from the shown text.
     const first = stored.some((m) => m.author === "operator")
       ? messages.find((m) => m.author === "operator")?.text
-      : // Every request moved out: the earliest one moved out names it.
-        (await this.firstLine(threadId, access)).title;
+      : // Every request moved out: the earliest one moved out names it, as `firstLine` does.
+        moves.find((m) => m.direction === "out")?.taskTitle;
     // Usability follows the line a run would quote, under the lifetime it would use.
     const effective = effectiveLifetimes(live);
     const links = await Promise.all(
@@ -1127,11 +1123,18 @@ export class Assistant {
     const routine = this.occurrenceTasks();
     const reading = threads
       .flatMap((thread) => {
-        // A watch's routine replies are read in Automations, not Today.
-        const reply = thread.messages.findLast(
-          (m) =>
-            m.author === "agent" && m.text !== null && !routine.has(m.taskId),
-        );
+        // A watch's routine replies are read in Automations, not Today. The newest by time, ties by
+        // position: a task moved in brings its older replies after the thread's own.
+        const reply = thread.messages
+          .filter(
+            (m) =>
+              m.author === "agent" && m.text !== null && !routine.has(m.taskId),
+          )
+          .reduce<(typeof thread.messages)[number] | undefined>(
+            (newest, m) =>
+              !newest || m.createdAt >= newest.createdAt ? m : newest,
+            undefined,
+          );
         return reply
           ? [
               {
@@ -1370,8 +1373,9 @@ export class Assistant {
     }));
     const origin = this.db
       .prepare(
-        `SELECT o.runId, o.sourceTaskId AS taskId, o.sourceThreadId AS threadId, o.watchId, r.createdAt AS runAt
-          FROM task_origins o JOIN runs r ON r.id = o.runId WHERE o.taskId = ?`,
+        // The thread the source task is in now: `sourceThreadId` records where it was, and it may have moved since.
+        `SELECT o.runId, o.sourceTaskId AS taskId, s.threadId, o.watchId, r.createdAt AS runAt
+          FROM task_origins o JOIN runs r ON r.id = o.runId JOIN tasks s ON s.id = o.sourceTaskId WHERE o.taskId = ?`,
       )
       .get(taskId) as
       | {
@@ -1691,9 +1695,10 @@ export function insertTask(
     "INSERT INTO tasks (id, threadId, title, state, runtime, sessionId, createdAt) VALUES (?, ?, ?, 'open', NULL, NULL, ?)",
   ).run(taskId, message.threadId, taskTitle(message.text), message.now);
   db.prepare(
-    "INSERT INTO messages (id, threadId, sequence, author, text, taskId, runId, commandId, payloadHash, createdAt) VALUES (?, ?, (SELECT COALESCE(MAX(sequence), 0) + 1 FROM messages WHERE threadId = ?), 'operator', ?, ?, NULL, ?, ?, ?)",
+    `INSERT INTO messages (id, threadId, sequence, author, text, taskId, runId, commandId, payloadHash, createdAt) VALUES (?, ?, ${lastSequence("?")} + 1, 'operator', ?, ?, NULL, ?, ?, ?)`,
   ).run(
     randomUUID(),
+    message.threadId,
     message.threadId,
     message.threadId,
     message.text,

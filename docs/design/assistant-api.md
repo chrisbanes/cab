@@ -610,8 +610,8 @@ prompt carries the other thread's text or the origin. The new task learns only i
 the creating task gets only the tool result. The origin is for the operator.
 
 Reads show the origin. A created task in a thread read carries
-`origin: {runId, taskId, threadId, threadTitle, watchId?, runAt}`: the run, task and
-thread it came from, the watch whose occurrence that run was, and when the run was
+`origin: {runId, taskId, threadId, threadTitle, watchId?, runAt}`: the run and task it
+came from and the thread that task is in now (it can have moved since), the watch whose occurrence that run was, and when the run was
 created. Each run of a thread's task that created tasks carries
 `created: [{taskId, threadId, title}]`, oldest first, and so does each `attempts[]` entry
 of a watch occurrence. Both fields are absent when empty. `threadTitle` and `title` are
@@ -627,7 +627,7 @@ thread (`to: {threadId}`) or to a new top-level thread (`to: {newThread: true}`)
 is the source thread's `context.revision` as last read. The task's messages move with it,
 after the destination's own messages and in their original order; its runs, decisions and
 origin follow it, so its decisions keep their state and answers, Today names the
-destination, and each thread's Inbox count of open decisions changes with it. Its
+destination and lists a thread's newest reply by time, and each thread's Inbox count of open decisions changes with it. Its
 unrevoked `request` links move too, so its next run keeps them; one to the destination
 itself is revoked instead and stays in the source for audit. Revoked links and the source's
 kept links stay. A new thread is created like a start: titled by the task's first message,
@@ -636,8 +636,10 @@ are unchanged. A move counts as activity in both threads' Inbox rows; the moved 
 keep their own times.
 
 After a move, the task's runs see the destination: its earlier messages, its kept links,
-the task's own request links and the wiki, as for a task created there. They no longer
-see the source or its kept links, and the source gains nothing.
+the task's own request links and the wiki, as for a task created there. Their input no longer
+carries the source or its kept links, and the source gains nothing. A task that already ran
+resumes its agent session, which keeps what earlier runs were given (see the limits under
+[Context](#context)).
 
 The thread read records each move as history in both threads:
 

@@ -234,6 +234,11 @@ test("moving a task between threads moves its messages, runs, decisions and requ
   assert.deepEqual((await s.move(a, a2.taskId, request)).thread, source);
   assert.deepEqual(s.snapshot(), written);
   await assert.rejects(
+    s.move(a, a2.taskId, { ...request, to: { newThread: true } }),
+    refused(409, "conflict"),
+  );
+  assert.deepEqual(s.snapshot(), written);
+  await assert.rejects(
     s.move(a, a3.taskId, {
       revision: sourceBefore.context.revision,
       to: { threadId: b },
@@ -477,4 +482,136 @@ test("a request link to the destination is revoked by the move and kept in the s
     [{ threadId: a1.threadId, revokedAt: s.now() }],
   );
   assert.deepEqual((await s.read(b1.threadId)).context.links, []);
+});
+
+test("a thread never reuses the sequences its moved-out tasks left, so each moved-to entry keeps its place", async (t) => {
+  const s = await setup(t);
+  const one = await s.thread("one");
+  await s.settle(one, "one done");
+  const a = one.threadId;
+  const two = await s.followUp(a, "two");
+  await s.settle(two, "two done");
+  const three = await s.followUp(a, "three");
+  await s.settle(three, "three done");
+  const b = (await s.thread("elsewhere")).threadId;
+  for (const task of [two, three])
+    await s.move(a, task.taskId, {
+      revision: (await s.read(a)).context.revision,
+      to: { threadId: b },
+    });
+  const four = await s.followUp(a, "four");
+  await s.settle(four, "four done");
+  await s.followUp(a, "five");
+  const thread = await s.read(a);
+  assert.deepEqual(
+    thread.messages.map((m) => m.text),
+    ["one", "one done", "four", "four done", "five"],
+  );
+  // Both left before "four" was sent: their entries come before it, not among later messages.
+  assert.deepEqual(
+    thread.moves.map((m) => m.beforeMessageId),
+    [thread.messages[2]!.id, thread.messages[2]!.id],
+  );
+});
+
+test("a created task's origin names the thread its source task is in now", async (t) => {
+  const s = await setup(t);
+  const source = await s.thread("Plan the trip");
+  const turns = s.f.runtime.turns;
+  assert.equal(
+    s.f.runtime.createTask(source.turn, {
+      key: "visa",
+      title: "Check the visa rules",
+      brief: "Find the rules.",
+    }).success,
+    true,
+  );
+  await until(() => s.f.runtime.turns === turns + 1);
+  const created = s.f.db
+    .prepare("SELECT taskId FROM task_origins WHERE sourceTaskId = ?")
+    .get(source.taskId) as { taskId: string };
+  const createdThread = (
+    s.f.db
+      .prepare("SELECT threadId FROM tasks WHERE id = ?")
+      .get(created.taskId) as { threadId: string }
+  ).threadId;
+  s.f.runtime.complete(source.turn);
+  await untilTaskWorkSettles(s.f, source.taskId);
+  const b = await s.thread("Travel");
+  await s.move(source.threadId, source.taskId, {
+    revision: (await s.read(source.threadId)).context.revision,
+    to: { threadId: b.threadId },
+  });
+  const { origin } = (await s.read(createdThread)).tasks[0]!;
+  assert.deepEqual(
+    [origin?.threadId, origin?.threadTitle],
+    [b.threadId, "Travel"],
+  );
+});
+
+test("titles a move shows are redacted, or null when they can't be shown, and an emptied thread is named by its earliest moved-out task", async (t) => {
+  const s = await setup(t);
+  const a1 = await s.thread("Pay SECRET-RENT first");
+  await s.settle(a1, "Paid.");
+  const a = a1.threadId;
+  const a2 = await s.followUp(a, "Then the deposit");
+  await s.settle(a2, "Done.");
+  const b = await s.thread("Money");
+  await s.settle(b, "Ok.");
+  for (const task of [a1, a2]) {
+    s.advance(minute);
+    await s.move(a, task.taskId, {
+      revision: (await s.read(a)).context.revision,
+      to: { threadId: b.threadId },
+    });
+  }
+  const read = (threadId: string, excluded: string[] | undefined) =>
+    s.f.service.assistant
+      .read(threadId, { exclusions: async () => excluded })
+      .then((r) => r.thread);
+
+  const redacted = await read(a, ["SECRET-RENT"]);
+  assert.doesNotMatch(redacted.title, /SECRET-RENT/);
+  assert.match(redacted.title, /^Pay .* first$/);
+  assert.deepEqual(
+    redacted.moves.map((m) => m.taskTitle),
+    [redacted.title, "Then the deposit"],
+  );
+  const into = await read(b.threadId, ["SECRET-RENT"]);
+  assert.deepEqual(
+    into.moves.map((m) => [m.threadTitle, m.taskTitle]),
+    [
+      [redacted.title, redacted.title],
+      [redacted.title, "Then the deposit"],
+    ],
+  );
+
+  // Exclusions that can't be prepared show no title at all.
+  const withheld = await read(a, undefined);
+  assert.equal(withheld.title, "Untitled thread");
+  assert.deepEqual(
+    withheld.moves.map((m) => [m.threadTitle, m.taskTitle]),
+    [
+      [null, null],
+      [null, null],
+    ],
+  );
+});
+
+test("Today reads a thread's newest reply by time, even when a moved-in task's older reply comes after it", async (t) => {
+  const s = await setup(t);
+  const a = await s.thread("Old subject");
+  await s.settle(a, "Old reply");
+  s.advance(10 * minute);
+  const b = await s.thread("New subject");
+  await s.settle(b, "New reply");
+  await s.move(a.threadId, a.taskId, {
+    revision: (await s.read(a.threadId)).context.revision,
+    to: { threadId: b.threadId },
+  });
+  const { reading } = await s.f.service.assistant.today(s.access());
+  assert.deepEqual(
+    reading.map((r) => [r.threadId, r.text]),
+    [[b.threadId, "New reply"]],
+  );
 });

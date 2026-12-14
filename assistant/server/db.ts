@@ -228,8 +228,7 @@ export const migrations: readonly string[] = [
     CHECK (fromThreadId != toThreadId)
   );
   CREATE INDEX task_moves_from ON task_moves(fromThreadId);
-  CREATE INDEX task_moves_to ON task_moves(toThreadId);
-  CREATE INDEX task_moves_task ON task_moves(taskId);`,
+  CREATE INDEX task_moves_to ON task_moves(toThreadId);`,
 ];
 
 /** The newest schema this build writes. */
@@ -259,6 +258,18 @@ export function openDatabase(file: string): Database {
     db.close();
     throw error;
   }
+}
+
+/**
+ * The last message sequence the thread `thread` (an SQL expression, used twice) has used: its
+ * last message, or where a task moved out of it was, whichever is later. Every allocator numbers
+ * after it, so no message takes a moved task's place and each moved-to entry stays where its
+ * task was.
+ */
+export function lastSequence(thread: string): string {
+  return `MAX(
+    (SELECT COALESCE(MAX(sequence), 0) FROM messages WHERE threadId = ${thread}),
+    (SELECT COALESCE(MAX(fromSequence), 0) FROM task_moves WHERE fromThreadId = ${thread}))`;
 }
 
 /** Runs `action` in one immediate transaction; nested calls join the outer one. */
