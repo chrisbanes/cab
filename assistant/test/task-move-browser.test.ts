@@ -103,3 +103,82 @@ test("a task moves by keyboard, the link left behind leads to it, and moving it 
     .first()
     .waitFor();
 });
+
+/** Starts a thread, or follows one up, and lets its run reply. */
+async function settled(
+  f: Awaited<ReturnType<typeof signedInPage>>["f"],
+  text: string,
+  threadId?: string,
+) {
+  const turn = f.runtime.turns + 1;
+  const input = { commandId: randomUUID(), text };
+  const { response } = threadId
+    ? await f.service.assistant.followUp(threadId, input, f.service.access())
+    : await f.service.assistant.start(input, f.service.access());
+  await until(() => f.runtime.turns === turn);
+  f.runtime.reply(turn, `Done: ${text}`);
+  await until(
+    () =>
+      !f.db
+        .prepare("SELECT 1 FROM runs WHERE state IN ('queued','running')")
+        .get(),
+  );
+  return response.thread;
+}
+
+test("moved-to entries before the same message show in their tasks' order, and a move doesn't take focus the operator moved elsewhere", async (t, browser) => {
+  const { f, web, page } = await signedInPage(t, browser);
+  const home = await settled(f, "one");
+  for (const text of ["two", "three", "four"]) await settled(f, text, home.id);
+  const away = await settled(f, "Elsewhere");
+  const tasks = (await f.service.assistant.read(home.id, f.service.access()))
+    .thread.tasks;
+  for (const task of [tasks[2]!, tasks[1]!])
+    await f.service.assistant.moveTask(
+      home.id,
+      task.id,
+      {
+        commandId: randomUUID(),
+        revision: (await f.service.assistant.read(home.id, f.service.access()))
+          .thread.context.revision,
+        to: { threadId: away.id },
+      },
+      f.service.access(),
+      () => {},
+    );
+
+  await page.goto(`${web.origin}/threads/${home.id}`);
+  const moved = page.getByRole("link", { name: /^Moved “/ });
+  await moved.first().waitFor();
+  assert.deepEqual(await moved.allTextContents(), [
+    "Moved “two” to Elsewhere",
+    "Moved “three” to Elsewhere",
+  ]);
+
+  // The read that shows the move is held while the operator goes to the composer.
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let holding = false;
+  await page.route(`**/api/assistant/v1/threads/${home.id}`, async (route) => {
+    if (holding) await held;
+    await route.continue();
+  });
+  const four = tasks[3]!.id;
+  await page.getByRole("button", { name: "Move Task 2 to…" }).click();
+  await page.locator(`#task-move-${four}`).selectOption({ label: "Elsewhere" });
+  holding = true;
+  const sent = page.waitForResponse((response) =>
+    response.url().endsWith(`/tasks/${four}/move`),
+  );
+  await page.getByRole("button", { name: "Move", exact: true }).click();
+  await sent;
+  await page.locator("#thread-message").focus();
+  release();
+  await page.getByRole("link", { name: "Moved “four” to Elsewhere" }).waitFor();
+  assert.equal(
+    await page.evaluate(() => document.activeElement?.id),
+    "thread-message",
+  );
+});

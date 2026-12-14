@@ -160,6 +160,8 @@ const assistantTaskMoveEntrySchema = z
     movedAt: timestamp,
     /** For `out`: the first message still here at or after where the task was; null at the end, and for `in`. */
     beforeMessageId: uuid.nullable(),
+    /** For `out`: where the task was in this thread, to order entries before the same message; null for `in`. */
+    position: z.number().int().positive().nullable(),
   })
   .strict();
 

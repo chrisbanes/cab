@@ -289,8 +289,11 @@ export function ThreadView({
   const shownMoves = thread?.moves.map((m) => m.id).join(" ") ?? "";
   useEffect(() => {
     if (!movedTo || !shownMoves.split(" ").includes(movedTo)) return;
-    document.getElementById(`move-${movedTo}`)?.focus();
     setMovedTo(null);
+    // Only when focus was lost with the moved task, never from wherever the operator went meanwhile.
+    const active = document.activeElement;
+    if (active && active !== document.body) return;
+    document.getElementById(`move-${movedTo}`)?.focus();
   }, [movedTo, shownMoves]);
   useEffect(() => {
     if (!shown || !taskTarget) return;
@@ -335,10 +338,11 @@ export function ThreadView({
         move,
       ]);
     else movedIn.set(move.taskId, move);
+  // Entries before the same message keep the order their tasks had, whatever order they moved in.
   const movedBefore = (messageId: string | null) =>
-    (movedOut.get(messageId) ?? []).map((move) => (
-      <MovedTo key={move.id} move={move} />
-    ));
+    (movedOut.get(messageId) ?? [])
+      .toSorted((a, b) => (a.position ?? 0) - (b.position ?? 0))
+      .map((move) => <MovedTo key={move.id} move={move} />);
   const taskLink = (taskId: string) => (
     <a href={`/threads/${thread.id}?task=${taskId}`}>{taskName(taskId)}</a>
   );

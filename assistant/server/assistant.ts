@@ -230,7 +230,13 @@ export class Assistant {
         : { threadId: existing, text, context },
     );
     const prior = this.db
-      .prepare("SELECT threadId, payloadHash FROM messages WHERE commandId = ?")
+      .prepare(
+        // The thread the command put its message in, though its task may have moved since.
+        `SELECT COALESCE(
+            (SELECT fromThreadId FROM task_moves WHERE taskId = m.taskId ORDER BY rowid LIMIT 1),
+            m.threadId) AS threadId, m.payloadHash
+          FROM messages m WHERE m.commandId = ?`,
+      )
       .get(commandId) as { threadId: string; payloadHash: string } | undefined;
     if (prior) {
       if (prior.payloadHash !== payloadHash)
@@ -938,7 +944,8 @@ export class Assistant {
             (SELECT text FROM messages WHERE taskId = mv.taskId AND author = 'operator' ORDER BY sequence LIMIT 1) AS text,
             CASE WHEN mv.fromThreadId = ?1 THEN
               (SELECT id FROM messages WHERE threadId = ?1 AND sequence >= mv.fromSequence ORDER BY sequence LIMIT 1)
-            END AS beforeMessageId
+            END AS beforeMessageId,
+            CASE WHEN mv.fromThreadId = ?1 THEN mv.fromSequence END AS position
           FROM task_moves mv WHERE mv.fromThreadId = ?1 OR mv.toThreadId = ?1 ORDER BY mv.rowid`,
         )
         .all(threadId) as {
@@ -949,6 +956,7 @@ export class Assistant {
         movedAt: number;
         text: string;
         beforeMessageId: string | null;
+        position: number | null;
       }[]
     ).map(({ fromThreadId, toThreadId, ...row }) => {
       const out = fromThreadId === threadId;

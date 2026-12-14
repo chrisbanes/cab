@@ -652,6 +652,7 @@ move = {
   taskTitle,                          // the first line of the task's first message, redacted with its exclusions, or null
   movedAt,
   beforeMessageId,                    // out: the first message still here at or after where the task was, or null at the end; in: null
+  position,                           // out: where the task was in this thread, ordering entries before the same message; in: null
 }
 ```
 
@@ -670,7 +671,8 @@ destination is unknown, or the task is not in the thread (`404 not-found`); when
 destination is the task's own thread (`400 invalid-input`); and when `revision` is stale,
 a run of the task is queued or running, or the task is a watch occurrence's, which keeps
 its home thread's run history (`409 conflict`). A task created by an occurrence's run can
-move. Replaying the start or message that began a moved task returns the thread it is in now.
+move. Replaying the start or message that began a moved task returns the thread it was sent to,
+wherever the task is now.
 
 ## Tool-call replay
 

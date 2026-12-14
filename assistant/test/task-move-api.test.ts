@@ -173,8 +173,10 @@ test("moving a task between threads moves its messages, runs, decisions and requ
       taskTitle: "Alpha misfiled A-MISFILED",
       movedAt: s.now(),
       beforeMessageId: later.id,
+      position: source.moves[0]!.position,
     },
   ]);
+  assert.ok(source.moves[0]!.position! > 0);
   assert.ok(source.messages.every((m) => m.taskId !== a2.taskId));
   assert.ok(source.tasks.every((task) => task.id !== a2.taskId));
   assert.ok(source.decisions.every((d) => d.taskId !== a2.taskId));
@@ -210,6 +212,7 @@ test("moving a task between threads moves its messages, runs, decisions and requ
       taskTitle: "Alpha misfiled A-MISFILED",
       movedAt: s.now(),
       beforeMessageId: null,
+      position: null,
     },
   ]);
   assert.deepEqual(
@@ -733,4 +736,129 @@ test("the move route maps refusals to their statuses, replays with 200, and refu
   assert.equal(body.thread.moves[0].threadId, b.threadId);
   const replay = await client.post(path(a, a1.taskId), request);
   assert.deepEqual([replay.status, await replay.json()], [200, body]);
+});
+
+test("replaying a moved task's start or follow-up returns the thread the command was sent to", async (t) => {
+  const s = await setup(t);
+  const started = { commandId: randomUUID(), text: "Started here" };
+  const turn = s.f.runtime.turns + 1;
+  const a = (await s.f.service.assistant.start(started, s.access())).response
+    .thread.id;
+  await until(() => s.f.runtime.turns === turn);
+  const first = (await s.read(a)).tasks[0]!.id;
+  await s.settle({ taskId: first, turn }, "Done.");
+  const followed = { commandId: randomUUID(), text: "Followed up here" };
+  const next = s.f.runtime.turns + 1;
+  await s.f.service.assistant.followUp(a, followed, s.access());
+  await until(() => s.f.runtime.turns === next);
+  const second = (await s.read(a)).tasks[1]!.id;
+  await s.settle({ taskId: second, turn: next }, "Done.");
+  const b = await s.thread("Second home");
+  await s.settle(b, "Ok.");
+  const c = await s.thread("Third home");
+  await s.settle(c, "Ok.");
+  const move = async (from: string, taskId: string, to: string) =>
+    s.move(from, taskId, {
+      revision: (await s.read(from)).context.revision,
+      to: { threadId: to },
+    });
+  await move(a, second, b.threadId);
+  await move(b.threadId, second, c.threadId);
+  await move(a, first, b.threadId);
+
+  const replayed = await s.f.service.assistant.start(started, s.access());
+  assert.deepEqual([replayed.created, replayed.response.thread.id], [false, a]);
+  const again = await s.f.service.assistant.followUp(a, followed, s.access());
+  assert.deepEqual([again.created, again.response.thread.id], [false, a]);
+});
+
+test("moved-to entries before the same message carry their tasks' positions, whatever order they moved in", async (t) => {
+  const s = await setup(t);
+  const one = await s.thread("one");
+  await s.settle(one, "one done");
+  const a = one.threadId;
+  const tasks: { taskId: string; turn: number }[] = [];
+  for (const text of ["two", "three", "four"]) {
+    const task = await s.followUp(a, text);
+    await s.settle(task, `${text} done`);
+    tasks.push(task);
+  }
+  const b = (await s.thread("elsewhere")).threadId;
+  for (const task of [tasks[1]!, tasks[0]!])
+    await s.move(a, task.taskId, {
+      revision: (await s.read(a)).context.revision,
+      to: { threadId: b },
+    });
+  const thread = await s.read(a);
+  const four = thread.messages.find((m) => m.text === "four")!.id;
+  assert.deepEqual(
+    thread.moves.map((m) => [m.taskTitle, m.beforeMessageId]),
+    [
+      ["three", four],
+      ["two", four],
+    ],
+  );
+  const [three, two] = thread.moves.map((m) => m.position!);
+  assert.ok(two! < three!);
+  assert.deepEqual(
+    (await s.read(b)).moves.map((m) => m.position),
+    [null, null],
+  );
+});
+
+test("a task moved into a thread its last tasks left lands after their moved-to entries", async (t) => {
+  const s = await setup(t);
+  const one = await s.thread("one");
+  await s.settle(one, "one done");
+  const a = one.threadId;
+  const two = await s.followUp(a, "two");
+  await s.settle(two, "two done");
+  const three = await s.followUp(a, "three");
+  await s.settle(three, "three done");
+  const b = (await s.thread("elsewhere")).threadId;
+  for (const task of [two, three])
+    await s.move(a, task.taskId, {
+      revision: (await s.read(a)).context.revision,
+      to: { threadId: b },
+    });
+  const incoming = await s.thread("incoming");
+  await s.settle(incoming, "incoming done");
+  await s.move(incoming.threadId, incoming.taskId, {
+    revision: (await s.read(incoming.threadId)).context.revision,
+    to: { threadId: a },
+  });
+  const thread = await s.read(a);
+  const arrived = thread.messages.find((m) => m.text === "incoming")!.id;
+  assert.deepEqual(
+    thread.moves
+      .filter((m) => m.direction === "out")
+      .map((m) => m.beforeMessageId),
+    [arrived, arrived],
+  );
+});
+
+test("a move whose caller loses its authority inside the transaction writes nothing", async (t) => {
+  const s = await setup(t);
+  const a = await s.thread("Source");
+  await s.settle(a, "Done.");
+  const b = await s.thread("Destination");
+  await s.settle(b, "Ok.");
+  const written = s.snapshot();
+  await assert.rejects(
+    s.f.service.assistant.moveTask(
+      a.threadId,
+      a.taskId,
+      {
+        commandId: randomUUID(),
+        revision: (await s.read(a.threadId)).context.revision,
+        to: { threadId: b.threadId },
+      },
+      s.access(),
+      () => {
+        throw new ApiError(401, "unauthenticated");
+      },
+    ),
+    refused(401, "unauthenticated"),
+  );
+  assert.deepEqual(s.snapshot(), written);
 });
