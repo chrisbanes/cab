@@ -7,6 +7,7 @@ import {
   questionToolArgumentsSchema,
   setDeadlineToolArgumentsSchema,
   structuredQuestionSetSchema,
+  type StructuredQuestionAnswers,
 } from "./questions.js";
 import {
   askQuestionTool,
@@ -62,6 +63,7 @@ const deltaSchema = turnIdentitySchema.extend({
   itemId: z.string().min(1),
   delta: z.string(),
 });
+const threadRefSchema = z.object({ threadId: z.string().min(1) });
 const resolvedSchema = z.object({
   threadId: z.string().min(1),
   requestId: z.union([z.string(), z.number()]),
@@ -406,7 +408,22 @@ export class CodexRuntime implements Runtime {
     return active.turnId === turnId ? active : undefined;
   }
 
+  /** A hook that throws fails its turn, never the process. */
   private notify(method: string, params: unknown): void {
+    try {
+      this.handleNotification(method, params);
+    } catch {
+      console.warn("cab-assistant: a Codex notification could not be handled");
+      const at = threadRefSchema.safeParse(params);
+      const turn = at.success ? this.turns.get(at.data.threadId) : undefined;
+      if (at.success && turn) {
+        this.turns.delete(at.data.threadId);
+        turn.settle("failed");
+      }
+    }
+  }
+
+  private handleNotification(method: string, params: unknown): void {
     if (method === "serverRequest/resolved") {
       // Codex settled the request itself: cab must not answer it, and its question is withdrawn.
       const parsed = resolvedSchema.safeParse(params);
@@ -523,8 +540,20 @@ export class CodexRuntime implements Runtime {
         return;
       }
       const callKey = JSON.stringify([call.data.tool, call.data.callId]);
-      const answer = active?.calls.get(callKey) ?? handler(call.data.arguments);
-      active?.calls.set(callKey, answer);
+      let answer = active?.calls.get(callKey);
+      if (!answer) {
+        try {
+          answer = handler(call.data.arguments);
+          active?.calls.set(callKey, answer);
+        } catch {
+          // A throwing hook is a failed tool call, never an exception out of the message handler.
+          console.warn("cab-assistant: a cab tool call could not be handled");
+          answer = {
+            text: "Request refused. The call couldn't be completed; try again later.",
+            success: false,
+          };
+        }
+      }
       reply({
         contentItems: [{ type: "inputText", text: answer.text }],
         success: answer.success,
@@ -546,7 +575,10 @@ export class CodexRuntime implements Runtime {
       this.requests.set(key, {
         resolved: () => active.hooks.nativeResolved(itemId),
       });
-      active.hooks.native({ itemId, questions }).then(
+      // A hook that throws denies the request, as a rejected one does.
+      new Promise<StructuredQuestionAnswers>((resolve) =>
+        resolve(active.hooks.native({ itemId, questions })),
+      ).then(
         (answers) => reply({ answers }),
         // Dismissed or no longer answerable: the turn goes on without an answer.
         () => deny(),

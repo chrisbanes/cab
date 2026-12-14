@@ -464,20 +464,30 @@ export class Runner {
                 }
               : undefined;
         const prompt = "question" in args && !form ? args.question : null;
-        const id = this.insertQuestion(taskId, runId, {
-          kind: form ? "form" : "plain",
-          prompt,
-          form: form ? JSON.stringify(form) : null,
-          request: null,
-          // Fail closed: a question holding a secret, or captured without exclusions, is withheld.
-          withheld: !intact({ prompt, form }, capturing()),
-          ...(args.deadline
-            ? {
-                deadline: Date.parse(args.deadline),
-                preparationMs: (args.preparationMinutes ?? 0) * 60_000,
-              }
-            : {}),
-        });
+        let id: string;
+        try {
+          id = this.insertQuestion(taskId, runId, {
+            kind: form ? "form" : "plain",
+            prompt,
+            form: form ? JSON.stringify(form) : null,
+            request: null,
+            // Fail closed: a question holding a secret, or captured without exclusions, is withheld.
+            withheld: !intact({ prompt, form }, capturing()),
+            ...(args.deadline
+              ? {
+                  deadline: Date.parse(args.deadline),
+                  preparationMs: (args.preparationMinutes ?? 0) * 60_000,
+                }
+              : {}),
+          });
+        } catch {
+          // A storage failure stays inside the tool call; no argument or error text is logged.
+          console.warn("cab-assistant: a question could not be recorded");
+          return {
+            success: false,
+            text: "Request refused. The question couldn't be recorded; try again later.",
+          };
+        }
         if (args.deadline) this.options.deadlineChanged?.();
         return {
           success: true,
@@ -498,22 +508,31 @@ export class Runner {
             text: "Request refused. `preparationMinutes` needs a `deadline`.",
           };
         // Only an open plain or form decision this task asked; native questions take no deadline.
-        const changed = this.db
-          .prepare(
-            `UPDATE questions SET deadline = ?, preparationMs = COALESCE(?, CASE WHEN ? IS NULL THEN 0 ELSE preparationMs END)
+        let changed: number | bigint;
+        try {
+          changed = this.db
+            .prepare(
+              `UPDATE questions SET deadline = ?, preparationMs = COALESCE(?, CASE WHEN ? IS NULL THEN 0 ELSE preparationMs END)
             WHERE id = ? AND taskId = ? AND kind != 'native' AND status = 'open' AND dismissedAt IS NULL
               AND (SELECT state FROM tasks WHERE id = ?) = 'open'`,
-          )
-          .run(
-            deadline === null ? null : Date.parse(deadline),
-            preparationMinutes === undefined
-              ? null
-              : preparationMinutes * 60_000,
-            deadline,
-            decisionId,
-            taskId,
-            taskId,
-          ).changes;
+            )
+            .run(
+              deadline === null ? null : Date.parse(deadline),
+              preparationMinutes === undefined
+                ? null
+                : preparationMinutes * 60_000,
+              deadline,
+              decisionId,
+              taskId,
+              taskId,
+            ).changes;
+        } catch {
+          console.warn("cab-assistant: a deadline could not be recorded");
+          return {
+            success: false,
+            text: "Request refused. The deadline couldn't be recorded; try again later.",
+          };
+        }
         if (Number(changed) !== 1)
           return {
             success: false,

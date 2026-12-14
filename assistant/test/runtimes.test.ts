@@ -692,3 +692,210 @@ on("response:22", () => {
     1,
   );
 });
+
+/**
+ * A service on a scripted Codex whose first turn runs `scenario`: `at` names its thread and turn,
+ * `call(id, tool, args)` makes a tool call, and `finish()` ends the turn. Later turns end at once.
+ */
+async function codexService(t: TestContext, scenario: string) {
+  const fake = await fakeCodex(
+    t,
+    `let threads = 0, turns = 0;
+const at = { threadId: "thread-1", turnId: "turn-1" };
+const call = (id, tool, args) => send({ id, method: "item/tool/call", params: { ...at, callId: "c" + id, tool, arguments: args } });
+const finish = () => {
+  send({ method: "item/completed", params: { ...at, item: { id: "m1", type: "agentMessage", text: "Done." } } });
+  send({ method: "turn/completed", params: { threadId: at.threadId, turn: { id: at.turnId, status: "completed" } } });
+};
+on("thread/start", (m) => send({ id: m.id, result: { thread: { id: "thread-" + ++threads } } }));
+on("turn/start", (m) => {
+  const id = "turn-" + ++turns;
+  send({ id: m.id, result: { turn: { id } } });
+  if (turns === 1) return start();
+  send({ method: "turn/completed", params: { threadId: m.params.threadId, turn: { id, status: "completed" } } });
+});
+${scenario}`,
+  );
+  const dataDir = await mkdtemp(join(tmpdir(), "cab-assistant-"));
+  t.after(() => rm(dataDir, { recursive: true, force: true }));
+  await writeFile(
+    join(dataDir, "config.json"),
+    JSON.stringify({ agent: { runtime: "codex" } }),
+  );
+  const service = await AssistantService.open({
+    dataDir,
+    runtime: () => new CodexRuntime(fake.executable),
+  });
+  t.after(() => service.close());
+  const warn = t.mock.method(console, "warn", () => {});
+  service.start();
+  const run = async (text: string) => {
+    const { response } = await service.assistant.start(
+      { commandId: randomUUID(), text },
+      service.access(),
+    );
+    const taskId = response.thread.tasks[0]!.id;
+    const state = () =>
+      (
+        service.db
+          .prepare("SELECT state FROM runs WHERE taskId = ?")
+          .get(taskId) as { state: string } | undefined
+      )?.state;
+    await until(() => state() === "done" || state() === "failed");
+    return { threadId: response.thread.id, state: state() };
+  };
+  const replies = () =>
+    new Map(
+      fake
+        .received()
+        .filter((m) => m.method === undefined)
+        .map((m) => [
+          m.id,
+          m.result as { success: boolean; contentItems: { text: string }[] },
+        ]),
+    );
+  const warnings = () => warn.mock.calls.map((c) => c.arguments);
+  // Reads and a new start still work once the failure is over.
+  const serves = async (threadId: string) => {
+    assert.equal(
+      (await service.assistant.read(threadId, service.access())).thread.id,
+      threadId,
+    );
+    assert.equal((await run("Book a table for Friday")).state, "done");
+  };
+  return { service, run, replies, warnings, serves };
+}
+
+test("a Codex cab_ask_question whose write fails is answered as a tool error, and the turn and service go on", async (t) => {
+  const s = await codexService(
+    t,
+    `const start = () => call(21, "cab_ask_question", { question: "Which train?" });
+on("response:21", () => call(22, "cab_set_deadline", { decisionId: "missing", deadline: null }));
+on("response:22", finish);`,
+  );
+  // The real store fails every question write, as a full disk would.
+  s.service.db.exec(
+    "CREATE TEMP TRIGGER fail_question BEFORE INSERT ON questions BEGIN SELECT RAISE(ABORT, 'disk full'); END",
+  );
+  const { threadId, state } = await s.run("Plan the trip");
+  assert.equal(state, "done");
+  assert.deepEqual(s.replies().get(21), {
+    contentItems: [
+      {
+        type: "inputText",
+        text: "Request refused. The question couldn't be recorded; try again later.",
+      },
+    ],
+    success: false,
+  });
+  // A later call in the same turn is answered.
+  assert.match(
+    s.replies().get(22)?.contentItems[0]?.text ?? "",
+    /not an open decision/,
+  );
+  assert.deepEqual(s.warnings(), [
+    ["cab-assistant: a question could not be recorded"],
+  ]);
+  assert.equal(
+    s.service.db.prepare("SELECT COUNT(*) AS n FROM questions").get()?.n,
+    0,
+  );
+  await s.serves(threadId);
+});
+
+test("a Codex cab_set_deadline whose write fails is answered as a tool error, and the turn and service go on", async (t) => {
+  const s = await codexService(
+    t,
+    `const start = () => call(21, "cab_ask_question", { question: "Which train?" });
+on("response:21", (m) => call(22, "cab_set_deadline", { decisionId: /decision (\\S+)\\./.exec(m.result.contentItems[0].text)[1], deadline: "2026-12-20T09:00:00Z" }));
+on("response:22", () => call(23, "cab_ask_question", { question: "And the return?" }));
+on("response:23", finish);`,
+  );
+  s.service.db.exec(
+    "CREATE TEMP TRIGGER fail_deadline BEFORE UPDATE OF deadline ON questions BEGIN SELECT RAISE(ABORT, 'disk full'); END",
+  );
+  const { threadId, state } = await s.run("Plan the trip");
+  assert.equal(state, "done");
+  assert.deepEqual(s.replies().get(22), {
+    contentItems: [
+      {
+        type: "inputText",
+        text: "Request refused. The deadline couldn't be recorded; try again later.",
+      },
+    ],
+    success: false,
+  });
+  assert.equal(s.replies().get(23)?.success, true);
+  assert.deepEqual(s.warnings(), [
+    ["cab-assistant: a deadline could not be recorded"],
+  ]);
+  assert.equal(
+    s.service.db
+      .prepare("SELECT COUNT(*) AS n FROM questions WHERE deadline IS NOT NULL")
+      .get()?.n,
+    0,
+  );
+  await s.serves(threadId);
+});
+
+test("a Codex notification whose hook throws fails its turn, not the service", async (t) => {
+  const s = await codexService(t, `const start = finish;`);
+  s.service.db.exec(
+    "CREATE TEMP TRIGGER fail_item BEFORE INSERT ON run_items BEGIN SELECT RAISE(ABORT, 'disk full'); END",
+  );
+  const { threadId, state } = await s.run("Plan the trip");
+  assert.equal(state, "failed");
+  assert.deepEqual(s.warnings(), [
+    ["cab-assistant: a Codex notification could not be handled"],
+  ]);
+  s.service.db.exec("DROP TRIGGER fail_item");
+  await s.serves(threadId);
+});
+
+test("Codex answers a tool call or native question whose hook throws as a failure, and the turn goes on", async (t) => {
+  const { fake, runtime, input } = await codex(
+    t,
+    `const at = { threadId: "thread-1", turnId: "turn-1" };
+on("turn/start", (m) => {
+  send({ id: m.id, result: { turn: { id: "turn-1" } } });
+  send({ id: 31, method: "item/tool/call", params: { ...at, callId: "c31", tool: "cab_ask_question", arguments: { question: "Which train?" } } });
+});
+on("response:31", () => send({ id: 32, method: "item/tool/requestUserInput", params: { ...at, itemId: "item-1", questions: ${JSON.stringify(seat)} } }));
+on("response:32", () => send({ id: 33, method: "item/tool/call", params: { ...at, callId: "c33", tool: "cab_set_deadline", arguments: {} } }));
+on("response:33", () => send({ method: "turn/completed", params: { threadId: "thread-1", turn: { id: "turn-1", status: "completed" } } }));`,
+  );
+  const warn = t.mock.method(console, "warn", () => {});
+  const { hooks } = recordingHooks();
+  hooks.ask = () => {
+    throw new Error("secret-error-text");
+  };
+  hooks.native = () => {
+    throw new Error("secret-error-text");
+  };
+  assert.equal(await runtime.runTurn(input, hooks), "completed");
+  const replies = new Map(
+    fake
+      .received()
+      .filter((m) => m.method === undefined)
+      .map((m) => [m.id, m]),
+  );
+  assert.deepEqual(replies.get(31)?.result, {
+    contentItems: [
+      {
+        type: "inputText",
+        text: "Request refused. The call couldn't be completed; try again later.",
+      },
+    ],
+    success: false,
+  });
+  assert.ok(replies.get(32)?.error);
+  assert.deepEqual(replies.get(33)?.result, {
+    contentItems: [{ type: "inputText", text: "Deadline set." }],
+    success: true,
+  });
+  // Fixed warning only: no error text or arguments.
+  assert.deepEqual(
+    warn.mock.calls.map((c) => c.arguments),
+    [["cab-assistant: a cab tool call could not be handled"]],
+  );
+});
