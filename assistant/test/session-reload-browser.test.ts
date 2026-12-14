@@ -302,3 +302,84 @@ test("a sign-in made while a sign-out's reply is held stays signed in once that 
   assert.equal(sessionReads, 0);
   assert.equal(await page.getByLabel("Password").count(), 0);
 });
+
+test("a refused sign-in whose re-read fails shows the generic error, the password then signs in, and a later expiry shows the sign-in form", async (t, browser) => {
+  const f = await createFixture(t);
+  const web = await f.startWeb();
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  page.setDefaultTimeout(5000);
+  await pauseTimers(page);
+  await page.goto(`${web.origin}/login`);
+  await page.getByLabel("Password").waitFor();
+  let failNext = false;
+  let hold: ReturnType<typeof latch> | undefined;
+  const held = latch();
+  await page.route("**/api/session", async (route) => {
+    if (failNext) {
+      failNext = false;
+      return route.fulfill({ status: 503, json: {} });
+    }
+    if (!hold) return route.continue();
+    const response = await route.fetch();
+    held.release();
+    await hold.released;
+    await route.fulfill({ response });
+  });
+  failNext = true;
+  await page.getByLabel("Password").fill("not-the-password");
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await page
+    .getByRole("alert")
+    .getByText("Sign-in failed. Check the password and try again.")
+    .waitFor();
+  assert.equal(failNext, false);
+  await page.getByLabel("Password").fill(web.password);
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await page.locator("main.page h1").waitFor();
+  // Another tab signs out, so this tab's next call is refused and its re-read is held.
+  hold = latch();
+  const other = await context.newPage();
+  other.setDefaultTimeout(5000);
+  await other.goto(`${web.origin}/today`);
+  await other.getByRole("button", { name: "Sign out" }).click();
+  await other.getByLabel("Password").waitFor();
+  await page.getByRole("link", { name: "Threads" }).click();
+  await held.released;
+  // The earlier failed re-read no longer counts: the gate waits for this one.
+  await page.getByRole("status").getByText("Loading sign-in…").waitFor();
+  assert.equal(await page.getByText("Sign-in service unavailable.").count(), 0);
+  hold.release();
+  await page.getByText("Your session ended. Sign in to continue.").waitFor();
+  await page.getByLabel("Password").waitFor();
+});
+
+test("a refused sign-in whose re-read finds a new anonymous session lets the next submit sign in", async (t, browser) => {
+  const f = await createFixture(t);
+  const web = await f.startWeb();
+  const context = await browser.newContext();
+  const a = await context.newPage();
+  const b = await context.newPage();
+  a.setDefaultTimeout(5000);
+  b.setDefaultTimeout(5000);
+  await a.goto(`${web.origin}/login`);
+  await a.getByLabel("Password").waitFor();
+  // Another tab signs in and out, so the session this tab's form holds is gone.
+  await signIn(b, web, "/login");
+  await b.getByRole("button", { name: "Sign out" }).click();
+  await b.getByLabel("Password").waitFor();
+  let logins = 0;
+  a.on("request", (r) => {
+    if (r.url().endsWith("/api/login")) logins++;
+  });
+  await a.getByLabel("Password").fill("not-the-password");
+  await a.getByRole("button", { name: "Sign in", exact: true }).click();
+  await a
+    .getByRole("alert")
+    .getByText("Sign-in failed. Check the password and try again.")
+    .waitFor();
+  await a.getByLabel("Password").fill(web.password);
+  await a.getByRole("button", { name: "Sign in", exact: true }).click();
+  await a.locator("main.page h1").waitFor();
+  assert.equal(logins, 2);
+});
