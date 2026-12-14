@@ -798,7 +798,221 @@ test("on a narrow screen Back brings a row that moved into view, and goes to sea
   );
   await back();
   await list.waitFor();
-  await until(() =>
-    focused(list.getByRole("searchbox", { name: "Search threads" })),
+  const search = list.getByRole("searchbox", { name: "Search threads" });
+  await until(() => focused(search));
+  const field = await search.boundingBox();
+  // Within a pixel: scrolling into view may leave it a fraction above.
+  assert.ok(field && field.y >= -1 && field.y + field.height <= narrow.height);
+});
+
+/**
+ * Holds the answers to requests for `url`, which the service acts on at once: `took` settles
+ * once one was acted on, `release` lets the answers through and `done` settles once one was.
+ */
+async function holdAnswers(page: Page, url: string) {
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let taken = () => {};
+  const took = new Promise<void>((resolve) => {
+    taken = resolve;
+  });
+  let answered = () => {};
+  const done = new Promise<void>((resolve) => {
+    answered = resolve;
+  });
+  await page.route(url, async (route) => {
+    const response = await route.fetch();
+    taken();
+    await held;
+    await route.fulfill({ response }).catch(() => undefined);
+    answered();
+  });
+  return { took, release, done };
+}
+
+/** Counts `selector`'s matches every frame for `ms`, returning each distinct count seen. */
+function counts(page: Page, ms: number, selector: string) {
+  return page.evaluate(
+    ([ms, selector]) =>
+      new Promise<number[]>((resolve) => {
+        const seen = new Set<number>();
+        const started = performance.now();
+        const tick = () => {
+          seen.add(document.querySelectorAll(selector).length);
+          if (performance.now() - started < ms) requestAnimationFrame(tick);
+          else resolve([...seen]);
+        };
+        requestAnimationFrame(tick);
+      }),
+    [ms, selector] as const,
   );
+}
+
+test("a pin that failed names its thread as now shown, and a pin without an answer says so", async (t, browser) => {
+  const { f, web, page, list } = await workspace(t, browser, desktop, [
+    "Open the vault-7731-quartz door",
+  ]);
+  const alert = list.getByRole("alert");
+  await page.route("**/api/assistant/v1/threads/*/pin", (route) =>
+    route.fulfill({
+      status: 503,
+      contentType: "application/json",
+      body: JSON.stringify({
+        error: { code: "unavailable", message: "Failed." },
+      }),
+    }),
+  );
+  await list.getByRole("button", { name: /^Pin Open the vault/ }).click();
+  await until(
+    async () =>
+      !!(await alert.textContent())?.includes(
+        "Couldn't pin “Open the vault-7731",
+      ),
+  );
+  await expire(page);
+  await f.secret("7731-quartz");
+  await signInAgain(page, web);
+  await until(
+    async () =>
+      !!(await alert.textContent())?.includes(
+        "“Open the vault-[redacted] door”",
+      ),
+  );
+  assert.equal(
+    (await page.locator("body").innerText()).includes("7731"),
+    false,
+  );
+
+  // Offline, neither the pin nor a reread gets through.
+  await page.route("**/api/assistant/v1/**", (route) => route.abort());
+  await list.getByRole("button", { name: /^Pin Open the vault/ }).click();
+  await until(
+    async () =>
+      !!(await alert.textContent())?.includes("Couldn't confirm whether"),
+  );
+});
+
+test("a pin refused because the session ended claims nothing, and the new sign-in shows it unpinned", async (t, browser) => {
+  const { web, page, list } = await workspace(t, browser, desktop, [
+    "Renew the passport",
+  ]);
+  const pin = list.getByRole("button", {
+    name: "Pin Renew the passport",
+    exact: true,
+  });
+  await endSession(page);
+  const refused = page.waitForResponse((r) => r.url().endsWith("/pin"));
+  await pin.click();
+  assert.equal((await refused).status(), 401);
+  await page.getByLabel("Password").waitFor();
+  await signInAgain(page, web);
+  await until(async () => !(await pin.isDisabled()));
+  assert.equal(await pin.getAttribute("aria-pressed"), "false");
+  assert.equal(await list.getByRole("alert").count(), 0);
+});
+
+test("nothing is read while signed out, even after a late answer or going back to another thread", async (t, browser) => {
+  const f = await createFixture(t);
+  const web = await f.startWeb();
+  const b = await start(f, "Book the dentist");
+  const a = await start(f, "Plan the move");
+  const page = await browser.newPage({ viewport: desktop });
+  page.setDefaultTimeout(5000);
+  await signIn(page, web, `/threads/${b}`);
+  await heading(page, "Book the dentist").waitFor();
+  await threadList(page).getByRole("link", { name: "Plan the move" }).click();
+  await heading(page, "Plan the move").waitFor();
+  // The service takes a message and a pin now; their answers arrive once signed out.
+  const send = await holdAnswers(
+    page,
+    `**/api/assistant/v1/threads/${a}/messages`,
+  );
+  const pin = await holdAnswers(page, "**/api/assistant/v1/threads/*/pin");
+  await composer(page).fill("Pack the books first");
+  await page
+    .getByRole("region", { name: "Follow up" })
+    .getByRole("button", { name: "Send" })
+    .click();
+  await threadList(page)
+    .getByRole("button", { name: "Pin Plan the move", exact: true })
+    .click();
+  await Promise.all([send.took, pin.took]);
+  await expire(page);
+  const seen: string[] = [];
+  page.on("request", (request) => {
+    if (request.url().includes("/api/assistant/"))
+      seen.push(`${request.method()} ${new URL(request.url()).pathname}`);
+  });
+  send.release();
+  pin.release();
+  await Promise.all([send.done, pin.done]);
+  await page.waitForTimeout(500);
+  await page.goBack();
+  await until(() => new URL(page.url()).pathname === `/threads/${b}`);
+  // Longer than a poll.
+  await page.waitForTimeout(6000);
+  assert.deepEqual(seen, []);
+  await signInAgain(page, web);
+  await heading(page, "Book the dentist").waitFor();
+  await threadList(page)
+    .getByRole("list", { name: "Pinned" })
+    .getByRole("link", { name: "Plan the move" })
+    .waitFor();
+});
+
+test("a send answered after a new sign-in keeps the thread shown and its reading position", async (t, browser) => {
+  const { f, web, page, a } = await longThread(t, browser, true);
+  const send = await holdAnswers(
+    page,
+    `**/api/assistant/v1/threads/${a}/messages`,
+  );
+  await composer(page).fill("Pack the books first");
+  await page
+    .getByRole("region", { name: "Follow up" })
+    .getByRole("button", { name: "Send" })
+    .click();
+  await send.took;
+  await until(() => f.runtime.turns === 2);
+  f.runtime.reply(2, "Books packed.");
+  await reading(page).evaluate((element) => {
+    element.scrollTop = 700;
+  });
+  const key = `cab.assistant.reading.v1:${a}`;
+  const stored = () => page.evaluate((key) => sessionStorage.getItem(key), key);
+  await until(async () => (await stored()) === "700");
+  await expire(page);
+  await signInAgain(page, web);
+  await page.getByText("Books packed.").waitFor();
+  await until(
+    async () =>
+      Math.abs((await reading(page).evaluate((e) => e.scrollTop)) - 700) <= 1,
+  );
+  const shown = counts(page, 1500, ".thread-messages li");
+  send.release();
+  await send.done;
+  assert.equal((await shown).includes(0), false);
+  assert.equal(await stored(), "700");
+});
+
+test("a pin answered after the query changed leaves the new results shown", async (t, browser) => {
+  const { page, list } = await workspace(t, browser, desktop, [
+    "Book the dentist",
+    "Book the dental hygienist",
+  ]);
+  const search = list.getByRole("searchbox", { name: "Search threads" });
+  const results = list.getByRole("list", { name: "Results" });
+  await search.fill("dent");
+  await results.getByRole("link", { name: "Book the dentist" }).waitFor();
+  const pin = await holdAnswers(page, "**/api/assistant/v1/threads/*/pin");
+  await results
+    .getByRole("button", { name: "Pin Book the dentist", exact: true })
+    .click();
+  await search.fill("denti");
+  await until(async () => (await results.getByRole("listitem").count()) === 1);
+  const shown = counts(page, 1500, "nav.thread-list a[data-thread-row]");
+  pin.release();
+  await pin.done;
+  assert.deepEqual(await shown, [1]);
 });

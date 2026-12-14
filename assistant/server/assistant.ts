@@ -771,7 +771,7 @@ export class Assistant {
       .flatMap((thread) => {
         let excerpt: string | null = null;
         for (const message of thread.messages) {
-          excerpt = message.text && excerptOf(message.text, needle);
+          excerpt = message.text ? excerptOf(message.text, needle) : null;
           if (excerpt) break;
         }
         if (!excerpt && !fold(thread.title).text.includes(needle)) return [];
@@ -1235,7 +1235,6 @@ function decision(
   };
 }
 
-/** A snooze's end: null ends it; a set one must be later than now. */
 function newestFirst(
   a: { updatedAt: number; threadId: string },
   b: { updatedAt: number; threadId: string },
@@ -1292,6 +1291,7 @@ function excerptOf(text: string, needle: string): string | null {
   return folded.chars.slice(from, from + assistantSearchExcerptLimit).join("");
 }
 
+/** A snooze's end: null ends it; a set one must be later than now. */
 function snoozeEnd(request: { until: number | null }, now: number) {
   if (request.until !== null && request.until <= now)
     throw new ApiError(400, "invalid-input");

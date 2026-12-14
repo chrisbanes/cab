@@ -90,7 +90,6 @@ export function ThreadList({
     },
     [client],
   );
-  const inbox = useResource(`${generation}:inbox`, loader);
 
   const [query, setQuery] = useState("");
   const q = query.trim();
@@ -108,11 +107,19 @@ export function ThreadList({
     },
     [client, sent],
   );
-  const found = useResource(
-    sent ? `${generation}:search:${sent}` : null,
-    searchLoader,
-  );
-  const searching = q === sent && !tooLong ? found : null;
+  // Signed out, the scopes are held, so nothing new is read until signed in again.
+  const held = useRef<{ inbox: string | null; search: string | null }>({
+    inbox: null,
+    search: null,
+  });
+  if (signedIn)
+    held.current = {
+      inbox: `${generation}:inbox`,
+      search: sent ? `${generation}:search:${sent}` : null,
+    };
+  const inbox = useResource(held.current.inbox, loader);
+  const found = useResource(held.current.search, searchLoader);
+  const searching = q === sent ? found : null;
 
   // A poll skips a read still in flight, so a slow search is never cut short.
   const { poll: pollInbox } = inbox;
@@ -127,10 +134,22 @@ export function ThreadList({
     const timer = setInterval(reread, pollMs);
     return () => clearInterval(timer);
   }, [reread, signedIn]);
-  const firstVisit = useRef(visit);
+  // What an answer that arrives later reads: the scope shown then, never the one it started in.
+  const current = {
+    reread,
+    refreshInbox: inbox.refresh,
+    refreshSearch: found.refresh,
+    searchable,
+    signedIn,
+  };
+  const latest = useRef(current);
+  latest.current = current;
+  const lastVisit = useRef(visit);
   useEffect(() => {
-    if (visit !== firstVisit.current && signedIn) reread();
-  }, [visit, reread, signedIn]);
+    if (visit === lastVisit.current) return;
+    lastVisit.current = visit;
+    if (latest.current.signedIn) latest.current.reread();
+  }, [visit]);
 
   // A pin's answer stands over any read that started before it, in the Inbox and in results.
   const [receipts, setReceipts] = useState<
@@ -145,12 +164,16 @@ export function ThreadList({
     });
   // Each thread's pin is pending from its request until the reread that shows its outcome.
   const [pinning, setPinning] = useState<ReadonlySet<string>>(new Set());
-  const [pinError, setPinError] = useState<string | null>(null);
+  // The failed pin's thread, not its title: a later sign-in may withhold the title.
+  const [pinError, setPinError] = useState<{
+    threadId: string;
+    pin: boolean;
+    unknown: boolean;
+  } | null>(null);
   const togglePin = async (row: ListRow["row"]) => {
     const pin = row.pinnedAt === null;
     setPinning((current) => new Set(current).add(row.threadId));
     setPinError(null);
-    let signedOut = false;
     try {
       const { pinnedAt } = await client.setPin(
         row.threadId,
@@ -162,15 +185,21 @@ export function ThreadList({
       );
     } catch (error) {
       const code = error instanceof ClientError ? error.code : null;
-      signedOut = code === "unauthenticated";
-      // An unknown outcome, or one refused for sign-in after it may have applied, is
-      // unconfirmed: the next read shows whether it did.
-      if (!signedOut && code !== "command-outcome-unknown")
-        setPinError(`Couldn't ${pin ? "pin" : "unpin"} “${row.title}”.`);
+      // One refused for sign-in is unconfirmed: the new sign-in reads whether it applied.
+      if (code !== "unauthenticated")
+        setPinError({
+          threadId: row.threadId,
+          pin,
+          unknown: code === "command-outcome-unknown",
+        });
     }
     // Signed out, the new sign-in reads again.
-    if (!signedOut)
-      await Promise.all([inbox.refresh(), searchable && found.refresh()]);
+    const now = latest.current;
+    if (now.signedIn)
+      await Promise.all([
+        now.refreshInbox(),
+        now.searchable && now.refreshSearch(),
+      ]);
     setPinning((current) => {
       const next = new Set(current);
       next.delete(row.threadId);
@@ -194,7 +223,7 @@ export function ThreadList({
         event.altKey ||
         event.defaultPrevented ||
         typing(event.target) ||
-        !search.current?.checkVisibility()
+        !search.current?.checkVisibility({ visibilityProperty: true })
       )
         return;
       event.preventDefault();
@@ -226,7 +255,7 @@ export function ThreadList({
   };
 
   const item = ({ row, excerpt, parentPath }: ListRow) => {
-    const pinned = row.pinnedAt !== null;
+    const isPinned = row.pinnedAt !== null;
     return (
       <InboxRow
         key={row.threadId}
@@ -247,13 +276,17 @@ export function ThreadList({
           type="button"
           variant="secondary"
           className="thread-pin"
-          aria-pressed={pinned}
-          aria-label={`${pinned ? "Unpin" : "Pin"} ${row.title}`}
-          title={pinned ? "Unpin" : "Pin"}
+          aria-pressed={isPinned}
+          aria-label={`${isPinned ? "Unpin" : "Pin"} ${row.title}`}
+          title={isPinned ? "Unpin" : "Pin"}
           disabled={pinning.has(row.threadId)}
           onClick={() => void togglePin(row)}
         >
-          {pinned ? <PinOff aria-hidden="true" /> : <Pin aria-hidden="true" />}
+          {isPinned ? (
+            <PinOff aria-hidden="true" />
+          ) : (
+            <Pin aria-hidden="true" />
+          )}
         </Button>
       </InboxRow>
     );
@@ -269,6 +302,14 @@ export function ThreadList({
     );
 
   const Heading = heading;
+  // The title as now shown; a thread no longer listed is named without it.
+  const failed =
+    pinError &&
+    [
+      ...(inbox.state.data?.rows ?? []),
+      ...(found.state.data?.results ?? []),
+    ].find((row) => row.threadId === pinError.threadId);
+  const failedName = failed ? ` “${failed.title}”` : " the thread";
   let body: ReactNode;
   if (tooLong)
     body = (
@@ -325,11 +366,11 @@ export function ThreadList({
           rows
             .filter((row) => row.pinnedAt !== null)
             .sort((a, b) => (b.pinnedAt ?? 0) - (a.pinnedAt ?? 0))
-            .map((row) => flat(row)),
+            .map(flat),
         )}
         {section(
           "Recent",
-          rows.filter((row) => row.pinnedAt === null).map((row) => flat(row)),
+          rows.filter((row) => row.pinnedAt === null).map(flat),
         )}
       </>
     );
@@ -348,7 +389,9 @@ export function ThreadList({
         if (link?.dataset.threadRow) onOpen(link.dataset.threadRow);
       }}
     >
-      <Heading className="page-heading">Threads</Heading>
+      <Heading className="page-heading" tabIndex={-1}>
+        Threads
+      </Heading>
       <input
         ref={search}
         type="search"
@@ -365,7 +408,9 @@ export function ThreadList({
       />
       {pinError && (
         <Alert variant="destructive" role="alert">
-          {pinError}
+          {pinError.unknown
+            ? `Couldn't confirm whether${failedName} was ${pinError.pin ? "pinned" : "unpinned"}.`
+            : `Couldn't ${pinError.pin ? "pin" : "unpin"}${failedName}.`}
         </Alert>
       )}
       {body}

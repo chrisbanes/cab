@@ -91,11 +91,18 @@ export function ThreadView({
     },
     [client, threadId],
   );
-  const { state, refresh, poll } = useResource(
-    `${generation}:${threadId}`,
-    loader,
-  );
-  const attention = useCommand(() => void refresh());
+  // Signed out, the scope is held, so nothing new is read until signed in again; a thread
+  // first opened then is read once signed in.
+  const scope = useRef<string | null>(null);
+  if (signedIn) scope.current = `${generation}:${threadId}`;
+  const { state, refresh, poll } = useResource(scope.current, loader);
+  // An answer that arrives later rereads the scope shown then, never the one it started in.
+  const latest = useRef({ refresh, signedIn });
+  latest.current = { refresh, signedIn };
+  const reread = useCallback(() => {
+    if (latest.current.signedIn) void latest.current.refresh();
+  }, []);
+  const attention = useCommand(reread);
   const [patches, setPatches] = useState<
     { confirmed: number; patch: ContextPatch }[]
   >([]);
@@ -178,7 +185,7 @@ export function ThreadView({
         client={client}
         session={session}
         threadId={threadId}
-        onStarted={() => void refresh()}
+        onStarted={reread}
       />
     </section>
   );
@@ -372,10 +379,10 @@ export function ThreadView({
                   client={client}
                   session={session}
                   highlighted={d.id === decision}
-                  onSnoozed={() => void refresh()}
+                  onSnoozed={reread}
                   onSettled={(settled) => {
                     setFocusTarget({ id: settled.id, from: d.revision });
-                    void refresh();
+                    reread();
                   }}
                 />
               </li>
@@ -392,7 +399,7 @@ export function ThreadView({
             const confirmed = reads.current;
             setPatches((current) => [...current, { confirmed, patch }]);
           }
-          void refresh();
+          reread();
         }}
       />
     </>

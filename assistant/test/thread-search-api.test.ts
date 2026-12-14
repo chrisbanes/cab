@@ -130,7 +130,7 @@ test("search ignores case as whole words lower it, final sigma included", async 
   );
 });
 
-test("search covers archived threads and returns at most 50 results", async (t) => {
+test("search covers archived and snoozed threads and returns at most 50 results", async (t) => {
   const s = await setup(t);
   const ids: string[] = [];
   for (let i = 0; i < 52; i++) ids.push(await s.start(`Errand ${i}`));
@@ -138,11 +138,26 @@ test("search covers archived threads and returns at most 50 results", async (t) 
     commandId: randomUUID(),
   });
   assert.equal(archived.status, 200);
+  const snoozed = await s.client.post(`${api}/threads/${ids[50]}/snooze`, {
+    commandId: randomUUID(),
+    until: Date.parse("2027-01-01T09:00:00Z"),
+  });
+  assert.equal(snoozed.status, 200);
   const results = await s.search("errand");
   assert.equal(results.length, 50);
   assert.deepEqual(
     results.map((r) => r.threadId),
     ids.slice(2).reverse(),
+  );
+});
+
+test("a thread matched only by its shown title has no excerpt, even when its last reply is empty", async (t) => {
+  const s = await setup(t);
+  // A first line over 120 characters is shown cut, ending in an ellipsis no message holds.
+  const id = await s.start("word ".repeat(40).trim(), "");
+  assert.deepEqual(
+    (await s.search("…")).map((r) => [r.threadId, r.excerpt]),
+    [[id, null]],
   );
 });
 

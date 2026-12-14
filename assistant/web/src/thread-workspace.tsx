@@ -104,11 +104,11 @@ export function ThreadWorkspace({
       `a[data-thread-row="${from.threadId}"]`,
     );
     // A row that moved meanwhile is brought into view; one that is gone leaves search.
-    row?.scrollIntoView({ block: "nearest" });
-    (
+    const target =
       row ??
-      document.querySelector<HTMLElement>(".thread-list input[type=search]")
-    )?.focus({ preventScroll: true });
+      document.querySelector<HTMLElement>(".thread-list input[type=search]");
+    target?.scrollIntoView({ block: "nearest" });
+    target?.focus({ preventScroll: true });
   }, [threadId, narrow]);
 
   // A thread's position is saved only once it was restored, so the scroll a switch causes is
