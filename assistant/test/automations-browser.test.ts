@@ -102,6 +102,11 @@ test("a watch is created from its thread, then edited, paused, resumed and remov
   await dialog
     .getByText("Its runs and their messages in the home thread are kept")
     .waitFor();
+  await dialog
+    .getByText(
+      "A run already handed to the agent can still finish and add its reply to the home thread",
+    )
+    .waitFor();
   assert.equal(
     await page.evaluate(() => document.activeElement?.textContent),
     "Keep watch",
@@ -269,7 +274,185 @@ test("a schedule edit sends only what was typed, even after a poll changed the s
   );
 });
 
-test("an instruction typed but not saved survives pausing the watch", async (t, browser) => {
+test("an edit started before the watch changed elsewhere is refused on save and keeps its typed text", async (t, browser) => {
+  const { f, web, page } = await signedInPage(t, browser);
+  const home = await start(f, "Watch the backups");
+  const { response } = await f.service.watches.create(
+    {
+      commandId: randomUUID(),
+      homeThreadId: home,
+      instruction: "Check the backups",
+      intervalMinutes: 60,
+    },
+    f.service.access(),
+    () => {},
+  );
+  const id = response.watch.id;
+  await page.clock.install();
+  await page.goto(`${web.origin}/automations/${id}`);
+  const instruction = page.getByLabel("Instruction");
+  await instruction.fill("Check the backups and restore one");
+  await f.service.watches.update(
+    id,
+    {
+      commandId: randomUUID(),
+      revision: response.watch.revision,
+      instruction: "Check the nightly backups",
+    },
+    f.service.access(),
+    () => {},
+  );
+  await page.clock.runFor(5000);
+  await page
+    .getByRole("region", { name: "Watch" })
+    .getByText("Check the nightly backups")
+    .waitFor();
+  await page.getByRole("button", { name: "Save" }).click();
+  await page.getByText("Couldn't save. It changed meanwhile").waitFor();
+  assert.equal(
+    await instruction.inputValue(),
+    "Check the backups and restore one",
+  );
+  const stored = () =>
+    (
+      f.db.prepare("SELECT instruction FROM watches").get() as {
+        instruction: string;
+      }
+    ).instruction;
+  assert.equal(stored(), "Check the nightly backups");
+  // Seen the latest, a second Save overwrites it on purpose.
+  await page.getByRole("button", { name: "Save" }).click();
+  await until(() => stored() === "Check the backups and restore one");
+});
+
+test("a save refused after a poll landed while it was sent pins the draft to the refusal's read", async (t, browser) => {
+  const { f, web, page } = await signedInPage(t, browser);
+  const home = await start(f, "Watch the renewals");
+  const { response } = await f.service.watches.create(
+    {
+      commandId: randomUUID(),
+      homeThreadId: home,
+      instruction: "Check the renewals",
+      intervalMinutes: 60,
+    },
+    f.service.access(),
+    () => {},
+  );
+  const id = response.watch.id;
+  await page.clock.install();
+  await page.goto(`${web.origin}/automations/${id}`);
+  const instruction = page.getByLabel("Instruction");
+  await instruction.fill("Check the renewals due this week");
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let arrived = () => {};
+  const sent = new Promise<void>((resolve) => {
+    arrived = resolve;
+  });
+  let hold = true;
+  await page.route(`**/api/assistant/v1/watches/${id}`, async (route) => {
+    if (route.request().method() !== "POST" || !hold) return route.continue();
+    hold = false;
+    arrived();
+    await held;
+    await route.continue();
+  });
+  await page.getByRole("button", { name: "Save" }).click();
+  await sent;
+  // A poll lands while the save waits; the watch then changes elsewhere.
+  const polled = page.waitForResponse(
+    (r) => r.url().endsWith(`/watches/${id}`) && r.request().method() === "GET",
+  );
+  await page.clock.runFor(5000);
+  await polled;
+  await f.service.watches.update(
+    id,
+    {
+      commandId: randomUUID(),
+      revision: response.watch.revision,
+      instruction: "Check the overdue renewals",
+    },
+    f.service.access(),
+    () => {},
+  );
+  release();
+  await page.getByText("Couldn't save. It changed meanwhile").waitFor();
+  await page
+    .getByRole("region", { name: "Watch" })
+    .getByText("Check the overdue renewals")
+    .waitFor();
+  const stored = () =>
+    (
+      f.db.prepare("SELECT instruction FROM watches").get() as {
+        instruction: string;
+      }
+    ).instruction;
+  await page.getByRole("button", { name: "Save" }).click();
+  await until(() => stored() === "Check the renewals due this week");
+});
+
+test("a pause replayed after a change made elsewhere leaves a typed edit to be refused on save", async (t, browser) => {
+  const { f, web, page } = await signedInPage(t, browser);
+  const home = await start(f, "Watch the invoices");
+  const { response } = await f.service.watches.create(
+    {
+      commandId: randomUUID(),
+      homeThreadId: home,
+      instruction: "Check the invoices",
+      intervalMinutes: 60,
+    },
+    f.service.access(),
+    () => {},
+  );
+  const id = response.watch.id;
+  await page.goto(`${web.origin}/automations/${id}`);
+  const instruction = page.getByLabel("Instruction");
+  await instruction.fill("Check the invoices and chase late ones");
+  // The pause is applied, but its answer is lost.
+  let lose = true;
+  await page.route(`**/api/assistant/v1/watches/${id}`, async (route) => {
+    if (route.request().method() !== "POST" || !lose) return route.continue();
+    lose = false;
+    await route.fetch();
+    await route.abort();
+  });
+  await page.getByRole("button", { name: "Pause" }).click();
+  await page.getByRole("button", { name: "Retry" }).waitFor();
+  const paused = await f.service.watches.read(id, f.service.access());
+  await f.service.watches.update(
+    id,
+    {
+      commandId: randomUUID(),
+      revision: paused.watch.revision,
+      instruction: "Check the overdue invoices",
+    },
+    f.service.access(),
+    () => {},
+  );
+  await page.getByRole("button", { name: "Retry" }).click();
+  await page
+    .getByRole("region", { name: "Watch" })
+    .getByText("Check the overdue invoices")
+    .waitFor();
+  await page.getByRole("button", { name: "Save" }).click();
+  await page.getByText("Couldn't save. It changed meanwhile").waitFor();
+  assert.equal(
+    await instruction.inputValue(),
+    "Check the invoices and chase late ones",
+  );
+  assert.equal(
+    (
+      f.db.prepare("SELECT instruction FROM watches").get() as {
+        instruction: string;
+      }
+    ).instruction,
+    "Check the overdue invoices",
+  );
+});
+
+test("an instruction typed but not saved survives pausing the watch and then saves", async (t, browser) => {
   const { f, web, page } = await signedInPage(t, browser);
   const home = await start(f, "Watch the newsletter");
   const { response } = await f.service.watches.create(
@@ -295,6 +478,13 @@ test("an instruction typed but not saved survives pausing the watch", async (t, 
     await instruction.inputValue(),
     "Check the newsletter queue and bounces",
   );
+  // The operator's own pause doesn't make the draft stale.
+  await page.getByRole("button", { name: "Save" }).click();
+  await page
+    .getByRole("region", { name: "Watch" })
+    .getByText("Check the newsletter queue and bounces")
+    .waitFor();
+  assert.equal(await page.getByText("It changed meanwhile").count(), 0);
 });
 
 test("a watch whose instruction can't be shown keeps it on a schedule edit and takes a typed replacement", async (t, browser) => {
@@ -390,6 +580,57 @@ test("a home thread with a persistent watch gap shows it on its Inbox row, linke
     `/automations/${response.watch.id}`,
   );
   await page.getByText("This watch hasn't succeeded since").waitFor();
+});
+
+test("an archived thread a watch gap brought back to the Inbox offers Archive, which hides it again", async (t, browser) => {
+  const { f, web, page } = await signedInPage(t, browser);
+  const home = await start(f, "Watch the certificates");
+  await start(f, "Another subject");
+  await until(() => f.runtime.turns === 2);
+  f.runtime.reply(1, "Watching.");
+  f.runtime.reply(2, "Noted.");
+  await f.service.watches.create(
+    {
+      commandId: randomUUID(),
+      homeThreadId: home,
+      instruction: "Check the certificates",
+      intervalMinutes: 60,
+    },
+    f.service.access(),
+    () => {},
+  );
+  await f.service.assistant.threadCommand(
+    home,
+    "archive",
+    { commandId: randomUUID() },
+    f.service.access(),
+    () => {},
+  );
+  // A persistent gap that began after the archive returns the thread to the Inbox.
+  const { archivedAt } = f.db
+    .prepare("SELECT archivedAt FROM threads WHERE id = ?")
+    .get(home) as { archivedAt: number };
+  f.db.prepare("UPDATE watches SET gapSince = ?").run(archivedAt + 1);
+  await until(() => Date.now() > archivedAt + 1);
+  await page.goto(`${web.origin}/threads/${home}`);
+  const row = page
+    .getByRole("list", { name: "Recent" })
+    .getByRole("listitem")
+    .filter({ hasText: "Watch the certificates" });
+  await row.waitFor();
+  const attention = page.getByRole("region", { name: "Thread attention" });
+  await attention.getByRole("button", { name: "Restore" }).waitFor();
+  const archive = attention.getByRole("button", { name: "Archive" });
+  await archive.click();
+  await archive.waitFor({ state: "detached" });
+  await attention.getByRole("button", { name: "Restore" }).waitFor();
+  await page.getByRole("link", { name: "Threads" }).click();
+  await page
+    .getByRole("list", { name: "Recent" })
+    .getByRole("listitem")
+    .filter({ hasText: "Another subject" })
+    .waitFor();
+  await row.waitFor({ state: "detached" });
 });
 
 test("a thread names its watch runs apart from its requests, and a request link added there binds to its own latest request", async (t, browser) => {

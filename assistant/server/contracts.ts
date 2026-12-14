@@ -134,6 +134,9 @@ const contextEntrySchema = z
   .object({ threadId: uuid, lifetime: assistantContextLifetimeSchema })
   .strict();
 
+/** A watch's persistent gap: which watch, and since when. */
+const watchGapSchema = z.object({ watchId: uuid, since: timestamp }).strict();
+
 export const assistantThreadSchema = z
   .object({
     id: uuid,
@@ -145,6 +148,8 @@ export const assistantThreadSchema = z
     snoozedUntil: timestamp.nullable(),
     /** When the operator pinned the thread; null when it is not pinned. */
     pinnedAt: timestamp.nullable(),
+    /** Present while a watch homed here has a persistent gap: that watch and when it began. */
+    watchGap: watchGapSchema.optional(),
     messages: z.array(assistantMessageSchema),
     /** Every decision the thread's tasks asked, oldest first, including disposed ones. */
     decisions: z.array(assistantDecisionSchema),
@@ -210,7 +215,7 @@ const inboxRow = {
   pinnedAt: timestamp.nullable(),
   openDecisions: z.number().int().nonnegative(),
   /** Present while a watch homed here has a persistent gap: which, and since when. */
-  watchGap: z.object({ watchId: uuid, since: timestamp }).strict().optional(),
+  watchGap: watchGapSchema.optional(),
 };
 
 /** One Inbox row per thread, newest activity first. */

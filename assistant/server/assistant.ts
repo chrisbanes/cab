@@ -625,6 +625,8 @@ export class Assistant {
         }
       | undefined;
     if (!thread) throw new ApiError(404, "not-found");
+    // Read with the thread row, before any await, so archivedAt and the gap are one moment.
+    const watchGap = this.options.watchGaps?.().get(threadId);
     const stored = this.db
       .prepare(
         "SELECT id, author, text, createdAt, taskId, runId FROM messages WHERE threadId = ? ORDER BY sequence",
@@ -706,6 +708,7 @@ export class Assistant {
       apiVersion: assistantApiVersion,
       thread: {
         ...thread,
+        ...(watchGap ? { watchGap } : {}),
         snoozedUntil: snoozing(thread.snoozedUntil, clock.now)
           ? thread.snoozedUntil
           : null,

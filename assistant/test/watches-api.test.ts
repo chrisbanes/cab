@@ -441,6 +441,10 @@ test("a persistent gap returns an archived home thread to the Inbox once, a snoo
   const row = (await s.inbox()).find((r) => r.threadId === home);
   assert.deepEqual(row?.watchGap, { watchId: watch.id, since: s.now });
   assert.equal(row?.updatedAt, s.now);
+  assert.deepEqual((await s.readThread(home)).watchGap, {
+    watchId: watch.id,
+    since: s.now,
+  });
 
   // A snooze still hides it; when the snooze ends it is back while the gap holds.
   assert.equal(
@@ -466,6 +470,7 @@ test("a persistent gap returns an archived home thread to the Inbox once, a snoo
   await untilTaskWorkSettles(s.f, taskId);
   const cleared = await s.watch(watch.id);
   assert.equal(cleared.gap, null);
+  assert.equal("watchGap" in (await s.readThread(home)), false);
   assert.deepEqual(outcomes(cleared), [
     "quiet",
     "failed",

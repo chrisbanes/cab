@@ -302,6 +302,19 @@ export function ThreadView({
           </p>
         )}
         <div className="thread-attention-actions">
+          {/* A watch gap brought this archived thread back to the Inbox; archiving hides it again. */}
+          {thread.archivedAt !== null &&
+            thread.watchGap &&
+            thread.watchGap.since > thread.archivedAt && (
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={attention.busy}
+                onClick={() => archive("archive")}
+              >
+                Archive
+              </Button>
+            )}
           <Button
             type="button"
             variant="secondary"

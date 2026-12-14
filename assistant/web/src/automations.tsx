@@ -477,12 +477,23 @@ export function WatchDetail({
     const timer = setInterval(() => void poll(), pollMs);
     return () => clearInterval(timer);
   }, [poll]);
-  const command = useCommand(() => void refresh());
+  const command = useCommand(refresh);
   // Bumped only when the operator's own save succeeds, so the form keeps typed text otherwise.
   const [saves, setSaves] = useState(0);
+  // The revision the draft was started from, so a save never overwrites a change made since.
+  const [base, setBase] = useState<number | null>(null);
+  // After a refused save, the next read pins the draft to the revision it shows.
+  const [pinAfter, setPinAfter] = useState<typeof state.data>(null);
+  // The latest shown read, so a refused save pins after the read that follows it, not a poll's.
+  const shown = useRef(state.data);
+  shown.current = state.data;
   const confirm = useRef<HTMLDialogElement>(null);
   const removeButton = useRef<HTMLButtonElement>(null);
   const watch = state.data?.watch;
+  if (pinAfter && watch && state.data !== pinAfter) {
+    setPinAfter(null);
+    setBase(watch.revision);
+  }
   if (!watch)
     return (
       <ResourceStatus
@@ -493,23 +504,23 @@ export function WatchDetail({
     );
   const status = stateLabels[watch.state];
   const removed = watch.state === "removed";
-  const update = (
-    change: {
-      instruction?: string;
-      intervalMinutes?: number;
-      state?: "active" | "paused";
-    },
-    failure: string,
-  ) =>
-    command.run(
-      (commandId) =>
-        client.updateWatch(
-          watch.id,
-          { commandId, revision: watch.revision, ...change },
-          session.csrfToken,
-        ),
-      failure,
-    );
+  const update = (change: { state: "active" | "paused" }, failure: string) =>
+    command.run(async (commandId) => {
+      const sent = watch.revision;
+      const saved = await client.updateWatch(
+        watch.id,
+        { commandId, revision: sent, ...change },
+        session.csrfToken,
+      );
+      // The operator's own pause or resume doesn't make their draft stale, unless a replay's
+      // answer also carries a change made elsewhere: then Save is refused and pins instead.
+      setBase((prior) =>
+        prior === sent && saved.watch.revision === sent + 1
+          ? saved.watch.revision
+          : prior,
+      );
+      return saved;
+    }, failure);
   return (
     <>
       {state.error && (
@@ -559,15 +570,24 @@ export function WatchDetail({
             key={saves}
             watch={watch}
             busy={command.busy}
+            onEdit={() => setBase((prior) => prior ?? watch.revision)}
             onSave={(change) =>
               command.run(async (commandId) => {
-                const saved = await client.updateWatch(
-                  watch.id,
-                  { commandId, revision: watch.revision, ...change },
-                  session.csrfToken,
-                );
-                setSaves((n) => n + 1);
-                return saved;
+                try {
+                  const saved = await client.updateWatch(
+                    watch.id,
+                    { commandId, revision: base ?? watch.revision, ...change },
+                    session.csrfToken,
+                  );
+                  setSaves((n) => n + 1);
+                  setBase(null);
+                  return saved;
+                } catch (error) {
+                  // The notice shows the latest; a second Save then overwrites only that.
+                  if (error instanceof ClientError && error.code === "conflict")
+                    setPinAfter(shown.current);
+                  throw error;
+                }
               }, "Couldn't save.")
             }
           />
@@ -603,9 +623,10 @@ export function WatchDetail({
           >
             <h2 id="watch-confirm-title">Remove this watch?</h2>
             <p id="watch-confirm-body" className="body">
-              It will never run again, and a pending run is cancelled. Its runs
-              and their messages in the home thread are kept. To stop it for a
-              while instead, pause it.
+              It will never run again, and a pending run is cancelled. A run
+              already handed to the agent can still finish and add its reply to
+              the home thread. Its runs and their messages in the home thread
+              are kept. To stop it for a while instead, pause it.
             </p>
             <div className="decision-actions">
               <Button
@@ -745,10 +766,12 @@ function watchEditChange(
 function WatchEdit({
   watch,
   busy,
+  onEdit,
   onSave,
 }: {
   watch: AssistantWatchDetail;
   busy: boolean;
+  onEdit: () => void;
   onSave: (change: { instruction?: string; intervalMinutes?: number }) => void;
 }) {
   const [edited, setEdited] = useState<WatchEdited>({});
@@ -770,7 +793,8 @@ function WatchEdit({
         }
         disabled={busy}
         withheld={withheld}
-        onChange={(fields) =>
+        onChange={(fields) => {
+          onEdit();
           setEdited((prior) => ({
             ...prior,
             ...(fields.instruction !==
@@ -781,8 +805,8 @@ function WatchEdit({
             (prior.intervalMinutes ?? String(watch.intervalMinutes))
               ? { intervalMinutes: fields.intervalMinutes }
               : {}),
-          }))
-        }
+          }));
+        }}
       />
       <div className="decision-actions">
         <Button type="submit" disabled={busy || !changed}>
