@@ -144,9 +144,11 @@ test("the service still refuses to send a response field the contract does not n
 
 test("every response schema the web app parses has a lenient form", () => {
   const schemas = Object.entries(contracts)
-    .filter(([name]) => /ResponseSchema$|^apiErrorSchema$/.test(name))
+    .filter(([name]) =>
+      /ResponseSchema$|^apiErrorSchema$|^sessionSchema$/.test(name),
+    )
     .map(([, schema]) => schema as z.ZodType);
-  assert.ok(schemas.length >= 11);
+  assert.ok(schemas.length >= 12);
   for (const schema of schemas) assert.doesNotThrow(() => lenient(schema));
 });
 
@@ -225,6 +227,21 @@ test("the service still refuses to send an answer entry with a field the contrac
     questionAnswersSchema.safeParse({
       choice: { optionIds: [], text: "", futureField: 1 },
     }).success,
+    false,
+  );
+});
+
+test("the web app's session parsing ignores fields it does not know and still refuses a session without a token", () => {
+  const session = lenient(contracts.sessionSchema);
+  const known = { authenticated: true, csrfToken: "a".repeat(43) };
+  assert.deepEqual(session.parse({ ...known, futureField: 1 }), known);
+  assert.equal(session.safeParse({ authenticated: true }).success, false);
+  assert.equal(
+    session.safeParse({ ...known, csrfToken: "short" }).success,
+    false,
+  );
+  assert.equal(
+    contracts.sessionSchema.safeParse({ ...known, futureField: 1 }).success,
     false,
   );
 });
