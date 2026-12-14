@@ -1779,6 +1779,17 @@ for (const at of ["/usr/local", "/System/Library/Caches"])
       assert.equal(holds(prospect(root), inside), true, root);
   });
 
+test("directories whose stat numbers exceed 2^53 keep distinct ids", (t) => {
+  if (process.platform !== "darwin") {
+    t.skip("macOS volume roots are needed");
+    return;
+  }
+  assert.notEqual(
+    prospect("/System").ids.at(-1),
+    prospect("/System/Volumes/Data").ids.at(-1),
+  );
+});
+
 test("a quoted thread's older messages past the 64 KiB bound are counted but never read", async (t) => {
   const f = await createFixture(t);
   const notes = await thread(f, "Notes 1");

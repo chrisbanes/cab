@@ -103,8 +103,8 @@ function* prospecting(path: string): Generator<FsCall, Prospect, unknown> {
   const ids: string[] = [];
   for (let dir = real; ; dir = dirname(dir)) {
     const { dev, ino } = (yield { call: "stat", path: dir }) as {
-      dev: number;
-      ino: number;
+      dev: bigint;
+      ino: bigint;
     };
     ids.unshift(`${dev}:${ino}`);
     if (dirname(dir) === dir) break;
@@ -141,8 +141,8 @@ function* prospecting(path: string): Generator<FsCall, Prospect, unknown> {
 const dataVolume = "/System/Volumes/Data";
 
 interface Ids {
-  dev: number;
-  ino: number;
+  dev: bigint;
+  ino: bigint;
 }
 
 /** One filesystem call `prospecting` needs; a driver performs it, sync or async. */
@@ -151,8 +151,17 @@ interface FsCall {
   path: string;
 }
 
-const syncCalls = { realpath: realpathSync, lstat: lstatSync, stat: statSync };
-const asyncCalls = { realpath, lstat, stat };
+// Identities are bigint: numbers lose precision above 2^53, so distinct directories could share one.
+const syncCalls = {
+  realpath: realpathSync,
+  lstat: lstatSync,
+  stat: (path: string) => statSync(path, { bigint: true }),
+};
+const asyncCalls = {
+  realpath,
+  lstat,
+  stat: (path: string) => stat(path, { bigint: true }),
+};
 
 /** `prospecting` driven with synchronous calls, for the checks made before a turn. Exported for `scripts/wiki-paths`. */
 export function prospect(path: string): Prospect {
