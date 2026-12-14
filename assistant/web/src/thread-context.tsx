@@ -115,7 +115,6 @@ export function ThreadContext({
     unconfirmed || !moved ? notice : "A new request started. Choose again.";
   const picker = useRef<HTMLSelectElement>(null);
   const add = useRef<HTMLButtonElement>(null);
-  const list = useRef<HTMLUListElement>(null);
   const removes = useRef(new Map<string, HTMLButtonElement>());
   // The rows as shown when Remove was clicked, so a Retry finds the removed row's neighbours
   // even after a poll dropped it.
@@ -185,17 +184,10 @@ export function ThreadContext({
   useEffect(() => {
     if (!removed || frozen) return;
     setRemoved(null);
-    // Focus moves only when it was lost with the row (on the removed row, detached or on the
-    // page), never from wherever else the operator went meanwhile, another row included.
+    // Focus moves only when it was lost (with the removed row, or to the page), never from
+    // wherever the operator went meanwhile, another row included.
     const active = document.activeElement;
-    const row = removes.current.get(removed)?.closest("li");
-    if (
-      active &&
-      active !== document.body &&
-      active.isConnected &&
-      !row?.contains(active)
-    )
-      return;
+    if (active && active !== document.body) return;
     const next = focusAfterLeaving(
       removedFrom.current,
       shownIds.split(" "),
@@ -214,7 +206,7 @@ export function ThreadContext({
         {wikiLabels[wiki.status]}
       </p>
       {links.length > 0 && (
-        <ul ref={list} className="context-links" aria-label="Linked threads">
+        <ul className="context-links" aria-label="Linked threads">
           {links.map((link) => (
             <li key={link.id} className="context-link">
               <a className="body" href={`/threads/${link.threadId}`}>

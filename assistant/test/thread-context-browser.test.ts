@@ -326,7 +326,6 @@ test("an addition answered late, after another client removed and added it again
   const staleRevokedAt = revokedAt(first);
   assert.notEqual(staleRevokedAt, null);
   assert.equal(revokedAt(again), null);
-  await page.unroute(threadRead(trip));
   await linked.getByRole("button", { name: /^Remove / }).click();
   await linked.waitFor({ state: "detached" });
   assert.notEqual(revokedAt(again), null);
