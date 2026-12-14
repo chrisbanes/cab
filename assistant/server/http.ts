@@ -732,7 +732,8 @@ export class AssistantHttp {
           authenticated: shown.authenticated,
           csrfToken: shown.csrfToken,
         }),
-        { "set-cookie": cookie(shown.id) },
+        // Only a new session sets the cookie: echoing the request's could replace a newer one.
+        shown === session ? {} : { "set-cookie": cookie(shown.id) },
       );
       return;
     }
