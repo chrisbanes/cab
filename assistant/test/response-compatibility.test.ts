@@ -1,0 +1,134 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { test } from "node:test";
+import type { z } from "zod";
+import { validated } from "../server/assistant.js";
+import * as contracts from "../server/contracts.js";
+import { questionFormSchema } from "../server/questions.js";
+import { assistantThreadResponseSchema } from "../server/contracts.js";
+import { AssistantClient, lenient } from "../web/src/assistant-api.js";
+import { choiceForm, createFixture, sessionClient } from "./fixtures.js";
+
+type Json = Record<string, unknown>;
+const extend = <T extends object>(value: T, extra: Json): T =>
+  Object.assign(value, extra);
+
+/** A real thread response, as the service sends it. */
+async function threadResponse(t: Parameters<typeof createFixture>[0]) {
+  const f = await createFixture(t);
+  const client = await sessionClient(await f.startWeb());
+  const response = await client.post("/api/assistant/v1/threads", {
+    commandId: randomUUID(),
+    text: "Find a hotel in Lisbon",
+  });
+  assert.equal(response.status, 201);
+  return assistantThreadResponseSchema.parse(await response.json());
+}
+
+/** The client's outcome when the service answers `body` to both a POST and a GET. */
+function outcomes(body: unknown, status = 200) {
+  const client = new AssistantClient(
+    async () => new Response(JSON.stringify(body), { status }),
+  );
+  const settle = (call: Promise<unknown>) =>
+    call.then(
+      (value) => ({ value }),
+      (error: { code: string }) => ({ code: error.code }),
+    );
+  return Promise.all([
+    settle(
+      client.startThread({ commandId: randomUUID(), text: "hello" }, "csrf"),
+    ),
+    settle(client.readThread(randomUUID())),
+  ]);
+}
+
+test("the web app ignores response fields it does not know, at any depth, and accepts the known ones", async (t) => {
+  const real = await threadResponse(t);
+  const known = real;
+  assert.ok(real.thread.tasks.length > 0);
+
+  const topLevel = { ...real, futureField: 1 };
+  const nested = structuredClone(real);
+  extend(nested.thread, { futureField: 1 });
+  extend(nested.thread.tasks[0]!, { futureField: { deeper: true } });
+  extend(nested.thread.context, { futureField: [] });
+  for (const run of nested.thread.tasks[0]!.runs)
+    extend(run, { futureField: "x" });
+
+  for (const body of [topLevel, nested]) {
+    for (const outcome of await outcomes(body)) {
+      assert.deepEqual(outcome, { value: known });
+    }
+  }
+});
+
+test("the web app still refuses a response that lacks a known field or has an invalid one", async (t) => {
+  const real = await threadResponse(t);
+  const { id: _id, ...withoutId } = real.thread;
+  const missing = { ...real, thread: withoutId };
+  const invalid = structuredClone(real);
+  Object.assign(invalid.thread.tasks[0]!, { status: "not-a-status" });
+  const wrongVersion = { ...real, apiVersion: 99 };
+
+  for (const body of [missing, invalid, wrongVersion]) {
+    assert.deepEqual(await outcomes(body), [
+      { code: "command-outcome-unknown" },
+      { code: "unavailable" },
+    ]);
+  }
+});
+
+test("the web app reads an error body that carries fields it does not know", async () => {
+  const body = {
+    error: { code: "conflict", message: "Busy", futureField: 1 },
+    futureField: 1,
+  };
+  assert.deepEqual(await outcomes(body, 409), [
+    { code: "conflict" },
+    { code: "conflict" },
+  ]);
+});
+
+test("the service still refuses to send a response field the contract does not name", async (t) => {
+  const real = await threadResponse(t);
+  assert.doesNotThrow(() => validated(assistantThreadResponseSchema, real));
+  assert.throws(() =>
+    validated(assistantThreadResponseSchema, { ...real, futureField: 1 }),
+  );
+  const nested = structuredClone(real);
+  extend(nested.thread.tasks[0]!, { futureField: 1 });
+  assert.throws(() => validated(assistantThreadResponseSchema, nested));
+});
+
+test("every response schema the web app parses has a lenient form", () => {
+  const schemas = Object.entries(contracts)
+    .filter(([name]) => /ResponseSchema$|^apiErrorSchema$/.test(name))
+    .map(([, schema]) => schema as z.ZodType);
+  assert.ok(schemas.length >= 11);
+  for (const schema of schemas) assert.doesNotThrow(() => lenient(schema));
+});
+
+test("a lenient schema keeps the checks and union members of the schema it derives from", () => {
+  const form = lenient(questionFormSchema);
+  const future = structuredClone(choiceForm);
+  const question = future.questions[0]!;
+  extend(question, { futureField: 1 });
+  if (question.kind !== "free-text")
+    extend(question.options[0]!, { futureField: 1 });
+  assert.deepEqual(form.parse(future), choiceForm);
+  assert.equal(
+    form.safeParse({
+      ...choiceForm,
+      questions: [...choiceForm.questions, ...choiceForm.questions],
+    }).success,
+    false,
+  );
+  assert.equal(
+    form.safeParse({
+      ...choiceForm,
+      questions: [{ ...choiceForm.questions[0], kind: "unknown-kind" }],
+    }).success,
+    false,
+  );
+});
