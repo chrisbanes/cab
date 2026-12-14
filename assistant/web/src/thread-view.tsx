@@ -21,6 +21,9 @@ import { DecisionCard, SnoozeMenu, useCommand } from "./today.js";
 import "./assistant.css";
 
 const pollMs = 2000;
+// After this long with no read changing the thread, it is read every `idlePollMs` instead.
+const quietMs = 60_000;
+const idlePollMs = 15_000;
 
 const statusLabels: Record<
   AssistantTaskStatus,
@@ -78,9 +81,17 @@ export function ThreadView({
   /** Called once per sign-in, after the thread is first shown in it, before it is painted. */
   onShown?: () => void;
 }) {
+  // The last snapshot a read returned, serialized, and when a read or command last changed
+  // things: the poll slows once nothing has for `quietMs`.
+  const seen = useRef({ json: "", changedAt: Date.now() });
   const loader = useCallback(
-    async (signal: AbortSignal) =>
-      (await client.readThread(threadId, signal)).thread,
+    async (signal: AbortSignal) => {
+      const { thread } = await client.readThread(threadId, signal);
+      const json = JSON.stringify(thread);
+      if (!signal.aborted && json !== seen.current.json)
+        seen.current = { json, changedAt: Date.now() };
+      return thread;
+    },
     [client, threadId],
   );
   // Signed out, the scope is held, so nothing new is read until signed in again; a thread
@@ -92,6 +103,7 @@ export function ThreadView({
   const latest = useRef({ refresh, signedIn });
   latest.current = { refresh, signedIn };
   const reread = useCallback(() => {
+    seen.current.changedAt = Date.now();
     if (latest.current.signedIn) void latest.current.refresh();
   }, []);
   const attention = useCommand(reread);
@@ -126,11 +138,35 @@ export function ThreadView({
     [read, kept],
   );
   // A settled thread keeps polling too: another client can still change its context, a run may
-  // yet reply, and a snooze in force ends on its own.
+  // yet reply, and a snooze in force ends on its own. It slows when nothing has changed for a
+  // while and speeds up again, with an immediate read, when the window is back in view.
   useEffect(() => {
     if (!signedIn) return;
-    const timer = setInterval(() => void poll(), pollMs);
-    return () => clearInterval(timer);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let stopped = false;
+    const schedule = () => {
+      clearTimeout(timer);
+      if (stopped) return;
+      const quiet = Date.now() - seen.current.changedAt >= quietMs;
+      timer = setTimeout(tick, quiet ? idlePollMs : pollMs);
+    };
+    // Rescheduled once the read settles, so a change it shows sets the next delay.
+    const tick = () => void poll().finally(schedule);
+    const wake = () => {
+      if (document.visibilityState === "hidden") return;
+      seen.current.changedAt = Date.now();
+      clearTimeout(timer);
+      tick();
+    };
+    window.addEventListener("focus", wake);
+    document.addEventListener("visibilitychange", wake);
+    schedule();
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+      window.removeEventListener("focus", wake);
+      document.removeEventListener("visibilitychange", wake);
+    };
   }, [poll, signedIn]);
   useEffect(() => {
     onTitle(thread?.title ?? null);
