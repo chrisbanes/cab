@@ -555,17 +555,17 @@ export class Assistant {
 
   /**
    * The thread's context revision. Link rows are never deleted, so each link, revoke and task
-   * raises it, and a replay that inserts or revokes nothing leaves it.
+   * raises it, and a replay that inserts or revokes nothing leaves it. Anything that later
+   * closes a thread's own task must raise it too.
    */
   private contextRevision(threadId: string): number {
     const { revision } = this.db
       .prepare(
         `SELECT 1
-          + (SELECT COUNT(*) FROM context_links WHERE threadId = ?)
-          + (SELECT COUNT(*) FROM context_links WHERE threadId = ? AND revokedAt IS NOT NULL)
+          + (SELECT COUNT(*) + COUNT(revokedAt) FROM context_links WHERE threadId = ?)
           + (SELECT COUNT(*) FROM tasks WHERE threadId = ?) AS revision`,
       )
-      .get(threadId, threadId, threadId) as { revision: number };
+      .get(threadId, threadId) as { revision: number };
     return revision;
   }
 

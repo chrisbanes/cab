@@ -176,6 +176,11 @@ test("a removal answered late changes only the context, and keeps a draft typed 
     async () => await context.getByLabel("Keep for this thread").isEnabled(),
   );
   assert.equal(await answer.inputValue(), "The 9:15");
+  // The confirmed removal leaves focus where the operator went meanwhile.
+  assert.equal(
+    await answer.evaluate((field) => field === document.activeElement),
+    true,
+  );
   // Another client keeps the budget for the thread; only a read can show it.
   await link(f, trip, budget, "thread");
   reads();
@@ -420,7 +425,22 @@ test("after a confirmed Remove, focus moves to the next row's Remove, else the p
         document.activeElement?.id ??
         "",
     );
+  // A removal whose answer is lost: a poll drops its row before Retry confirms it, and focus
+  // still moves to the next row's Remove.
+  const revokes = "**/context-links/*/revoke";
+  await page.route(revokes, async (route) => {
+    await route.fetch();
+    await route.abort();
+  });
   await remove("Kitchen renovation").click();
+  await linked.getByRole("link", { name: "Kitchen renovation" }).waitFor({
+    state: "detached",
+  });
+  await page.unroute(revokes);
+  await page
+    .getByRole("region", { name: "Context" })
+    .getByRole("button", { name: "Retry" })
+    .click();
   await until(
     async () =>
       (await focused()) === "Remove Garden plans, Kept for this thread",

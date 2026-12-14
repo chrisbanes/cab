@@ -201,11 +201,20 @@ test("adding context for a request that has since changed is refused, then shows
   const readGate = new Promise<void>((resolve) => {
     reads = resolve;
   });
+  let held!: () => void;
+  const readHeld = new Promise<void>((resolve) => {
+    held = resolve;
+  });
   const threadRead = `**/api/assistant/v1/threads/${trip.id}`;
   await page.route(threadRead, async (route) => {
-    if (route.request().method() === "GET") await readGate;
+    if (route.request().method() === "GET") {
+      held();
+      await readGate;
+    }
     await route.fallback();
   });
+  // A poll is held, so none in flight before the gate can read the follow-up.
+  await readHeld;
   await f.service.assistant.followUp(
     trip.id,
     { commandId: randomUUID(), text: "Book the flights" },

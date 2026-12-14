@@ -494,8 +494,7 @@ A thread's `context` also carries `requestTaskId`, the task a `request` link add
 binds to (its latest open task that is not a watch occurrence's, as above), or `null` when
 none is open, and `revision`, a positive integer read in one snapshot with the links. It
 only grows: each link, each revoke and each new task in the thread raises it, and a replay
-that links or revokes nothing leaves it. Anything that later closes a thread's own task
-must raise it too. Of two snapshots the one with the larger `revision` is newer, and equal
+that links or revokes nothing leaves it. Of two snapshots the one with the larger `revision` is newer, and equal
 ones are the same: a client shows the newest whole snapshot it has seen from any read or
 link or revoke response, and never merges two. The web app does so per thread and
 sign-in, while messages, tasks and decisions come only from reads, and it rereads a

@@ -10,6 +10,7 @@ import { randomUUID } from "./browser-crypto.js";
 import { Button, ResourceStatus, StatusBadge } from "./components.js";
 import { appliesToNextRequest } from "./context-presentation.js";
 import { useResource } from "./resource.js";
+import { focusAfterLeaving } from "./today.js";
 
 const lifetimeLabels: Record<AssistantContextLifetime, string> = {
   request: "This request only",
@@ -93,8 +94,11 @@ export function ThreadContext({
       .filter((link) => appliesToNextRequest(link, thread.context))
       .map((link) => link.threadId),
   );
-  const taskName = (taskId: string | null) =>
-    taskId && `Task ${thread.tasks.findIndex((t) => t.id === taskId) + 1}`;
+  // A task the read does not show yet has no number: none is named until it does.
+  const taskName = (taskId: string | null) => {
+    const at = thread.tasks.findIndex((t) => t.id === taskId);
+    return at < 0 ? null : `Task ${at + 1}`;
+  };
   const choices = (inbox.data?.rows ?? []).filter(
     (row) => row.threadId !== thread.id && !linked.has(row.threadId),
   );
@@ -111,12 +115,14 @@ export function ThreadContext({
     unconfirmed || !moved ? notice : "A new request started. Choose again.";
   const picker = useRef<HTMLSelectElement>(null);
   const add = useRef<HTMLButtonElement>(null);
+  const list = useRef<HTMLUListElement>(null);
   const removes = useRef(new Map<string, HTMLButtonElement>());
+  // The rows as shown when Remove was clicked, so a Retry finds the removed row's neighbours
+  // even after a poll dropped it.
+  const removedFrom = useRef<string[]>([]);
   // After a confirmed Remove, focus goes to the next row's Remove, else the previous row's,
   // else the picker.
-  const [focusAfter, setFocusAfter] = useState<(string | undefined)[] | null>(
-    null,
-  );
+  const [removed, setRemoved] = useState<string | null>(null);
   // A pick dropped while Add had focus: focus goes back to the picker, not the page.
   useEffect(() => {
     if (!target && document.activeElement === add.current)
@@ -151,10 +157,7 @@ export function ThreadContext({
       if (command.kind === "link") {
         setChosen(null);
         setKeep(false);
-      } else {
-        const at = links.findIndex((l) => l.id === command.linkId);
-        setFocusAfter(at < 0 ? [] : [links[at + 1]?.id, links[at - 1]?.id]);
-      }
+      } else setRemoved(command.linkId);
       changed(confirmed);
     } catch (error) {
       const code =
@@ -178,14 +181,22 @@ export function ThreadContext({
     }
   };
   const frozen = sending || unconfirmed !== null;
+  const shownIds = links.map((l) => l.id).join(" ");
   useEffect(() => {
-    if (!focusAfter || frozen) return;
-    setFocusAfter(null);
-    const row = focusAfter
-      .map((id) => id && removes.current.get(id))
-      .find(Boolean);
-    (row || picker.current)?.focus();
-  }, [focusAfter, frozen]);
+    if (!removed || frozen) return;
+    setRemoved(null);
+    // Focus moves only when it was lost with the row or is still in the list, never from
+    // wherever the operator went meanwhile.
+    const active = document.activeElement;
+    if (active && active !== document.body && !list.current?.contains(active))
+      return;
+    const next = focusAfterLeaving(
+      removedFrom.current,
+      shownIds.split(" "),
+      removed,
+    );
+    ((next && removes.current.get(next)) || picker.current)?.focus();
+  }, [removed, frozen, shownIds]);
 
   return (
     <section className="thread-context" aria-labelledby="thread-context">
@@ -197,14 +208,14 @@ export function ThreadContext({
         {wikiLabels[wiki.status]}
       </p>
       {links.length > 0 && (
-        <ul className="context-links" aria-label="Linked threads">
+        <ul ref={list} className="context-links" aria-label="Linked threads">
           {links.map((link) => (
             <li key={link.id} className="context-link">
               <a className="body" href={`/threads/${link.threadId}`}>
                 {link.title ?? "Title withheld"}
               </a>
               <StatusBadge>{lifetimeLabels[link.lifetime]}</StatusBadge>
-              {link.taskId && (
+              {taskName(link.taskId) && (
                 <span className="metadata muted">{taskName(link.taskId)}</span>
               )}
               {!link.usable && (
@@ -220,14 +231,15 @@ export function ThreadContext({
                 variant="secondary"
                 disabled={frozen}
                 // Links to one thread differ by lifetime and task, so each Remove names its own.
-                aria-label={`Remove ${link.title ?? "linked thread"}, ${lifetimeLabels[link.lifetime]}${link.taskId ? ` (${taskName(link.taskId)})` : ""}`}
-                onClick={() =>
+                aria-label={`Remove ${link.title ?? "linked thread"}, ${lifetimeLabels[link.lifetime]}${taskName(link.taskId) ? ` (${taskName(link.taskId)})` : ""}`}
+                onClick={() => {
+                  removedFrom.current = links.map((l) => l.id);
                   void send({
                     kind: "revoke",
                     commandId: randomUUID(),
                     linkId: link.id,
-                  })
-                }
+                  });
+                }}
               >
                 Remove
               </Button>
@@ -293,7 +305,7 @@ export function ThreadContext({
             {keep
               ? "For every request in this thread, until removed."
               : next
-                ? `For ${taskName(next)} only.`
+                ? `For ${taskName(next) ?? "this request"} only.`
                 : "No request is open. Keep it for the thread instead."}
           </p>
           <Button

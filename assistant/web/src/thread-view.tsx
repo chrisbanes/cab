@@ -105,8 +105,7 @@ export function ThreadView({
   const offer = useCallback((context: AssistantThread["context"]) => {
     const shown = scope.current;
     setKept((current) =>
-      current?.scope === shown &&
-      newerContext(current.context, context) === current.context
+      current?.scope === shown && current.context.revision >= context.revision
         ? current
         : { scope: shown, context },
     );
@@ -209,8 +208,8 @@ export function ThreadView({
       </>
     );
   const tasks = new Map(thread.tasks.map((task) => [task.id, task]));
-  // Only the thread's own requests are numbered; a watch's runs are named as such, and
-  // context links are offered for the latest own request, as the service binds them.
+  // Only the thread's own requests are numbered; a watch's runs are named as such. The server
+  // supplies the request context links are offered for (`context.requestTaskId`).
   const requests = thread.tasks.filter((task) => !task.watchId);
   const numbers = new Map(requests.map((task, i) => [task.id, i + 1]));
   const taskName = (taskId: string) =>
