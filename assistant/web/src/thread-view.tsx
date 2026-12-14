@@ -16,6 +16,7 @@ import { Button, ResourceStatus, StatusBadge } from "./components.js";
 import { useResource } from "./resource.js";
 import { ThreadComposer } from "./thread-composer.js";
 import { newerContext } from "./context-presentation.js";
+import { TaskMove } from "./task-move.js";
 import { ThreadContext } from "./thread-context.js";
 import { DecisionCard, SnoozeMenu, useCommand } from "./today.js";
 import "./assistant.css";
@@ -283,6 +284,14 @@ export function ThreadView({
       />
     </section>
   );
+  // After a move, focus goes to the moved-to link it left, once a read shows it.
+  const [movedTo, setMovedTo] = useState<string | null>(null);
+  const shownMoves = thread?.moves.map((m) => m.id).join(" ") ?? "";
+  useEffect(() => {
+    if (!movedTo || !shownMoves.split(" ").includes(movedTo)) return;
+    document.getElementById(`move-${movedTo}`)?.focus();
+    setMovedTo(null);
+  }, [movedTo, shownMoves]);
   useEffect(() => {
     if (!shown || !taskTarget) return;
     const item = document.getElementById(`task-${taskTarget.id}`);
@@ -510,6 +519,26 @@ export function ThreadView({
                 <StartedTasks
                   created={task.runs.flatMap((run) => run.created ?? [])}
                 />
+                {/* A watch occurrence's task keeps its home thread's run history. */}
+                {!task.watchId && (
+                  <TaskMove
+                    client={client}
+                    session={session}
+                    thread={thread}
+                    taskId={task.id}
+                    taskName={taskName(task.id)}
+                    disabled={["queued", "running"].includes(
+                      task.runs.at(-1)?.status ?? "",
+                    )}
+                    onMoved={(confirmed) => {
+                      const left = confirmed?.moves.findLast(
+                        (m) => m.direction === "out" && m.taskId === task.id,
+                      );
+                      if (left) setMovedTo(left.id);
+                      reread();
+                    }}
+                  />
+                )}
               </li>
             );
           })}

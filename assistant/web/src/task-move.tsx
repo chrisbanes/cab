@@ -2,7 +2,6 @@ import { useCallback, useRef, useState } from "react";
 import type {
   AssistantTaskMove,
   AssistantThread,
-  AssistantThreadResponse,
   Session,
 } from "../../server/contracts.js";
 import { ClientError } from "./api.js";
@@ -31,7 +30,6 @@ export function TaskMove({
   taskId,
   taskName,
   disabled,
-  send,
   onMoved,
 }: {
   client: AssistantClient;
@@ -41,7 +39,6 @@ export function TaskMove({
   taskName: string;
   /** A run queued or running: it can't move until the run ends. */
   disabled: boolean;
-  send: (request: AssistantTaskMove) => Promise<AssistantThreadResponse>;
   /** After a confirmed move, or a refusal that needs a fresh read; the source thread when confirmed. */
   onMoved: (thread?: AssistantThread) => void;
 }) {
@@ -69,7 +66,12 @@ export function TaskMove({
     setSending(true);
     if (request !== unconfirmed) setNotice(null);
     try {
-      const { thread: confirmed } = await send(request);
+      const { thread: confirmed } = await client.moveTask(
+        thread.id,
+        taskId,
+        request,
+        session.csrfToken,
+      );
       setUnconfirmed(null);
       setNotice(null);
       onMoved(confirmed);
