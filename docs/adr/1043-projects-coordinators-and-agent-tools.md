@@ -9,11 +9,16 @@ status: proposed
 projects, repositories or change requests
 ([ADR-1042](1042-assistant-own-modules-and-database.md)). Coding work runs elsewhere.
 
-Chris wants a local equivalent of Claude Code's cloud Projects. Such a project holds
-repositories, instructions and memory. A coordinator files each message into the right
-thread, threads work on their own branches and open change requests, and scheduled checks
-keep the work moving. The cloud version keeps the coordinator, memory and schedules off
-his Mac and away from his local logins, connectors and tools.
+Chris wants a local equivalent of Claude Code's cloud Projects for asynchronous and
+background coding work that feeds into Today. Such a project holds repositories,
+instructions and memory; threads work on their own branches, open change requests and
+keep moving on a schedule, while only the decisions and updates that need the operator
+reach Today. The cloud version keeps the coordinator, memory and schedules off his Mac
+and away from his local logins, connectors and tools.
+
+cab does not try to replace interactive coding sessions (terminals, live diffs or inline
+review). Coding projects plug background engineering work into the same attention model
+([ADR-1041](1041-subject-threads-and-decisions.md)).
 
 The way work is led, reviewed and merged differs between projects and changes over time.
 That method belongs in agents' instructions
@@ -37,20 +42,22 @@ primitives a method needs and stay agnostic about which method uses them.
 - **Configuration.** The operator creates and edits projects through the versioned
   assistant API and the web app's Settings. A future client sees the same configuration.
 
-### A coordinator per project
+### An optional coordinator per project
 
-- **The coordinator thread.** Each project has one, run by the project's default agent on
-  the project's instructions. The instructions decide how it works. cab has no routing
-  rules of its own.
-- **Filing.** A message sent to a project without choosing a thread starts a new thread
-  and its task at once, run by the project's default agent. The coordinator is told and
-  files it afterwards. It leaves the thread where it is, moves the message and its task
-  into an existing thread, or splits unrelated requests into threads of their own. A
-  message sent inside a thread stays there.
+- **Explicit threads start at once.** A message sent inside an existing thread stays there
+  and starts its task immediately. Starting a new thread explicitly also begins work at
+  once, with no coordinator wait.
+- **Unthreaded capture files before starting.** Each project may enable one coordinator
+  thread, run by the project's default agent on the project's instructions (cab has no
+  routing rules of its own). When the operator sends an unthreaded capture to a project
+  with a coordinator enabled, the coordinator files it *before* starting worker runs: it
+  opens a new thread, files the message into an existing thread so the first run has its
+  history, or splits unrelated requests into separate threads. Without a coordinator
+  enabled, unthreaded capture starts a new thread directly.
 - **Every message gets a thread.** A quick question also becomes a thread, so every
   exchange keeps one home and one history.
-- **What the coordinator can read.** It reads every thread in its project in full. That is
-  how it files well.
+- **What the coordinator can read.** When enabled, it reads every thread in its project in
+  full. That is how it files well.
 - **Moving.** The operator or the coordinator can move a misfiled message or task to
   another thread or a new one. The original thread keeps a link to where it went.
 
@@ -137,7 +144,9 @@ cab stores no roles.
 ### Standing instructions
 
 A standing instruction is a decision an agent asks for, describing what it covers. The
-operator gives or withdraws it in Today, and cab records who gave what, and when.
+operator gives or withdraws it in Today, and cab records who gave what, and when. Standing
+instructions belong to the assistant model (including the built-in project) and do not
+depend on repositories or worktrees.
 
 - Agents in the project can read standing instructions and the record of who gave them.
 - cab neither interprets a standing instruction nor enforces it. An agent checks it
@@ -171,11 +180,10 @@ operator gives or withdraws it in Today, and cab records who gave what, and when
 
 Two live runs qualify this before coding work moves to cab.
 
-1. **A plain run.** A coding request sent without a thread starts at once, and the
-   coordinator files it. A task in a writable worktree
+1. **A plain run.** A coding request starts a thread in a project with a writable worktree,
    pushes, then opens and registers a change request. Review feedback wakes it, it merges,
-   and the task completes. The project's instructions say nothing more than "implement,
-   open a change request, merge when green".
+   and the task completes, with any decision surfacing cleanly in Today. The project's
+   instructions say nothing more than "implement, open a change request, merge when green".
 2. **A demanding method.** A method with a lead, a worker and a reviewer on different
    runtimes delivers one change to cab's own repository using only these tools, with no
    change to cab.
@@ -184,20 +192,18 @@ Coding work stays on its current runtime until both pass.
 
 ## Limits
 
-- **Thread content can steer filing.** The coordinator reads every thread in full. Text in
-  a thread, including mail an agent quoted, can steer where the coordinator files a
-  message. Keeping workers scoped limits what a misfile exposes, but it doesn't prevent
-  the misfile.
+- **Thread content can steer filing.** When a project enables its coordinator, the
+  coordinator reads every thread in full. Text in a thread, including mail an agent
+  quoted, can steer where the coordinator files a message. Keeping workers scoped limits
+  what a misfile exposes, but it doesn't prevent the misfile.
 - **Standing instructions are intent, not enforcement.** Any agent using the service
   user's login can merge or push whatever that login can reach, instructed or not. Branch
   rules on each repository are the guard.
 - **Agents act out of sight.** Agent-created watches and tasks can run before the operator
   has looked at them, within the cap and the project's sandbox level.
-- **Filing costs a run.** The coordinator spends an agent run on every message sent
-  without a thread.
-- **Work starts before filing.** A message sent without a thread is worked on before the
-  coordinator files it. Its first run lacks the history of the thread it belongs in, and
-  a later move or split can leave work in the wrong thread, or done twice.
+- **Unthreaded capture waits for and costs a filing run.** When a project enables its
+  coordinator, an unthreaded capture spends one coordinator run before worker runs begin.
+  Explicitly starting or replying in a thread avoids that latency and cost.
 - **Memory is only as good as its writers.** Agents can write wrong or stale notes to
   project memory.
 
@@ -221,8 +227,10 @@ Coding work stays on its current runtime until both pass.
   product, against ADR-1001.
 - **Tools designed for one method.** Lead, worker and reviewer roles, a ledger kept in
   cab, or a merge grant tied to a lead would fit one skill and no other.
-- **Filing before work starts.** Work would begin in the right thread with its history,
-  but every unfiled message, a quick question included, would wait for a coordinator run.
+- **Starting work before filing.** Work on an unthreaded capture would start without
+  waiting for the coordinator, but its first run would lack the history of the thread it
+  belongs in, and a later move or split risks wasted tokens or duplicated work. Explicit
+  threads already give zero-wait starts; unthreaded capture files first.
 - **Calling them standing approvals.** The name reads as a guard, and cab enforces none.
 - **One coordinator for all projects.** Unfiled messages would have one place to go, but
   it would read every project, and a project's instructions couldn't shape its filing.
