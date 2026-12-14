@@ -536,8 +536,9 @@ export class Runner {
           excluded: capturing(),
           now: this.now(),
         });
-        // After commit; a replay schedules nothing new, as a task with a run gets no other.
-        if (result.taskId) this.schedule(result.taskId);
+        // After commit, and only for a new task: a replay writes nothing, and a committed task
+        // that got no run starts at the next recovery, as an operator's start does.
+        if (result.created) this.schedule(result.created);
         return { success: result.success, text: result.text };
       },
       native: ({ itemId, questions }) => {

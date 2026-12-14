@@ -419,3 +419,86 @@ test("after a restart, the created thread names its origin, the originating run 
     null,
   );
 });
+
+test("a replayed creation never starts a run, even one the created task is owed, and recovery starts a task committed without one", async (t) => {
+  const s = await setup(t);
+  const runs = (taskId: string) =>
+    s.f.db
+      .prepare(
+        "SELECT id, state, dispatchedAt FROM runs WHERE taskId = ? ORDER BY rowid",
+      )
+      .all(taskId)
+      .map((row) => ({ ...row }));
+  const delivered = (taskId: string) =>
+    s.f.db
+      .prepare("SELECT deliveredRunId FROM questions WHERE taskId = ?")
+      .all(taskId)
+      .map((row) => ({ ...row }));
+
+  // The created task's answer run fails before dispatch, so its answer is owed again.
+  const source = await s.thread("Plan the Tokyo trip");
+  const created = await s.create(source.turn, brief);
+  assert.equal(
+    s.f.runtime.ask(created.turn, { question: "Which week is the visit?" })
+      .success,
+    true,
+  );
+  s.f.runtime.reply(created.turn, "Which week?");
+  const { decisions } = await s.readThread(created.threadId);
+  s.f.runtime.refuseNext = true;
+  assert.equal(
+    (
+      await s.post(`/decisions/${decisions[0]!.id}/answer`, {
+        expectedRevision: decisions[0]!.revision,
+        answers: { answer: { optionIds: [], text: "The second week" } },
+      })
+    ).status,
+    200,
+  );
+  await until(() => runs(created.taskId).at(-1)?.state === "failed");
+  const before = {
+    runs: runs(created.taskId),
+    delivered: delivered(created.taskId),
+  };
+  assert.equal(before.runs.length, 2);
+  assert.equal(before.runs[1]!.dispatchedAt, null);
+  // Replaying the creation returns the task and writes nothing, so no run carries the answer.
+  assert.equal(s.f.runtime.createTask(source.turn, brief).success, true);
+  await new Promise((settle) => setTimeout(settle, 50));
+  assert.deepEqual(
+    { runs: runs(created.taskId), delivered: delivered(created.taskId) },
+    before,
+  );
+
+  // Committed while no agent is configured, a replay after one is configured writes no run.
+  await s.f.configure({});
+  const unscheduled = s.f.runtime.createTask(source.turn, {
+    ...brief,
+    key: "flights",
+    title: "Find flights to Tokyo",
+  });
+  assert.equal(unscheduled.success, true);
+  const waiting = s.f.db
+    .prepare("SELECT taskId FROM task_origins ORDER BY rowid DESC LIMIT 1")
+    .get() as { taskId: string };
+  assert.deepEqual(runs(waiting.taskId), []);
+  await s.f.configure({ agent: { runtime: "claude" } });
+  assert.equal(
+    s.f.runtime.createTask(source.turn, {
+      ...brief,
+      key: "flights",
+      title: "Find flights to Tokyo",
+    }).success,
+    true,
+  );
+  await new Promise((settle) => setTimeout(settle, 50));
+  assert.deepEqual(runs(waiting.taskId), []);
+
+  // Recovery at the next start runs it, so a committed task is never stranded.
+  await s.restart();
+  await until(() => runs(waiting.taskId).length === 1);
+  const { prompt } = s.f.db
+    .prepare("SELECT prompt FROM runs WHERE taskId = ?")
+    .get(waiting.taskId) as { prompt: string };
+  assert.match(prompt, /Find flights to Tokyo/);
+});

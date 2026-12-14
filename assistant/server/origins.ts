@@ -20,8 +20,8 @@ export const createTaskToolArgumentsSchema = z
 export type CreateTaskResult = {
   text: string;
   success: boolean;
-  /** The created task, when the call created it or replayed its creation. */
-  taskId?: string;
+  /** The task this call created; absent on a replay, which writes and schedules nothing. */
+  created?: string;
 };
 
 const refused = (text: string): CreateTaskResult => ({
@@ -134,14 +134,13 @@ export function createTask(
       source.rootTaskId,
       call.now,
     );
-    return started(taskId, threadId);
+    return { ...started(taskId, threadId), created: taskId };
   });
 }
 
 function started(taskId: string, threadId: string): CreateTaskResult {
   return {
     success: true,
-    taskId,
     text: `Task ${taskId} started in new thread ${threadId}. It runs on its own; nothing from it reaches this task.`,
   };
 }
