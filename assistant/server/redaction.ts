@@ -1,3 +1,9 @@
+import type {
+  QuestionAnswers,
+  QuestionForm,
+  StructuredQuestionSet,
+} from "./questions.js";
+
 /** The installation-wide bound on the private values redaction excludes; reaching it fails closed with a named reason. */
 export const redactionExclusionLimits = {
   values: 4096,
@@ -99,24 +105,56 @@ export function sanitizeText(
 }
 
 /**
- * True when every string in `value` (keys included) survives redaction unchanged and its
- * serialized form holds no excluded value, so it may be shown whole.
+ * True when every string survives redaction unchanged, so it may be shown whole. Callers pass
+ * only strings an agent or operator supplied, never cab's own schema names and literals.
  */
 export function intact(
-  value: unknown,
+  strings: readonly string[],
   excluded: readonly string[] | undefined,
 ): boolean {
-  if (!excluded) return false;
-  const serialized = JSON.stringify(value) ?? "";
-  if (excluded.some((v) => v.length > 0 && serialized.includes(v)))
-    return false;
-  const visit = (v: unknown): boolean =>
-    typeof v === "string"
-      ? v.length <= 16000 && sanitizeText(v, excluded) === v
-      : Array.isArray(v)
-        ? v.every(visit)
-        : v !== null && typeof v === "object"
-          ? Object.entries(v).every(([k, entry]) => visit(k) && visit(entry))
-          : true;
-  return visit(value);
+  return (
+    !!excluded &&
+    strings.every((s) => s.length <= 16000 && sanitizeText(s, excluded) === s)
+  );
+}
+
+/** The id cab itself assigns the one question of a plain question with context. */
+const cabAnswerId = "answer";
+
+/** A form's agent-supplied strings: ids, labels, descriptions, option text. */
+export function formStrings(form: QuestionForm): string[] {
+  return form.questions.flatMap((q) => [
+    ...(q.id === cabAnswerId ? [] : [q.id]),
+    q.label,
+    ...(q.description === undefined ? [] : [q.description]),
+    ...(q.kind === "free-text"
+      ? q.preselected === undefined
+        ? []
+        : [q.preselected]
+      : // `recommended` and `preselected` repeat option ids.
+        q.options.flatMap((o) => [
+          o.id,
+          o.label,
+          ...(o.description === undefined ? [] : [o.description]),
+        ])),
+  ]);
+}
+
+/** A native request's agent-supplied strings. */
+export function nativeStrings(questions: StructuredQuestionSet): string[] {
+  return questions.flatMap((q) => [
+    q.id,
+    q.header,
+    q.question,
+    ...q.options.flatMap((o) => [o.label, o.description]),
+  ]);
+}
+
+/** An answer set's strings: the operator's text and chosen ids, and keys that are question ids. */
+export function answerStrings(answers: QuestionAnswers | null): string[] {
+  return Object.entries(answers ?? {}).flatMap(([id, a]) => [
+    ...(id === cabAnswerId ? [] : [id]),
+    ...a.optionIds,
+    a.text,
+  ]);
 }

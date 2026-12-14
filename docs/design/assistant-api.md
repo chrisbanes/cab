@@ -609,7 +609,8 @@ writes nothing; the same key with another title or brief is refused and writes n
 The same key from another run is a new call. A call is refused, writing nothing, when the
 key, title or brief holds ill-formed Unicode (a lone surrogate, which SQLite would store
 changed); when the key, the title, the brief or the joined first message holds a current
-exclusion value or text redaction would change (such as `token:`, `password=`, `api_key=`,
+exclusion value or a secret value the calling turn was given (including one since rotated
+away), or text redaction would change (such as `token:`, `password=`, `api_key=`,
 `Authorization:`, `bearer …` or a URL with credentials); when the exclusions cannot be
 prepared, with a separate refusal saying the text can't be checked now and to try again
 later; when the calling task is no longer open; when its root task already has 20 created
