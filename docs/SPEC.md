@@ -2436,7 +2436,7 @@ Codex's ([ADR-1008](adr/1008-claude-code-execution-harness.md)):
   checks only file-tool paths and gives no decision on other tools. The legacy service's
   task turn at `escalate-approval` uses `auto` instead; cab-assistant has no sandbox
   levels ([ADR-1042](adr/1042-assistant-own-modules-and-database.md)). The allowlist and
-  `dontAsk` do not bound native extensions, and the hook does not enforce the
+  `dontAsk` do not bound native extensions, and the hook does not yet enforce the
   [connector tool list](#connector-tool-list): see
   [Native harness setup](#execution-and-recovery).
 - Shell commands run in Claude Code's Seatbelt sandbox with no network and no
