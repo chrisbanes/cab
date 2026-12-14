@@ -256,6 +256,272 @@ test("a sign-out whose reply never arrives gives up and shows the sign-in form",
   await page.getByLabel("Password").waitFor();
 });
 
+const signOutIncomplete =
+  "Couldn't sign out. You're still signed in. Try again.";
+
+for (const how of ["fails", "never arrives"] as const)
+  test(`a sign-out whose reply ${how} while the server keeps the session says so and stays signed in`, async (t, browser) => {
+    const f = await createFixture(t);
+    const web = await f.startWeb();
+    const page = await browser.newPage();
+    page.setDefaultTimeout(5000);
+    await page.clock.install();
+    await signIn(page, web, "/today");
+    // The request never reaches the server, so the session stays.
+    if (how === "fails")
+      await page.route("**/api/logout", (route) => route.abort(), { times: 1 });
+    const held =
+      how === "never arrives" ? holdForever(page, "**/api/logout") : undefined;
+    await page.getByRole("button", { name: "Sign out" }).click();
+    if (held) {
+      await held;
+      await page.clock.fastForward(sessionRequestTimeoutMs);
+    }
+    await page.getByRole("alert").getByText(signOutIncomplete).waitFor();
+    assert.equal(
+      await page.getByRole("button", { name: "Sign out" }).isEnabled(),
+      true,
+    );
+    assert.equal(await page.getByLabel("Password").count(), 0);
+    await page.locator("main.page h1").waitFor();
+    // The next attempt clears the message while it is in flight.
+    const reached = latch();
+    const answer = latch();
+    await page.route("**/api/logout", async (route) => {
+      reached.release();
+      await answer.released;
+      await route.continue();
+    });
+    await page.getByRole("button", { name: "Sign out" }).click();
+    await reached.released;
+    assert.equal(await page.getByText(signOutIncomplete).count(), 0);
+    answer.release();
+    await page.getByLabel("Password").waitFor();
+  });
+
+test("a sign-out that did not complete, then ended by a revocation, discards the kept workspace", async (t, browser) => {
+  const f = await createFixture(t);
+  const web = await f.startWeb();
+  const { thread } = (
+    await f.service.assistant.start(
+      { commandId: randomUUID(), text: "Plan the move" },
+      f.service.access(),
+    )
+  ).response;
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  page.setDefaultTimeout(5000);
+  await signIn(page, web, `/threads/${thread.id}`);
+  const message = page
+    .getByRole("region", { name: "Follow up" })
+    .getByLabel("Message");
+  await message.fill("Ask about the van");
+  await page.route("**/api/logout", (route) => route.abort(), { times: 1 });
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await page.getByRole("alert").getByText(signOutIncomplete).waitFor();
+  assert.equal(await message.inputValue(), "Ask about the van");
+  // The abandoned sign-out's effect arrives later: the session ends elsewhere.
+  const other = await context.newPage();
+  other.setDefaultTimeout(5000);
+  await other.goto(`${web.origin}/today`);
+  await other.getByRole("button", { name: "Sign out" }).click();
+  await other.getByLabel("Password").waitFor();
+  await page.getByLabel("Password").waitFor({ timeout: 15_000 });
+  // Not as an expiry: no notice, and the thread no longer shows under the form.
+  assert.equal(await page.getByText("Your session ended.").count(), 0);
+  // By its text, not its role: under the form the kept workspace is inert, so a role query
+  // misses it either way.
+  await page
+    .locator("h1", { hasText: "Plan the move" })
+    .waitFor({ state: "detached" });
+  assert.equal(await message.count(), 0);
+  await page.getByLabel("Password").fill(web.password);
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await message.waitFor();
+  assert.equal(await page.getByText(signOutIncomplete).count(), 0);
+});
+
+test("an incomplete sign-out whose re-read shows the session ended discards the workspace", async (t, browser) => {
+  const f = await createFixture(t);
+  const web = await f.startWeb();
+  const { thread } = (
+    await f.service.assistant.start(
+      { commandId: randomUUID(), text: "Plan the move" },
+      f.service.access(),
+    )
+  ).response;
+  const page = await browser.newPage();
+  page.setDefaultTimeout(5000);
+  await pauseTimers(page);
+  await signIn(page, web, `/threads/${thread.id}`);
+  const planMove = page.locator("h1", { hasText: "Plan the move" });
+  await planMove.waitFor();
+  // The sign-out reaches the server, but its reply fails.
+  await page.route(
+    "**/api/logout",
+    async (route) => {
+      await route.fetch();
+      await route.abort();
+    },
+    { times: 1 },
+  );
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await page.getByLabel("Password").waitFor();
+  // By its text, not its role: under the form the kept workspace is inert.
+  await planMove.waitFor({ state: "detached" });
+  assert.equal(await page.getByText(signOutIncomplete).count(), 0);
+});
+
+test("a 401 during an incomplete sign-out's re-read queues no second read under the form", async (t, browser) => {
+  const f = await createFixture(t);
+  const web = await f.startWeb();
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  page.setDefaultTimeout(5000);
+  await pauseTimers(page);
+  await signIn(page, web, "/today");
+  const reread = latch();
+  const rereadSent = latch();
+  const probed = latch();
+  let reads = 0;
+  await page.route("**/api/logout", (route) => route.abort(), { times: 1 });
+  // The first read is held before it reaches the server, so it finds the session ended.
+  await page.route("**/api/session", async (route) => {
+    if (reads++ === 0) {
+      rereadSent.release();
+      await reread.released;
+    }
+    await route.continue();
+  });
+  await page.route("**/api/probe", async (route) => {
+    probed.release();
+    await route.fulfill({ status: 204 });
+  });
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await rereadSent.released;
+  const other = await context.newPage();
+  other.setDefaultTimeout(5000);
+  await other.goto(`${web.origin}/today`);
+  await other.getByRole("button", { name: "Sign out" }).click();
+  await other.getByLabel("Password").waitFor();
+  // The re-read is out when a call is refused.
+  const refused = page.waitForResponse(
+    (r) => r.url().includes("/api/assistant/v1/") && r.status() === 401,
+  );
+  await page.getByRole("link", { name: "Threads" }).click();
+  await refused;
+  reread.release();
+  await page.getByLabel("Password").waitFor();
+  // A read queued behind the first would reach its route before this call's.
+  await page.evaluate(() => fetch("/api/probe"));
+  await probed.released;
+  assert.equal(reads, 1);
+  assert.equal(await page.getByText("Your session ended.").count(), 0);
+});
+
+test("an incomplete sign-out keeps Sign out disabled while it re-reads the session", async (t, browser) => {
+  const f = await createFixture(t);
+  const web = await f.startWeb();
+  const page = await browser.newPage();
+  page.setDefaultTimeout(5000);
+  await pauseTimers(page);
+  await signIn(page, web, "/today");
+  const reread = latch();
+  const rereadStarted = latch();
+  await page.route("**/api/logout", (route) => route.abort(), { times: 1 });
+  await page.route("**/api/session", async (route) => {
+    const response = await route.fetch();
+    rereadStarted.release();
+    await reread.released;
+    await route.fulfill({ response });
+  });
+  const signOut = page.getByRole("button", { name: "Sign out" });
+  await signOut.click();
+  await rereadStarted.released;
+  assert.equal(await signOut.isDisabled(), true);
+  reread.release();
+  await page.getByRole("alert").getByText(signOutIncomplete).waitFor();
+  assert.equal(await signOut.isEnabled(), true);
+});
+
+test("an incomplete sign-out that fails after the session ended hides the sign-in form before it reads again", async (t, browser) => {
+  const f = await createFixture(t);
+  const web = await f.startWeb();
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  page.setDefaultTimeout(5000);
+  await pauseTimers(page);
+  await signIn(page, web, "/today");
+  const logoutSent = latch();
+  const logoutFails = latch();
+  await page.route("**/api/logout", async (route) => {
+    logoutSent.release();
+    await logoutFails.released;
+    await route.abort();
+  });
+  let reread: ReturnType<typeof latch> | undefined;
+  const rereadStarted = latch();
+  await page.route("**/api/session", async (route) => {
+    if (!reread) return route.continue();
+    const response = await route.fetch();
+    rereadStarted.release();
+    await reread.released;
+    await route.fulfill({ response });
+  });
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await logoutSent.released;
+  // The session ends elsewhere, and the next call shows the sign-in form.
+  const other = await context.newPage();
+  other.setDefaultTimeout(5000);
+  await other.goto(`${web.origin}/today`);
+  await other.getByRole("button", { name: "Sign out" }).click();
+  await other.getByLabel("Password").waitFor();
+  await page.getByRole("link", { name: "Threads" }).click();
+  await page.getByLabel("Password").waitFor();
+  // The sign-out's failure must not leave a usable form under a read that could replace the
+  // cookie of a sign-in made there.
+  reread = latch();
+  logoutFails.release();
+  await rereadStarted.released;
+  assert.equal(await page.getByLabel("Password").count(), 0);
+  reread.release();
+  await page.getByLabel("Password").waitFor();
+});
+
+test("an incomplete sign-out whose re-read fails discards the workspace and shows the unavailable gate", async (t, browser) => {
+  const { f, web, page } = await signedInPage(t, browser, "/threads");
+  const { thread } = (
+    await f.service.assistant.start(
+      { commandId: randomUUID(), text: "Plan the move" },
+      f.service.access(),
+    )
+  ).response;
+  await page.goto(`${web.origin}/threads/${thread.id}`);
+  await page
+    .getByRole("heading", { level: 1, name: "Plan the move" })
+    .waitFor();
+  await page.route("**/api/logout", (route) => route.abort(), { times: 1 });
+  await page.route("**/api/session", (route) =>
+    route.fulfill({ status: 503, json: {} }),
+  );
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await page
+    .getByRole("alert")
+    .getByText("Sign-in service unavailable.")
+    .waitFor();
+  // By its text, not its role: under the form the kept workspace is inert, so a role query
+  // misses it either way.
+  await page
+    .locator("h1", { hasText: "Plan the move" })
+    .waitFor({ state: "detached" });
+  await page.unroute("**/api/session");
+  // The aborted sign-out left the server's session, which Try again reads and signs in with.
+  await page.getByRole("button", { name: "Try again" }).click();
+  await page
+    .getByRole("heading", { level: 1, name: "Plan the move" })
+    .waitFor();
+});
+
 /** Pauses the page's timers before it loads, so polls never run and only the test makes calls. */
 async function pauseTimers(page: Page) {
   const now = Date.now();

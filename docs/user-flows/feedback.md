@@ -23,7 +23,10 @@ credentials, capacity, recovery), project setup, the task composer, task Stop an
 Resume, question answers, approvals, result review responses, replies, local review and
 sign-out. The wording rules also apply to read-only status, empty and error copy.
 Sign-out has no receipt and ends the session before it returns: an unconfirmed
-sign-out re-reads the session, treats signed out as success, and shows no Details.
+sign-out re-reads the session. Signed out is a success; still signed in says "Couldn't
+sign out. You're still signed in. Try again." beside Sign out, a later end of that
+session clears the workspace as a sign-out does, and a re-read that fails is treated as
+signed out (workspace cleared, "Sign-in service unavailable."). None shows Details.
 The operator CLI keeps its receipt output.
 
 ## Before the action
