@@ -1,7 +1,10 @@
 # Coding standards
 
-Read when reviewing a diff. Each rule is a judgement call: apply it to every changed path
-it touches.
+Read when reviewing a diff. Each rule is a judgement call: apply it proportionally to
+changed paths that touch **durable state transitions, external effects, or auth and
+redaction boundaries**. Do not demand crash-between-any-two-writes hardening on ordinary
+UI, layout, presentation, or early-stage feature flows where we are still validating the
+product behaviour.
 
 ## Interrupted and retried operations
 

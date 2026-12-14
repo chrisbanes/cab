@@ -154,12 +154,17 @@ tie-breaker decides after three counted rounds without `ship`.
   change scope or a guarantee.
 - A finding that predates the PR and isn't a regression the PR introduced doesn't
   block the merge. The reviewer defers it as non-blocking, so the head can still get
-  `ship`. The task lead lists it as a follow-up proposal. The bot files it as a
-  `needs-triage` issue under the skill's follow-ups workflow, through the follow-up
-  grant Chris gave in the lead thread and verified there as his own message. A
-  replacement lead thread needs a new grant. An
-  unresolved Codex connector finding at the final head still needs a fix, or a
-  decision from the bot or Chris.
+  `ship`. The task lead proposes a follow-up only for a real user-visible bug, data loss,
+  or a security/privacy leak; drop test-coverage nits, CSS-ordering nits, and hypothetical
+  micro-races on pre-release code. The bot files qualifying proposals as `needs-triage`
+  issues under the skill's follow-ups workflow, through the follow-up grant Chris gave in
+  the lead thread and verified there as his own message. A replacement lead thread needs a
+  new grant. An unresolved Codex connector finding at the final head still needs a fix, or
+  a decision from the bot or Chris.
+- **Intake priority and idle slots:** Focus slots on prioritized feature work (`P0`/`P1`,
+  and `P2` features/blockers). Do not backfill empty slots with `P3` defensive cleanup or
+  test-hardening tasks—idle slots are fine—and never let a `P2`/`P3` defensive fix hold a
+  `P1` feature's `go`.
 
 ## Shared files
 
