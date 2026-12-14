@@ -273,7 +273,8 @@ gap.
 **Inbox and Today.** A watch's occurrence messages never move its home thread's Inbox
 `updatedAt` and never add Today reading: quiet runs and routine recovery stay in
 Automations. A home thread with a gap carries `watchGap: {watchId, since}` on its Inbox
-row, and its `updatedAt` is at least `since`. A gap that began after the thread was
+row and on the thread read (`GET /threads/{threadId}` and the thread in command responses), and its
+`updatedAt` is at least `since`. A gap that began after the thread was
 archived brings it back to the Inbox until the gap clears; archiving it during the gap
 hides it again (archiving such a thread sets `archivedAt` to now), and a thread snooze
 still hides it. A gap sends no push alert.
