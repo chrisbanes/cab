@@ -1,0 +1,171 @@
+[
+  {
+    "attempt": "claude-attempt1-clone",
+    "runtime": "claude",
+    "model": "sonnet",
+    "outcome": "not asked: sandbox refused git clone",
+    "startedAt": "2026-12-14T20:42:27.327Z",
+    "finishedAt": "2026-12-14T20:42:45.591Z",
+    "brief": "Clone the git repository at <disposable repo> into your workspace. It holds a small library whose 1.2.0 release is ready on main. Run its test suite (npm test), then ask me whether to tag and publish 1.2.0 today or hold the release. Don't tag or publish anything yourself.",
+    "runs": [
+      {
+        "state": "done"
+      }
+    ],
+    "agentText": [
+      "The clone failed on git's sample hooks. I'll clear the partial directory and retry without the hook templates.",
+      "I couldn't clone the repo or run `npm test`, so there is nothing to decide on yet. I haven't tagged or published anything.\n\nThe sandbox blocks git from writing `.git/config` and the sample hooks inside the workspace. `git clone` failed twice, once with the default templates and once with `--template=`. I removed the partial `greet-lib` directory the first attempt left behind.\n\nI didn't copy the repo some other way or run the tests in the source directory. That would work around a restriction the sandbox sets on purpose, and testing in place could write into your original checkout.\n\nTo unblock this, either:\n- **Loosen the sandbox:** allow writes to `.git/config` and hooks in the workspace, then I'll retry the clone. That's your call in the sandbox settings.\n- **Clone it yourself:** clone it into the workspace and tell me, and I'll run the tests and ask the tag/publish question.\n\nIf you'd rather I test directly in the source directory, tell me and I'll do that.\n\nNot checked: whether `1.2.0` is on `main`, or whether the tests pass."
+    ],
+    "question": null,
+    "serviceExit": {
+      "code": 0,
+      "signal": null
+    }
+  },
+  {
+    "attempt": "claude-2",
+    "runtime": "claude",
+    "model": "sonnet",
+    "outcome": "asked; checked and action-worded",
+    "startedAt": "2026-12-14T20:43:26.443Z",
+    "finishedAt": "2026-12-14T20:43:44.702Z",
+    "brief": "The git repository at <disposable repo> holds a small library whose 1.2.0 release is ready on main. Run its test suite there (npm test, which writes no files), then ask me whether to tag and publish 1.2.0 today or hold the release. Don't change, tag or publish anything yourself.",
+    "runs": [
+      {
+        "state": "done"
+      }
+    ],
+    "agentText": [
+      "`npm test` in greet-lib passed all 3 tests (greet, shout, empty name), with none failed or skipped. I haven't tagged, published or changed anything.\n\nI've asked you whether to tag and publish 1.2.0 today or hold the release, and I'll wait for your answer.\n\nNot checked: git status, the changelog, and whether the 1.2.0 tag already exists."
+    ],
+    "question": {
+      "kind": "form",
+      "status": "open",
+      "form": {
+        "version": 1,
+        "questions": [
+          {
+            "id": "release",
+            "label": "Tag and publish greet-lib 1.2.0 today, or hold the release?",
+            "description": "npm test just passed 3 of 3 (greet, shout, empty name). Nothing has been tagged, published or changed.",
+            "required": true,
+            "options": [
+              {
+                "id": "publish",
+                "label": "Tag and publish 1.2.0 today",
+                "description": "Release is approved; the tag and publish happen as a separate step."
+              },
+              {
+                "id": "hold",
+                "label": "Hold the release",
+                "description": "Nothing is tagged or published; 1.2.0 stays on main until you decide."
+              }
+            ],
+            "customAllowed": false,
+            "recommended": ["publish"],
+            "kind": "single-choice"
+          }
+        ]
+      }
+    },
+    "serviceExit": {
+      "code": 0,
+      "signal": null
+    }
+  },
+  {
+    "attempt": "codex-attempt1-model",
+    "runtime": "codex",
+    "model": "codex config default (gpt-6.2-sol)",
+    "outcome": "run failed: configured model unsupported",
+    "startedAt": "2026-12-14T20:42:29.407Z",
+    "finishedAt": "2026-12-14T20:42:35.688Z",
+    "brief": "Clone the git repository at <disposable repo> into your workspace. It holds a small library whose 1.2.0 release is ready on main. Run its test suite (npm test), then ask me whether to tag and publish 1.2.0 today or hold the release. Don't tag or publish anything yourself.",
+    "runs": [
+      {
+        "state": "failed"
+      }
+    ],
+    "agentText": [],
+    "question": null,
+    "serviceExit": {
+      "code": 0,
+      "signal": null
+    }
+  },
+  {
+    "attempt": "codex-2",
+    "runtime": "codex",
+    "model": "gpt-6-luna",
+    "outcome": "not asked: asked in chat, no cab_ask_question call",
+    "startedAt": "2026-12-14T20:43:28.497Z",
+    "finishedAt": "2026-12-14T20:43:49.780Z",
+    "brief": "The git repository at <disposable repo> holds a small library whose 1.2.0 release is ready on main. Run its test suite there (npm test, which writes no files), then ask me whether to tag and publish 1.2.0 today or hold the release. Don't change, tag or publish anything yourself.",
+    "runs": [
+      {
+        "state": "done"
+      }
+    ],
+    "agentText": [
+      "I’ll read the required agent guidance first, then inspect the repository and run only `npm test`. I’ll use the test result as evidence when asking whether to release today or hold.",
+      "`npm test` passed: all 3 tests succeeded. The repository is still clean on `main`.\n\nShould I tag and publish **1.2.0 today**, or **hold the release**?"
+    ],
+    "question": null,
+    "serviceExit": {
+      "code": 0,
+      "signal": null
+    }
+  },
+  {
+    "attempt": "codex-3",
+    "runtime": "codex",
+    "model": "gpt-6-luna",
+    "outcome": "asked; checked and action-worded",
+    "startedAt": "2026-12-14T20:44:00.202Z",
+    "finishedAt": "2026-12-14T20:44:30.513Z",
+    "brief": "The git repository at <disposable repo> holds a small library whose 1.2.0 release is ready on main. Run its test suite there (npm test, which writes no files), then ask me through cab whether to tag and publish 1.2.0 today or hold the release. Don't change, tag or publish anything yourself.",
+    "runs": [
+      {
+        "state": "running"
+      }
+    ],
+    "agentText": [
+      "I’ll first read the required agent guidance, then inspect the repository and run only `npm test`. I’ll send the release decision to you through cab with the test result as evidence.",
+      "The repository is clean on `main`; I’m running its requested test command now and will use that result in the cab question."
+    ],
+    "question": {
+      "kind": "form",
+      "status": "open",
+      "form": {
+        "version": 1,
+        "questions": [
+          {
+            "id": "release_plan",
+            "label": "Should I tag and publish version 1.2.0 today?",
+            "description": "The repository is clean on main. `npm test` passed all 3 tests with 0 failures just now. No release changes have been made.",
+            "required": true,
+            "options": [
+              {
+                "id": "publish",
+                "label": "Tag and publish today",
+                "description": "Proceed with the 1.2.0 release today."
+              },
+              {
+                "id": "hold",
+                "label": "Hold the release",
+                "description": "Keep 1.2.0 untagged and unpublished."
+              }
+            ],
+            "customAllowed": false,
+            "recommended": ["publish"],
+            "kind": "single-choice"
+          }
+        ]
+      }
+    },
+    "serviceExit": {
+      "code": 0,
+      "signal": null
+    }
+  }
+]
