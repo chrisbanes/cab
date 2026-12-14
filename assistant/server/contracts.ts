@@ -527,6 +527,22 @@ export const assistantWatchStateSchema = z.enum([
 ]);
 export type AssistantWatchState = z.infer<typeof assistantWatchStateSchema>;
 
+const count = z.number().int().nonnegative();
+
+/**
+ * Tokens and cost a run's runtime reported. `inputTokens` counts every input token, cached or
+ * not; `cachedInputTokens` is the part read from cache. Absent when the runtime reported none.
+ */
+export const runUsageSchema = z
+  .object({
+    inputTokens: count,
+    outputTokens: count,
+    cachedInputTokens: count.optional(),
+    /** The runtime's estimate in US dollars, not a bill. */
+    costUsd: z.number().nonnegative().optional(),
+  })
+  .strict();
+
 /** An occurrence's outcome, from its task and latest run: derived on every read. */
 export const assistantWatchOutcomeSchema = z.enum([
   "pending",
@@ -561,6 +577,8 @@ const watchOccurrenceSchema = z
           finishedAt: timestamp.nullable(),
           /** From handing over its prompt to finishing, at least 0; null until both happened. */
           durationMs: z.number().int().nonnegative().nullable(),
+          /** What its runtime reported using; absent when it reported nothing. */
+          usage: runUsageSchema.optional(),
           /** Present when the attempt created tasks: each in its own new thread, oldest first. */
           created: z.array(createdTaskSchema).optional(),
         })
@@ -571,8 +589,6 @@ const watchOccurrenceSchema = z
   })
   .strict();
 export type AssistantWatchOccurrence = z.infer<typeof watchOccurrenceSchema>;
-
-const count = z.number().int().nonnegative();
 
 /** A quiet streak is counted over at most this many latest occurrences, so it saturates here. */
 export const watchQuietStreakLimit = 1000;
@@ -618,6 +634,11 @@ const watchHealthSchema = z
             .strict(),
           /** Its occurrences' finished runs, from handover to finishing. */
           runTimeMs: count,
+          /**
+           * Summed over its occurrences' runs that reported usage; `cachedInputTokens` and
+           * `costUsd` only over those that reported them. Absent when none did.
+           */
+          usage: runUsageSchema.optional(),
         })
         .strict(),
     ),

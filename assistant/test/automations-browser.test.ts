@@ -783,3 +783,61 @@ test("a watch lists the threads its home thread keeps, and removes one for itsel
     1,
   );
 });
+
+test("a watch shows the usage its runtime reported per run and in its recent activity, and nothing when none was reported", async (t, browser) => {
+  const { f, web, page } = await signedInPage(t, browser);
+  const home = await start(f, "Watch the nightly build");
+  await until(() => f.runtime.turns === 1);
+  f.runtime.reply(1, "Watching.");
+  const { response } = await f.service.watches.create(
+    {
+      commandId: randomUUID(),
+      homeThreadId: home,
+      instruction: "Check the nightly build",
+      intervalMinutes: 60,
+    },
+    f.service.access(),
+    () => {},
+  );
+  const run = async (turn: number) => {
+    f.db.prepare("UPDATE watches SET nextDueAt = ?").run(turn);
+    f.service.watches.tick();
+    await until(() => f.runtime.turns === turn);
+    if (turn === 3)
+      f.runtime.usage(turn, {
+        inputTokens: 900,
+        outputTokens: 300,
+        cachedInputTokens: 600,
+        costUsd: 0.42,
+      });
+    f.runtime.reply(turn, "Build is green.");
+    await until(
+      () =>
+        !f.db
+          .prepare("SELECT 1 FROM runs WHERE state IN ('queued','running')")
+          .get(),
+    );
+  };
+  const runs = page.getByRole("list", { name: "Runs" });
+  const activity = page.getByRole("region", { name: "Recent activity" });
+
+  await run(2);
+  await page.goto(`${web.origin}/automations/${response.watch.id}`);
+  await runs.getByText(/^Took /).waitFor();
+  assert.equal(await runs.getByText(/^Used /).count(), 0);
+  assert.equal(await activity.getByRole("row", { name: /^Usage / }).count(), 0);
+
+  await run(3);
+  await page.reload();
+  await runs
+    .getByText("Used 900 tokens in (600 cached), 300 out, $0.42", {
+      exact: true,
+    })
+    .waitFor();
+  assert.equal(await runs.getByText(/^Used /).count(), 1);
+  await activity
+    .getByRole("row", {
+      name: "Usage 900 tokens in (600 cached), 300 out, $0.42 900 tokens in (600 cached), 300 out, $0.42",
+    })
+    .waitFor();
+});

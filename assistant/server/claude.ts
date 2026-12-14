@@ -21,6 +21,7 @@ import {
   createTaskTool,
   fileFindingTool,
   setDeadlineTool,
+  type RunUsage,
   type Runtime,
   type TurnHooks,
   type TurnInput,
@@ -52,6 +53,42 @@ const resultSchema = z.object({
   subtype: z.string(),
   is_error: z.boolean().optional(),
 });
+
+const tokens = z.number().int().nonnegative();
+const resultUsageSchema = z.object({
+  usage: z.object({
+    input_tokens: tokens,
+    output_tokens: tokens,
+    cache_creation_input_tokens: tokens.nullish(),
+    cache_read_input_tokens: tokens.nullish(),
+  }),
+});
+const resultCostSchema = z.object({
+  total_cost_usd: z.number().nonnegative(),
+});
+
+/**
+ * A result's usage as cab records it: every input token, cache writes and reads included, with
+ * the reads as `cachedInputTokens`. The SDK's `usage` covers the main agent loop of this turn
+ * alone. Its cost is cumulative over a resumed session, so it is kept only for a turn that started
+ * its session. Undefined when the result carries no well-formed usage.
+ */
+export function resultUsage(
+  message: unknown,
+  newSession: boolean,
+): RunUsage | undefined {
+  const parsed = resultUsageSchema.safeParse(message);
+  if (!parsed.success) return undefined;
+  const u = parsed.data.usage;
+  const cached = u.cache_read_input_tokens ?? 0;
+  const cost = newSession ? resultCostSchema.safeParse(message) : undefined;
+  return {
+    inputTokens: u.input_tokens + (u.cache_creation_input_tokens ?? 0) + cached,
+    outputTokens: u.output_tokens,
+    cachedInputTokens: cached,
+    ...(cost?.success ? { costUsd: cost.data.total_cost_usd } : {}),
+  };
+}
 
 /** The wiki a turn may read, when a permission rule and sandbox path would read it literally. */
 const grantedWiki = (readOnly: string | undefined) =>
@@ -364,7 +401,11 @@ export class ClaudeRuntime implements Runtime {
               });
           });
         const parsed = resultSchema.safeParse(message);
-        if (parsed.success) result = parsed.data;
+        if (parsed.success) {
+          result = parsed.data;
+          const usage = resultUsage(message, input.sessionId === null);
+          if (usage) hooks.usage(usage);
+        }
       }
     } catch {
       // An error result throws after it is yielded; the outcome is decided below.

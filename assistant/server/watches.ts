@@ -24,6 +24,7 @@ import {
   assistantWatchRemoveSchema,
   assistantWatchResponseSchema,
   assistantWatchUpdateSchema,
+  runUsageSchema,
   watchQuietStreakLimit,
 } from "./contracts.js";
 import { inheritedLinks, watchLinks, watchTargets } from "./context.js";
@@ -31,6 +32,7 @@ import { type Database, transaction } from "./db.js";
 import { createdByRun } from "./origins.js";
 import { sanitizeText } from "./redaction.js";
 import { owedAnswers, type Runner } from "./runner.js";
+import type { RunUsage } from "./runtime.js";
 
 const tickEveryMs = 30_000;
 /** Consecutive unsuccessful occurrences that make a persistent gap. */
@@ -800,14 +802,15 @@ export class Watches {
     const runs = this.db
       .prepare(
         `SELECT r.taskId, r.id, r.state, r.createdAt, r.finishedAt,
-          MAX(0, r.finishedAt - r.dispatchedAt) AS durationMs FROM runs r
+          MAX(0, r.finishedAt - r.dispatchedAt) AS durationMs, r.usage AS storedUsage FROM runs r
           JOIN watch_occurrences o ON o.taskId = r.taskId
           WHERE o.watchId = ? AND o.occurrenceAt >= ? ORDER BY r.rowid`,
       )
       .all(row.id, occurrences.at(-1)?.occurrenceAt ?? 0) as unknown as ({
       taskId: string;
       id: string;
-    } & AssistantWatchOccurrence["attempts"][number])[];
+      storedUsage: string | null;
+    } & Omit<AssistantWatchOccurrence["attempts"][number], "usage">)[];
     // Titles only for the attempts shown, as their own reads show them.
     const titles = new Map<string, string | null>();
     for (const { threadId } of runs.flatMap((r) => created.get(r.id) ?? []))
@@ -816,14 +819,19 @@ export class Watches {
         await this.options.assistant.shownTitle(threadId, access),
       );
     const attempts = new Map<string, AssistantWatchOccurrence["attempts"]>();
-    for (const { taskId, id, ...run } of runs) {
+    for (const { taskId, id, storedUsage, ...run } of runs) {
+      const usage = readUsage(storedUsage);
       const made = created.get(id)?.map((c) => ({
         ...c,
         title: titles.get(c.threadId) ?? null,
       }));
       attempts.set(taskId, [
         ...(attempts.get(taskId) ?? []),
-        { ...run, ...(made ? { created: made } : {}) },
+        {
+          ...run,
+          ...(usage ? { usage } : {}),
+          ...(made ? { created: made } : {}),
+        },
       ]);
     }
     // Exclusions are the installation's: a watch has no task of its own to name.
@@ -927,6 +935,22 @@ export class Watches {
       dismissed: number;
       snoozed: number;
     }[];
+    // Runs that reported usage, of the occurrences in the widest window.
+    const used = (
+      this.db
+        .prepare(
+          `SELECT o.occurrenceAt, r.usage FROM watch_occurrences o
+            JOIN runs r ON r.taskId = o.taskId
+            WHERE o.watchId = ? AND o.occurrenceAt >= ? AND r.usage IS NOT NULL`,
+        )
+        .all(watchId, now - Math.max(...healthWindows) * day) as {
+        occurrenceAt: number;
+        usage: string;
+      }[]
+    ).flatMap(({ occurrenceAt, usage }) => {
+      const parsed = readUsage(usage);
+      return parsed ? [{ occurrenceAt, usage: parsed }] : [];
+    });
     return {
       lastRun,
       quietStreak,
@@ -943,6 +967,9 @@ export class Watches {
           dismissed: inWindow.filter((q) => q.dismissed).length,
           snoozed: inWindow.filter((q) => q.snoozed).length,
         };
+        const usage = sumUsage(
+          used.filter((u) => u.occurrenceAt >= since).map((u) => u.usage),
+        );
         return {
           days,
           checks: o.checks,
@@ -955,6 +982,7 @@ export class Watches {
             unanswered: d.raised - d.answered - d.dismissed,
           },
           runTimeMs: o.runTimeMs,
+          ...(usage ? { usage } : {}),
         };
       }),
     };
@@ -1005,4 +1033,32 @@ function recovers(
     else if (missed(o, now)) return true;
   }
   return false;
+}
+
+/** A run's stored usage; undefined when it has none or what is stored does not parse. */
+function readUsage(stored: string | null): RunUsage | undefined {
+  if (stored === null) return undefined;
+  try {
+    const parsed = runUsageSchema.safeParse(JSON.parse(stored));
+    return parsed.success ? parsed.data : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Runs' usage summed; optional parts only over the runs that reported them. */
+function sumUsage(usages: RunUsage[]): RunUsage | undefined {
+  if (usages.length === 0) return undefined;
+  const sum = (key: keyof RunUsage) =>
+    usages.some((u) => u[key] !== undefined)
+      ? usages.reduce((total, u) => total + (u[key] ?? 0), 0)
+      : undefined;
+  const cachedInputTokens = sum("cachedInputTokens");
+  const costUsd = sum("costUsd");
+  return {
+    inputTokens: sum("inputTokens")!,
+    outputTokens: sum("outputTokens")!,
+    ...(cachedInputTokens !== undefined ? { cachedInputTokens } : {}),
+    ...(costUsd !== undefined ? { costUsd } : {}),
+  };
 }

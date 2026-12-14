@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { runUsageSchema } from "./contracts.js";
 import type {
   StructuredQuestionAnswers,
   StructuredQuestionSet,
@@ -38,6 +39,9 @@ export interface TurnInput {
   env: Readonly<Record<string, string>>;
 }
 
+/** Tokens and cost a turn's runtime reported for that turn. */
+export type RunUsage = z.infer<typeof runUsageSchema>;
+
 /** What a turn reports to cab while it runs. */
 export interface TurnHooks {
   /**
@@ -53,6 +57,8 @@ export interface TurnHooks {
   /** The turn reached its runtime: the session (new or resumed) and the turn's own id. */
   started(at: { sessionId: string; turnId: string }): void;
   item(item: TurnItem): void;
+  /** What the turn has used so far; a later report replaces an earlier one. */
+  usage(report: RunUsage): void;
   /** `cab_ask_question`: records the question and returns the tool's result text. */
   ask(args: unknown): { text: string; success: boolean };
   /** `cab_set_deadline`: moves or clears a deadline and returns the tool's result text. */

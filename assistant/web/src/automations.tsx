@@ -82,6 +82,22 @@ function durationLabel(ms: number): string {
     : `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
 }
 
+type Usage = NonNullable<AssistantWatch["health"]["windows"][number]["usage"]>;
+
+/** Tokens and, when reported, the runtime's cost estimate. */
+function usageLabel(usage: Usage): string {
+  const cached = usage.cachedInputTokens
+    ? ` (${usage.cachedInputTokens.toLocaleString()} cached)`
+    : "";
+  const cost =
+    usage.costUsd === undefined
+      ? ""
+      : usage.costUsd > 0 && usage.costUsd < 0.01
+        ? ", under $0.01"
+        : `, $${usage.costUsd.toFixed(2)}`;
+  return `${usage.inputTokens.toLocaleString()} tokens in${cached}, ${usage.outputTokens.toLocaleString()} out${cost}`;
+}
+
 /** The newest run with an outcome and the quiet streak, as the list and a watch show them. */
 function LastRun({ health }: { health: AssistantWatch["health"] }) {
   if (!health.lastRun) return <span className="muted">No finished runs</span>;
@@ -132,7 +148,18 @@ function WatchHealth({ health }: { health: AssistantWatch["health"] }) {
           </tr>
         </thead>
         <tbody>
-          {healthRows.map(([label, value]) => (
+          {[
+            ...healthRows,
+            ...(health.windows.some((w) => w.usage)
+              ? ([
+                  [
+                    "Usage",
+                    (w: AssistantWatch["health"]["windows"][number]) =>
+                      w.usage ? usageLabel(w.usage) : "None reported",
+                  ],
+                ] as const)
+              : []),
+          ].map(([label, value]) => (
             <tr key={label}>
               <th scope="row">{label}</th>
               {health.windows.map((w) => (
@@ -929,6 +956,14 @@ function WatchRuns({
                             : [durationLabel(a.durationMs)],
                         )
                         .join(", ")}
+                    </span>
+                  )}
+                  {o.attempts.some((a) => a.usage) && (
+                    <span className="muted">
+                      Used{" "}
+                      {o.attempts
+                        .flatMap((a) => (a.usage ? [usageLabel(a.usage)] : []))
+                        .join("; ")}
                     </span>
                   )}
                   {o.missedSlots > 0 && (

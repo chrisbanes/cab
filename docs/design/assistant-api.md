@@ -216,10 +216,10 @@ watch = {
     lastRun: { occurrenceId, outcome: "quiet" | "failed" | "cancelled", at } | null,
     quietStreak,
     windows: [{ days: 14 | 30, checks, quiet, failed, cancelled, pending,
-      decisions: { raised, answered, dismissed, snoozed, unanswered }, runTimeMs }],
+      decisions: { raised, answered, dismissed, snoozed, unanswered }, runTimeMs, usage? }],
   },
   occurrences: [{ id, occurrenceAt, missedSlots, taskId, outcome, createdAt, finishedAt,
-    attempts: [{ state, createdAt, finishedAt, durationMs, created? }],  // every run of its task, oldest first; created: see Created tasks
+    attempts: [{ state, createdAt, finishedAt, durationMs, usage?, created? }],  // every run of its task, oldest first; created: see Created tasks
     recovered }],                     // newest first
   context: {
     wiki: { status },
@@ -263,7 +263,16 @@ is open. A watch's question is a decision like any other and follows Today's rul
 `attempts` lists every run of the occurrence's task, so an earlier attempt stays listed
 whatever its latest run did. An attempt's `durationMs` is from when its prompt was handed to
 the agent to when it finished, never below 0; it is null until both happened, so an attempt that failed
-before its prompt was handed over has none. `recovered` marks a quiet occurrence whose nearest older occurrence
+before its prompt was handed over has none. An attempt's `usage` is what its runtime reported
+for that run, `{ inputTokens, outputTokens, cachedInputTokens?, costUsd? }`: `inputTokens`
+counts every input token, cache writes and reads included, `cachedInputTokens` the part read
+from cache, and `costUsd` is the runtime's estimate in US dollars, not a bill. It is recorded
+with the state that ends the run, done or failed, so a run a crash interrupted has none, and
+it is absent when the runtime reported nothing. Claude reports the main agent loop's tokens
+for the turn (its subagents are not counted) and a cost only for a turn that started its
+session, since a resumed session's cost includes its earlier turns. Codex reports no usage:
+its App Server reports a thread's total and the latest model response's tokens, not a turn's.
+`recovered` marks a quiet occurrence whose nearest older occurrence
 that was quiet or unsuccessful (see Gaps) was unsuccessful; it is fixed when the occurrence
 settles quiet, and later events never change it.
 
@@ -277,7 +286,9 @@ but raised a decision or created a task. It counts over the latest 1000 occurren
 saturates at 1000. `windows` holds the last 14 and the last 30 days,
 rolling back from the read. In each, `checks` counts the occurrences whose `occurrenceAt` falls
 in it, and `quiet`, `failed`, `cancelled` and `pending` split them by `outcome`. `runTimeMs`
-sums `durationMs` over their attempts. `decisions` counts the decisions raised in the window
+sums `durationMs` over their attempts. `usage` sums the `usage` of their attempts that have
+one, `cachedInputTokens` and `costUsd` only over those that reported them; it is absent when
+none has. `decisions` counts the decisions raised in the window
 by the watch's occurrence tasks and by the tasks their runs created: `answered`, `dismissed`,
 `snoozed` (with a snooze recorded, current or past, that was not ended) and `unanswered` (raised less answered
 and dismissed).
@@ -800,7 +811,9 @@ configured and `waiting` otherwise; a latest `failed` run stays `failed`. Each t
 ## Storage
 
 `assistant.sqlite` in the data directory (`~/.cab-assistant` by default) holds the
-threads, messages, tasks, runs and their agent items, questions, context links, watches
+threads, messages, tasks, runs with the usage their runtime reported (`runs.usage`, JSON
+read back through the attempt `usage` schema; a value that does not parse reads as absent)
+and their agent items, questions, context links, watches
 with their occurrences, links and per-watch link exclusions, created tasks' origins, task moves, findings with their subjects, command receipts, bearer credentials, push subscriptions
 and recorded alerts. The VAPID key pair is
 `push-vapid.json` in the data directory, owner-only, created on first use. Its migrations start at 1, and a service refuses a

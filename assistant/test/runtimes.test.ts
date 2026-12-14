@@ -941,3 +941,85 @@ on("response:34", () => send({ method: "turn/completed", params: { threadId: "th
     ],
   );
 });
+
+test("Claude reports a turn's result usage, with cost only for a turn that started its session, and nothing when the result has none or it is malformed", async (t) => {
+  const workspace = await mkdtemp(join(tmpdir(), "cab-claude-workspace-"));
+  const baseRoot = await mkdtemp(join(tmpdir(), "cab-claude-base-"));
+  t.after(() => rm(workspace, { recursive: true, force: true }));
+  t.after(() => rm(baseRoot, { recursive: true, force: true }));
+  let result: Record<string, unknown> = {};
+  const runtime = new ClaudeRuntime({
+    executable: async () => "/nonexistent/claude",
+    query: (() =>
+      (async function* () {
+        yield {
+          type: "result",
+          subtype: "success",
+          is_error: false,
+          ...result,
+        };
+      })()) as unknown as NonNullable<
+      NonNullable<ConstructorParameters<typeof ClaudeRuntime>[0]>["query"]
+    >,
+    baseRoot,
+  });
+  t.after(() => runtime.stop());
+  const usageOf = async (
+    reported: Record<string, unknown>,
+    sessionId: string | null = null,
+  ) => {
+    result = reported;
+    const { hooks, recorded } = recordingHooks();
+    assert.equal(
+      await runtime.runTurn(
+        {
+          sessionId,
+          workspace,
+          prompt: () => ({ text: "Check the inbox" }),
+          agent: { runtime: "claude" },
+          env: {},
+        },
+        hooks,
+      ),
+      "completed",
+    );
+    return recorded.usages;
+  };
+  const usage = {
+    input_tokens: 100,
+    output_tokens: 40,
+    cache_creation_input_tokens: 20,
+    cache_read_input_tokens: 300,
+  };
+  // Cache writes and reads count as input; the reads are the cached part.
+  assert.deepEqual(await usageOf({ usage, total_cost_usd: 0.25 }), [
+    {
+      inputTokens: 420,
+      outputTokens: 40,
+      cachedInputTokens: 300,
+      costUsd: 0.25,
+    },
+  ]);
+  // A resumed session's cost includes its earlier turns, so it is not this turn's.
+  assert.deepEqual(
+    await usageOf({ usage, total_cost_usd: 0.25 }, randomUUID()),
+    [{ inputTokens: 420, outputTokens: 40, cachedInputTokens: 300 }],
+  );
+  assert.deepEqual(await usageOf({}), []);
+  assert.deepEqual(
+    await usageOf({ usage: { input_tokens: -1, output_tokens: 4 } }),
+    [],
+  );
+  assert.deepEqual(
+    await usageOf({ usage: { input_tokens: "10", output_tokens: 4 } }),
+    [],
+  );
+  // A malformed cost is dropped, keeping the tokens.
+  assert.deepEqual(
+    await usageOf({
+      usage: { input_tokens: 10, output_tokens: 4 },
+      total_cost_usd: "free",
+    }),
+    [{ inputTokens: 10, outputTokens: 4, cachedInputTokens: 0 }],
+  );
+});
