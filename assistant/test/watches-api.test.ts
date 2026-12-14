@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { type TestContext, test } from "node:test";
 import {
   assistantInboxResponseSchema,
@@ -11,7 +12,7 @@ import {
   assistantWatchListResponseSchema,
   assistantWatchResponseSchema,
 } from "../server/contracts.js";
-import { openDatabase, schemaVersion } from "../server/db.js";
+import { migrations, openDatabase, schemaVersion } from "../server/db.js";
 import { Runner } from "../server/runner.js";
 import { Watches } from "../server/watches.js";
 import {
@@ -690,12 +691,9 @@ test("a database from before watches gains them on open, keeping what it held", 
   const dir = await mkdtemp(join(tmpdir(), "cab-watch-migration-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const file = join(dir, "assistant.sqlite");
-  const old = openDatabase(file);
-  old.exec(`DROP TABLE watch_link_exclusions; DROP TABLE watch_context_links;
-    DROP TABLE watch_occurrences; DROP TABLE watches;
-    ALTER TABLE tasks DROP COLUMN agent;
-    ALTER TABLE threads DROP COLUMN pinnedAt;
-    INSERT INTO threads (id, title, createdAt) VALUES ('${randomUUID()}', 'Kept', 1);
+  const old = new DatabaseSync(file);
+  for (const migration of migrations.slice(0, 3)) old.exec(migration);
+  old.exec(`INSERT INTO threads (id, title, createdAt) VALUES ('${randomUUID()}', 'Kept', 1);
     PRAGMA user_version = 3;`);
   old.close();
   const db = openDatabase(file);
