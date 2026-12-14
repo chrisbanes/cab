@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import type { Page, Route } from "playwright";
+import type { Locator, Page, Route } from "playwright";
 import {
   browserTest as test,
   type Fixture,
@@ -592,4 +592,74 @@ test("a decision withdrawn elsewhere shows once, even when Today's refresh fails
   assert.equal(await card.count(), 1);
   assert.equal(await elsewhere.locator(`#decision-${id}`).count(), 1);
   await page.getByText("Nothing to decide.").waitFor();
+});
+
+const snoozeForAnHour = async (card: Locator) => {
+  await card.locator('summary[aria-label="Snooze decision"]').click();
+  await card.getByRole("button", { name: "For 1 hour" }).click();
+};
+
+test("a snoozed decision stays locked when a newer refresh supersedes its read, until a read that includes it applies", async (t, browser) => {
+  const { f, page } = await signedInPage(t, browser);
+  const [hotel, train] = await askedThree(f, page);
+  assert.ok(hotel && train);
+  await todayWithPollsHeld(page);
+  // With polls held, the first read of Today is the refresh after the first snooze, the second the next.
+  const first = gate();
+  const second = gate();
+  let reads = 0;
+  await page.route("**/today", (route) =>
+    // The page aborts the first read; the gate's fallback then has no request to continue.
+    (reads++ === 0 ? first : second).hold(route).catch(() => {}),
+  );
+  const trainCard = page.locator(`#decision-${train}`);
+  const hotelCard = page.locator(`#decision-${hotel}`);
+
+  await snoozeForAnHour(trainCard);
+  await until(() => first.state.held);
+  const superseded = todayFails(page);
+  await snoozeForAnHour(hotelCard);
+  await superseded;
+  await until(() => second.state.held);
+  assert.ok(
+    await trainCard.getByRole("button", { name: "Answer" }).isDisabled(),
+  );
+  assert.ok(
+    await trainCard.getByRole("button", { name: /Dismiss/ }).isDisabled(),
+  );
+
+  second.state.release();
+  const snoozed = page.getByRole("region", { name: "Snoozed" });
+  await snoozed
+    .locator(".snoozed-decision")
+    .filter({ hasText: "Which train" })
+    .waitFor();
+  await snoozed
+    .locator(".snoozed-decision")
+    .filter({ hasText: "Which hotel" })
+    .waitFor();
+  first.state.release();
+});
+
+test("a snoozed decision unlocks when the refresh after its snooze fails", async (t, browser) => {
+  const { f, page } = await signedInPage(t, browser);
+  const [, train] = await askedThree(f, page);
+  assert.ok(train);
+  await todayWithPollsHeld(page);
+  const card = page.locator(`#decision-${train}`);
+  await card.getByLabel("Answer").fill("The 9:15");
+  await page.route("**/today", (route) =>
+    route.fulfill({ status: 500, contentType: "application/json", body: "{}" }),
+  );
+  // The clock is paused, so only the failed read can end the lock, not the poll-length timeout.
+  const failed = page.waitForResponse(
+    (r) => new URL(r.url()).pathname.endsWith("/today") && r.status() === 500,
+  );
+  await snoozeForAnHour(card);
+  await failed;
+  await until(
+    async () =>
+      !(await card.getByRole("button", { name: "Answer" }).isDisabled()),
+  );
+  assert.equal(await card.getByLabel("Answer").inputValue(), "The 9:15");
 });
