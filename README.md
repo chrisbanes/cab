@@ -141,9 +141,11 @@ owns delivery scope and status.
   its home thread on a fixed interval (every 5 minutes to once a week), each run a new
   request in that thread; Automations lists every watch with its runs, failures and
   recoveries, and edits, pauses, resumes or removes it. Quiet runs stay out of the Inbox
-  and Today; a watch that keeps failing brings its thread back to the Inbox once. Filing
-  a watch's findings in other threads
-  ([#1927](https://github.com/chrisbanes/cab/issues/1927)) and agent-created watches
+  and Today; a watch that keeps failing brings its thread back to the Inbox once. A
+  watch's run files each finding as a task in the thread its subject is in, or a new
+  thread when there is no clear one; a repeated notice files nothing, a changed one
+  replaces the earlier version, and a finding that asks brings an archived thread back
+  once. Agent-created watches
   ([#1964](https://github.com/chrisbanes/cab/issues/1964)) are not built yet.
 - **Draft with lead.** In the task composer, a rough idea goes to the project lead,
   who reads the project's linked repositories in a throwaway copy with network off

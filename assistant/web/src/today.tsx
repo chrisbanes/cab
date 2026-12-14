@@ -362,6 +362,15 @@ export function DecisionCard({
           </a>
         )}
       </p>
+      {decision.follows && (
+        <p className="metadata">
+          <a
+            href={`/threads/${decision.follows.threadId}?decision=${decision.follows.decisionId}`}
+          >
+            Replaces an earlier decision
+          </a>
+        </p>
+      )}
       {open && deadline && (
         <p
           className="body decision-deadline"

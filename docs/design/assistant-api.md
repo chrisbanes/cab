@@ -20,9 +20,8 @@ ignores fields it does not know. A change that removes, renames or changes a fie
 reading a thread, recording each finished run's reply, one Inbox row per thread, Today,
 answering, dismissing or snoozing decisions, archiving and snoozing threads, decision
 deadlines with push alerts, the wiki and context links, watches, thread search and pins,
-and moving a task to another thread or a new one.
-**Planned:** paged listing, filing watch findings
-([#1927](https://github.com/chrisbanes/cab/issues/1927)), agent-created watches
+moving a task to another thread or a new one, and filing watch findings by subject.
+**Planned:** paged listing, agent-created watches
 ([#1964](https://github.com/chrisbanes/cab/issues/1964)), and approvals as decisions.
 
 ## Operations
@@ -129,6 +128,7 @@ decision = {
   snoozedUntil,                       // when its own snooze ends, or null when none is in force
   deadline, preparationMinutes,       // when it must be settled by (or null), and how long before it the operator needs
   atRisk,                             // open, with a deadline the operator would miss before next seeing it
+  follows?,                           // {decisionId, threadId}: the decision this one replaces, see Findings
 }
 ```
 
@@ -149,7 +149,8 @@ be dismissed but not answered.
 
 `GET /inbox` returns `{apiVersion: 1, rows: [{threadId, title, updatedAt, pinnedAt,
 openDecisions, watchGap?}]}`: one row per thread neither archived nor snoozed (or archived
-and brought back by a watch gap, see [Watches](#watches)), newest activity first,
+and brought back by a watch gap, see [Watches](#watches), or by a finding's decision, see
+[Findings](#findings)), newest activity first,
 counting its open decisions; `view=archived` lists the archived threads and `view=snoozed` the
 threads whose snooze is in force instead. `GET /today`
 returns `{apiVersion: 1, decisions, snoozed, reading}`: every open decision across threads,
@@ -690,6 +691,53 @@ its home thread's run history (`409 conflict`). A task created by an occurrence'
 move. Replaying the start or message that began a moved task returns the thread it was sent to,
 wherever the task is now.
 
+## Findings
+
+Every turn offers the agent `cab_file_finding {subjects, event, change, title, brief}` (a
+Claude `cab` MCP tool and a Codex dynamic tool), and only a watch occurrence's own task may
+use it: any other task's call is refused, a task an occurrence's run created included. It
+files what the run found as a task the operator sees, and cab, not the agent, decides its
+thread. `subjects` are 1 to 16 identifiers of what the finding is about, such as links or
+account, booking or policy IDs; `event` identifies the one occurrence (a notice, a sign-in)
+and `change` its version (a status or last-updated value). Each is 1 to 512 characters and
+compared exactly, within the watch alone: another watch's keys never match. `title` and
+`brief` follow `cab_create_task`'s rules and make the task's first message the same way.
+
+Placement, in one transaction with the task, its first message and its origin:
+
+- **Replay.** The same event and change already filed: nothing is written and the result
+  names that task and the thread it is in now, whatever the title and brief say.
+- **Changed event.** A known event with a new change: the event's earlier finding tasks
+  still open close as `cancelled`, so their open decisions are `withdrawn` (answering one is
+  `409 conflict`, and no snooze end or deadline revives or alerts it) while answered ones
+  keep their answers. A turn of theirs waiting on a native question goes on without an
+  answer; a run already dispatched runs to its end. The new task starts in the thread the
+  event's latest finding is in now.
+- **New event.** It starts in the one thread that now holds an earlier finding task of the
+  same watch sharing any subject, so a move by the operator teaches cab where a subject
+  lives. When no thread or several do, it starts in a new top-level thread, as
+  `cab_create_task` does: an ambiguous match never merges.
+
+A finding task carries the same `origin` as a created task (with the watch's `watchId`), is
+listed in its run's `created`, counts toward the 20 tasks its root may start (a replay counts
+nothing), and moves like any task. It is refused, writing nothing, for the same text,
+secret, closed-task, cap and storage reasons as `cab_create_task`, every key and subject
+checked; a run that can't be started after the commit waits for recovery. Filing grants
+nothing: no watch is copied and no context link is written, the result names only the task
+and thread, and the finding task's runs see their own thread as any task there does.
+
+Each decision of a finding task whose event had an earlier version carries
+`follows: {decisionId, threadId}`: the latest decision asked by the nearest earlier version
+that asked any, and the thread that version's task is in now; it is absent otherwise. A
+version that asks nothing is how an event is cancelled. The web app shows it on the card as
+`Replaces an earlier decision`, linking to `/threads/{threadId}?decision={decisionId}`.
+
+A finding is meaningful when it raises a decision. An archived thread returns to the Inbox
+when a finding task now in it asks a decision after the thread was archived, until it is
+archived again, which sets `archivedAt` to now; a quiet finding, a replay or a version that
+asks nothing leaves it archived. Watches keep running whether their home thread or a
+finding's thread is archived.
+
 ## Tool-call replay
 
 Codex can send a cab tool call again. For the length of a turn, cab keeps each cab tool
@@ -717,7 +765,7 @@ configured and `waiting` otherwise; a latest `failed` run stays `failed`. Each t
 
 `assistant.sqlite` in the data directory (`~/.cab-assistant` by default) holds the
 threads, messages, tasks, runs and their agent items, questions, context links, watches
-with their occurrences, links and per-watch link exclusions, created tasks' origins, task moves, command receipts, bearer credentials, push subscriptions
+with their occurrences, links and per-watch link exclusions, created tasks' origins, task moves, findings with their subjects, command receipts, bearer credentials, push subscriptions
 and recorded alerts. The VAPID key pair is
 `push-vapid.json` in the data directory, owner-only, created on first use. Its migrations start at 1, and a service refuses a
 database newer than it understands. Sign-in sessions are held in memory, so a restart
