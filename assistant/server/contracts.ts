@@ -544,7 +544,7 @@ const watchOccurrenceSchema = z
           state: z.enum(["queued", "running", "done", "failed"]),
           createdAt: timestamp,
           finishedAt: timestamp.nullable(),
-          /** From handing over its prompt to finishing; null until both happened. */
+          /** From handing over its prompt to finishing, at least 0; null until both happened. */
           durationMs: z.number().int().nonnegative().nullable(),
           /** Present when the attempt created tasks: each in its own new thread, oldest first. */
           created: z.array(createdTaskSchema).optional(),
@@ -559,6 +559,9 @@ export type AssistantWatchOccurrence = z.infer<typeof watchOccurrenceSchema>;
 
 const count = z.number().int().nonnegative();
 
+/** A quiet streak is counted over at most this many latest occurrences, so it saturates here. */
+export const watchQuietStreakLimit = 1000;
+
 /** A watch's proof of life and signal-to-noise, from every occurrence it has. */
 const watchHealthSchema = z
   .object({
@@ -571,8 +574,11 @@ const watchHealthSchema = z
       })
       .strict()
       .nullable(),
-    /** Newest occurrences with an outcome in a row that were quiet and raised and created nothing. */
-    quietStreak: count,
+    /**
+     * Newest occurrences with an outcome in a row that were quiet and raised and created nothing,
+     * up to `watchQuietStreakLimit`.
+     */
+    quietStreak: count.max(watchQuietStreakLimit),
     /** The last 14 and 30 days, rolling back from the read. */
     windows: z.array(
       z
@@ -590,7 +596,7 @@ const watchHealthSchema = z
               raised: count,
               answered: count,
               dismissed: count,
-              /** Snoozed at least once, whatever came of them. */
+              /** With a snooze recorded, current or past, that was not ended. */
               snoozed: count,
               unanswered: count,
             })

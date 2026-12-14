@@ -8,6 +8,7 @@ import {
   assistantMessageLimit,
   type Session,
   watchIntervalLimits,
+  watchQuietStreakLimit,
 } from "../../server/contracts.js";
 import { ClientError } from "./api.js";
 import type { AssistantClient } from "./assistant-api.js";
@@ -94,7 +95,7 @@ function LastRun({ health }: { health: AssistantWatch["health"] }) {
         <span className="muted">
           {health.quietStreak === 1
             ? "1 quiet run in a row"
-            : `${health.quietStreak} quiet runs in a row`}
+            : `${health.quietStreak === watchQuietStreakLimit ? `${watchQuietStreakLimit}+` : health.quietStreak} quiet runs in a row`}
         </span>
       )}
     </>

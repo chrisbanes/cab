@@ -24,6 +24,7 @@ import {
   assistantWatchRemoveSchema,
   assistantWatchResponseSchema,
   assistantWatchUpdateSchema,
+  watchQuietStreakLimit,
 } from "./contracts.js";
 import { inheritedLinks, watchLinks, watchTargets } from "./context.js";
 import { type Database, transaction } from "./db.js";
@@ -798,15 +799,15 @@ export class Watches {
     const created = createdByRun(this.db, "watchId", row.id);
     const runs = this.db
       .prepare(
-        `SELECT r.taskId, r.id, r.state, r.createdAt, r.dispatchedAt, r.finishedAt FROM runs r
+        `SELECT r.taskId, r.id, r.state, r.createdAt, r.finishedAt,
+          MAX(0, r.finishedAt - r.dispatchedAt) AS durationMs FROM runs r
           JOIN watch_occurrences o ON o.taskId = r.taskId
           WHERE o.watchId = ? AND o.occurrenceAt >= ? ORDER BY r.rowid`,
       )
       .all(row.id, occurrences.at(-1)?.occurrenceAt ?? 0) as unknown as ({
       taskId: string;
       id: string;
-      dispatchedAt: number | null;
-    } & Omit<AssistantWatchOccurrence["attempts"][number], "durationMs">)[];
+    } & AssistantWatchOccurrence["attempts"][number])[];
     // Titles only for the attempts shown, as their own reads show them.
     const titles = new Map<string, string | null>();
     for (const { threadId } of runs.flatMap((r) => created.get(r.id) ?? []))
@@ -815,21 +816,14 @@ export class Watches {
         await this.options.assistant.shownTitle(threadId, access),
       );
     const attempts = new Map<string, AssistantWatchOccurrence["attempts"]>();
-    for (const { taskId, id, dispatchedAt, ...run } of runs) {
+    for (const { taskId, id, ...run } of runs) {
       const made = created.get(id)?.map((c) => ({
         ...c,
         title: titles.get(c.threadId) ?? null,
       }));
       attempts.set(taskId, [
         ...(attempts.get(taskId) ?? []),
-        {
-          ...run,
-          durationMs:
-            dispatchedAt !== null && run.finishedAt !== null
-              ? run.finishedAt - dispatchedAt
-              : null,
-          ...(made ? { created: made } : {}),
-        },
+        { ...run, ...(made ? { created: made } : {}) },
       ]);
     }
     // Exclusions are the installation's: a watch has no task of its own to name.
@@ -891,7 +885,7 @@ export class Watches {
       `SELECT EXISTS (SELECT 1 FROM questions WHERE taskId = ?1)
         OR EXISTS (SELECT 1 FROM task_origins WHERE sourceTaskId = ?1) AS noisy`,
     );
-    for (const o of this.newestOccurrences(watchId)) {
+    for (const o of this.newestOccurrences(watchId, watchQuietStreakLimit)) {
       const outcome = outcomeOf(o);
       if (outcome === "pending") continue;
       lastRun ??= {
@@ -912,46 +906,55 @@ export class Watches {
           COALESCE(SUM(t.state = 'cancelled'), 0) AS cancelled,
           COALESCE(SUM(t.state != 'cancelled' AND r.state = 'failed'), 0) AS failed,
           COALESCE(SUM(t.state = 'done' AND r.state = 'done'), 0) AS quiet,
-          COALESCE(SUM((SELECT SUM(finishedAt - dispatchedAt) FROM runs
+          COALESCE(SUM((SELECT SUM(MAX(0, finishedAt - dispatchedAt)) FROM runs
             WHERE taskId = o.taskId AND dispatchedAt IS NOT NULL AND finishedAt IS NOT NULL)), 0) AS runTimeMs
         FROM watch_occurrences o JOIN tasks t ON t.id = o.taskId
         LEFT JOIN runs r ON r.rowid = (SELECT MAX(rowid) FROM runs WHERE taskId = o.taskId)
         WHERE o.watchId = ? AND o.occurrenceAt >= ?`,
     );
-    const decisions = this.db.prepare(
-      `SELECT COUNT(*) AS raised,
-          COALESCE(SUM(status = 'answered'), 0) AS answered,
-          COALESCE(SUM(dismissedAt IS NOT NULL), 0) AS dismissed,
-          COALESCE(SUM(snoozedUntil IS NOT NULL), 0) AS snoozed
-        FROM questions WHERE createdAt >= ?2 AND taskId IN (
-          SELECT taskId FROM watch_occurrences WHERE watchId = ?1
-          UNION SELECT taskId FROM task_origins WHERE watchId = ?1)`,
-    );
+    // One scan of questions (none is indexed by time) serves every window.
+    const raised = this.db
+      .prepare(
+        `SELECT createdAt, status = 'answered' AS answered, dismissedAt IS NOT NULL AS dismissed,
+          snoozedUntil IS NOT NULL AS snoozed
+        FROM questions q WHERE createdAt >= ?2 AND (
+          EXISTS (SELECT 1 FROM watch_occurrences o WHERE o.taskId = q.taskId AND o.watchId = ?1)
+          OR EXISTS (SELECT 1 FROM task_origins t WHERE t.taskId = q.taskId AND t.watchId = ?1))`,
+      )
+      .all(watchId, now - Math.max(...healthWindows) * day) as {
+      createdAt: number;
+      answered: number;
+      dismissed: number;
+      snoozed: number;
+    }[];
     return {
       lastRun,
       quietStreak,
       windows: healthWindows.map((days) => {
         const since = now - days * day;
-        const { checks, cancelled, failed, quiet, runTimeMs } = occurrences.get(
-          watchId,
-          since,
-        ) as Record<string, number>;
-        const d = decisions.get(watchId, since) as Record<string, number>;
+        const o = occurrences.get(watchId, since) as Record<
+          "checks" | "quiet" | "failed" | "cancelled" | "runTimeMs",
+          number
+        >;
+        const inWindow = raised.filter((q) => q.createdAt >= since);
+        const d = {
+          raised: inWindow.length,
+          answered: inWindow.filter((q) => q.answered).length,
+          dismissed: inWindow.filter((q) => q.dismissed).length,
+          snoozed: inWindow.filter((q) => q.snoozed).length,
+        };
         return {
           days,
-          checks: checks!,
-          quiet: quiet!,
-          failed: failed!,
-          cancelled: cancelled!,
-          pending: checks! - quiet! - failed! - cancelled!,
+          checks: o.checks,
+          quiet: o.quiet,
+          failed: o.failed,
+          cancelled: o.cancelled,
+          pending: o.checks - o.quiet - o.failed - o.cancelled,
           decisions: {
-            raised: d.raised!,
-            answered: d.answered!,
-            dismissed: d.dismissed!,
-            snoozed: d.snoozed!,
-            unanswered: d.raised! - d.answered! - d.dismissed!,
+            ...d,
+            unanswered: d.raised - d.answered - d.dismissed,
           },
-          runTimeMs: runTimeMs!,
+          runTimeMs: o.runTimeMs,
         };
       }),
     };

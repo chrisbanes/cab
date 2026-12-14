@@ -261,7 +261,7 @@ once its task is, `failed` when its latest run failed, `quiet` once its latest r
 is open. A watch's question is a decision like any other and follows Today's rules.
 `attempts` lists every run of the occurrence's task, so an earlier attempt stays listed
 whatever its latest run did. An attempt's `durationMs` is from when its prompt was handed to
-the agent to when it finished; it is null until both happened, so an attempt that failed
+the agent to when it finished, never below 0; it is null until both happened, so an attempt that failed
 before its prompt was handed over has none. `recovered` marks a quiet occurrence whose nearest older occurrence
 that was quiet or unsuccessful (see Gaps) was unsuccessful; it is fixed when the occurrence
 settles quiet, and later events never change it.
@@ -272,12 +272,13 @@ outcome other than `pending`, and `at` is when its latest run finished, or when 
 cancelled; it is null while no occurrence has an outcome. `quietStreak` counts, from that
 occurrence back and skipping pending ones, the consecutive `quiet` occurrences that raised no
 decision and created no task; it stops at the first that failed, was cancelled, or was quiet
-but raised a decision or created a task. `windows` holds the last 14 and the last 30 days,
+but raised a decision or created a task. It counts over the latest 1000 occurrences, so it
+saturates at 1000. `windows` holds the last 14 and the last 30 days,
 rolling back from the read. In each, `checks` counts the occurrences whose `occurrenceAt` falls
 in it, and `quiet`, `failed`, `cancelled` and `pending` split them by `outcome`. `runTimeMs`
 sums `durationMs` over their attempts. `decisions` counts the decisions raised in the window
 by the watch's occurrence tasks and by the tasks their runs created: `answered`, `dismissed`,
-`snoozed` (snoozed at least once, whatever came of it) and `unanswered` (raised less answered
+`snoozed` (with a snooze recorded, current or past, that was not ended) and `unanswered` (raised less answered
 and dismissed).
 
 **Gaps.** An occurrence is unsuccessful when its latest run failed, or when it is still
