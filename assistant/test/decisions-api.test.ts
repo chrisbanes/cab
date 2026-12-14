@@ -901,3 +901,99 @@ test("an answer retried with its questions in another order is the same request"
     answered,
   );
 });
+
+test("a question is withheld only for what the agent or operator wrote, never for the names and literals of cab's own shapes", async (t) => {
+  const setup = await started(t);
+  const { fixture, client } = setup;
+  // Private values that are names and literals of cab's question shapes.
+  await fixture.secret(
+    "prompt",
+    "question",
+    "label",
+    "answer",
+    "kind",
+    "free-text",
+    "version",
+    "header",
+    "options",
+    "description",
+  );
+  const opened = assistantThreadResponseSchema.parse(
+    await (
+      await client.post(`${api}/threads`, {
+        commandId: randomUUID(),
+        text: "Plan the trip",
+      })
+    ).json(),
+  ).thread;
+  await until(() => fixture.runtime.turns === 1);
+  const [form] = hotel.form.questions;
+  const ask = async (args: Record<string, unknown>) =>
+    assert.equal((await fixture.runtime.ask(1, args)).success, true);
+  await ask({ question: "Which train should I take?" });
+  await ask({ question: "Which tram?", context: "Both run from the station." });
+  await ask(hotel);
+  // What the agent wrote holds a private value: its text, a label and an id.
+  await ask({ question: "What is the prompt for the train?" });
+  await ask({
+    form: { ...hotel.form, questions: [{ ...form, label: "Which label?" }] },
+  });
+  await ask({
+    form: { ...hotel.form, questions: [{ ...form, id: "kind" }] },
+  });
+  void fixture.runtime.native(1, [
+    {
+      id: "seat",
+      header: "Seat",
+      question: "Window or aisle?",
+      isOther: false,
+      isSecret: false,
+      options: [{ label: "Window", description: "Sit by the window" }],
+    },
+  ]);
+  const shown = (await read.thread(client, opened.id)).decisions;
+  assert.deepEqual(
+    shown.map((d) => [d.kind, d.question]),
+    [
+      ["plain", "Which train should I take?"],
+      ["form", "Which tram?"],
+      ["form", "Which hotel should I book?"],
+      ["plain", null],
+      ["form", null],
+      ["form", null],
+      ["native", "Seat"],
+    ],
+  );
+  // Answers whose text holds a private value are not shown whole; a clean one is.
+  const [train, tram] = shown;
+  const answer = (
+    id: string | undefined,
+    revision: number | undefined,
+    text: string,
+  ) =>
+    client.post(`${api}/decisions/${id}/answer`, {
+      commandId: randomUUID(),
+      expectedRevision: revision,
+      answers: { answer: { optionIds: [], text } },
+    });
+  assert.equal(
+    (await answer(train?.id, train?.revision, "The 9:15")).status,
+    200,
+  );
+  assert.equal(
+    (await answer(tram?.id, tram?.revision, "The label tram")).status,
+    200,
+  );
+  const answered = (await read.thread(client, opened.id)).decisions;
+  assert.deepEqual(
+    answered.slice(0, 2).map((d) => [d.status, d.question, d.answers]),
+    [
+      [
+        "answered",
+        "Which train should I take?",
+        { answer: { optionIds: [], text: "The 9:15" } },
+      ],
+      ["answered", null, null],
+    ],
+  );
+});

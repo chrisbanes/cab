@@ -65,7 +65,12 @@ import {
   InvalidSubscription,
   validateSubscription,
 } from "./push.js";
-import { intact, sanitizeText } from "./redaction.js";
+import {
+  answerStrings,
+  formStrings,
+  intact,
+  sanitizeText,
+} from "./redaction.js";
 import { owedAnswers, plainForm, type Runner } from "./runner.js";
 
 /** At most this many browsers receive alerts at once. */
@@ -1468,7 +1473,9 @@ export class Assistant {
       // withheld, never a failed read.
       return withheld;
     }
-    return intact(form, excluded) && intact(answers, excluded)
+    // A plain question is its prompt; its form's own label and id are cab's.
+    const asked = row.kind === "plain" ? [row.prompt ?? ""] : formStrings(form);
+    return intact([...asked, ...answerStrings(answers)], excluded)
       ? { source: row.kind, form, answers }
       : withheld;
   }

@@ -22,7 +22,12 @@ import {
   structuredQuestionSetSchema,
 } from "./questions.js";
 import { createTask } from "./origins.js";
-import { intact, sanitizeText } from "./redaction.js";
+import {
+  formStrings,
+  intact,
+  nativeStrings,
+  sanitizeText,
+} from "./redaction.js";
 import {
   type Agent,
   agentSchema,
@@ -472,7 +477,10 @@ export class Runner {
             form: form ? JSON.stringify(form) : null,
             request: null,
             // Fail closed: a question holding a secret, or captured without exclusions, is withheld.
-            withheld: !intact({ prompt, form }, capturing()),
+            withheld: !intact(
+              form ? formStrings(form) : [prompt ?? ""],
+              capturing(),
+            ),
             ...(args.deadline
               ? {
                   deadline: Date.parse(args.deadline),
@@ -624,7 +632,7 @@ export class Runner {
             form: null,
             request,
             requestItemId: itemId,
-            withheld: !intact(questions, capturing()),
+            withheld: !intact(nativeStrings(questions), capturing()),
           });
         return new Promise((resolve, reject) => {
           const native = this.natives.get(id) ?? { runId, waiters: [] };
