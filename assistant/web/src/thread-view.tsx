@@ -102,9 +102,12 @@ export function ThreadView({
   // An answer that arrives later rereads the scope shown then, never the one it started in.
   const latest = useRef({ refresh, signedIn });
   latest.current = { refresh, signedIn };
+  // The polling effect's reschedule, so a command's reread also restarts the 2 s cadence.
+  const restart = useRef<(() => void) | null>(null);
   const reread = useCallback(() => {
     seen.current.changedAt = Date.now();
     if (latest.current.signedIn) void latest.current.refresh();
+    restart.current?.();
   }, []);
   const attention = useCommand(reread);
   // The context shown is the newest whole snapshot any read or confirmed change returned in
@@ -155,13 +158,15 @@ export function ThreadView({
     const wake = () => {
       if (document.visibilityState === "hidden") return;
       seen.current.changedAt = Date.now();
-      clearTimeout(timer);
       tick();
     };
     window.addEventListener("focus", wake);
     document.addEventListener("visibilitychange", wake);
+    seen.current.changedAt = Date.now();
+    restart.current = schedule;
     schedule();
     return () => {
+      restart.current = null;
       stopped = true;
       clearTimeout(timer);
       window.removeEventListener("focus", wake);

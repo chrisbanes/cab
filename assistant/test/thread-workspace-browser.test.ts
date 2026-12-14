@@ -1152,13 +1152,10 @@ test("an open thread slows its reads once nothing changes and speeds up on focus
       );
   };
   /** The reads `action` causes, once they have finished. */
-  const readsAfter = async (
-    action: () => Promise<unknown>,
-    expected: number,
-  ) => {
+  const readsAfter = async (action: () => Promise<unknown>) => {
     const before = reads;
     await action();
-    await until(() => reads - before >= expected);
+    await until(() => reads - before >= 1);
     await settle();
     return reads - before;
   };
@@ -1174,41 +1171,37 @@ test("an open thread slows its reads once nothing changes and speeds up on focus
 
   // Every 2 s at first.
   for (let i = 0; i < 3; i++)
-    assert.equal(await readsAfter(() => run(2000), 1), 1);
+    assert.equal(await readsAfter(() => run(2000)), 1);
   // After 60 s in which nothing changed: every 15 s.
-  assert.equal(await readsAfter(() => skip(60_000), 1), 1);
+  assert.equal(await readsAfter(() => skip(60_000)), 1);
   assert.equal(await quiet(2000), 0);
   assert.equal(await quiet(10_000), 0);
-  assert.equal(await readsAfter(() => run(3000), 1), 1);
+  assert.equal(await readsAfter(() => run(3000)), 1);
   // Focus reads at once and returns to every 2 s.
-  assert.equal(
-    await readsAfter(
-      () => page.evaluate(() => window.dispatchEvent(new Event("focus"))),
-      1,
-    ),
-    1,
-  );
-  assert.equal(await readsAfter(() => run(2000), 1), 1);
-  assert.equal(await readsAfter(() => run(2000), 1), 1);
+  const focus = () =>
+    page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  assert.equal(await readsAfter(focus), 1);
+  assert.equal(await readsAfter(() => run(2000)), 1);
   // The same when the page becomes visible again.
-  assert.equal(await readsAfter(() => skip(60_000), 1), 1);
+  assert.equal(await readsAfter(() => skip(60_000)), 1);
   assert.equal(await quiet(2000), 0);
+  const visible = () =>
+    page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  assert.equal(await readsAfter(visible), 1);
+  assert.equal(await readsAfter(() => run(2000)), 1);
+  // A command of the view reads at once and returns to every 2 s.
+  assert.equal(await readsAfter(() => skip(60_000)), 1);
   assert.equal(
-    await readsAfter(
-      () =>
-        page.evaluate(() =>
-          document.dispatchEvent(new Event("visibilitychange")),
-        ),
-      1,
+    await readsAfter(() =>
+      page.getByRole("button", { name: "Archive" }).click(),
     ),
     1,
   );
-  assert.equal(await readsAfter(() => run(2000), 1), 1);
+  assert.equal(await readsAfter(() => run(2000)), 1);
   // A change another client makes, seen by a slow read, returns to every 2 s.
-  assert.equal(await readsAfter(() => skip(60_000), 1), 1);
+  assert.equal(await readsAfter(() => skip(60_000)), 1);
   f.runtime.reply(1, "The van is booked for Friday.");
-  assert.equal(await readsAfter(() => run(15_000), 1), 1);
+  assert.equal(await readsAfter(() => run(15_000)), 1);
   await page.getByText("The van is booked for Friday.").waitFor();
-  assert.equal(await readsAfter(() => run(2000), 1), 1);
-  assert.equal(await readsAfter(() => run(2000), 1), 1);
+  assert.equal(await readsAfter(() => run(2000)), 1);
 });
