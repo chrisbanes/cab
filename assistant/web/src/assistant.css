@@ -379,7 +379,6 @@
 .page.thread-workspace {
   display: grid;
   grid-template-columns: clamp(270px, 26vw, 370px) minmax(0, 1fr);
-  height: 100dvh;
   max-width: none;
   padding: 0;
 }
@@ -474,9 +473,13 @@
 }
 
 @media (max-width: 676px) {
+  /* One pane at a time: the document scrolls. */
+  .shell:has(> .page.thread-workspace) {
+    height: auto;
+  }
+
   .page.thread-workspace {
     display: block;
-    height: auto;
   }
 
   .thread-workspace-list {

@@ -241,6 +241,41 @@ test("on a narrow screen the list and a thread show one at a time, and Back retu
   );
 });
 
+test("between the stacked nav and narrow widths, the workspace fills the window under the nav", async (t, browser) => {
+  const titles = Array.from(
+    { length: 40 },
+    (_, i) => `Errand ${String(i).padStart(2, "0")}`,
+  );
+  const { f, page, list } = await workspace(
+    t,
+    browser,
+    { width: 700, height: 800 },
+    titles,
+  );
+  const long = "A long thread";
+  await start(f, long, "A line to read.\n\n".repeat(200));
+  await page.reload();
+  await list.getByRole("link", { name: long }).waitFor();
+  const nav = page.getByRole("navigation", { name: "Main" });
+  const fills = async () => {
+    assert.equal(
+      await page.evaluate(() => document.documentElement.scrollHeight),
+      800,
+    );
+    const top = await nav.boundingBox();
+    const pane = await reading(page).boundingBox();
+    assert.ok(top && pane && top.y + top.height <= pane.y);
+    assert.ok(await list.isVisible());
+    assert.ok(await reading(page).isVisible());
+  };
+  await fills();
+
+  await list.getByRole("link", { name: long }).click();
+  await heading(page, long).waitFor();
+  assert.match(page.url(), /\/threads\/[^/]+$/);
+  await fills();
+});
+
 /**
  * The place-kept journey at `viewport`: drafts, a reply while typing, reading position, a new
  * sign-in, a send answered after switching, and a list refresh that renames or drops the
