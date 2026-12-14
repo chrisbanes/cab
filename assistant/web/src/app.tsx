@@ -218,10 +218,26 @@ export function App() {
         : document.querySelector<HTMLElement>(".thread-workspace h1");
     target?.focus({ preventScroll: true });
   }, [session]);
+  /** Whether the sign-in generation seen now is still the current one. */
+  const scope = useCallback(() => {
+    const captured = generation.current;
+    return () => captured === generation.current;
+  }, []);
+  // The tail of the session reads. One at a time: a read still in flight when the sign-in form
+  // shows could land after the sign-in, and its cookie would replace the one the sign-in set.
+  const reads = useRef<Promise<unknown>>(Promise.resolve());
+  /** Reads the session after any read in flight; a read from an earlier generation is dropped. */
+  const reload = useCallback(() => {
+    const current = scope();
+    reads.current = reads.current.then(readSession).then(
+      (next) => current() && signedIn(next),
+      () => current() && setUnavailable(true),
+    );
+  }, [scope, signedIn]);
   const load = useCallback(() => {
     setUnavailable(false);
-    readSession().then(signedIn, () => setUnavailable(true));
-  }, [signedIn]);
+    reload();
+  }, [reload]);
   useEffect(load, [load]);
   const client = useMemo(
     () =>
@@ -233,14 +249,11 @@ export function App() {
           refocus.current = document.activeElement;
           setExpired(true);
           setSession(null);
-          readSession().then(signedIn, () => setUnavailable(true));
+          reload();
         },
-        () => {
-          const captured = generation.current;
-          return () => captured === generation.current;
-        },
+        scope,
       ),
-    [signedIn],
+    [reload, scope],
   );
   const gate = !session ? (
     <main className="login">
