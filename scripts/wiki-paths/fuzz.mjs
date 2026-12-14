@@ -1,4 +1,4 @@
-// Differential fuzz: the built prospect() and Node's realpathSync against the system's own
+// Differential fuzz: the built prospect() and resolveReal() against the system's own
 // resolution (statSync / lstatSync), over random trees of dirs, files and links.
 import {
   lstatSync,
@@ -12,7 +12,7 @@ import {
 } from "node:fs";
 import { basename, dirname, join } from "node:path";
 const [, , modulePath, tmpRoot, treesArg, seedArg] = process.argv;
-const { prospect } = await import(modulePath);
+const { prospect, resolveReal } = await import(modulePath);
 let seed = Number(seedArg ?? 1);
 const rnd = () => {
   seed = (seed * 1664525 + 1013904223) >>> 0;
@@ -105,7 +105,7 @@ for (let t = 0; t < Number(treesArg ?? 100); t++) {
     const n = 1 + Math.floor(rnd() * 6);
     const p = `${pick(dirs)}/${Array.from({ length: n }, seg).join(rnd() < 0.1 ? "//" : "/")}${rnd() < 0.1 ? "/" : ""}`;
     const show = `${p.replaceAll(R, "<R>")}   [${made.map((m) => m.replaceAll(R, "<R>")).join("; ")}]`;
-    // 1. Node realpathSync against the system
+    // 1. resolveReal against the system
     let k, j;
     try {
       k = id(p);
@@ -113,7 +113,7 @@ for (let t = 0; t < Number(treesArg ?? 100); t++) {
       k = `!${e.code}`;
     }
     try {
-      j = id(realpathSync(p));
+      j = id(resolveReal(p));
     } catch (e) {
       j = `!${e.code}`;
     }
@@ -122,8 +122,8 @@ for (let t = 0; t < Number(treesArg ?? 100); t++) {
         k[0] !== "!" && j[0] !== "!"
           ? "REALPATH: both resolve, DIFFERENT directory"
           : j[0] !== "!"
-            ? `realpath: node resolves, system says ${k}`
-            : `realpath: system resolves, node says ${j}`,
+            ? `realpath: resolveReal resolves, system says ${k}`
+            : `realpath: system resolves, resolveReal says ${j}`,
         show,
       );
     else bump("realpath: agree", "");
@@ -169,12 +169,12 @@ for (let t = 0; t < Number(treesArg ?? 100); t++) {
 }
 for (const [k, v] of Object.entries(counts).sort()) {
   console.log(`${String(v.n).padStart(7)}  ${k}`);
-  // A misplaced or wrongly refused path, or Node resolving to another directory, fails the run.
+  // A misplaced or wrongly refused path, or resolveReal resolving to another directory, fails the run.
   if (/^(PROSPECT|REALPATH)|refuses where/.test(k)) process.exitCode = 1;
   if (
     k === k.toUpperCase() ||
     /[A-Z]{4}/.test(k) ||
-    k.includes("node resolves") ||
+    k.includes("resolveReal resolves") ||
     k.includes("refuses where")
   )
     for (const e of v.ex) console.log(`           e.g. ${e}`);

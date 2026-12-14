@@ -259,6 +259,18 @@ test("a wiki is given to runs by its real path, and one whose path reads as a pa
   );
 });
 
+test("a wiki path that follows more links than the system allows is unavailable, though each link resolves", async (t) => {
+  const root = await wikiDirectory(t);
+  await mkdir(join(root, "notes", "wiki"), { recursive: true });
+  // Two chains of 21 links each: 42 in one lookup, past macOS's 32 and Linux's 40.
+  for (let i = 1; i <= 21; i++) {
+    await symlink(i === 1 ? "notes" : `a${i - 1}`, join(root, `a${i}`));
+    await symlink(i === 1 ? "wiki" : `b${i - 1}`, join(root, "notes", `b${i}`));
+  }
+  const wiki = join(root, "a21", "b21");
+  assert.deepEqual(wikiState(wiki, []), { status: "unavailable", path: wiki });
+});
+
 test("Claude reads the wiki as an extra directory with edits and sandboxed writes denied; Codex's sandbox is unchanged", async (t) => {
   const wiki = "/Users/someone/my wiki";
   const sandbox = (filesystem: Record<string, string[]>) => ({

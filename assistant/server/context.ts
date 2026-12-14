@@ -2,6 +2,7 @@ import {
   accessSync,
   constants,
   lstatSync,
+  readlinkSync,
   realpathSync,
   statSync,
 } from "node:fs";
@@ -232,6 +233,55 @@ export function wikiOverlaps(
   }
 }
 
+/** A path's names in order; a trailing slash becomes `.`, so it requires a directory. */
+const components = (path: string) =>
+  path
+    .split("/")
+    .flatMap((name, i, all) =>
+      name ? [name] : i > 0 && i === all.length - 1 ? ["."] : [],
+    );
+
+/** The most links one resolution follows: Linux's MAXSYMLINKS, otherwise macOS's. */
+const maxLinks = process.platform === "linux" ? 40 : 32;
+
+/**
+ * The real path of an absolute `path`, resolved name by name as the system does: `..` is the
+ * parent of what is resolved so far, a link's target is resolved in its place, and any name
+ * after a non-directory, a trailing slash included, fails with ENOTDIR. Node's realpathSync
+ * disagrees on some paths. Errors carry `code`, as fs errors do. Exported for `scripts/wiki-paths`.
+ */
+export function resolveReal(path: string): string {
+  if (!path.startsWith("/")) throw new Error(`Not absolute: ${path}`);
+  const fail = (code: string, at: string) =>
+    Object.assign(new Error(`${code}: ${at}`), { code });
+  // Names still to resolve, the next one last, so taking one and adding a target stay cheap.
+  const todo = components(path).reverse();
+  let real: string[] = [];
+  let directory = true;
+  let links = 0;
+  while (todo.length) {
+    const name = todo.pop()!;
+    const at = `/${[...real, name].join("/")}`;
+    if (!directory) throw fail("ENOTDIR", at);
+    if (name === ".") continue;
+    if (name === "..") {
+      real.pop();
+      continue;
+    }
+    const stats = lstatSync(at);
+    if (stats.isSymbolicLink()) {
+      if (++links > maxLinks) throw fail("ELOOP", at);
+      const target = readlinkSync(at);
+      if (target.startsWith("/")) real = [];
+      todo.push(...components(target).reverse());
+      continue;
+    }
+    real.push(name);
+    directory = stats.isDirectory();
+  }
+  return `/${real.join("/")}`;
+}
+
 /**
  * The wiki is available while it resolves to a directory the service can list and read, whose
  * real path a runtime can restrict literally and that shares no directory with any of
@@ -244,7 +294,7 @@ export function wikiState(
   if (path === undefined) return { status: "not-configured" };
   try {
     prospect(path);
-    const real = realpathSync(path);
+    const real = resolveReal(path);
     if (
       !statSync(real).isDirectory() ||
       !literalPath(real) ||
