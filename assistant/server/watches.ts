@@ -237,9 +237,7 @@ export class Watches {
         )
         .run(taskId);
       if (closed.changes) {
-        const occurrences = this.occurrences(occurrence.watchId);
-        const index = occurrences.findIndex((o) => o.taskId === taskId);
-        if (recovers(occurrences, index, now))
+        if (recovers(this.newestOccurrences(occurrence.watchId), taskId, now))
           this.db
             .prepare(
               "UPDATE watch_occurrences SET recovered = 1 WHERE taskId = ?",
@@ -734,6 +732,9 @@ export class Watches {
         misses++;
         healthy ??= false;
       }
+      // The result is decided: a gap opens at `gapAfter` misses, and closes or stays at the first outcome.
+      if (watch.gapSince === null ? misses >= gapAfter : healthy !== undefined)
+        break;
     }
     if (watch.gapSince === null ? misses >= gapAfter : healthy === true)
       this.db
@@ -872,18 +873,23 @@ function missed(o: OccurrenceRow, now: number): boolean {
 }
 
 /**
- * Whether the occurrence at `index`, settling quiet now, ends an unsuccessful run: the
+ * Whether the occurrence of `taskId`, settling quiet now, ends an unsuccessful run: the
  * nearest older one with an outcome was unsuccessful. Stored when it settles, never redone.
+ * Reads `newest` lazily, stopping at that older outcome.
  */
 function recovers(
-  occurrences: readonly OccurrenceRow[],
-  index: number,
+  newest: Iterable<OccurrenceRow>,
+  taskId: string,
   now: number,
 ): boolean {
-  if (index < 0 || outcomeOf(occurrences[index]!) !== "quiet") return false;
-  for (const o of occurrences.slice(index + 1)) {
-    if (outcomeOf(o) === "quiet") return false;
-    if (missed(o, now)) return true;
+  let found = false;
+  for (const o of newest) {
+    if (!found) {
+      if (o.taskId !== taskId) continue;
+      if (outcomeOf(o) !== "quiet") return false;
+      found = true;
+    } else if (outcomeOf(o) === "quiet") return false;
+    else if (missed(o, now)) return true;
   }
   return false;
 }
