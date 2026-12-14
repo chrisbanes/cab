@@ -177,13 +177,14 @@ export class Runner {
    */
   schedule(taskId: string): void {
     if (this.stopped) return;
-    const agent = this.options.agent();
-    if (!agent) return;
+    const configured = this.options.agent();
     const scheduled = transaction(this.db, () => {
       const task = this.db
-        .prepare("SELECT state FROM tasks WHERE id = ?")
-        .get(taskId) as { state: string } | undefined;
+        .prepare("SELECT state, agent FROM tasks WHERE id = ?")
+        .get(taskId) as { state: string; agent: string | null } | undefined;
       if (task?.state !== "open") return undefined;
+      // A started task answers on its stored agent; only a task with none needs one configured.
+      if (task.agent === null && !configured) return undefined;
       if (
         this.db
           .prepare(
@@ -243,7 +244,7 @@ export class Runner {
       return id;
     });
     if (!scheduled) return;
-    const run = this.execute(scheduled, taskId, agent).finally(() =>
+    const run = this.execute(scheduled, taskId, configured).finally(() =>
       this.running.delete(run),
     );
     this.running.add(run);
@@ -266,7 +267,7 @@ export class Runner {
   private async execute(
     runId: string,
     taskId: string,
-    configured: Agent,
+    configured: Agent | undefined,
   ): Promise<void> {
     const task = this.db
       .prepare("SELECT runtime, sessionId, agent FROM tasks WHERE id = ?")
@@ -289,6 +290,7 @@ export class Runner {
         task.agent === null
           ? configured
           : agentSchema.parse(JSON.parse(task.agent));
+      if (!agent) throw new Error("No agent is configured");
       const workspace = join(this.options.dataDir, "workspaces", taskId);
       this.refuseWiki([workspace]);
       await mkdir(workspace, { recursive: true, mode: 0o700 });

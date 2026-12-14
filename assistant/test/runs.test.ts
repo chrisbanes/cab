@@ -560,3 +560,44 @@ test("a task keeps the agent its session started on when the configured agent ch
     instructions: "Be thorough.",
   });
 });
+
+test("with no agent configured, a started task gets its answers on its stored agent and a new task waits", async (t) => {
+  const fixture = await createFixture(t, {
+    agent: { runtime: "claude", model: "first", instructions: "Be brief." },
+  });
+  const taskId = await started(fixture);
+  fixture.runtime.ask(1, { question: "Which train should I take?" });
+  fixture.runtime.reply(1, "One question first.");
+  await untilTaskWorkSettles(fixture, taskId);
+  await fixture.configure({});
+  const open = (await fixture.service.assistant.today(fixture.service.access()))
+    .decisions[0];
+  assert.ok(open);
+  await fixture.service.assistant.answer(
+    open.id,
+    {
+      commandId: randomUUID(),
+      expectedRevision: open.revision,
+      answers: { answer: { optionIds: [], text: "The 9:15" } },
+    },
+    fixture.service.access(),
+    () => {},
+  );
+  await until(() => fixture.runtime.turns === 2);
+  assert.deepEqual(fixture.runtime.turn(2).input.agent, {
+    runtime: "claude",
+    model: "first",
+    instructions: "Be brief.",
+  });
+  assert.match(fixture.runtime.prompts[1] ?? "", /The 9:15/);
+  fixture.runtime.complete(2);
+
+  const { response } = await fixture.service.assistant.start(
+    { commandId: randomUUID(), text: "Book a table" },
+    fixture.service.access(),
+  );
+  const waiting = response.thread.tasks[0]!.id;
+  await fixture.service.assistant.today(fixture.service.access());
+  assert.equal(runsOf(fixture, waiting).length, 0);
+  assert.equal(fixture.runtime.turns, 2);
+});
