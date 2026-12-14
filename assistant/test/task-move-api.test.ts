@@ -2,7 +2,12 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { type TestContext, test } from "node:test";
 import { ApiError } from "../server/assistant.js";
-import { createFixture, until, untilTaskWorkSettles } from "./fixtures.js";
+import {
+  createFixture,
+  sessionClient,
+  until,
+  untilTaskWorkSettles,
+} from "./fixtures.js";
 
 const minute = 60_000;
 const start = Date.parse("2026-12-14T09:00:00Z");
@@ -641,4 +646,91 @@ test("Today reads a thread's newest reply by time, even when a moved-in task's o
     reading.map((r) => [r.threadId, r.text]),
     [[b.threadId, "New reply"]],
   );
+});
+
+test("the move route maps refusals to their statuses, replays with 200, and refuses other methods, cross-site requests and read-only credentials", async (t) => {
+  const s = await setup(t);
+  const web = await s.f.startWeb();
+  const client = await sessionClient(web);
+  const a1 = await s.thread("Plan the garden");
+  await s.settle(a1, "Planted.");
+  const a = a1.threadId;
+  const b = await s.thread("Health");
+  await s.settle(b, "Ok.");
+  const path = (threadId: string, taskId: string) =>
+    `/api/assistant/v1/threads/${threadId}/tasks/${taskId}/move`;
+  const code = async (response: Response) => [
+    response.status,
+    ((await response.json()) as { error?: { code: string } }).error?.code,
+  ];
+  const { revision } = (await s.read(a)).context;
+  const request = {
+    commandId: randomUUID(),
+    revision,
+    to: { threadId: b.threadId },
+  };
+  const written = s.snapshot();
+
+  for (const [body, target, expected] of [
+    [{ ...request, extra: 1 }, path(a, a1.taskId), [400, "invalid-input"]],
+    [
+      { ...request, to: { threadId: a } },
+      path(a, a1.taskId),
+      [400, "invalid-input"],
+    ],
+    [request, path(a, randomUUID()), [404, "not-found"]],
+    [
+      { ...request, revision: revision + 1 },
+      path(a, a1.taskId),
+      [409, "conflict"],
+    ],
+  ] as const) {
+    assert.deepEqual(await code(await client.post(target, body)), expected);
+  }
+  assert.deepEqual(await code(await client.get(path(a, a1.taskId))), [
+    405,
+    "method-not-allowed",
+  ]);
+  assert.deepEqual(
+    await code(
+      await client.post(path(a, a1.taskId), request, {
+        origin: "http://evil.example",
+      }),
+    ),
+    [403, "forbidden"],
+  );
+  assert.deepEqual(
+    await code(
+      await client.post(path(a, a1.taskId), request, {
+        "x-csrf-token": "wrong",
+      }),
+    ),
+    [403, "forbidden"],
+  );
+  const reader = s.f.service.credentials.issue({
+    name: "reader",
+    scope: "read",
+  }).token;
+  assert.deepEqual(
+    await code(
+      await fetch(`${web.origin}${path(a, a1.taskId)}`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${reader}`,
+        },
+        body: JSON.stringify(request),
+      }),
+    ),
+    [403, "insufficient-scope"],
+  );
+  assert.deepEqual(s.snapshot(), written);
+
+  // A move answers 200 with the source thread; its replay answers the same.
+  const moved = await client.post(path(a, a1.taskId), request);
+  assert.equal(moved.status, 200);
+  const body = await moved.json();
+  assert.equal(body.thread.moves[0].threadId, b.threadId);
+  const replay = await client.post(path(a, a1.taskId), request);
+  assert.deepEqual([replay.status, await replay.json()], [200, body]);
 });

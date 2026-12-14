@@ -658,8 +658,10 @@ move = {
 Moving a task back is another move: both entries stay in each thread, and the task
 appears only in its current thread. The web app shows each `out` entry where the task
 was, as `Moved "<task>" to <thread>` linking to `/threads/{threadId}?task={taskId}`, and
-`Moved from <thread>` on the task in its new thread, linking back. Each task that can move
-offers `Move to…`, choosing a thread or `New thread`; focus goes to the new moved-to link.
+`Moved from <thread>` on the task in its new thread, linking back. Each task but a watch
+occurrence's offers `Move to…`, disabled while its latest run is queued or running: it picks
+an Inbox thread or `New thread`, and after the move focus goes to the new moved-to link. A
+move whose outcome is unknown offers Retry with the same `commandId`.
 
 The move is keyed in `receipts` like a context link: a replay moves nothing more and
 returns the source thread. It is checked and written in one transaction, so a refusal or a
