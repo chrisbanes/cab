@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import type { Page } from "playwright";
 import {
   browserTest as test,
   createFixture,
@@ -175,4 +176,296 @@ test("a refused sign-in shows one generic error, and the correct password then s
   await page.getByLabel("Password").fill(web.password);
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await page.locator("main.page h1").waitFor();
+});
+
+// Mirrors `sessionRequestTimeoutMs` in assistant/web/src/app.tsx.
+const sessionRequestTimeoutMs = 10_000;
+
+/**
+ * Holds the page's next request to `url` and never answers it; with `reachServer`, the server
+ * handles it first. The returned promise settles once the request is held.
+ */
+async function holdForever(page: Page, url: string, reachServer = false) {
+  const held = latch();
+  await page.route(
+    url,
+    async (route) => {
+      if (reachServer) await route.fetch();
+      held.release();
+      await new Promise(() => {});
+    },
+    { times: 1 },
+  );
+  return held.released;
+}
+
+test("a session read that never settles gives up as unavailable, and Try again reaches the sign-in form", async (t, browser) => {
+  const f = await createFixture(t);
+  const web = await f.startWeb();
+  const page = await browser.newPage();
+  page.setDefaultTimeout(5000);
+  await page.clock.install();
+  const held = holdForever(page, "**/api/session");
+  await page.goto(`${web.origin}/login`);
+  await held;
+  await page.getByRole("status").getByText("Loading sign-in…").waitFor();
+  await page.clock.fastForward(sessionRequestTimeoutMs);
+  await page
+    .getByRole("alert")
+    .getByText("Sign-in service unavailable.")
+    .waitFor();
+  await page.getByRole("button", { name: "Try again" }).click();
+  await page.getByLabel("Password").waitFor();
+});
+
+test("a sign-in that never settles gives up as refused, with the form usable again", async (t, browser) => {
+  const f = await createFixture(t);
+  const web = await f.startWeb();
+  const page = await browser.newPage();
+  page.setDefaultTimeout(5000);
+  await page.clock.install();
+  await page.goto(`${web.origin}/login`);
+  const held = holdForever(page, "**/api/login");
+  await page.getByLabel("Password").fill(web.password);
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await held;
+  await page.clock.fastForward(sessionRequestTimeoutMs);
+  await page
+    .getByRole("alert")
+    .getByText("Sign-in failed. Check the password and try again.")
+    .waitFor();
+  assert.equal(await page.getByLabel("Password").isEnabled(), true);
+  await page.getByLabel("Password").fill(web.password);
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await page.locator("main.page h1").waitFor();
+});
+
+test("a sign-out whose reply never arrives gives up and shows the sign-in form", async (t, browser) => {
+  const f = await createFixture(t);
+  const web = await f.startWeb();
+  const page = await browser.newPage();
+  page.setDefaultTimeout(5000);
+  await page.clock.install();
+  await signIn(page, web, "/today");
+  // Assistant calls get no answer, so no 401 from the ended session reaches the form first.
+  await page.route("**/api/assistant/v1/**", () => new Promise(() => {}));
+  const held = holdForever(page, "**/api/logout", true);
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await held;
+  await page.clock.fastForward(sessionRequestTimeoutMs);
+  await page.getByLabel("Password").waitFor();
+});
+
+/** Pauses the page's timers before it loads, so polls never run and only the test makes calls. */
+async function pauseTimers(page: Page) {
+  const now = Date.now();
+  await page.clock.install({ time: now - 1000 });
+  await page.clock.pauseAt(now);
+}
+
+test("a sign-in made while a sign-out's reply is held stays signed in once that reply arrives", async (t, browser) => {
+  const f = await createFixture(t);
+  const web = await f.startWeb();
+  const page = await browser.newPage();
+  page.setDefaultTimeout(5000);
+  await pauseTimers(page);
+  await signIn(page, web, "/today");
+  const logoutDone = latch();
+  const logoutAnswer = latch();
+  // The sign-out reaches the server, but its answer is held back from the app.
+  await page.route("**/api/logout", async (route) => {
+    const response = await route.fetch();
+    logoutDone.release();
+    await logoutAnswer.released;
+    await route.fulfill({ response });
+  });
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await logoutDone.released;
+  // The ended session's next call is refused, which shows the sign-in form.
+  await page.getByRole("link", { name: "Threads" }).click();
+  await page.getByLabel("Password").fill(web.password);
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await page.locator("main.page h1").waitFor();
+  let sessionReads = 0;
+  page.on("request", (r) => {
+    if (r.url().endsWith("/api/session")) sessionReads++;
+  });
+  const replied = page.waitForResponse("**/api/logout");
+  logoutAnswer.release();
+  await replied;
+  // A later call succeeds with the newer sign-in, and the sign-out's reply read nothing again.
+  const called = page.waitForResponse(
+    (r) => r.url().includes("/api/assistant/v1/") && r.ok(),
+  );
+  await page.getByRole("link", { name: "Today" }).click();
+  await called;
+  assert.equal(sessionReads, 0);
+  assert.equal(await page.getByLabel("Password").count(), 0);
+});
+
+test("a refused sign-in whose re-read fails shows the generic error, the password then signs in, and a later expiry shows the sign-in form", async (t, browser) => {
+  const f = await createFixture(t);
+  const web = await f.startWeb();
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  page.setDefaultTimeout(5000);
+  await pauseTimers(page);
+  await page.goto(`${web.origin}/login`);
+  await page.getByLabel("Password").waitFor();
+  let failNext = false;
+  let hold: ReturnType<typeof latch> | undefined;
+  const held = latch();
+  await page.route("**/api/session", async (route) => {
+    if (failNext) {
+      failNext = false;
+      return route.fulfill({ status: 503, json: {} });
+    }
+    if (!hold) return route.continue();
+    const response = await route.fetch();
+    held.release();
+    await hold.released;
+    await route.fulfill({ response });
+  });
+  failNext = true;
+  await page.getByLabel("Password").fill("not-the-password");
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await page
+    .getByRole("alert")
+    .getByText("Sign-in failed. Check the password and try again.")
+    .waitFor();
+  assert.equal(failNext, false);
+  await page.getByLabel("Password").fill(web.password);
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await page.locator("main.page h1").waitFor();
+  // Another tab signs out, so this tab's next call is refused and its re-read is held.
+  hold = latch();
+  const other = await context.newPage();
+  other.setDefaultTimeout(5000);
+  await other.goto(`${web.origin}/today`);
+  await other.getByRole("button", { name: "Sign out" }).click();
+  await other.getByLabel("Password").waitFor();
+  await page.getByRole("link", { name: "Threads" }).click();
+  await held.released;
+  // The earlier failed re-read no longer counts: the gate waits for this one.
+  await page.getByRole("status").getByText("Loading sign-in…").waitFor();
+  assert.equal(await page.getByText("Sign-in service unavailable.").count(), 0);
+  hold.release();
+  await page.getByText("Your session ended. Sign in to continue.").waitFor();
+  await page.getByLabel("Password").waitFor();
+});
+
+test("a refused sign-in whose re-read finds a new anonymous session lets the next submit sign in", async (t, browser) => {
+  const f = await createFixture(t);
+  const web = await f.startWeb();
+  const context = await browser.newContext();
+  const a = await context.newPage();
+  const b = await context.newPage();
+  a.setDefaultTimeout(5000);
+  b.setDefaultTimeout(5000);
+  await a.goto(`${web.origin}/login`);
+  await a.getByLabel("Password").waitFor();
+  // Another tab signs in and out, so the session this tab's form holds is gone.
+  await signIn(b, web, "/login");
+  await b.getByRole("button", { name: "Sign out" }).click();
+  await b.getByLabel("Password").waitFor();
+  let logins = 0;
+  a.on("request", (r) => {
+    if (r.url().endsWith("/api/login")) logins++;
+  });
+  await a.getByLabel("Password").fill("not-the-password");
+  await a.getByRole("button", { name: "Sign in", exact: true }).click();
+  await a
+    .getByRole("alert")
+    .getByText("Sign-in failed. Check the password and try again.")
+    .waitFor();
+  await a.getByLabel("Password").fill(web.password);
+  await a.getByRole("button", { name: "Sign in", exact: true }).click();
+  await a.locator("main.page h1").waitFor();
+  assert.equal(logins, 2);
+});
+
+/** Shows the sign-in form at /threads, then moves to /login within the page, so Back returns. */
+async function loginAfterThreads(page: Page, web: { origin: string }) {
+  await page.goto(`${web.origin}/threads`);
+  await page.getByLabel("Password").waitFor();
+  // The form has no links, so the move to /login is made as an in-app link would make it.
+  await page.evaluate(() => {
+    window.history.pushState(null, "", "/login");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+  });
+}
+
+test("a refused sign-in whose re-read settles after the operator went back stays at that address", async (t, browser) => {
+  const f = await createFixture(t);
+  const web = await f.startWeb();
+  const context = await browser.newContext();
+  const a = await context.newPage();
+  a.setDefaultTimeout(5000);
+  await loginAfterThreads(a, web);
+  // Another tab signs in, so this tab's sign-in is refused and its re-read finds the session.
+  await signIn(await context.newPage(), web, "/login");
+  const reread = latch();
+  const rereadStarted = latch();
+  await a.route("**/api/session", async (route) => {
+    const response = await route.fetch();
+    rereadStarted.release();
+    await reread.released;
+    await route.fulfill({ response });
+  });
+  await a.getByLabel("Password").fill(web.password);
+  await a.getByRole("button", { name: "Sign in", exact: true }).click();
+  await rereadStarted.released;
+  await a.goBack();
+  assert.equal(new URL(a.url()).pathname, "/threads");
+  reread.release();
+  await a.locator("main.page h1").waitFor();
+  assert.equal(new URL(a.url()).pathname, "/threads");
+});
+
+test("a sign-in whose reply arrives after the operator went back stays at that address", async (t, browser) => {
+  const f = await createFixture(t);
+  const web = await f.startWeb();
+  const page = await browser.newPage();
+  page.setDefaultTimeout(5000);
+  await loginAfterThreads(page, web);
+  const reply = latch();
+  const replied = latch();
+  await page.route("**/api/login", async (route) => {
+    const response = await route.fetch();
+    replied.release();
+    await reply.released;
+    await route.fulfill({ response });
+  });
+  await page.getByLabel("Password").fill(web.password);
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await replied.released;
+  await page.goBack();
+  assert.equal(new URL(page.url()).pathname, "/threads");
+  reply.release();
+  await page.locator("main.page h1").waitFor();
+  assert.equal(new URL(page.url()).pathname, "/threads");
+});
+
+test("Sign out cannot be pressed again while a sign-out is in flight", async (t, browser) => {
+  const f = await createFixture(t);
+  const web = await f.startWeb();
+  const page = await browser.newPage();
+  page.setDefaultTimeout(5000);
+  // No poll can meet the ended session and show the form before the button is checked.
+  await pauseTimers(page);
+  await signIn(page, web, "/today");
+  const answer = latch();
+  const reached = latch();
+  await page.route("**/api/logout", async (route) => {
+    const response = await route.fetch();
+    reached.release();
+    await answer.released;
+    await route.fulfill({ response });
+  });
+  const signOut = page.getByRole("button", { name: "Sign out" });
+  await signOut.click();
+  await reached.released;
+  assert.equal(await signOut.isDisabled(), true);
+  answer.release();
+  await page.getByLabel("Password").waitFor();
 });
