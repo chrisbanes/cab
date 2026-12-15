@@ -40,7 +40,14 @@ Do not start until every item holds.
    `config.json`, `auth.json`, `push-vapid.json`) to a dated directory.
 3. Install the new build, then start the service again with `launchctl bootstrap`.
 
-To go back, stop the service, put the copy back and start the previous build.
+To go back, stop the service, put the copy back and start the previous build. The copy
+holds only the alerts recorded before it was taken. The service evaluates alerts as soon
+as it starts (`assistant/server/attention.ts:117-119`, called from
+`assistant/server/service.ts:151`), and an alert is skipped only when the database records
+it (`assistant/server/attention.ts:170-192`). So every decision still open and at risk whose
+alert went out after the snapshot pushes again. Either restore only when no alert was sent
+after the snapshot, or expect exactly one repeated push for each such decision and dismiss
+it in Today once the previous build is up.
 
 ## Configure
 
@@ -148,7 +155,8 @@ On the first day a deadline is due tomorrow, after the 09:00 run:
 - Note by hand when you looked at Today: cab does not record it.
 
 Answer the decision when the team is set. A brief missing, a second brief or a second push
-is a failure: roll back.
+is a failure: roll back. If the brief is missing, also get a replacement the same day, before
+the deadline (Roll back, step 5).
 
 ## Roll back
 
@@ -160,6 +168,12 @@ is a failure: roll back.
    it back: active, next run at 09:00 on the next day.
 4. **Confirm one sender** the next day after 09:05: OpenBot ran the routine, and the watch
    lists no new run.
+5. **Replace a missing brief.** If the due-day brief is missing, step 3 does not bring it
+   back: the routine next runs the following day, when its calendar-day-before gate no
+   longer selects that deadline, and nothing replays. Once you have confirmed that neither
+   sender delivered it, run OpenBot's "FPL Deadline Brief" routine once by hand in OpenBot,
+   the same day and before the deadline. Its gate uses the actual London date, so it selects
+   tomorrow's deadline. Then read back that exactly one brief arrived.
 
 Nothing replays in either direction. OpenBot's routine skips missed runs (`missed_policy`
 `skip`). A cab watch never replays slots: resuming runs at most one occurrence, at once, with
