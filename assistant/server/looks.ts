@@ -62,9 +62,10 @@ export function readLooks(db: Database, now: () => number): AssistantLooks {
       `SELECT date(firstAt / 1000, 'unixepoch', 'localtime') AS day,
               COUNT(*) AS looks, SUM(alert) AS alertLooks
        FROM looks
-       WHERE day >= date(? / 1000, 'unixepoch', 'localtime', '-29 days')
+       WHERE day BETWEEN date(:now / 1000, 'unixepoch', 'localtime', '-29 days')
+                     AND date(:now / 1000, 'unixepoch', 'localtime')
        GROUP BY day ORDER BY day DESC`,
     )
-    .all(now());
+    .all({ now: now() });
   return assistantLooksSchema.parse({ apiVersion: assistantApiVersion, days });
 }

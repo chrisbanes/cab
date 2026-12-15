@@ -151,6 +151,23 @@ test("invalid looks are refused", async (t) => {
   assert.deepEqual(l.rows(), []);
 });
 
+test("daily counts leave out a later day after the clock steps back across midnight", async (t) => {
+  const midnight = new Date();
+  midnight.setHours(24, 0, 0, 0);
+  const l = await looking(t, midnight.getTime() - 10 * minute);
+  await l.look();
+  l.at(midnight.getTime() + minute);
+  await l.look();
+  l.at(midnight.getTime() - minute);
+  const response = await l.session.get(LOOKS);
+  assert.deepEqual(await response.json(), {
+    apiVersion: 1,
+    days: [
+      { day: localDay(midnight.getTime() - minute), looks: 1, alertLooks: 0 },
+    ],
+  });
+});
+
 test("daily counts group looks by the local day they began, newest first", async (t) => {
   // Noon local time, two days apart from the clock's start, keeps each look inside its day.
   const today = new Date();

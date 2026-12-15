@@ -454,7 +454,9 @@ Known limits:
 A look records that the operator looked at Today: the page loading, a navigation to Today, or
 the window gaining focus or becoming visible while Today shows. Opening a thread from an alert
 is a look too. A look holds only its times, its page (`today` or `thread`) and whether an alert
-tap began it: no content, title or decision.
+tap began it: no content, title or decision. The alert flag records a page opened with
+`from=alert`, which the service worker adds when an alert is tapped; it does not otherwise
+prove a tap.
 
 `POST /api/assistant/v1/looks` records one: `{commandId, page, alert}`, answering
 `{apiVersion, lookId}`. A look within 5 minutes of the previous look event merges into it: its
@@ -465,7 +467,8 @@ route accepts a browser session only. The page records looks as best effort: a f
 refused write shows nothing and never signs the operator out.
 
 `GET /api/assistant/v1/looks` answers `{apiVersion, days: [{day, looks, alertLooks}]}`, newest
-first, for each day with a look in the last 30 days; a bearer client with read scope may read
+first, for each day with a look in the last 30 days, ending today (a look dated later, after the
+clock stepped back, is left out); a bearer client with read scope may read
 it. A look counts on the service host's local calendar day (`YYYY-MM-DD`) of its first moment.
 Automations shows these counts.
 
