@@ -2,8 +2,21 @@
 
 Bounded live check of the operator network allowlist
 ([#2128](https://github.com/chrisbanes/cab/issues/2128)). The real `cab-assistant` service
-(`dist/assistant/server/cli.js serve`), built from the branch, ran on a temporary data
-directory on `127.0.0.1:8799`, driven through the API with a bearer credential. Runtimes:
+(`dist/assistant/server/cli.js serve`) ran on a temporary data directory on
+`127.0.0.1:8799`, driven through the API with a bearer credential. Each check ran from a
+build of these cab commits:
+
+- `07001473d`: checks 1 (the main agent's tools) and 2 and 4 (Codex), and the first attempts
+  at check 3, which found WebFetch missing from the turn's tools; `869ece4e6` fixed that.
+- `869ece4e6` (built from its source before it was committed): checks 1 (the subagents),
+  3 and 5, the settings checks (through the SDK with that build's options), and the FPL
+  gate's watch run and sandboxed runs.
+- `869ece4e6`'s build, with `dca87386e` (docs only after it) checked out: the FPL gate with
+  the updated skill.
+- The `onFailure: "block"` check ran a standalone SDK script against Claude Code, not a cab
+  build; cab adopts the option in `f91d8ceda`, whose unit tests cover it.
+
+Runtimes:
 Claude Code 2.1.346 through the Agent SDK, and Codex CLI 0.177.4 with model `gpt-6-luna`
 (the service user's default Codex model, `gpt-6.2-sol`, is refused for a ChatGPT account,
 with or without this change). Agent credentials came from the service user's existing
