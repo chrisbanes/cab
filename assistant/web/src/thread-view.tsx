@@ -20,6 +20,7 @@ import { newerContext } from "./context-presentation.js";
 import { elapsedLabel } from "./run-presentation.js";
 import { TaskMove } from "./task-move.js";
 import { ThreadContext } from "./thread-context.js";
+import { ChosenStep, NextSteps } from "./next-steps.js";
 import { DecisionCard, SnoozeMenu, useCommand, useCommands } from "./today.js";
 import "./assistant.css";
 
@@ -517,9 +518,11 @@ export function ThreadView({
                 <span>
                   {origin
                     ? "An agent"
-                    : message.author === "operator"
-                      ? "You"
-                      : "Agent"}
+                    : message.chosenStep
+                      ? "You chose a next step"
+                      : message.author === "operator"
+                        ? "You"
+                        : "Agent"}
                 </span>
                 {taskLink(message.taskId)}
               </p>
@@ -540,12 +543,23 @@ export function ThreadView({
                 </p>
               )}
               {starts && <MovedFrom move={movedIn.get(message.taskId)} />}
-              {message.text === null ? (
+              {message.chosenStep ? (
+                <ChosenStep text={message.text} chosen={message.chosenStep} />
+              ) : message.text === null ? (
                 <p className="body muted">
                   Withheld: cab can't show this message safely.
                 </p>
               ) : (
                 <p className="body thread-message-text">{message.text}</p>
+              )}
+              {message.nextSteps && (
+                <NextSteps
+                  steps={message.nextSteps}
+                  threadId={thread.id}
+                  client={client}
+                  session={session}
+                  onChosen={reread}
+                />
               )}
               {status && task && (
                 <p className="thread-message-status">

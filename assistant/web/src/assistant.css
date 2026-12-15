@@ -231,6 +231,44 @@
   clip-path: inset(50%);
 }
 
+/* An agent's offered next steps: one button each, its prompt in a disclosure beneath. */
+.next-steps {
+  display: grid;
+  gap: var(--space-8);
+  border: 0;
+  margin: 0;
+  min-width: 0;
+  padding: 0;
+}
+
+.next-steps:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.next-steps-list {
+  display: grid;
+  gap: var(--space-8);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.next-step {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-8);
+}
+
+.next-step-prompt p {
+  margin: 0;
+}
+
+.next-step-prompt-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 /* Keys need a keyboard: phones don't show their caption. */
 @media (max-width: 760px) {
   .today-keys {
