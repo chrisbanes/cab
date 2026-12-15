@@ -44,7 +44,7 @@ npm run assistant -- watch export ID [--data-dir DIR] > starter.md
 ```
 
 `watch import` adds a new watch in a new thread titled `name`, created by the operator. It
-is **paused** unless you pass `--active`; resume a paused one from Automations. It prints the
+is **paused** unless you pass `--active`; the thread keeps `name` as its title, also after the watch's occurrences run; resume a paused one from Automations. It prints the
 watch's id and state. Each import makes a new watch, so importing the same file twice makes
 two. A running `serve` picks an imported watch up on its next scheduler tick; an open web app
 shows the new thread on its next load.
