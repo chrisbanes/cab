@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
   type AssistantDecision,
@@ -88,9 +90,17 @@ async function request(
           : "";
     throw new OutsideClientError(`Could not reach ${url.origin}${detail}`);
   }
+  let text: string;
+  try {
+    text = await response.text();
+  } catch (error) {
+    if (connection.signal?.aborted) throw error;
+    // The body was cut off, by a dropped socket or this request's timeout: try again.
+    throw new OutsideClientError(`Could not read the reply from ${url.origin}`);
+  }
   let json: unknown;
   try {
-    json = await response.json();
+    json = JSON.parse(text);
   } catch {
     json = undefined;
   }
@@ -173,4 +183,105 @@ export async function waitForDecision(
     // No read once the time is up: its request could not finish.
     if (Date.now() >= deadline) return { decision: last, timedOut: true };
   }
+}
+
+/** A decision to ask, in the fields `cab-assistant ask` and `cab-assistant mcp` take. */
+export interface OutsideAsk {
+  /** The headline: one line, at most 120 characters, no identifiers. */
+  question: string;
+  context?: string | undefined;
+  /** Each option's label, and what choosing it causes. */
+  options?: { label: string; effect: string }[] | undefined;
+  /** An option's label. */
+  recommended?: string | undefined;
+  deadline?: string | undefined;
+  preparationMinutes?: number | undefined;
+  subject?: string | undefined;
+  threadId?: string | undefined;
+  commandId?: string | undefined;
+}
+
+/**
+ * The request body for `ask`, or a problem with it. Options make it a one-question form
+ * whose question is `answer` and whose option ids are the labels. The server checks the rest.
+ */
+export function outsideAsk(
+  ask: OutsideAsk,
+): AssistantOutsideDecisionCreate | string {
+  const common = {
+    commandId: ask.commandId ?? randomUUID(),
+    ...(ask.deadline === undefined ? {} : { deadline: ask.deadline }),
+    ...(ask.preparationMinutes === undefined
+      ? {}
+      : { preparationMinutes: ask.preparationMinutes }),
+    ...(ask.threadId === undefined ? {} : { threadId: ask.threadId }),
+    ...(ask.subject === undefined ? {} : { subject: ask.subject }),
+  };
+  if (!ask.options?.length) {
+    if (ask.recommended !== undefined) return "recommended needs options";
+    return {
+      ...common,
+      question: ask.question,
+      ...(ask.context === undefined ? {} : { context: ask.context }),
+    };
+  }
+  if (
+    ask.recommended !== undefined &&
+    !ask.options.some((o) => o.label === ask.recommended)
+  )
+    return `recommended must name an option label: ${ask.recommended}`;
+  // The one-question form; #2089's evidence adds to this question's description.
+  return {
+    ...common,
+    form: {
+      version: 1,
+      questions: [
+        {
+          id: "answer",
+          kind: "single-choice",
+          label: ask.question,
+          ...(ask.context === undefined ? {} : { description: ask.context }),
+          required: true,
+          customAllowed: false,
+          options: ask.options.map(({ label, effect }) => ({
+            id: label,
+            label,
+            description: effect,
+          })),
+          ...(ask.recommended === undefined
+            ? {}
+            : { recommended: [ask.recommended] }),
+        },
+      ],
+    },
+  };
+}
+
+/**
+ * The credential for `command`: the first line of `tokenFile` when given, else
+ * `CAB_ASSISTANT_TOKEN`. A problem is a `usage` error, or an `error` when the file cannot be
+ * read. No message quotes the credential.
+ */
+export function outsideCredential(
+  command: string,
+  tokenFile: string | undefined,
+): { token: string } | { usage: string } | { error: string } {
+  let token = process.env.CAB_ASSISTANT_TOKEN;
+  if (tokenFile !== undefined) {
+    try {
+      token = readFileSync(tokenFile, "utf8").split(/\r?\n/)[0];
+    } catch {
+      return { error: `Could not read the token file ${tokenFile}` };
+    }
+  }
+  if (!token?.trim())
+    return {
+      usage: `${command} needs a read-write credential in CAB_ASSISTANT_TOKEN or --token-file`,
+    };
+  if (!usableToken(token.trim()))
+    return {
+      usage:
+        "The credential has characters a request header cannot carry: check CAB_ASSISTANT_TOKEN or --token-file",
+    };
+  return { token: token.trim() };
 }

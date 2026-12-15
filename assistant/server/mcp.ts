@@ -1,0 +1,175 @@
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { z } from "zod";
+import { assistantApiVersion } from "./contracts.js";
+import {
+  askDecision,
+  OutsideClientError,
+  type OutsideConnection,
+  outsideAsk,
+  waitForDecision,
+} from "./outside-client.js";
+
+/** How long `cab_wait` waits by default: under Codex's 60-second default tool timeout. */
+const defaultWaitSeconds = 50;
+
+const text = (value: string, isError = false) => ({
+  content: [{ type: "text" as const, text: value }],
+  ...(isError ? { isError } : {}),
+});
+
+/**
+ * `cab-assistant mcp`: serves `cab_ask` and `cab_wait` over stdio until stdin closes. Only
+ * the protocol goes to stdout. Tool results carry `OutsideClientError` messages, which never
+ * quote the credential.
+ */
+export async function serveMcp(
+  connection: OutsideConnection,
+  version: string,
+): Promise<void> {
+  const stopped = new AbortController();
+  /** The connection for one tool call: it stops when the client cancels the call or stdin closes. */
+  const outside = (signal: AbortSignal) => ({
+    ...connection,
+    signal: AbortSignal.any([stopped.signal, signal]),
+  });
+  const server = new McpServer({ name: "cab-assistant", version });
+
+  server.registerTool(
+    "cab_ask",
+    {
+      description:
+        "Ask the operator a decision. It shows in their cab Today, named by this server's credential. " +
+        "Returns at once with the open decision as JSON; call cab_wait with decision.id for the answer. " +
+        "The question is the headline: one line of at most 120 characters, with no identifiers " +
+        "such as UUIDs or SHAs. Put the detail in context.",
+      inputSchema: {
+        question: z
+          .string()
+          .describe(
+            "The headline: one line, at most 120 characters, no identifiers",
+          ),
+        context: z
+          .string()
+          .optional()
+          .describe("The detail the operator needs to decide"),
+        options: z
+          .array(
+            z.object({
+              label: z
+                .string()
+                .describe("A short label, at most 80 characters"),
+              effect: z.string().describe("What choosing this option causes"),
+            }),
+          )
+          .optional()
+          .describe("Choices; without them the operator answers in free text"),
+        recommended: z
+          .string()
+          .optional()
+          .describe("The label of the option you recommend"),
+        deadline: z
+          .string()
+          .optional()
+          .describe("When the decision is due: ISO 8601 with a UTC offset"),
+        preparationMinutes: z
+          .number()
+          .int()
+          .optional()
+          .describe(
+            "How long before the deadline the operator needs to act (0 to 10080)",
+          ),
+        subject: z
+          .string()
+          .optional()
+          .describe(
+            "Groups this decision with this credential's earlier one with the same subject; never shown",
+          ),
+        threadId: z
+          .string()
+          .optional()
+          .describe("A thread to put the decision in"),
+        commandId: z
+          .string()
+          .optional()
+          .describe(
+            "A UUID keying the request; resend the same one, with the same fields, to retry it",
+          ),
+      },
+    },
+    async (args, { signal }) => {
+      const request = outsideAsk(args);
+      if (typeof request === "string") return text(request, true);
+      try {
+        const decision = await askDecision(outside(signal), request);
+        return text(
+          JSON.stringify({ apiVersion: assistantApiVersion, decision }),
+        );
+      } catch (error) {
+        if (!(error instanceof OutsideClientError)) throw error;
+        const unknown = error.status === undefined || error.status >= 500;
+        return text(
+          unknown
+            ? `${error.message}; retry with commandId ${request.commandId}`
+            : error.message,
+          true,
+        );
+      }
+    },
+  );
+
+  server.registerTool(
+    "cab_wait",
+    {
+      description:
+        `Wait for a decision cab_ask asked until the operator settles it, or until timeoutSeconds ` +
+        `(default ${defaultWaitSeconds}) pass. Returns {apiVersion, decision, timedOut} as JSON. ` +
+        "decision.status is answered, dismissed or withdrawn once settled; the answer is in " +
+        "decision.answers.answer. When timedOut is true it is still open: call cab_wait again.",
+      inputSchema: {
+        id: z.string().describe("decision.id from cab_ask"),
+        timeoutSeconds: z
+          .number()
+          .positive()
+          .max(3600)
+          .optional()
+          .describe(
+            `How long to wait, at most 3600; default ${defaultWaitSeconds}. Keep it under your tool-call timeout.`,
+          ),
+      },
+    },
+    async ({ id, timeoutSeconds = defaultWaitSeconds }, { signal }) => {
+      try {
+        const { decision, timedOut } = await waitForDecision(
+          outside(signal),
+          id,
+          {
+            timeoutMs: timeoutSeconds * 1000,
+          },
+        );
+        const result = JSON.stringify({
+          apiVersion: assistantApiVersion,
+          decision,
+          timedOut,
+        });
+        return text(
+          timedOut
+            ? `${result}\n${decision ? `Decision ${id} is still open` : `Could not read decision ${id} in time`}: call cab_wait again with this id.`
+            : result,
+        );
+      } catch (error) {
+        if (!(error instanceof OutsideClientError)) throw error;
+        return text(error.message, true);
+      }
+    },
+  );
+
+  const closed = new Promise<void>((done) => {
+    process.stdin.once("end", done);
+    process.stdin.once("close", done);
+  });
+  await server.connect(new StdioServerTransport());
+  await closed;
+  stopped.abort();
+  await server.close();
+}

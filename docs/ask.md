@@ -3,7 +3,8 @@
 `cab-assistant ask` lets a script or an agent that cab does not run ask you a decision. The
 decision shows in Today, named by the credential that asked it, and the command can wait for
 your answer. It is a client of the [outside decision routes](design/assistant-api.md#outside-decisions)
-([ADR-1044](adr/1044-outside-decisions.md)).
+([ADR-1044](adr/1044-outside-decisions.md)). An agent that speaks MCP can use
+[`cab-assistant mcp`](mcp.md) instead.
 
 ```
 cab-assistant ask QUESTION [--context TEXT] [--option "LABEL=WHAT CHOOSING IT CAUSES"]...
@@ -74,8 +75,8 @@ under `answer` too.
 With `--wait`, `ask` reads the decision every 2 seconds until it is no longer open, then
 prints it. A snoozed decision stays open, so waiting continues. `--timeout SECONDS` limits
 the wait; there is no limit by default. While waiting, `ask` retries when the assistant
-cannot be reached or answers 502, 503 or 504, so it survives a restart. Any other failure,
-such as a revoked credential, stops it.
+cannot be reached, answers 502, 503 or 504, or its reply is cut off mid-read, so it
+survives a restart. Any other failure, such as a revoked credential, stops it.
 
 `ask --wait --id DECISION_ID` resumes waiting on a decision this credential asked, such as
 after a timeout.

@@ -82,15 +82,16 @@ other developers.
 - **Versioned API and bearer credentials.** Clients authenticate with a browser session
   or revocable `read` / `read-write` bearer credentials issued via the CLI, with
   idempotent `commandId` receipts and revision checks.
+- **Outside agents asking Today
+  ([#1994](https://github.com/chrisbanes/cab/issues/1994)).** A script or agent that cab
+  does not run asks you a decision with a `read-write` bearer credential and waits for your
+  answer. The decision shows in Today named by its credential. Scripts use
+  [`cab-assistant ask`](docs/ask.md); Claude Code, Codex and other MCP clients use the
+  [`cab-assistant mcp`](docs/mcp.md) server's `cab_ask` and `cab_wait` tools; both call the
+  `/api/assistant/v1/decisions` routes.
 
 ### Planned
 
-- **Outside agents asking Today
-  ([#1994](https://github.com/chrisbanes/cab/issues/1994)).** The API ships: an agent
-  running outside cab asks a decision with a `read-write` bearer credential
-  (`POST /api/assistant/v1/decisions`) and reads the answer by id. Still planned: a CLI
-  `ask` command and an MCP server, so Claude Code, Codex, T3 Code, cron jobs and CI
-  scripts can use it without calling the API themselves.
 - **Faster Today and evidence-first decisions
   ([#2000](https://github.com/chrisbanes/cab/issues/2000),
   [#2044](https://github.com/chrisbanes/cab/issues/2044)).** Agents state what they

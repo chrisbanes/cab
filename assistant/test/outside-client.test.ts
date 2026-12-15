@@ -1,0 +1,98 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { once } from "node:events";
+import { createServer, type RequestListener } from "node:http";
+import type { AddressInfo } from "node:net";
+import { type TestContext, test } from "node:test";
+import type { AssistantDecision } from "../server/contracts.js";
+import {
+  OutsideClientError,
+  readDecision,
+  waitForDecision,
+} from "../server/outside-client.js";
+
+const answered: AssistantDecision = {
+  id: randomUUID(),
+  threadId: randomUUID(),
+  taskId: randomUUID(),
+  revision: 2,
+  status: "answered",
+  kind: "plain",
+  question: "Ship it?",
+  form: null,
+  answers: { answer: { optionIds: [], text: "Yes" } },
+  createdAt: Date.now(),
+  disposedAt: Date.now(),
+  snoozedUntil: null,
+  deadline: null,
+  preparationMinutes: 0,
+  atRisk: false,
+  outside: { credentialId: randomUUID(), name: "Build bot" },
+};
+
+/** An assistant stand-in that answers each request with `handle`. */
+async function stub(t: TestContext, handle: RequestListener) {
+  const server = createServer(handle);
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  const { port } = server.address() as AddressInfo;
+  return { url: `http://127.0.0.1:${port}`, token: `cab_${randomUUID()}` };
+}
+
+test("waiting retries a reply cut off after its headers", async (t) => {
+  let reads = 0;
+  const connection = await stub(t, (_request, response) => {
+    reads++;
+    if (reads === 1) {
+      // The headers promise a body that never comes: the socket drops mid-read.
+      response.writeHead(200, {
+        "content-type": "application/json",
+        "content-length": "1000",
+      });
+      response.write("{");
+      response.flushHeaders();
+      setTimeout(() => response.socket?.destroy(), 20);
+      return;
+    }
+    response.writeHead(200, { "content-type": "application/json" });
+    response.end(JSON.stringify({ apiVersion: 1, decision: answered }));
+  });
+
+  const cut = await readDecision(connection, answered.id).then(
+    () => assert.fail("a cut-off reply was read"),
+    (error: unknown) => error,
+  );
+  assert.ok(cut instanceof OutsideClientError);
+  assert.match(cut.message, /Could not read the reply/);
+  assert.equal(cut.status, undefined);
+  assert.equal(cut.retryable, true);
+
+  reads = 0;
+  const waited = await waitForDecision(connection, answered.id, {
+    timeoutMs: 10_000,
+    intervalMs: 10,
+  });
+  assert.equal(reads, 2);
+  assert.deepEqual(waited, { decision: answered, timedOut: false });
+});
+
+test("a reply that is not JSON is not retried", async (t) => {
+  const connection = await stub(t, (_request, response) => {
+    response.writeHead(200, { "content-type": "text/plain" });
+    response.end("not json");
+  });
+  const failed = await waitForDecision(connection, answered.id, {
+    timeoutMs: 10_000,
+    intervalMs: 10,
+  }).then(
+    () => assert.fail("a non-JSON reply was accepted"),
+    (error: unknown) => error,
+  );
+  assert.ok(failed instanceof OutsideClientError);
+  assert.match(failed.message, /not a decision/);
+  assert.equal(failed.retryable, false);
+});
