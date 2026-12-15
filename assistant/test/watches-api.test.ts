@@ -15,7 +15,8 @@ import {
 import { quotedLink } from "../server/context.js";
 import { migrations, openDatabase, schemaVersion } from "../server/db.js";
 import { Runner } from "../server/runner.js";
-import { Watches } from "../server/watches.js";
+import { parseWatchFile } from "../server/watch-file.js";
+import { importWatch, Watches } from "../server/watches.js";
 import {
   createFixture,
   runsOf,
@@ -1736,4 +1737,44 @@ test("a watch read shows every link as it stood when the read began, even if lin
     [ownLink.id],
   );
   assert.deepEqual((await s.watch(watch.id)).context.links, []);
+});
+
+test("an imported watch's thread keeps its name as the title before and after an occurrence runs", async (t) => {
+  const s = await setup(t);
+  const { watchId, threadId } = importWatch(
+    s.f.db,
+    parseWatchFile(
+      "---\nname: Release nudge\nintervalMinutes: 60\n---\nCheck the release status\n",
+    ),
+    { active: true, now: s.now },
+  );
+  const shown = async () => ({
+    thread: (await s.readThread(threadId)).title,
+    inbox: (await s.inbox()).find((r) => r.threadId === threadId)?.title,
+    watch: (await s.watch(watchId)).homeThreadTitle,
+  });
+  const named = {
+    thread: "Release nudge",
+    inbox: "Release nudge",
+    watch: "Release nudge",
+  };
+  assert.deepEqual(await shown(), named);
+  await s.occur(watchId, hour);
+  assert.deepEqual(await shown(), named);
+});
+
+test("a watch made on an existing thread leaves the operator's own first line as its title", async (t) => {
+  const s = await setup(t);
+  const home = await s.thread("Track the 2.0 release");
+  const watch = await s.create(home);
+  await s.occur(watch.id, hour);
+  assert.equal((await s.readThread(home)).title, "Track the 2.0 release");
+  assert.equal(
+    (await s.inbox()).find((r) => r.threadId === home)?.title,
+    "Track the 2.0 release",
+  );
+  assert.equal(
+    (await s.watch(watch.id)).homeThreadTitle,
+    "Track the 2.0 release",
+  );
 });

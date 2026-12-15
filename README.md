@@ -138,6 +138,9 @@ client with:
 npm run assistant -- credential issue --name NAME --scope read-write
 ```
 
+Share or back up a watch as a file with `watch export` and `watch import`
+([watch files](docs/watch-files.md)).
+
 To run it at login as a macOS LaunchAgent from an npm install, see
 [running cab-assistant as a macOS service](docs/operations/assistant-service-macos.md).
 

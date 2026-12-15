@@ -948,13 +948,16 @@ export class Assistant {
     );
     // The stored title predates current exclusions, so the shown one comes from the shown text.
     const movedOut = moves.find((m) => m.direction === "out");
-    const first = stored.some((m) => m.author === "operator")
-      ? messages.find((m) => m.author === "operator")?.text
-      : // Every request moved out: the earliest one moved out names it, as `firstLine` does.
-        movedOut
-        ? movedOut.taskTitle
-        : // No request at all, as an outside decision's new thread: its stored title.
-          shownLine(thread.title, await access.exclusions(threadId));
+    const firstOperator = stored.find((m) => m.author === "operator");
+    const first =
+      firstOperator && !this.isWatchOccurrence(firstOperator.taskId)
+        ? messages.find((m) => m.author === "operator")?.text
+        : // Every request moved out: the earliest one moved out names it, as `firstLine` does.
+          !firstOperator && movedOut
+          ? movedOut.taskTitle
+          : // No request, as an outside decision's new thread, or only a watch occurrence's,
+            // which is not the operator's own words: its stored title.
+            shownLine(thread.title, await access.exclusions(threadId));
     // Usability follows the line a run would quote, under the lifetime it would use.
     const effective = effectiveLifetimes(live);
     const links = await Promise.all(
@@ -1049,24 +1052,36 @@ export class Assistant {
    * of takes the earliest one moved out instead.
    */
   private async firstLine(threadId: string, access: AssistantAccess) {
-    const first = (this.db
+    const own = this.db
       .prepare(
         "SELECT text, taskId FROM messages WHERE threadId = ? AND author = 'operator' ORDER BY sequence LIMIT 1",
       )
-      .get(threadId) ??
-      this.db
-        .prepare(
-          `SELECT m.text, m.taskId FROM task_moves mv JOIN messages m ON m.taskId = mv.taskId AND m.author = 'operator'
+      .get(threadId) as { text: string; taskId: string } | undefined;
+    const first = ((own
+      ? this.isWatchOccurrence(own.taskId)
+        ? undefined
+        : own
+      : this.db
+          .prepare(
+            `SELECT m.text, m.taskId FROM task_moves mv JOIN messages m ON m.taskId = mv.taskId AND m.author = 'operator'
           WHERE mv.fromThreadId = ? ORDER BY mv.rowid, m.sequence LIMIT 1`,
-        )
-        .get(threadId) ??
-      // No request at all, as an outside decision's new thread: its stored title. Exclusions
-      // are the installation's, so the thread stands in for a task.
+          )
+          .get(threadId)) ??
+      // No request at all, as an outside decision's new thread, or only a watch occurrence's,
+      // which is not the operator's own words: its stored title. Exclusions are the
+      // installation's, so the thread stands in for a task.
       this.db
         .prepare("SELECT title AS text, id AS taskId FROM threads WHERE id = ?")
         .get(threadId)) as { text: string; taskId: string } | undefined;
     const excluded = first && (await access.exclusions(first.taskId));
     return { excluded, title: first ? shownLine(first.text, excluded) : null };
+  }
+
+  /** Whether the task is a watch occurrence: its message is the watch's instruction, not the operator's words. */
+  private isWatchOccurrence(taskId: string): boolean {
+    return !!this.db
+      .prepare("SELECT 1 FROM watch_occurrences WHERE taskId = ?")
+      .get(taskId);
   }
 
   /** The thread's moved-to and moved-from entries, oldest first, from one snapshot. */

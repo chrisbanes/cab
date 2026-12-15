@@ -34,6 +34,7 @@ import { createdByRun } from "./origins.js";
 import { sanitizeText } from "./redaction.js";
 import { owedAnswers, type Runner } from "./runner.js";
 import type { RunUsage } from "./runtime.js";
+import type { WatchFile } from "./watch-file.js";
 
 const tickEveryMs = 30_000;
 /** Consecutive unsuccessful occurrences that make a persistent gap. */
@@ -460,26 +461,14 @@ export class Watches {
             .get(request.homeThreadId)
         )
           throw new ApiError(404, "not-found");
-        const id = randomUUID(),
-          now = this.options.now();
-        const daily = request.daily && storedDaily(request.daily);
-        const intervalMinutes = request.intervalMinutes ?? dailyIntervalMinutes;
-        this.db
-          .prepare(
-            "INSERT INTO watches (id, homeThreadId, instruction, intervalMinutes, dailyTime, timeZone, state, createdBy, revision, nextDueAt, createdAt, removedAt, gapSince) VALUES (?, ?, ?, ?, ?, ?, 'active', 'operator', 1, ?, ?, NULL, NULL)",
-          )
-          .run(
-            id,
-            request.homeThreadId,
-            request.instruction,
-            intervalMinutes,
-            daily?.time ?? null,
-            daily?.timeZone ?? null,
-            daily
-              ? nextDailyAfter(now, daily.time, daily.timeZone)
-              : now + intervalMinutes * 60_000,
-            now,
-          );
+        const id = insertWatch(this.db, {
+          homeThreadId: request.homeThreadId,
+          instruction: request.instruction,
+          intervalMinutes: request.intervalMinutes,
+          daily: request.daily,
+          state: "active",
+          now: this.options.now(),
+        });
         return { watchId: id };
       },
     );
@@ -1195,10 +1184,102 @@ function sumUsage(usages: RunUsage[]): RunUsage | undefined {
   };
 }
 
+/**
+ * Inserts an operator-created watch at revision 1 and returns its id. An interval watch's
+ * first slot is one interval away; a daily watch's is its next local time. Runs inside the
+ * caller's transaction.
+ */
+function insertWatch(
+  db: Database,
+  watch: {
+    homeThreadId: string;
+    instruction: string;
+    intervalMinutes?: number | undefined;
+    daily?: { time: string; timeZone: string } | undefined;
+    state: "active" | "paused";
+    now: number;
+  },
+): string {
+  const id = randomUUID();
+  const daily = watch.daily && storedDaily(watch.daily);
+  const intervalMinutes = watch.intervalMinutes ?? dailyIntervalMinutes;
+  db.prepare(
+    "INSERT INTO watches (id, homeThreadId, instruction, intervalMinutes, dailyTime, timeZone, state, createdBy, revision, nextDueAt, createdAt, removedAt, gapSince) VALUES (?, ?, ?, ?, ?, ?, ?, 'operator', 1, ?, ?, NULL, NULL)",
+  ).run(
+    id,
+    watch.homeThreadId,
+    watch.instruction,
+    intervalMinutes,
+    daily?.time ?? null,
+    daily?.timeZone ?? null,
+    watch.state,
+    daily
+      ? nextDailyAfter(watch.now, daily.time, daily.timeZone)
+      : watch.now + intervalMinutes * 60_000,
+    watch.now,
+  );
+  return id;
+}
+
 /** A requested daily schedule as stored: its zone spelled as `Intl` names it. */
 function storedDaily(daily: { time: string; timeZone: string }) {
   return {
     time: daily.time,
     timeZone: canonicalTimeZone(daily.timeZone) ?? daily.timeZone,
+  };
+}
+
+/**
+ * Imports a watch file as a new watch in a new thread titled `file.name`, paused unless
+ * `active`, created by the operator. The thread and watch commit together.
+ */
+export function importWatch(
+  db: Database,
+  file: WatchFile,
+  options: { active: boolean; now: number },
+): { watchId: string; threadId: string; state: "active" | "paused" } {
+  const state = options.active ? "active" : "paused";
+  const threadId = randomUUID();
+  const watchId = transaction(db, () => {
+    db.prepare(
+      "INSERT INTO threads (id, title, createdAt) VALUES (?, ?, ?)",
+    ).run(threadId, file.name, options.now);
+    return insertWatch(db, {
+      homeThreadId: threadId,
+      instruction: file.instruction,
+      intervalMinutes: file.intervalMinutes,
+      daily: file.daily,
+      state,
+      now: options.now,
+    });
+  });
+  return { watchId, threadId, state };
+}
+
+/** A watch as a watch file, or undefined when it does not exist or was removed. */
+export function exportWatch(
+  db: Database,
+  watchId: string,
+): WatchFile | undefined {
+  const row = db
+    .prepare(
+      "SELECT w.instruction, w.intervalMinutes, w.dailyTime, w.timeZone, t.title FROM watches w JOIN threads t ON t.id = w.homeThreadId WHERE w.id = ? AND w.state != 'removed'",
+    )
+    .get(watchId) as
+    | {
+        instruction: string;
+        intervalMinutes: number;
+        dailyTime: string | null;
+        timeZone: string | null;
+        title: string;
+      }
+    | undefined;
+  if (!row) return undefined;
+  return {
+    name: row.title,
+    ...(row.dailyTime !== null && row.timeZone !== null
+      ? { daily: { time: row.dailyTime, timeZone: row.timeZone } }
+      : { intervalMinutes: row.intervalMinutes }),
+    instruction: row.instruction,
   };
 }
