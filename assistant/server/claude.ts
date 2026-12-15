@@ -81,9 +81,13 @@ export function resultUsage(
   if (!parsed.success) return undefined;
   const u = parsed.data.usage;
   const cached = u.cache_read_input_tokens ?? 0;
+  const inputTokens =
+    u.input_tokens + (u.cache_creation_input_tokens ?? 0) + cached;
+  // A crash or startup-error result may carry zeroed values: that is no report.
+  if (inputTokens + u.output_tokens === 0) return undefined;
   const cost = newSession ? resultCostSchema.safeParse(message) : undefined;
   return {
-    inputTokens: u.input_tokens + (u.cache_creation_input_tokens ?? 0) + cached,
+    inputTokens,
     outputTokens: u.output_tokens,
     cachedInputTokens: cached,
     ...(cost?.success ? { costUsd: cost.data.total_cost_usd } : {}),

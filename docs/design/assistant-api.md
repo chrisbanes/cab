@@ -270,7 +270,10 @@ from cache, and `costUsd` is the runtime's estimate in US dollars, not a bill. I
 with the state that ends the run, done or failed, so a run a crash interrupted has none, and
 it is absent when the runtime reported nothing. Claude reports the main agent loop's tokens
 for the turn (its subagents are not counted) and a cost only for a turn that started its
-session, since a resumed session's cost includes its earlier turns. Codex reports no usage:
+session, since a resumed session's cost includes its earlier turns. Its tokens cover the
+main agent loop only, while its `costUsd` (`total_cost_usd`) covers every model call,
+subagents and compaction included. A result whose tokens are all zero, as a crash or
+startup error may leave, counts as no report. Codex reports no usage:
 its App Server reports a thread's total and the latest model response's tokens, not a turn's.
 `recovered` marks a quiet occurrence whose nearest older occurrence
 that was quiet or unsuccessful (see Gaps) was unsuccessful; it is fixed when the occurrence

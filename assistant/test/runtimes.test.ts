@@ -1006,6 +1006,14 @@ test("Claude reports a turn's result usage, with cost only for a turn that start
     [{ inputTokens: 420, outputTokens: 40, cachedInputTokens: 300 }],
   );
   assert.deepEqual(await usageOf({}), []);
+  // A crash or startup-error result's zeroed values are no report, its cost included.
+  assert.deepEqual(
+    await usageOf({
+      usage: { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0 },
+      total_cost_usd: 0,
+    }),
+    [],
+  );
   assert.deepEqual(
     await usageOf({ usage: { input_tokens: -1, output_tokens: 4 } }),
     [],
