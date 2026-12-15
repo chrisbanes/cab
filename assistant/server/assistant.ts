@@ -1518,7 +1518,15 @@ export class Assistant {
       authorized,
       () => {
         if (!excluded) throw new ApiError(503, "unavailable");
-        if (!intact(question.strings, excluded))
+        if (
+          !intact(
+            [
+              ...question.strings,
+              ...(request.subject ? [request.subject] : []),
+            ],
+            excluded,
+          )
+        )
           throw new ApiError(400, "invalid-input");
         const now = this.now();
         let threadId = outsideThread(this.db, credentialId, request);
@@ -1528,11 +1536,8 @@ export class Assistant {
             .prepare(
               "INSERT INTO threads (id, title, createdAt) VALUES (?, ?, ?)",
             )
-            .run(
-              threadId,
-              taskTitle(request.subject ?? question.headline),
-              now,
-            );
+            // Never the subject: it is the asker's private key, never shown.
+            .run(threadId, taskTitle(question.headline), now);
         } else this.existingThread(threadId);
         return {
           decisionId: insertOutsideDecision(this.db, {

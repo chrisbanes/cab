@@ -102,19 +102,33 @@ test("an outside decision shows in Today under its own thread, named by its cred
     name: "Build bot",
   });
   assert.equal(decision.atRisk, true);
-  assert.equal("subject" in decision, false);
 
-  const today = assistantTodayResponseSchema.parse(
-    await (await operator.get(`${api}/today`)).json(),
-  );
+  const todayText = await (await operator.get(`${api}/today`)).text();
+  const today = assistantTodayResponseSchema.parse(JSON.parse(todayText));
   assert.deepEqual(
     today.decisions.map((d) => [d.id, d.threadId, d.outside?.name, d.atRisk]),
     [[decision.id, decision.threadId, "Build bot", true]],
   );
+  const threadText = await (
+    await operator.get(`${api}/threads/${decision.threadId}`)
+  ).text();
   const { thread } = assistantThreadResponseSchema.parse(
-    await (await operator.get(`${api}/threads/${decision.threadId}`)).json(),
+    JSON.parse(threadText),
   );
-  assert.equal(thread.title, "Release 4.2");
+  // The subject is a private matching key: the new thread takes the question.
+  assert.equal(thread.title, "Ship the release tonight?");
+  const readText = await (
+    await outside.get(`${api}/decisions/${decision.id}`)
+  ).text();
+  const inboxText = await (await operator.get(`${api}/inbox`)).text();
+  for (const response of [
+    JSON.stringify(decision),
+    todayText,
+    threadText,
+    readText,
+    inboxText,
+  ])
+    assert.equal(response.includes("Release 4.2"), false);
   assert.deepEqual(thread.messages, []);
   // The placeholder run is never shown.
   assert.deepEqual(
@@ -170,6 +184,7 @@ test("the ask tool's rules refuse a request and store nothing", async (t) => {
   await fixture.secret("hunter2-private");
   for (const body of [
     { question: "Use hunter2-private as the release key?" },
+    { question: "Deploy now?", subject: "Keys hunter2-private" },
     { question: "Deploy commit 3f2a9c1d now?" },
     { question: "Deploy now?", preparationMinutes: 5 },
     { question: "Deploy now?", subject: "two\nlines" },

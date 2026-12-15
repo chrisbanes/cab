@@ -16,14 +16,13 @@ This narrows ADR-1039: a **Decision** can also come from an agent cab does not r
 - **Asking.** An agent holding a `read-write` bearer credential asks with
   `POST /api/assistant/v1/decisions`. A browser session cannot: there is no credential to
   record. The request takes the fields and limits of cab's own ask tool, and its headline
-  rules. A question holding a configured secret is refused, not stored withheld: the asker
+  rules. A question or subject holding a configured secret is refused, not stored withheld: the asker
   can rephrase, and the operator should never get a decision they cannot read.
-- **Polling.** The agent reads the decision by id until it is answered, dismissed or
-  withdrawn. Only the credential that asked it can read it; any other id reads as not
+- **Polling.** The agent reads the decision by id until it is answered or dismissed. Only the credential that asked it can read it; any other id reads as not
   found, so a credential learns nothing about other decisions. cab never pushes the answer
   to the agent.
 - **Where it goes.** The thread named, else the thread the same credential's latest
-  decision with the same `subject` is in now, else a new thread. Subjects are compared per
+  decision with the same `subject` is in now, else a new thread titled from the question. Subjects are compared per
   credential and never shown.
 - **Idempotence.** `commandId` keys the request and the credential: only that credential's
   replay returns the decision.

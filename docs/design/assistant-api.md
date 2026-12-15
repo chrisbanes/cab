@@ -41,6 +41,8 @@ and `/api/logout`.
 | `POST /decisions/{decisionId}/answer` | `{commandId, expectedRevision, answers}` | `200` with the decision |
 | `POST /decisions/{decisionId}/dismiss` | `{commandId, expectedRevision}` | `200` with the decision |
 | `POST /decisions/{decisionId}/snooze` | `{commandId, until}` | `200` with the decision |
+| `POST /decisions` | `{commandId, question, context?}` or `{commandId, form}`, with `deadline?`, `preparationMinutes?`, `threadId?`, `subject?`; bearer only | `201` with the outside decision; `200` with it on the same credential's replay |
+| `GET /decisions/{decisionId}` | no query; bearer only | `200` with the decision, for the credential that asked it |
 | `POST /threads/{threadId}/archive` | `{commandId}` | `200` with the thread |
 | `POST /threads/{threadId}/restore` | `{commandId}` | `200` with the thread |
 | `POST /threads/{threadId}/snooze` | `{commandId, until}` | `200` with the thread |
@@ -133,6 +135,7 @@ decision = {
   deadline, preparationMinutes,       // when it must be settled by (or null), and how long before it the operator needs
   atRisk,                             // open, with a deadline the operator would miss before next seeing it
   follows?,                           // {decisionId, threadId}: the decision this one replaces, see Findings
+  outside?,                           // {credentialId, name}: the credential an outside agent asked it with, see Outside decisions
 }
 ```
 
@@ -220,10 +223,10 @@ a browser session gets `403 forbidden`.
 
 The fields, limits and headline rules are `cab_ask_question`'s, and a question with context
 is stored as a one-question form as it is there. A request they refuse, or a question
-holding a configured secret value, is `400 invalid-input` and stores nothing; when the
+or `subject` holding a configured secret value, is `400 invalid-input` and stores nothing; when the
 secrets cannot be read, `503 unavailable`. The decision goes in the thread named (unknown:
 `404 not-found`); else in the thread the same credential's latest outside decision with the
-same `subject` is in now; else in a new thread titled from the subject or the question. It
+same `subject` is in now; else in a new thread titled from the question. It
 answers `201` with `{apiVersion: 1, decision}`, the decision as reads show it with
 `outside: {credentialId, name}`, the credential's name as issued. A replay under the same
 `commandId` by the same credential with the same body answers `200` with the decision as it
@@ -1176,11 +1179,11 @@ Errors use the body `{error: {code, message, fieldPaths?}}`.
 | 403 | `forbidden` | A wrong `Origin` or CSRF token |
 | 403 | `forbidden` | Answering a decision whose question cannot be shown safely |
 | 403 | `insufficient-scope` | A `read` credential sending any `POST` |
-| 403 | `forbidden` | A bearer credential on a push route |
+| 403 | `forbidden` | A bearer credential on a push route; a browser session on `POST /decisions` or `GET /decisions/{decisionId}` |
 | 404 | `not-found` | An unknown thread, decision, watch, occurrence or link, a task not in the thread it is moved from, or a context link or watch to an unknown thread; a watch thread-link command naming no kept link of its home thread |
 | 405 | `method-not-allowed` | Another method on a known path |
 | 409 | `conflict` | A `commandId` reused with a different request; a decision that changed since `expectedRevision` or is no longer open; a `request` link with no open task, or meant for a task it would no longer bind to; snoozing a decision that is not open; a 21st active push subscription; a watch edit or removal at a stale `revision` or on a removed watch; cancelling an occurrence no longer pending; linking a removed watch, or revoking or restoring a thread link for one; revoking for a watch a kept link the thread already revoked; moving a task at a stale `revision`, with a run queued or running, or that is a watch occurrence's |
-| 413 | `body-too-large` | A body over 64 KiB; for `POST /decisions/{decisionId}/answer`, over the structured-answer allowance (256 KiB of answers plus the command fields) |
+| 413 | `body-too-large` | A body over 64 KiB; for `POST /decisions/{decisionId}/answer`, over the structured-answer allowance (256 KiB of answers plus the command fields); for `POST /decisions`, over 320 KiB (the 256 KiB question payload plus 64 KiB) |
 | 415 | `unsupported-media` | A body that is not JSON |
 | 503 | `redaction-limit` | Redaction exclusions past the installation bound |
 | 503 | `unavailable` | A read the service could not complete; a start or message before the service has recovered, or while it stops |

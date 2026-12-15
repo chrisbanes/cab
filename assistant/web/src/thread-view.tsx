@@ -13,6 +13,7 @@ import type {
 import type { Session } from "../../server/contracts.js";
 import type { AssistantClient } from "./assistant-api.js";
 import { Button, ResourceStatus, StatusBadge } from "./components.js";
+import { outsideNote } from "./decision-presentation.js";
 import { useResource } from "./resource.js";
 import { ThreadComposer } from "./thread-composer.js";
 import { newerContext } from "./context-presentation.js";
@@ -565,6 +566,10 @@ export function ThreadView({
             const notice = stopNotices.get(task.id);
             const text = starters.get(task.id)?.text;
             const stop = stops(task.id);
+            // An outside task has no starter message: its decision names who asked.
+            const outside = thread.decisions.find(
+              (d) => d.taskId === task.id && d.outside,
+            );
             return (
               <li
                 key={task.id}
@@ -577,9 +582,11 @@ export function ThreadView({
                   {taskName(task.id)}
                 </h3>
                 <p className="body task-request">
-                  {text == null
-                    ? "Withheld: cab can't show this message safely."
-                    : firstLine(text)}
+                  {outside
+                    ? outsideNote(outside)
+                    : text == null
+                      ? "Withheld: cab can't show this message safely."
+                      : firstLine(text)}
                 </p>
                 <p className="metadata task-meta">
                   <StatusBadge tone={status.tone}>{status.label}</StatusBadge>
@@ -682,8 +689,8 @@ export function ThreadView({
                 <StartedTasks
                   created={task.runs.flatMap((run) => run.created ?? [])}
                 />
-                {/* A watch occurrence's task keeps its home thread's run history. */}
-                {!task.watchId && (
+                {/* A watch occurrence's task keeps its home thread's run history; an outside task has no message to move. */}
+                {!task.watchId && !outside && (
                   <TaskMove
                     client={client}
                     session={session}
