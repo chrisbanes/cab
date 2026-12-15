@@ -1229,7 +1229,8 @@ export class Assistant {
           .prepare(
             `SELECT f.taskId FROM task_findings f JOIN tasks t ON t.id = f.taskId
               WHERE (t.state = 'cancelled' AND f.taskId NOT IN (SELECT taskId FROM task_stops))
-                OR f.taskId IN (SELECT previousTaskId FROM task_findings WHERE previousTaskId IS NOT NULL)`,
+                OR EXISTS (SELECT 1 FROM task_findings n
+                  WHERE n.watchId = f.watchId AND n.eventKey = f.eventKey AND n.rowid > f.rowid)`,
           )
           .all() as { taskId: string }[]
       ).map((row) => row.taskId),
