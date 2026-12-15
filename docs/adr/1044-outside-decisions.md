@@ -44,3 +44,9 @@ This narrows ADR-1039: a **Decision** can also come from an agent cab does not r
   recovered or shown.
 - A `read-write` credential can put a decision in any thread, as it can already post a
   message there.
+- The asker-only rule scopes the polling route (`GET /decisions/{id}`), so an outside agent
+  cannot probe other decisions by id. Every read credential still reads Today, threads and
+  search as before; partitioning reads per credential is out of scope.
+- Any `read-write` credential can answer or dismiss any decision, an outside one included,
+  as it already can a decision a cab task asked. The asker sees the outcome, not who
+  settled it.

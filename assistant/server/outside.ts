@@ -77,10 +77,11 @@ export function outsideThread(
 ): string | undefined {
   if (request.threadId !== undefined) return request.threadId;
   if (request.subject === undefined) return undefined;
+  // Insertion order: the clock can go back.
   const row = db
     .prepare(
       `SELECT t.threadId FROM outside_tasks o JOIN tasks t ON t.id = o.taskId
-        WHERE o.credentialId = ? AND o.subject = ? ORDER BY o.createdAt DESC, o.rowid DESC LIMIT 1`,
+        WHERE o.credentialId = ? AND o.subject = ? ORDER BY o.rowid DESC LIMIT 1`,
     )
     .get(credentialId, request.subject) as { threadId: string } | undefined;
   return row?.threadId;
