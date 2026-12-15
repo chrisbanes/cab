@@ -275,4 +275,34 @@ test("ask refuses bad usage with 2 and a refused credential with 1", async (t) =
   const fromFile = await ask(["Ship it?", "--token-file", file], { env: {} });
   assert.equal(fromFile.code, 0, fromFile.stderr);
   assert.equal(decisionOf(fromFile.stdout).question, "Ship it?");
+
+  // A credential a header cannot carry is refused before any request, without echoing it.
+  const secret = `cab_${randomUUID()}`;
+  const newline = await ask(["Ship it?"], {
+    env: { CAB_ASSISTANT_TOKEN: `${secret}\nsecond` },
+    secret,
+  });
+  assert.equal(newline.code, 2, newline.stderr);
+  assert.match(newline.stderr, /cannot carry/);
+  const crFile = join(dir, "cr-token");
+  await writeFile(crFile, `${secret}\rsecond\n`, { mode: 0o600 });
+  const carriage = await ask(["Ship it?", "--token-file", crFile], {
+    env: {},
+    secret,
+  });
+  assert.equal(carriage.code, 2, carriage.stderr);
+  assert.match(carriage.stderr, /cannot carry/);
+});
+
+test("a failed ask names the command id to retry with", async (t) => {
+  const { web, ask } = await started(t);
+  await web.close();
+  const commandId = randomUUID();
+  const failed = await ask(["Ship it?", "--command-id", commandId]);
+  assert.equal(failed.code, 1, failed.stderr);
+  assert.equal(failed.stdout, "");
+  assert.match(
+    failed.stderr,
+    new RegExp(`retry with --command-id ${commandId}`),
+  );
 });

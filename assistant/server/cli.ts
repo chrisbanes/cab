@@ -21,6 +21,8 @@ import {
   askDecision,
   OutsideClientError,
   type OutsideConnection,
+  pollIntervalMs,
+  usableToken,
   waitForDecision,
 } from "./outside-client.js";
 import { acquire, AssistantService } from "./service.js";
@@ -348,6 +350,10 @@ async function ask(values: AskValues, words: string[]): Promise<number> {
     return usageError(
       "ask needs a read-write credential in CAB_ASSISTANT_TOKEN or --token-file",
     );
+  if (!usableToken(token.trim()))
+    return usageError(
+      "The credential has characters a request header cannot carry: check CAB_ASSISTANT_TOKEN or --token-file",
+    );
   const connection: OutsideConnection = {
     url: values.url ?? process.env.CAB_ASSISTANT_URL ?? "http://127.0.0.1:8788",
     token: token.trim(),
@@ -370,19 +376,17 @@ async function ask(values: AskValues, words: string[]): Promise<number> {
     const retry = `retry with --command-id ${request.commandId}`;
     for (;;) {
       try {
-        decision = await askDecision(connection, request);
+        decision = await askDecision(connection, request, deadline);
         break;
       } catch (error) {
         if (!(error instanceof OutsideClientError)) throw error;
         const unknown = error.status === undefined || error.status >= 500;
         if (values.wait && error.retryable && Date.now() < deadline) {
-          await sleep(Math.min(2000, deadline - Date.now()));
+          await sleep(Math.min(pollIntervalMs, deadline - Date.now()));
           continue;
         }
         console.error(unknown ? `${error.message}; ${retry}` : error.message);
-        return values.wait && error.retryable
-          ? askExit.timedOut
-          : askExit.error;
+        return askExit.error;
       }
     }
     if (!values.wait) {

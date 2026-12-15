@@ -25,31 +25,44 @@ export class OutsideClientError extends Error {
     message: string,
     readonly status?: number,
     readonly code?: string,
+    /** Whether trying again can succeed: the assistant is unreachable, restarting or overloaded. */
+    readonly retryable = status === undefined ||
+      status === 502 ||
+      status === 503 ||
+      status === 504,
   ) {
     super(message);
   }
-
-  /** Whether trying again can succeed: the assistant is unreachable, restarting or overloaded. */
-  get retryable(): boolean {
-    return (
-      this.status === undefined ||
-      this.status === 502 ||
-      this.status === 503 ||
-      this.status === 504
-    );
-  }
 }
 
+/** How often a waiting client reads the decision, or retries a request that may succeed later. */
+export const pollIntervalMs = 2000;
 const requestTimeoutMs = 30_000;
+
+/**
+ * Whether a header can carry the credential: visible ASCII only. Anything else makes fetch
+ * throw an error that quotes the header, credential included.
+ */
+export const usableToken = (token: string) => /^[\x21-\x7e]+$/.test(token);
 
 async function request(
   connection: OutsideConnection,
   path: string,
   body?: unknown,
-  timeoutMs = requestTimeoutMs,
-): Promise<{ status: number; decision: AssistantDecision }> {
+  /** When the caller stops waiting, in epoch milliseconds; caps this request's timeout. */
+  deadline = Infinity,
+): Promise<AssistantDecision> {
+  if (!usableToken(connection.token))
+    throw new OutsideClientError(
+      "The credential has characters a request header cannot carry",
+      undefined,
+      undefined,
+      false,
+    );
   const url = new URL(`${assistantApiPrefix}${path}`, connection.url);
-  const timeout = AbortSignal.timeout(Math.max(1, timeoutMs));
+  const timeout = AbortSignal.timeout(
+    Math.max(1, Math.min(requestTimeoutMs, deadline - Date.now())),
+  );
   let response: Response;
   try {
     response = await fetch(url, {
@@ -65,14 +78,15 @@ async function request(
     });
   } catch (error) {
     if (connection.signal?.aborted) throw error;
-    // The cause names the network failure; fetch errors never carry request headers.
-    const cause =
-      error instanceof Error && error.cause instanceof Error
-        ? error.cause.message
-        : error instanceof Error
-          ? error.message
-          : String(error);
-    throw new OutsideClientError(`Could not reach ${url.origin}: ${cause}`);
+    // Fixed text and the system error code only: a fetch error's message may quote a header.
+    const code = (error as { cause?: { code?: unknown } }).cause?.code;
+    const detail =
+      typeof code === "string"
+        ? ` (${code})`
+        : error instanceof Error && error.name === "TimeoutError"
+          ? " (timed out)"
+          : "";
+    throw new OutsideClientError(`Could not reach ${url.origin}${detail}`);
   }
   let json: unknown;
   try {
@@ -100,15 +114,17 @@ async function request(
       "The assistant's response is not a decision",
       response.status,
     );
-  return { status: response.status, decision: parsed.data.decision };
+  return parsed.data.decision;
 }
 
 /** Asks a decision. A replay under the same `commandId` returns it as it now stands. */
 export async function askDecision(
   connection: OutsideConnection,
   ask: AssistantOutsideDecisionCreate,
+  /** When the caller stops waiting, in epoch milliseconds. */
+  deadline?: number,
 ): Promise<AssistantDecision> {
-  return (await request(connection, "/decisions", ask)).decision;
+  return request(connection, "/decisions", ask, deadline);
 }
 
 /** Reads a decision this credential asked. */
@@ -116,8 +132,7 @@ export async function readDecision(
   connection: OutsideConnection,
   id: string,
 ): Promise<AssistantDecision> {
-  return (await request(connection, `/decisions/${encodeURIComponent(id)}`))
-    .decision;
+  return request(connection, `/decisions/${encodeURIComponent(id)}`);
 }
 
 /**
@@ -128,20 +143,21 @@ export async function readDecision(
 export async function waitForDecision(
   connection: OutsideConnection,
   id: string,
-  { timeoutMs, intervalMs = 2000 }: { timeoutMs?: number; intervalMs?: number },
+  {
+    timeoutMs,
+    intervalMs = pollIntervalMs,
+  }: { timeoutMs?: number; intervalMs?: number },
 ): Promise<{ decision: AssistantDecision | null; timedOut: boolean }> {
   const deadline = timeoutMs === undefined ? Infinity : Date.now() + timeoutMs;
   let last: AssistantDecision | null = null;
   for (;;) {
     try {
-      last = (
-        await request(
-          connection,
-          `/decisions/${encodeURIComponent(id)}`,
-          undefined,
-          Math.min(requestTimeoutMs, deadline - Date.now()),
-        )
-      ).decision;
+      last = await request(
+        connection,
+        `/decisions/${encodeURIComponent(id)}`,
+        undefined,
+        deadline,
+      );
       if (last.status !== "open") return { decision: last, timedOut: false };
     } catch (error) {
       if (!(error instanceof OutsideClientError && error.retryable))
@@ -154,5 +170,7 @@ export async function waitForDecision(
       undefined,
       connection.signal ? { signal: connection.signal } : {},
     );
+    // No read once the time is up: its request could not finish.
+    if (Date.now() >= deadline) return { decision: last, timedOut: true };
   }
 }

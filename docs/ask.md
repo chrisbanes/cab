@@ -24,7 +24,8 @@ cab-assistant credential issue --name "Build bot" --scope read-write
 `ask` reads it from `CAB_ASSISTANT_TOKEN`, or from the first line of `--token-file FILE`,
 which wins when both are set. There is no option that takes the credential itself, because
 it would show in the process list and shell history. `ask` never prints the credential.
-Without one, `ask` exits 2.
+Without one, or with one that holds anything but visible ASCII characters (such as a stray
+line break), `ask` exits 2 before sending any request.
 
 The assistant's address is `--url`, else `CAB_ASSISTANT_URL`, else `http://127.0.0.1:8788`.
 
@@ -45,11 +46,13 @@ The assistant's address is `--url`, else `CAB_ASSISTANT_URL`, else `http://127.0
   titled from the question. The subject is never shown.
 - `--command-id UUID` keys the request. Without it, `ask` makes one, and every retry within
   one run uses the same key. When an ask fails without a clear outcome, `ask` prints
-  `retry with --command-id ID`: rerunning with that key and the same question records it
-  only once.
+  `retry with --command-id ID`: rerunning with that key and the same arguments records it
+  only once. A rerun that changes any field, including a `--deadline` computed afresh, is
+  refused as `conflict`.
 
-The assistant checks everything else and reports a refusal as `invalid-input` with the
-fields it refused.
+The assistant checks everything else. A refusal prints `invalid-input: Review the request
+fields.`, followed by the names of the fields when the request's shape is wrong, such as
+`(deadline)`. A question its headline rules refuse names no field.
 
 ## Output
 
@@ -82,10 +85,10 @@ after a timeout.
 | Code | Meaning                                                                       |
 | ---- | ----------------------------------------------------------------------------- |
 | 0    | Asked (without `--wait`), or answered.                                        |
-| 1    | Error: unreachable without `--wait`, refused by the assistant, or a bad reply. |
-| 2    | Usage: a missing credential or a wrong option.                                |
+| 1    | Error: unreachable, refused by the assistant, or a bad reply. An ask still unrecorded when `--timeout` passes is an error too. |
+| 2    | Usage: a missing or malformed credential, or a wrong option.                  |
 | 3    | Dismissed or withdrawn.                                                       |
-| 4    | `--timeout` passed while the decision was still open. The last read is printed. |
+| 4    | `--timeout` passed before the asked decision was settled. The last read, if any, is printed. |
 
 ## Example
 
@@ -93,8 +96,8 @@ A deploy script that waits for a go-ahead:
 
 ```sh
 #!/bin/sh
-export CAB_ASSISTANT_TOKEN="$(cat ~/.config/deploy-bot/cab-token)"
 out=$(cab-assistant ask "Deploy 4.2 to production?" \
+  --token-file ~/.config/deploy-bot/cab-token \
   --context "Staging has run clean for two days." \
   --option "Deploy=Ships 4.2 to every user now" \
   --option "Wait=Keeps 4.1 live until tomorrow" \
