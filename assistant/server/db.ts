@@ -1,4 +1,5 @@
 import {
+  chmodSync,
   closeSync,
   fsyncSync,
   lstatSync,
@@ -325,21 +326,42 @@ function snapshot(db: Database, dir: string, from: number): void {
     `assistant-${from}-to-${schemaVersion}-${stamp}.sqlite`,
   );
   const partial = `${final}.partial`;
+  // A failure the operator fixes some other way than freeing a writable directory says how.
+  const refuse = (reason: string, remedy: string) =>
+    Object.assign(new Error(reason), { remedy });
   try {
-    mkdirSync(dir, { recursive: true, mode: 0o700 });
-    const stat = lstatSync(dir);
-    if (stat.isSymbolicLink() || !stat.isDirectory())
-      throw new Error(`${dir} is not a directory`);
+    let stat = lstatSync(dir, { throwIfNoEntry: false });
+    if (!stat) {
+      mkdirSync(dir, { mode: 0o700 });
+      stat = lstatSync(dir);
+    }
+    if (stat.isSymbolicLink())
+      throw refuse(
+        `${dir} is a symbolic link`,
+        `Replace it with a directory of its own, then start again.`,
+      );
+    if (!stat.isDirectory())
+      throw refuse(
+        `${dir} is not a directory`,
+        `Move it aside, then start again.`,
+      );
     rmSync(partial, { force: true });
     db.prepare("VACUUM INTO ?").run(partial);
+    chmodSync(partial, 0o600);
     const copy = new DatabaseSync(partial, { readOnly: true });
     try {
       const checks = copy.prepare("PRAGMA integrity_check").all();
       if (checks.length !== 1 || checks[0]!.integrity_check !== "ok")
-        throw new Error(`the copy failed its integrity check`);
+        throw refuse(
+          `the copy failed its integrity check, so assistant.sqlite is likely damaged`,
+          `Check it with sqlite3's PRAGMA integrity_check, and repair it or restore an earlier snapshot with the build that wrote it, then start again.`,
+        );
       const copied = copy.prepare("PRAGMA user_version").get()!.user_version;
       if (copied !== from)
-        throw new Error(`the copy is at schema ${String(copied)}, not ${from}`);
+        throw refuse(
+          `the copy is at schema ${String(copied)}, not ${from}`,
+          `assistant.sqlite was not changed; start again.`,
+        );
     } finally {
       copy.close();
     }
@@ -347,8 +369,11 @@ function snapshot(db: Database, dir: string, from: number): void {
     renameSync(partial, final);
     fsyncPath(dir);
   } catch (cause) {
+    const remedy =
+      (cause as { remedy?: string }).remedy ??
+      `Make ${dir} a writable directory with room for a copy of the database, then start again.`;
     throw new Error(
-      `Could not snapshot assistant.sqlite into ${dir} before migrating it from schema ${from} to ${schemaVersion}, so it was not migrated: ${(cause as Error).message}. Make ${dir} a writable directory with room for a copy of the database, then start again.`,
+      `Could not snapshot assistant.sqlite into ${dir} before migrating it from schema ${from} to ${schemaVersion}, so it was not migrated: ${(cause as Error).message}. ${remedy}`,
       { cause },
     );
   }

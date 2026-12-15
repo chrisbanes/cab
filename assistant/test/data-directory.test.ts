@@ -74,6 +74,7 @@ async function assertSnapshot(dataDir: string, level: number): Promise<string> {
     new RegExp(`^assistant-${level}-to-${schemaVersion}-[0-9TZ.-]+\\.sqlite$`),
   );
   const file = join(dataDir, "snapshots", names[0]!);
+  assert.equal((await stat(file)).mode & 0o777, 0o600);
   const db = new DatabaseSync(file, { readOnly: true });
   try {
     assert.deepEqual(
@@ -112,7 +113,7 @@ test("a database whose snapshot cannot be written is not migrated", async (t) =>
   assert.throws(
     () => openDatabase(file),
     (error: Error) =>
-      /Could not snapshot assistant\.sqlite into .*snapshots before migrating it from schema \d+ to \d+, so it was not migrated/.test(
+      /Could not snapshot assistant\.sqlite into .*snapshots before migrating it from schema \d+ to \d+, so it was not migrated: .*snapshots is not a directory\. Move it aside/.test(
         error.message,
       ) && error.cause instanceof Error,
   );
@@ -120,6 +121,44 @@ test("a database whose snapshot cannot be written is not migrated", async (t) =>
     version: schemaVersion - 1,
     titles: ["Kept"],
   });
+});
+
+test("a database whose snapshot fails its integrity check is not migrated", async (t) => {
+  const level = schemaVersion - 1;
+  const { dataDir, file } = await olderDatabase(
+    t,
+    level,
+    "CREATE TABLE damaged (a TEXT); INSERT INTO damaged VALUES (NULL);",
+  );
+  // Declare the column NOT NULL after the fact: the copy carries the violating row.
+  const damage = new DatabaseSync(file, { defensive: false });
+  damage.exec(`PRAGMA writable_schema = ON;
+    UPDATE sqlite_schema SET sql = 'CREATE TABLE damaged (a TEXT NOT NULL)'
+      WHERE name = 'damaged';`);
+  damage.close();
+  assert.throws(
+    () => openDatabase(file),
+    /failed its integrity check, so assistant\.sqlite is likely damaged\. Check it/,
+  );
+  assert.deepEqual(contents(file), { version: level, titles: ["Kept"] });
+  // Only the unverified copy is there, never under a snapshot's name.
+  const names = await readdir(join(dataDir, "snapshots"));
+  assert.equal(names.length, 1);
+  assert.match(names[0]!, /\.sqlite\.partial$/);
+});
+
+test("a snapshot directory that is a symbolic link is refused, writing nothing through it", async (t) => {
+  const level = schemaVersion - 1;
+  const { dataDir, file } = await olderDatabase(t, level);
+  const elsewhere = await mkdtemp(join(tmpdir(), "cab-assistant-elsewhere-"));
+  t.after(() => rm(elsewhere, { recursive: true, force: true }));
+  await symlink(elsewhere, join(dataDir, "snapshots"));
+  assert.throws(
+    () => openDatabase(file),
+    /snapshots is a symbolic link\. Replace it with a directory/,
+  );
+  assert.deepEqual(await readdir(elsewhere), []);
+  assert.deepEqual(contents(file), { version: level, titles: ["Kept"] });
 });
 
 test("a migration that fails leaves the database at its old schema, with its snapshot", async (t) => {
