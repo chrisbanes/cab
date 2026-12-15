@@ -1151,3 +1151,43 @@ on("turn/interrupt", (m) => {
     [{ threadId: "thread-1", turnId: "turn-1" }],
   );
 });
+
+test("a Codex turn stopped while turn/start outlasts the grace period settles failed, and the late reply is still interrupted", async (t) => {
+  const fake = await fakeCodex(
+    t,
+    `on("turn/start", (m) => setTimeout(() => send({ id: m.id, result: { turn: { id: "turn-late" } } }), 1000));
+on("turn/interrupt", (m) => send({ id: m.id, result: {} }));`,
+  );
+  const runtime = new CodexRuntime(fake.executable, { interruptGraceMs: 50 });
+  t.after(() => runtime.stop());
+  const workspace = await mkdtemp(join(tmpdir(), "cab-codex-workspace-"));
+  t.after(() => rm(workspace, { recursive: true, force: true }));
+  const stop = new AbortController();
+  const { hooks, recorded } = recordingHooks();
+  const outcome = runtime.runTurn(
+    {
+      sessionId: null,
+      workspace,
+      prompt: () => ({ text: "Plan the trip" }),
+      agent: { runtime: "codex" },
+      env: {},
+      signal: stop.signal,
+    },
+    hooks,
+  );
+  await until(() => fake.received().some((m) => m.method === "turn/start"));
+  const stoppedAt = Date.now();
+  stop.abort();
+  assert.equal(await outcome, "failed");
+  // Settled by the grace period, not by the reply a second later.
+  assert.ok(Date.now() - stoppedAt < 800);
+  assert.deepEqual(recorded.started, []);
+  await until(() => fake.received().some((m) => m.method === "turn/interrupt"));
+  assert.deepEqual(
+    fake
+      .received()
+      .filter((m) => m.method === "turn/interrupt")
+      .map((m) => m.params),
+    [{ threadId: "thread-1", turnId: "turn-late" }],
+  );
+});

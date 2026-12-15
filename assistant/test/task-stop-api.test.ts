@@ -98,7 +98,7 @@ async function setup(
   return s;
 }
 
-test("stopping a running task interrupts its turn, records no reply, reads stopped and raises the revision; a follow-up is accepted", async (t) => {
+test("stopping a running task interrupts its turn, records no reply, reads as stopped and raises the revision; a follow-up is accepted", async (t) => {
   const s = await setup(t);
   const task = await s.thread("Summarise the long report");
   const before = await s.readThread(task.threadId);
@@ -116,7 +116,9 @@ test("stopping a running task interrupts its turn, records no reply, reads stopp
   const read = thread.tasks[0]!;
   assert.equal(read.status, "cancelled");
   assert.equal(read.stoppedAt, start + minute);
-  assert.equal(read.runs[0]!.status, "stopped");
+  // Still `failed` for v1 clients; `stoppedAt` marks it as the operator's stop.
+  assert.equal(read.runs[0]!.status, "failed");
+  assert.equal(read.runs[0]!.stoppedAt, read.stoppedAt);
   assert.equal(read.runs[0]!.finishedAt, start + minute);
   assert.equal(s.agentMessages(task.taskId), 0);
   assert.ok(thread.context.revision > before.context.revision);
@@ -158,7 +160,9 @@ test("a task stopped before its prompt is handed over never starts a turn", asyn
   assert.deepEqual({ ...run }, { state: "failed", dispatchedAt: null });
   const read = (await s.readThread(thread.id)).tasks[0]!;
   assert.equal(read.status, "cancelled");
-  assert.equal(read.runs[0]!.status, "stopped");
+  // Still `failed` for v1 clients; `stoppedAt` marks it as the operator's stop.
+  assert.equal(read.runs[0]!.status, "failed");
+  assert.equal(read.runs[0]!.stoppedAt, read.stoppedAt);
 });
 
 test("a stop replayed returns the thread and writes nothing more; its key on another task conflicts; an unknown task is not found", async (t) => {
@@ -205,6 +209,7 @@ test("a turn that completes before the stop keeps its reply, and the stop change
   assert.equal(read.status, "done");
   assert.equal(read.stoppedAt, undefined);
   assert.equal(read.runs[0]!.status, "done");
+  assert.equal(read.runs[0]!.stoppedAt, undefined);
   assert.equal(stopped.thread!.context.revision, before.context.revision);
   assert.equal(s.agentMessages(task.taskId), 1);
   assert.equal(s.count("task_stops"), 0);
@@ -243,7 +248,9 @@ test("a turn that completes after the stop records no reply, and its tools are r
   assert.equal(s.agentMessages(task.taskId), 0);
   const read = (await s.readThread(task.threadId)).tasks[0]!;
   assert.equal(read.status, "cancelled");
-  assert.equal(read.runs[0]!.status, "stopped");
+  // Still `failed` for v1 clients; `stoppedAt` marks it as the operator's stop.
+  assert.equal(read.runs[0]!.status, "failed");
+  assert.equal(read.runs[0]!.stoppedAt, read.stoppedAt);
 });
 
 test("a stopped watch occurrence reads cancelled with a stopped attempt, never a watch failure", async (t) => {
@@ -272,8 +279,8 @@ test("a stopped watch occurrence reads cancelled with a stopped attempt, never a
   const after = await s.watch(watch.id);
   assert.equal(after.occurrences[0]!.outcome, "cancelled");
   assert.deepEqual(
-    after.occurrences[0]!.attempts.map((a) => a.state),
-    ["stopped"],
+    after.occurrences[0]!.attempts.map((a) => [a.state, a.stoppedAt]),
+    [["failed", start + 61 * minute]],
   );
   assert.equal(after.health.windows[0]!.failed, 0);
   assert.equal(after.health.windows[0]!.cancelled, 1);

@@ -802,10 +802,9 @@ export class Watches {
     const runs = this.db
       .prepare(
         // A stopped task's latest run, failed, is the one the operator stopped: never a failure.
-        `SELECT r.taskId, r.id,
-          CASE WHEN r.state = 'failed' AND EXISTS (SELECT 1 FROM task_stops WHERE taskId = r.taskId)
-            AND r.rowid = (SELECT MAX(rowid) FROM runs WHERE taskId = r.taskId) THEN 'stopped' ELSE r.state END AS state,
-          r.createdAt, r.finishedAt,
+        `SELECT r.taskId, r.id, r.state, r.createdAt, r.finishedAt,
+          CASE WHEN r.state = 'failed' AND r.rowid = (SELECT MAX(rowid) FROM runs WHERE taskId = r.taskId)
+            THEN (SELECT stoppedAt FROM task_stops WHERE taskId = r.taskId) END AS stoppedAt,
           MAX(0, r.finishedAt - r.dispatchedAt) AS durationMs, r.usage AS storedUsage FROM runs r
           JOIN watch_occurrences o ON o.taskId = r.taskId
           WHERE o.watchId = ? AND o.occurrenceAt >= ? ORDER BY r.rowid`,
@@ -814,7 +813,11 @@ export class Watches {
       taskId: string;
       id: string;
       storedUsage: string | null;
-    } & Omit<AssistantWatchOccurrence["attempts"][number], "usage">)[];
+      stoppedAt: number | null;
+    } & Omit<
+      AssistantWatchOccurrence["attempts"][number],
+      "usage" | "stoppedAt"
+    >)[];
     // Titles only for the attempts shown, as their own reads show them.
     const titles = new Map<string, string | null>();
     for (const { threadId } of runs.flatMap((r) => created.get(r.id) ?? []))
@@ -823,7 +826,7 @@ export class Watches {
         await this.options.assistant.shownTitle(threadId, access),
       );
     const attempts = new Map<string, AssistantWatchOccurrence["attempts"]>();
-    for (const { taskId, id, storedUsage, ...run } of runs) {
+    for (const { taskId, id, storedUsage, stoppedAt, ...run } of runs) {
       const usage = readUsage(storedUsage);
       const made = created.get(id)?.map((c) => ({
         ...c,
@@ -833,6 +836,7 @@ export class Watches {
         ...(attempts.get(taskId) ?? []),
         {
           ...run,
+          ...(stoppedAt !== null ? { stoppedAt } : {}),
           ...(usage ? { usage } : {}),
           ...(made ? { created: made } : {}),
         },

@@ -1526,11 +1526,11 @@ export class Assistant {
     }[];
     const runs = stored.map((run, i) => ({
       id: run.id,
+      status: runStatus(run.state),
       // A stopped task runs no more, so its latest run, failed, is the one the stop ended.
-      status:
-        stop && run.state === "failed" && i === stored.length - 1
-          ? ("stopped" as const)
-          : runStatus(run.state),
+      ...(stop && run.state === "failed" && i === stored.length - 1
+        ? { stoppedAt: stop.stoppedAt }
+        : {}),
       startedAt: run.createdAt,
       finishedAt: run.finishedAt,
       ...(created.has(run.id) ? { created: created.get(run.id)! } : {}),
@@ -1566,7 +1566,7 @@ export class Assistant {
       ...(origin ? { origin } : {}),
       status: taskStatus(
         task?.state ?? "cancelled",
-        stored.map((run) => runStatus(run.state)),
+        runs.map((run) => run.status),
         asking,
         owed,
         () => this.runner.admissible(),

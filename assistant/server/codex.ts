@@ -230,22 +230,39 @@ export class CodexRuntime implements Runtime {
       // Codex is given no wiki: its sandbox already reads anywhere and writes only here.
       const { text } = input.prompt([input.workspace]);
       hooks.dispatched();
-      active.turnId = turnSchema.parse(
-        await this.request("turn/start", {
-          threadId,
-          cwd: input.workspace,
-          input: [{ type: "text", text }],
-          approvalPolicy: "never",
-          sandboxPolicy: {
-            type: "workspaceWrite",
-            writableRoots: [input.workspace],
-            networkAccess: false,
-            excludeSlashTmp: true,
-            excludeTmpdirEnvVar: true,
+      const starting = this.request("turn/start", {
+        threadId,
+        cwd: input.workspace,
+        input: [{ type: "text", text }],
+        approvalPolicy: "never",
+        sandboxPolicy: {
+          type: "workspaceWrite",
+          writableRoots: [input.workspace],
+          networkAccess: false,
+          excludeSlashTmp: true,
+          excludeTmpdirEnvVar: true,
+        },
+        ...(input.agent.model ? { model: input.agent.model } : {}),
+      });
+      // A stop's grace period settles the turn without waiting out `turn/start`; a late reply
+      // is still interrupted, and a late refusal is dropped.
+      const settled = Symbol();
+      const started = await Promise.race([starting, done.then(() => settled)]);
+      if (started === settled) {
+        starting.then(
+          (value) => {
+            const late = turnSchema.safeParse(value);
+            if (late.success)
+              this.request("turn/interrupt", {
+                threadId,
+                turnId: late.data.turn.id,
+              }).catch(() => {});
           },
-          ...(input.agent.model ? { model: input.agent.model } : {}),
-        }),
-      ).turn.id;
+          () => {},
+        );
+        return "failed";
+      }
+      active.turnId = turnSchema.parse(started).turn.id;
     } catch (error) {
       this.turns.delete(threadId);
       throw error;

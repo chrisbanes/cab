@@ -23,17 +23,13 @@ export const assistantTextLimit = 65536;
 const uuid = z.string().uuid();
 const timestamp = z.number().int().nonnegative().safe();
 
-/**
- * Status of a run, from its execution state; `waiting` is held for a person or a limit, and
- * `stopped` is the run the operator stopped, never a failure.
- */
+/** Status of a run, from its execution state; `waiting` is held for a person or a limit. */
 export const assistantRunStatusSchema = z.enum([
   "queued",
   "running",
   "waiting",
   "done",
   "failed",
-  "stopped",
 ]);
 /** Status of a task: its own state while closed, otherwise from its runs and admission. */
 export const assistantTaskStatusSchema = z.enum([
@@ -232,6 +228,8 @@ export const assistantThreadSchema = z
               .object({
                 id: z.string().min(1).max(512),
                 status: assistantRunStatusSchema,
+                /** Present on the run the operator stopped: `failed`, but never a failure. */
+                stoppedAt: timestamp.optional(),
                 startedAt: timestamp,
                 /** Null while it is queued or running. */
                 finishedAt: timestamp.nullable(),
@@ -581,8 +579,9 @@ const watchOccurrenceSchema = z
     attempts: z.array(
       z
         .object({
-          /** `stopped`: the operator stopped its task, so it never counts as a failure. */
-          state: z.enum(["queued", "running", "done", "failed", "stopped"]),
+          state: z.enum(["queued", "running", "done", "failed"]),
+          /** Present on the attempt the operator stopped: `failed`, but never a failure. */
+          stoppedAt: timestamp.optional(),
           createdAt: timestamp,
           finishedAt: timestamp.nullable(),
           /** From handing over its prompt to finishing, at least 0; null until both happened. */

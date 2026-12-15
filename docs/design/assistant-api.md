@@ -78,7 +78,7 @@ thread = {
   pinnedAt,                           // when the operator pinned it, or null
   watchGap?: { watchId, since },      // while a watch homed here has a persistent gap
   messages: [{ id, author: "operator" | "agent", text, createdAt, taskId, runId }],
-  tasks: [{ id, status, stoppedAt?, watchId?, origin?, runs: [{ id, status, startedAt, finishedAt, created? }] }],   // in the order their messages started them; stoppedAt: see Execution; watchId on a watch occurrence's task; origin and created: see Created tasks
+  tasks: [{ id, status, stoppedAt?, watchId?, origin?, runs: [{ id, status, stoppedAt?, startedAt, finishedAt, created? }] }],   // in the order their messages started them; stoppedAt: see Execution; watchId on a watch occurrence's task; origin and created: see Created tasks
   decisions: [decision],              // oldest first, including answered, dismissed and withdrawn ones
   context: {
     wiki: { status: "not-configured" | "available" | "unavailable" },
@@ -220,7 +220,7 @@ watch = {
       decisions: { raised, answered, dismissed, snoozed, unanswered }, runTimeMs, usage? }],
   },
   occurrences: [{ id, occurrenceAt, missedSlots, taskId, outcome, createdAt, finishedAt,
-    attempts: [{ state, createdAt, finishedAt, durationMs, usage?, created? }],  // every run of its task, oldest first; state: queued, running, done, failed or stopped; created: see Created tasks
+    attempts: [{ state, createdAt, finishedAt, durationMs, stoppedAt?, usage?, created? }],  // every run of its task, oldest first; stoppedAt: see Execution; created: see Created tasks
     recovered }],                     // newest first
   context: {
     wiki: { status },
@@ -263,7 +263,7 @@ once its task is, `failed` when its latest run failed, `quiet` once its latest r
 is open. A watch's question is a decision like any other and follows Today's rules.
 `attempts` lists every run of the occurrence's task, so an earlier attempt stays listed
 whatever its latest run did. An attempt the operator stopped (see [Execution](#execution)) is
-`stopped`, its occurrence `cancelled`, and neither counts as a failure. An attempt's `durationMs` is from when its prompt was handed to
+`failed` with `stoppedAt`, its occurrence `cancelled`, and neither counts as a failure. An attempt's `durationMs` is from when its prompt was handed to
 the agent to when it finished, never below 0; it is null until both happened, so an attempt that failed
 before its prompt was handed over has none. An attempt's `usage` is what its runtime reported
 for that run, `{ inputTokens, outputTokens, cachedInputTokens?, costUsd? }`: `inputTokens`
@@ -644,7 +644,7 @@ sent `turn/interrupt` for the turn, once the turn has its id; a Codex turn that 
 10 seconds later is settled here. Stop ends a Codex turn, but a shell command Codex already
 started in it can keep running until it exits or the service stops; its output reaches no
 reply. A run stopped before its prompt was handed over never
-starts its turn. A stopped run is stored `failed` and reads `stopped`; it records no reply,
+starts its turn. A stopped run reads `failed` with `stoppedAt`, never shown as a failure; it records no reply,
 even if its turn completes afterwards, and is never a watch failure. Once stopped, the turn's
 `cab_ask_question` and `cab_create_task` calls are refused and write nothing. A stop and a
 run's completion race: whichever commits first wins, so a run that completed first keeps its
@@ -830,9 +830,9 @@ Claude tool calls, so it gives no exactly-once guarantee for them.
 
 ## Statuses
 
-A run is `queued`, `running`, `done` or `failed`, or `stopped` when the operator stopped its
-task while it was in flight (stored `failed`). The thread page labels a task with `stoppedAt`
-`Stopped`, never as a failure.
+A run is `queued`, `running`, `done` or `failed`. A run or watch attempt with `stoppedAt` was
+in flight when the operator stopped its task: it stays `failed` for v1 compatibility, but it is
+not a failure, and the thread page labels its task `Stopped`.
 
 A task's status is `done` or `cancelled` once closed. An open task with an open
 decision is `waiting` for the operator. Otherwise it follows its latest run, so it is
