@@ -22,6 +22,7 @@ import { randomUUID } from "./browser-crypto.js";
 import { Button, ResourceStatus, StatusBadge } from "./components.js";
 import {
   deadlineNote,
+  outsideNote,
   settledAnnouncement,
   settledElsewhereNote,
   snoozeChoices,
@@ -362,6 +363,9 @@ export function DecisionCard({
           </a>
         )}
       </p>
+      {decision.outside && (
+        <p className="metadata muted">{outsideNote(decision)}</p>
+      )}
       {decision.follows && (
         <p className="metadata">
           <a

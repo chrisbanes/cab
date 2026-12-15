@@ -30,6 +30,15 @@ export function settledElsewhereNote(decision: AssistantDecision): string {
   }.`;
 }
 
+/** Who asked a decision from outside cab, by the credential it was asked with; null for cab's own. */
+export function outsideNote(
+  decision: Pick<AssistantDecision, "outside">,
+): string | null {
+  return decision.outside
+    ? `Asked from outside cab by ${decision.outside.name}`
+    : null;
+}
+
 /**
  * What a decision's deadline says on its card: at risk, or simply due, with any preparation
  * time; null without a deadline. `format` renders a time.

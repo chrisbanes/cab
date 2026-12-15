@@ -200,6 +200,49 @@ not sent again.
 Dismissal records the disposition only, with no answer or approval, and wakes no agent;
 dismissing a native question releases the waiting turn without an answer.
 
+## Outside decisions
+
+An agent cab does not run can ask the operator a decision
+([ADR-1044](../adr/1044-outside-decisions.md)). Both routes take a bearer credential only;
+a browser session gets `403 forbidden`.
+
+`POST /decisions` asks one, with `read-write` scope. The body is strict:
+
+```ts
+{
+  commandId,
+  question, context?,                 // or form: as cab_ask_question takes them
+  deadline?, preparationMinutes?,     // preparationMinutes needs a deadline
+  threadId?,                          // the thread to put it in
+  subject?,                           // 1 to 200 characters, one line: groups this credential's decisions
+}
+```
+
+The fields, limits and headline rules are `cab_ask_question`'s, and a question with context
+is stored as a one-question form as it is there. A request they refuse, or a question
+holding a configured secret value, is `400 invalid-input` and stores nothing; when the
+secrets cannot be read, `503 unavailable`. The decision goes in the thread named (unknown:
+`404 not-found`); else in the thread the same credential's latest outside decision with the
+same `subject` is in now; else in a new thread titled from the subject or the question. It
+answers `201` with `{apiVersion: 1, decision}`, the decision as reads show it with
+`outside: {credentialId, name}`, the credential's name as issued. A replay under the same
+`commandId` by the same credential with the same body answers `200` with the decision as it
+now stands; a different body, or the same `commandId` from another credential, is
+`409 conflict`.
+
+`GET /decisions/{decisionId}` reads it, as `{apiVersion: 1, decision}`, only for the
+credential that asked it. Any other id (unknown, asked by a cab task, or by another
+credential) is the same `404 not-found`. The subject is never returned.
+
+Each outside decision is held by its own outside task, which never runs and has no message.
+Its one run is a placeholder, done and never dispatched, which counts as having carried the
+answer, so no answer is ever sent to an agent; thread reads list the outside task with
+`runs: []`, and a thread it started takes its stored title. Answering or dismissing the
+decision closes the task in the same transaction; a snooze leaves it open, so the decision
+stays in Today. An outside task cannot be moved (`409 conflict`), and no request link binds
+to it. A credential revoked or expired after asking can no longer ask or read; what it asked
+stays in Today.
+
 ## Watches
 
 A watch runs an `instruction` (the same limits as a message's `text`) from one home thread,
@@ -969,7 +1012,7 @@ threads, messages, tasks, runs with the usage their runtime reported (`runs.usag
 read back through the attempt `usage` schema; a value that does not parse reads as absent)
 and their agent items, questions, context links, watches
 with their occurrences, links and per-watch link exclusions, created tasks' origins, task moves, findings with their subjects, command receipts, bearer credentials, push subscriptions,
-recorded alerts and looks. The VAPID key pair is
+recorded alerts and looks. `outside_tasks` records each outside task's credential and subject. The VAPID key pair is
 `push-vapid.json` in the data directory, owner-only, created on first use. Its migrations start at 1, and a service refuses a
 database newer than it understands. Sign-in sessions are held in memory, so a restart
 signs browsers out; the password verifier is `auth.json` in the data directory. One

@@ -1,5 +1,9 @@
 import { z } from "zod";
-import { questionAnswersSchema, questionFormSchema } from "./questions.js";
+import {
+  questionAnswersSchema,
+  questionFormSchema,
+  questionToolArgumentsSchema,
+} from "./questions.js";
 
 // SQLite stores ill-formed UTF-16 as U+FFFD, so two such keys or texts would become one.
 export const wellFormed = z
@@ -98,9 +102,38 @@ export const assistantDecisionSchema = z
      * event asked, where its task is now. Absent for any other decision.
      */
     follows: z.object({ decisionId: uuid, threadId: uuid }).strict().optional(),
+    /**
+     * The bearer credential an agent outside cab asked it with, named as issued, revoked or
+     * not. Absent for a decision a cab task asked.
+     */
+    outside: z
+      .object({ credentialId: uuid, name: z.string().min(1).max(64) })
+      .strict()
+      .optional(),
   })
   .strict();
 export type AssistantDecision = z.infer<typeof assistantDecisionSchema>;
+
+const outsideFields = {
+  commandId: uuid,
+  /** The thread to put it in; otherwise the subject's thread, or a new one. */
+  threadId: uuid.optional(),
+  /** What the agent groups its decisions under, per credential; never returned. */
+  subject: wellFormed
+    .min(1)
+    .max(200)
+    .refine((s) => !/[\r\n\u2028\u2029]/u.test(s), "Keep it to one line")
+    .optional(),
+};
+const [askedQuestion, askedForm] = questionToolArgumentsSchema.options;
+/** An agent outside cab asks a decision: the agent ask tool's fields, keyed by `commandId`. */
+export const assistantOutsideDecisionCreateSchema = z.union([
+  askedQuestion.extend(outsideFields).strict(),
+  askedForm.extend(outsideFields).strict(),
+]);
+export type AssistantOutsideDecisionCreate = z.infer<
+  typeof assistantOutsideDecisionCreateSchema
+>;
 
 /** A context link lives for one request (its task) or for the thread until revoked. */
 export const assistantContextLifetimeSchema = z.enum(["request", "thread"]);
