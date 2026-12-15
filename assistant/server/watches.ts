@@ -801,7 +801,10 @@ export class Watches {
     const created = createdByRun(this.db, "watchId", row.id);
     const runs = this.db
       .prepare(
+        // The run in flight at a stop is the one the operator stopped: never a failure. One that
+        // had already failed keeps its own failure.
         `SELECT r.taskId, r.id, r.state, r.createdAt, r.finishedAt,
+          (SELECT stoppedAt FROM task_stops s WHERE s.runId = r.id) AS stoppedAt,
           MAX(0, r.finishedAt - r.dispatchedAt) AS durationMs, r.usage AS storedUsage FROM runs r
           JOIN watch_occurrences o ON o.taskId = r.taskId
           WHERE o.watchId = ? AND o.occurrenceAt >= ? ORDER BY r.rowid`,
@@ -810,7 +813,11 @@ export class Watches {
       taskId: string;
       id: string;
       storedUsage: string | null;
-    } & Omit<AssistantWatchOccurrence["attempts"][number], "usage">)[];
+      stoppedAt: number | null;
+    } & Omit<
+      AssistantWatchOccurrence["attempts"][number],
+      "usage" | "stoppedAt"
+    >)[];
     // Titles only for the attempts shown, as their own reads show them.
     const titles = new Map<string, string | null>();
     for (const { threadId } of runs.flatMap((r) => created.get(r.id) ?? []))
@@ -819,7 +826,7 @@ export class Watches {
         await this.options.assistant.shownTitle(threadId, access),
       );
     const attempts = new Map<string, AssistantWatchOccurrence["attempts"]>();
-    for (const { taskId, id, storedUsage, ...run } of runs) {
+    for (const { taskId, id, storedUsage, stoppedAt, ...run } of runs) {
       const usage = readUsage(storedUsage);
       const made = created.get(id)?.map((c) => ({
         ...c,
@@ -829,6 +836,7 @@ export class Watches {
         ...(attempts.get(taskId) ?? []),
         {
           ...run,
+          ...(stoppedAt !== null ? { stoppedAt } : {}),
           ...(usage ? { usage } : {}),
           ...(made ? { created: made } : {}),
         },

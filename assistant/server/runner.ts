@@ -91,6 +91,8 @@ interface NativeWaiter {
 export class Runner {
   private readonly natives = new Map<string, NativeWaiter>();
   private readonly running = new Set<Promise<void>>();
+  /** Each task's run in flight, aborted when the operator stops the task. */
+  private readonly inFlight = new Map<string, AbortController>();
   private readonly now: () => number;
   /** No run starts before `recover` or after `stop`. */
   private stopped = true;
@@ -277,6 +279,23 @@ export class Runner {
       throw new Error("A writable directory of the turn overlaps the wiki");
   }
 
+  /**
+   * Ends the task's run in flight, as best its runtime can, after a stop committed: its turn is
+   * aborted and its native questions go unanswered. No-op when nothing is in flight.
+   */
+  interrupt(taskId: string): void {
+    const controller = this.inFlight.get(taskId);
+    if (!controller) return;
+    controller.abort();
+    for (const [id, native] of [...this.natives])
+      if (
+        this.db
+          .prepare("SELECT 1 FROM runs WHERE id = ? AND taskId = ?")
+          .get(native.runId, taskId)
+      )
+        this.releaseNative(id, "Stopped");
+  }
+
   /** Stops starting turns and waits for runs in flight; the caller then stops the runtimes. */
   async stop(): Promise<void> {
     this.stopped = true;
@@ -307,6 +326,8 @@ export class Runner {
     // The latest the runtime reported, written only with the state that ends the run.
     let usage: RunUsage | undefined;
     const env = this.options.secrets();
+    const controller = new AbortController();
+    this.inFlight.set(taskId, controller);
     try {
       // A task keeps the agent its session started on; the configured one is for new tasks.
       const agent =
@@ -347,6 +368,7 @@ export class Runner {
             }),
           agent,
           env,
+          signal: controller.signal,
         },
         {
           ...this.hooks(runId, taskId, agent, Object.values(env)),
@@ -357,10 +379,16 @@ export class Runner {
       );
     } catch {
       outcome = "failed";
+    } finally {
+      this.inFlight.delete(taskId);
     }
     for (const [id, native] of [...this.natives])
       if (native.runId === runId) this.releaseNative(id, "Turn ended");
     transaction(this.db, () => {
+      // A task the operator stopped before this commits gets no reply: its run failed, and it
+      // is no watch failure. Whichever commits first wins.
+      const stopped = this.operatorStopped(taskId);
+      if (stopped) outcome = "failed";
       this.db
         .prepare(
           "UPDATE runs SET state = ?, finishedAt = ?, usage = ? WHERE id = ? AND state = 'running'",
@@ -371,6 +399,7 @@ export class Runner {
           usage ? JSON.stringify(usage) : null,
           runId,
         );
+      if (stopped) return;
       if (outcome === "completed") this.recordReply(runId);
       else if (
         this.db
@@ -460,6 +489,7 @@ export class Runner {
           );
       },
       ask: (input) => {
+        if (this.operatorStopped(taskId)) return stoppedRefusal;
         const parsed = questionToolArgumentsSchema.safeParse(input);
         if (!parsed.success)
           return {
@@ -581,6 +611,7 @@ export class Runner {
         };
       },
       createTask: (input) => {
+        if (this.operatorStopped(taskId)) return stoppedRefusal;
         // A storage failure stays inside the tool call: it must never end the service.
         let result: ReturnType<typeof createTask>;
         try {
@@ -722,6 +753,13 @@ export class Runner {
     };
   }
 
+  /** Whether the operator stopped the task: its turn may still be ending. */
+  private operatorStopped(taskId: string): boolean {
+    return !!this.db
+      .prepare("SELECT 1 FROM task_stops WHERE taskId = ?")
+      .get(taskId);
+  }
+
   private insertQuestion(
     taskId: string,
     runId: string,
@@ -788,6 +826,12 @@ export class Runner {
       );
   }
 }
+
+/** A tool call from a turn whose task the operator stopped: it writes nothing. */
+const stoppedRefusal = {
+  success: false,
+  text: "Request refused. The task was stopped.",
+};
 
 /** The one-question form a plain question is shown and answered as. */
 export function plainForm(prompt: string): QuestionForm {

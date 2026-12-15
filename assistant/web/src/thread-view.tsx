@@ -16,9 +16,10 @@ import { Button, ResourceStatus, StatusBadge } from "./components.js";
 import { useResource } from "./resource.js";
 import { ThreadComposer } from "./thread-composer.js";
 import { newerContext } from "./context-presentation.js";
+import { elapsedLabel } from "./run-presentation.js";
 import { TaskMove } from "./task-move.js";
 import { ThreadContext } from "./thread-context.js";
-import { DecisionCard, SnoozeMenu, useCommand } from "./today.js";
+import { DecisionCard, SnoozeMenu, useCommand, useCommands } from "./today.js";
 import "./assistant.css";
 
 const pollMs = 2000;
@@ -37,6 +38,31 @@ const statusLabels: Record<
   failed: { label: "Failed", tone: "error" },
   cancelled: { label: "Cancelled", tone: "idle" },
 };
+
+type Task = AssistantThread["tasks"][number];
+
+/**
+ * Whether the task's work is queued or running, so it can be stopped: a turn waiting on a
+ * native question reads `waiting` but its run is still running.
+ */
+const inFlight = (task: Task) =>
+  task.status === "queued" ||
+  task.status === "running" ||
+  (task.status === "waiting" && task.runs.at(-1)?.status === "running");
+
+/** A task's status as shown: a stop reads Stopped, never a failure; work in flight, how long. */
+function shownStatus(task: Task, now: number) {
+  if (task.stoppedAt !== undefined)
+    return { label: "Stopped", tone: "idle" as const };
+  const status = statusLabels[task.status];
+  const run = task.runs.at(-1);
+  return inFlight(task) && run
+    ? {
+        ...status,
+        label: `${status.label} · ${elapsedLabel(run.startedAt, now)}`,
+      }
+    : status;
+}
 
 /** A message's first non-empty line, which names the task it started. */
 const firstLine = (text: string) =>
@@ -166,6 +192,22 @@ export function ThreadView({
     restart.current?.();
   }, []);
   const attention = useCommand(reread);
+  // Each task's Stop, keyed by task, so a retry after an unconfirmed send reuses its command id.
+  const stops = useCommands(reread);
+  // A Retry after signing in again resends the same command with the current session's token.
+  const currentSession = useRef(session);
+  currentSession.current = session;
+  // What each confirmed Stop announced: Stopped, or the status the task had already settled in.
+  const [stopNotices, setStopNotices] = useState<ReadonlyMap<string, string>>(
+    () => new Map(),
+  );
+  // The task whose Stop is asking to confirm, and each task's Stop, to return focus to.
+  const [confirmingStop, setConfirmingStop] = useState<string | null>(null);
+  const stopButtons = useRef(new Map<string, HTMLButtonElement>());
+  const keepRunning = (taskId: string) => {
+    setConfirmingStop(null);
+    stopButtons.current.get(taskId)?.focus();
+  };
   // The context shown is the newest whole snapshot any read or confirmed change returned in
   // this scope, by the server's revision: a late or failed read never brings back an older one,
   // and two snapshots are never merged. Messages, tasks and decisions come only from reads.
@@ -182,6 +224,26 @@ export function ThreadView({
     );
   }, []);
   const read = state.data;
+  // Work in flight keeps the 2 s reads, and its elapsed time ticks each second.
+  const working = !!read?.tasks.some(inFlight);
+  const workingRef = useRef(working);
+  workingRef.current = working;
+  // A confirmation ends with its task's work, so a later run never reopens it.
+  useEffect(() => {
+    if (
+      confirmingStop &&
+      read &&
+      !read.tasks.some((task) => task.id === confirmingStop && inFlight(task))
+    )
+      setConfirmingStop(null);
+  }, [read, confirmingStop]);
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!working) return;
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [working]);
   useEffect(() => {
     if (read) offer(read.context);
   }, [read, offer]);
@@ -206,7 +268,8 @@ export function ThreadView({
     const schedule = () => {
       clearTimeout(timer);
       if (stopped) return;
-      const quiet = Date.now() - seen.current.changedAt >= quietMs;
+      const quiet =
+        !workingRef.current && Date.now() - seen.current.changedAt >= quietMs;
       timer = setTimeout(tick, quiet ? idlePollMs : pollMs);
     };
     // Rescheduled once the read settles, so a change it shows sets the next delay.
@@ -426,7 +489,7 @@ export function ThreadView({
         {thread.messages.map((message) => {
           const task = tasks.get(message.taskId);
           const starts = task && starters.get(task.id)?.id === message.id;
-          const status = starts ? statusLabels[task.status] : undefined;
+          const status = starts ? shownStatus(task, now) : undefined;
           // An agent wrote a created task's first message, though it is stored as a request.
           const origin = starts ? task.origin : undefined;
           return [
@@ -485,8 +548,9 @@ export function ThreadView({
         <h2 id="thread-tasks">Tasks</h2>
         <ol className="task-list">
           {thread.tasks.map((task) => {
-            const status = statusLabels[task.status];
+            const status = shownStatus(task, now);
             const text = starters.get(task.id)?.text;
+            const stop = stops(task.id);
             return (
               <li
                 key={task.id}
@@ -511,6 +575,77 @@ export function ThreadView({
                       : `${task.runs.length} runs`}
                   </span>
                 </p>
+                {inFlight(task) && (
+                  <Button
+                    ref={(button) => {
+                      if (button) stopButtons.current.set(task.id, button);
+                      else stopButtons.current.delete(task.id);
+                    }}
+                    type="button"
+                    variant="destructive"
+                    disabled={stop.busy}
+                    aria-expanded={confirmingStop === task.id}
+                    aria-label={`Stop ${taskName(task.id)}`}
+                    onClick={() => setConfirmingStop(task.id)}
+                  >
+                    Stop
+                  </Button>
+                )}
+                {inFlight(task) && confirmingStop === task.id && (
+                  // biome-ignore lint/a11y/noStaticElementInteractions: Escape anywhere in the prompt keeps the task running.
+                  <div
+                    className="metadata"
+                    onKeyDown={(event) => {
+                      if (event.key === "Escape") keepRunning(task.id);
+                    }}
+                  >
+                    <p className="body">
+                      Stop this task? Its agent's turn ends and no reply is
+                      recorded.
+                    </p>
+                    <Button
+                      type="button"
+                      variant="destructive"
+                      // Focus moves to the confirmation the Stop opened.
+                      autoFocus
+                      onClick={() => {
+                        setConfirmingStop(null);
+                        stop.run(async (commandId) => {
+                          const { thread: settled } = await client.stopTask(
+                            thread.id,
+                            task.id,
+                            { commandId },
+                            currentSession.current.csrfToken,
+                          );
+                          const after = settled.tasks.find(
+                            (t) => t.id === task.id,
+                          );
+                          setStopNotices((prior) =>
+                            new Map(prior).set(
+                              task.id,
+                              after?.stoppedAt !== undefined || !after
+                                ? "Stopped."
+                                : `${statusLabels[after.status].label}.`,
+                            ),
+                          );
+                        }, "Couldn't stop.");
+                      }}
+                    >
+                      Stop task
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      onClick={() => keepRunning(task.id)}
+                    >
+                      Keep running
+                    </Button>
+                  </div>
+                )}
+                <p className="metadata muted" role="status">
+                  {stopNotices.get(task.id) ?? ""}
+                </p>
+                {stop.notice}
                 <MovedFrom move={movedIn.get(task.id)} />
                 <StartedTasks
                   created={task.runs.flatMap((run) => run.created ?? [])}

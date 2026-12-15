@@ -204,6 +204,8 @@ export const assistantThreadSchema = z
         .object({
           id: uuid,
           status: assistantTaskStatusSchema,
+          /** Present when the operator stopped the task (its status is then `cancelled`). */
+          stoppedAt: timestamp.optional(),
           /** Present on a watch occurrence's task: the watch that started it. */
           watchId: uuid.optional(),
           /** Present on a task an agent created: the run, task and thread it came from. */
@@ -226,6 +228,11 @@ export const assistantThreadSchema = z
               .object({
                 id: z.string().min(1).max(512),
                 status: assistantRunStatusSchema,
+                /** Present on the run the operator stopped: `failed`, but never a failure. */
+                stoppedAt: timestamp.optional(),
+                startedAt: timestamp,
+                /** Null while it is queued or running. */
+                finishedAt: timestamp.nullable(),
                 /** Present when the run created tasks: each in its own new thread, oldest first. */
                 created: z.array(createdTaskSchema).optional(),
               })
@@ -573,6 +580,8 @@ const watchOccurrenceSchema = z
       z
         .object({
           state: z.enum(["queued", "running", "done", "failed"]),
+          /** Present on the attempt the operator stopped: `failed`, but never a failure. */
+          stoppedAt: timestamp.optional(),
           createdAt: timestamp,
           finishedAt: timestamp.nullable(),
           /** From handing over its prompt to finishing, at least 0; null until both happened. */

@@ -245,3 +245,62 @@ test("the web app's session parsing ignores fields it does not know and still re
     false,
   );
 });
+
+test("a stopped run and a stopped watch attempt keep their v1 status values, so a tab open across the upgrade still reads them", async (t) => {
+  // The values v1 clients know; a new one would make an open tab refuse the whole read.
+  const runStatuses = ["queued", "running", "waiting", "done", "failed"];
+  const attemptStates = ["queued", "running", "done", "failed"];
+  let now = Date.parse("2026-12-14T09:00:00Z");
+  const f = await createFixture(t, { agent: { runtime: "claude" } }, () => now);
+  const client = await sessionClient(await f.startWeb());
+  const api = "/api/assistant/v1";
+  const home = assistantThreadResponseSchema.parse(
+    await (
+      await client.post(`${api}/threads`, {
+        commandId: randomUUID(),
+        text: "Release notes home",
+      })
+    ).json(),
+  ).thread;
+  await until(() => f.runtime.turns === 1);
+  f.runtime.reply(1, "Noted.");
+  await untilTaskWorkSettles(f, home.tasks[0]!.id);
+  const { watch } = contracts.assistantWatchResponseSchema.parse(
+    await (
+      await client.post(`${api}/watches`, {
+        commandId: randomUUID(),
+        homeThreadId: home.id,
+        instruction: "Check the release status",
+        intervalMinutes: 5,
+      })
+    ).json(),
+  );
+  // The first check is due one interval after creation.
+  now += 10 * 60_000;
+  f.service.watches.tick();
+  await until(() => f.runtime.turns === 2);
+  const taskId = f.db.prepare("SELECT taskId FROM watch_occurrences").get()!
+    .taskId as string;
+  const stopped = await client.post(
+    `${api}/threads/${home.id}/tasks/${taskId}/stop`,
+    { commandId: randomUUID() },
+  );
+  assert.equal(stopped.status, 200);
+  await untilTaskWorkSettles(f, taskId);
+
+  const thread = await (await client.get(`${api}/threads/${home.id}`)).json();
+  const watchRead = await (
+    await client.get(`${api}/watches/${watch.id}`)
+  ).json();
+  const read = lenient(assistantThreadResponseSchema).parse(thread).thread;
+  const run = read.tasks.find((x) => x.id === taskId)!.runs[0]!;
+  assert.ok(run.stoppedAt !== undefined);
+  for (const task of read.tasks)
+    for (const r of task.runs) assert.ok(runStatuses.includes(r.status));
+  const attempts = lenient(contracts.assistantWatchResponseSchema)
+    .parse(watchRead)
+    .watch.occurrences.flatMap((o) => o.attempts);
+  assert.ok(attempts.some((a) => a.stoppedAt !== undefined));
+  for (const a of attempts) assert.ok(attemptStates.includes(a.state));
+  assert.deepEqual(contracts.assistantRunStatusSchema.options, runStatuses);
+});

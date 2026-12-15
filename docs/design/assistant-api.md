@@ -51,6 +51,7 @@ and `/api/logout`.
 | `POST /threads/{threadId}/context-links` | `{commandId, threadId, lifetime, taskId?}` | `201` with the thread; `200` with it on a replay |
 | `POST /threads/{threadId}/context-links/{linkId}/revoke` | `{commandId}` | `200` with the thread |
 | `POST /threads/{threadId}/tasks/{taskId}/move` | `{commandId, revision, to: {threadId} \| {newThread: true}}` | `200` with the source thread, the same on a replay |
+| `POST /threads/{threadId}/tasks/{taskId}/stop` | `{commandId}` | `200` with the thread, the same on a replay |
 | `GET /watches` | no query | `200` with every watch, newest first, each with its latest 10 occurrences |
 | `POST /watches` | `{commandId, homeThreadId, instruction, intervalMinutes}` | `201` with the new watch; `200` with it on a replay |
 | `GET /watches/{watchId}` | no query | `200` with the watch, every occurrence and its context |
@@ -77,7 +78,7 @@ thread = {
   pinnedAt,                           // when the operator pinned it, or null
   watchGap?: { watchId, since },      // while a watch homed here has a persistent gap
   messages: [{ id, author: "operator" | "agent", text, createdAt, taskId, runId }],
-  tasks: [{ id, status, watchId?, origin?, runs: [{ id, status, created? }] }],   // in the order their messages started them; watchId on a watch occurrence's task; origin and created: see Created tasks
+  tasks: [{ id, status, stoppedAt?, watchId?, origin?, runs: [{ id, status, stoppedAt?, startedAt, finishedAt, created? }] }],   // in the order their messages started them; stoppedAt: see Execution; watchId on a watch occurrence's task; origin and created: see Created tasks
   decisions: [decision],              // oldest first, including answered, dismissed and withdrawn ones
   context: {
     wiki: { status: "not-configured" | "available" | "unavailable" },
@@ -219,7 +220,7 @@ watch = {
       decisions: { raised, answered, dismissed, snoozed, unanswered }, runTimeMs, usage? }],
   },
   occurrences: [{ id, occurrenceAt, missedSlots, taskId, outcome, createdAt, finishedAt,
-    attempts: [{ state, createdAt, finishedAt, durationMs, usage?, created? }],  // every run of its task, oldest first; created: see Created tasks
+    attempts: [{ state, createdAt, finishedAt, durationMs, stoppedAt?, usage?, created? }],  // every run of its task, oldest first; stoppedAt: see Execution; created: see Created tasks
     recovered }],                     // newest first
   context: {
     wiki: { status },
@@ -261,7 +262,8 @@ once its task is, `failed` when its latest run failed, `quiet` once its latest r
 `done` and its task closed, and `pending` otherwise, including while a decision it asked
 is open. A watch's question is a decision like any other and follows Today's rules.
 `attempts` lists every run of the occurrence's task, so an earlier attempt stays listed
-whatever its latest run did. An attempt's `durationMs` is from when its prompt was handed to
+whatever its latest run did. An attempt the operator stopped (see [Execution](#execution)) is
+`failed` with `stoppedAt`, its occurrence `cancelled`, and neither counts as a failure. An attempt's `durationMs` is from when its prompt was handed to
 the agent to when it finished, never below 0; it is null until both happened, so an attempt that failed
 before its prompt was handed over has none. An attempt's `usage` is what its runtime reported
 for that run, `{ inputTokens, outputTokens, cachedInputTokens?, costUsd? }`: `inputTokens`
@@ -629,6 +631,32 @@ the service begins stopping, starting a thread or sending a message is refused w
 to be recorded. Reads never write. A run that captured no text, or whose final answer
 was omitted, adds no reply.
 
+Each run carries `startedAt`, when it was queued, and `finishedAt`, null while it is queued
+or running. The thread page shows a queued or running task's status with the time since its
+latest run started (`Running · 1m 05s`), counting each second between reads, and reads the
+thread every 2 seconds while any task is queued or running.
+
+`POST /threads/{threadId}/tasks/{taskId}/stop` stops an open task whose run is queued or running,
+that has no run yet, or that is owed an answer no run has carried yet. In one transaction the task closes as `cancelled`, cab records the
+stop (`stoppedAt`), and a watch occurrence's task records its occurrence as cancelled. After
+the commit cab ends the turn as best its runtime can: Claude's turn is aborted, and Codex is
+sent `turn/interrupt` for the turn, once the turn has its id; a Codex turn that has not ended
+10 seconds later is settled here. Stop ends a Codex turn, but a shell command Codex already
+started in it can keep running until it exits or the service stops; its output reaches no
+reply. A run stopped before its prompt was handed over never
+starts its turn. The run in flight at the stop reads `failed` with `stoppedAt`; a run that had
+already failed on its own keeps plain `failed`. A stopped run is never shown as a failure; it records no reply,
+even if its turn completes afterwards, and is never a watch failure. Once stopped, the turn's
+`cab_ask_question` and `cab_create_task` calls are refused and write nothing. A stop and a
+run's completion race: whichever commits first wins, so a run that completed first keeps its
+reply and the stop changes nothing. A task with nothing in flight, closed or waiting on a
+decision, is left as it is, and the stop returns the thread as it stands. A task that is not
+in the thread is `404 not-found`. A stop raises the thread's `context.revision`, since a
+closed task no longer takes request links. The thread page offers Stop beside each queued or
+running task. It asks first, inline: Stop task sends the stop and Keep running (or Escape)
+sends nothing and returns focus to Stop. A confirmed stop announces `Stopped.`, or the status
+the task had already settled in; a follow-up is accepted once nothing is in flight.
+
 ## Created tasks
 
 Every turn offers the agent `cab_create_task {key, title, brief}` (a Claude `cab` MCP tool
@@ -803,7 +831,9 @@ Claude tool calls, so it gives no exactly-once guarantee for them.
 
 ## Statuses
 
-A run is `queued`, `running`, `done` or `failed`.
+A run is `queued`, `running`, `done` or `failed`. A run or watch attempt with `stoppedAt` was
+in flight when the operator stopped its task: it stays `failed` for v1 compatibility, but it is
+not a failure, and the thread page labels its task `Stopped`.
 
 A task's status is `done` or `cancelled` once closed. An open task with an open
 decision is `waiting` for the operator. Otherwise it follows its latest run, so it is
@@ -833,6 +863,12 @@ so a service that fails to start changes no run. `cab-assistant password` and
 service runs; a credential revoked then is refused at its next use. `credential` refuses,
 and changes nothing, while the database has a pending migration and a service holds the
 data directory: restart the service on the new build first.
+
+Each stop is a row of `task_stops`: the task, the thread it was in, its `commandId`, when, and
+the run queued or running at the stop (`runId`, null when none was), the only run that reads
+`stoppedAt`.
+It never changes, so a stopped task's thread keeps counting it in its revision after the task
+moves.
 
 ## Authentication
 
@@ -874,7 +910,7 @@ start, message or command used. The thread (on a start), the message, its task a
 links commit in one transaction, so a crash leaves all of them or none, and a retry after
 an unknown outcome is always safe.
 
-A context link or revoke, an archive, restore or snooze, and every watch command each record
+A context link or revoke, a task stop, an archive, restore or snooze, and every watch command each record
 its `commandId` and a digest of the whole request with its effect, in one transaction with the session or credential
 check. A replay applies nothing more and returns the thread or decision as it now stands; the
 same `commandId` with another request is `409 conflict`. A replayed watch create returns the

@@ -943,7 +943,8 @@ function WatchRuns({
                   )}
                   {o.attempts.length > 1 && (
                     <span className="muted">
-                      {`${o.attempts.length} attempts, ${o.attempts.filter((a) => a.state === "failed").length} failed`}
+                      {/* A stopped attempt is the operator's, never a failure. */}
+                      {`${o.attempts.length} attempts, ${o.attempts.filter((a) => a.state === "failed" && a.stoppedAt === undefined).length} failed${o.attempts.some((a) => a.stoppedAt !== undefined) ? ", 1 stopped" : ""}`}
                     </span>
                   )}
                   {o.attempts.some((a) => a.durationMs !== null) && (

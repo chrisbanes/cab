@@ -110,7 +110,12 @@ test("a request sent twice starts one thread and task, and its reply reads the s
     ],
   );
   assert.equal(new Set(replied.messages.map((m) => m.id)).size, 2);
-  assert.deepEqual(replied.tasks[0]?.runs[0], { id: runId, status: "done" });
+  assert.deepEqual(replied.tasks[0]?.runs[0], {
+    id: runId,
+    status: "done",
+    startedAt: replied.tasks[0]?.runs[0]?.startedAt,
+    finishedAt: replied.tasks[0]?.runs[0]?.finishedAt,
+  });
   // Reading again records no second reply for the run.
   assert.deepEqual(
     (await thread(await client.get(`${threads}/${opened.id}`))).thread.messages,

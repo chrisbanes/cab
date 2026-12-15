@@ -1031,3 +1031,163 @@ test("Claude reports a turn's result usage, with cost only for a turn that start
     [{ inputTokens: 10, outputTokens: 4, cachedInputTokens: 0 }],
   );
 });
+
+test("a stopped Claude turn is aborted and fails, even when it then reports success", async (t) => {
+  const workspace = await mkdtemp(join(tmpdir(), "cab-claude-workspace-"));
+  const baseRoot = await mkdtemp(join(tmpdir(), "cab-claude-base-"));
+  t.after(() => rm(workspace, { recursive: true, force: true }));
+  t.after(() => rm(baseRoot, { recursive: true, force: true }));
+  let aborted: AbortSignal | undefined;
+  const runtime = new ClaudeRuntime({
+    executable: async () => "/nonexistent/claude",
+    query: ((params: { options: { abortController: AbortController } }) => {
+      aborted = params.options.abortController.signal;
+      return (async function* () {
+        yield { type: "system", subtype: "init" };
+        await new Promise((resolve) =>
+          aborted!.addEventListener("abort", resolve),
+        );
+        yield { type: "result", subtype: "success", is_error: false };
+      })();
+    }) as unknown as NonNullable<
+      NonNullable<ConstructorParameters<typeof ClaudeRuntime>[0]>["query"]
+    >,
+    baseRoot,
+  });
+  t.after(() => runtime.stop());
+  const stop = new AbortController();
+  const { hooks, recorded } = recordingHooks();
+  const outcome = runtime.runTurn(
+    {
+      sessionId: null,
+      workspace,
+      prompt: () => ({ text: "Read every file" }),
+      agent: { runtime: "claude" },
+      env: {},
+      signal: stop.signal,
+    },
+    hooks,
+  );
+  await until(() => recorded.started.length === 1);
+  stop.abort();
+  assert.equal(await outcome, "failed");
+  assert.equal(aborted?.aborted, true);
+});
+
+test("a stopped Codex turn is interrupted by its thread and turn id, and fails when Codex ends it", async (t) => {
+  const { fake, runtime, input } = await codex(
+    t,
+    `on("turn/start", (m) => send({ id: m.id, result: { turn: { id: "turn-1" } } }));
+on("turn/interrupt", (m) => {
+  send({ id: m.id, result: {} });
+  send({ method: "turn/completed", params: { threadId: "thread-1", turn: { id: "turn-1", status: "interrupted" } } });
+});`,
+  );
+  const stop = new AbortController();
+  const { hooks, recorded } = recordingHooks();
+  const outcome = runtime.runTurn({ ...input, signal: stop.signal }, hooks);
+  await until(() => recorded.started.length === 1);
+  stop.abort();
+  assert.equal(await outcome, "failed");
+  assert.deepEqual(
+    fake
+      .received()
+      .filter((m) => m.method === "turn/interrupt")
+      .map((m) => m.params),
+    [{ threadId: "thread-1", turnId: "turn-1" }],
+  );
+});
+
+test("a stopped Codex turn that never ends settles failed after the grace period", async (t) => {
+  const fake = await fakeCodex(
+    t,
+    `on("turn/start", (m) => send({ id: m.id, result: { turn: { id: "turn-1" } } }));`,
+  );
+  const runtime = new CodexRuntime(fake.executable, { interruptGraceMs: 50 });
+  t.after(() => runtime.stop());
+  const workspace = await mkdtemp(join(tmpdir(), "cab-codex-workspace-"));
+  t.after(() => rm(workspace, { recursive: true, force: true }));
+  const stop = new AbortController();
+  const { hooks, recorded } = recordingHooks();
+  const outcome = runtime.runTurn(
+    {
+      sessionId: null,
+      workspace,
+      prompt: () => ({ text: "Plan the trip" }),
+      agent: { runtime: "codex" },
+      env: {},
+      signal: stop.signal,
+    },
+    hooks,
+  );
+  await until(() => recorded.started.length === 1);
+  stop.abort();
+  assert.equal(await outcome, "failed");
+  await until(() => fake.received().some((m) => m.method === "turn/interrupt"));
+});
+
+test("a Codex turn stopped while turn/start is answering is interrupted once its id is known", async (t) => {
+  const { fake, runtime, input } = await codex(
+    t,
+    `on("turn/start", (m) => setTimeout(() => send({ id: m.id, result: { turn: { id: "turn-1" } } }), 300));
+on("turn/interrupt", (m) => {
+  send({ id: m.id, result: {} });
+  send({ method: "turn/completed", params: { threadId: "thread-1", turn: { id: "turn-1", status: "interrupted" } } });
+});`,
+  );
+  const stop = new AbortController();
+  const outcome = runtime.runTurn(
+    { ...input, signal: stop.signal },
+    recordingHooks().hooks,
+  );
+  await until(() => fake.received().some((m) => m.method === "turn/start"));
+  stop.abort();
+  assert.equal(await outcome, "failed");
+  assert.deepEqual(
+    fake
+      .received()
+      .filter((m) => m.method === "turn/interrupt")
+      .map((m) => m.params),
+    [{ threadId: "thread-1", turnId: "turn-1" }],
+  );
+});
+
+test("a Codex turn stopped while turn/start outlasts the grace period settles failed, and the late reply is still interrupted", async (t) => {
+  const fake = await fakeCodex(
+    t,
+    `on("turn/start", (m) => setTimeout(() => send({ id: m.id, result: { turn: { id: "turn-late" } } }), 1000));
+on("turn/interrupt", (m) => send({ id: m.id, result: {} }));`,
+  );
+  const runtime = new CodexRuntime(fake.executable, { interruptGraceMs: 50 });
+  t.after(() => runtime.stop());
+  const workspace = await mkdtemp(join(tmpdir(), "cab-codex-workspace-"));
+  t.after(() => rm(workspace, { recursive: true, force: true }));
+  const stop = new AbortController();
+  const { hooks, recorded } = recordingHooks();
+  const outcome = runtime.runTurn(
+    {
+      sessionId: null,
+      workspace,
+      prompt: () => ({ text: "Plan the trip" }),
+      agent: { runtime: "codex" },
+      env: {},
+      signal: stop.signal,
+    },
+    hooks,
+  );
+  await until(() => fake.received().some((m) => m.method === "turn/start"));
+  const stoppedAt = Date.now();
+  stop.abort();
+  assert.equal(await outcome, "failed");
+  // Settled by the grace period, not by the reply a second later.
+  assert.ok(Date.now() - stoppedAt < 800);
+  assert.deepEqual(recorded.started, []);
+  await until(() => fake.received().some((m) => m.method === "turn/interrupt"));
+  assert.deepEqual(
+    fake
+      .received()
+      .filter((m) => m.method === "turn/interrupt")
+      .map((m) => m.params),
+    [{ threadId: "thread-1", turnId: "turn-late" }],
+  );
+});

@@ -319,6 +319,10 @@ export class ClaudeRuntime implements Runtime {
     const { text, wiki } = input.prompt([input.workspace, base]);
     const abort = new AbortController();
     this.turns.add(abort);
+    // The operator's stop ends the turn as the service's stop does.
+    const stopTurn = () => abort.abort();
+    input.signal?.addEventListener("abort", stopTurn, { once: true });
+    if (input.signal?.aborted) abort.abort();
     let result: z.infer<typeof resultSchema> | undefined;
     try {
       hooks.dispatched();
@@ -415,8 +419,11 @@ export class ClaudeRuntime implements Runtime {
       // An error result throws after it is yielded; the outcome is decided below.
     } finally {
       this.turns.delete(abort);
+      input.signal?.removeEventListener("abort", stopTurn);
     }
-    return result?.subtype === "success" && !result.is_error
+    return !input.signal?.aborted &&
+      result?.subtype === "success" &&
+      !result.is_error
       ? "completed"
       : "failed";
   }

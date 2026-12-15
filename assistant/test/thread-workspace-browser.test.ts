@@ -1298,6 +1298,11 @@ test("an open thread slows its reads once nothing changes and speeds up on focus
   const f = await createFixture(t);
   const web = await f.startWeb();
   const id = await start(f, "Plan the move");
+  // Settled: work in flight keeps the 2 s reads.
+  f.runtime.reply(1, "Noted.");
+  await until(
+    () => !f.db.prepare("SELECT 1 FROM runs WHERE state = 'running'").get(),
+  );
   const page = await browser.newPage({ viewport: desktop });
   page.setDefaultTimeout(5000);
   await signIn(page, web, "/threads");
@@ -1377,9 +1382,15 @@ test("an open thread slows its reads once nothing changes and speeds up on focus
   assert.equal(await readsAfter(() => run(2000)), 1);
   // A change another client makes, seen by a slow read, returns to every 2 s.
   assert.equal(await readsAfter(() => skip(60_000)), 1);
-  f.runtime.reply(1, "The van is booked for Friday.");
+  await f.service.assistant.threadCommand(
+    id,
+    "restore",
+    { commandId: randomUUID() },
+    f.service.access(),
+    () => {},
+  );
   assert.equal(await readsAfter(() => run(15_000)), 1);
-  await page.getByText("The van is booked for Friday.").waitFor();
+  await page.getByRole("button", { name: "Archive", exact: true }).waitFor();
   assert.equal(await readsAfter(() => run(2000)), 1);
 });
 
@@ -1391,6 +1402,11 @@ async function pausedThread(t: TestContext, browser: Browser) {
   const f = await createFixture(t);
   const web = await f.startWeb();
   const id = await start(f, "Plan the move");
+  // Settled: work in flight keeps the 2 s reads, so a quiet spell needs none.
+  f.runtime.reply(1, "Noted.");
+  await until(
+    () => !f.db.prepare("SELECT 1 FROM runs WHERE state = 'running'").get(),
+  );
   const page = await browser.newPage({ viewport: desktop });
   page.setDefaultTimeout(5000);
   await signIn(page, web, "/threads");
