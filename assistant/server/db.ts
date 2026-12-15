@@ -278,6 +278,9 @@ export const migrations: readonly string[] = [
     runId TEXT REFERENCES runs(id)
   );
   CREATE INDEX task_stops_thread ON task_stops(threadId);`,
+  // A daily watch runs once a day at dailyTime (HH:MM) in timeZone; both null on an interval watch.
+  `ALTER TABLE watches ADD COLUMN dailyTime TEXT;
+  ALTER TABLE watches ADD COLUMN timeZone TEXT CHECK ((dailyTime IS NULL) = (timeZone IS NULL));`,
 ];
 
 /** The newest schema this build writes. */

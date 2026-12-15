@@ -529,6 +529,35 @@ const watchInterval = z
   .int()
   .min(watchIntervalLimits.min)
   .max(watchIntervalLimits.max);
+/**
+ * The IANA time zone `timeZone` names as `Intl` spells it, or undefined when it names none.
+ * `Intl` also takes a numeric offset such as `+01:00`, which is no zone, so it is refused.
+ */
+export function canonicalTimeZone(timeZone: string): string | undefined {
+  try {
+    const resolved = new Intl.DateTimeFormat("en-US", {
+      timeZone,
+    }).resolvedOptions().timeZone;
+    return /^[+-]/.test(resolved) ? undefined : resolved;
+  } catch {
+    return undefined;
+  }
+}
+/** A daily watch's local time of day, as `HH:MM` on a 24-hour clock. */
+export const watchDailyTimePattern = /^([01]\d|2[0-3]):[0-5]\d$/;
+/** A daily watch's schedule: once a day at `time` in the IANA zone `timeZone`. */
+const watchDaily = z
+  .object({
+    time: z.string().regex(watchDailyTimePattern, "Enter a time as HH:MM"),
+    timeZone: z
+      .string()
+      .max(100)
+      .refine(
+        (zone) => canonicalTimeZone(zone) !== undefined,
+        "Enter an IANA time zone",
+      ),
+  })
+  .strict();
 const watchInstruction = z
   .string()
   .max(assistantMessageLimit)
@@ -670,7 +699,16 @@ const watchSchema = z
     homeThreadTitle: z.string().min(1).max(512).nullable(),
     /** Redacted at read time; null when it cannot be shown safely. */
     instruction: z.string().max(assistantTextLimit).nullable(),
+    /** How often it runs; for a daily watch 1440, its overrun bound rather than its schedule. */
     intervalMinutes: watchInterval,
+    /** Present on a daily watch: it runs once a day at `time` in `timeZone`. */
+    daily: z
+      .object({
+        time: z.string().regex(watchDailyTimePattern),
+        timeZone: z.string().min(1).max(100),
+      })
+      .strict()
+      .nullable(),
     state: assistantWatchStateSchema,
     createdBy: z.enum(["operator", "agent"]),
     /** Changes with every edit, pause, resume or removal. */
@@ -754,14 +792,39 @@ export type AssistantWatchResponse = z.infer<
 >;
 export type AssistantWatchDetail = AssistantWatchResponse["watch"];
 
+/** Refuses a request that sets both an interval and a daily time, naming both fields. */
+function oneSchedule(
+  request: { intervalMinutes?: number | undefined; daily?: unknown },
+  ctx: z.RefinementCtx,
+) {
+  if (request.intervalMinutes !== undefined && request.daily !== undefined)
+    for (const field of ["intervalMinutes", "daily"])
+      ctx.addIssue({
+        code: "custom",
+        message: "Choose an interval or a daily time, not both",
+        path: [field],
+      });
+}
+
 export const assistantWatchCreateSchema = z
   .object({
     commandId: uuid,
     homeThreadId: uuid,
     instruction: watchInstruction,
-    intervalMinutes: watchInterval,
+    /** Exactly one of `intervalMinutes` and `daily`. */
+    intervalMinutes: watchInterval.optional(),
+    daily: watchDaily.optional(),
   })
-  .strict();
+  .strict()
+  .superRefine((create, ctx) => {
+    if (create.intervalMinutes === undefined && create.daily === undefined)
+      ctx.addIssue({
+        code: "custom",
+        message: "Choose an interval or a daily time",
+        path: ["intervalMinutes"],
+      });
+    else oneSchedule(create, ctx);
+  });
 export type AssistantWatchCreate = z.infer<typeof assistantWatchCreateSchema>;
 
 /** Edits, pauses or resumes a watch at the revision the client last read. */
@@ -770,7 +833,9 @@ export const assistantWatchUpdateSchema = z
     commandId: uuid,
     revision: z.number().int().positive().safe(),
     instruction: watchInstruction.optional(),
+    /** At most one of `intervalMinutes` and `daily`; either switches the watch to that kind. */
     intervalMinutes: watchInterval.optional(),
+    daily: watchDaily.optional(),
     state: z.enum(["active", "paused"]).optional(),
   })
   .strict()
@@ -778,9 +843,11 @@ export const assistantWatchUpdateSchema = z
     (update) =>
       update.instruction !== undefined ||
       update.intervalMinutes !== undefined ||
+      update.daily !== undefined ||
       update.state !== undefined,
     "Change something",
-  );
+  )
+  .superRefine(oneSchedule);
 export type AssistantWatchUpdate = z.infer<typeof assistantWatchUpdateSchema>;
 
 export const assistantWatchRemoveSchema = z
