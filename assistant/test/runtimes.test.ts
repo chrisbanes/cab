@@ -712,6 +712,68 @@ test("Claude offers the cab tools on its cab MCP server, each calling its own ho
   assert.deepEqual(recorded.reported, [{ reason: "Source down." }]);
 });
 
+test("Claude turns load the operator's settings unless evidence isolation is on, and take the model only from the agent", async (t) => {
+  const workspace = await mkdtemp(join(tmpdir(), "cab-claude-workspace-"));
+  const baseRoot = await mkdtemp(join(tmpdir(), "cab-claude-base-"));
+  t.after(() => rm(workspace, { recursive: true, force: true }));
+  t.after(() => rm(baseRoot, { recursive: true, force: true }));
+  const optionsOf = async (
+    isolated: boolean | undefined,
+    model?: string,
+  ): Promise<Record<string, unknown>> => {
+    let captured: Record<string, unknown> | undefined;
+    const runtime = new ClaudeRuntime({
+      executable: async () => "/nonexistent/claude",
+      query: ((params: { options: Record<string, unknown> }) => {
+        captured = params.options;
+        return (async function* () {
+          yield { type: "result", subtype: "success", is_error: false };
+        })();
+      }) as unknown as NonNullable<
+        NonNullable<ConstructorParameters<typeof ClaudeRuntime>[0]>["query"]
+      >,
+      baseRoot,
+      ...(isolated === undefined ? {} : { isolated }),
+    });
+    t.after(() => runtime.stop());
+    await runtime.runTurn(
+      {
+        sessionId: null,
+        workspace,
+        prompt: () => ({ text: "Say ok" }),
+        agent: { runtime: "claude", ...(model ? { model } : {}) },
+        env: {},
+      },
+      recordingHooks().hooks,
+    );
+    assert.ok(captured);
+    return captured;
+  };
+  const before = process.env.CAB_ASSISTANT_EVIDENCE_ISOLATION;
+  t.after(() => {
+    if (before === undefined)
+      delete process.env.CAB_ASSISTANT_EVIDENCE_ISOLATION;
+    else process.env.CAB_ASSISTANT_EVIDENCE_ISOLATION = before;
+  });
+
+  delete process.env.CAB_ASSISTANT_EVIDENCE_ISOLATION;
+  const plain = await optionsOf(undefined, "claude-haiku-5-5");
+  assert.ok(!("settingSources" in plain));
+  assert.ok(!("strictMcpConfig" in plain));
+  assert.equal(plain.model, "claude-haiku-5-5");
+  assert.ok(!("model" in (await optionsOf(undefined))));
+
+  const isolated = await optionsOf(true, "claude-haiku-5-5");
+  assert.deepEqual(isolated.settingSources, []);
+  assert.equal(isolated.model, "claude-haiku-5-5");
+
+  // Only the exact value "1" turns it on.
+  process.env.CAB_ASSISTANT_EVIDENCE_ISOLATION = "true";
+  assert.ok(!("settingSources" in (await optionsOf(undefined))));
+  process.env.CAB_ASSISTANT_EVIDENCE_ISOLATION = "1";
+  assert.deepEqual((await optionsOf(undefined)).settingSources, []);
+});
+
 test("a Codex cab_create_task whose write fails is answered as a tool error, and the turn and service go on", async (t) => {
   const fake = await fakeCodex(
     t,

@@ -125,6 +125,14 @@ cab checks those paths but does not lock them. cab adds no other enforcement. Th
 listens on 127.0.0.1 only; `--origin` names the address browsers use when it is reached
 through a proxy.
 
+Live evidence runs, and only those, set `agent.model` to `claude-haiku-5-5` unless the
+evidence is about model behaviour, and start `serve` with
+`CAB_ASSISTANT_EVIDENCE_ISOLATION=1`. Only the exact value `1` enables it: Claude turns
+then run without the service user's settings files (user plugins, hooks, settings MCP
+servers, and project and local settings including `CLAUDE.md`), and the login is
+unchanged. Leave it unset for real use and for evidence about what a real turn loads.
+Nothing in `config.json` or the service install sets it.
+
 ## Legacy task service
 
 The rest of this reference describes the legacy task service, which is no longer
