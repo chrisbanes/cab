@@ -45,46 +45,25 @@ is the same in the copy and the current `assistant.sqlite`), start the previous 
 current data directory: it opens any schema no newer than its own
 (`assistant/server/db.ts:283-286`), and nothing is restored or lost.
 
-Otherwise the previous build needs the copy, and the copy may push a notice the current
-database would never send. The service evaluates alerts as soon as it starts
-(`assistant/server/attention.ts:117-119`, called from `assistant/server/service.ts:151`). It
-pushes every decision that is open with a deadline, in an open task, at risk and with no
-alert recorded for that deadline and preparation time (`assistant/server/attention.ts:170-192`).
-A passed deadline stays at risk (`assistant/server/attention.ts:60-76`). So, restored, a
-decision open in the copy without an alert pushes, at once or later, even if the current
-database has since answered, dismissed or withdrawn it, alerted it or moved its deadline.
-Dismissing it afterwards cannot stop a push already sent.
+If a migration was applied, the previous build cannot open the current database and needs
+the copy. Restore it only when the new build never started serving: `serve` exited without
+printing `cab-assistant serving`, with an error from opening the data directory (a migration
+or the lock) or from taking the port. Those come before any recovery, watch run or alert
+(`assistant/server/cli.ts:112-130`), so nothing ran. Each migration commits on its own
+(`assistant/server/db.ts:287-291`): a failed one rolls back, but those before it stay
+applied, so the database can be left part-way migrated and the previous build may refuse
+it. The copy is the way back then, and it loses nothing.
 
-Before restoring, with the service stopped, list those decisions. Run this from the
-directory holding both, the copy in `copy/` and the current data in `current/`:
+Once the new build has served, do not restore. Its startup alone runs every watch whose
+slot is due and evaluates alerts at once (`assistant/server/service.ts:149-151`,
+`assistant/server/watches.ts:105-107`, `:150-156`, `assistant/server/attention.ts:117-119`).
+A restore discards every task, finding, decision and alert recorded after the snapshot, and
+the watch does not recreate a lost brief: at start it runs only its latest due slot
+(`assistant/server/watches.ts:176-179`). The copy would also re-run a slot and re-send an
+alert it has not recorded. Fix forward on the current data instead.
 
-```sh
-sqlite3 -readonly copy/assistant.sqlite <<'SQL'
-ATTACH 'current/assistant.sqlite' AS cur;
-SELECT q.id FROM main.questions q JOIN main.tasks t ON t.id = q.taskId
-WHERE q.deadline IS NOT NULL AND q.status = 'open' AND q.dismissedAt IS NULL
-  AND t.state = 'open' AND q.kind != 'native'
-  AND NOT EXISTS (SELECT 1 FROM main.alerts a WHERE a.decisionId = q.id
-    AND a.deadline = q.deadline AND a.preparationMs = q.preparationMs)
-  AND NOT EXISTS (SELECT 1 FROM cur.questions c JOIN cur.tasks ct ON ct.id = c.taskId
-    WHERE c.id = q.id AND c.status = 'open' AND c.dismissedAt IS NULL AND ct.state = 'open'
-      AND c.deadline = q.deadline AND c.preparationMs = q.preparationMs
-      AND NOT EXISTS (SELECT 1 FROM cur.alerts ca WHERE ca.decisionId = c.id
-        AND ca.deadline = c.deadline AND ca.preparationMs = c.preparationMs));
-SQL
-```
-
-It lists each decision the copy would push that the current database would not send in the
-same way. The first part repeats the alert query's conditions (`assistant/server/attention.ts:170-181`
-and the `alerts` table, `assistant/server/db.ts:137-143`); the second drops a decision the
-current database still has open with the same deadline and preparation time and no alert,
-since that one pushes once either way.
-
-- **No rows:** restoring sends no repeated or stale push. Put the copy back and start the
-  previous build.
-- **Any row:** do not restore this copy. Waiting does not make it safe: the copy does not
-  change, a passed deadline stays at risk, and a decision answered since the snapshot is
-  still open in the copy. Stay on the current build and fix forward.
+Take the snapshot immediately before the upgrade, with the watch paused or away from its
+09:00 slot, and upgrade straight after it.
 
 ## Configure
 
@@ -193,7 +172,7 @@ On the first day a deadline is due tomorrow, after the 09:00 run:
 
 Answer the decision when the team is set. A brief missing, a second brief or a second push
 is a failure: roll back. If the brief is missing, also get a replacement the same day, before
-the deadline (Roll back, step 5).
+the deadline (Roll back, step 4).
 
 ## Roll back
 
@@ -203,14 +182,14 @@ the deadline (Roll back, step 5).
    an open one with a deadline would still push when it becomes at risk.
 3. **Turn OpenBot's sender on.** Enable the routine "FPL Deadline Brief" in OpenBot and read
    it back: active, next run at 09:00 on the next day.
-4. **Confirm one sender** the next day after 09:05: OpenBot ran the routine, and the watch
+4. **Replace a missing brief, the same day.** If the first-day check, after 09:05 on the due
+   day, found that neither sender delivered the brief, step 3 does not bring it back: the
+   routine next runs the following day, when its calendar-day-before gate no longer selects
+   that deadline, and nothing replays. Run OpenBot's "FPL Deadline Brief" routine once by
+   hand in OpenBot, the same day and before the deadline. Its gate uses the actual London
+   date, so it selects tomorrow's deadline. Then read back that exactly one brief arrived.
+5. **Confirm one sender** the next day after 09:05: OpenBot ran the routine, and the watch
    lists no new run.
-5. **Replace a missing brief.** If the due-day brief is missing, step 3 does not bring it
-   back: the routine next runs the following day, when its calendar-day-before gate no
-   longer selects that deadline, and nothing replays. Once you have confirmed that neither
-   sender delivered it, run OpenBot's "FPL Deadline Brief" routine once by hand in OpenBot,
-   the same day and before the deadline. Its gate uses the actual London date, so it selects
-   tomorrow's deadline. Then read back that exactly one brief arrived.
 
 Nothing replays in either direction. OpenBot's routine skips missed runs (`missed_policy`
 `skip`). A cab watch never replays slots: resuming runs at most one occurrence, at once, with
