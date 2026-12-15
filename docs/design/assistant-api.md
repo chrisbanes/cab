@@ -221,7 +221,8 @@ An agent passes what it checked before asking as `evidence` on `cab_ask_question
 
 It is display text: cab fetches and previews nothing, and the web app shows it above the
 options, linking only http and https sources. A request with a field outside these limits is
-refused naming the field (`evidence.0.url`). Evidence is redacted as question text is: a
+refused naming the field: the tool's refusal text gives its path (`evidence.0.url`), and the
+`400 invalid-input` field list of `POST /decisions` drops indices (`evidence.url`). Evidence is redacted as question text is: a
 configured secret value in it withholds an agent's decision whole (shown with `evidence: []`)
 and is `400 invalid-input` on `POST /decisions`, storing nothing. Stored evidence that no longer
 parses, or that holds a value excluded since, withholds the decision on read. A decision without
@@ -247,8 +248,8 @@ a browser session gets `403 forbidden`.
 ```
 
 The fields, limits and headline rules are `cab_ask_question`'s, and a question with context
-is stored as a one-question form as it is there. A request they refuse, or a question
-or `subject` holding a configured secret value, is `400 invalid-input` and stores nothing; when the
+is stored as a one-question form as it is there. A request they refuse, or a question,
+evidence or `subject` holding a configured secret value, is `400 invalid-input` and stores nothing; when the
 secrets cannot be read, `503 unavailable`. The decision goes in the thread named (unknown:
 `404 not-found`); else in the thread the same credential's latest outside decision with the
 same `subject` is in now; else in a new thread titled from the question. It
@@ -1253,7 +1254,7 @@ Errors use the body `{error: {code, message, fieldPaths?}}`.
 
 | Status | Code | When |
 | --- | --- | --- |
-| 400 | `invalid-input` | A request or query fails validation; a thread linked to itself, by a link or with a message; a task moved to its own thread; a watch linked to its home thread; a `thread` link with a `taskId`; a snooze ending no later than now; a push endpoint that is not a vendor push service, or keys that are not a P-256 point and 16-byte secret; an outside decision whose question or `subject` holds a configured secret value |
+| 400 | `invalid-input` | A request or query fails validation; a thread linked to itself, by a link or with a message; a task moved to its own thread; a watch linked to its home thread; a `thread` link with a `taskId`; a snooze ending no later than now; a push endpoint that is not a vendor push service, or keys that are not a P-256 point and 16-byte secret; an outside decision whose question, evidence or `subject` holds a configured secret value |
 | 401 | `unauthenticated` | No signed-in session |
 | 401 | `credential-invalid` | A missing, expired or revoked credential |
 | 403 | `forbidden` | A wrong `Origin` or CSRF token |
