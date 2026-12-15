@@ -160,6 +160,10 @@ test("an answer whose run failed before its turn started reaches the agent at th
   await untilTaskWorkSettles(fixture, taskId);
   assert.equal(runsOf(fixture, taskId).length, 2);
   assert.equal(fixture.runtime.turns, 1);
+  // The periodic check leaves it to the next start, so a failing run is not retried every sweep.
+  fixture.service.runner.sweep();
+  await new Promise((settle) => setTimeout(settle, 50));
+  assert.equal(runsOf(fixture, taskId).length, 2);
 
   await fixture.reopen();
   await until(() => fixture.runtime.turns === 2);
@@ -631,4 +635,52 @@ test("a started task owed an answer runs on its stored agent once config.json is
   await fixture.reopen();
   await until(() => fixture.runtime.turns === 2);
   assert.match(fixture.runtime.prompts[1] ?? "", /The 9:15/);
+});
+
+/** Starts a thread whose task cannot run yet, then makes `config` valid and sweeps. */
+async function startsOnceConfigured(
+  fixture: Fixture,
+  configure: () => Promise<void>,
+) {
+  const { response } = await fixture.service.assistant.start(
+    { commandId: randomUUID(), text: "Book a table" },
+    fixture.service.access(),
+  );
+  const taskId = response.thread.tasks[0]!.id;
+  assert.equal(response.thread.tasks[0]!.status, "waiting");
+  fixture.service.runner.sweep();
+  assert.deepEqual(runsOf(fixture, taskId), []);
+  await configure();
+  fixture.service.runner.sweep();
+  await until(() => fixture.runtime.turns === 1);
+  assert.match(fixture.runtime.prompts[0] ?? "", /Book a table$/);
+  assert.equal(runsOf(fixture, taskId).length, 1);
+  assert.ok(
+    (
+      fixture.db
+        .prepare("SELECT dispatchedAt FROM runs WHERE taskId = ?")
+        .get(taskId) as { dispatchedAt: number | null }
+    ).dispatchedAt,
+  );
+  // A task with a run in flight, or whose first run happened, gets no second one.
+  fixture.service.runner.sweep();
+  fixture.runtime.reply(1, "Booked.");
+  await untilTaskWorkSettles(fixture, taskId);
+  fixture.service.runner.sweep();
+  assert.equal(runsOf(fixture, taskId).length, 1);
+}
+
+test("a task started while no agent is configured starts once one is, without a restart", async (t) => {
+  const fixture = await createFixture(t, {});
+  await startsOnceConfigured(fixture, () =>
+    fixture.configure({ agent: { runtime: "claude" } }),
+  );
+});
+
+test("a task started while config.json is invalid starts once it is valid, without a restart", async (t) => {
+  const fixture = await createFixture(t);
+  await writeFile(join(fixture.dataDir, "config.json"), "{ not json");
+  await startsOnceConfigured(fixture, () =>
+    fixture.configure({ agent: { runtime: "claude" } }),
+  );
 });

@@ -49,6 +49,8 @@ import {
   type TurnOutcome,
 } from "./runtime.js";
 
+const sweepEveryMs = 30_000;
+
 /**
  * A task's plain and form answers its agent is still owed (SQL over `questions`): never
  * carried, or carried by a run that failed before dispatching it.
@@ -100,7 +102,8 @@ interface NativeWaiter {
 /**
  * Runs a thread's task on the configured agent: one run at a time per task, each one turn
  * of the task's agent session. A run starts for the task's first message, and again to carry
- * answers to the agent's plain and form questions. Every write happens before the first await.
+ * answers to the agent's plain and form questions. Work that could not start, as while no agent
+ * was configured, starts at the next sweep. Every write happens before the first await.
  */
 export class Runner {
   private readonly natives = new Map<string, NativeWaiter>();
@@ -115,6 +118,7 @@ export class Runner {
   private readonly now: () => number;
   /** No run starts before `recover` or after `stop`. */
   private stopped = true;
+  private timer: NodeJS.Timeout | undefined;
 
   constructor(private readonly options: RunnerOptions) {
     this.now = options.now ?? Date.now;
@@ -126,7 +130,8 @@ export class Runner {
 
   /**
    * Startup: runs in flight when the service stopped have failed; each finished run's reply a
-   * crash kept from being recorded is recorded now; tasks still owed a run get one.
+   * crash kept from being recorded is recorded now; tasks still owed a run get one. Then sweeps
+   * every 30 seconds until `stop`.
    */
   recover(): void {
     const now = this.now();
@@ -158,6 +163,39 @@ export class Runner {
       .prepare("SELECT id FROM tasks WHERE state = 'open' ORDER BY rowid")
       .all() as { id: string }[])
       this.schedule(id);
+    clearInterval(this.timer);
+    this.timer = setInterval(() => this.sweep(), sweepEveryMs);
+    this.timer.unref();
+  }
+
+  /**
+   * Starts the work of open tasks that is still waiting for a run, as when no agent was
+   * configured or config.json was invalid: a first message never run, answers or chosen next
+   * steps never carried. Work a failed run carried waits for the next message or restart, so a
+   * failing run is not retried every sweep.
+   */
+  sweep(): void {
+    if (this.stopped || !this.options.configured()) return;
+    // Called from a timer: a failure is reported, and the next sweep tries again.
+    try {
+      for (const { id } of this.db
+        .prepare(
+          `SELECT id FROM tasks t WHERE state = 'open'
+            AND NOT EXISTS (SELECT 1 FROM runs WHERE taskId = t.id AND state IN ('queued','running'))
+            AND (NOT EXISTS (SELECT 1 FROM runs WHERE taskId = t.id)
+              OR EXISTS (SELECT 1 FROM questions WHERE taskId = t.id AND kind != 'native' AND status = 'answered' AND deliveredRunId IS NULL)
+              OR EXISTS (SELECT 1 FROM next_steps s JOIN runs r ON r.id = s.runId WHERE r.taskId = t.id AND s.messageId IS NOT NULL AND s.deliveredRunId IS NULL))
+            ORDER BY rowid`,
+        )
+        .all() as { id: string }[])
+        try {
+          this.schedule(id);
+        } catch {
+          console.warn("cab-assistant: a waiting task could not be started");
+        }
+    } catch {
+      console.warn("cab-assistant: waiting tasks could not be checked");
+    }
   }
 
   /**
@@ -357,9 +395,32 @@ export class Runner {
   /** Stops starting turns and waits for runs in flight; the caller then stops the runtimes. */
   async stop(): Promise<void> {
     this.stopped = true;
+    clearInterval(this.timer);
     for (const id of [...this.natives.keys()])
       this.releaseNative(id, "Service stopped");
     await Promise.allSettled([...this.running]);
+  }
+
+  /**
+   * A created task's first request, an agent's brief, redacted with the exclusions in force as
+   * it is handed over; it may have waited for an agent while they changed. Others are as sent.
+   */
+  private firstCreatedRequest(
+    taskId: string,
+    request: string,
+    exclusions: readonly string[] | undefined,
+  ): string {
+    const { created, runs } = this.db
+      .prepare(
+        "SELECT EXISTS (SELECT 1 FROM task_origins WHERE taskId = ?1) AS created, (SELECT COUNT(*) FROM runs WHERE taskId = ?1) AS runs",
+      )
+      .get(taskId) as { created: number; runs: number };
+    // runs = 1 marks the first-message run only while an undispatched failed first run is never retried.
+    if (!created || runs !== 1) return request;
+    const redacted = exclusions && sanitizeText(request, exclusions);
+    if (redacted === undefined)
+      throw new Error("The created task's request could not be redacted");
+    return redacted;
   }
 
   private async execute(
@@ -423,7 +484,8 @@ export class Runner {
               const wiki = wikiState(this.options.wiki(), [
                 this.options.dataDir,
               ]);
-              const text = `${contextBlock(this.db, taskId, wiki, this.options.exclusions())}\n\n${request}`;
+              const exclusions = this.options.exclusions();
+              const text = `${contextBlock(this.db, taskId, wiki, exclusions)}\n\n${this.firstCreatedRequest(taskId, request, exclusions)}`;
               this.db
                 .prepare("UPDATE runs SET prompt = ? WHERE id = ?")
                 .run(text, runId);

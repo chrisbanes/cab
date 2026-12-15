@@ -822,10 +822,12 @@ applies to tasks started after it.
 A run can also start a task in a new thread with `cab_create_task` (see [Created tasks](#created-tasks)).
 A started task with a stored agent continues on it. A new task without a configured
 agent, or any task while `config.json` is unreadable or invalid, waits, and the thread
-shows it as `waiting`. A new task starts once an agent is configured, and a task held by
-`config.json` once the file is valid again, when the service restarts and recovery
-schedules every open task; a started task then continues on its stored agent, configured
-or not.
+shows it as `waiting`. Every 30 seconds cab checks for open tasks still waiting to start:
+a new task starts within 30 seconds of an agent being configured, and a task held by
+`config.json` within 30 seconds of the file being valid again, without a restart; a started
+task then continues on its stored agent, configured or not. The check also starts answers
+and chosen next steps never carried by a run; those a failed run carried wait for the next
+start, where recovery schedules every open task.
 
 When a run of a thread's task completes, cab records one agent message holding the
 run's final agent text. A run replies at most once. A run in flight when the service
@@ -969,8 +971,8 @@ away), or text redaction would change (such as `token:`, `password=`, `api_key=`
 prepared, with a separate refusal saying the text can't be checked now and to try again
 later; when the calling task is no longer open; when its root task already has 20 created
 tasks; or when the write fails, with a refusal saying the task couldn't be recorded and to
-try again later. A run that can't be started after the write commits leaves the task for
-recovery at the next start, and the call still succeeds.
+try again later. A run that can't be started after the write commits leaves the task to
+start at the next check once it can, or at the next start, and the call still succeeds.
 A task's root is the root of the task that created it, or that task itself when an agent
 did not create it; the count covers every generation and is read in the write's
 transaction, so it holds across restarts.
@@ -978,6 +980,9 @@ transaction, so it holds across restarts.
 Creating a task grants nothing either way. No context link is added, and neither task's
 prompt carries the other thread's text or the origin. The new task learns only its brief;
 the creating task gets only the tool result. The origin is for the operator.
+The created task's first prompt is redacted with the exclusions in force when it is handed
+to the agent, so a value made private while the task waited to start never reaches it; when
+the exclusions can't be prepared then, the run fails before dispatch.
 
 Reads show the origin. A created task in a thread read carries
 `origin: {runId, taskId, threadId, threadTitle, watchId?, runAt}`: the run and task it
@@ -1085,7 +1090,8 @@ A finding task carries the same `origin` as a created task (with the watch's `wa
 listed in its run's `created`, counts toward the 20 tasks its root may start (a replay counts
 nothing), and moves like any task. It is refused, writing nothing, for the same text,
 secret, closed-task, cap and storage reasons as `cab_create_task`, every key and subject
-checked; a run that can't be started after the commit waits for recovery. Filing grants
+checked; a run that can't be started after the commit starts at the next check once it can,
+or at the next start. Its first prompt is redacted at handover as a created task's is. Filing grants
 nothing: no watch is copied and no context link is written, the result names only the task
 and thread, and the finding task's runs see their own thread as any task there does.
 

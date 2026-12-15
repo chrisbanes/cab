@@ -427,7 +427,7 @@ test("after a restart, the created thread names its origin, the originating run 
   );
 });
 
-test("a replayed creation never starts a run, even one the created task is owed, and recovery starts a task committed without one", async (t) => {
+test("a replayed creation never starts a run, even one the created task is owed, and the next check starts a task committed without one", async (t) => {
   const s = await setup(t);
   const runs = (taskId: string) =>
     s.f.db
@@ -501,13 +501,71 @@ test("a replayed creation never starts a run, even one the created task is owed,
   await new Promise((settle) => setTimeout(settle, 50));
   assert.deepEqual(runs(waiting.taskId), []);
 
-  // Recovery at the next start runs it, so a committed task is never stranded.
-  await s.restart();
+  // The next check runs it without a restart, so a committed task is never stranded.
+  s.f.service.runner.sweep();
   await until(() => runs(waiting.taskId).length === 1);
   const { prompt } = s.f.db
     .prepare("SELECT prompt FROM runs WHERE taskId = ?")
     .get(waiting.taskId) as { prompt: string };
   assert.match(prompt, /Find flights to Tokyo/);
+});
+
+test("a created task that waited for an agent hands its brief over redacted with the exclusions in force then, or fails before dispatch", async (t) => {
+  const s = await setup(t);
+  const source = await s.thread("Plan the Tokyo trip");
+  await s.f.configure({});
+  const commit = (key: string) => {
+    assert.equal(
+      s.f.runtime.createTask(source.turn, {
+        key,
+        title: "Book the hotel",
+        brief: "Use the booking code vault-7731 for the hotel.",
+      }).success,
+      true,
+    );
+    return (
+      s.f.db
+        .prepare("SELECT taskId FROM task_origins ORDER BY rowid DESC LIMIT 1")
+        .get() as { taskId: string }
+    ).taskId;
+  };
+  const stored = (taskId: string) =>
+    s.f.db
+      .prepare("SELECT prompt, state, dispatchedAt FROM runs WHERE taskId = ?")
+      .all(taskId)
+      .map((row) => ({ ...row })) as {
+      prompt: string;
+      state: string;
+      dispatchedAt: number | null;
+    }[];
+
+  // The code became private after the task was committed, before an agent was configured.
+  const redacted = commit("hotel");
+  await s.f.configure({
+    agent: { runtime: "claude" },
+    secrets: { CODE: "vault-7731" },
+  });
+  s.f.service.runner.sweep();
+  await until(() => s.f.runtime.turns === 2);
+  const handed = s.f.runtime.prompts[1]!;
+  assert.match(handed, /Use the booking code \[redacted\] for the hotel\./);
+  assert.doesNotMatch(handed, /vault-7731/);
+  assert.equal(stored(redacted)[0]!.prompt, handed);
+  // The operator's own first message reaches the agent as written.
+  await s.thread("Pay with vault-7731");
+  assert.match(s.f.runtime.prompts[2]!, /Pay with vault-7731$/);
+
+  // Exclusions that can't be prepared at handover fail the run before anything is dispatched.
+  await s.f.configure({});
+  const withheld = commit("hotel-2");
+  await s.f.configure({
+    agent: { runtime: "claude" },
+    secrets: { CODE: "vault-7731", LONG: "x".repeat(64 * 1024 + 1) },
+  });
+  s.f.service.runner.sweep();
+  await until(() => stored(withheld)[0]?.state === "failed");
+  assert.equal(stored(withheld)[0]!.dispatchedAt, null);
+  assert.equal(s.f.runtime.prompts.length, 3);
 });
 
 test("only submitted text is checked, ill-formed text is refused, and a failed write is refused without a write while a failed start waits for recovery", async (t) => {
