@@ -340,12 +340,15 @@ export class CodexRuntime implements Runtime {
             ),
           );
         clean = false;
+        // A slow `clean` may have used up the grace period.
+        const remaining = deadline - Date.now();
+        if (remaining <= 0) break;
         cleaned =
           terminalsSchema.parse(
             await this.request(
               "thread/backgroundTerminals/list",
               { threadId },
-              left,
+              remaining,
             ),
           ).data.length === 0;
       } catch {
@@ -556,8 +559,9 @@ export class CodexRuntime implements Runtime {
 
   /**
    * SIGTERM, then SIGKILL after the grace period; resolves once the process has exited, with
-   * whether it ended as asked: on the SIGTERM, without needing SIGKILL. A process that had
-   * already exited on its own crashed, which ends none of the commands it ran.
+   * whether it ended as asked: with code 0 on the SIGTERM, as Codex's App Server does. Any other
+   * exit, a crash, SIGKILL or an unhandled SIGTERM (a launcher that does not forward it, say),
+   * may leave the commands it ran running, as does a process that had already exited.
    */
   private terminate(child: ChildProcessWithoutNullStreams): Promise<boolean> {
     // No pid means the spawn failed, so there is nothing to wait for.
@@ -569,9 +573,9 @@ export class CodexRuntime implements Runtime {
         () => child.kill("SIGKILL"),
         this.options.exitGraceMs ?? 5000,
       );
-      child.once("exit", (_code, signal) => {
+      child.once("exit", (code) => {
         clearTimeout(timer);
-        resolve(signal !== "SIGKILL");
+        resolve(code === 0);
       });
       child.kill("SIGTERM");
     });

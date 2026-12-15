@@ -1405,7 +1405,18 @@ on("turn/interrupt", (m) => {
 });
 
 for (const [name, script, result] of [
-  ["exits on SIGTERM", "", "ended"],
+  [
+    "exits with code 0 on SIGTERM",
+    `process.on("SIGTERM", () => process.exit(0));`,
+    "ended",
+  ],
+  // An unhandled SIGTERM runs no cleanup, as a launcher that does not forward it shows.
+  ["is ended by an unhandled SIGTERM", "", "unconfirmed"],
+  [
+    "exits with code 1 on SIGTERM",
+    `process.on("SIGTERM", () => process.exit(1));`,
+    "unconfirmed",
+  ],
   [
     "had to be killed with SIGKILL",
     `process.on("SIGTERM", () => {});`,

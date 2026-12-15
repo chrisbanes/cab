@@ -204,10 +204,11 @@ export function ThreadView({
   // A Retry after signing in again resends the same command with the current session's token.
   const currentSession = useRef(session);
   currentSession.current = session;
-  // What each confirmed Stop announced: null while the stop's own label (Stopping, then how it
-  // settled) is announced, or the status the task had already settled in.
+  // What each confirmed Stop announced: the stop's own label (Stopping, then how it settled),
+  // which the stop's response gives until a read shows the stop, or the status the task had
+  // already settled in.
   const [stopNotices, setStopNotices] = useState<
-    ReadonlyMap<string, string | null>
+    ReadonlyMap<string, string | { stop: string }>
   >(() => new Map());
   // The task whose Stop is asking to confirm, and each task's Stop, to return focus to.
   const [confirmingStop, setConfirmingStop] = useState<string | null>(null);
@@ -635,9 +636,14 @@ export function ThreadView({
                           setStopNotices((prior) =>
                             new Map(prior).set(
                               task.id,
-                              after?.stoppedAt !== undefined || !after
-                                ? null
-                                : `${statusLabels[after.status].label}.`,
+                              !after
+                                ? { stop: "Stopped" }
+                                : after.stoppedAt !== undefined
+                                  ? {
+                                      stop: shownStatus(after, Date.now())
+                                        .label,
+                                    }
+                                  : `${statusLabels[after.status].label}.`,
                             ),
                           );
                         }, "Couldn't stop.");
@@ -662,7 +668,9 @@ export function ThreadView({
                   </p>
                 )}
                 <p className="metadata muted" role="status">
-                  {notice === null ? `${status.label}.` : (notice ?? "")}
+                  {typeof notice === "object"
+                    ? `${task.stoppedAt !== undefined ? status.label : notice.stop}.`
+                    : (notice ?? "")}
                 </p>
                 {stop.notice}
                 <MovedFrom move={movedIn.get(task.id)} />
