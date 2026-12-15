@@ -34,6 +34,7 @@ import { createdByRun } from "./origins.js";
 import { sanitizeText } from "./redaction.js";
 import { owedAnswers, type Runner } from "./runner.js";
 import type { RunUsage } from "./runtime.js";
+import type { WatchFile } from "./watch-file.js";
 
 const tickEveryMs = 30_000;
 /** Consecutive unsuccessful occurrences that make a persistent gap. */
@@ -1200,5 +1201,71 @@ function storedDaily(daily: { time: string; timeZone: string }) {
   return {
     time: daily.time,
     timeZone: canonicalTimeZone(daily.timeZone) ?? daily.timeZone,
+  };
+}
+
+/**
+ * Imports a watch file as a new watch in a new thread titled `file.name`, paused unless
+ * `active`, created by the operator. The thread and watch commit together.
+ */
+export function importWatch(
+  db: Database,
+  file: WatchFile,
+  options: { active: boolean; now: number },
+): { watchId: string; threadId: string; state: "active" | "paused" } {
+  const { now } = options;
+  const state = options.active ? "active" : "paused";
+  const watchId = randomUUID(),
+    threadId = randomUUID();
+  const daily = file.daily && storedDaily(file.daily);
+  const intervalMinutes = file.intervalMinutes ?? dailyIntervalMinutes;
+  transaction(db, () => {
+    db.prepare(
+      "INSERT INTO threads (id, title, createdAt) VALUES (?, ?, ?)",
+    ).run(threadId, file.name, now);
+    db.prepare(
+      "INSERT INTO watches (id, homeThreadId, instruction, intervalMinutes, dailyTime, timeZone, state, createdBy, revision, nextDueAt, createdAt, removedAt, gapSince) VALUES (?, ?, ?, ?, ?, ?, ?, 'operator', 1, ?, ?, NULL, NULL)",
+    ).run(
+      watchId,
+      threadId,
+      file.instruction,
+      intervalMinutes,
+      daily?.time ?? null,
+      daily?.timeZone ?? null,
+      state,
+      daily
+        ? nextDailyAfter(now, daily.time, daily.timeZone)
+        : now + intervalMinutes * 60_000,
+      now,
+    );
+  });
+  return { watchId, threadId, state };
+}
+
+/** A watch as a watch file, or undefined when it does not exist or was removed. */
+export function exportWatch(
+  db: Database,
+  watchId: string,
+): WatchFile | undefined {
+  const row = db
+    .prepare(
+      "SELECT w.instruction, w.intervalMinutes, w.dailyTime, w.timeZone, t.title FROM watches w JOIN threads t ON t.id = w.homeThreadId WHERE w.id = ? AND w.state != 'removed'",
+    )
+    .get(watchId) as
+    | {
+        instruction: string;
+        intervalMinutes: number;
+        dailyTime: string | null;
+        timeZone: string | null;
+        title: string;
+      }
+    | undefined;
+  if (!row) return undefined;
+  return {
+    name: row.title,
+    ...(row.dailyTime !== null && row.timeZone !== null
+      ? { daily: { time: row.dailyTime, timeZone: row.timeZone } }
+      : { intervalMinutes: row.intervalMinutes }),
+    instruction: row.instruction,
   };
 }

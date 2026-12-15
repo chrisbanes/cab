@@ -68,13 +68,15 @@ npm run assistant -- password --data-dir DIR   # reads the password from stdin
 npm run assistant -- serve --data-dir DIR      # http://127.0.0.1:8788; --port, --origin
 npm run assistant -- credential issue --data-dir DIR --name phone --scope read-write
 npm run assistant -- credential revoke --data-dir DIR --id ID
+npm run assistant -- watch import --data-dir DIR FILE [--active]   # see docs/watch-files.md
+npm run assistant -- watch export --data-dir DIR ID                # prints the watch file
 ```
 
 `--data-dir` defaults to `~/.cab-assistant`. It holds `assistant.sqlite`, `auth.json`
 (the password verifier), `config.json`, a workspace directory per task, and
 `service.lock`, which the serving service holds locked. Only one `serve` runs per data
-directory; `password` and `credential` can run alongside it, except that `credential`
-refuses while a schema migration is pending (restart `serve` on the new build first).
+directory; `password`, `credential` and `watch` can run alongside it, except that `credential` and
+`watch` refuse while a schema migration is pending (restart `serve` on the new build first).
 `config.json` is read on every use:
 
 ```json
