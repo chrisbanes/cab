@@ -606,6 +606,29 @@ cannot limit it to some hosts, so a list would open every host. Secrets are in t
 environment, so a listed host can receive them: list only hosts you would trust with them.
 These are the runtimes' controls, not a cab sandbox.
 
+**Read-only directories.** `readOnlyDirectories` in `config.json` lists absolute
+directories every run may read in place and never change, at most 20, such as a skills
+directory. With the list missing or empty, runs get nothing beyond the wiki, as before. The
+service resolves each entry to its real path at startup and refuses to start, naming the
+entry, when it does not exist, is not a directory, is not absolute, holds a character a
+permission rule reads as a pattern (as for the wiki), or overlaps the data directory
+(`config.json readOnlyDirectories[0]: "/x/skills" does not exist`); `serve` exits 1. An
+edit while the service runs applies from the next run without a restart: an invalid one
+makes the whole configuration invalid, so runs wait until it is fixed. Each run resolves
+each entry again by its real path and grants only those still readable directories; one
+removed or replaced since startup is not granted. A run whose workspace or Claude's
+temporary base overlaps a configured directory fails before anything is sent. Claude gets
+each granted directory as the wiki: an additional directory by its real path, its Edit and
+Write tools denied there, its sandboxed commands denied writes there, and cab's file-access
+hook letting Read, Glob and Grep, never Write or Edit, reach it; a link or `..` that
+resolves outside it is refused. Codex is given nothing more: its workspace-write sandbox
+already reads anywhere and writes only the workspace. cab provides no sandbox of its own and
+relies on Claude Code's permission rules, hook and sandbox and on Codex's workspace-write
+sandbox, so Codex runs and Claude's sandboxed commands can read beyond the list. Whether a
+script in a configured directory can run depends on the runtime's sandbox, not on cab; its
+writes are held to the turn's writable directories like any command's. cab does not stop
+other processes changing a configured directory.
+
 **Context links.** A link lets one thread's runs read another thread. A `request` link
 binds to the thread's latest open task (or, given with a message, to the task that message
 starts) and lasts while that task is open, across all its

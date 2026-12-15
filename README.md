@@ -127,7 +127,8 @@ npm run assistant -- serve             # http://127.0.0.1:8788
 
 The data directory defaults to `~/.cab-assistant`. Its `config.json` names the agent, for
 example `{"agent": {"runtime": "claude"}}`, optional `secrets` passed to it (redacted on
-every read), and an optional `wiki` directory
+every read), an optional `wiki` directory and optional `readOnlyDirectories` agents may
+read
 ([deployment requirements](docs/development.md)). Issue a bearer credential for another
 client with:
 

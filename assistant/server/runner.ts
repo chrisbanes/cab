@@ -61,6 +61,8 @@ export interface RunnerOptions {
   runtime: (name: Agent["runtime"]) => Runtime;
   /** The configured wiki directory, or undefined when none is configured. */
   wiki: () => string | undefined;
+  /** The configured read-only directories; empty for none. */
+  readOnlyDirectories: () => readonly string[];
   /** The hosts a turn may reach; empty for none. */
   allowedDomains: () => readonly string[];
   now?: () => number;
@@ -280,10 +282,19 @@ export class Runner {
     this.running.add(run);
   }
 
-  /** cab never grants the wiki as writable: a turn whose writable directory overlaps it fails. */
-  private refuseWiki(dirs: readonly string[]): void {
+  /**
+   * cab never grants the wiki or a read-only directory as writable: a turn whose writable
+   * directory overlaps one fails.
+   */
+  private refuseReadOnly(dirs: readonly string[]): void {
     if (wikiOverlaps(this.options.wiki(), dirs))
       throw new Error("A writable directory of the turn overlaps the wiki");
+    if (
+      this.options.readOnlyDirectories().some((dir) => wikiOverlaps(dir, dirs))
+    )
+      throw new Error(
+        "A writable directory of the turn overlaps a read-only directory",
+      );
   }
 
   /**
@@ -354,7 +365,7 @@ export class Runner {
           : agentSchema.parse(JSON.parse(task.agent));
       if (!agent) throw new Error("No agent is configured");
       const workspace = join(this.options.dataDir, "workspaces", taskId);
-      this.refuseWiki([workspace]);
+      this.refuseReadOnly([workspace]);
       await mkdir(workspace, { recursive: true, mode: 0o700 });
       if (this.stopped) throw new Error("Service stopped");
       outcome = await this.options.runtime(agent.runtime).runTurn(
@@ -372,7 +383,7 @@ export class Runner {
                 .get(taskId) as { state: string };
               if (state !== "open") throw new Error("Task is no longer open");
               // Checked again: a directory may have been swapped since it was created.
-              this.refuseWiki([workspace, ...writable]);
+              this.refuseReadOnly([workspace, ...writable]);
               const wiki = wikiState(this.options.wiki(), [
                 this.options.dataDir,
               ]);
@@ -380,9 +391,18 @@ export class Runner {
               this.db
                 .prepare("UPDATE runs SET prompt = ? WHERE id = ?")
                 .run(text, runId);
-              return wiki.status === "available"
-                ? { text, wiki: wiki.path }
-                : { text };
+              // A directory gone or changed since startup is not granted.
+              const readOnly = this.options
+                .readOnlyDirectories()
+                .map((dir) => wikiState(dir, [this.options.dataDir]))
+                .flatMap((dir) =>
+                  dir.status === "available" ? [dir.path] : [],
+                );
+              return {
+                text,
+                ...(wiki.status === "available" ? { wiki: wiki.path } : {}),
+                ...(readOnly.length ? { readOnly } : {}),
+              };
             }),
           agent,
           env,
@@ -463,7 +483,7 @@ export class Runner {
       return current && [...new Set([...current, ...given.filter(Boolean)])];
     };
     return {
-      writable: (dirs) => this.refuseWiki(dirs),
+      writable: (dirs) => this.refuseReadOnly(dirs),
       dispatched: () => {
         this.db
           .prepare("UPDATE runs SET dispatchedAt = ? WHERE id = ?")

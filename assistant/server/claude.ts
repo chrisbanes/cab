@@ -107,35 +107,36 @@ export function resultUsage(
   };
 }
 
-/** The wiki a turn may read, when a permission rule and sandbox path would read it literally. */
-const grantedWiki = (readOnly: string | undefined) =>
-  readOnly && literalPath(readOnly) ? readOnly : undefined;
+/**
+ * The read-only directories (the wiki and the configured ones) a turn may read: those a
+ * permission rule and sandbox path would read literally.
+ */
+const granted = (readOnly: readonly string[]) => readOnly.filter(literalPath);
 
 /**
  * What a turn may read and write. Sandboxed commands write only to the workspace and the
- * temporary base. The file tools are confined by `fileAccessHook`; the wiki is also kept
- * read-only by its Edit and Write deny rules and the sandbox's denyWrite, and is added as a
- * working directory to name it as one to read. A path a rule would read as a pattern is not
- * granted at all. Sandboxed commands reach only `allowedDomains`; with any listed, WebFetch is
+ * temporary base. The file tools are confined by `fileAccessHook`; each read-only directory
+ * (the wiki or a configured one) is also kept read-only by its Edit and Write deny rules and the
+ * sandbox's denyWrite, and is added as a working directory to name it as one to read. A path a
+ * rule would read as a pattern is not granted at all. Sandboxed commands reach only `allowedDomains`; with any listed, WebFetch is
  * offered for them alone (`webFetchHook` enforces it). WebSearch is never offered.
  */
 export function permissionOptions(
   workspace: string,
   base: string,
-  readOnly: string | undefined,
+  readOnly: readonly string[],
   allowedDomains: readonly string[] = [],
 ) {
-  const wiki = grantedWiki(readOnly);
-  // `//` starts an absolute path in a permission rule.
-  const rule = wiki && `/${wiki}/**`;
+  const dirs = granted(readOnly);
   const fetches = allowedDomains.length > 0;
   return {
-    ...(wiki ? { additionalDirectories: [wiki] } : {}),
+    ...(dirs.length ? { additionalDirectories: dirs } : {}),
     disallowedTools: [
       ...(fetches
         ? disallowedTools.filter((t) => t !== "WebFetch")
         : disallowedTools),
-      ...(rule ? [`Edit(${rule})`, `Write(${rule})`] : []),
+      // `//` starts an absolute path in a permission rule.
+      ...dirs.flatMap((dir) => [`Edit(/${dir}/**)`, `Write(/${dir}/**)`]),
     ],
     sandbox: {
       enabled: true,
@@ -146,7 +147,7 @@ export function permissionOptions(
       network: { allowedDomains: [...allowedDomains] },
       filesystem: {
         allowWrite: [workspace, base],
-        ...(wiki ? { denyWrite: [wiki] } : {}),
+        ...(dirs.length ? { denyWrite: dirs } : {}),
       },
     },
   };
@@ -154,19 +155,19 @@ export function permissionOptions(
 
 /**
  * cab's action policy for Claude's file tools, and for subagents' calls, which reach the same hook: Read, Glob and Grep
- * stay within the workspace, the base or the granted wiki, and Write and Edit within the
+ * stay within the workspace, the base or a granted read-only directory, and Write and Edit within the
  * workspace or the base. Read, Glob and Grep may also reach the session's own persisted tool
  * results (`persistedToolResults`). Paths are judged as the system resolves them (`within`), never
- * lexically. Allowing returns no decision, so the wiki's deny rules still apply; anything that
- * cannot be judged is refused.
+ * lexically. Allowing returns no decision, so the read-only directories' deny rules still apply;
+ * anything that cannot be judged is refused.
  */
-function fileAccessHook(
+export function fileAccessHook(
   workspace: string,
   base: string,
-  wiki: string | undefined,
+  readOnly: readonly string[],
 ): HookCallback {
   const writable = [workspace, base];
-  const readable = wiki ? [...writable, wiki] : writable;
+  const readable = [...writable, ...readOnly];
   return async (input, _toolUseId, { signal }) => {
     if (input.hook_event_name !== "PreToolUse") return {};
     const tool = input.tool_name;
@@ -375,7 +376,11 @@ export class ClaudeRuntime implements Runtime {
     await mkdir(base, { recursive: true, mode: 0o700 });
     // Stopped while finding the executable: launch nothing.
     if (this.stopped) throw new Error("Runtime stopped");
-    const { text, wiki } = input.prompt([input.workspace, base]);
+    const prompt = input.prompt([input.workspace, base]);
+    const readOnly = [
+      ...(prompt.wiki ? [prompt.wiki] : []),
+      ...(prompt.readOnly ?? []),
+    ];
     const allowedDomains = input.allowedDomains ?? [];
     const abort = new AbortController();
     this.turns.add(abort);
@@ -389,7 +394,7 @@ export class ClaudeRuntime implements Runtime {
     try {
       hooks.dispatched();
       const stream = this.start({
-        prompt: text,
+        prompt: prompt.text,
         options: {
           cwd: input.workspace,
           pathToClaudeCodeExecutable: executable,
@@ -403,12 +408,12 @@ export class ClaudeRuntime implements Runtime {
             `mcp__${mcpServerName}__*`,
             ...allowedDomains.map((host) => `WebFetch(domain:${host})`),
           ],
-          ...permissionOptions(input.workspace, base, wiki, allowedDomains),
+          ...permissionOptions(input.workspace, base, readOnly, allowedDomains),
           hooks: {
             PreToolUse: [
               {
                 hooks: [
-                  fileAccessHook(input.workspace, base, grantedWiki(wiki)),
+                  fileAccessHook(input.workspace, base, granted(readOnly)),
                 ],
               },
               // WebFetch is offered only with a host listed; a hook that fails blocks the fetch.

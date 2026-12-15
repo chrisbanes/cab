@@ -56,9 +56,15 @@ migration.
 3. Install the new build, then start the service again with `launchctl bootstrap`.
 
 To go back, stop the service. If the upgrade applied no migration (`PRAGMA user_version`
-is the same in the copy and the current `assistant.sqlite`), start the previous build on the
-current data directory: it opens any schema no newer than its own
-(`assistant/server/db.ts:283-286`), and nothing is restored or lost.
+is the same in the copy and the current `assistant.sqlite`), the previous build opens the
+current database: it opens any schema no newer than its own
+(`assistant/server/db.ts:283-286`). Its `config.json` schema refuses keys it does not know
+(`configSchema` is `.strict()`), so a `config.json` with `network` or `readOnlyDirectories`
+that it predates reads as invalid: `AssistantService.config()` returns nothing and the
+runner starts no run until it is fixed (`assistant/server/service.ts`,
+`assistant/server/runner.ts`). Before
+starting the previous build, restore `config.json` from the copy, or remove the keys it does
+not know, then start it and check that a run starts.
 
 If a migration was applied, the previous build cannot open the current database and needs
 the copy. Restore it only when the new build never started serving: `serve` exited without
