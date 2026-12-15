@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type TestContext, test } from "node:test";
+import { contextRules } from "../server/context.js";
 import {
   assistantThreadResponseSchema,
   assistantTodayResponseSchema,
@@ -137,6 +138,40 @@ test("stopping a running task interrupts its turn, records no reply, reads as st
   });
   assert.equal(followUp.status, 201);
   await until(() => s.f.runtime.turns === turn);
+});
+
+test("a follow-up quotes a stopped task's request as stopped by the operator and a completed task's as ordinary", async (t) => {
+  const s = await setup(t);
+  const first = await s.thread("Check the forecast");
+  s.f.runtime.reply(first.turn, "Sunny all week.");
+  await untilTaskWorkSettles(s.f, first.taskId);
+
+  const turn = s.f.runtime.turns + 1;
+  const second = await s.post(`/threads/${first.threadId}/messages`, {
+    commandId: randomUUID(),
+    text: "Delete the old branches",
+  });
+  assert.equal(second.status, 201);
+  await until(() => s.f.runtime.turns === turn);
+  const running = (await s.readThread(first.threadId)).tasks.at(-1)!;
+  assert.equal((await s.stop(first.threadId, running.id)).status, 200);
+  await untilTaskWorkSettles(s.f, running.id);
+
+  const followTurn = s.f.runtime.turns + 1;
+  await s.post(`/threads/${first.threadId}/messages`, {
+    commandId: randomUUID(),
+    text: "ok",
+  });
+  await until(() => s.f.runtime.turns === followTurn);
+  const prompt = s.f.runtime.prompts.at(-1)!;
+  assert.match(
+    prompt,
+    /\{"author":"operator","text":"Delete the old branches","stoppedByOperator":true\}/,
+  );
+  assert.match(prompt, /"text":"Check the forecast"\}/);
+  assert.match(prompt, /"text":"Sunny all week\."\}/);
+  assert.equal(prompt.match(/stoppedByOperator":true/g)?.length, 1);
+  assert.ok(prompt.includes(contextRules.at(-1)!));
 });
 
 test("a task stopped before its prompt is handed over never starts a turn", async (t) => {

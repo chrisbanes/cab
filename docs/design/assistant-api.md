@@ -485,6 +485,9 @@ Every run may consult its own thread and, besides it, only the configured wiki a
 the threads linked to its thread. A fresh request uses only its own thread and the
 wiki.
 
+A follow-up's quoted messages from a task the operator stopped carry
+`stoppedByOperator: true`, and the agent is told not to redo that request unless asked.
+
 **Watch runs.** A watch occurrence's run gets its home thread (its earlier messages,
 quoted as for a follow-up), the wiki as for any run, the home thread's live `thread` links
 quoted with `lifetime: "thread"`, less any the watch revoked for itself, and the watch's own
