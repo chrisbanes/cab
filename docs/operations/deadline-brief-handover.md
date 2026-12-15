@@ -13,32 +13,40 @@ sends no mail and changes nothing in FPL.
 
 ## Preconditions
 
-Do not start the shadow until every item holds.
+Do not start the shadow until every item holds. They replace a hand-written LaunchAgent, a
+resume at 09:00 and a manual log.
 
 - **The phone is qualified** (#1150), so the alert reaches you away from the Mac.
 - **This plan is merged** (#1932).
-- **cab keeps running and its data is safe:** #2102 slice A (a snapshot before every
-  migration) and slice B (the macOS LaunchAgent install) are both merged. The service runs
-  `cab-assistant serve --data-dir <data dir>` on a pinned build, on a Mac set not to sleep. A
-  Mac that sleeps through 09:00 runs the check at wake, once, with the missed slot counted.
-- **Local-time watch slots** (new P1 slice): a watch can run daily at 09:00 Europe/London,
-  following daylight saving. Today a watch runs only every `intervalMinutes`, in UTC, from
-  when it was created or resumed (`assistant/server/watches.ts:413-429`, `:666-674`); this
-  plan does not use that.
-- **Local look events** (new P1 slice): cab records when Today, or a thread opened from an
-  alert, was looked at, and a daily count can be read. Today nothing records it.
+- **cab keeps running and its data is safe:** #2102 slice A (a verified snapshot before
+  every migration) and slice B (the macOS background service) are both merged. The service
+  runs `cab-assistant serve --data-dir <data dir>` on a pinned build, on a Mac set not to
+  sleep. A Mac that sleeps through 09:00 runs the check at wake, once, with the missed slot
+  counted.
+- **The watch runs at 09:00 Europe/London** (#2124), following daylight saving. Until it
+  lands, a watch runs every `intervalMinutes`, in UTC, from when it was created or resumed
+  (`assistant/server/watches.ts:413-429`, `:666-674`); this plan does not use that.
+- **cab records when you looked at Today** (#2125), with a daily count. Until it lands,
+  nothing records it.
 - **Known defects are fixed:** #2118 (a stopped task can leave an agent working) must be
   merged. #2113 and #2114 are closed.
+
+Three more are open prerequisites, not yet decided (gaps 1–3 of the qualification record):
+
 - **Network for watch runs.** A watch run has no network access today: Claude turns run
   with an empty sandbox domain allowlist and without WebFetch
   (`assistant/server/claude.ts:36-42`, `:128`), and Codex turns with `networkAccess: false`
-  (`assistant/server/codex.ts:241`).
-  The gate cannot read `https://fantasy.premierleague.com/api/` until that changes (gap 1 of
-  the qualification record).
-- **The shared skill is readable.** The instruction points at the same skill and gate script
-  as OpenBot's routine. Claude's file tools read only the turn's workspace, its temporary
-  base and the configured `wiki` (`assistant/server/claude.ts:136-180`), so a run cannot read
-  them there until gap 2 of the qualification record is settled.
+  (`assistant/server/codex.ts:241`). The gate cannot read
+  `https://fantasy.premierleague.com/api/` until that changes. The qualification's
+  operator-fetched FPL snapshot was a workaround for the journey, not for the shadow.
+- **The shared skill is readable.** The instruction points at the same `fpl-deadline-brief`
+  skill and gate script as OpenBot's routine. Claude's file tools read only the turn's
+  workspace, its temporary base and the configured `wiki`
+  (`assistant/server/claude.ts:136-180`), so a Claude run cannot read them where they live.
+  The qualification's copy inside the wiki was a workaround, not the plan.
+- **A failed check is not quiet.** A reply alone settles a run as quiet and extends its
+  quiet streak, so a broken gate looks like a quiet day. Until that is decided, the
+  instruction's step 3 works around it by asking a decision on error.
 
 ### Snapshot before an upgrade
 
@@ -112,7 +120,7 @@ risk alerts at most once, so there is no second reminder.
 ## Watch instruction
 
 Adjust the paths and send it as the watch's `instruction`, with a daily 09:00
-Europe/London slot. `<skills>` is the shared skills directory OpenBot's routine uses.
+Europe/London run (#2124). `<skills>` is the shared skills directory OpenBot's routine uses.
 
 ```text
 FPL gameweek deadline brief, report only, for FPL entry <entry id>. Goal: best overall rank.
@@ -146,8 +154,9 @@ is the ledger, so skip the skill's §2; a repeat of the same filing is dropped b
    you filed.
 ```
 
-Step 3 exists because a reply alone settles the occurrence as quiet and extends its quiet
-streak, so a broken gate would otherwise look like a quiet day (gap 3).
+Step 3 is the workaround for the open failed-check prerequisite: a reply alone settles the
+occurrence as quiet and extends its quiet streak, so a broken gate would otherwise look like
+a quiet day.
 
 **One finding per entry, season and gameweek.** The event identifies the gameweek and season,
 and the watch serves one entry: cab compares `event` and `change` within the filing watch
@@ -160,8 +169,8 @@ closing its task (`assistant/server/findings.ts:104-120`), which withdraws its o
 
 cab runs fully, with decisions and phone alerts on, while OpenBot stays the real sender.
 
-1. **Create the watch** with the instruction above and a daily 09:00 Europe/London slot, in a
-   home thread such as "FPL deadline brief". Leave OpenBot's routine as it is.
+1. **Create the watch** with the instruction above and a daily 09:00 Europe/London run
+   (#2124), in a home thread such as "FPL deadline brief". Leave OpenBot's routine as it is.
 2. **Act on OpenBot's brief.** On a due day, set the team from OpenBot's brief, then dismiss
    cab's decision in Today. cab's push on a due day is expected during the shadow.
 3. **Compare each day,** after both 09:00 runs have finished, and log it for #1982:
@@ -171,7 +180,7 @@ cab runs fully, with decisions and phone alerts on, while OpenBot stays the real
      push arrived;
    - no second thread, decision or push for the same gameweek;
    - any "FPL deadline check failed" decision, failed run or missed slot in Automations;
-   - when Today was looked at, from the look events.
+   - when Today was looked at, from #2125's record.
 4. **Length:** at least 7 days, and until both systems have briefed at least one due
    gameweek. Shadow days do not count toward #1982's 14.
 
@@ -201,7 +210,7 @@ After the 09:00 run on the first day a deadline is due tomorrow:
 - One push arrives, on each subscribed browser and the phone, linking to that decision, at
   the time the chosen preparation time implies.
 - OpenBot posted no brief and has no run of the routine that day.
-- The look events show when Today was looked at.
+- #2125's record shows when Today was looked at.
 
 Answer the decision when the team is set. A brief missing, a second brief or a second push
 is a failure: roll back. If the brief is missing, also get a replacement the same day, before

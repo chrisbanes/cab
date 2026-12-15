@@ -108,37 +108,42 @@ expiry; and a 4–6 gameweek outlook with uncertainties and missing coverage.
 
 ## Gaps that would stop #1982
 
-Proposals for the lead to file; none was filed and no `assistant/` code changed.
+No `assistant/` code changed. Gaps 1–3 are open prerequisites for #1982: not yet decided
+and not filed. Gaps 4 and 6 are decided and filed.
 
-1. **Watch runs have no network access (needs code).** Claude turns run with the sandbox's
-   `network: { allowedDomains: [] }` and with WebFetch and WebSearch disallowed
-   (`claude.ts:36-42`, `claude.ts:128`); Codex turns run with `networkAccess: false`
-   (`codex.ts:241`); `config.json` has no setting for it (`service.ts:28-42`). The brief's
-   official gate and its research cannot run. Proposal: an operator-set outbound domain
+1. **Watch runs have no network access (open prerequisite, needs code).** Claude turns run
+   with the sandbox's `network: { allowedDomains: [] }` and with WebFetch and WebSearch
+   disallowed (`claude.ts:36-42`, `claude.ts:128`); Codex turns run with
+   `networkAccess: false` (`codex.ts:241`); `config.json` has no setting for it
+   (`service.ts:28-42`). The brief's official gate and its research cannot run. This journey
+   worked around it with an operator-fetched FPL snapshot placed in the configured wiki; that
+   is a qualification workaround, not the plan. One option: an operator-set outbound domain
    allowlist for an agent or a watch (here `fantasy.premierleague.com`, and the club sites
    the skill cites if wanted), applied to the Claude sandbox and to Codex. **Blocks #1982.**
-2. **Where the skill and script live.** Claude's file tools read only the workspace, the
-   temporary base and the configured wiki. The run read the skill from a copy inside a
-   wiki directory. Whether a sandboxed command can read `~/plugins` was not checked.
-   Proposal: decide where the skill lives for cab (a copy in the configured wiki, or a
-   read-only extra directory, which needs code). Blocks #1982 until decided.
-3. **An error settles as quiet.** `CHECK NEEDED` settled `quiet` and counted in the quiet
-   streak (`watches.ts:899-915`), as OpenBot's GW12 miss looked quiet. The handover
-   instruction works around it by asking a decision on error. Proposal, optional code: a way
-   for a watch run to report a failed check, counted as `failed`.
-4. **No time-of-day schedule.** First run is one interval after create or resume; a resume
-   after a pause runs at once; DST moves the run an hour (`watches.ts:413-429`,
-   `watches.ts:666-674`). Decided follow-up: local-time watch slots (new P1 slice), a daily
-   run at a local time in an IANA timezone, which the handover plan requires.
+2. **The skill's path is not readable from Claude runs (open prerequisite).** Claude's file
+   tools read only the workspace, the temporary base and the configured wiki
+   (`claude.ts:136-180`), so the shared `fpl-deadline-brief` skill and its gate script are
+   not readable where they live. This journey worked around it with a copy of the skill
+   inside a wiki directory; that is a qualification workaround, not the plan. Whether a
+   sandboxed command can read `~/plugins` was not checked. Options: a copy in the configured
+   wiki, or a read-only extra directory, which needs code. **Blocks #1982.**
+3. **A failed check settles as quiet (open prerequisite).** `CHECK NEEDED` settled `quiet`
+   and extended the quiet streak (`watches.ts:899-915`), as OpenBot's GW12 miss looked
+   quiet. The handover instruction works around it by asking a decision on error; that is a
+   workaround, not a fix. One option, in code: a way for a watch run to report a failed
+   check, counted as `failed`. **Blocks #1982 until decided.**
+4. **No time-of-day schedule (decided: #2124).** First run is one interval after create or
+   resume; a resume after a pause runs at once; DST moves the run an hour
+   (`watches.ts:413-429`, `watches.ts:666-674`). #2124 runs the watch at 09:00
+   Europe/London, and the handover plan requires it.
 5. **The brief is not the reading item.** Today's reading list showed the finding task's
    confirmation, not the brief. Proposal: tighten the finding brief (the brief text alone,
-   with the question asked first), qualified in #1982's first day; or, in code, show a
-   finding's first message as its reading. Not a blocker.
-6. **Preconditions still open.** #2102 slices A (a snapshot before each migration) and B
-   (the macOS background service), #1150 (phone) and #2118 (a stopped task can leave an agent
-   working) are open. #2113 and #2114 are closed. Decided follow-up: local look events (new P1
-   slice), recording when Today or an alert-opened thread was looked at, which the handover
-   plan requires in place of a hand-kept note.
+   with the question asked first), checked in #1982's shadow; or, in code, show a finding's
+   first message as its reading. Not a blocker.
+6. **Preconditions still open (decided).** #2102 slices A (a verified snapshot before each
+   migration) and B (the macOS background service), both P1; #2124; #2125 (recording when
+   the operator looked at Today, in place of a hand-kept log); #1150 (phone); and #2118 (a
+   stopped task can leave an agent working) are open. #2113 and #2114 are closed.
 7. **Cost.** On Claude `sonnet`, each quiet check cost $0.18–0.21 (about 640,000 input
    tokens, 95% cached) and each brief $0.45–0.62 plus the finding task's own run. Proposal:
    a cheaper gate (a pre-check script before any agent turn), for the lead to weigh. Not a
