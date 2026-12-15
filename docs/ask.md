@@ -34,8 +34,9 @@ The assistant's address is `--url`, else `CAB_ASSISTANT_URL`, else `http://127.0
   UUIDs or SHAs. Put the detail in `--context`.
 - Without `--option`, you answer in free text.
 - Each `--option "LABEL=WHAT CHOOSING IT CAUSES"` adds a choice; the question becomes a
-  single choice. The text before the first `=` is the label, at most 80 characters; the text
-  after says what choosing it causes. `--recommended LABEL` marks one option as recommended.
+  single choice. The text before the first `=` is the label, at most 80 characters, so a label
+  cannot contain `=`; the text after says what choosing it causes. A missing `=` or an empty
+  label or consequence is a usage error. `--recommended LABEL` marks one option as recommended.
 - `--deadline` is an ISO 8601 time with a UTC offset, such as `2026-12-16T17:00:00Z`.
   `--preparation-minutes` (0 to 10080, needs `--deadline`) is how long before the deadline
   you need to act.

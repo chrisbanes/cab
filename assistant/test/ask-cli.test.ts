@@ -242,6 +242,8 @@ test("ask refuses bad usage with 2 and a refused credential with 1", async (t) =
     ["Ship it?", "--recommended", "Ship"],
     ["Ship it?", "--timeout", "5"],
     ["Ship it?", "--option", "Ship"],
+    ["Ship it?", "--option", "=Publishes it"],
+    ["Ship it?", "--option", "Ship="],
     ["Ship it?", "--wait", "--id", randomUUID()],
     ["--id", randomUUID()],
     // No option takes the credential; refusing one does not echo its value.
