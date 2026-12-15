@@ -794,6 +794,18 @@ test("a watch runs on an interval or daily at a local time, never both, and a re
     }),
     [400, "invalid-input", ["daily.timeZone"]],
   );
+  // Intl takes a numeric offset too, but it is no time zone.
+  for (const timeZone of ["+01:00", "-05:00", "\u221201:00"])
+    assert.deepEqual(
+      await refused("/watches", { ...base, daily: { ...daily, timeZone } }),
+      [400, "invalid-input", ["daily.timeZone"]],
+    );
+  for (const timeZone of ["UTC", "Etc/GMT+1", "Asia/Calcutta"])
+    assert.equal(
+      (await s.command("/watches", { ...base, daily: { ...daily, timeZone } }))
+        .status,
+      201,
+    );
   assert.deepEqual(
     await refused("/watches", { ...base, daily: { time: "09:00" } }),
     [400, "invalid-input", ["daily.timeZone"]],
@@ -827,6 +839,13 @@ test("a watch runs on an interval or daily at a local time, never both, and a re
       daily: { ...daily, time: "nine" },
     }),
     [400, "invalid-input", ["daily.time"]],
+  );
+  assert.deepEqual(
+    await refused(`/watches/${id}`, {
+      revision: created.watch!.revision,
+      daily: { ...daily, timeZone: "+01:00" },
+    }),
+    [400, "invalid-input", ["daily.timeZone"]],
   );
   // Sending an interval makes it an interval watch; sending a daily time makes it daily again.
   const interval = await s.command(`/watches/${id}`, {

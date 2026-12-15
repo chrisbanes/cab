@@ -203,6 +203,44 @@ test("a daily watch is created at a local time in its zone, shown in that zone, 
   );
 });
 
+test("an instruction edit saves a daily watch whose zone this browser doesn't know, keeping its schedule", async (t, browser) => {
+  const { f, web, page } = await signedInPage(t, browser);
+  const home = await start(f, "Morning digest");
+  const { response } = await f.service.watches.create(
+    {
+      commandId: randomUUID(),
+      homeThreadId: home,
+      instruction: "Summarise the news",
+      daily: { time: "09:00", timeZone: "Europe/London" },
+    },
+    f.service.access(),
+    () => {},
+  );
+  const id = response.watch.id;
+  // A zone the service's Intl data knows and this browser's doesn't.
+  f.db
+    .prepare("UPDATE watches SET timeZone = 'Mars/Olympus' WHERE id = ?")
+    .run(id);
+  const stored = () => ({
+    ...f.db
+      .prepare(
+        "SELECT instruction, dailyTime, timeZone, nextDueAt FROM watches WHERE id = ?",
+      )
+      .get(id),
+  });
+  const before = stored();
+  await page.goto(`${web.origin}/automations/${id}`);
+  const summary = page.getByRole("region", { name: "Watch" });
+  await summary.getByText("Daily at 09:00 (Mars/Olympus)").waitFor();
+  await page.getByLabel("Instruction").fill("Summarise the headlines");
+  await page.getByRole("button", { name: "Save" }).click();
+  await summary.getByText("Summarise the headlines").waitFor();
+  assert.deepEqual(stored(), {
+    ...before,
+    instruction: "Summarise the headlines",
+  });
+});
+
 test("a watch created as the session ends keeps its request, which replays once signed in again and creates one watch", async (t, browser) => {
   const { f, web, page } = await signedInPage(t, browser);
   const home = await start(f, "Watch the train times");

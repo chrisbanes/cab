@@ -529,11 +529,16 @@ const watchInterval = z
   .int()
   .min(watchIntervalLimits.min)
   .max(watchIntervalLimits.max);
-/** The IANA time zone `timeZone` names as `Intl` spells it, or undefined when it names none. */
+/**
+ * The IANA time zone `timeZone` names as `Intl` spells it, or undefined when it names none.
+ * `Intl` also takes a numeric offset such as `+01:00`, which is no zone, so it is refused.
+ */
 export function canonicalTimeZone(timeZone: string): string | undefined {
   try {
-    return new Intl.DateTimeFormat("en-US", { timeZone }).resolvedOptions()
-      .timeZone;
+    const resolved = new Intl.DateTimeFormat("en-US", {
+      timeZone,
+    }).resolvedOptions().timeZone;
+    return /^[+-]/.test(resolved) ? undefined : resolved;
   } catch {
     return undefined;
   }

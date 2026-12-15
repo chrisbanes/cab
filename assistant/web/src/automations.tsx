@@ -938,6 +938,7 @@ export function WatchDetail({
 
 /** What the operator typed in the edit form; a field not typed in shows the watch's own. */
 type WatchEdited = Partial<WatchFieldValues>;
+const scheduleFields = ["kind", "intervalMinutes", "time", "timeZone"] as const;
 
 interface WatchChange {
   instruction?: string;
@@ -966,7 +967,11 @@ function watchEditChange(
   watch: Pick<AssistantWatch, "instruction" | "intervalMinutes" | "daily">,
   edited: WatchEdited,
 ): WatchChange | null {
-  const schedule = scheduleOf({ ...shownFields(watch), ...edited });
+  // Only a schedule the edit touches is checked, so an instruction edit never depends on
+  // this browser knowing the stored zone.
+  const schedule = scheduleFields.some((key) => edited[key] !== undefined)
+    ? scheduleOf({ ...shownFields(watch), ...edited })
+    : undefined;
   if (schedule === null) return null;
   const instruction = edited.instruction;
   if (
@@ -981,11 +986,12 @@ function watchEditChange(
       ? instruction.trim() !== ""
       : instruction !== watch.instruction);
   const rescheduled =
-    "daily" in schedule
+    schedule !== undefined &&
+    ("daily" in schedule
       ? schedule.daily.time !== watch.daily?.time ||
         schedule.daily.timeZone !== watch.daily?.timeZone
       : watch.daily !== null ||
-        schedule.intervalMinutes !== watch.intervalMinutes;
+        schedule.intervalMinutes !== watch.intervalMinutes);
   return {
     ...(replaced ? { instruction } : {}),
     ...(rescheduled ? schedule : {}),
