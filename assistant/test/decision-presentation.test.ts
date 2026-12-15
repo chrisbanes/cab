@@ -4,10 +4,12 @@ import type { AssistantDecision } from "../server/contracts.js";
 import {
   deadlineNote,
   outsideNote,
+  recommendedAnswer,
   settledAnnouncement,
   settledElsewhereNote,
   snoozeChoices,
 } from "../web/src/decision-presentation.js";
+import type { QuestionForm } from "../server/questions.js";
 import { choiceForm } from "./fixtures.js";
 
 const decision = (
@@ -106,4 +108,40 @@ test("a decision asked from outside cab names the credential it was asked with",
     "Asked from outside cab by Build bot",
   );
   assert.equal(outsideNote(decision({})), null);
+});
+
+test("only a lone single-choice question with one recommended option has a recommended answer", () => {
+  const [choice] = choiceForm.questions;
+  assert.ok(choice && choice.kind === "single-choice");
+  const form = (question: object, ...more: object[]) =>
+    ({
+      version: 1,
+      questions: [{ ...choice, ...question }, ...more],
+    }) as QuestionForm;
+  assert.deepEqual(recommendedAnswer(choiceForm), {
+    questionId: "choice",
+    optionId: "members",
+    label: "Every new member",
+  });
+  // Preselecting the recommended option itself changes nothing.
+  assert.equal(
+    recommendedAnswer(form({ preselected: ["members"] }))?.optionId,
+    "members",
+  );
+  for (const ineligible of [
+    null,
+    form({ recommended: undefined }),
+    form({ recommended: ["gone"] }),
+    form({ recommended: ["members", "owners"] }),
+    form({ preselected: ["owners"] }),
+    form({ kind: "multiple-choice" }),
+    form({}, { ...choice, id: "other" }),
+    {
+      version: 1,
+      questions: [
+        { id: "note", kind: "free-text", label: "Note", required: true },
+      ],
+    } as QuestionForm,
+  ])
+    assert.equal(recommendedAnswer(ineligible), null);
 });

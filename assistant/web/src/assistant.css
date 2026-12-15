@@ -215,6 +215,25 @@
   gap: var(--space-8);
 }
 
+/* The answer's undo window: its notice and Undo, empty (and unseen) outside the window. */
+.undo-notice {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  margin: 0;
+}
+
+.undo-notice:empty {
+  display: none;
+}
+
+/* Keys need a keyboard: phones don't show their caption. */
+@media (max-width: 760px) {
+  .today-keys {
+    display: none;
+  }
+}
+
 /* Context's Add names the request it adds for. */
 .context-add .decision-actions {
   align-items: center;

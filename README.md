@@ -54,7 +54,9 @@ other developers.
   root task) and misfiled tasks can be moved to another thread with links left behind.
 - **Today and independent decisions.** Agents ask structured form or plain questions via
   `cab_ask_question` (or native runtime questions) and set or move deadlines with
-  `cab_set_deadline`. Each decision is answered, dismissed, or snoozed on its own.
+  `cab_set_deadline`. Each decision is answered, dismissed, or snoozed on its own. A
+  decision with one recommended option is answered with it by one key (Enter, or its
+  labelled button) after a 5-second Undo, and J and K move between decisions.
 - **Time-sensitive alerts.** Opt-in RFC 8291/8292 Web Push sends one content-free alert
   per newly at-risk decision, deep-linking straight to that decision. Qualified on the
   host browser; iPhone delivery is pending qualification
@@ -90,10 +92,8 @@ other developers.
   scripts can use it without calling the API themselves.
 - **Faster Today and evidence-first decisions
   ([#2000](https://github.com/chrisbanes/cab/issues/2000),
-  [#1999](https://github.com/chrisbanes/cab/issues/1999),
   [#2044](https://github.com/chrisbanes/cab/issues/2044)).** Agents state what they
-  checked, word options as actions, support one-key recommended clearing, and offer
-  one-tap next steps with undo.
+  checked, word options as actions, and offer one-tap next steps with undo.
 - **Watch replay ([#1993](https://github.com/chrisbanes/cab/issues/1993)) and proposed
   standing instructions ([#1991](https://github.com/chrisbanes/cab/issues/1991)).** Test
   watch changes against past runs, and shorten Today over time.
