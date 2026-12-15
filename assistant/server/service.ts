@@ -4,11 +4,16 @@ import { isAbsolute, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { ApiError, Assistant, type AssistantAccess } from "./assistant.js";
-import { Attention, defaultCheckIntervalMinutes } from "./attention.js";
+import {
+  Attention,
+  defaultCheckIntervalMinutes,
+  nextCheckIn,
+} from "./attention.js";
 import { literalPath, resolveReal, wikiOverlaps } from "./context.js";
 import { ClaudeRuntime } from "./claude.js";
 import { CodexRuntime } from "./codex.js";
 import { CredentialStore } from "./credentials.js";
+import { canonicalTimeZone, watchDailyTimePattern } from "./contracts.js";
 import { type Database, openDatabase } from "./db.js";
 import {
   redactionExclusionLimits,
@@ -25,6 +30,10 @@ import { Watches } from "./watches.js";
  * and their values are redacted from everything the assistant shows. `wiki` is a directory every
  * run may read in place, never change. `attention.checkIntervalMinutes` is how often the operator
  * routinely checks cab: a decision whose deadline would pass before then alerts them.
+ * `attention.checkIns` instead names the operator's local check-in times: `weekdays` Monday to
+ * Friday, `weekends` on Saturday and Sunday (the weekday times when omitted, none when `[]`), in
+ * `timeZone` (the system's when omitted). When set, it replaces `checkIntervalMinutes`, and a
+ * decision is measured against the next check-in. An invalid `checkIns` stops the service starting.
  * `network.allowedDomains` are the hosts a run may reach; none when empty or missing.
  * `readOnlyDirectories` are further directories every run may read in place, never change.
  */
@@ -35,12 +44,38 @@ import { Watches } from "./watches.js";
 const hostName =
   /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?=[a-z0-9-]*[a-z-])[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 
+const checkInTimes = (min: number) =>
+  z
+    .array(
+      z.string().regex(watchDailyTimePattern, {
+        error: "is not an HH:MM time",
+      }),
+    )
+    .min(min, { error: "needs at least one time" })
+    .max(24, { error: "lists more than 24 times" })
+    .refine((times) => new Set(times).size === times.length, {
+      error: "lists a time twice",
+    });
+
 export const configSchema = z
   .object({
     agent: agentSchema.optional(),
     attention: z
       .object({
         checkIntervalMinutes: z.number().int().min(15).max(1440).optional(),
+        checkIns: z
+          .object({
+            weekdays: checkInTimes(1),
+            weekends: checkInTimes(0).optional(),
+            timeZone: z
+              .string()
+              .refine((zone) => canonicalTimeZone(zone) !== undefined, {
+                error: "is not an IANA time zone",
+              })
+              .optional(),
+          })
+          .strict()
+          .optional(),
       })
       .strict()
       .optional(),
@@ -110,10 +145,15 @@ export class AssistantService {
     const checkIntervalMs = () =>
       (this.config()?.attention?.checkIntervalMinutes ??
         defaultCheckIntervalMinutes) * 60_000;
+    const configuredCheckIn = (at: number) => {
+      const checkIns = this.config()?.attention?.checkIns;
+      return checkIns ? nextCheckIn(at, checkIns) : null;
+    };
     this.attention = new Attention({
       db,
       now,
       checkIntervalMs,
+      nextCheckIn: configuredCheckIn,
       keyFile: join(options.dataDir, "push-vapid.json"),
       transport: options.pushTransport ?? fetchPushTransport,
     });
@@ -150,6 +190,7 @@ export class AssistantService {
     this.assistant = new Assistant(db, this.runner, {
       now,
       checkIntervalMs,
+      nextCheckIn: configuredCheckIn,
       attentionChanged,
       dismissed: (taskId) => this.watches.finished(taskId),
       watchGaps: () => this.watches.gaps(),
@@ -260,8 +301,8 @@ export class AssistantService {
 }
 
 /**
- * Throws, naming the entry, when config.json parses but its `network` or `readOnlyDirectories`
- * is invalid: the service does not start on a list it would not apply. A read-only directory is
+ * Throws, naming the entry, when config.json parses but its `network`, `readOnlyDirectories` or
+ * `attention.checkIns` is invalid: the service does not start on a list it would not apply. A read-only directory is
  * refused when its real path is missing, not a directory, one a permission rule would read as a
  * pattern, overlapping the data directory, or unreadable. Other invalid config only holds runs.
  */
@@ -274,7 +315,10 @@ function refuseInvalidConfig(dataDir: string): void {
   }
   const parsed = configSchema.safeParse(json);
   const issue = parsed.error?.issues.find(
-    (i) => i.path[0] === "network" || i.path[0] === "readOnlyDirectories",
+    (i) =>
+      i.path[0] === "network" ||
+      i.path[0] === "readOnlyDirectories" ||
+      (i.path[0] === "attention" && i.path[1] === "checkIns"),
   );
   if (!issue) {
     // Checked even when another key is invalid, so startup still names a bad entry.

@@ -1,4 +1,5 @@
 import { type Database, transaction } from "./db.js";
+import { dailySlot, offsetAt } from "./local-time.js";
 import {
   loadOrCreateVapidKeys,
   type PushTransport,
@@ -9,6 +10,7 @@ import {
 /** The operator's routine gap between checks when `config.json` sets none. */
 export const defaultCheckIntervalMinutes = 240;
 const evaluateEveryMs = 30_000;
+const dayMs = 24 * 60 * 60_000;
 const sendTimeoutMs = 10_000;
 /** Every alert's title: it names no thread, decision or content. */
 export const alertTitle = "A decision needs you soon";
@@ -58,21 +60,56 @@ export function wakesAt(
 }
 
 /**
+ * The operator's local check-in times: `weekdays` Monday to Friday, `weekends` on Saturday and
+ * Sunday (the weekday times when omitted, none when empty), in `timeZone` (the system's when omitted).
+ */
+export interface CheckIns {
+  weekdays: string[];
+  weekends?: string[] | undefined;
+  timeZone?: string | undefined;
+}
+
+/** The earliest check-in strictly after `now`; `weekdays` is never empty, so eight days find one. */
+export function nextCheckIn(now: number, checkIns: CheckIns): number {
+  const zone =
+    checkIns.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const local = now + offsetAt(now, zone);
+  const today = local - (((local % dayMs) + dayMs) % dayMs);
+  for (let i = 0; i < 8; i++) {
+    const date = today + i * dayMs;
+    const weekend = [0, 6].includes(new Date(date).getUTCDay());
+    const next = (
+      weekend ? (checkIns.weekends ?? checkIns.weekdays) : checkIns.weekdays
+    )
+      .map((time) => dailySlot(date, time, zone))
+      .filter((slot) => slot > now);
+    if (next.length) return Math.min(...next);
+  }
+  throw new Error("no check-in found within eight days");
+}
+
+/** The operator's next routine check: the configured check-in, else `now` plus the interval. */
+export const nextCheck = (
+  now: number,
+  checkIntervalMs: number,
+  nextCheckInAt?: (now: number) => number | null,
+) => nextCheckInAt?.(now) ?? now + checkIntervalMs;
+
+/**
  * Whether an open decision is at risk: it has a deadline, and the operator's next look at it
- * (their next routine check, or the end of a snooze covering it, whichever is later) comes no
- * earlier than the deadline less its preparation time. A passed deadline stays at risk.
+ * (`nextCheck`, their next routine check, or the end of a snooze covering it, whichever is later)
+ * comes no earlier than the deadline less its preparation time. A passed deadline stays at risk.
  */
 export function atRisk(
   decision: Attended,
   now: number,
-  checkIntervalMs: number,
+  nextCheck: number,
 ): boolean {
   if (decision.deadline === null) return false;
-  const nextCheck = Math.max(
-    now + checkIntervalMs,
-    wakesAt(decision, now) ?? now,
+  return (
+    Math.max(nextCheck, wakesAt(decision, now) ?? now) >=
+    decision.deadline - decision.preparationMs
   );
-  return nextCheck >= decision.deadline - decision.preparationMs;
 }
 
 /** The same-origin page an alert opens: the decision in its thread. */
@@ -83,6 +120,8 @@ export interface AttentionOptions {
   db: Database;
   now: () => number;
   checkIntervalMs: () => number;
+  /** The next configured check-in after `now`, or null when none is configured. */
+  nextCheckIn?: (now: number) => number | null;
   /** The VAPID key file, created on first use. */
   keyFile: string;
   transport: PushTransport;
@@ -163,7 +202,11 @@ export class Attention {
     if (!active().length) return;
     const keys = await this.vapid();
     const now = this.options.now(),
-      interval = this.options.checkIntervalMs();
+      next = nextCheck(
+        now,
+        this.options.checkIntervalMs(),
+        this.options.nextCheckIn,
+      );
     const { fresh, subscriptions } = transaction(db, () => {
       const subscriptions = active();
       if (!subscriptions.length) return { fresh: [], subscriptions };
@@ -184,7 +227,7 @@ export class Attention {
       );
       const fresh = open.filter(
         (risk) =>
-          atRisk(risk, now, interval) &&
+          atRisk(risk, now, next) &&
           Number(
             record.run(risk.id, risk.deadline, risk.preparationMs, now).changes,
           ) === 1,
