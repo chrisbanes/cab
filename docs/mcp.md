@@ -61,7 +61,8 @@ tool_timeout_sec = 120
 ```
 
 Codex stops a tool call after `tool_timeout_sec`, 60 seconds by default. Keep `cab_wait`'s
-`timeoutSeconds` below it.
+`timeoutSeconds` below it. `codex exec` rejects tool approval requests, so for
+non-interactive runs also set `default_tools_approval_mode = "approve"` on the server.
 
 ## Tools
 
