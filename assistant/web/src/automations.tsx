@@ -218,24 +218,19 @@ function GapBadge({ since }: { since: number }) {
 export function Automations({
   client,
   session,
+  onImported,
 }: {
   client: AssistantClient;
   session: Session;
+  onImported: (watchId: string) => void;
 }) {
   return (
     <>
-      <WatchImport client={client} session={session} />
+      <WatchImport client={client} session={session} onImported={onImported} />
       <WatchList client={client} session={session} />
       <LookCounts client={client} session={session} />
     </>
   );
-}
-
-/** Opens `href` in place through the app's history handling, without a reload. */
-function openInApp(href: string) {
-  window.history.pushState(null, "", href);
-  window.dispatchEvent(new PopStateEvent("popstate"));
-  window.scrollTo(0, 0);
 }
 
 /** What an import sent, kept so Retry resends exactly it. */
@@ -254,15 +249,20 @@ interface SentImport {
 function WatchImport({
   client,
   session,
+  onImported,
 }: {
   client: AssistantClient;
   session: Session;
+  onImported: (watchId: string) => void;
 }) {
   const loader = useCallback(
     (signal: AbortSignal) => client.readWatchStarters(signal),
     [client],
   );
-  const { state } = useResource(`${session.csrfToken}:watch-starters`, loader);
+  const { state, refresh } = useResource(
+    `${session.csrfToken}:watch-starters`,
+    loader,
+  );
   const [text, setText] = useState("");
   const [preview, setPreview] = useState<AssistantWatchFilePreviewResponse>();
   const [active, setActive] = useState(false);
@@ -304,7 +304,7 @@ function WatchImport({
         request,
         session.csrfToken,
       );
-      openInApp(`/automations/${watch.id}`);
+      onImported(watch.id);
       return;
     } catch (error) {
       const code =
@@ -321,7 +321,11 @@ function WatchImport({
     if (mounted.current) setBusy(false);
   };
   const pick = async (file: File | undefined) => {
-    if (file) edit(await file.text());
+    if (!file) return;
+    if (file.size > watchFileLimit) {
+      edit("");
+      setNotice(`The file is larger than ${watchFileLimit / 1024} KiB`);
+    } else edit(await file.text());
   };
   const shown =
     preview && "watchFile" in preview ? preview.watchFile : undefined;
@@ -332,6 +336,13 @@ function WatchImport({
         Start from a bundled watch, a file or pasted text. You choose whether it
         runs before it is made.
       </p>
+      {!state.data && (
+        <ResourceStatus
+          state={state}
+          retry={() => void refresh()}
+          label="Starters"
+        />
+      )}
       {state.data && (
         <div className="decision-actions">
           {state.data.starters.map((starter) => (
@@ -367,7 +378,6 @@ function WatchImport({
           autoGrow
           value={text}
           readOnly={busy || sent !== undefined}
-          maxLength={watchFileLimit}
           onChange={(event) => edit(event.target.value)}
         />
       </label>

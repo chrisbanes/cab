@@ -153,7 +153,14 @@ export async function readStarters(): Promise<AssistantWatchStartersResponse> {
   const starters = await Promise.all(
     names.map(async (name) => {
       const file = await readFile(new URL(name, startersDirectory), "utf8");
-      return { id: name.slice(0, -3), name: parseWatchFile(file).name, file };
+      try {
+        return { id: name.slice(0, -3), name: parseWatchFile(file).name, file };
+      } catch (error) {
+        // A broken bundled file is a service fault, not the caller's invalid input.
+        throw new Error(
+          `Starter ${name} is invalid: ${error instanceof Error ? error.message : error}`,
+        );
+      }
     }),
   );
   return assistantWatchStartersResponseSchema.parse({

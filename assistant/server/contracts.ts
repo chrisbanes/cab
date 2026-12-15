@@ -930,7 +930,8 @@ export type AssistantWatchCreate = z.infer<typeof assistantWatchCreateSchema>;
 
 /** The largest watch file read: far above any real one, refused before it is parsed. */
 export const watchFileLimit = 64 * 1024;
-const watchFileText = z.string().max(watchFileLimit);
+/** Unbounded here: the route's body limit bounds it, and the parser refuses an over-limit file in words. */
+const watchFileText = z.string();
 
 /** Shows what a watch file would import, or why it is refused. Writes nothing. */
 export const assistantWatchFilePreviewSchema = z
@@ -958,7 +959,7 @@ export const assistantWatchStartersResponseSchema = z
         .object({
           id: z.string().min(1).max(100),
           name: z.string().min(1).max(500),
-          file: watchFileText,
+          file: z.string().max(watchFileLimit),
         })
         .strict(),
     ),

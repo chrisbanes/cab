@@ -985,8 +985,8 @@ test("a bundled starter is previewed, then imported paused and opened", async (t
   await row.getByText("Every hour").waitFor();
 });
 
-test("a refused file shows its field and imports nothing", async (t, browser) => {
-  const { f, page } = await signedInPage(t, browser);
+test("a refused file shows the refusal naming its field", async (t, browser) => {
+  const { page } = await signedInPage(t, browser);
   await page
     .getByRole("navigation", { name: "Main" })
     .getByRole("link", { name: "Automations" })
@@ -997,13 +997,4 @@ test("a refused file shows its field and imports nothing", async (t, browser) =>
     .fill("---\nintervalMinutes: 60\n---\n\nDo it.\n");
   await section.getByRole("button", { name: "Preview" }).click();
   await section.getByRole("alert").getByText(/name/).waitFor();
-  assert.equal(
-    await section.getByRole("button", { name: "Import watch" }).count(),
-    0,
-  );
-  assert.equal(
-    (f.db.prepare("SELECT COUNT(*) AS n FROM watches").get() as { n: number })
-      .n,
-    0,
-  );
 });

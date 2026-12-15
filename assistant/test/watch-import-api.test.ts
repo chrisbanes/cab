@@ -181,7 +181,7 @@ test("a refused file imports nothing, and a file over the limit is refused", asy
     ),
     [400, "invalid-input", ["file"]],
   );
-  // Over the limit in characters: the request schema refuses it.
+  // Over the limit in characters: the parser refuses it in the same words.
   assert.deepEqual(
     await refused(
       await post("/watch-files/import", {
@@ -191,11 +191,19 @@ test("a refused file imports nothing, and a file over the limit is refused", asy
     ),
     [400, "invalid-input", ["file"]],
   );
-  const preview = await post("/watch-files/preview", {
-    file: `${file}${"é".repeat(watchFileLimit / 2 + 1)}`,
-  });
-  assert.equal(preview.status, 200);
-  assert.match((await preview.json()).refusal as string, /larger than 64 KiB/);
+  for (const extra of [
+    "é".repeat(watchFileLimit / 2 + 1),
+    "x".repeat(watchFileLimit),
+  ]) {
+    const preview = await post("/watch-files/preview", {
+      file: `${file}${extra}`,
+    });
+    assert.equal(preview.status, 200);
+    assert.match(
+      (await preview.json()).refusal as string,
+      /larger than 64 KiB/,
+    );
+  }
   assert.deepEqual(counts(), before);
 });
 
