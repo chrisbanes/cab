@@ -92,11 +92,18 @@ function fakeLaunchctl(t: TestContext) {
     calls: [] as string[][],
     /** Keeps jobs loaded and running through bootout, so no stop is confirmed. */
     ignoreBootout: false,
+    /** Never answers, like a launchctl that hangs. */
+    hang: false,
     /** Runs at each bootstrap, before the job starts. */
     onBootstrap: undefined as undefined | (() => Promise<void>),
+    /** Runs after each bootout. */
+    onBootout: undefined as undefined | (() => Promise<void>),
     jobs,
+    /** The program launchd reports for each label. */
+    programs: new Map<string, string>(),
     launchctl: (async (args) => {
       fake.calls.push(args);
+      if (fake.hang) return new Promise(() => {});
       const [verb, target, file] = args;
       const job = target?.split("/")[2] ?? "";
       if (verb === "print") {
@@ -107,8 +114,8 @@ function fakeLaunchctl(t: TestContext) {
         return {
           status: 0,
           stdout: running
-            ? `${target} = {\n\tstate = running\n\tpid = ${child.pid}\n}\n`
-            : `${target} = {\n\tstate = not running\n}\n`,
+            ? `${target} = {\n\tstate = running\n\tprogram = ${fake.programs.get(job)}\n\tpid = ${child.pid}\n}\n`
+            : `${target} = {\n\tstate = not running\n\tprogram = ${fake.programs.get(job)}\n}\n`,
           stderr: "",
         };
       }
@@ -119,6 +126,7 @@ function fakeLaunchctl(t: TestContext) {
           jobs.delete(job);
           child.kill("SIGTERM");
         }
+        await fake.onBootout?.();
         return { status: 0, stdout: "", stderr: "" };
       }
       if (verb === "bootstrap") {
@@ -146,6 +154,7 @@ function fakeLaunchctl(t: TestContext) {
         closeSync(out);
         closeSync(err);
         jobs.set(plist.label, child);
+        fake.programs.set(plist.label, plist.node);
         t.after(() => {
           child.kill("SIGKILL");
         });
@@ -173,6 +182,8 @@ async function setup(t: TestContext) {
   await writeFile(node, `#!/bin/sh\nexec "${process.execPath}" "$@"\n`);
   await chmod(node, 0o755);
   const dataDir = join(temp, "data");
+  await mkdir(dataDir);
+  await writeFile(join(dataDir, "auth.json"), "{}", { mode: 0o600 });
   const agentsDir = join(temp, "LaunchAgents");
   const fake = fakeLaunchctl(t);
   const port = await freePort();
@@ -214,6 +225,7 @@ async function setup(t: TestContext) {
     fake,
     port,
     run,
+    lines,
     install,
     status,
     serving,
@@ -488,7 +500,7 @@ test("an upgrade that cannot change the activation plist leaves the job stopped 
   t.after(() => chmod(agentsDir, 0o700).catch(() => {}));
   await assert.rejects(
     s.run("upgrade"),
-    /failed while starting it; the service is stopped and .* could not be removed/,
+    /failed while starting it; the service is stopped and .* was not removed/,
   );
   assert.ok(!s.fake.jobs.has(label));
   assert.ok(await exists(s.failureFile));
@@ -521,6 +533,7 @@ test("install refuses an existing install or a loaded label, and a failed instal
   assert.equal(await s.run("uninstall"), 0);
 
   s.fake.jobs.set(label, spawnIdle(t));
+  s.fake.programs.set(label, "/usr/local/bin/other");
   await assert.rejects(
     s.install(),
     /already has local\.cab\.assistant\.test loaded/,
@@ -575,3 +588,95 @@ function spawnIdle(t: TestContext): ChildProcess {
   });
   return child;
 }
+
+test("install refuses before staging anything when no password is set", async (t) => {
+  const s = await setup(t);
+  await rm(join(s.dataDir, "auth.json"));
+  await assert.rejects(s.install(), /run cab-assistant password first/);
+  assert.ok(!(await exists(s.versionsDir)));
+  assert.ok(!(await exists(s.plistFile)));
+  assert.ok(!(await exists(s.activation)));
+});
+
+test("commands leave alone a label launchd runs from outside this data directory", async (t) => {
+  const s = await setup(t);
+  assert.equal(await s.install(), 0);
+  // Another data directory's job now holds the label in launchd.
+  s.fake.jobs.get(label)!.kill("SIGKILL");
+  const other = spawnIdle(t);
+  s.fake.jobs.set(label, other);
+  s.fake.programs.set(label, "/elsewhere/service/versions/1.0.0-x/node");
+  const bootouts = () => s.fake.calls.filter((call) => call[0] === "bootout");
+  const before = bootouts().length;
+  for (const action of ["upgrade", "uninstall"])
+    await assert.rejects(
+      s.run(action),
+      /it is another job, so it was left alone/,
+    );
+  assert.equal(bootouts().length, before);
+  assert.equal(s.fake.jobs.get(label), other);
+  assert.ok(await exists(s.activation));
+  assert.ok(await exists(s.plistFile));
+});
+
+test("an upgrade never replaces an activation plist another job wrote meanwhile", async (t) => {
+  const s = await setup(t);
+  assert.equal(await s.install(), 0);
+  await writeBuild(s.packageRoot, "2.0.0");
+  s.fake.onBootout = async () => {
+    s.fake.onBootout = undefined;
+    await writeFile(s.activation, "another job's plist");
+  };
+  await assert.rejects(
+    s.run("upgrade"),
+    /failed while starting it; the service is stopped .*now belongs to another job/s,
+  );
+  assert.equal(await readFile(s.activation, "utf8"), "another job's plist");
+  assert.ok(!s.fake.jobs.has(label));
+  assert.ok(await exists(s.failureFile));
+});
+
+test("a launchctl that never answers leaves the stop unconfirmed within its deadline", async (t) => {
+  const s = await setup(t);
+  assert.equal(await s.install(), 0);
+  s.fake.hang = true;
+  const started = Date.now();
+  await assert.rejects(
+    s.run("uninstall", { launchctlTimeoutMs: 300 }),
+    /could not be confirmed stopped, so nothing was removed/,
+  );
+  assert.ok(Date.now() - started < 3000, `took ${Date.now() - started}ms`);
+  assert.ok(await exists(s.plistFile));
+  assert.ok(await exists(s.activation));
+  s.fake.hang = false;
+});
+
+test("an upgrade that cannot remove an old staged copy still succeeds and says so", async (t) => {
+  if (process.getuid?.() === 0)
+    return t.skip("root ignores directory permissions");
+  const s = await setup(t);
+  assert.equal(await s.install(), 0);
+  const [old] = await readdir(s.versionsDir);
+  const locked = join(s.versionsDir, old!, "package");
+  await chmod(locked, 0o500);
+  await writeBuild(s.packageRoot, "2.0.0");
+  s.lines.length = 0;
+  try {
+    assert.equal(await s.run("upgrade"), 0);
+  } finally {
+    await chmod(locked, 0o700);
+  }
+  assert.match(s.lines.join("\n"), /Could not remove the old staged 1\.0\.0-/);
+  assert.equal(await s.serving(), "2.0.0");
+  assert.doesNotMatch(await s.status(), /Last failure/);
+  await writeBuild(s.packageRoot, "2.0.1");
+  assert.equal(await s.run("upgrade"), 0);
+  assert.equal((await readdir(s.versionsDir)).length, 1);
+});
+
+test("an unreadable service lock is reported as such, not as another service", async (t) => {
+  const s = await setup(t);
+  await mkdir(join(s.dataDir, "service.lock"));
+  await assert.rejects(s.install(), /Could not check .*service\.lock/);
+  assert.ok(!(await exists(s.versionsDir)));
+});

@@ -11,6 +11,7 @@ import {
   readdir,
   readFile,
   realpath,
+  link,
   rename,
   rm,
   stat,
@@ -50,6 +51,8 @@ export interface ServiceCommandOptions {
   path?: string;
   readyTimeoutMs?: number;
   stopTimeoutMs?: number;
+  /** The longest any one launchctl call may take; a slower one counts as unknown. */
+  launchctlTimeoutMs?: number;
   print?: (line: string) => void;
 }
 
@@ -70,16 +73,38 @@ export const defaultLabel = "local.cab.assistant";
 const LABEL =
   /^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+$/;
 
+const launchctlTimeoutMs = 15_000;
+const heldMessage = "service.lock is held";
+
 const runLaunchctl: Launchctl = (args) =>
   new Promise((done) =>
-    execFile("/bin/launchctl", args, (error, stdout, stderr) =>
-      done({
-        status: error ? (typeof error.code === "number" ? error.code : 1) : 0,
-        stdout,
-        stderr,
-      }),
+    execFile(
+      "/bin/launchctl",
+      args,
+      { timeout: launchctlTimeoutMs },
+      (error, stdout, stderr) =>
+        done({
+          // A killed or unstartable launchctl (no numeric exit code) is an unknown result.
+          status: error
+            ? typeof error.code === "number"
+              ? error.code
+              : -1
+            : 0,
+          stdout,
+          stderr,
+        }),
     ),
   );
+
+/**
+ * What launchd says about a label: `loaded` is undefined when launchctl gave no answer,
+ * which never counts as stopped or as running.
+ */
+interface JobState {
+  loaded: boolean | undefined;
+  pid?: number;
+  program?: string;
+}
 
 function xml(value: string): string {
   // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what it rejects
@@ -204,12 +229,38 @@ class ServiceCommand {
     return `gui/${this.uid}/${label}`;
   }
 
-  /** Whether launchd has the label loaded, and its pid when running. */
-  async inspect(label: string): Promise<{ loaded: boolean; pid?: number }> {
-    const result = await this.launchctl(["print", this.target(label)]);
-    if (result.status !== 0) return { loaded: false };
+  /** Runs launchctl, giving up as unknown (status -1) at the timeout or the deadline. */
+  async call(args: string[], deadline = Infinity): Promise<LaunchctlResult> {
+    const ms = Math.min(
+      this.options.launchctlTimeoutMs ?? launchctlTimeoutMs,
+      deadline - Date.now(),
+    );
+    const unknown = { status: -1, stdout: "", stderr: "launchctl timed out" };
+    if (ms <= 0) return unknown;
+    const timer = new AbortController();
+    try {
+      return await Promise.race([
+        this.launchctl(args),
+        delay(ms, unknown, { signal: timer.signal, ref: false }),
+      ]);
+    } finally {
+      timer.abort();
+    }
+  }
+
+  /** Whether launchd has the label loaded, with its pid when running and its program. */
+  async inspect(label: string, deadline?: number): Promise<JobState> {
+    const result = await this.call(["print", this.target(label)], deadline);
+    // 113: launchd has no such service.
+    if (result.status === 113) return { loaded: false };
+    if (result.status !== 0) return { loaded: undefined };
     const pid = /^\s*pid = (\d+)$/m.exec(result.stdout)?.[1];
-    return pid ? { loaded: true, pid: Number(pid) } : { loaded: true };
+    const program = /^\s*program = (.+)$/m.exec(result.stdout)?.[1];
+    return {
+      loaded: true,
+      ...(pid ? { pid: Number(pid) } : {}),
+      ...(program ? { program } : {}),
+    };
   }
 
   async installed(): Promise<LaunchJob | undefined> {
@@ -316,29 +367,67 @@ class ServiceCommand {
     };
   }
 
-  /** Writes the data directory's plist, then the activation copy, each by rename. */
+  /**
+   * Writes the data directory's plist by rename, then creates the activation copy without
+   * replacing any file there, so a job that claimed the label meanwhile is never overwritten.
+   */
   async writePlists(job: LaunchJob): Promise<void> {
     const text = launchAgentPlist(job);
     await writeAtomic(this.plistFile, text);
-    await mkdir(dirname(this.activationFile(job.label)), { recursive: true });
-    await writeAtomic(this.activationFile(job.label), text);
+    const activation = this.activationFile(job.label);
+    await mkdir(dirname(activation), { recursive: true });
+    const temp = `${activation}.${randomUUID()}.tmp`;
+    try {
+      await writeFile(temp, text, { mode: 0o600 });
+      await link(temp, activation).catch((error: NodeJS.ErrnoException) => {
+        throw error.code === "EEXIST"
+          ? new Error(`${activation} was created by another job meanwhile`)
+          : error;
+      });
+    } finally {
+      await rm(temp, { force: true });
+    }
   }
 
-  /** Whether something holds the data directory's service lock. */
-  serviceLockHeld(): boolean {
+  /** Removes the activation plist only while it is this data directory's own. */
+  async removeActivation(label: string): Promise<void> {
+    const activation = this.activationFile(label);
+    const current = await readFile(activation, "utf8").catch(
+      (error: NodeJS.ErrnoException) => {
+        if (error.code === "ENOENT") return undefined;
+        throw error;
+      },
+    );
+    if (current === undefined) return;
+    if (current !== (await readFile(this.plistFile, "utf8")))
+      throw new Error(
+        `${activation} now belongs to another job, so it was kept`,
+      );
+    await rm(activation);
+  }
+
+  /** Whether something holds the data directory's service lock, or why that is unknown. */
+  lockState(): "held" | "free" | Error {
     try {
-      acquire(join(this.options.dataDir, "service.lock")).close();
-      return false;
-    } catch {
-      return true;
+      acquire(join(this.options.dataDir, "service.lock"), heldMessage).close();
+      return "free";
+    } catch (error) {
+      return (error as Error).message === heldMessage
+        ? "held"
+        : (error as Error);
     }
   }
 
   /** Refuses to start a job that could not serve, or whose readiness another server would fake. */
   async assertFree(port: number): Promise<void> {
-    if (this.serviceLockHeld())
+    const lock = this.lockState();
+    if (lock === "held")
       throw new Error(
         `Another cab-assistant is serving ${this.options.dataDir}: stop it first`,
+      );
+    if (lock instanceof Error)
+      throw new Error(
+        `Could not check ${join(this.options.dataDir, "service.lock")}: ${lock.message}`,
       );
     if (!(await portFree(port)))
       throw new Error(`Port ${port} is in use: stop what listens on it first`);
@@ -350,35 +439,35 @@ class ServiceCommand {
     const offset = (await stat(job.stderr).catch(() => undefined))?.size ?? 0;
     const failed = async (reason: string) =>
       `${reason}${await tail(job.stderr, offset)}`;
-    const boot = await this.launchctl([
-      "bootstrap",
-      `gui/${this.uid}`,
-      this.activationFile(job.label),
-    ]);
+    const timeout = this.options.readyTimeoutMs ?? 60_000;
+    const deadline = Date.now() + timeout;
+    const boot = await this.call(
+      ["bootstrap", `gui/${this.uid}`, this.activationFile(job.label)],
+      deadline,
+    );
     if (boot.status !== 0)
       return failed(
         `launchctl bootstrap exited ${boot.status}: ${boot.stderr.trim()}`,
       );
-    const timeout = this.options.readyTimeoutMs ?? 60_000;
-    const deadline = Date.now() + timeout;
     while (Date.now() < deadline) {
-      const { pid } = await this.inspect(job.label);
-      if (pid !== undefined) {
+      const { pid } = await this.inspect(job.label, deadline);
+      const remaining = deadline - Date.now();
+      if (pid !== undefined && remaining > 0) {
         const response = await fetch(
           `http://127.0.0.1:${job.port}/api/session`,
-          { signal: AbortSignal.timeout(2000) },
+          { signal: AbortSignal.timeout(Math.min(2000, remaining)) },
         ).catch(() => undefined);
         // Ready only if the job outlived the answer and holds the lock: a job that lost the
         // lock or the port to another server exits, and must not pass on that server's answer.
         if (
           response?.status === 200 &&
           response.headers.get("content-type")?.includes("application/json") &&
-          (await this.inspect(job.label)).pid === pid &&
-          this.serviceLockHeld()
+          (await this.inspect(job.label, deadline)).pid === pid &&
+          this.lockState() === "held"
         )
           return undefined;
       }
-      await delay(200);
+      await delay(Math.max(0, Math.min(200, deadline - Date.now())));
     }
     return failed(
       `The service did not answer http://127.0.0.1:${job.port}/api/session within ${timeout / 1000}s`,
@@ -386,18 +475,23 @@ class ServiceCommand {
   }
 
   /**
-   * Unloads the job and confirms it stopped: launchd no longer has the label, its last pid
-   * is gone, and nothing holds the data directory's service lock.
+   * Unloads the job and confirms it stopped: launchd says it no longer has the label, its
+   * last pid is gone, and the data directory's service lock is free. Refuses, changing
+   * nothing, when launchd runs the label from outside this data directory.
    */
   async stop(label: string): Promise<boolean> {
-    const { pid } = await this.inspect(label);
-    await this.launchctl(["bootout", this.target(label)]);
     const deadline = Date.now() + (this.options.stopTimeoutMs ?? 30_000);
+    const { loaded, pid, program } = await this.inspect(label, deadline);
+    if (loaded && !program?.startsWith(`${this.versionsDir}${sep}`))
+      throw new Error(
+        `launchd runs ${label} from ${program ?? "an unknown program"}, not from ${this.versionsDir}: it is another job, so it was left alone`,
+      );
+    await this.call(["bootout", this.target(label)], deadline);
     for (;;) {
       if (
-        !(await this.inspect(label)).loaded &&
+        (await this.inspect(label, deadline)).loaded === false &&
         !(pid && alive(pid)) &&
-        !this.serviceLockHeld()
+        this.lockState() === "free"
       )
         return true;
       if (Date.now() > deadline) return false;
@@ -435,9 +529,23 @@ class ServiceCommand {
       );
     if (await stat(this.activationFile(label)).catch(() => undefined))
       throw new Error(`${this.activationFile(label)} already exists`);
-    if ((await this.inspect(label)).loaded)
-      throw new Error(`launchd already has ${label} loaded`);
+    const state = await this.inspect(label);
+    if (state.loaded !== false)
+      throw new Error(
+        state.loaded
+          ? `launchd already has ${label} loaded`
+          : `launchctl could not say whether ${label} is loaded`,
+      );
     await this.assertFree(port);
+    // serve cannot start without a password, so a missing one would only fail readiness.
+    if (
+      !(await stat(join(this.options.dataDir, "auth.json")).catch(
+        () => undefined,
+      ))
+    )
+      throw new Error(
+        "No sign-in password is set: run cab-assistant password first, then install",
+      );
     const version = await this.stage();
     const job = this.job(version, { label, port, origin });
     let failure: string | undefined;
@@ -450,24 +558,16 @@ class ServiceCommand {
     if (failure === undefined) {
       await rm(this.failureFile, { force: true });
       this.print(`Installed ${label} serving ${origin}`);
-      if (
-        !(await stat(join(this.options.dataDir, "auth.json")).catch(
-          () => undefined,
-        ))
-      )
-        this.print(
-          "No sign-in password is set yet: run cab-assistant password and type it on stdin",
-        );
       return;
     }
     if (!(await this.stop(label))) {
-      await rm(this.activationFile(label), { force: true });
+      await this.removeActivation(label).catch(() => {});
       await this.fail(
         `Install failed and the service could not be confirmed stopped; run cab-assistant service uninstall: ${failure}`,
       );
     }
     // The plist goes last, so a crash part-way leaves it for uninstall to find.
-    await rm(this.activationFile(label), { force: true });
+    await this.removeActivation(label);
     await rm(join(this.versionsDir, version), { recursive: true, force: true });
     await rm(this.plistFile, { force: true });
     throw new Error(`Install failed and was undone: ${failure}`);
@@ -490,7 +590,7 @@ class ServiceCommand {
         `Starts at login: ${(await stat(this.activationFile(job.label)).catch(() => undefined)) ? "yes" : "no"}`,
       );
       this.print(
-        `Running: ${state.pid !== undefined ? `yes, pid ${state.pid}` : state.loaded ? "loaded, not running" : "no"}`,
+        `Running: ${state.pid !== undefined ? `yes, pid ${state.pid}` : state.loaded ? "loaded, not running" : state.loaded === false ? "no" : "unknown (launchctl gave no answer)"}`,
       );
       this.print(`Version: ${version} (${basename(dirname(job.node))})`);
       this.print(`URL: ${job.origin}`);
@@ -509,12 +609,12 @@ class ServiceCommand {
     const job = this.job(version, old);
     const activation = this.activationFile(old.label);
     const failed = async (stage: string, confirmed: boolean, cause = "") => {
-      const removed = await rm(activation, { force: true }).then(
-        () => true,
-        () => false,
+      const kept = await this.removeActivation(old.label).then(
+        () => "",
+        (error: Error) => error.message,
       );
       await this.fail(
-        `Upgrade to ${version} failed while ${stage}; the service is ${confirmed ? "stopped" : "not confirmed stopped"} and ${removed ? "will not start at login" : `${activation} could not be removed, so login starts the version it names`}. Run cab-assistant service upgrade again once the cause is fixed.${cause && `\n${cause}`}`,
+        `Upgrade to ${version} failed while ${stage}; the service is ${confirmed ? "stopped" : "not confirmed stopped"} and ${kept ? `${activation} was not removed (${kept}), so login may start the job it names` : "will not start at login"}. Run cab-assistant service upgrade again once the cause is fixed.${cause && `\n${cause}`}`,
       );
     };
     if (!(await this.stop(old.label)))
@@ -523,7 +623,7 @@ class ServiceCommand {
     // whose version is fully staged; any failure leaves the job stopped.
     let failure: string | undefined;
     try {
-      await rm(activation, { force: true });
+      await this.removeActivation(old.label);
       await this.assertFree(job.port);
       await this.writePlists(job);
       failure = await this.start(job);
@@ -531,15 +631,25 @@ class ServiceCommand {
       failure = (error as Error).message;
     }
     if (failure !== undefined)
-      await failed("starting it", await this.stop(old.label), failure);
-    await rm(this.failureFile, { force: true });
-    for (const name of await readdir(this.versionsDir))
+      await failed(
+        "starting it",
+        await this.stop(old.label).catch(() => false),
+        failure,
+      );
+    // The new version serves and starts at login: cleanup failing from here is only reported.
+    await rm(this.failureFile, { force: true }).catch(() => {});
+    const kept: string[] = [];
+    for (const name of await readdir(this.versionsDir).catch(() => []))
       if (name !== version)
         await rm(join(this.versionsDir, name), {
           recursive: true,
           force: true,
-        });
+        }).catch((error: Error) => kept.push(`${name} (${error.message})`));
     this.print(`Upgraded ${job.label} to ${version}, serving ${job.origin}`);
+    if (kept.length)
+      this.print(
+        `Could not remove the old staged ${kept.join(", ")}; the next upgrade or uninstall removes it`,
+      );
   }
 
   async uninstall(): Promise<void> {
@@ -555,7 +665,7 @@ class ServiceCommand {
       throw new Error(
         `${label} could not be confirmed stopped, so nothing was removed; stop it, then run uninstall again`,
       );
-    await rm(this.activationFile(label), { force: true });
+    await this.removeActivation(label);
     await rm(this.failureFile, { force: true });
     await rm(this.versionsDir, { recursive: true, force: true });
     await rm(this.plistFile, { force: true });
@@ -595,17 +705,21 @@ function alive(pid: number): boolean {
 
 /** The last lines the job wrote to stderr since `offset`. */
 async function tail(file: string, offset: number): Promise<string> {
+  // Best effort: reading the log must never replace the failure it explains.
   const handle = await open(file).catch(() => undefined);
   if (!handle) return "";
   try {
     const { size } = await handle.stat();
-    const start = Math.max(offset, size - 4096);
+    // A log truncated since `offset` is read from its start.
+    const start = Math.max(offset > size ? 0 : offset, size - 4096);
     const buffer = Buffer.alloc(size - start);
     await handle.read(buffer, 0, buffer.length, start);
     const text = buffer.toString("utf8").trim();
     return text ? `\nLast service error output:\n${text}` : "";
+  } catch {
+    return "";
   } finally {
-    await handle.close();
+    await handle.close().catch(() => {});
   }
 }
 

@@ -29,9 +29,10 @@ cab-assistant service uninstall
 
 - **install** `[--port N] [--origin URL] [--label LABEL]` stages the package, writes the
   LaunchAgent, loads it and waits up to 60 seconds for `/api/session` to answer. It
-  refuses when a service is already installed for the data directory, the activation
-  plist already exists, launchd already has the label loaded, another `cab-assistant`
-  serves the data directory, or something listens on the port. It counts the service as
+  refuses, before staging anything, when no password is set (`serve` cannot start
+  without one), a service is already installed for the data directory, the activation
+  plist already exists, launchd has the label loaded or does not answer, another
+  `cab-assistant` serves the data directory, or something listens on the port. It counts the service as
   ready only when the job is still running after `/api/session` answers and the data
   directory's `service.lock` is held. A failed install is undone (the job unloaded, its
   plists and staged copy removed) and prints the service's error output; if the job
@@ -49,7 +50,8 @@ cab-assistant service uninstall
   has exited and the data directory's `service.lock` is free, so two versions never
   serve at once. When the new build has migrations, it snapshots the database before
   migrating it (see [Storage](../design/assistant-api.md#storage)). A successful upgrade
-  deletes every other staged version.
+  deletes every other staged version. If one cannot be deleted, the upgrade still succeeds
+  and names it; the next upgrade or uninstall deletes it.
 - **uninstall** stops the service and removes the LaunchAgent and the staged versions. It
   keeps `assistant.sqlite`, `auth.json`, `config.json`, the push keys, `snapshots/` and
   `logs/`. If the service cannot be confirmed stopped, it removes nothing. With no service
@@ -70,8 +72,11 @@ In the data directory:
 | `logs/service.out.log`, `logs/service.err.log` | The service's output. Never rotated or removed by cab. |
 
 `~/Library/LaunchAgents/<label>.plist` is the activation copy launchd loads at login. A
-command refuses when that file differs from the data directory's plist, so it never
-acts on another job that uses the same label.
+command refuses when that file differs from the data directory's plist, never replaces
+or removes one it did not write, and stops a job only when launchd runs it from this data
+directory's `service/versions/`, so it never acts on another job that uses the same label.
+Each `launchctl` call is given at most 15 seconds; one that does not answer never counts
+as the job having stopped or started.
 
 The plist's only environment variable is `PATH`, captured when you install or upgrade,
 so `claude` and `codex` resolve under launchd. Run `upgrade` after moving either of them.
@@ -91,16 +96,30 @@ shows whether it still runs. Fix the cause and run
 `cab-assistant service upgrade` again.
 
 To go back to an earlier version instead: the staged copy of the old version is deleted
-by each successful upgrade, so it cannot be restarted in place.
+by each successful upgrade, so it cannot be restarted in place. `upgrade` always stages
+the package of the `cab-assistant` that runs it, so going back through `upgrade` works
+only to a version that has the `service` command.
 
 1. `npm i -g` the old version's tarball.
-2. If the newer version migrated the database, restore the snapshot it took, following
-   the restore steps in [Storage](../design/assistant-api.md#storage). An older build
-   refuses a database newer than it understands, so it will not start on the migrated
-   database. To stop the service for the restore, run
-   `launchctl bootout gui/$(id -u)/<label>` (`local.cab.assistant` by default).
-3. `cab-assistant service upgrade`, which stages and starts the version npm installed,
-   whichever direction that is.
+2. If the newer version migrated the database, restore the snapshot it took. First stop
+   the service and keep it from starting at login until the restore is finished, so that
+   no build serves the restored database before its credentials are checked:
+
+   ```sh
+   launchctl bootout gui/$(id -u)/<label>      # local.cab.assistant by default
+   rm ~/Library/LaunchAgents/<label>.plist     # the data directory keeps its own copy
+   ```
+
+   Then follow the restore steps in [Storage](../design/assistant-api.md#storage) from the
+   step after stopping the service. An older build refuses a database newer than it
+   understands, so it will not start on the migrated database.
+3. Once the restore's credential check prints nothing, run `cab-assistant service
+   upgrade`. It stages and starts the version npm installed, whichever direction that
+   is, and writes the activation plist again.
+
+To go back to a version without the `service` command, run `cab-assistant service
+uninstall` first (it keeps the data), then install the old tarball, restore the snapshot
+if a migration ran, and run `cab-assistant serve` in the foreground.
 
 ## Node binary
 
