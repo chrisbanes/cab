@@ -6,7 +6,9 @@ import {
   type AssistantWatchOutcome,
   type AssistantWatchState,
   assistantMessageLimit,
+  canonicalTimeZone,
   type Session,
+  watchDailyTimePattern,
   watchIntervalLimits,
   watchQuietStreakLimit,
 } from "../../server/contracts.js";
@@ -51,8 +53,16 @@ const wikiLabels: Record<
   unavailable: "The wiki can't be read, so the agent doesn't use it.",
 };
 
-/** How often a watch runs, in words. */
-export function scheduleLabel(minutes: number): string {
+/**
+ * When a watch runs, in words. A daily watch's `intervalMinutes` is its overrun bound, not its
+ * schedule, so it reads as its local time and zone.
+ */
+export function scheduleLabel(
+  watch: Pick<AssistantWatch, "intervalMinutes" | "daily">,
+): string {
+  if (watch.daily)
+    return `Daily at ${watch.daily.time} (${watch.daily.timeZone})`;
+  const minutes = watch.intervalMinutes;
   const [count, unit] =
     minutes % 1440 === 0
       ? [minutes / 1440, "day"]
@@ -71,7 +81,26 @@ const instructionLine = (watch: AssistantWatch) =>
     .map((line) => line.trim())
     .find(Boolean) ?? "Instruction withheld";
 
-const when = (at: number) => new Date(at).toLocaleString();
+/** A moment in this browser's zone, or in `timeZone` with its name when this browser knows it. */
+function when(at: number, timeZone?: string): string {
+  try {
+    if (timeZone)
+      return new Date(at).toLocaleString(undefined, {
+        timeZone,
+        dateStyle: "medium",
+        timeStyle: "short",
+      });
+  } catch {
+    // A zone this browser doesn't know: its own zone instead.
+  }
+  return new Date(at).toLocaleString();
+}
+
+/** When a watch next runs; a daily watch's in its own zone. */
+const nextRunLabel = (
+  watch: Pick<AssistantWatch, "daily">,
+  nextDueAt: number,
+) => `Next run ${when(nextDueAt, watch.daily?.timeZone)}`;
 
 /** How long something ran, rounded to seconds, minutes, or hours and minutes. */
 function durationLabel(ms: number): string {
@@ -228,11 +257,11 @@ export function Automations({
             </a>
             <p className="metadata watch-meta">
               <StatusBadge tone={status.tone}>{status.label}</StatusBadge>
-              <span className="muted">
-                {scheduleLabel(watch.intervalMinutes)}
-              </span>
+              <span className="muted">{scheduleLabel(watch)}</span>
               {watch.nextDueAt !== null && (
-                <span className="muted">Next run {when(watch.nextDueAt)}</span>
+                <span className="muted">
+                  {nextRunLabel(watch, watch.nextDueAt)}
+                </span>
               )}
               <LastRun health={watch.health} />
               {watch.gap && <GapBadge since={watch.gap.since} />}
@@ -251,21 +280,56 @@ export function Automations({
   );
 }
 
+/** This browser's time zone: a new daily schedule's default. */
+const browserTimeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+/** What the watch form holds, as typed. */
+interface WatchFieldValues {
+  instruction: string;
+  kind: "interval" | "daily";
+  intervalMinutes: string;
+  time: string;
+  timeZone: string;
+}
+
+type WatchSchedule =
+  | { intervalMinutes: number }
+  | { daily: { time: string; timeZone: string } };
+
+/** The schedule the fields describe, as the service takes it; null when a field is invalid. */
+function scheduleOf(fields: WatchFieldValues): WatchSchedule | null {
+  if (fields.kind === "interval") {
+    const minutes = Number(fields.intervalMinutes);
+    return Number.isInteger(minutes) &&
+      minutes >= watchIntervalLimits.min &&
+      minutes <= watchIntervalLimits.max
+      ? { intervalMinutes: minutes }
+      : null;
+  }
+  const timeZone = canonicalTimeZone(fields.timeZone.trim());
+  return watchDailyTimePattern.test(fields.time) && timeZone
+    ? { daily: { time: fields.time, timeZone } }
+    : null;
+}
+
 /** The fields a watch is created or edited with. */
 function WatchFields({
-  instruction,
-  intervalMinutes,
+  values,
   disabled,
   withheld = false,
   onChange,
 }: {
-  instruction: string;
-  intervalMinutes: string;
+  values: WatchFieldValues;
   disabled: boolean;
   /** The current instruction can't be shown: empty keeps it, text replaces it. */
   withheld?: boolean;
-  onChange: (fields: { instruction: string; intervalMinutes: string }) => void;
+  onChange: (fields: WatchFieldValues) => void;
 }) {
+  const set = (change: Partial<WatchFieldValues>) =>
+    onChange({ ...values, ...change });
+  const zoneKnown =
+    values.kind !== "daily" ||
+    canonicalTimeZone(values.timeZone.trim()) !== undefined;
   return (
     <>
       <label className="field body" htmlFor="watch-instruction">
@@ -273,14 +337,12 @@ function WatchFields({
         <Textarea
           id="watch-instruction"
           autoGrow
-          value={instruction}
+          value={values.instruction}
           readOnly={disabled}
           maxLength={assistantMessageLimit}
           required={!withheld}
           aria-describedby={withheld ? "watch-instruction-hint" : undefined}
-          onChange={(event) =>
-            onChange({ instruction: event.target.value, intervalMinutes })
-          }
+          onChange={(event) => set({ instruction: event.target.value })}
         />
       </label>
       {withheld && (
@@ -289,39 +351,81 @@ function WatchFields({
           keep it, or type a replacement.
         </p>
       )}
-      <label className="field body" htmlFor="watch-interval">
-        Run every (minutes)
-        <input
-          id="watch-interval"
-          type="number"
-          inputMode="numeric"
-          min={watchIntervalLimits.min}
-          max={watchIntervalLimits.max}
-          step={1}
-          value={intervalMinutes}
-          readOnly={disabled}
-          required
-          aria-describedby="watch-interval-hint"
+      <label className="field body" htmlFor="watch-schedule">
+        Schedule
+        <select
+          id="watch-schedule"
+          data-slot="native-select"
+          value={values.kind}
+          disabled={disabled}
           onChange={(event) =>
-            onChange({ instruction, intervalMinutes: event.target.value })
+            set({ kind: event.target.value === "daily" ? "daily" : "interval" })
           }
-        />
+        >
+          <option value="interval">On an interval</option>
+          <option value="daily">Daily at a time</option>
+        </select>
       </label>
-      <p id="watch-interval-hint" className="metadata muted">
-        From 5 minutes to 10,080 (a week).
-      </p>
+      {values.kind === "interval" ? (
+        <>
+          <label className="field body" htmlFor="watch-interval">
+            Run every (minutes)
+            <input
+              id="watch-interval"
+              type="number"
+              inputMode="numeric"
+              min={watchIntervalLimits.min}
+              max={watchIntervalLimits.max}
+              step={1}
+              value={values.intervalMinutes}
+              readOnly={disabled}
+              required
+              aria-describedby="watch-interval-hint"
+              onChange={(event) => set({ intervalMinutes: event.target.value })}
+            />
+          </label>
+          <p id="watch-interval-hint" className="metadata muted">
+            From 5 minutes to 10,080 (a week).
+          </p>
+        </>
+      ) : (
+        <>
+          <label className="field body" htmlFor="watch-time">
+            Time
+            <input
+              id="watch-time"
+              type="time"
+              value={values.time}
+              readOnly={disabled}
+              required
+              onChange={(event) => set({ time: event.target.value })}
+            />
+          </label>
+          <label className="field body" htmlFor="watch-time-zone">
+            Time zone
+            <input
+              id="watch-time-zone"
+              type="text"
+              autoComplete="off"
+              spellCheck={false}
+              value={values.timeZone}
+              readOnly={disabled}
+              required
+              aria-invalid={!zoneKnown}
+              aria-describedby="watch-time-zone-hint"
+              onChange={(event) => set({ timeZone: event.target.value })}
+            />
+          </label>
+          <p id="watch-time-zone-hint" className="metadata muted">
+            {zoneKnown
+              ? "An IANA time zone, such as Europe/London. It runs once a day at this time there, through clock changes."
+              : "This browser doesn't know that time zone. Use an IANA name, such as Europe/London."}
+          </p>
+        </>
+      )}
     </>
   );
 }
-
-const validInterval = (value: string) => {
-  const minutes = Number(value);
-  return Number.isInteger(minutes) &&
-    minutes >= watchIntervalLimits.min &&
-    minutes <= watchIntervalLimits.max
-    ? minutes
-    : null;
-};
 
 /** A new watch's draft for one home thread is under `<key>:<threadId>`. */
 const watchCreateStorageKey = "cab.assistant.watch-create.v1";
@@ -335,11 +439,19 @@ const createDraftSchema = z
   .object({
     instruction: z.string(),
     intervalMinutes: z.string(),
+    // Defaults keep a draft stored before daily schedules existed.
+    kind: z.enum(["interval", "daily"]).default("interval"),
+    time: z.string().default("09:00"),
+    timeZone: z.string().default(browserTimeZone),
     sent: z
       .object({
         commandId: z.string().uuid(),
         instruction: z.string(),
-        intervalMinutes: z.number().int(),
+        intervalMinutes: z.number().int().optional(),
+        daily: z
+          .object({ time: z.string(), timeZone: z.string() })
+          .strict()
+          .optional(),
       })
       .strict()
       .optional(),
@@ -349,7 +461,15 @@ type CreateDraft = z.infer<typeof createDraftSchema>;
 const emptyCreateDraft: CreateDraft = {
   instruction: "",
   intervalMinutes: "60",
+  kind: "interval",
+  time: "09:00",
+  timeZone: browserTimeZone,
 };
+
+/** The draft's fields without the request in flight. */
+function unsent({ sent: _, ...fields }: CreateDraft): CreateDraft {
+  return fields;
+}
 
 function loadCreateDraft(key: string): CreateDraft {
   try {
@@ -438,13 +558,13 @@ export function WatchCreate({
     // Best effort while editing; sending checks that the request was kept.
     saveCreateDraft(key, next.instruction || next.sent ? next : null);
   };
-  const minutes = validInterval(draft.intervalMinutes);
+  const schedule = scheduleOf(draft);
   const send = async () => {
-    if (minutes === null) return;
+    if (schedule === null) return;
     const sent = draft.sent ?? {
       commandId: randomUUID(),
       instruction: draft.instruction,
-      intervalMinutes: minutes,
+      ...schedule,
     };
     if (!saveCreateDraft(key, { ...draft, sent })) {
       setNotice(
@@ -477,10 +597,7 @@ export function WatchCreate({
       saveCreateDraft(key, null);
       onCreated(result.watchId);
     } else if (noCommitCodes.has(result.code)) {
-      update({
-        instruction: sent.instruction,
-        intervalMinutes: draft.intervalMinutes,
-      });
+      update({ ...unsent(draft), instruction: sent.instruction });
       setNotice(
         result.code === "not-found"
           ? "That thread no longer exists."
@@ -509,8 +626,7 @@ export function WatchCreate({
         context.
       </p>
       <WatchFields
-        instruction={draft.instruction}
-        intervalMinutes={draft.intervalMinutes}
+        values={draft}
         disabled={sending || unconfirmed}
         onChange={(fields) => update({ ...draft, ...fields })}
       />
@@ -522,7 +638,7 @@ export function WatchCreate({
       <div className="decision-actions">
         <Button
           type="submit"
-          disabled={sending || !draft.instruction.trim() || minutes === null}
+          disabled={sending || !draft.instruction.trim() || schedule === null}
         >
           {unconfirmed ? "Retry" : "Create watch"}
         </Button>
@@ -531,10 +647,7 @@ export function WatchCreate({
             type="button"
             variant="secondary"
             onClick={() => {
-              update({
-                instruction: draft.instruction,
-                intervalMinutes: draft.intervalMinutes,
-              });
+              update(unsent(draft));
               setNotice(null);
             }}
           >
@@ -632,9 +745,11 @@ export function WatchDetail({
         </p>
         <p className="metadata watch-meta">
           <StatusBadge tone={status.tone}>{status.label}</StatusBadge>
-          <span className="muted">{scheduleLabel(watch.intervalMinutes)}</span>
+          <span className="muted">{scheduleLabel(watch)}</span>
           {watch.nextDueAt !== null && (
-            <span className="muted">Next run {when(watch.nextDueAt)}</span>
+            <span className="muted">
+              {nextRunLabel(watch, watch.nextDueAt)}
+            </span>
           )}
           <LastRun health={watch.health} />
           <span className="muted">{createdByLabel(watch)}</span>
@@ -822,10 +937,25 @@ export function WatchDetail({
 }
 
 /** What the operator typed in the edit form; a field not typed in shows the watch's own. */
-interface WatchEdited {
+type WatchEdited = Partial<WatchFieldValues>;
+
+interface WatchChange {
   instruction?: string;
-  intervalMinutes?: string;
+  intervalMinutes?: number;
+  daily?: { time: string; timeZone: string };
 }
+
+/** The form's fields as the watch now stands. */
+const shownFields = (
+  watch: Pick<AssistantWatch, "instruction" | "intervalMinutes" | "daily">,
+): WatchFieldValues => ({
+  instruction: watch.instruction ?? "",
+  kind: watch.daily ? "daily" : "interval",
+  // A daily watch's interval is only its overrun bound; switching offers the form's default.
+  intervalMinutes: watch.daily ? "60" : String(watch.intervalMinutes),
+  time: watch.daily?.time ?? "09:00",
+  timeZone: watch.daily?.timeZone ?? browserTimeZone,
+});
 
 /**
  * The change a save sends: only fields typed and different from the watch as now shown, so
@@ -833,14 +963,11 @@ interface WatchEdited {
  * instruction is replaced only by non-blank text. Null when a typed field is invalid.
  */
 function watchEditChange(
-  watch: Pick<AssistantWatch, "instruction" | "intervalMinutes">,
+  watch: Pick<AssistantWatch, "instruction" | "intervalMinutes" | "daily">,
   edited: WatchEdited,
-): { instruction?: string; intervalMinutes?: number } | null {
-  const minutes =
-    edited.intervalMinutes === undefined
-      ? watch.intervalMinutes
-      : validInterval(edited.intervalMinutes);
-  if (minutes === null) return null;
+): WatchChange | null {
+  const schedule = scheduleOf({ ...shownFields(watch), ...edited });
+  if (schedule === null) return null;
   const instruction = edited.instruction;
   if (
     instruction !== undefined &&
@@ -853,9 +980,15 @@ function watchEditChange(
     (watch.instruction === null
       ? instruction.trim() !== ""
       : instruction !== watch.instruction);
+  const rescheduled =
+    "daily" in schedule
+      ? schedule.daily.time !== watch.daily?.time ||
+        schedule.daily.timeZone !== watch.daily?.timeZone
+      : watch.daily !== null ||
+        schedule.intervalMinutes !== watch.intervalMinutes;
   return {
     ...(replaced ? { instruction } : {}),
-    ...(minutes !== watch.intervalMinutes ? { intervalMinutes: minutes } : {}),
+    ...(rescheduled ? schedule : {}),
   };
 }
 
@@ -869,7 +1002,7 @@ function WatchEdit({
   watch: AssistantWatchDetail;
   busy: boolean;
   onEdit: () => void;
-  onSave: (change: { instruction?: string; intervalMinutes?: number }) => void;
+  onSave: (change: WatchChange) => void;
 }) {
   const [edited, setEdited] = useState<WatchEdited>({});
   const withheld = watch.instruction === null;
@@ -884,25 +1017,19 @@ function WatchEdit({
       }}
     >
       <WatchFields
-        instruction={edited.instruction ?? watch.instruction ?? ""}
-        intervalMinutes={
-          edited.intervalMinutes ?? String(watch.intervalMinutes)
-        }
+        values={{ ...shownFields(watch), ...edited }}
         disabled={busy}
         withheld={withheld}
         onChange={(fields) => {
           onEdit();
-          setEdited((prior) => ({
-            ...prior,
-            ...(fields.instruction !==
-            (prior.instruction ?? watch.instruction ?? "")
-              ? { instruction: fields.instruction }
-              : {}),
-            ...(fields.intervalMinutes !==
-            (prior.intervalMinutes ?? String(watch.intervalMinutes))
-              ? { intervalMinutes: fields.intervalMinutes }
-              : {}),
-          }));
+          setEdited((prior) => {
+            const shown = { ...shownFields(watch), ...prior };
+            const next = { ...prior };
+            for (const key of Object.keys(fields) as (keyof WatchFieldValues)[])
+              if (fields[key] !== shown[key])
+                Object.assign(next, { [key]: fields[key] });
+            return next;
+          });
         }}
       />
       <div className="decision-actions">
