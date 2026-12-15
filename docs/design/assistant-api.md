@@ -641,32 +641,35 @@ thread every 2 seconds while any task is queued or running.
 that has no run yet, or that is owed an answer no run has carried yet. In one transaction the task closes as `cancelled`, cab records the
 stop (`stoppedAt`), and a watch occurrence's task records its occurrence as cancelled. After
 the commit cab ends the agent's work and confirms it ended. Claude's turn is aborted: the Agent
-SDK closes Claude Code's input and sends SIGTERM 2 seconds later, and the stop is confirmed
-once the Claude Code process exits, other than by the SDK's SIGKILL, which ends the commands it
-ran, including those started with `run_in_background`. Codex is sent `turn/interrupt` for the
-turn once the turn has its id. A command Codex started keeps running past the interrupt as a
-background terminal of the Codex thread, so cab then calls `thread/backgroundTerminals/clean`
-for the thread and lists `thread/backgroundTerminals/list` until none is left. The stop is
-confirmed once Codex has completed the turn and no terminal is listed; Codex's answer to the
-interrupt, or its rejection, decides nothing. A Codex turn that has not ended 10 seconds later
-is settled here.
+SDK closes Claude Code's input and sends SIGTERM 2 seconds later. Claude Code exiting as asked,
+on its closed input or on that SIGTERM (exit code 143), ends the commands it ran, including
+those started with `run_in_background`, and confirms the stop. Codex is sent `turn/interrupt`
+for the turn once the turn has its id. A command Codex started keeps running past the interrupt
+as a background terminal of the Codex thread, so cab then calls
+`thread/backgroundTerminals/clean` for the thread and lists `thread/backgroundTerminals/list`
+until none is left. The stop is confirmed once Codex has completed the turn and no terminal is
+listed; Codex's answer to the interrupt, or its rejection, decides nothing. A Codex turn that
+has not ended 10 seconds later is settled here.
 
 While cab is ending the agent's work the task reads `agentStop: "ending"`; once that work is
 confirmed ended the field is absent. When cab can't confirm it, the task reads
-`agentStop: "unconfirmed"` and the agent may still be acting until the service stops, which ends every
-agent it runs. That happens when Claude Code has not exited 10 seconds after its stream closed,
-or exited by SIGKILL; when Codex has not completed the turn within 10 seconds, whether it
-answered or rejected the interrupt; when cleaning fails or a terminal is still listed 10
-seconds after the turn completed; when the App Server was lost while the stop was ending and
-had to be killed with SIGKILL; and when the reply to `turn/start` never comes. A Codex turn
-whose `turn/start` is answered after its grace period is still interrupted and cleaned, and is
+`agentStop: "unconfirmed"`, and the agent may still be acting. That happens when Claude Code
+has not exited 10 seconds after its stream closed, or exited any other way (a crash, or
+SIGKILL); when Codex has not completed the turn within 10 seconds, whether it answered or
+rejected the interrupt; when cleaning fails or a terminal is still listed 10 seconds after the
+turn completed; when the App Server exited while the stop was ending, other than on cab's
+SIGTERM; when the reply to `turn/start` never comes, or is malformed; and when a runtime ended
+a stopped turn whose prompt it had been handed without reporting either way. A Codex turn whose
+`turn/start` is answered after its grace period is still interrupted and cleaned, and is
 confirmed if Codex completes it within the next 10 seconds; a later confirmation clears
-`unconfirmed`. Both confirmations rest on the runtime ending what it started: a process a
-command detaches from the runtime (for example with `setsid`) is outside them, and may keep
-running after a confirmed stop. `agentStop` is held in memory, not stored: after a restart it
-is absent. A run stopped before its prompt was handed over never starts its turn. The run in
-flight at the stop reads `failed` with `stoppedAt`; a run that had already failed on its own
-keeps plain `failed`. A stopped run is never shown as a failure; it records no reply,
+`unconfirmed`. Stopping the service ends an agent's work as a stop does: an App Server or
+Claude Code that exits on SIGTERM takes its commands with it, but one that needs SIGKILL can
+leave a command running. Both confirmations rest on the runtime ending what it started: a
+process a command detaches from the runtime (for example with `setsid`) is outside them, and
+may keep running after a confirmed stop. `agentStop` is held in memory, not stored: after a
+restart it is absent. A run stopped before its prompt was handed over never starts its turn.
+The run in flight at the stop reads `failed` with `stoppedAt`; a run that had already failed on
+its own keeps plain `failed`. A stopped run is never shown as a failure; it records no reply,
 even if its turn completes afterwards, and is never a watch failure. Once stopped, the turn's
 `cab_ask_question` and `cab_create_task` calls are refused and write nothing. A stop and a
 run's completion race: whichever commits first wins, so a run that completed first keeps its

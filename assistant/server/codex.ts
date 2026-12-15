@@ -142,6 +142,8 @@ export class CodexRuntime implements Runtime {
       exitGraceMs?: number;
       /** How long a stopped turn may take to end before it settles failed here. */
       interruptGraceMs?: number;
+      /** How long a request may go unanswered before it fails as timed out. */
+      requestTimeoutMs?: number;
     } = {},
   ) {}
 
@@ -399,8 +401,6 @@ export class CodexRuntime implements Runtime {
         if (input.signal?.aborted) await this.refused(error, hooks, server);
         throw error;
       }
-      // Settled without a stop only when the App Server was lost, which failed the turn.
-      if (started === settled && !input.signal?.aborted) return "failed";
       if (started === settled) {
         const watch = stop.watch;
         stop.late = !!watch;
@@ -546,13 +546,14 @@ export class CodexRuntime implements Runtime {
 
   /**
    * SIGTERM, then SIGKILL after the grace period; resolves once the process has exited, with
-   * whether it exited other than by SIGKILL.
+   * whether it ended as asked: on the SIGTERM, without needing SIGKILL. A process that had
+   * already exited on its own crashed, which ends none of the commands it ran.
    */
   private terminate(child: ChildProcessWithoutNullStreams): Promise<boolean> {
     // No pid means the spawn failed, so there is nothing to wait for.
     if (child.pid === undefined) return Promise.resolve(true);
     if (child.exitCode !== null || child.signalCode !== null)
-      return Promise.resolve(child.signalCode !== "SIGKILL");
+      return Promise.resolve(false);
     return new Promise((resolve) => {
       const timer = setTimeout(
         () => child.kill("SIGKILL"),
@@ -574,7 +575,7 @@ export class CodexRuntime implements Runtime {
   private request(
     method: string,
     params: unknown,
-    timeoutMs = requestTimeoutMs,
+    timeoutMs = this.options.requestTimeoutMs ?? requestTimeoutMs,
   ): Promise<unknown> {
     const id = this.nextId++;
     return new Promise((resolve, reject) => {

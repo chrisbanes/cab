@@ -560,6 +560,7 @@ export function ThreadView({
         <ol className="task-list">
           {thread.tasks.map((task) => {
             const status = shownStatus(task, now);
+            const notice = stopNotices.get(task.id);
             const text = starters.get(task.id)?.text;
             const stop = stops(task.id);
             return (
@@ -660,9 +661,7 @@ export function ThreadView({
                   </p>
                 )}
                 <p className="metadata muted" role="status">
-                  {stopNotices.get(task.id) === null
-                    ? `${status.label}.`
-                    : (stopNotices.get(task.id) ?? "")}
+                  {notice === null ? `${status.label}.` : (notice ?? "")}
                 </p>
                 {stop.notice}
                 <MovedFrom move={movedIn.get(task.id)} />

@@ -399,17 +399,12 @@ export class Runner {
     } finally {
       this.inFlight.delete(taskId);
     }
+    const { dispatchedAt } = this.db
+      .prepare("SELECT dispatchedAt FROM runs WHERE id = ?")
+      .get(runId) as { dispatchedAt: number | null };
     // A runtime that ended a stopped turn without reporting: an undispatched prompt reached no agent.
     if (this.agentStops.get(taskId) === "ending")
-      halt(
-        this.db
-          .prepare(
-            "SELECT 1 FROM runs WHERE id = ? AND dispatchedAt IS NOT NULL",
-          )
-          .get(runId)
-          ? "unconfirmed"
-          : "ended",
-      );
+      halt(dispatchedAt === null ? "ended" : "unconfirmed");
     for (const [id, native] of [...this.natives])
       if (native.runId === runId) this.releaseNative(id, "Turn ended");
     transaction(this.db, () => {
@@ -439,9 +434,6 @@ export class Runner {
     // Answers that arrived during the run go to the agent next. A run that failed before
     // dispatching keeps its own answers owed, not retried in a loop; only an answer no run
     // carried yet (it arrived mid-run) schedules one, which then carries every owed answer.
-    const { dispatchedAt } = this.db
-      .prepare("SELECT dispatchedAt FROM runs WHERE id = ?")
-      .get(runId) as { dispatchedAt: number | null };
     if (
       outcome === "completed" ||
       dispatchedAt !== null ||

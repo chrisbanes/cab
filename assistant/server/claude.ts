@@ -35,6 +35,13 @@ const mcpServerName = "cab";
  * after closing its input and SIGKILL 5 s after that.
  */
 const exitWaitMs = 10_000;
+
+/**
+ * Whether Claude Code exited as a stop asks: on its closed input (0) or on the SDK's SIGTERM,
+ * which it handles by exiting 143. A crash or SIGKILL may leave the commands it ran running.
+ */
+const exitedAsAsked = (code: number | null, signal: NodeJS.Signals | null) =>
+  code === 0 || code === 143 || signal === "SIGTERM";
 const readTools = new Set(["Read", "Glob", "Grep"]);
 const writeTools = new Set(["Write", "Edit"]);
 const builtInTools = [...readTools, ...writeTools, "Bash"];
@@ -297,15 +304,21 @@ export class ClaudeRuntime implements Runtime {
   private readonly executable: () => Promise<string>;
   private readonly start: typeof query;
   private readonly baseRoot: string;
+  private readonly exitWaitMs: number;
 
-  /** Tests replace finding the executable, the SDK's `query()` and where temporary bases go. */
+  /**
+   * Tests replace finding the executable, the SDK's `query()`, where temporary bases go and how
+   * long a stopped turn's process may take to exit.
+   */
   constructor(
     seams: {
       executable?: () => Promise<string>;
       query?: typeof query;
       baseRoot?: string;
+      exitWaitMs?: number;
     } = {},
   ) {
+    this.exitWaitMs = seams.exitWaitMs ?? exitWaitMs;
     this.executable = seams.executable ?? (() => resolveOnPath("claude"));
     this.start = seams.query ?? query;
     // Short, so `<base>/claude-<uid>` fits an AF_UNIX socket path.
@@ -330,8 +343,7 @@ export class ClaudeRuntime implements Runtime {
     input.signal?.addEventListener("abort", stopTurn, { once: true });
     if (input.signal?.aborted) abort.abort();
     let result: z.infer<typeof resultSchema> | undefined;
-    // Whether the Claude Code process exited other than by SIGKILL, which would leave the
-    // commands it ran running; true until it is spawned.
+    // Whether the Claude Code process exited as asked (`exitedAsAsked`); true until it is spawned.
     let exited: Promise<boolean> = Promise.resolve(true);
     try {
       hooks.dispatched();
@@ -408,8 +420,8 @@ export class ClaudeRuntime implements Runtime {
             // No pid: the spawn failed, so no process runs.
             if (child.pid !== undefined)
               exited = new Promise((resolve) =>
-                child.once("exit", (_code, signal) =>
-                  resolve(signal !== "SIGKILL"),
+                child.once("exit", (code, signal) =>
+                  resolve(exitedAsAsked(code, signal)),
                 ),
               );
             return child;
@@ -447,14 +459,13 @@ export class ClaudeRuntime implements Runtime {
       this.turns.delete(abort);
       input.signal?.removeEventListener("abort", stopTurn);
     }
-    // Claude Code's exit ends the commands it ran, background ones included, unless the SDK had
-    // to kill it with SIGKILL.
+    // Claude Code exiting as asked ends the commands it ran, background ones included.
     if (input.signal?.aborted) {
       let timer: ReturnType<typeof setTimeout> | undefined;
       const ended = await Promise.race([
         exited,
         new Promise<boolean>((resolve) => {
-          timer = setTimeout(() => resolve(false), exitWaitMs);
+          timer = setTimeout(() => resolve(false), this.exitWaitMs);
         }),
       ]);
       clearTimeout(timer);
