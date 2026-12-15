@@ -40,14 +40,51 @@ Do not start until every item holds.
    `config.json`, `auth.json`, `push-vapid.json`) to a dated directory.
 3. Install the new build, then start the service again with `launchctl bootstrap`.
 
-To go back, stop the service, put the copy back and start the previous build. The copy
-holds only the alerts recorded before it was taken. The service evaluates alerts as soon
-as it starts (`assistant/server/attention.ts:117-119`, called from
-`assistant/server/service.ts:151`), and an alert is skipped only when the database records
-it (`assistant/server/attention.ts:170-192`). So every decision still open and at risk whose
-alert went out after the snapshot pushes again. Either restore only when no alert was sent
-after the snapshot, or expect exactly one repeated push for each such decision and dismiss
-it in Today once the previous build is up.
+To go back, stop the service. If the upgrade applied no migration (`PRAGMA user_version`
+is the same in the copy and the current `assistant.sqlite`), start the previous build on the
+current data directory: it opens any schema no newer than its own
+(`assistant/server/db.ts:283-286`), and nothing is restored or lost.
+
+Otherwise the previous build needs the copy, and the copy may push a notice the current
+database would never send. The service evaluates alerts as soon as it starts
+(`assistant/server/attention.ts:117-119`, called from `assistant/server/service.ts:151`). It
+pushes every decision that is open with a deadline, in an open task, at risk and with no
+alert recorded for that deadline and preparation time (`assistant/server/attention.ts:170-192`).
+A passed deadline stays at risk (`assistant/server/attention.ts:60-76`). So, restored, a
+decision open in the copy without an alert pushes, at once or later, even if the current
+database has since answered, dismissed or withdrawn it, alerted it or moved its deadline.
+Dismissing it afterwards cannot stop a push already sent.
+
+Before restoring, with the service stopped, list those decisions. Run this from the
+directory holding both, the copy in `copy/` and the current data in `current/`:
+
+```sh
+sqlite3 -readonly copy/assistant.sqlite <<'SQL'
+ATTACH 'current/assistant.sqlite' AS cur;
+SELECT q.id FROM main.questions q JOIN main.tasks t ON t.id = q.taskId
+WHERE q.deadline IS NOT NULL AND q.status = 'open' AND q.dismissedAt IS NULL
+  AND t.state = 'open' AND q.kind != 'native'
+  AND NOT EXISTS (SELECT 1 FROM main.alerts a WHERE a.decisionId = q.id
+    AND a.deadline = q.deadline AND a.preparationMs = q.preparationMs)
+  AND NOT EXISTS (SELECT 1 FROM cur.questions c JOIN cur.tasks ct ON ct.id = c.taskId
+    WHERE c.id = q.id AND c.status = 'open' AND c.dismissedAt IS NULL AND ct.state = 'open'
+      AND c.deadline = q.deadline AND c.preparationMs = q.preparationMs
+      AND NOT EXISTS (SELECT 1 FROM cur.alerts ca WHERE ca.decisionId = c.id
+        AND ca.deadline = c.deadline AND ca.preparationMs = c.preparationMs));
+SQL
+```
+
+It lists each decision the copy would push that the current database would not send in the
+same way. The first part repeats the alert query's conditions (`assistant/server/attention.ts:170-181`
+and the `alerts` table, `assistant/server/db.ts:137-143`); the second drops a decision the
+current database still has open with the same deadline and preparation time and no alert,
+since that one pushes once either way.
+
+- **No rows:** restoring sends no repeated or stale push. Put the copy back and start the
+  previous build.
+- **Any row:** do not restore this copy. Waiting does not make it safe: the copy does not
+  change, a passed deadline stays at risk, and a decision answered since the snapshot is
+  still open in the copy. Stay on the current build and fix forward.
 
 ## Configure
 
