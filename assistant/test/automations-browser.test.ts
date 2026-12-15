@@ -963,6 +963,12 @@ test("a bundled starter is previewed, then imported paused and opened", async (t
   await preview.getByText("pull requests I opened").waitFor();
   assert.equal(await preview.getByLabel("Start paused").isChecked(), true);
 
+  // Choosing Active never carries over to the next file.
+  await preview.getByLabel("Start active").check();
+  await section.getByRole("button", { name: "PR and review nudge" }).click();
+  await section.getByRole("button", { name: "Preview" }).click();
+  assert.equal(await preview.getByLabel("Start paused").isChecked(), true);
+
   await preview.getByRole("button", { name: "Import watch" }).click();
   await page.getByRole("heading", { level: 1, name: "Watch" }).waitFor();
   const summary = page.getByRole("region", { name: "Watch" });

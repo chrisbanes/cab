@@ -233,6 +233,8 @@ export function Automations({
   );
 }
 
+const tooLarge = `The file is larger than ${watchFileLimit / 1024} KiB`;
+
 /** What an import sent, kept so Retry resends exactly it. */
 interface SentImport {
   commandId: string;
@@ -279,6 +281,8 @@ function WatchImport({
   }, []);
   const edit = (next: string) => {
     setText(next);
+    // A new file never inherits the last one's choice: it starts paused.
+    setActive(false);
     setPreview(undefined);
     setNotice(null);
     setCommandId(randomUUID());
@@ -288,9 +292,13 @@ function WatchImport({
     setNotice(null);
     try {
       setPreview(await client.previewWatchFile(text, session.csrfToken));
-    } catch {
+    } catch (error) {
       setPreview(undefined);
-      setNotice("The file couldn't be checked. Try again.");
+      setNotice(
+        error instanceof ClientError && error.code === "body-too-large"
+          ? tooLarge
+          : "The file couldn't be checked. Try again.",
+      );
     }
     if (mounted.current) setBusy(false);
   };
@@ -324,7 +332,7 @@ function WatchImport({
     if (!file) return;
     if (file.size > watchFileLimit) {
       edit("");
-      setNotice(`The file is larger than ${watchFileLimit / 1024} KiB`);
+      setNotice(tooLarge);
     } else edit(await file.text());
   };
   const shown =
