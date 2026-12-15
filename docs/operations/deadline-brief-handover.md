@@ -46,8 +46,13 @@ To go back, stop the service, put the copy back and start the previous build.
 
 In `config.json`:
 
-- `secrets`: `{"FPL_ENTRY_ID": "<entry id>"}`. The run reads it as an environment variable;
-  reads redact it, and `cab_file_finding` refuses a brief that contains it.
+- The entry id. On Claude, write it into the watch instruction on your own instance only
+  (the `<entry id>` placeholder below): Claude Code's subprocess scrub strips `secrets` from
+  its tool subprocesses (`assistant/server/claude.ts:256`), so a command cannot read them. On
+  Codex, `secrets` works: `{"FPL_ENTRY_ID": "<entry id>"}` reaches its environment, reads
+  redact it, and `cab_file_finding` refuses a brief that contains it; then say "the entry
+  whose id is in the environment variable FPL_ENTRY_ID" in the instruction instead. The
+  entry id never goes in the repository or in evidence.
 - `attention.checkIntervalMinutes`: leave the default, 240, unless you check Today more often.
 
 The watch's decision asks whether the team is set, with the gameweek deadline as its
@@ -65,8 +70,7 @@ still open.
 Adjust the paths and send it as the watch's `instruction`. It assumes the network precondition.
 
 ```text
-FPL gameweek deadline brief, report only, for the entry whose id is in the environment
-variable FPL_ENTRY_ID. Goal: best overall rank. Never change the team, the account, any
+FPL gameweek deadline brief, report only, for FPL entry <entry id>. Goal: best overall rank. Never change the team, the account, any
 schedule or any file outside your workspace.
 
 Follow the skill at <wiki>/fpl-deadline-brief/SKILL.md. Duplicate check and delivery: cab is
@@ -77,8 +81,9 @@ the ledger, so skip the skill's §2; a repeat of the same filing is dropped by c
    line "Quiet: no FPL deadline tomorrow (checked N gameweeks for <London date>)" and stop.
    Call no cab tool.
 3. Error: when it fails or its output is unexpected, ask the operator one question with
-   cab_ask_question, no deadline: "The FPL deadline check failed: <exact error>. Check the
-   official site for a deadline tomorrow." with the single option "Checked". Then stop.
+   cab_ask_question, no deadline: question "FPL deadline check failed; check the official
+   site for a deadline tomorrow." on one line, description the exact error, and the single
+   option "Checked". Then stop.
 4. Due: for each due gameweek, write the complete brief the skill's §5 lists, then call
    cab_file_finding once with:
    - subjects: ["FPL <season> GW<n>"], for example 2026/27
@@ -89,7 +94,7 @@ the ledger, so skip the skill's §2; a repeat of the same filing is dropped by c
      cab_ask_question: label 'Have you set your GW<n> team?', single choice, options 'Team
      set' and 'Leaving it as it is', deadline '<deadline in UTC ISO 8601>',
      preparationMinutes 2160. Then reply with the brief above in full, unchanged."
-   Never put the entry id in the finding. Then reply in one line naming what you filed.
+   Never put the entry id in the finding or the question. Then reply in one line naming what you filed.
 ```
 
 Step 3 exists because a reply alone settles the occurrence as quiet and extends its quiet
@@ -99,9 +104,10 @@ withdraws its decision (`docs/design/assistant-api.md`, Findings).
 
 ## Switch over
 
-A watch has no time of day. Its first run is one interval after it is created or resumed,
-and resuming a watch that has run before starts a run at once if its next slot has passed
-(`assistant/server/watches.ts:413-429`, `:666-674`). Switch on a day D whose gate is quiet,
+A watch has no time of day. A watch that has never run first runs one interval after it is
+created or resumed. A watch that has run before, resumed after its next slot has passed,
+runs at once and keeps the resume time from then on (`assistant/server/watches.ts:413-429`,
+`:666-674`). Switch on a day D whose gate is quiet,
 that is with no deadline on D+1, so neither sender's run on D matters.
 
 1. **Create the watch** any time before D: in the web app, open a home thread (for example
@@ -115,10 +121,13 @@ that is with no deadline on D+1, so neither sender's run on D matters.
    missing from a list, or an error, is not proof. If OpenBot still shows a next run, record
    what it shows and treat the read-back as unproven until that time passes with no new run
    of the routine in OpenBot's history.
-4. **Turn cab's sender on.** At 09:00–09:05 on D, resume the watch. Its first run is 24
-   hours later, at that time on D+1. Note the exact resume time.
-5. **Confirm one sender** on D+1 after 09:05: the watch lists one run, quiet, and OpenBot
-   shows no run of the routine that day.
+4. **Turn cab's sender on.** Note the exact resume time.
+   - A new watch, never run: resume it at 09:00–09:05 on D. Its first run is 24 hours later,
+     at that time on D+1.
+   - A watch that has run before (switching back after a roll back): resume it at
+     09:00–09:05 on D+1. It runs at once, on D+1, and at that time from then on.
+5. **Confirm one sender** on D+1 after the resume time plus a few minutes: the watch lists
+   one run for D+1, quiet, and OpenBot shows no run of the routine that day.
 
 **Daylight saving.** The interval is fixed in UTC, so on 28 March 2027 the run moves from
 09:00 GMT to 10:00 BST. That is still the right London day, an hour late. To return to
@@ -156,4 +165,5 @@ Nothing replays in either direction. OpenBot's routine skips missed runs (`misse
 `skip`). A cab watch never replays slots: resuming runs at most one occurrence, at once, with
 no missed slots counted, and later ones follow the interval
 ([evidence, step 9](../evidence/2026-12-15-deadline-brief-qualification-live.md#journey)).
-To go forward again, start from Switch over, step 2.
+To go forward again, follow Switch over from step 2, resuming the watch on D+1 as step 4
+says for a watch that has run before.

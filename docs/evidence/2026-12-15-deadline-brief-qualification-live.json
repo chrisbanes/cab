@@ -9,7 +9,9 @@
   },
   "config": {
     "attention.checkIntervalMinutes": 15,
-    "secrets": ["FPL_ENTRY_ID (value redacted)"],
+    "secrets": [
+      "FPL_ENTRY_ID (value redacted; not read by any run; a Claude tool subprocess is expected not to see it)"
+    ],
     "wiki": "<temporary directory: skill copy and public FPL snapshot>"
   },
   "snapshot": {
@@ -119,7 +121,7 @@
             "createdTask": false
           }
         ],
-        "step": "simulated 2026-12-18: service stopped mid-run",
+        "step": "simulated 2026-12-18 on snapshot data: service stopped mid-run (stop live)",
         "reply": null
       },
       {
@@ -137,7 +139,7 @@
             "createdTask": false
           }
         ],
-        "step": "real date after restart: missed slot and recovery",
+        "step": "real date after restart: missed slot and recovery (live, snapshot data)",
         "reply": "Quiet: no FPL deadline tomorrow (checked 38 gameweeks for 2026-12-15)"
       },
       {
@@ -155,7 +157,7 @@
             "createdTask": false
           }
         ],
-        "step": "real date after resume",
+        "step": "real date after resume (live, snapshot data)",
         "reply": "Quiet: no FPL deadline tomorrow (checked 38 gameweeks for 2026-12-15)"
       }
     ],
@@ -194,7 +196,9 @@
     "stop": {
       "signal": "SIGTERM",
       "at": "2026-12-15T07:23:24Z",
-      "restartedAt": "2026-12-15T07:33:08Z"
+      "interruptedRun": "simulated 2026-12-18 brief on snapshot data",
+      "restartCommandAt": "2026-12-15T07:33:04Z (approximate; the startup scheduler check created the next occurrence at 07:33:04.6Z)",
+      "serviceSeenUpAt": "2026-12-15T07:33:08Z (the harness's check 4 s after the start command)"
     },
     "pauseResume": {
       "pausedAt": "2026-12-15T07:36Z",
