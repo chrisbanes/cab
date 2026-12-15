@@ -84,7 +84,9 @@ runtime behaviour, not cab's.
 listed, three Claude watch runs (Claude Code 2.1.346), with the same instruction and the
 updated skill copied into the configured `wiki`, each replied `Quiet: no FPL deadline
 tomorrow (checked 38 gameweeks for 2026-12-15)` in 6–9 seconds, and each occurrence settled
-as quiet with no question or finding.
+as quiet with no question or finding. These runs used the skill's uncommitted working copy:
+`check_deadline.py` and `SKILL.md` were not yet committed in `personal-workflows`; the skill
+commit is tracked in #2134.
 
 ## Not covered
 
