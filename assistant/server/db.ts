@@ -290,6 +290,16 @@ export const migrations: readonly string[] = [
     alert INTEGER NOT NULL CHECK (alert IN (0, 1))
   );
   CREATE INDEX looks_lastAt ON looks(lastAt);`,
+  // Outside tasks: each holds one decision an agent outside cab asked with a bearer credential.
+  // Its one run is a placeholder, never dispatched, so the decision has a run to belong to.
+  `CREATE TABLE outside_tasks (
+    taskId TEXT PRIMARY KEY REFERENCES tasks(id),
+    credentialId TEXT NOT NULL REFERENCES credentials(id),
+    -- What the asking agent groups its decisions under; null when it named none. Never shown.
+    subject TEXT,
+    createdAt INTEGER NOT NULL
+  );
+  CREATE INDEX outside_tasks_subject ON outside_tasks(credentialId, subject);`,
 ];
 
 /** The newest schema this build writes. */

@@ -1,0 +1,137 @@
+import { randomUUID } from "node:crypto";
+import type { AssistantOutsideDecisionCreate } from "./contracts.js";
+import type { Database } from "./db.js";
+import { type QuestionForm, questionToolRefusal } from "./questions.js";
+import { formStrings } from "./redaction.js";
+
+/** An outside decision's question as stored: a plain prompt, or a form. */
+export interface OutsideQuestion {
+  kind: "plain" | "form";
+  prompt: string | null;
+  form: QuestionForm | null;
+  /** Its headline, which titles the task and any new thread. */
+  headline: string;
+  /** The asker's strings the secret check covers. */
+  strings: string[];
+}
+
+/**
+ * The question an outside request asks, stored as the agent ask tool stores it, or null when the
+ * ask tool's rules refuse it: its headline rules, or `preparationMinutes` without a `deadline`.
+ */
+export function outsideQuestion(
+  request: AssistantOutsideDecisionCreate,
+): OutsideQuestion | null {
+  const { commandId: _c, threadId: _t, subject: _s, ...asked } = request;
+  if (questionToolRefusal(asked)) return null;
+  if (asked.preparationMinutes !== undefined && !asked.deadline) return null;
+  if ("form" in asked)
+    return {
+      kind: "form",
+      prompt: null,
+      form: asked.form,
+      headline: asked.form.questions[0]!.label,
+      strings: formStrings(asked.form),
+    };
+  // A plain question with context is stored as a one-question form, as the ask tool does.
+  if (asked.context) {
+    const form: QuestionForm = {
+      version: 1,
+      questions: [
+        {
+          id: "answer",
+          kind: "free-text",
+          label: asked.question,
+          description: asked.context,
+          required: true,
+          minLength: 1,
+        },
+      ],
+    };
+    return {
+      kind: "form",
+      prompt: null,
+      form,
+      headline: asked.question,
+      strings: formStrings(form),
+    };
+  }
+  return {
+    kind: "plain",
+    prompt: asked.question,
+    form: null,
+    headline: asked.question,
+    strings: [asked.question],
+  };
+}
+
+/**
+ * The thread an outside decision goes in: the one named, else the thread the same credential's
+ * latest outside task with this subject is in now, else none (the caller makes one). A named
+ * thread must exist.
+ */
+export function outsideThread(
+  db: Database,
+  credentialId: string,
+  request: Pick<AssistantOutsideDecisionCreate, "threadId" | "subject">,
+): string | undefined {
+  if (request.threadId !== undefined) return request.threadId;
+  if (request.subject === undefined) return undefined;
+  // Insertion order: the clock can go back.
+  const row = db
+    .prepare(
+      `SELECT t.threadId FROM outside_tasks o JOIN tasks t ON t.id = o.taskId
+        WHERE o.credentialId = ? AND o.subject = ? ORDER BY o.rowid DESC LIMIT 1`,
+    )
+    .get(credentialId, request.subject) as { threadId: string } | undefined;
+  return row?.threadId;
+}
+
+/**
+ * Records an outside task in `threadId` with its placeholder run and its one open decision, inside
+ * the caller's transaction. The placeholder is done and never dispatched, and the decision counts
+ * as carried by it, so no answer is ever owed to a run. Returns the decision's id.
+ */
+export function insertOutsideDecision(
+  db: Database,
+  input: {
+    threadId: string;
+    credentialId: string;
+    subject: string | undefined;
+    title: string;
+    question: OutsideQuestion;
+    deadline: string | undefined;
+    preparationMinutes: number | undefined;
+    now: number;
+  },
+): string {
+  const taskId = randomUUID(),
+    runId = randomUUID(),
+    decisionId = randomUUID(),
+    { now, question } = input;
+  db.prepare(
+    "INSERT INTO tasks (id, threadId, title, state, runtime, sessionId, createdAt) VALUES (?, ?, ?, 'open', NULL, NULL, ?)",
+  ).run(taskId, input.threadId, input.title, now);
+  db.prepare(
+    "INSERT INTO outside_tasks (taskId, credentialId, subject, createdAt) VALUES (?, ?, ?, ?)",
+  ).run(taskId, input.credentialId, input.subject ?? null, now);
+  db.prepare(
+    "INSERT INTO runs (id, taskId, state, prompt, turnId, dispatchedAt, createdAt, finishedAt) VALUES (?, ?, 'done', '', NULL, NULL, ?, ?)",
+  ).run(runId, taskId, now, now);
+  db.prepare(
+    `INSERT INTO questions (id, taskId, runId, kind, prompt, form, request, requestItemId, withheld, status, answers, revision,
+      deliveredRunId, createdAt, deadline, preparationMs) VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, 0, 'open', NULL, 1, ?, ?, ?, ?)`,
+  ).run(
+    decisionId,
+    taskId,
+    runId,
+    question.kind,
+    question.prompt,
+    question.form && JSON.stringify(question.form),
+    runId,
+    now,
+    input.deadline === undefined ? null : Date.parse(input.deadline),
+    (input.preparationMinutes ?? 0) * 60_000,
+  );
+  return decisionId;
+}

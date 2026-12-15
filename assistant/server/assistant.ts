@@ -17,6 +17,7 @@ import {
   assistantDecisionDismissSchema,
   assistantDecisionResponseSchema,
   assistantInboxResponseSchema,
+  assistantOutsideDecisionCreateSchema,
   assistantPinResponseSchema,
   assistantPinSchema,
   assistantPushSubscribeSchema,
@@ -50,6 +51,11 @@ import {
 } from "./context.js";
 import { type Database, lastSequence, transaction } from "./db.js";
 import { createdByRun } from "./origins.js";
+import {
+  insertOutsideDecision,
+  outsideQuestion,
+  outsideThread,
+} from "./outside.js";
 import {
   nativeQuestionAnswers,
   nativeQuestionForm,
@@ -121,13 +127,17 @@ interface QuestionRow {
   threadSnoozedUntil: number | null;
   deadline: number | null;
   preparationMs: number;
+  /** The credential an agent outside cab asked it with, and that credential's name. */
+  outsideCredentialId: string | null;
+  outsideName: string | null;
 }
 
 const questionSelect = `SELECT q.id, t.threadId, q.taskId, t.state AS taskState, q.kind, q.prompt,
     q.form, q.request, q.withheld, q.status, q.answers, q.revision, q.createdAt, q.answeredAt,
     q.dismissedAt, q.cancelledAt, q.snoozedUntil, th.snoozedUntil AS threadSnoozedUntil,
-    q.deadline, q.preparationMs
-  FROM questions q JOIN tasks t ON t.id = q.taskId JOIN threads th ON th.id = t.threadId`;
+    q.deadline, q.preparationMs, ot.credentialId AS outsideCredentialId, cr.name AS outsideName
+  FROM questions q JOIN tasks t ON t.id = q.taskId JOIN threads th ON th.id = t.threadId
+  LEFT JOIN outside_tasks ot ON ot.taskId = q.taskId LEFT JOIN credentials cr ON cr.id = ot.credentialId`;
 
 /** The clock and check interval decisions are read against. */
 interface Clock {
@@ -394,13 +404,14 @@ export class Assistant {
         if (
           request.revision !== this.contextRevision(threadId) ||
           // A run in flight would reply into the thread it started from; a watch occurrence's
-          // task keeps its home thread's run history.
+          // task keeps its home thread's run history; an outside task has no message to move.
           this.db
             .prepare(
-              `SELECT 1 FROM runs WHERE taskId = ? AND state IN ('queued','running')
-              UNION ALL SELECT 1 FROM watch_occurrences WHERE taskId = ?`,
+              `SELECT 1 FROM runs WHERE taskId = ?1 AND state IN ('queued','running')
+              UNION ALL SELECT 1 FROM watch_occurrences WHERE taskId = ?1
+              UNION ALL SELECT 1 FROM outside_tasks WHERE taskId = ?1`,
             )
-            .get(taskId, taskId)
+            .get(taskId)
         )
           throw new ApiError(409, "conflict");
         const now = this.now();
@@ -742,8 +753,10 @@ export class Assistant {
     const task = this.db
       .prepare(
         // Newest by starter message, as reads and clients show tasks: a moved task is newest where it lands.
-        // A watch occurrence's run never uses its home thread's links, so none binds to it.
+        // A watch occurrence's run never uses its home thread's links, so none binds to it; an
+        // outside task never runs, so none binds to it either.
         `SELECT t.id FROM tasks t WHERE t.threadId = ? AND t.state = 'open' AND t.id NOT IN (SELECT taskId FROM watch_occurrences)
+          AND t.id NOT IN (SELECT taskId FROM outside_tasks)
           ORDER BY (SELECT MIN(sequence) FROM messages WHERE taskId = t.id) DESC LIMIT 1`,
       )
       .get(threadId) as { id: string } | undefined;
@@ -850,7 +863,17 @@ export class Assistant {
       taskId: string;
       runId: string | null;
     }[];
-    const taskIds = [...new Set(stored.map((m) => m.taskId))];
+    // An outside task has no message: it joins the thread's tasks after those that do.
+    const outsideTasks = (
+      this.db
+        .prepare(
+          "SELECT o.taskId FROM outside_tasks o JOIN tasks t ON t.id = o.taskId WHERE t.threadId = ? ORDER BY o.createdAt, o.rowid",
+        )
+        .all(threadId) as { taskId: string }[]
+    ).map((row) => row.taskId);
+    const taskIds = [
+      ...new Set([...stored.map((m) => m.taskId), ...outsideTasks]),
+    ];
     // One status per decision, so a task waits on exactly the decisions this read shows open.
     const rows = this.questionRows("t.threadId = ?", threadId).map((row) => ({
       row,
@@ -924,10 +947,14 @@ export class Assistant {
       })),
     );
     // The stored title predates current exclusions, so the shown one comes from the shown text.
+    const movedOut = moves.find((m) => m.direction === "out");
     const first = stored.some((m) => m.author === "operator")
       ? messages.find((m) => m.author === "operator")?.text
       : // Every request moved out: the earliest one moved out names it, as `firstLine` does.
-        moves.find((m) => m.direction === "out")?.taskTitle;
+        movedOut
+        ? movedOut.taskTitle
+        : // No request at all, as an outside decision's new thread: its stored title.
+          shownLine(thread.title, await access.exclusions(threadId));
     // Usability follows the line a run would quote, under the lifetime it would use.
     const effective = effectiveLifetimes(live);
     const links = await Promise.all(
@@ -1032,6 +1059,11 @@ export class Assistant {
           `SELECT m.text, m.taskId FROM task_moves mv JOIN messages m ON m.taskId = mv.taskId AND m.author = 'operator'
           WHERE mv.fromThreadId = ? ORDER BY mv.rowid, m.sequence LIMIT 1`,
         )
+        .get(threadId) ??
+      // No request at all, as an outside decision's new thread: its stored title. Exclusions
+      // are the installation's, so the thread stands in for a task.
+      this.db
+        .prepare("SELECT title AS text, id AS taskId FROM threads WHERE id = ?")
         .get(threadId)) as { text: string; taskId: string } | undefined;
     const excluded = first && (await access.exclusions(first.taskId));
     return { excluded, title: first ? shownLine(first.text, excluded) : null };
@@ -1407,6 +1439,12 @@ export class Assistant {
       const effect = prepare();
       if (Number(effect(row.revision).changes) !== 1)
         throw new ApiError(409, "conflict");
+      // An outside task holds only this decision: settling it closes the task.
+      this.db
+        .prepare(
+          "UPDATE tasks SET state = 'done' WHERE id = ? AND state = 'open' AND id IN (SELECT taskId FROM outside_tasks)",
+        )
+        .run(row.taskId);
       this.db
         .prepare(
           "INSERT INTO receipts (commandId, payloadHash, result, createdAt) VALUES (?, ?, ?, ?)",
@@ -1427,22 +1465,119 @@ export class Assistant {
     access: AssistantAccess,
   ): Promise<AssistantDecisionResponse> {
     try {
-      const { taskId } = this.located(decisionId);
-      const excluded = await access.exclusions(taskId);
-      const row = this.located(decisionId);
-      return validated(assistantDecisionResponseSchema, {
-        apiVersion: assistantApiVersion,
-        decision: decision(
-          row,
-          this.shownQuestion(row, excluded),
-          decisionStatus(row, this.askable(row)),
-          this.clock(),
-          this.follows(row.taskId),
-        ),
-      });
+      return await this.shownDecision(decisionId, access);
     } catch {
       throw new ApiError(503, "command-outcome-unknown");
     }
+  }
+
+  /** One decision as reads show it. */
+  private async shownDecision(
+    decisionId: string,
+    access: AssistantAccess,
+  ): Promise<AssistantDecisionResponse> {
+    const { taskId } = this.located(decisionId);
+    const excluded = await access.exclusions(taskId);
+    const row = this.located(decisionId);
+    return validated(assistantDecisionResponseSchema, {
+      apiVersion: assistantApiVersion,
+      decision: decision(
+        row,
+        this.shownQuestion(row, excluded),
+        decisionStatus(row, this.askable(row)),
+        this.clock(),
+        this.follows(row.taskId),
+      ),
+    });
+  }
+
+  /**
+   * An agent outside cab, holding the bearer credential `credentialId`, asks the operator a
+   * decision (ADR-1044). It goes in its own outside task, which never runs, in the thread named,
+   * the subject's thread or a new one. The ask tool's rules apply, and a question holding a
+   * secret is refused rather than stored withheld. `commandId` keys the request and the
+   * credential, so only that credential's replay returns the decision; `authorized` checks the
+   * credential again inside the write transaction.
+   */
+  async askFromOutside(
+    credentialId: string,
+    input: unknown,
+    access: AssistantAccess,
+    authorized: () => void,
+  ): Promise<{ created: boolean; response: AssistantDecisionResponse }> {
+    const request = assistantOutsideDecisionCreateSchema.parse(input);
+    const question = outsideQuestion(request);
+    if (!question) throw new ApiError(400, "invalid-input");
+    // Exclusions are the installation's: the decision has no task yet to name.
+    const excluded = await access.exclusions(request.commandId);
+    const { applied, result } = receipted(
+      this.db,
+      this.now,
+      request.commandId,
+      { action: "outside-decision", credentialId, request },
+      authorized,
+      () => {
+        if (!excluded) throw new ApiError(503, "unavailable");
+        if (
+          !intact(
+            [
+              ...question.strings,
+              ...(request.subject ? [request.subject] : []),
+            ],
+            excluded,
+          )
+        )
+          throw new ApiError(400, "invalid-input");
+        const now = this.now();
+        let threadId = outsideThread(this.db, credentialId, request);
+        if (threadId === undefined) {
+          threadId = randomUUID();
+          this.db
+            .prepare(
+              "INSERT INTO threads (id, title, createdAt) VALUES (?, ?, ?)",
+            )
+            // Never the subject: it is the asker's private key, never shown.
+            .run(threadId, taskTitle(question.headline), now);
+        } else this.existingThread(threadId);
+        return {
+          decisionId: insertOutsideDecision(this.db, {
+            threadId,
+            credentialId,
+            subject: request.subject,
+            title: taskTitle(question.headline),
+            question,
+            deadline: request.deadline,
+            preparationMinutes: request.preparationMinutes,
+            now,
+          }),
+        };
+      },
+    );
+    if (applied && request.deadline) this.options.attentionChanged?.();
+    return {
+      created: applied,
+      response: await this.disposed(result.decisionId ?? "", access),
+    };
+  }
+
+  /**
+   * A decision the credential `credentialId` asked from outside cab, as it now stands. Any other
+   * decision, or none, is the same not-found.
+   */
+  async outsideDecision(
+    decisionId: string,
+    credentialId: string,
+    access: AssistantAccess,
+  ): Promise<AssistantDecisionResponse> {
+    if (
+      !this.db
+        .prepare(
+          "SELECT 1 FROM questions q JOIN outside_tasks o ON o.taskId = q.taskId WHERE q.id = ? AND o.credentialId = ?",
+        )
+        .get(decisionId, credentialId)
+    )
+      throw new ApiError(404, "not-found");
+    return this.shownDecision(decisionId, access);
   }
 
   /**
@@ -1537,8 +1672,9 @@ export class Assistant {
       .get(taskId) as { stoppedAt: number; runId: string | null } | undefined;
     const stored = this.db
       .prepare(
-        // Insertion order: the clock can go back, and the latest run decides the status.
-        "SELECT id, state, createdAt, finishedAt FROM runs WHERE taskId = ? ORDER BY rowid",
+        // Insertion order: the clock can go back, and the latest run decides the status. An
+        // outside task's placeholder run is never shown.
+        "SELECT id, state, createdAt, finishedAt FROM runs WHERE taskId = ? AND taskId NOT IN (SELECT taskId FROM outside_tasks) ORDER BY rowid",
       )
       .all(taskId) as {
       id: string;
@@ -1691,6 +1827,14 @@ function decision(
     preparationMinutes: Math.floor(row.preparationMs / 60_000),
     atRisk: status === "open" && atRisk(row, now, checkIntervalMs),
     ...(follows ? { follows } : {}),
+    ...(row.outsideCredentialId !== null && row.outsideName !== null
+      ? {
+          outside: {
+            credentialId: row.outsideCredentialId,
+            name: row.outsideName,
+          },
+        }
+      : {}),
   };
 }
 

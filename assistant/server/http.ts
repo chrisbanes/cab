@@ -50,6 +50,11 @@ const TASK_COMMAND = new RegExp(
 const DECISION = new RegExp(
   `^${assistantApiPrefix}/decisions/([^/]+)/(answer|dismiss|snooze)$`,
 );
+/** Outside decisions: an agent outside cab asks one, then reads it by id. Bearer only. */
+const DECISIONS = `${assistantApiPrefix}/decisions`;
+const OUTSIDE_DECISION = new RegExp(
+  `^${assistantApiPrefix}/decisions/([^/]+)$`,
+);
 const THREAD_COMMAND = new RegExp(
   `^${assistantApiPrefix}/threads/([^/]+)/(archive|restore|snooze)$`,
 );
@@ -243,6 +248,12 @@ function cookieId(request: IncomingMessage): string | undefined {
   return value && /^[A-Za-z0-9_-]{43}$/.test(value) ? value : undefined;
 }
 
+/** The bearer credential a bearer-only route was called with; never absent there. */
+function bearerId(credentialId: string | undefined): string {
+  if (credentialId === undefined) throw new ApiError(403, "forbidden");
+  return credentialId;
+}
+
 function decodeSegment(segment: string): string | undefined {
   try {
     const decoded = decodeURIComponent(segment);
@@ -385,6 +396,8 @@ export class AssistantHttp {
         kind: "session" | "login" | "logout" | "start" | "read" | "command";
         path: string;
         sessionOnly?: true;
+        /** Records the asking credential, so a browser session cannot use it. */
+        bearerOnly?: true;
       }
     | undefined {
     if (path === PUSH_KEY)
@@ -399,6 +412,10 @@ export class AssistantHttp {
       return method === "POST"
         ? { method: "POST", kind: "command", path, sessionOnly: true }
         : { method: "GET", kind: "read", path };
+    if (path === DECISIONS)
+      return { method: "POST", kind: "command", path, bearerOnly: true };
+    if (OUTSIDE_DECISION.test(path))
+      return { method: "GET", kind: "read", path, bearerOnly: true };
     if (path === "/api/session")
       return { method: "GET", kind: "session", path };
     if (path === "/api/login") return { method: "POST", kind: "login", path };
@@ -433,13 +450,14 @@ export class AssistantHttp {
 
   /**
    * A GET read: one thread, the Inbox (or with `view=archived` or `view=snoozed`, those threads),
-   * Today, a search (`q` only), the watches or one watch, the push key, or the daily looks. No other query is
-   * accepted.
+   * Today, a search (`q` only), the watches or one watch, the push key, the daily looks, or one
+   * of `credentialId`'s outside decisions. No other query is accepted.
    */
   private async read(
     service: AssistantService,
     path: string,
     query: URLSearchParams,
+    credentialId?: string,
   ) {
     if (path === SEARCH) {
       const q = query.get("q")?.trim() ?? "";
@@ -467,6 +485,13 @@ export class AssistantHttp {
       });
     const assistant = service.assistant,
       access = service.access();
+    const outside = OUTSIDE_DECISION.exec(path);
+    if (outside)
+      return assistant.outsideDecision(
+        decodeSegment(outside[1] ?? "") ?? "",
+        bearerId(credentialId),
+        access,
+      );
     const thread = THREAD.exec(path);
     if (thread)
       return assistant.read(decodeSegment(thread[1] ?? "") ?? "", access);
@@ -501,17 +526,28 @@ export class AssistantHttp {
    * Answers, dismisses or snoozes the decision a decision path names; archives, restores or
    * snoozes a thread; pins or unpins it; links or revokes a thread's context; moves a task; creates, edits, removes or links a
    * watch or cancels its occurrence; or makes a push endpoint active,
-   * revokes it or reports whether it is active; or records a look. `authorized` runs inside its write transaction. Returns the status and body.
+   * revokes it or reports whether it is active; or records a look; or asks an outside decision for
+   * `credentialId`. `authorized` runs inside its write transaction. Returns the status and body.
    */
   private async command(
     service: AssistantService,
     path: string,
     body: unknown,
     authorized: () => void,
+    credentialId?: string,
   ): Promise<{ status: number; body: unknown }> {
     const assistant = service.assistant,
       access = service.access(),
       segment = (part: string | undefined) => decodeSegment(part ?? "") ?? "";
+    if (path === DECISIONS) {
+      const asked = await assistant.askFromOutside(
+        bearerId(credentialId),
+        body,
+        access,
+        authorized,
+      );
+      return { status: asked.created ? 201 : 200, body: asked.response };
+    }
     const watches = service.watches;
     if (path === WATCHES) {
       const created = await watches.create(body, access, authorized);
@@ -665,7 +701,10 @@ export class AssistantHttp {
   private bodyLimit(path: string) {
     return DECISION.exec(path)?.[2] === "answer"
       ? ANSWER_JSON_BYTES
-      : MAX_JSON_BYTES;
+      : // A form may take the whole question payload limit.
+        path === DECISIONS
+        ? questionPayloadLimit + MAX_JSON_BYTES
+        : MAX_JSON_BYTES;
   }
 
   /** A client with a bearer credential: `read` scope reads, `read-write` also writes; no cookie applies. */
@@ -698,6 +737,7 @@ export class AssistantHttp {
         service,
         route.path,
         url.searchParams,
+        credential.id,
       ).finally(() => {
         if (!verify()) throw new ApiError(401, "credential-invalid");
       });
@@ -728,10 +768,16 @@ export class AssistantHttp {
     // The body upload and the question read can outlast the credential.
     let revoked = false;
     try {
-      const settled = await this.command(service, route.path, body, () => {
-        revoked = !verify();
-        if (revoked) throw new ApiError(401, "unauthenticated");
-      });
+      const settled = await this.command(
+        service,
+        route.path,
+        body,
+        () => {
+          revoked = !verify();
+          if (revoked) throw new ApiError(401, "unauthenticated");
+        },
+        credential.id,
+      );
       if (!verify()) return deny(401, "credential-invalid");
       writeJson(response, settled.status, settled.body);
     } catch (error) {
@@ -777,6 +823,7 @@ export class AssistantHttp {
     }
     if (route.kind !== "login" && !session?.authenticated)
       return deny(401, "unauthenticated");
+    if (route.bearerOnly) return deny(403, "forbidden");
     if (route.kind === "read") {
       // The read can outlast the session; check it again whether the read returns or fails.
       const body = await this.read(

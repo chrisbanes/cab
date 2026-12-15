@@ -20,7 +20,9 @@ ignores fields it does not know. A change that removes, renames or changes a fie
 reading a thread, recording each finished run's reply, one Inbox row per thread, Today,
 answering, dismissing or snoozing decisions, archiving and snoozing threads, decision
 deadlines with push alerts, the wiki and context links, watches, thread search and pins,
-moving a task to another thread or a new one, and filing watch findings by subject.
+moving a task to another thread or a new one, filing watch findings by subject, and
+outside decisions: an agent cab does not run asking one with a bearer credential and reading
+it back by id.
 **Planned:** paged listing, agent-created watches
 ([#1964](https://github.com/chrisbanes/cab/issues/1964)), and approvals as decisions.
 
@@ -41,6 +43,8 @@ and `/api/logout`.
 | `POST /decisions/{decisionId}/answer` | `{commandId, expectedRevision, answers}` | `200` with the decision |
 | `POST /decisions/{decisionId}/dismiss` | `{commandId, expectedRevision}` | `200` with the decision |
 | `POST /decisions/{decisionId}/snooze` | `{commandId, until}` | `200` with the decision |
+| `POST /decisions` | `{commandId, question, context?}` or `{commandId, form}`, with `deadline?`, `preparationMinutes?`, `threadId?`, `subject?`; bearer only | `201` with the outside decision; `200` with it on the same credential's replay |
+| `GET /decisions/{decisionId}` | no query; bearer only | `200` with the decision, for the credential that asked it |
 | `POST /threads/{threadId}/archive` | `{commandId}` | `200` with the thread |
 | `POST /threads/{threadId}/restore` | `{commandId}` | `200` with the thread |
 | `POST /threads/{threadId}/snooze` | `{commandId, until}` | `200` with the thread |
@@ -133,6 +137,7 @@ decision = {
   deadline, preparationMinutes,       // when it must be settled by (or null), and how long before it the operator needs
   atRisk,                             // open, with a deadline the operator would miss before next seeing it
   follows?,                           // {decisionId, threadId}: the decision this one replaces, see Findings
+  outside?,                           // {credentialId, name}: the credential an outside agent asked it with, see Outside decisions
 }
 ```
 
@@ -199,6 +204,49 @@ answer goes in the next run; if it fails after, the run shows `failed` and the a
 not sent again.
 Dismissal records the disposition only, with no answer or approval, and wakes no agent;
 dismissing a native question releases the waiting turn without an answer.
+
+## Outside decisions
+
+An agent cab does not run can ask the operator a decision
+([ADR-1044](../adr/1044-outside-decisions.md)). Both routes take a bearer credential only;
+a browser session gets `403 forbidden`.
+
+`POST /decisions` asks one, with `read-write` scope. The body is strict:
+
+```ts
+{
+  commandId,
+  question, context?,                 // or form: as cab_ask_question takes them
+  deadline?, preparationMinutes?,     // preparationMinutes needs a deadline
+  threadId?,                          // the thread to put it in
+  subject?,                           // 1 to 200 characters, one line: groups this credential's decisions
+}
+```
+
+The fields, limits and headline rules are `cab_ask_question`'s, and a question with context
+is stored as a one-question form as it is there. A request they refuse, or a question
+or `subject` holding a configured secret value, is `400 invalid-input` and stores nothing; when the
+secrets cannot be read, `503 unavailable`. The decision goes in the thread named (unknown:
+`404 not-found`); else in the thread the same credential's latest outside decision with the
+same `subject` is in now; else in a new thread titled from the question. It
+answers `201` with `{apiVersion: 1, decision}`, the decision as reads show it with
+`outside: {credentialId, name}`, the credential's name as issued. A replay under the same
+`commandId` by the same credential with the same body answers `200` with the decision as it
+now stands; a different body, or the same `commandId` from another credential, is
+`409 conflict`.
+
+`GET /decisions/{decisionId}` reads it, as `{apiVersion: 1, decision}`, only for the
+credential that asked it. Any other id (unknown, asked by a cab task, or by another
+credential) is the same `404 not-found`. The subject is never returned.
+
+Each outside decision is held by its own outside task, which never runs and has no message.
+Its one run is a placeholder, done and never dispatched, which counts as having carried the
+answer, so no answer is ever sent to an agent; thread reads list the outside task with
+`runs: []`, and a thread it started takes its stored title. Answering or dismissing the
+decision closes the task in the same transaction; a snooze leaves it open, so the decision
+stays in Today. An outside task cannot be moved (`409 conflict`), and no request link binds
+to it. A credential revoked or expired after asking can no longer ask or read; what it asked
+stays in Today.
 
 ## Watches
 
@@ -969,7 +1017,7 @@ threads, messages, tasks, runs with the usage their runtime reported (`runs.usag
 read back through the attempt `usage` schema; a value that does not parse reads as absent)
 and their agent items, questions, context links, watches
 with their occurrences, links and per-watch link exclusions, created tasks' origins, task moves, findings with their subjects, command receipts, bearer credentials, push subscriptions,
-recorded alerts and looks. The VAPID key pair is
+recorded alerts and looks. `outside_tasks` records each outside task's credential and subject. The VAPID key pair is
 `push-vapid.json` in the data directory, owner-only, created on first use. Its migrations start at 1, and a service refuses a
 database newer than it understands. Sign-in sessions are held in memory, so a restart
 signs browsers out; the password verifier is `auth.json` in the data directory. One
@@ -1127,18 +1175,18 @@ Errors use the body `{error: {code, message, fieldPaths?}}`.
 
 | Status | Code | When |
 | --- | --- | --- |
-| 400 | `invalid-input` | A request or query fails validation; a thread linked to itself, by a link or with a message; a task moved to its own thread; a watch linked to its home thread; a `thread` link with a `taskId`; a snooze ending no later than now; a push endpoint that is not a vendor push service, or keys that are not a P-256 point and 16-byte secret |
+| 400 | `invalid-input` | A request or query fails validation; a thread linked to itself, by a link or with a message; a task moved to its own thread; a watch linked to its home thread; a `thread` link with a `taskId`; a snooze ending no later than now; a push endpoint that is not a vendor push service, or keys that are not a P-256 point and 16-byte secret; an outside decision whose question or `subject` holds a configured secret value |
 | 401 | `unauthenticated` | No signed-in session |
 | 401 | `credential-invalid` | A missing, expired or revoked credential |
 | 403 | `forbidden` | A wrong `Origin` or CSRF token |
 | 403 | `forbidden` | Answering a decision whose question cannot be shown safely |
 | 403 | `insufficient-scope` | A `read` credential sending any `POST` |
-| 403 | `forbidden` | A bearer credential on a push route |
+| 403 | `forbidden` | A bearer credential on a push route; a browser session on `POST /decisions` or `GET /decisions/{decisionId}` |
 | 404 | `not-found` | An unknown thread, decision, watch, occurrence or link, a task not in the thread it is moved from, or a context link or watch to an unknown thread; a watch thread-link command naming no kept link of its home thread |
 | 405 | `method-not-allowed` | Another method on a known path |
-| 409 | `conflict` | A `commandId` reused with a different request; a decision that changed since `expectedRevision` or is no longer open; a `request` link with no open task, or meant for a task it would no longer bind to; snoozing a decision that is not open; a 21st active push subscription; a watch edit or removal at a stale `revision` or on a removed watch; cancelling an occurrence no longer pending; linking a removed watch, or revoking or restoring a thread link for one; revoking for a watch a kept link the thread already revoked; moving a task at a stale `revision`, with a run queued or running, or that is a watch occurrence's |
-| 413 | `body-too-large` | A body over 64 KiB; for `POST /decisions/{decisionId}/answer`, over the structured-answer allowance (256 KiB of answers plus the command fields) |
+| 409 | `conflict` | A `commandId` reused with a different request; a decision that changed since `expectedRevision` or is no longer open; a `request` link with no open task, or meant for a task it would no longer bind to; snoozing a decision that is not open; a 21st active push subscription; a watch edit or removal at a stale `revision` or on a removed watch; cancelling an occurrence no longer pending; linking a removed watch, or revoking or restoring a thread link for one; revoking for a watch a kept link the thread already revoked; moving a task at a stale `revision`, with a run queued or running, or that is a watch occurrence's or an outside task; an outside decision's `commandId` already used by another credential |
+| 413 | `body-too-large` | A body over 64 KiB; for `POST /decisions/{decisionId}/answer`, over the structured-answer allowance (256 KiB of answers plus the command fields); for `POST /decisions`, over 320 KiB (the 256 KiB question payload plus 64 KiB) |
 | 415 | `unsupported-media` | A body that is not JSON |
 | 503 | `redaction-limit` | Redaction exclusions past the installation bound |
-| 503 | `unavailable` | A read the service could not complete; a start or message before the service has recovered, or while it stops |
+| 503 | `unavailable` | A read the service could not complete; a start or message before the service has recovered, or while it stops; an outside decision asked while the configured secrets cannot be read |
 | 503 | `command-outcome-unknown` | A command whose outcome is unknown; retry with the same `commandId` |

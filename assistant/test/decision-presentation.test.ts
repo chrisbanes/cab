@@ -3,6 +3,7 @@ import { test } from "node:test";
 import type { AssistantDecision } from "../server/contracts.js";
 import {
   deadlineNote,
+  outsideNote,
   settledAnnouncement,
   settledElsewhereNote,
   snoozeChoices,
@@ -90,4 +91,19 @@ test("snoozing offers an hour from now or 9:00 tomorrow", () => {
       ["Until tomorrow", new Date(2026, 11, 15, 9, 0).getTime()],
     ],
   );
+});
+
+test("a decision asked from outside cab names the credential it was asked with", () => {
+  assert.equal(
+    outsideNote(
+      decision({
+        outside: {
+          credentialId: "00000000-0000-4000-8000-000000000004",
+          name: "Build bot",
+        },
+      }),
+    ),
+    "Asked from outside cab by Build bot",
+  );
+  assert.equal(outsideNote(decision({})), null);
 });

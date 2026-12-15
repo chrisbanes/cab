@@ -32,6 +32,15 @@ A question the operator can answer, snooze or dismiss independently in a **Threa
 Its answer stays on record if a change of circumstances raises a linked decision.
 _Avoid_: Task, reviewer decision
 
+**Outside decision**:
+A **Decision** an agent cab does not run asked with a bearer credential
+([ADR-1044](docs/adr/1044-outside-decisions.md)). The agent reads it back by id until it
+is settled; cab never delivers the answer to it.
+
+**Outside task**:
+The **Task** holding one **Outside decision**. It records the credential and never runs;
+answering or dismissing its decision closes it.
+
 **Action**:
 An operation that carries out a choice, such as saving a draft or sending a reply.
 Its **Action outcome** is separate from the operator's answer.
