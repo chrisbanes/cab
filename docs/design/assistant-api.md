@@ -200,15 +200,19 @@ dismissing a native question releases the waiting turn without an answer.
 
 ## Watches
 
-A watch runs an `instruction` (the same limits as a message's `text`) from one home thread
-every `intervalMinutes` (5 to 10,080). Every watch created through this API has
-`createdBy: "operator"`. Watch commands return `{apiVersion: 1, watch}`:
+A watch runs an `instruction` (the same limits as a message's `text`) from one home thread,
+either every `intervalMinutes` (5 to 10,080) or once a day at a local time,
+`daily: {time, timeZone}`: `time` is `HH:MM` on a 24-hour clock and `timeZone` an IANA time
+zone such as `Europe/London`. A request sets exactly one of the two. Every watch created through
+this API has `createdBy: "operator"`. Watch commands return `{apiVersion: 1, watch}`:
 
 ```ts
 watch = {
   id, homeThreadId, homeThreadTitle,  // title redacted as the thread's own read shows it, or null
   instruction,                        // redacted at read time, or null when it cannot be shown
-  intervalMinutes, state: "active" | "paused" | "removed",
+  intervalMinutes,                    // 1440 for a daily watch: its overrun bound, not its schedule
+  daily,                              // { time, timeZone } for a daily watch, else null
+  state: "active" | "paused" | "removed",
   createdBy: "operator" | "agent",
   revision,                           // changes with every edit, pause, resume or removal
   nextDueAt,                          // when it next runs; null unless active
@@ -233,13 +237,30 @@ watch = {
 
 `GET /watches` returns `{apiVersion: 1, watches}` with the same fields except `context`.
 
-**Schedule.** A new watch first runs one interval after it is created. The service checks
-for due watches at start (after recovery) and every 30 seconds. A due watch runs one
+**Creating and editing.** Creating takes `homeThreadId`, `instruction`, and `intervalMinutes`
+or `daily`. An edit may send one of them, not both: `intervalMinutes` makes the watch an
+interval watch and `daily` a daily one. A refusal is `400 invalid-input` with `fieldPaths`
+naming the fields: both `intervalMinutes` and `daily` when both are sent, `intervalMinutes`
+when a create sends neither, `daily.time` for a time that is not `HH:MM`, and
+`daily.timeZone` for a zone the service doesn't know. The zone is kept as `Intl` names it.
+A daily watch's `intervalMinutes` is 1440: it is the bound after which a pending run has
+overrun (see Gaps), never its schedule, so clients show a daily watch by its `daily` time and
+zone.
+
+**Schedule.** A new interval watch first runs one interval after it is created; a new daily
+watch at its next local time. The service checks for due watches at start (after recovery)
+and every 30 seconds. A due watch runs one
 occurrence for its latest slot not after now and moves `nextDueAt` to the slot after it;
 slots missed while the service was stopped or the machine slept are counted in that
 occurrence's `missedSlots` and never replayed. Changing `intervalMinutes`, or resuming,
 sets `nextDueAt` to one interval after the latest occurrence, or now if that has passed
-(one interval from now with no occurrence yet). A paused or removed watch runs nothing.
+(one interval from now with no occurrence yet). A daily watch's slots are `time` in
+`timeZone` on each calendar day there, so it keeps its local time across daylight-saving
+changes: on a day the clocks skip `time`, its slot is the next valid local minute (the
+moment the clocks change); on a day they repeat it, it runs once, at the first. Changing its
+time or zone, making an interval watch daily, or resuming it sets `nextDueAt` to its next
+local time, so resuming runs nothing at once. Making a daily watch an interval watch follows
+the interval rule above. A paused or removed watch runs nothing.
 
 **Occurrences.** Each occurrence starts a new task in the home thread, exactly as a
 follow-up message does, with the instruction as its operator message: it runs on the one
@@ -350,7 +371,10 @@ is `404 not-found`, revoking one the thread already revoked is `409 conflict`, a
 `409 conflict` on a removed watch.
 
 The web app's Automations page lists each watch with its state, schedule, next run, last
-run and quiet streak, gap and creator, and opens it to edit, pause, resume or remove it (after a
+run and quiet streak, gap and creator. A daily watch's schedule reads as its time and zone,
+such as "Daily at 09:00 (Europe/London)", and its next run is shown in that zone. Each watch
+opens to edit its instruction and its schedule (an interval, or a daily time and zone, which
+the create form defaults to the browser's), pause, resume or remove it (after a
 confirmation that states removal is final and history is kept), see its runs, decisions and
 run time over the last 14 and 30 days, see each run's attempt durations and cancel its runs,
 open each in its home thread, add or remove its own threads, and remove or restore, for this
