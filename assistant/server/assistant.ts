@@ -5,6 +5,7 @@ import {
   type AssistantDecision,
   type AssistantDecisionResponse,
   type AssistantInboxResponse,
+  type AssistantNextStep,
   type AssistantPinResponse,
   type AssistantPushSubscriptionResponse,
   type AssistantSearchResponse,
@@ -51,6 +52,7 @@ import {
   type Withheld,
 } from "./context.js";
 import { type Database, lastSequence, transaction } from "./db.js";
+import { liveSteps, owedSteps } from "./next-steps.js";
 import { createdByRun } from "./origins.js";
 import {
   insertOutsideDecision,
@@ -526,7 +528,8 @@ export class Assistant {
             .prepare(
               `SELECT 1 WHERE EXISTS (SELECT 1 FROM runs WHERE taskId = ?1 AND state IN ('queued','running'))
                 OR NOT EXISTS (SELECT 1 FROM runs WHERE taskId = ?1)
-                OR EXISTS (SELECT 1 FROM questions WHERE taskId = ?1 AND ${owedAnswers})`,
+                OR EXISTS (SELECT 1 FROM questions WHERE taskId = ?1 AND ${owedAnswers})
+                OR EXISTS (SELECT 1 FROM next_steps s JOIN runs r ON r.id = s.runId WHERE r.taskId = ?1 AND ${owedSteps})`,
             )
             .get(taskId);
         if (!stoppable) return {};
@@ -928,6 +931,32 @@ export class Assistant {
         follows.get(row.taskId),
       ),
     );
+    // Next steps are the agent's text: one not intact under the current exclusions is left out.
+    const offered = new Map<string, AssistantNextStep[]>();
+    for (const step of liveSteps(this.db, { threadId }, (taskId) =>
+      asking.has(taskId),
+    ))
+      if (intact([step.label, step.prompt], excluded.get(step.taskId)))
+        offered.set(step.messageId, [
+          ...(offered.get(step.messageId) ?? []),
+          { id: step.id, label: step.label, prompt: step.prompt },
+        ]);
+    const chosen = new Map(
+      (
+        this.db
+          .prepare(
+            "SELECT s.messageId, s.prompt, m.taskId FROM next_steps s JOIN messages m ON m.id = s.messageId WHERE m.threadId = ?",
+          )
+          .all(threadId) as {
+          messageId: string;
+          prompt: string;
+          taskId: string;
+        }[]
+      ).map((step) => [
+        step.messageId,
+        intact([step.prompt], excluded.get(step.taskId)) ? step.prompt : null,
+      ]),
+    );
     const messages = stored.map((message) => {
       const values = excluded.get(message.taskId);
       const text = values && sanitizeText(message.text, values);
@@ -936,6 +965,12 @@ export class Assistant {
         ...message,
         text:
           text !== undefined && text.length <= assistantTextLimit ? text : null,
+        ...(offered.has(message.id)
+          ? { nextSteps: offered.get(message.id) }
+          : {}),
+        ...(chosen.has(message.id)
+          ? { chosenStep: { prompt: chosen.get(message.id) } }
+          : {}),
       };
     });
     // Other threads' titles, shown as their own reads show them.
@@ -1333,6 +1368,7 @@ export class Assistant {
                 messageId: reply.id,
                 text: reply.text!,
                 createdAt: reply.createdAt,
+                ...(reply.nextSteps ? { nextSteps: reply.nextSteps } : {}),
               },
             ]
           : [];
@@ -1401,6 +1437,85 @@ export class Assistant {
         throw new ApiError(503, "command-outcome-unknown");
       }
     return this.disposed(decisionId, access);
+  }
+
+  /**
+   * Chooses a live next step: records the choice as an operator message on the offering task,
+   * which then continues on its session and workspace. Keyed like a message by its `commandId`,
+   * which `receipts` shares. A replay returns the thread; a retired step conflicts, and one
+   * not intact under the current exclusions is refused as an unshown question is.
+   */
+  async chooseNextStep(
+    threadId: string,
+    stepId: string,
+    input: unknown,
+    access: AssistantAccess,
+    authorized: () => void,
+  ): Promise<AssistantThreadResponse> {
+    const request = assistantThreadCommandSchema.parse(input);
+    // Recovery records the replies a crash left unrecorded: a choice before it would precede them.
+    if (!this.runner.recovered) throw new ApiError(503, "unavailable");
+    const found = this.db
+      .prepare(
+        "SELECT r.taskId, t.threadId FROM next_steps s JOIN runs r ON r.id = s.runId JOIN tasks t ON t.id = r.taskId WHERE s.id = ?",
+      )
+      .get(stepId) as { taskId: string; threadId: string } | undefined;
+    if (found?.threadId !== threadId) throw new ApiError(404, "not-found");
+    const excluded = await access.exclusions(found.taskId);
+    const payloadHash = digest({ threadId, stepId, action: "next-step" });
+    const applied = transaction(this.db, () => {
+      authorized();
+      const prior = this.db
+        .prepare("SELECT payloadHash FROM messages WHERE commandId = ?")
+        .get(request.commandId) as { payloadHash: string } | undefined;
+      if (prior) {
+        if (prior.payloadHash !== payloadHash)
+          throw new ApiError(409, "conflict");
+        return false;
+      }
+      if (
+        this.db
+          .prepare("SELECT 1 FROM receipts WHERE commandId = ?")
+          .get(request.commandId)
+      )
+        throw new ApiError(409, "conflict");
+      const [step] = liveSteps(this.db, { stepId }, (taskId) =>
+        this.questionRows("q.taskId = ?", taskId).some(
+          (row) => decisionStatus(row, this.askable(row)) === "open",
+        ),
+      );
+      if (!step) throw new ApiError(409, "conflict");
+      if (!intact([step.label, step.prompt], excluded))
+        throw new ApiError(403, "forbidden");
+      const messageId = randomUUID();
+      this.db
+        .prepare(
+          `INSERT INTO messages (id, threadId, sequence, author, text, taskId, runId, commandId, payloadHash, createdAt) VALUES (?, ?, ${lastSequence("?")} + 1, 'operator', ?, ?, NULL, ?, ?, ?)`,
+        )
+        .run(
+          messageId,
+          threadId,
+          threadId,
+          threadId,
+          step.label,
+          step.taskId,
+          request.commandId,
+          payloadHash,
+          this.now(),
+        );
+      this.db
+        .prepare("UPDATE next_steps SET messageId = ? WHERE id = ?")
+        .run(messageId, stepId);
+      return true;
+    });
+    if (applied)
+      try {
+        this.runner.schedule(found.taskId);
+      } catch {
+        // The choice was recorded, but starting its run failed; recovery starts it.
+        throw new ApiError(503, "command-outcome-unknown");
+      }
+    return this.shown(threadId, access);
   }
 
   /** Dismisses an open decision: it records the disposition only, with no answer. */
@@ -1745,7 +1860,10 @@ export class Assistant {
       .prepare("SELECT state FROM tasks WHERE id = ?")
       .get(taskId) as { state: string } | undefined;
     const owed = !!this.db
-      .prepare(`SELECT 1 FROM questions WHERE taskId = ? AND ${owedAnswers}`)
+      .prepare(
+        `SELECT 1 WHERE EXISTS (SELECT 1 FROM questions WHERE taskId = ?1 AND ${owedAnswers})
+          OR EXISTS (SELECT 1 FROM next_steps s JOIN runs r ON r.id = s.runId WHERE r.taskId = ?1 AND ${owedSteps})`,
+      )
       .get(taskId);
     const watch = this.db
       .prepare("SELECT watchId FROM watch_occurrences WHERE taskId = ?")
