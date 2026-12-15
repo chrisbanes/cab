@@ -525,6 +525,12 @@ test("an installed macOS service is reported and its own address is the sign-in 
     run.stdout,
     /^Sign in at https:\/\/other\.example\.net; http:\/\/127\.0\.0\.1:9100 is refused under this origin\.$/m,
   );
+  assert.match(
+    run.stdout,
+    /^Phone URL: https:\/\/other\.example\.net, the installed service's address\.$/m,
+  );
+  assert.ok(!run.stdout.includes("tailscale serve"));
+  assert.ok(!run.stdout.includes("box.tail1234"));
 
   await writeFile(plist, "<plist/>");
   const unreadable = await inProcess(t, path, {
@@ -537,6 +543,50 @@ test("an installed macOS service is reported and its own address is the sign-in 
     /Sign in at the address `cab-assistant service status` shows/,
   );
   assert.ok(!/Sign in at https/.test(unreadable.stdout));
+  assert.ok(!unreadable.stdout.includes("box.tail1234"));
+});
+
+test("init --sample with an installed service points to that service's address", async (t) => {
+  const fixture = await createFixture(t);
+  const web = await fixture.startWeb();
+  const path = await fakes(t, { claude: "in", tailscale: "in" });
+  await mkdir(join(fixture.dataDir, "service"), { recursive: true });
+  await writeFile(
+    join(fixture.dataDir, "service", "launchagent.plist"),
+    launchAgentPlist({
+      label: "local.cab.assistant",
+      node: "/usr/bin/node",
+      cli: "/opt/cab/cli.js",
+      dataDir: fixture.dataDir,
+      port: Number(new URL(web.origin).port),
+      origin: "https://other.example.net",
+      path: "/usr/bin",
+      stdout: "/tmp/out.log",
+      stderr: "/tmp/err.log",
+    }),
+  );
+  // The default --port (1) is not the installed service's port.
+  const run = await inProcess(t, path, {
+    dataDir: fixture.dataDir,
+    sample: true,
+    platform: "darwin",
+    starters: async () => [],
+  });
+  assert.equal(run.code, 0, run.stderr);
+  assert.match(
+    run.stdout,
+    /^Sent a sample decision: open https:\/\/other\.example\.net to answer it in Today\.$/m,
+  );
+  assert.ok(!run.stdout.includes("box.tail1234"));
+  const operator = await sessionClient(web);
+  const today = assistantTodayResponseSchema.parse(
+    await (await operator.get("/api/assistant/v1/today")).json(),
+  );
+  assert.equal(
+    today.decisions.filter((d) => d.outside?.name === "cab-assistant init")
+      .length,
+    1,
+  );
 });
 
 test("init imports a real bundled starter paused", async (t) => {

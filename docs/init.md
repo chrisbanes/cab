@@ -35,6 +35,8 @@ without a prompt or an explicit flag.
    the origin. Otherwise it prints how to put an HTTPS proxy in front of the service and
    pass `--origin`. The Tailscale macOS app's CLI is
    `/Applications/Tailscale.app/Contents/MacOS/Tailscale`; put it on `PATH` for detection.
+   With a service already installed for the data directory, init prints that service's
+   address instead of Tailscale or proxy guidance.
    Open the URL on your phone, add Today to the Home Screen, and enable notifications there.
 5. **Service.** On macOS, offers to install the background service
    ([service guide](operations/assistant-service-macos.md)); `--install-service` does it
