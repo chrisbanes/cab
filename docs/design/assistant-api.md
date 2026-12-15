@@ -896,7 +896,7 @@ come back. So that no revoked credential is ever accepted, restore in this order
    `(c="$(mktemp -d)" && trap 'rm -rf "$c"' EXIT && mkdir "$c/before" "$c/now" && cp pre-restore/assistant.sqlite* "$c/before/" && cp assistant.sqlite* "$c/now/" && cd "$c" && sqlite3 now/assistant.sqlite "ATTACH 'before/assistant.sqlite' AS before; SELECT c.id, c.name FROM main.credentials c JOIN before.credentials b USING (id) WHERE c.revokedAt IS NULL AND b.revokedAt IS NOT NULL;")`.
    Each line it prints is a revived credential's id and name. (A credential's id is also the
    part of its token between `ens_` and the next `_`.)
-5. Revoke each with the older build's `cab-assistant credential revoke --id ID`, which works
+5. Revoke each with the older build's `cab-assistant credential revoke --data-dir <data dir> --id ID`, which works
    while the service is stopped, then run step 4 again: it must print nothing.
 6. Start the build that last ran on the snapshot. A newer build would migrate it again.
 7. Pause or remove the watches, and revoke the context links and push subscriptions, that
