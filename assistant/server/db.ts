@@ -333,8 +333,6 @@ function snapshot(db: Database, dir: string, from: number): void {
     let stat = lstatSync(dir, { throwIfNoEntry: false });
     if (!stat) {
       mkdirSync(dir, { mode: 0o700 });
-      // Make the new directory's entry durable too, not only the snapshot inside it.
-      fsyncPath(dirname(dir));
       stat = lstatSync(dir);
     }
     if (stat.isSymbolicLink())
@@ -370,6 +368,8 @@ function snapshot(db: Database, dir: string, from: number): void {
     fsyncPath(partial);
     renameSync(partial, final);
     fsyncPath(dir);
+    // The directory's own entry too, every time: a first flush may have failed or been cut short.
+    fsyncPath(dirname(dir));
   } catch (cause) {
     const remedy =
       (cause as { remedy?: string }).remedy ??
