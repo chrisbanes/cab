@@ -39,12 +39,13 @@ without a prompt or an explicit flag.
 5. **Service.** On macOS, offers to install the background service
    ([service guide](operations/assistant-service-macos.md)); `--install-service` does it
    without asking. Elsewhere, or if declined, it prints the `cab-assistant serve` command.
-   An already installed service is reported and left alone. An install failure is reported,
+   An already installed service is reported and left alone, and the sign-in address init
+   prints is the one that service was installed with. An install failure is reported,
    the rest of init continues, and the exit code is 1.
-6. **Starter watch.** When the package bundles starter watch files, lists them and imports
-   the one you choose (`--starter NAME`) paused, as `watch import` does, and prints what it
-   requires. A watch of the same name that already exists is not imported twice. Without
-   bundled starters it says so.
+6. **Starter watch.** Lists the package's bundled starters (`assistant/starters/`, see
+   [watch files](watch-files.md)) and imports the one you choose (`--starter ID`, the file
+   name without `.md`) paused, as `watch import` does, printing what it requires. A watch
+   of the same name that already exists is not imported twice.
 7. **Sample decision.** When cab-assistant answers on `http://127.0.0.1:PORT` (its `/api/session` returns JSON), offers to ask
    one decision (`--sample`) so Today has something to show. It uses a read-write
    credential named `cab-assistant init` that exists only for that request: it is revoked

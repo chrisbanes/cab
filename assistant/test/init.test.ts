@@ -27,6 +27,7 @@ import {
   type TtyInput,
 } from "../server/init.js";
 import { configSchema } from "../server/service.js";
+import { launchAgentPlist } from "../server/service-install.js";
 import { createFixture, sessionClient } from "./fixtures.js";
 
 const cli = fileURLToPath(new URL("../server/cli.js", import.meta.url));
@@ -418,17 +419,18 @@ async function inProcess(
   return { code, stdout: output.text(), stderr: error.text() };
 }
 
+/** A loader for one bundled starter, `nudge`. */
+const bundled = (file: string) => async () => [{ id: "nudge", file }];
+
 test("a bundled starter imports paused, and none skips", async (t) => {
   const path = await fakes(t, { claude: "in" });
-  const startersDir = await temp(t, "cab-starters-");
-  await writeFile(
-    join(startersDir, "nudge.md"),
+  const starters = bundled(
     "---\nname: PR nudge\nintervalMinutes: 30\nrequires: [gh]\n---\n\nCheck my open PRs.\n",
   );
   const dataDir = join(await temp(t), "data");
   const imported = await inProcess(t, path, {
     dataDir,
-    startersDir,
+    starters,
     starter: "nudge",
     input: Readable.from([password]),
   });
@@ -446,7 +448,7 @@ test("a bundled starter imports paused, and none skips", async (t) => {
   );
   const again = await inProcess(t, path, {
     dataDir,
-    startersDir,
+    starters,
     starter: "nudge",
   });
   assert.match(again.stdout, /already imported/);
@@ -454,13 +456,13 @@ test("a bundled starter imports paused, and none skips", async (t) => {
 
   const missing = await inProcess(t, path, {
     dataDir,
-    startersDir: join(dataDir, "absent"),
+    starters: async () => [],
   });
   assert.equal(missing.code, 0, missing.stderr);
   assert.match(missing.stdout, /No bundled starters/);
   const unknown = await inProcess(t, path, {
     dataDir,
-    startersDir,
+    starters,
     starter: "nope",
   });
   assert.equal(unknown.code, 1);
@@ -468,9 +470,7 @@ test("a bundled starter imports paused, and none skips", async (t) => {
 
 test("a thread with the starter's name but no watch does not block the import", async (t) => {
   const path = await fakes(t, { claude: "in" });
-  const startersDir = await temp(t, "cab-starters-");
-  await writeFile(
-    join(startersDir, "nudge.md"),
+  const starters = bundled(
     "---\nname: PR nudge\nintervalMinutes: 30\n---\n\nCheck my open PRs.\n",
   );
   const dataDir = join(await temp(t), "data");
@@ -484,30 +484,98 @@ test("a thread with the starter's name but no watch does not block the import", 
   db.close();
   const run = await inProcess(t, path, {
     dataDir,
-    startersDir,
+    starters,
     starter: "nudge",
     input: Readable.from([password]),
   });
   assert.match(run.stdout, /Imported starter nudge/);
 });
 
-test("an installed macOS service is reported, not reinstalled", async (t) => {
-  const path = await fakes(t, { claude: "in" });
+test("an installed macOS service is reported and its own address is the sign-in address", async (t) => {
+  const path = await fakes(t, { claude: "in", tailscale: "in" });
   const dataDir = join(await temp(t), "data");
   await mkdir(join(dataDir, "service"), { recursive: true });
-  await writeFile(join(dataDir, "service", "launchagent.plist"), "<plist/>");
+  const plist = join(dataDir, "service", "launchagent.plist");
+  await writeFile(
+    plist,
+    launchAgentPlist({
+      label: "local.cab.assistant",
+      node: "/usr/bin/node",
+      cli: "/opt/cab/cli.js",
+      dataDir,
+      port: 9100,
+      origin: "https://other.example.net",
+      path: "/usr/bin",
+      stdout: "/tmp/out.log",
+      stderr: "/tmp/err.log",
+    }),
+  );
   const run = await inProcess(t, path, {
     dataDir,
     installService: true,
     platform: "darwin",
     input: Readable.from([password]),
-    startersDir: join(dataDir, "absent"),
+    starters: async () => [],
   });
   assert.equal(run.code, 0, run.stderr);
   assert.match(run.stdout, /Service already installed/);
   assert.ok(!/Run it yourself|install failed/.test(run.stdout));
+  // Tailscale would suggest box.tail1234.ts.net; the installed job runs under another origin.
+  assert.match(
+    run.stdout,
+    /^Sign in at https:\/\/other\.example\.net; http:\/\/127\.0\.0\.1:9100 is refused under this origin\.$/m,
+  );
+
+  await writeFile(plist, "<plist/>");
+  const unreadable = await inProcess(t, path, {
+    dataDir,
+    platform: "darwin",
+    starters: async () => [],
+  });
+  assert.match(
+    unreadable.stdout,
+    /Sign in at the address `cab-assistant service status` shows/,
+  );
+  assert.ok(!/Sign in at https/.test(unreadable.stdout));
 });
 
+test("init imports a real bundled starter paused", async (t) => {
+  const path = await fakes(t, { claude: "in" });
+  const dataDir = join(await temp(t), "data");
+  // No `starters` option: the package's own assistant/starters, through readStarters.
+  const run = await inProcess(t, path, {
+    dataDir,
+    starter: "pr-review-nudge",
+    input: Readable.from([password]),
+  });
+  assert.equal(run.code, 0, run.stderr);
+  assert.match(run.stdout, /Imported starter pr-review-nudge .*\(paused\)/);
+  assert.match(run.stdout, /^Requires: gh$/m);
+  const db = openDatabase(join(dataDir, "assistant.sqlite"));
+  t.after(() => db.close());
+  assert.deepEqual(
+    db
+      .prepare(
+        "SELECT w.state, t.title FROM watches w JOIN threads t ON t.id = w.homeThreadId",
+      )
+      .all()
+      .map((r) => [r.state, r.title]),
+    [["paused", "PR and review nudge"]],
+  );
+  const unknown = await inProcess(t, path, { dataDir, starter: "nope" });
+  assert.equal(unknown.code, 1);
+  assert.match(unknown.stderr, /pr-review-nudge/);
+});
+
+test("a loopback --origin is not called refused", async (t) => {
+  const path = await fakes(t, { claude: "in" });
+  const run = await init(t, {
+    path,
+    args: ["--port", "9002", "--origin", "http://127.0.0.1:9002"],
+  });
+  assert.equal(run.code, 0, run.stderr);
+  assert.match(run.stdout, /^Sign in at http:\/\/127\.0\.0\.1:9002\.$/m);
+});
 test("the service offer is skipped off macOS", async (t) => {
   const path = await fakes(t, { claude: "in" });
   const dataDir = join(await temp(t), "data");
@@ -516,7 +584,7 @@ test("the service offer is skipped off macOS", async (t) => {
     installService: true,
     platform: "linux",
     input: Readable.from([password]),
-    startersDir: join(dataDir, "absent"),
+    starters: async () => [],
   });
   assert.equal(run.code, 0, run.stderr);
   assert.match(run.stdout, /macOS only/);
@@ -551,7 +619,7 @@ test("an interactive init asks for the password twice and keeps it off the scree
     dataDir,
     interactive: true,
     input,
-    startersDir: join(dataDir, "absent"),
+    starters: async () => [],
     platform: "linux",
   });
   assert.equal(run.code, 0, run.stderr);

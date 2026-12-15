@@ -1,18 +1,8 @@
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { readFileSync, statSync } from "node:fs";
-import {
-  mkdir,
-  open,
-  readdir,
-  readFile,
-  rename,
-  rm,
-  stat,
-} from "node:fs/promises";
+import { mkdir, open, readFile, rename, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { Readable, Writable } from "node:stream";
-import { fileURLToPath } from "node:url";
 import { renderUnicodeCompact } from "uqr";
 import { PasswordAuth } from "./auth.js";
 import { CredentialStore } from "./credentials.js";
@@ -25,12 +15,8 @@ import {
 } from "./outside-client.js";
 import type { Agent } from "./runtime.js";
 import { configSchema } from "./service.js";
-import { serviceCommand } from "./service-install.js";
-import {
-  parseWatchFile,
-  WatchFileError,
-  watchFileLimit,
-} from "./watch-file.js";
+import { parseLaunchAgentPlist, serviceCommand } from "./service-install.js";
+import { parseWatchFile, readStarters } from "./watch-file.js";
 import { importWatch } from "./watches.js";
 
 type RuntimeName = Agent["runtime"];
@@ -57,8 +43,8 @@ export interface InitOptions {
   error: Writable;
   /** Runs `use` on the data directory's database. */
   database: <T>(use: (db: Database) => T) => Promise<T>;
-  /** Bundled starter watch files, `NAME.md` each; by default the package's `assistant/starters`. */
-  startersDir?: string;
+  /** The bundled starter watch files; by default the package's own. */
+  starters?: () => Promise<{ id: string; file: string }[]>;
   platform?: NodeJS.Platform;
 }
 
@@ -345,21 +331,6 @@ async function reachable(url: string): Promise<boolean> {
   }
 }
 
-const startersFolder = () =>
-  // dist/assistant/server/init.js sits three levels below the package root.
-  fileURLToPath(new URL("../../../assistant/starters", import.meta.url));
-
-async function listStarters(dir: string): Promise<string[]> {
-  try {
-    return (await readdir(dir))
-      .filter((f) => /^[A-Za-z0-9][A-Za-z0-9._-]*\.md$/.test(f))
-      .map((f) => f.slice(0, -3))
-      .sort();
-  } catch {
-    return [];
-  }
-}
-
 /** `cab-assistant init`: returns the exit code. */
 export async function runInit(options: InitOptions): Promise<number> {
   const out = (line = "") => options.output.write(`${line}\n`);
@@ -403,12 +374,15 @@ async function init(
     );
   const existing = current.config.agent;
 
-  const startersDir = options.startersDir ?? startersFolder();
-  const starters = await listStarters(startersDir);
-  if (options.starter && !starters.includes(options.starter))
+  // A package without readable starters still runs init.
+  const starters = await (
+    options.starters ?? (async () => (await readStarters()).starters)
+  )().catch(() => []);
+  const starterIds = starters.map((s) => s.id);
+  if (options.starter && !starterIds.includes(options.starter))
     return fail(
       starters.length
-        ? `No bundled starter ${options.starter}; available: ${starters.join(", ")}`
+        ? `No bundled starter ${options.starter}; available: ${starterIds.join(", ")}`
         : `No bundled starter ${options.starter}: there are no bundled starters`,
     );
 
@@ -552,15 +526,23 @@ async function init(
   // Service.
   const serve = `cab-assistant serve${port === 8788 ? "" : ` --port ${port}`}${origin ? ` --origin ${origin}` : ""}`;
   let installed = false;
+  // The plist `cab-assistant service install` writes; install refuses to run over it.
+  const plist =
+    platform === "darwin"
+      ? await readFile(
+          join(dataDir, "service", "launchagent.plist"),
+          "utf8",
+        ).catch(() => undefined)
+      : undefined;
+  let job: ReturnType<typeof parseLaunchAgentPlist> | undefined;
+  try {
+    job = plist === undefined ? undefined : parseLaunchAgentPlist(plist);
+  } catch {
+    // An unreadable plist leaves the sign-in address unknown.
+  }
   if (platform !== "darwin") {
     out(`Background service is macOS only. Run: ${serve}`);
-  } else if (
-    // The plist `cab-assistant service install` writes; install refuses to run over it.
-    await stat(join(dataDir, "service", "launchagent.plist")).then(
-      () => true,
-      () => false,
-    )
-  ) {
+  } else if (plist !== undefined) {
     out(
       "Service already installed for this data directory: see `cab-assistant service status`, or `service upgrade` to move it to this package.",
     );
@@ -598,15 +580,14 @@ async function init(
       options.starter ??
       (prompter
         ? await prompter
-            .choice("Import a starter watch?", ["none", ...starters], "none")
+            .choice("Import a starter watch?", ["none", ...starterIds], "none")
             .then((c) => (c === "none" ? undefined : c))
         : undefined);
     if (picked) {
       try {
-        const file = join(startersDir, `${picked}.md`);
-        if (statSync(file).size > watchFileLimit)
-          throw new WatchFileError("The file is too large");
-        const watch = parseWatchFile(readFileSync(file, "utf8"));
+        const watch = parseWatchFile(
+          starters.find((s) => s.id === picked)!.file,
+        );
         const result = await options.database((db) =>
           db
             .prepare(
@@ -630,11 +611,13 @@ async function init(
         );
       }
     } else
-      out(`Starters available: ${starters.join(", ")} (init --starter NAME).`);
+      out(
+        `Starters available: ${starterIds.join(", ")} (init --starter NAME).`,
+      );
   }
 
   // Sample decision.
-  const url = `http://127.0.0.1:${port}`;
+  const url = `http://127.0.0.1:${job?.port ?? port}`;
   if (await reachable(url)) {
     if (
       options.sample ||
@@ -658,11 +641,14 @@ async function init(
       `The service is not answering at ${url}. Once it runs, try a decision: cab-assistant credential issue --name me --scope read-write, then CAB_ASSISTANT_TOKEN=… cab-assistant ask "Is Today working?" --option "Yes=Nothing changes".`,
     );
 
-  out(
-    origin
-      ? `Sign in at ${origin}${viaTailscale ? " once the tailscale serve command above is running" : ""}; ${url} is refused under this origin.`
-      : `Sign in at ${url}.`,
-  );
+  // The address the service actually runs on: an installed service's own, never a recomputed one.
+  const signIn = plist === undefined ? (origin ?? url) : job?.origin;
+  if (!signIn)
+    out("Sign in at the address `cab-assistant service status` shows.");
+  else
+    out(
+      `Sign in at ${signIn}${viaTailscale && plist === undefined ? " once the tailscale serve command above is running" : ""}${signIn === url ? "" : `; ${url} is refused under this origin`}.`,
+    );
   return failed ? 1 : 0;
 }
 
