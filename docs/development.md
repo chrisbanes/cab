@@ -70,6 +70,8 @@ npm run assistant -- credential issue --data-dir DIR --name phone --scope read-w
 npm run assistant -- credential revoke --data-dir DIR --id ID
 npm run assistant -- watch import --data-dir DIR FILE [--active]   # see docs/watch-files.md
 npm run assistant -- watch export --data-dir DIR ID                # prints the watch file
+CAB_ASSISTANT_TOKEN=TOKEN npm run assistant -- ask "QUESTION" [--wait]  # see docs/ask.md
+CAB_ASSISTANT_TOKEN=TOKEN npm run assistant -- ask --wait --id ID       # resume waiting
 ```
 
 `--data-dir` defaults to `~/.cab-assistant`. It holds `assistant.sqlite`, `auth.json`

@@ -234,9 +234,9 @@ export async function createFixture(
         secrets: Object.fromEntries(values.map((v, i) => [`SECRET_${i}`, v])),
       }),
     configure: writeConfig,
-    async startWeb() {
+    async startWeb(port = 0) {
       const http = await AssistantHttp.start(fixture.service, {
-        port: 0,
+        port,
         webDir,
       });
       webs.push(http);

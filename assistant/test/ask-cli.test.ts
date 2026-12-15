@@ -1,0 +1,276 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { once } from "node:events";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { type TestContext, test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
+import {
+  type AssistantDecision,
+  assistantDecisionResponseSchema,
+  assistantTodayResponseSchema,
+} from "../server/contracts.js";
+import { createFixture, sessionClient, until } from "./fixtures.js";
+
+const cli = fileURLToPath(new URL("../server/cli.js", import.meta.url));
+const api = "/api/assistant/v1";
+
+async function started(t: TestContext) {
+  const fixture = await createFixture(t);
+  const web = await fixture.startWeb();
+  const { token } = fixture.service.credentials.issue({
+    name: "Build bot",
+    scope: "read-write",
+  });
+  /**
+   * Runs `cab-assistant ask` against the web server. Every run's output is checked for the
+   * credential, whatever the outcome.
+   */
+  const ask = async (
+    args: string[],
+    {
+      env = { CAB_ASSISTANT_TOKEN: token },
+      secret = token,
+    }: { env?: Record<string, string>; secret?: string } = {},
+  ) => {
+    const {
+      CAB_ASSISTANT_TOKEN: _t,
+      CAB_ASSISTANT_URL: _u,
+      ...rest
+    } = process.env;
+    const child = spawn(
+      process.execPath,
+      [cli, "ask", ...args, "--url", web.origin],
+      { env: { ...rest, ...env } },
+    );
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", (chunk) => {
+      stdout += chunk;
+    });
+    child.stderr.on("data", (chunk) => {
+      stderr += chunk;
+    });
+    const [code] = (await once(child, "close")) as [number];
+    assert.ok(!stdout.includes(secret), "the credential is in stdout");
+    assert.ok(!stderr.includes(secret), "the credential is in stderr");
+    return { code, stdout, stderr };
+  };
+  return { fixture, web, token, ask };
+}
+
+const decisionOf = (stdout: string) =>
+  assistantDecisionResponseSchema.parse(JSON.parse(stdout)).decision;
+
+/** The open decision Today shows for `question`, once the CLI has asked it. */
+async function inToday(
+  operator: Awaited<ReturnType<typeof sessionClient>>,
+  question: string,
+): Promise<AssistantDecision> {
+  let found: AssistantDecision | undefined;
+  await until(async () => {
+    const today = assistantTodayResponseSchema.parse(
+      await (await operator.get(`${api}/today`)).json(),
+    );
+    found = today.decisions.find(
+      (d) =>
+        d.question === question || d.form?.questions[0]?.label === question,
+    );
+    return found !== undefined;
+  });
+  return found!;
+}
+
+test("ask records a decision in Today and prints it", async (t) => {
+  const { ask } = await started(t);
+  const deadline = new Date(Date.now() + 24 * 60 * 60_000).toISOString();
+  const shipped = await ask([
+    "Ship the release tonight?",
+    "--context",
+    "All checks passed.",
+    "--option",
+    "Ship=Publishes 4.2 to every user tonight",
+    "--option",
+    "Hold=Keeps 4.1 until Monday",
+    "--recommended",
+    "Ship",
+    "--deadline",
+    deadline,
+    "--preparation-minutes",
+    "30",
+    "--subject",
+    "Release 4.2",
+  ]);
+  assert.equal(shipped.code, 0, shipped.stderr);
+  const decision = decisionOf(shipped.stdout);
+  assert.equal(decision.status, "open");
+  assert.equal(decision.outside?.name, "Build bot");
+  assert.equal(decision.deadline, Date.parse(deadline));
+  assert.equal(decision.preparationMinutes, 30);
+  assert.deepEqual(decision.form, {
+    version: 1,
+    questions: [
+      {
+        id: "answer",
+        kind: "single-choice",
+        label: "Ship the release tonight?",
+        description: "All checks passed.",
+        required: true,
+        customAllowed: false,
+        options: [
+          {
+            id: "Ship",
+            label: "Ship",
+            description: "Publishes 4.2 to every user tonight",
+          },
+          { id: "Hold", label: "Hold", description: "Keeps 4.1 until Monday" },
+        ],
+        recommended: ["Ship"],
+      },
+    ],
+  });
+
+  // The same subject groups the next decision in the same thread.
+  const next = await ask(["Tag the release?", "--subject", "Release 4.2"]);
+  assert.equal(next.code, 0, next.stderr);
+  const tagged = decisionOf(next.stdout);
+  assert.equal(tagged.question, "Tag the release?");
+  assert.equal(tagged.threadId, decision.threadId);
+});
+
+test("asking again with the same command id records the decision once", async (t) => {
+  const { fixture, ask } = await started(t);
+  const commandId = randomUUID();
+  const first = await ask(["Renew the domain?", "--command-id", commandId]);
+  const again = await ask(["Renew the domain?", "--command-id", commandId]);
+  assert.equal(first.code, 0, first.stderr);
+  assert.equal(again.code, 0, again.stderr);
+  assert.equal(decisionOf(again.stdout).id, decisionOf(first.stdout).id);
+  assert.deepEqual(
+    { ...fixture.db.prepare("SELECT COUNT(*) AS n FROM outside_tasks").get() },
+    { n: 1 },
+  );
+});
+
+test("ask --wait prints the answer once the operator answers", async (t) => {
+  const { web, ask } = await started(t);
+  const operator = await sessionClient(web);
+  const waiting = ask([
+    "Approve the invoice?",
+    "--option",
+    "Approve=Pays it today",
+    "--option",
+    "Reject=Returns it to the supplier",
+    "--wait",
+  ]);
+  const decision = await inToday(operator, "Approve the invoice?");
+  const answered = await operator.post(
+    `${api}/decisions/${decision.id}/answer`,
+    {
+      commandId: randomUUID(),
+      expectedRevision: decision.revision,
+      answers: { answer: { optionIds: ["Approve"], text: "" } },
+    },
+  );
+  assert.equal(answered.status, 200);
+  const done = await waiting;
+  assert.equal(done.code, 0, done.stderr);
+  const read = decisionOf(done.stdout);
+  assert.equal(read.status, "answered");
+  assert.deepEqual(read.answers, {
+    answer: { optionIds: ["Approve"], text: "" },
+  });
+});
+
+test("ask --wait exits 3 when the operator dismisses the decision", async (t) => {
+  const { web, ask } = await started(t);
+  const operator = await sessionClient(web);
+  const waiting = ask(["Book the venue?", "--wait"]);
+  const decision = await inToday(operator, "Book the venue?");
+  const dismissed = await operator.post(
+    `${api}/decisions/${decision.id}/dismiss`,
+    { commandId: randomUUID(), expectedRevision: decision.revision },
+  );
+  assert.equal(dismissed.status, 200);
+  const done = await waiting;
+  assert.equal(done.code, 3, done.stderr);
+  assert.equal(decisionOf(done.stdout).status, "dismissed");
+});
+
+test("ask --wait exits 4 with the open decision when the timeout passes", async (t) => {
+  const { ask } = await started(t);
+  const done = await ask(["Order more stock?", "--wait", "--timeout", "1"]);
+  assert.equal(done.code, 4, done.stderr);
+  const decision = decisionOf(done.stdout);
+  assert.equal(decision.status, "open");
+  assert.match(done.stderr, new RegExp(`--wait --id ${decision.id}`));
+});
+
+test("ask --wait --id keeps waiting while the assistant restarts", async (t) => {
+  const { fixture, web, ask } = await started(t);
+  const asked = await ask(["Rotate the keys?"]);
+  assert.equal(asked.code, 0, asked.stderr);
+  const decision = decisionOf(asked.stdout);
+  const port = Number(new URL(web.origin).port);
+
+  await web.close();
+  const waiting = ask(["--wait", "--id", decision.id, "--timeout", "60"]);
+  // Let the waiting CLI find the assistant down at least once.
+  await delay(2500);
+  const restarted = await fixture.startWeb(port);
+  const operator = await sessionClient(restarted);
+  const answered = await operator.post(
+    `${api}/decisions/${decision.id}/answer`,
+    {
+      commandId: randomUUID(),
+      expectedRevision: decision.revision,
+      answers: { answer: { optionIds: [], text: "Rotate them" } },
+    },
+  );
+  assert.equal(answered.status, 200);
+  const done = await waiting;
+  assert.equal(done.code, 0, done.stderr);
+  assert.equal(decisionOf(done.stdout).status, "answered");
+});
+
+test("ask refuses bad usage with 2 and a refused credential with 1", async (t) => {
+  const { token, ask } = await started(t);
+  const usage = [
+    ["Ship it?", "--recommended", "Ship"],
+    ["Ship it?", "--timeout", "5"],
+    ["Ship it?", "--option", "Ship"],
+    ["Ship it?", "--wait", "--id", randomUUID()],
+    ["--id", randomUUID()],
+    // No option takes the credential; refusing one does not echo its value.
+    ["Ship it?", "--token", token],
+    ["Ship it?", `--token=${token}`],
+  ];
+  for (const args of usage) {
+    const result = await ask(args);
+    assert.equal(result.code, 2, `${args.join(" ")}: ${result.stderr}`);
+    assert.equal(result.stdout, "");
+  }
+
+  const none = await ask(["Ship it?"], { env: {} });
+  assert.equal(none.code, 2);
+  assert.match(none.stderr, /CAB_ASSISTANT_TOKEN/);
+
+  const wrong = `cab_${randomUUID()}`;
+  const refused = await ask(["Ship it?"], {
+    env: { CAB_ASSISTANT_TOKEN: wrong },
+    secret: wrong,
+  });
+  assert.equal(refused.code, 1);
+  assert.match(refused.stderr, /credential-invalid/);
+
+  const dir = await mkdtemp(join(tmpdir(), "cab-ask-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = join(dir, "token");
+  await writeFile(file, `${token}\n`, { mode: 0o600 });
+  const fromFile = await ask(["Ship it?", "--token-file", file], { env: {} });
+  assert.equal(fromFile.code, 0, fromFile.stderr);
+  assert.equal(decisionOf(fromFile.stdout).question, "Ship it?");
+});
