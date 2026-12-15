@@ -16,10 +16,12 @@ import {
   stat,
   writeFile,
 } from "node:fs/promises";
+import { createServer } from "node:net";
 import { homedir } from "node:os";
 import { basename, dirname, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
+import { canonicalLoopbackOrigin } from "./auth.js";
 import { acquire } from "./service.js";
 
 export interface LaunchctlResult {
@@ -210,7 +212,7 @@ class ServiceCommand {
     return pid ? { loaded: true, pid: Number(pid) } : { loaded: true };
   }
 
-  async installed(): Promise<{ job: LaunchJob; text: string } | undefined> {
+  async installed(): Promise<LaunchJob | undefined> {
     let text: string;
     try {
       text = await readFile(this.plistFile, "utf8");
@@ -228,7 +230,7 @@ class ServiceCommand {
       throw new Error(
         `${this.activationFile(job.label)} is not the plist this data directory installed; remove or rename one of the two jobs first`,
       );
-    return { job, text };
+    return job;
   }
 
   /** Copies the package and Node into a new version directory, whole or not at all. */
@@ -248,7 +250,10 @@ class ServiceCommand {
       version: string;
       dependencies?: Record<string, string>;
     };
-    if (!/^[0-9A-Za-z.+-]+$/.test(pkg.version))
+    if (
+      typeof pkg.version !== "string" ||
+      !/^[0-9A-Za-z.+-]+$/.test(pkg.version)
+    )
       throw new Error(`${root} has an invalid version ${pkg.version}`);
     for (const name of Object.keys(pkg.dependencies ?? {}))
       await access(join(root, "node_modules", name, "package.json")).catch(
@@ -292,17 +297,19 @@ class ServiceCommand {
     }
   }
 
-  job(version: string, from: Partial<LaunchJob>): LaunchJob {
+  job(
+    version: string,
+    { label, port, origin }: Pick<LaunchJob, "label" | "port" | "origin">,
+  ): LaunchJob {
     const dir = join(this.versionsDir, version);
     const logs = join(this.options.dataDir, "logs");
-    const port = from.port ?? this.options.port ?? 8788;
     return {
-      label: from.label ?? this.options.label ?? defaultLabel,
+      label,
       node: join(dir, "node"),
       cli: join(dir, "package", "dist", "assistant", "server", "cli.js"),
       dataDir: this.options.dataDir,
       port,
-      origin: from.origin ?? this.options.origin ?? `http://127.0.0.1:${port}`,
+      origin,
       path: this.options.path ?? process.env.PATH ?? "/usr/bin:/bin",
       stdout: join(logs, "service.out.log"),
       stderr: join(logs, "service.err.log"),
@@ -310,12 +317,31 @@ class ServiceCommand {
   }
 
   /** Writes the data directory's plist, then the activation copy, each by rename. */
-  async writePlists(job: LaunchJob): Promise<string> {
+  async writePlists(job: LaunchJob): Promise<void> {
     const text = launchAgentPlist(job);
     await writeAtomic(this.plistFile, text);
     await mkdir(dirname(this.activationFile(job.label)), { recursive: true });
     await writeAtomic(this.activationFile(job.label), text);
-    return text;
+  }
+
+  /** Whether something holds the data directory's service lock. */
+  serviceLockHeld(): boolean {
+    try {
+      acquire(join(this.options.dataDir, "service.lock")).close();
+      return false;
+    } catch {
+      return true;
+    }
+  }
+
+  /** Refuses to start a job that could not serve, or whose readiness another server would fake. */
+  async assertFree(port: number): Promise<void> {
+    if (this.serviceLockHeld())
+      throw new Error(
+        `Another cab-assistant is serving ${this.options.dataDir}: stop it first`,
+      );
+    if (!(await portFree(port)))
+      throw new Error(`Port ${port} is in use: stop what listens on it first`);
   }
 
   /** Starts the job and waits for it to serve; returns a diagnostic when it does not. */
@@ -336,14 +362,19 @@ class ServiceCommand {
     const timeout = this.options.readyTimeoutMs ?? 60_000;
     const deadline = Date.now() + timeout;
     while (Date.now() < deadline) {
-      if ((await this.inspect(job.label)).pid !== undefined) {
+      const { pid } = await this.inspect(job.label);
+      if (pid !== undefined) {
         const response = await fetch(
           `http://127.0.0.1:${job.port}/api/session`,
           { signal: AbortSignal.timeout(2000) },
         ).catch(() => undefined);
+        // Ready only if the job outlived the answer and holds the lock: a job that lost the
+        // lock or the port to another server exits, and must not pass on that server's answer.
         if (
           response?.status === 200 &&
-          response.headers.get("content-type")?.includes("application/json")
+          response.headers.get("content-type")?.includes("application/json") &&
+          (await this.inspect(job.label)).pid === pid &&
+          this.serviceLockHeld()
         )
           return undefined;
       }
@@ -363,13 +394,12 @@ class ServiceCommand {
     await this.launchctl(["bootout", this.target(label)]);
     const deadline = Date.now() + (this.options.stopTimeoutMs ?? 30_000);
     for (;;) {
-      if (!(await this.inspect(label)).loaded && !(pid && alive(pid)))
-        try {
-          acquire(join(this.options.dataDir, "service.lock")).close();
-          return true;
-        } catch {
-          // Still held: keep waiting.
-        }
+      if (
+        !(await this.inspect(label)).loaded &&
+        !(pid && alive(pid)) &&
+        !this.serviceLockHeld()
+      )
+        return true;
       if (Date.now() > deadline) return false;
       await delay(200);
     }
@@ -391,8 +421,14 @@ class ServiceCommand {
     if (!Number.isInteger(port) || port < 1 || port > 65_535)
       throw new Error(`Invalid port ${this.options.port}`);
     const origin = this.options.origin ?? `http://127.0.0.1:${port}`;
-    if (!/^https?:$/.test(URL.parse(origin)?.protocol ?? ""))
-      throw new Error(`Invalid origin ${origin}`);
+    let canonical: URL | undefined;
+    try {
+      canonical = canonicalLoopbackOrigin(origin);
+    } catch {}
+    if (!canonical)
+      throw new Error(
+        `Invalid origin ${origin}: use http://127.0.0.1:<port> or an https:// origin with no path`,
+      );
     if (await this.installed())
       throw new Error(
         `A service is already installed for ${this.options.dataDir}: use upgrade, or uninstall first`,
@@ -401,10 +437,16 @@ class ServiceCommand {
       throw new Error(`${this.activationFile(label)} already exists`);
     if ((await this.inspect(label)).loaded)
       throw new Error(`launchd already has ${label} loaded`);
+    await this.assertFree(port);
     const version = await this.stage();
     const job = this.job(version, { label, port, origin });
-    await this.writePlists(job);
-    const failure = await this.start(job);
+    let failure: string | undefined;
+    try {
+      await this.writePlists(job);
+      failure = await this.start(job);
+    } catch (error) {
+      failure = (error as Error).message;
+    }
     if (failure === undefined) {
       await rm(this.failureFile, { force: true });
       this.print(`Installed ${label} serving ${origin}`);
@@ -424,18 +466,18 @@ class ServiceCommand {
         `Install failed and the service could not be confirmed stopped; run cab-assistant service uninstall: ${failure}`,
       );
     }
+    // The plist goes last, so a crash part-way leaves it for uninstall to find.
     await rm(this.activationFile(label), { force: true });
-    await rm(this.plistFile, { force: true });
     await rm(join(this.versionsDir, version), { recursive: true, force: true });
+    await rm(this.plistFile, { force: true });
     throw new Error(`Install failed and was undone: ${failure}`);
   }
 
   async status(): Promise<void> {
-    const found = await this.installed();
+    const job = await this.installed();
     const failure = await readFile(this.failureFile, "utf8").catch(() => "");
-    if (!found) this.print("Installed: no");
+    if (!job) this.print("Installed: no");
     else {
-      const { job } = found;
       const state = await this.inspect(job.label);
       const version = await readFile(
         join(dirname(job.cli), "../../../package.json"),
@@ -457,27 +499,39 @@ class ServiceCommand {
   }
 
   async upgrade(): Promise<void> {
-    const found = await this.installed();
-    if (!found)
+    const old = await this.installed();
+    if (!old)
       throw new Error(
         `No service is installed for ${this.options.dataDir}: run cab-assistant service install`,
       );
-    const old = found.job;
     // Staging happens while the old version still runs, so a failed copy changes nothing.
     const version = await this.stage();
     const job = this.job(version, old);
-    const stopped = async (stage: string, cause = "") => {
-      const confirmed = await this.stop(old.label);
-      await rm(this.activationFile(old.label), { force: true });
+    const activation = this.activationFile(old.label);
+    const failed = async (stage: string, confirmed: boolean, cause = "") => {
+      const removed = await rm(activation, { force: true }).then(
+        () => true,
+        () => false,
+      );
       await this.fail(
-        `Upgrade to ${version} failed while ${stage}; the service is ${confirmed ? "stopped" : "not confirmed stopped"} and will not start at login. Run cab-assistant service upgrade again once the cause is fixed.${cause && `\n${cause}`}`,
+        `Upgrade to ${version} failed while ${stage}; the service is ${confirmed ? "stopped" : "not confirmed stopped"} and ${removed ? "will not start at login" : `${activation} could not be removed, so login starts the version it names`}. Run cab-assistant service upgrade again once the cause is fixed.${cause && `\n${cause}`}`,
       );
     };
     if (!(await this.stop(old.label)))
-      await stopped("stopping the running version");
-    await this.writePlists(job);
-    const failure = await this.start(job);
-    if (failure !== undefined) await stopped("starting it", failure);
+      await failed("stopping the running version", false);
+    // From here every state has no activation or one matching the data directory's plist,
+    // whose version is fully staged; any failure leaves the job stopped.
+    let failure: string | undefined;
+    try {
+      await rm(activation, { force: true });
+      await this.assertFree(job.port);
+      await this.writePlists(job);
+      failure = await this.start(job);
+    } catch (error) {
+      failure = (error as Error).message;
+    }
+    if (failure !== undefined)
+      await failed("starting it", await this.stop(old.label), failure);
     await rm(this.failureFile, { force: true });
     for (const name of await readdir(this.versionsDir))
       if (name !== version)
@@ -491,18 +545,20 @@ class ServiceCommand {
   async uninstall(): Promise<void> {
     const found = await this.installed();
     if (!found) {
+      // Sweep staged copies an interrupted install left without a plist.
+      await rm(this.versionsDir, { recursive: true, force: true });
       this.print(`No service is installed for ${this.options.dataDir}`);
       return;
     }
-    const { label } = found.job;
+    const { label } = found;
     if (!(await this.stop(label)))
       throw new Error(
         `${label} could not be confirmed stopped, so nothing was removed; stop it, then run uninstall again`,
       );
     await rm(this.activationFile(label), { force: true });
-    await rm(this.plistFile, { force: true });
     await rm(this.failureFile, { force: true });
     await rm(this.versionsDir, { recursive: true, force: true });
+    await rm(this.plistFile, { force: true });
     this.print(
       `Uninstalled ${label}; the data directory, password, snapshots and logs are kept`,
     );
@@ -511,8 +567,21 @@ class ServiceCommand {
 
 async function writeAtomic(file: string, text: string): Promise<void> {
   const temp = `${file}.${randomUUID()}.tmp`;
-  await writeFile(temp, text, { mode: 0o600 });
-  await rename(temp, file);
+  try {
+    await writeFile(temp, text, { mode: 0o600 });
+    await rename(temp, file);
+  } catch (error) {
+    await rm(temp, { force: true });
+    throw error;
+  }
+}
+
+async function portFree(port: number): Promise<boolean> {
+  const server = createServer();
+  return new Promise((done) => {
+    server.once("error", () => done(false));
+    server.listen(port, "127.0.0.1", () => server.close(() => done(true)));
+  });
 }
 
 function alive(pid: number): boolean {
@@ -549,7 +618,7 @@ export async function serviceCommand(
 ): Promise<number> {
   if ((options.platform ?? process.platform) !== "darwin") {
     console.error(
-      "cab-assistant service runs on macOS only; a Linux systemd user unit is planned (#2102 slice C)",
+      "cab-assistant service runs on macOS only; a Linux systemd user unit is planned",
     );
     return 2;
   }
@@ -559,7 +628,18 @@ export async function serviceCommand(
     );
     return 2;
   }
+  if (!serviceActions.includes(action)) {
+    console.error(`Unknown service command ${action}`);
+    return 2;
+  }
   const command = new ServiceCommand(options);
+  if (
+    action === "status" &&
+    !(await stat(command.serviceDir).catch(() => undefined))
+  ) {
+    command.print("Installed: no");
+    return 0;
+  }
   await mkdir(command.serviceDir, { recursive: true, mode: 0o700 });
   const lock = acquire(
     join(command.serviceDir, "command.lock"),

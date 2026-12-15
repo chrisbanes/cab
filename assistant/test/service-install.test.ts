@@ -42,7 +42,15 @@ const exists = (path: string) =>
   );
 
 /** Writes a build of the fixture package: it serves `/api/session` and holds `service.lock`, or exits. */
-async function writeBuild(root: string, version: string, fails = false) {
+/**
+ * Writes a build of the fixture package. It serves `/api/session` and holds `service.lock`;
+ * `fails` exits at start instead, and `lockless` serves without taking the lock.
+ */
+async function writeBuild(
+  root: string,
+  version: string,
+  mode?: "fails" | "lockless",
+) {
   await writeFile(
     join(root, "package.json"),
     JSON.stringify({
@@ -59,12 +67,15 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 const args = process.argv.slice(2);
 const get = (name) => args[args.indexOf(name) + 1];
-if (${fails}) {
+if (${mode === "fails"}) {
   console.error("fixture ${version} refuses to start");
   process.exit(1);
 }
-const lock = new DatabaseSync(join(get("--data-dir"), "service.lock"));
-lock.exec("PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE");
+if (${mode !== "lockless"}) {
+  const lock = new DatabaseSync(join(get("--data-dir"), "service.lock"));
+  lock.exec("PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE");
+  globalThis.lock = lock;
+}
 const server = createServer((request, response) => {
   response.setHeader("content-type", "application/json");
   response.end(JSON.stringify({ version: ${JSON.stringify(version)} }));
@@ -384,7 +395,7 @@ test("upgrade stages first, starts the new version only once the old one is gone
 test("a failed upgrade leaves the job stopped with a diagnostic, and upgrading again recovers", async (t) => {
   const s = await setup(t);
   assert.equal(await s.install(), 0);
-  await writeBuild(s.packageRoot, "2.0.0", true);
+  await writeBuild(s.packageRoot, "2.0.0", "fails");
   await assert.rejects(
     s.run("upgrade"),
     /Upgrade to 2\.0\.0-\S+ failed while starting it/,
@@ -414,8 +425,24 @@ test("an unconfirmed stop starts nothing on upgrade and deletes nothing on unins
   assert.equal(await s.install(), 0);
   const child = s.fake.jobs.get(label)!;
   s.fake.ignoreBootout = true;
+  const before = (await readdir(s.versionsDir)).sort();
+  await assert.rejects(
+    s.run("uninstall"),
+    /could not be confirmed stopped, so nothing was removed/,
+  );
+  for (const kept of [s.activation, s.plistFile])
+    assert.ok(await exists(kept), `${kept} was removed`);
+  assert.deepEqual((await readdir(s.versionsDir)).sort(), before);
+  assert.equal(await s.serving(), "1.0.0");
+
   await writeBuild(s.packageRoot, "2.0.0");
+  const calls = s.fake.calls.length;
   await assert.rejects(s.run("upgrade"), /not confirmed stopped/);
+  // One stop attempt, not a second wait after it failed.
+  assert.deepEqual(
+    s.fake.calls.slice(calls).filter((call) => call[0] === "bootout").length,
+    1,
+  );
   assert.equal(
     s.fake.calls.filter((call) => call[0] === "bootstrap").length,
     1,
@@ -429,14 +456,62 @@ test("an unconfirmed stop starts nothing on upgrade and deletes nothing on unins
     ),
     true,
   );
+});
 
-  const before = (await readdir(s.versionsDir)).sort();
+test("install refuses while another service holds the data directory or the port, and readiness is the job's own", async (t) => {
+  const s = await setup(t);
+  await mkdir(s.dataDir, { recursive: true });
+  const held = acquire(join(s.dataDir, "service.lock"));
+  await assert.rejects(s.install(), /Another cab-assistant is serving/);
+  held.close();
+  const other = createServer().listen(s.port, "127.0.0.1");
+  await new Promise((done) => other.once("listening", done));
+  await assert.rejects(s.install(), /Port \d+ is in use/);
+  await new Promise((done) => other.close(done));
+  assert.ok(!(await exists(s.plistFile)));
+
+  // A job that answers without holding the data directory's lock is not the service.
+  await writeBuild(s.packageRoot, "1.0.0", "lockless");
+  await assert.rejects(s.install(), /Install failed and was undone/);
+  assert.ok(!s.fake.jobs.has(label));
+});
+
+test("an upgrade that cannot change the activation plist leaves the job stopped and the install consistent", async (t) => {
+  if (process.getuid?.() === 0)
+    return t.skip("root ignores directory permissions");
+  const s = await setup(t);
+  assert.equal(await s.install(), 0);
+  const installed = await readFile(s.plistFile, "utf8");
+  await writeBuild(s.packageRoot, "2.0.0");
+  const agentsDir = join(s.activation, "..");
+  await chmod(agentsDir, 0o500);
+  t.after(() => chmod(agentsDir, 0o700).catch(() => {}));
   await assert.rejects(
-    s.run("uninstall"),
-    /could not be confirmed stopped, so nothing was removed/,
+    s.run("upgrade"),
+    /failed while starting it; the service is stopped and .* could not be removed/,
   );
-  assert.ok(await exists(s.plistFile));
-  assert.deepEqual((await readdir(s.versionsDir)).sort(), before);
+  assert.ok(!s.fake.jobs.has(label));
+  assert.ok(await exists(s.failureFile));
+  assert.equal(await readFile(s.plistFile, "utf8"), installed);
+  assert.equal(await readFile(s.activation, "utf8"), installed);
+  assert.match(await s.status(), /Running: no/);
+
+  await chmod(agentsDir, 0o700);
+  assert.equal(await s.run("upgrade"), 0);
+  assert.equal(await s.serving(), "2.0.0");
+  assert.ok(!(await exists(s.failureFile)));
+});
+
+test("a command refuses an activation plist that another job wrote", async (t) => {
+  const s = await setup(t);
+  assert.equal(await s.install(), 0);
+  await writeFile(s.activation, "another job's plist");
+  for (const action of ["status", "upgrade", "uninstall"])
+    await assert.rejects(
+      s.run(action),
+      /is not the plist this data directory installed/,
+    );
+  assert.equal(await s.serving(), "1.0.0");
 });
 
 test("install refuses an existing install or a loaded label, and a failed install leaves nothing", async (t) => {
@@ -457,7 +532,7 @@ test("install refuses an existing install or a loaded label, and a failed instal
   await assert.rejects(s.install(), /already exists/);
   await rm(s.activation);
 
-  await writeBuild(s.packageRoot, "1.0.0", true);
+  await writeBuild(s.packageRoot, "1.0.0", "fails");
   await assert.rejects(
     s.install(),
     /Install failed and was undone: .*refuses to start/s,
@@ -466,6 +541,11 @@ test("install refuses an existing install or a loaded label, and a failed instal
   for (const gone of [s.activation, s.plistFile])
     assert.ok(!(await exists(gone)), `${gone} remains`);
   assert.deepEqual(await readdir(s.versionsDir), []);
+
+  // Uninstall sweeps staged copies an interrupted install left without a plist.
+  await mkdir(join(s.versionsDir, "1.0.0-interrupted"));
+  assert.equal(await s.run("uninstall"), 0);
+  assert.ok(!(await exists(s.versionsDir)));
 });
 
 test("service commands refuse other platforms and root", async (t) => {

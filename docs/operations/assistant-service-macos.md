@@ -12,26 +12,33 @@ change the running service until you run `upgrade`.
 
 ## Commands
 
-Install the package with npm (`npm i -g @chrisbanes/cab`), then run the commands from
-that install. A source checkout is refused: it holds development dependencies and can
-change under the service. Every command takes `--data-dir DIR` (default
+Install the package with npm, then run the commands from that install. The package is not
+published to the npm registry yet, so install it from a tarball: in a checkout, run
+`npm ci`, `npm run build` and `npm pack`, then `npm i -g ./chrisbanes-cab-<version>.tgz`.
+A source checkout itself is refused: it holds development dependencies and can change
+under the service. Every command takes `--data-dir DIR` (default
 `~/.cab-assistant`) and acts only on the service installed for that directory.
 
 ```sh
 cab-assistant password                 # set the sign-in password, read from stdin
 cab-assistant service install          # http://127.0.0.1:8788, label local.cab.assistant
 cab-assistant service status
-cab-assistant service upgrade          # after npm i -g @chrisbanes/cab@<version>
+cab-assistant service upgrade          # after npm i -g of the new tarball
 cab-assistant service uninstall
 ```
 
 - **install** `[--port N] [--origin URL] [--label LABEL]` stages the package, writes the
   LaunchAgent, loads it and waits up to 60 seconds for `/api/session` to answer. It
   refuses when a service is already installed for the data directory, the activation
-  plist already exists, or launchd already has the label loaded. A failed install is
-  undone (the job unloaded, its plists and staged copy removed) and prints the service's
-  error output. `--origin` is the public origin when served behind an HTTPS proxy; it
-  defaults to `http://127.0.0.1:<port>`. These options apply to install only: the other
+  plist already exists, launchd already has the label loaded, another `cab-assistant`
+  serves the data directory, or something listens on the port. It counts the service as
+  ready only when the job is still running after `/api/session` answers and the data
+  directory's `service.lock` is held. A failed install is undone (the job unloaded, its
+  plists and staged copy removed) and prints the service's error output; if the job
+  cannot be confirmed stopped, install keeps its plist and staged copy, writes
+  `service/last-failure.txt`, and `uninstall` cleans up. `--origin` is the public origin
+  when served behind an HTTPS proxy; it defaults to `http://127.0.0.1:<port>`, and
+  install refuses an origin `serve` would refuse. These options apply to install only: the other
   commands read them from the installed plist. To change them, uninstall and install
   again.
 - **status** reports whether the service is installed, whether it starts at login, whether
@@ -45,7 +52,8 @@ cab-assistant service uninstall
   deletes every other staged version.
 - **uninstall** stops the service and removes the LaunchAgent and the staged versions. It
   keeps `assistant.sqlite`, `auth.json`, `config.json`, the push keys, `snapshots/` and
-  `logs/`. If the service cannot be confirmed stopped, it removes nothing.
+  `logs/`. If the service cannot be confirmed stopped, it removes nothing. With no service
+  installed, it removes any staged copies an interrupted install left behind.
 
 Only one service command runs at a time for a data directory; a second refuses while
 another holds `service/command.lock`.
@@ -58,7 +66,7 @@ In the data directory:
 |---|---|
 | `service/launchagent.plist` | The installed LaunchAgent: label, port, origin and the staged version it runs. |
 | `service/versions/<version>-<UTC time>/` | A staged copy: `node` and `package/`. |
-| `service/last-failure.txt` | The last failed install or upgrade, shown by `status`; removed by the next success. |
+| `service/last-failure.txt` | The last failed upgrade, or an install whose job could not be confirmed stopped, shown by `status`; removed by the next success. |
 | `logs/service.out.log`, `logs/service.err.log` | The service's output. Never rotated or removed by cab. |
 
 `~/Library/LaunchAgents/<label>.plist` is the activation copy launchd loads at login. A
@@ -71,18 +79,21 @@ Secrets stay in `config.json`; none is passed in the plist or on the command lin
 
 ## When an upgrade fails
 
-If the new version fails to start, the upgrade leaves the service stopped: it unloads
-the job, removes the activation plist so login does not start it, keeps the data
+If anything fails after the old version is stopped (the port is taken, a plist cannot be
+written, or the new version does not start), the upgrade leaves the service stopped: it
+unloads the job, removes the activation plist so login does not start it, keeps the data
 directory's plist and every staged version, and writes the cause and the service's error
-output to `service/last-failure.txt`. `status` shows it. If the old version cannot be
-confirmed stopped, the upgrade starts nothing, removes the activation plist and records
-the failure the same way; `status` shows whether it still runs. Fix the cause and run
+output to `service/last-failure.txt`. `status` shows it. If the activation plist cannot be
+removed, the message says so; it still matches the data directory's plist, and login
+starts the version that plist names. If the old version cannot be confirmed stopped, the upgrade starts
+nothing, removes the activation plist and records the failure the same way; `status`
+shows whether it still runs. Fix the cause and run
 `cab-assistant service upgrade` again.
 
 To go back to an earlier version instead: the staged copy of the old version is deleted
 by each successful upgrade, so it cannot be restarted in place.
 
-1. `npm i -g @chrisbanes/cab@<old version>`.
+1. `npm i -g` the old version's tarball.
 2. If the newer version migrated the database, restore the snapshot it took, following
    the restore steps in [Storage](../design/assistant-api.md#storage). An older build
    refuses a database newer than it understands, so it will not start on the migrated
