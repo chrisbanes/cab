@@ -24,7 +24,15 @@ import { Watches } from "./watches.js";
  * and their values are redacted from everything the assistant shows. `wiki` is a directory every
  * run may read in place, never change. `attention.checkIntervalMinutes` is how often the operator
  * routinely checks cab: a decision whose deadline would pass before then alerts them.
+ * `network.allowedDomains` are the hosts a run may reach; none when empty or missing.
  */
+/**
+ * An exact lowercase host name: dot-separated letter-digit-hyphen labels, at least two, the last
+ * not all digits. No scheme, path, port, wildcard, IP address, `localhost` or trailing dot.
+ */
+const hostName =
+  /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?=[a-z0-9-]*[a-z-])[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+
 export const configSchema = z
   .object({
     agent: agentSchema.optional(),
@@ -38,6 +46,24 @@ export const configSchema = z
       .record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/), z.string())
       .optional(),
     wiki: z.string().min(1).max(4096).refine(isAbsolute).optional(),
+    network: z
+      .object({
+        allowedDomains: z
+          .array(
+            z
+              .string()
+              // The WHATWG check refuses what a URL reads as another host, such as `0x7f.0x1`.
+              .refine(
+                (h) =>
+                  hostName.test(h) && URL.parse(`https://${h}`)?.hostname === h,
+                { error: "is not a host name" },
+              ),
+          )
+          .max(100)
+          .optional(),
+      })
+      .strict()
+      .optional(),
   })
   .strict();
 export type Config = z.infer<typeof configSchema>;
@@ -95,6 +121,7 @@ export class AssistantService {
       },
       runtime: (name) => this.runtime(name),
       wiki: () => this.config()?.wiki,
+      allowedDomains: () => this.config()?.network?.allowedDomains ?? [],
       now,
       deadlineChanged: attentionChanged,
       finished: (taskId) => {
@@ -128,6 +155,7 @@ export class AssistantService {
    */
   static async open(options: ServiceOptions): Promise<AssistantService> {
     await mkdir(options.dataDir, { recursive: true, mode: 0o700 });
+    refuseInvalidNetwork(options.dataDir);
     const lock = acquire(join(options.dataDir, "service.lock"));
     try {
       return new AssistantService(
@@ -216,6 +244,33 @@ export class AssistantService {
     }
     return runtime;
   }
+}
+
+/**
+ * Throws, naming the entry, when config.json parses but its `network` is invalid: the service
+ * does not start on a list it would not apply. Other invalid config only holds runs.
+ */
+function refuseInvalidNetwork(dataDir: string): void {
+  let json: unknown;
+  try {
+    json = JSON.parse(readFileSync(join(dataDir, "config.json"), "utf8"));
+  } catch {
+    return;
+  }
+  const parsed = configSchema.safeParse(json);
+  const issue = parsed.error?.issues.find((i) => i.path[0] === "network");
+  if (!issue) return;
+  let entry: unknown = json;
+  for (const key of issue.path)
+    entry = (entry as Record<PropertyKey, unknown> | undefined)?.[key];
+  const path = issue.path
+    .map((key, i) =>
+      typeof key === "number" ? `[${key}]` : `${i ? "." : ""}${String(key)}`,
+    )
+    .join("");
+  throw new Error(
+    `config.json ${path}: ${entry === null || ["string", "number", "boolean"].includes(typeof entry) ? `${JSON.stringify(entry)} ${issue.message}` : issue.message}`,
+  );
 }
 
 /**

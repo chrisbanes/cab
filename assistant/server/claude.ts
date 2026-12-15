@@ -116,20 +116,25 @@ const grantedWiki = (readOnly: string | undefined) =>
  * temporary base. The file tools are confined by `fileAccessHook`; the wiki is also kept
  * read-only by its Edit and Write deny rules and the sandbox's denyWrite, and is added as a
  * working directory to name it as one to read. A path a rule would read as a pattern is not
- * granted at all.
+ * granted at all. Sandboxed commands reach only `allowedDomains`; with any listed, WebFetch is
+ * offered for them alone (`webFetchHook` enforces it). WebSearch is never offered.
  */
 export function permissionOptions(
   workspace: string,
   base: string,
   readOnly: string | undefined,
+  allowedDomains: readonly string[] = [],
 ) {
   const wiki = grantedWiki(readOnly);
   // `//` starts an absolute path in a permission rule.
   const rule = wiki && `/${wiki}/**`;
+  const fetches = allowedDomains.length > 0;
   return {
     ...(wiki ? { additionalDirectories: [wiki] } : {}),
     disallowedTools: [
-      ...disallowedTools,
+      ...(fetches
+        ? disallowedTools.filter((t) => t !== "WebFetch")
+        : disallowedTools),
       ...(rule ? [`Edit(${rule})`, `Write(${rule})`] : []),
     ],
     sandbox: {
@@ -138,7 +143,7 @@ export function permissionOptions(
       // The SDK allows retrying a command unsandboxed unless told not to.
       allowUnsandboxedCommands: false,
       autoAllowBashIfSandboxed: true,
-      network: { allowedDomains: [] },
+      network: { allowedDomains: [...allowedDomains] },
       filesystem: {
         allowWrite: [workspace, base],
         ...(wiki ? { denyWrite: [wiki] } : {}),
@@ -190,6 +195,41 @@ function fileAccessHook(
         hookEventName: "PreToolUse",
         permissionDecision: "deny",
         permissionDecisionReason: `${tool} is limited to ${dirs.join(", ")}.`,
+      },
+    };
+  };
+}
+
+/**
+ * cab's action policy for WebFetch: a fetch goes ahead only when its URL is http(s) and its host
+ * is exactly a listed one, whatever the service user's settings allow. Anything else is refused.
+ */
+export function webFetchHook(allowedDomains: readonly string[]): HookCallback {
+  const hosts = new Set(allowedDomains);
+  return async (input) => {
+    if (
+      input.hook_event_name !== "PreToolUse" ||
+      input.tool_name !== "WebFetch"
+    )
+      return {};
+    try {
+      const url = (input.tool_input as { url?: unknown } | null)?.url;
+      // WHATWG parsing lowercases the host, as the fetch will read it.
+      const parsed = typeof url === "string" ? URL.parse(url) : null;
+      if (
+        parsed &&
+        (parsed.protocol === "https:" || parsed.protocol === "http:") &&
+        hosts.has(parsed.hostname)
+      )
+        return {};
+    } catch {
+      // Fails closed.
+    }
+    return {
+      hookSpecificOutput: {
+        hookEventName: "PreToolUse",
+        permissionDecision: "deny",
+        permissionDecisionReason: `WebFetch is limited to ${allowedDomains.join(", ") || "no hosts"}.`,
       },
     };
   };
@@ -336,6 +376,7 @@ export class ClaudeRuntime implements Runtime {
     // Stopped while finding the executable: launch nothing.
     if (this.stopped) throw new Error("Runtime stopped");
     const { text, wiki } = input.prompt([input.workspace, base]);
+    const allowedDomains = input.allowedDomains ?? [];
     const abort = new AbortController();
     this.turns.add(abort);
     // The operator's stop ends the turn as the service's stop does.
@@ -356,9 +397,13 @@ export class ClaudeRuntime implements Runtime {
           ...(input.sessionId ? { resume: sessionId } : { sessionId }),
           ...(input.agent.model ? { model: input.agent.model } : {}),
           permissionMode: "dontAsk",
-          tools: [...turnTools],
-          allowedTools: [...turnTools, `mcp__${mcpServerName}__*`],
-          ...permissionOptions(input.workspace, base, wiki),
+          tools: [...turnTools, ...(allowedDomains.length ? ["WebFetch"] : [])],
+          allowedTools: [
+            ...turnTools,
+            `mcp__${mcpServerName}__*`,
+            ...allowedDomains.map((host) => `WebFetch(domain:${host})`),
+          ],
+          ...permissionOptions(input.workspace, base, wiki, allowedDomains),
           hooks: {
             PreToolUse: [
               {
@@ -366,6 +411,16 @@ export class ClaudeRuntime implements Runtime {
                   fileAccessHook(input.workspace, base, grantedWiki(wiki)),
                 ],
               },
+              // WebFetch is offered only with a host listed; a hook that fails blocks the fetch.
+              ...(allowedDomains.length
+                ? [
+                    {
+                      matcher: "WebFetch",
+                      hooks: [webFetchHook(allowedDomains)],
+                      onFailure: "block" as const,
+                    },
+                  ]
+                : []),
             ],
           },
           mcpServers: {
