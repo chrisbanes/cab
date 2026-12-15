@@ -1137,6 +1137,10 @@ function WatchRuns({
                   {o.recovered && (
                     <StatusBadge tone="success">Recovered</StatusBadge>
                   )}
+                  {o.checkFailure && (
+                    // Agent text: plain React text only.
+                    <span className="muted">{o.checkFailure}</span>
+                  )}
                   {o.attempts.length > 1 && (
                     <span className="muted">
                       {/* A stopped attempt is the operator's, never a failure. */}

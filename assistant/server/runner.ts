@@ -21,8 +21,15 @@ import {
   type StructuredQuestionAnswers,
   structuredQuestionSetSchema,
 } from "./questions.js";
+import { reportCheckFailedToolArgumentsSchema } from "./contracts.js";
 import { fileFinding } from "./findings.js";
-import { createTask } from "./origins.js";
+import {
+  createTask,
+  issues,
+  originSource,
+  refused,
+  secretRefusal,
+} from "./origins.js";
 import {
   formStrings,
   intact,
@@ -437,19 +444,28 @@ export class Runner {
       // is no watch failure. Whichever commits first wins.
       const stopped = this.operatorStopped(taskId);
       if (stopped) outcome = "failed";
+      // A run that completed but reported its check failed settles failed, with its reply kept.
+      const reported =
+        outcome === "completed" &&
+        this.db
+          .prepare(
+            "SELECT 1 FROM watch_occurrences WHERE taskId = ? AND checkFailure IS NOT NULL",
+          )
+          .get(taskId) !== undefined;
       this.db
         .prepare(
           "UPDATE runs SET state = ?, finishedAt = ?, usage = ? WHERE id = ? AND state = 'running'",
         )
         .run(
-          outcome === "completed" ? "done" : "failed",
+          outcome === "completed" && !reported ? "done" : "failed",
           this.now(),
           usage ? JSON.stringify(usage) : null,
           runId,
         );
       if (stopped) return;
       if (outcome === "completed") this.recordReply(runId);
-      else if (
+      if (
+        (outcome !== "completed" || reported) &&
         this.db
           .prepare("SELECT 1 FROM watch_occurrences WHERE taskId = ?")
           .get(taskId)
@@ -725,6 +741,23 @@ export class Runner {
           }
         return { success: result.success, text: result.text };
       },
+      reportCheckFailed: (input) => {
+        if (this.operatorStopped(taskId)) return stoppedRefusal;
+        // A storage failure stays inside the tool call: it must never end the service.
+        try {
+          return reportCheckFailure(this.db, {
+            taskId,
+            input,
+            excluded: capturing(),
+          });
+        } catch {
+          console.warn("cab-assistant: a check failure could not be recorded");
+          return {
+            success: false,
+            text: "Request refused. The report couldn't be recorded; try again later.",
+          };
+        }
+      },
       native: ({ itemId, questions }) => {
         const prior = this.db
           .prepare(
@@ -877,6 +910,39 @@ const stoppedRefusal = {
   success: false,
   text: "Request refused. The task was stopped.",
 };
+
+/**
+ * `cab_report_check_failed`: stores the reason on the open watch occurrence of `taskId`, at call
+ * time, so a crash before the turn settles keeps it. The first report wins; a repeat changes nothing.
+ */
+function reportCheckFailure(
+  db: Database,
+  call: {
+    taskId: string;
+    input: unknown;
+    /** The values the run's text is checked against; undefined when they cannot be prepared. */
+    excluded: readonly string[] | undefined;
+  },
+): { text: string; success: boolean } {
+  const parsed = reportCheckFailedToolArgumentsSchema.safeParse(call.input);
+  if (!parsed.success) return refused(issues(parsed.error));
+  const { reason } = parsed.data;
+  const secret = secretRefusal(reason, [reason], call.excluded, "reason");
+  if (secret) return refused(secret);
+  return transaction(db, () => {
+    const source = originSource(db, call.taskId);
+    if (!source.watchId)
+      return refused("Only a watch's run can report a failed check.");
+    if (source.state !== "open") return refused("This task is no longer open.");
+    db.prepare(
+      "UPDATE watch_occurrences SET checkFailure = ? WHERE taskId = ? AND checkFailure IS NULL",
+    ).run(reason, call.taskId);
+    return {
+      success: true,
+      text: "Check failure recorded. End your turn now.",
+    };
+  });
+}
 
 /** The one-question form a plain question is shown and answered as. */
 export function plainForm(prompt: string): QuestionForm {

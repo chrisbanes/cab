@@ -11,6 +11,7 @@ import {
 import { z } from "zod";
 import { literalPath, within } from "./context.js";
 import { resolveOnPath } from "./executable.js";
+import { reportCheckFailedToolArgumentsSchema } from "./contracts.js";
 import { fileFindingToolArgumentsSchema } from "./findings.js";
 import { createTaskToolArgumentsSchema } from "./origins.js";
 import {
@@ -21,6 +22,7 @@ import {
   askQuestionTool,
   createTaskTool,
   fileFindingTool,
+  reportCheckFailedTool,
   setDeadlineTool,
   type RunUsage,
   type Runtime,
@@ -456,6 +458,12 @@ export class ClaudeRuntime implements Runtime {
                   fileFindingTool.description,
                   fileFindingToolArgumentsSchema.shape,
                   async (args) => toolResult(hooks.fileFinding(args)),
+                ),
+                tool(
+                  reportCheckFailedTool.name,
+                  reportCheckFailedTool.description,
+                  reportCheckFailedToolArgumentsSchema.shape,
+                  async (args) => toolResult(hooks.reportCheckFailed(args)),
                 ),
               ],
             }),

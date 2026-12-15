@@ -55,7 +55,7 @@ history. Its **Findings** can belong to other threads.
 _Avoid_: Schedule when referring to the whole automation
 
 **Watch run**:
-One check made by a **Watch**. It can produce several **Findings** or finish quietly.
+One check made by a **Watch**. It can produce several **Findings**, finish quietly, or report that the check could not be made, which settles it failed.
 
 **Finding**:
 A result worth filing in a **Thread**, with a link back to the **Watch** and the

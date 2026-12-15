@@ -408,3 +408,197 @@ test("a watch run a crash interrupted fails at the next start with no usage", as
     { state: "failed", usage: null },
   );
 });
+
+/** An occurrence whose run reports its check failed, then completes. */
+async function reportingFailure(
+  s: Awaited<ReturnType<typeof setup>>,
+  watchId: string,
+  reason = "The deploy API returned 503.",
+) {
+  const o = await s.occur(watchId);
+  assert.equal(s.f.runtime.reportCheckFailed(o.turn, { reason }).success, true);
+  s.f.runtime.reply(o.turn, "I could not check the deploy.");
+  await untilTaskWorkSettles(s.f, o.taskId);
+  return o;
+}
+
+test("a watch run that reports its check failed settles failed with its reason, its reply kept, and breaks the quiet streak", async (t) => {
+  const s = await setup(t);
+  const { watchId } = await s.create();
+  await s.quiet(watchId);
+  assert.equal((await s.watch(watchId)).health.quietStreak, 1);
+  const before = (await s.watch(watchId)).health.windows[0]!;
+
+  const o = await reportingFailure(s, watchId);
+
+  const watch = await s.watch(watchId);
+  const occurrence = watch.occurrences[0]!;
+  assert.equal(occurrence.outcome, "failed");
+  assert.equal(occurrence.checkFailure, "The deploy API returned 503.");
+  assert.equal(watch.health.lastRun?.outcome, "failed");
+  assert.equal(watch.health.quietStreak, 0);
+  assert.equal(watch.health.windows[0]!.failed, before.failed + 1);
+  assert.equal(watch.health.windows[0]!.quiet, before.quiet);
+  assert.equal(
+    (
+      s.f.db.prepare("SELECT state FROM tasks WHERE id = ?").get(o.taskId) as {
+        state: string;
+      }
+    ).state,
+    "done",
+  );
+  assert.equal(
+    (
+      s.f.db
+        .prepare("SELECT COUNT(*) AS n FROM messages WHERE taskId = ?")
+        .get(o.taskId) as { n: number }
+    ).n,
+    2,
+  );
+  // The list read shows it too.
+  assert.equal(
+    (await s.listed(watchId)).occurrences[0]!.checkFailure,
+    "The deploy API returned 503.",
+  );
+});
+
+test("a watch run that completes without a report settles quiet and extends the streak, with no reason shown", async (t) => {
+  const s = await setup(t);
+  const { watchId } = await s.create();
+  await s.quiet(watchId);
+  await s.quiet(watchId);
+  const watch = await s.watch(watchId);
+  assert.equal(watch.occurrences[0]!.outcome, "quiet");
+  assert.equal("checkFailure" in watch.occurrences[0]!, false);
+  assert.equal(watch.health.quietStreak, 2);
+});
+
+test("a watch run that files a finding and completes settles quiet, not failed, and resets the streak", async (t) => {
+  const s = await setup(t);
+  const { watchId } = await s.create();
+  await s.quiet(watchId);
+  const o = await s.occur(watchId);
+  const turn = s.f.runtime.turns + 1;
+  assert.equal(
+    s.f.runtime.fileFinding(o.turn, {
+      subjects: ["deploy-1"],
+      event: "stuck",
+      change: "v1",
+      title: "Investigate the stuck deploy",
+      brief: "The deploy has been stuck for an hour.",
+    }).success,
+    true,
+  );
+  await until(() => s.f.runtime.turns === turn);
+  s.f.runtime.reply(o.turn, "Filed it.");
+  await untilTaskWorkSettles(s.f, o.taskId);
+  const watch = await s.watch(watchId);
+  assert.equal(watch.occurrences[0]!.outcome, "quiet");
+  assert.equal("checkFailure" in watch.occurrences[0]!, false);
+  assert.equal(watch.health.quietStreak, 0);
+});
+
+test("a reported check failure survives a restart mid-run: the occurrence fails with its reason, never quiet", async (t) => {
+  const s = await setup(t);
+  const { watchId } = await s.create();
+  const o = await s.occur(watchId);
+  assert.equal(
+    s.f.runtime.reportCheckFailed(o.turn, { reason: "Source timed out." })
+      .success,
+    true,
+  );
+  await s.f.reopen({ recover: false });
+  // As a crash leaves it: the run still running when the service stopped.
+  s.f.db
+    .prepare(
+      "UPDATE runs SET state = 'running', finishedAt = NULL WHERE taskId = ?",
+    )
+    .run(o.taskId);
+  s.f.service.start();
+  await untilTaskWorkSettles(s.f, o.taskId);
+  // The web server is gone with the old service, so read the rows: failed run, closed task.
+  assert.deepEqual(
+    {
+      ...s.f.db
+        .prepare(
+          `SELECT r.state AS run, t.state AS task, o.checkFailure FROM watch_occurrences o
+            JOIN tasks t ON t.id = o.taskId JOIN runs r ON r.taskId = t.id WHERE o.taskId = ?`,
+        )
+        .get(o.taskId),
+    },
+    { run: "failed", task: "done", checkFailure: "Source timed out." },
+  );
+});
+
+test("three reported check failures in a row open the watch's gap once and a following quiet run closes it", async (t) => {
+  const s = await setup(t);
+  const { watchId } = await s.create();
+  await reportingFailure(s, watchId);
+  await reportingFailure(s, watchId);
+  assert.equal((await s.watch(watchId)).gap, null);
+  await reportingFailure(s, watchId);
+  const gapped = await s.watch(watchId);
+  assert.ok(gapped.gap);
+  await reportingFailure(s, watchId);
+  assert.equal((await s.watch(watchId)).gap?.since, gapped.gap.since);
+  await s.quiet(watchId);
+  assert.equal((await s.watch(watchId)).gap, null);
+});
+
+test("a check failure report from a non-watch task, a closed task, or with an empty, multi-line, over-long or secret reason is refused, and a repeat keeps the first reason", async (t) => {
+  const s = await setup(t);
+  const { watchId } = await s.create();
+
+  // A plain thread's task is no watch run.
+  const turn = s.f.runtime.turns + 1;
+  assert.equal(
+    (await s.post("/threads", { text: "Plan the trip" })).status,
+    201,
+  );
+  await until(() => s.f.runtime.turns === turn);
+  const plain = s.f.runtime.reportCheckFailed(turn, { reason: "Nope." });
+  assert.equal(plain.success, false);
+  assert.match(plain.text, /Only a watch's run/);
+
+  const o = await s.occur(watchId);
+  const refused = (args: unknown, text: RegExp) => {
+    const result = s.f.runtime.reportCheckFailed(o.turn, args);
+    assert.equal(result.success, false);
+    assert.match(result.text, text);
+  };
+  refused({ reason: "" }, /reason/);
+  refused({ reason: "   " }, /reason/);
+  refused({ reason: "one\ntwo" }, /one line/);
+  refused({ reason: "x".repeat(201) }, /reason/);
+  refused({ reason: "\uD800" }, /ill-formed Unicode/);
+  refused({}, /reason/);
+  await s.f.secret("vault-7731-alpha");
+  refused({ reason: "Login with vault-7731-alpha failed." }, /holds a secret/);
+  refused({ reason: "Authorization: Bearer abc123def456" }, /looks like one/);
+  await s.f.secret();
+  const stored = () =>
+    (
+      s.f.db
+        .prepare("SELECT checkFailure FROM watch_occurrences WHERE taskId = ?")
+        .get(o.taskId) as { checkFailure: string | null }
+    ).checkFailure;
+  assert.equal(stored(), null);
+
+  assert.equal(
+    s.f.runtime.reportCheckFailed(o.turn, { reason: "First reason." }).success,
+    true,
+  );
+  assert.equal(
+    s.f.runtime.reportCheckFailed(o.turn, { reason: "Second reason." }).success,
+    true,
+  );
+  assert.equal(stored(), "First reason.");
+
+  // Once its task has closed, a late report is refused and changes nothing.
+  s.f.runtime.reply(o.turn, "Could not check.");
+  await untilTaskWorkSettles(s.f, o.taskId);
+  const late = s.f.runtime.reportCheckFailed(o.turn, { reason: "Late." });
+  assert.equal(late.success, false);
+  assert.match(late.text, /no longer open/);
+  assert.equal(stored(), "First reason.");
+});
