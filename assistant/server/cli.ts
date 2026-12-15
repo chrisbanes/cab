@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
@@ -7,11 +7,12 @@ import { fileURLToPath } from "node:url";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
-import { PasswordAuth } from "./auth.js";
+import { canonicalLoopbackOrigin, PasswordAuth } from "./auth.js";
 import { type AssistantDecision, assistantApiVersion } from "./contracts.js";
 import { CredentialStore } from "./credentials.js";
-import { openDatabase, schemaVersion } from "./db.js";
+import { type Database, openDatabase, schemaVersion } from "./db.js";
 import { AssistantHttp } from "./http.js";
+import { InitAbort, Prompter, readText, runInit } from "./init.js";
 import { serveMcp } from "./mcp.js";
 import {
   askDecision,
@@ -37,8 +38,10 @@ const usage = `Usage: cab-assistant <command> [--data-dir DIR]
        cab-assistant --version
 
 Commands:
+  init [--runtime claude|codex] [--model M] [--install-service] [--starter NAME] [--sample]
+       [--port N] [--origin URL]    Set up the runtime, password and phone access (see docs/init.md)
   serve [--port N] [--origin URL]   Serve the assistant on 127.0.0.1 (default port 8788)
-  password                          Set the sign-in password, read from stdin
+  password                          Set the sign-in password: a masked prompt, or stdin when piped
   credential issue --name NAME --scope read|read-write
   credential revoke --id ID
   watch import FILE [--active]      Add the watch FILE describes, paused unless --active
@@ -64,22 +67,14 @@ The data directory defaults to ~/.cab-assistant. Its config.json names the agent
   {"agent": {"runtime": "claude" | "codex", "model"?: "...", "instructions"?: "..."},
    "secrets"?: {"NAME": "value"}}`;
 
-async function stdin(): Promise<string> {
-  const chunks: Buffer[] = [];
-  for await (const chunk of process.stdin) chunks.push(Buffer.from(chunk));
-  return Buffer.concat(chunks)
-    .toString("utf8")
-    .replace(/\r?\n$/, "");
-}
-
 /**
  * Runs `use` on the data directory's database. A pending schema migration is applied only
  * while holding the data-directory lock, so this is safe while `serve` runs.
  */
-async function withDatabase(
+async function withDatabase<T>(
   dataDir: string,
-  use: (db: ReturnType<typeof openDatabase>) => number,
-): Promise<number> {
+  use: (db: Database) => T,
+): Promise<T> {
   await mkdir(dataDir, { recursive: true, mode: 0o700 });
   const file = join(dataDir, "assistant.sqlite");
   const probe = new DatabaseSync(file);
@@ -133,6 +128,11 @@ const parse = (argv: string[]) =>
       timeout: { type: "string" },
       url: { type: "string" },
       "token-file": { type: "string" },
+      runtime: { type: "string" },
+      model: { type: "string" },
+      "install-service": { type: "boolean" },
+      starter: { type: "string" },
+      sample: { type: "boolean" },
     },
   });
 
@@ -160,9 +160,57 @@ async function main(argv: string[]): Promise<number> {
   // which `credential` and `watch` apply only while holding the data-directory lock.
   if (command === "password") {
     await mkdir(dataDir, { recursive: true, mode: 0o700 });
-    await PasswordAuth.initialize(join(dataDir, "auth.json"), await stdin());
+    let password: string;
+    if (process.stdin.isTTY) {
+      const prompter = new Prompter(process.stdin, process.stdout);
+      try {
+        password = await prompter.newPassword();
+      } catch (error) {
+        if (!(error instanceof InitAbort)) throw error;
+        console.error("Cancelled.");
+        return 130;
+      } finally {
+        prompter.close();
+      }
+    } else password = await readText(process.stdin);
+    await PasswordAuth.initialize(join(dataDir, "auth.json"), password);
     console.log("Password set.");
     return 0;
+  }
+  if (command === "init") {
+    if (positionals.length > 1) return usageError("init takes no arguments");
+    if (
+      values.runtime !== undefined &&
+      !["claude", "codex"].includes(values.runtime)
+    )
+      return usageError("--runtime takes claude or codex");
+    const port = Number(values.port ?? 8788);
+    if (!Number.isInteger(port) || port < 1 || port > 65535)
+      return usageError("--port takes a port number");
+    if (values.origin !== undefined) {
+      try {
+        if (!canonicalLoopbackOrigin(values.origin)) throw new Error();
+      } catch {
+        return usageError(
+          "--origin takes an https origin such as https://name.tailnet.ts.net",
+        );
+      }
+    }
+    return runInit({
+      dataDir,
+      port,
+      origin: values.origin,
+      runtime: values.runtime as "claude" | "codex" | undefined,
+      model: values.model,
+      installService: values["install-service"] === true,
+      starter: values.starter,
+      sample: values.sample === true,
+      interactive: process.stdin.isTTY === true,
+      input: process.stdin,
+      output: process.stdout,
+      error: process.stderr,
+      database: (use) => withDatabase(dataDir, use),
+    });
   }
   if (command === "credential" && (action === "issue" || action === "revoke")) {
     return withDatabase(dataDir, (db) => {
@@ -252,6 +300,14 @@ async function main(argv: string[]): Promise<number> {
     return 0;
   }
   if (command === "serve") {
+    if (!existsSync(join(dataDir, "auth.json"))) {
+      console.error("No sign-in password: run cab-assistant init");
+      return 1;
+    }
+    if (!existsSync(join(dataDir, "config.json")))
+      console.error(
+        "Warning: no config.json, so tasks will not run until you run cab-assistant init",
+      );
     // The lock, then the port and sign-in, and only then recovery and runs: a serve that
     // fails to start leaves no run changed and no agent started.
     const service = await AssistantService.open({ dataDir });

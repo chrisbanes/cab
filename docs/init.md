@@ -1,0 +1,73 @@
+# First run: `cab-assistant init`
+
+`cab-assistant init` takes a fresh install to a working Today without hand-editing JSON. It
+asks only when stdin is a terminal; otherwise every choice comes from flags and stdin
+carries the sign-in password.
+
+```
+cab-assistant init [--runtime claude|codex] [--model MODEL] [--install-service]
+                   [--starter NAME] [--sample] [--port N] [--origin URL] [--data-dir DIR]
+```
+
+Run it again at any time: each step reports what it did or skipped, and nothing is replaced
+without a prompt or an explicit flag.
+
+## What it does
+
+1. **Runtime and login.** Finds `claude` and `codex` on `PATH` and asks each whether it is
+   signed in (`claude auth status --json`, `codex login status`, ten seconds each). Only
+   the signed-in state is kept; account details are never printed or stored. With one
+   runtime signed in, init uses it. With both, it asks (non-interactively: claude). With
+   neither, it prints the login commands (`claude auth login`, `codex login`), writes
+   nothing and exits 1. `--runtime` overrides detection and only warns when that runtime is
+   not signed in.
+2. **`config.json`.** Validated against the same schema `serve` uses, written atomically
+   with mode 0600. Every other key (`secrets`, `wiki`, …) is kept. An existing `agent` for a
+   different runtime is replaced only when you confirm, or pass `--runtime`. An invalid
+   existing file is left byte-identical and init exits 1, naming the field at fault.
+   `--model` sets `agent.model`.
+3. **Password.** A masked prompt, entered twice. When stdin is not a terminal, init reads
+   the password from stdin, as `password` does; empty stdin keeps an existing password and
+   fails when there is none. A password change takes effect when a running service restarts.
+4. **Phone access.** Web Push on a phone needs HTTPS. If `tailscale` is on `PATH` and
+   signed in, init prints `tailscale serve --bg http://127.0.0.1:PORT` (it never runs it),
+   the private URL `https://NAME.ts.net` and a terminal QR code of it, and uses that URL as
+   the origin. Otherwise it prints how to put an HTTPS proxy in front of the service and
+   pass `--origin`. The Tailscale macOS app's CLI is
+   `/Applications/Tailscale.app/Contents/MacOS/Tailscale`; put it on `PATH` for detection.
+   Open the URL on your phone, add Today to the Home Screen, and enable notifications there.
+5. **Service.** On macOS, offers to install the background service
+   ([service guide](operations/assistant-service-macos.md)); `--install-service` does it
+   without asking. Elsewhere, or if declined, it prints the `cab-assistant serve` command.
+   An already installed service is reported and left alone, and the sign-in address init
+   prints is the one that service was installed with. An install failure is reported,
+   the rest of init continues, and the exit code is 1.
+6. **Starter watch.** Lists the package's bundled starters (`assistant/starters/`, see
+   [watch files](watch-files.md)) and imports the one you choose (`--starter ID`, the file
+   name without `.md`) paused, as `watch import` does, printing what it requires. A watch
+   of the same name that already exists is not imported twice.
+7. **Sample decision.** When cab-assistant answers on `http://127.0.0.1:PORT` (its `/api/session` returns JSON), offers to ask
+   one decision (`--sample`) so Today has something to show. It uses a read-write
+   credential named `cab-assistant init` that exists only for that request: it is revoked
+   afterwards and its token is never printed. If the service is not running, init prints how
+   to ask one later with [`cab-assistant ask`](ask.md).
+
+In a non-interactive run an offer is taken only when its flag is given.
+
+## API keys
+
+cab never takes or stores a provider API key. Sign the runtime's own CLI in with a key
+instead (`codex login --with-api-key`, or Claude Code's own API-key sign-in), then run init:
+the sign-in check passes the same way. The `secrets` in `config.json` are not the route,
+because runs strip provider key variables from the agent's environment.
+
+## First-run check on `serve`
+
+`cab-assistant serve` exits 1 with "No sign-in password: run cab-assistant init" when
+`auth.json` is missing, and warns when `config.json` is missing, since tasks do not run
+until it exists.
+
+## Exit codes
+
+0 done, 1 a failure (nothing signed in, invalid config, a step that failed), 2 a usage
+error, 130 cancelled with Ctrl-C.

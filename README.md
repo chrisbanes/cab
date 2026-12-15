@@ -91,6 +91,10 @@ other developers.
   [`cab-assistant ask`](docs/ask.md); Claude Code, Codex and other MCP clients use the
   [`cab-assistant mcp`](docs/mcp.md) server's `cab_ask` and `cab_wait` tools; both call the
   `/api/assistant/v1/decisions` routes.
+- **Guided first run.** [`cab-assistant init`](docs/init.md) detects a signed-in Claude or
+  Codex, writes `config.json`, sets the sign-in password with a masked prompt, prints
+  Tailscale phone-access steps with a QR code, and can install the macOS service and send
+  a sample decision.
 
 ### Planned
 
@@ -123,7 +127,8 @@ suite (including Chromium browser tests). `npm run build` compiles `cab-assistan
 its web app into `dist/assistant`. To run it locally:
 
 ```sh
-npm run assistant -- password          # set the sign-in password, read from stdin
+npm run assistant -- init              # guided setup: runtime, password, phone access
+npm run assistant -- password          # set the sign-in password (masked prompt, or stdin)
 npm run assistant -- serve             # http://127.0.0.1:8788
 ```
 
