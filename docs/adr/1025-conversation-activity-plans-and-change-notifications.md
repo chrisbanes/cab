@@ -35,7 +35,10 @@ notices are implemented.
   distinct from the task brief.
 - **`TodoWrite` joins Claude's offered tools.** Claude's turn tools are a fixed list, and
   the PreToolUse hook refuses any other tool outside cab's coordination tools as outside
-  cab's tool policy. `TodoWrite` reads and writes no file, runs no command and reaches no
+  cab's tool policy. In cab-assistant ([ADR-1042](1042-assistant-own-modules-and-database.md))
+  the hook checks only file-tool paths and gives no decision on other tools, which its tool
+  list, `allowedTools`/`disallowedTools` and `dontAsk` bound, though a settings allow rule or a hook that returns `allow` can still approve an MCP tool `allowedTools` does not name.
+  `TodoWrite` reads and writes no file, runs no command and reaches no
   network; its only effect is the agent's own in-turn task list. Every call still passes
   the same PreToolUse hook and diagnostic capture, and its payload reaches cab only through
   the redacted, capped plan record. The tool list and the hook allowance change together.

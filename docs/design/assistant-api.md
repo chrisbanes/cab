@@ -475,7 +475,7 @@ pattern that is absolute, starts with `~` or has a `..` segment. The persisted t
 results are `<session_id>/tool-results` beside the session's transcript, as Claude Code
 reports both to the hook. Other Claude Code files outside those directories, such as skill
 files, are refused by Read, Glob and Grep: a skill's `SKILL.md` still reaches the turn
-through the Skill tool, and Bash can still read its other files. The hook decides only
+through the Skill tool, and Bash can still read its other files. The hook checks only
 Read, Glob, Grep, Write and Edit calls: it does not yet enforce the
 [connector tool list](../SPEC.md#connector-tool-list), so it gives no decision on an MCP
 tool. Neither `dontAsk` nor `allowedTools` bounds native extensions. A turn does not pass

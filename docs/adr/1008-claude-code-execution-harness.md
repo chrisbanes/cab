@@ -53,7 +53,9 @@ Match the Codex default policy and disclose where enforcement differs:
 - `permissionMode: "dontAsk"`, an explicit built-in tool allowlist, cab's MCP
   tools and trusted inherited MCP/Skill tools. No interactive approvals.
 - A `PreToolUse` hook sees every tool call, records it, and denies calls outside
-  policy, because allow rules bypass `canUseTool`.
+  policy, because allow rules bypass `canUseTool`. cab-assistant's hook is narrower
+  ([ADR-1042](1042-assistant-own-modules-and-database.md)): it checks only file-tool paths and gives no decision on other tools,
+  which its tool list, `allowedTools`/`disallowedTools` and `dontAsk` bound, though a settings allow rule or a hook that returns `allow` can still approve an MCP tool `allowedTools` does not name.
 - Shell commands run in Claude Code's sandbox (Seatbelt on macOS): writes to the
   task workspace and explicit writable roots only (except the sandbox temporary
   directory below), an empty network allowlist and no unsandboxed retry. Commands
