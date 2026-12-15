@@ -1,10 +1,11 @@
-import { readFileSync } from "node:fs";
+import { accessSync, constants, readFileSync, statSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { ApiError, Assistant, type AssistantAccess } from "./assistant.js";
 import { Attention, defaultCheckIntervalMinutes } from "./attention.js";
+import { literalPath, resolveReal, wikiOverlaps } from "./context.js";
 import { ClaudeRuntime } from "./claude.js";
 import { CodexRuntime } from "./codex.js";
 import { CredentialStore } from "./credentials.js";
@@ -25,6 +26,7 @@ import { Watches } from "./watches.js";
  * run may read in place, never change. `attention.checkIntervalMinutes` is how often the operator
  * routinely checks cab: a decision whose deadline would pass before then alerts them.
  * `network.allowedDomains` are the hosts a run may reach; none when empty or missing.
+ * `readOnlyDirectories` are further directories every run may read in place, never change.
  */
 /**
  * An exact lowercase host name: dot-separated letter-digit-hyphen labels, at least two, the last
@@ -46,6 +48,16 @@ export const configSchema = z
       .record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/), z.string())
       .optional(),
     wiki: z.string().min(1).max(4096).refine(isAbsolute).optional(),
+    readOnlyDirectories: z
+      .array(
+        z
+          .string()
+          .min(1)
+          .max(4096)
+          .refine(isAbsolute, { error: "is not an absolute path" }),
+      )
+      .max(20)
+      .optional(),
     network: z
       .object({
         allowedDomains: z
@@ -122,6 +134,7 @@ export class AssistantService {
       runtime: (name) => this.runtime(name),
       wiki: () => this.config()?.wiki,
       allowedDomains: () => this.config()?.network?.allowedDomains ?? [],
+      readOnlyDirectories: () => this.config()?.readOnlyDirectories ?? [],
       now,
       deadlineChanged: attentionChanged,
       finished: (taskId) => {
@@ -155,7 +168,7 @@ export class AssistantService {
    */
   static async open(options: ServiceOptions): Promise<AssistantService> {
     await mkdir(options.dataDir, { recursive: true, mode: 0o700 });
-    refuseInvalidNetwork(options.dataDir);
+    refuseInvalidConfig(options.dataDir);
     const lock = acquire(join(options.dataDir, "service.lock"));
     try {
       return new AssistantService(
@@ -247,10 +260,12 @@ export class AssistantService {
 }
 
 /**
- * Throws, naming the entry, when config.json parses but its `network` is invalid: the service
- * does not start on a list it would not apply. Other invalid config only holds runs.
+ * Throws, naming the entry, when config.json parses but its `network` or `readOnlyDirectories`
+ * is invalid: the service does not start on a list it would not apply. A read-only directory is
+ * refused when its real path is missing, not a directory, one a permission rule would read as a
+ * pattern, overlapping the data directory, or unreadable. Other invalid config only holds runs.
  */
-function refuseInvalidNetwork(dataDir: string): void {
+function refuseInvalidConfig(dataDir: string): void {
   let json: unknown;
   try {
     json = JSON.parse(readFileSync(join(dataDir, "config.json"), "utf8"));
@@ -258,8 +273,23 @@ function refuseInvalidNetwork(dataDir: string): void {
     return;
   }
   const parsed = configSchema.safeParse(json);
-  const issue = parsed.error?.issues.find((i) => i.path[0] === "network");
-  if (!issue) return;
+  const issue = parsed.error?.issues.find(
+    (i) => i.path[0] === "network" || i.path[0] === "readOnlyDirectories",
+  );
+  if (!issue) {
+    // Checked even when another key is invalid, so startup still names a bad entry.
+    const dirs = configSchema.shape.readOnlyDirectories.safeParse(
+      (json as { readOnlyDirectories?: unknown } | null)?.readOnlyDirectories,
+    ).data;
+    for (const [i, dir] of (dirs ?? []).entries()) {
+      const problem = readOnlyProblem(dir, dataDir);
+      if (problem)
+        throw new Error(
+          `config.json readOnlyDirectories[${i}]: ${JSON.stringify(dir)} ${problem}`,
+        );
+    }
+    return;
+  }
   let entry: unknown = json;
   for (const key of issue.path)
     entry = (entry as Record<PropertyKey, unknown> | undefined)?.[key];
@@ -271,6 +301,27 @@ function refuseInvalidNetwork(dataDir: string): void {
   throw new Error(
     `config.json ${path}: ${entry === null || ["string", "number", "boolean"].includes(typeof entry) ? `${JSON.stringify(entry)} ${issue.message}` : issue.message}`,
   );
+}
+
+/** Why a configured read-only directory cannot be granted, or undefined when it can. */
+function readOnlyProblem(dir: string, dataDir: string): string | undefined {
+  let real: string;
+  try {
+    real = resolveReal(dir);
+    if (!statSync(real).isDirectory()) return "is not a directory";
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT"
+      ? "does not exist"
+      : "cannot be resolved";
+  }
+  if (!literalPath(real)) return "is not a literal path";
+  if (wikiOverlaps(real, [dataDir])) return "overlaps the data directory";
+  try {
+    accessSync(real, constants.R_OK | constants.X_OK);
+  } catch {
+    return "cannot be read";
+  }
+  return undefined;
 }
 
 /**

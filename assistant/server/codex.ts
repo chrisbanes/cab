@@ -386,7 +386,8 @@ export class CodexRuntime implements Runtime {
       // A transport lost since the thread call, or a stop, is a failure before dispatch.
       if (!this.child) throw new Error("Runtime unavailable");
       if (input.signal?.aborted) throw new Error("Turn stopped");
-      // Codex is given no wiki: its sandbox already reads anywhere and writes only here.
+      // Codex is given no wiki or read-only directories: its sandbox already reads anywhere and
+      // writes only here.
       const { text } = input.prompt([input.workspace]);
       hooks.dispatched();
       const starting = this.request("turn/start", {

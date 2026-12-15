@@ -29,11 +29,16 @@ export interface TurnInput {
   workspace: string;
   /**
    * Builds the turn's prompt as it is handed over, given every directory the turn may write:
-   * its text, and the wiki the agent may read but must not change, when it is available. Call
-   * it immediately before handing the text to the runtime, with nothing awaited between, and
+   * its text, the wiki the agent may read but must not change, when it is available, and the
+   * configured read-only directories available now (`readOnly`, real paths). Call it
+   * immediately before handing the text to the runtime, with nothing awaited between, and
    * before `hooks.dispatched()`. It throws when the turn must not start.
    */
-  prompt(writable: readonly string[]): { text: string; wiki?: string };
+  prompt(writable: readonly string[]): {
+    text: string;
+    wiki?: string;
+    readOnly?: string[];
+  };
   agent: Agent;
   /** Secret values the agent gets as environment variables. */
   env: Readonly<Record<string, string>>;
@@ -55,7 +60,8 @@ export interface TurnHooks {
   dispatched(): void;
   /**
    * The turn is about to create or use these directories as writable. Throws, refusing the
-   * turn before any of them is created, when one shares a directory with the wiki.
+   * turn before any of them is created, when one shares a directory with the wiki or a
+   * read-only directory.
    */
   writable(dirs: readonly string[]): void;
   /** The turn reached its runtime: the session (new or resumed) and the turn's own id. */

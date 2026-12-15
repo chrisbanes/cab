@@ -288,7 +288,7 @@ test("Claude reads the wiki as an extra directory with edits and sandboxed write
     "EnterPlanMode",
     "ExitPlanMode",
   ];
-  assert.deepEqual(permissionOptions("/data/ws", "/tmp/ens-1", wiki), {
+  assert.deepEqual(permissionOptions("/data/ws", "/tmp/ens-1", [wiki]), {
     additionalDirectories: [wiki],
     disallowedTools: [...denied, `Edit(/${wiki}/**)`, `Write(/${wiki}/**)`],
     sandbox: sandbox({
@@ -297,23 +297,20 @@ test("Claude reads the wiki as an extra directory with edits and sandboxed write
     }),
   });
   // A path a rule would read as a pattern is never granted, nor is the root.
-  for (const unsafe of [undefined, "/Users/someone/[wiki]", "/notes/*", "/"])
+  for (const unsafe of [[], ["/Users/someone/[wiki]"], ["/notes/*"], ["/"]])
     assert.deepEqual(permissionOptions("/data/ws", "/tmp/ens-1", unsafe), {
       disallowedTools: denied,
       sandbox: sandbox({ allowWrite: ["/data/ws", "/tmp/ens-1"] }),
     });
   // A listed host opens WebFetch and sandboxed commands to it alone; WebSearch stays off.
   const fpl = "fantasy.premierleague.com";
-  assert.deepEqual(
-    permissionOptions("/data/ws", "/tmp/ens-1", undefined, [fpl]),
-    {
-      disallowedTools: denied.filter((tool) => tool !== "WebFetch"),
-      sandbox: {
-        ...sandbox({ allowWrite: ["/data/ws", "/tmp/ens-1"] }),
-        network: { allowedDomains: [fpl] },
-      },
+  assert.deepEqual(permissionOptions("/data/ws", "/tmp/ens-1", [], [fpl]), {
+    disallowedTools: denied.filter((tool) => tool !== "WebFetch"),
+    sandbox: {
+      ...sandbox({ allowWrite: ["/data/ws", "/tmp/ens-1"] }),
+      network: { allowedDomains: [fpl] },
     },
-  );
+  });
 
   const fake = await fakeCodex(
     t,

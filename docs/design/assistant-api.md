@@ -529,9 +529,9 @@ Known limit: looks and their receipts are kept, and never pruned.
 
 ## Context
 
-Every run may consult its own thread and, besides it, only the configured wiki and
-the threads linked to its thread. A fresh request uses only its own thread and the
-wiki.
+Every run may consult its own thread and, besides it, only the configured wiki, the
+configured read-only directories and the threads linked to its thread. A fresh request uses
+only its own thread, the wiki and the read-only directories.
 
 In any quoted thread (a follow-up's own thread, a linked thread, a watch's home thread),
 messages from a task the operator stopped carry `stoppedByOperator: true`, and the agent is
@@ -657,6 +657,37 @@ and its web search is off: Codex turns network access on or off for the whole ru
 cannot limit it to some hosts, so a list would open every host. Secrets are in the run's
 environment, so a listed host can receive them: list only hosts you would trust with them.
 These are the runtimes' controls, not a cab sandbox.
+
+**Read-only directories.** `readOnlyDirectories` in `config.json` lists absolute
+directories every run may read in place and never change, at most 20, such as a skills
+directory. With the list missing or empty, runs get nothing beyond the wiki. The service
+resolves each entry to its real path at startup and refuses to start, naming the entry,
+when it does not exist, is not a directory, cannot be read, is not absolute, holds a
+character a permission rule reads as a pattern (as for the wiki), or overlaps the data
+directory (`config.json readOnlyDirectories[0]: "/x/skills" does not exist`); `serve` exits
+1. An edit while the service runs applies from the next run without a restart. An edit the
+schema refuses, such as a relative path, makes the whole configuration invalid, so runs wait
+until it is fixed. cab keeps nothing from startup: each run resolves each entry again and
+grants the directory it resolves to then, so a directory replaced, or a link re-pointed to
+an existing directory, since startup is granted at its new target. An entry that is now
+missing, not a directory, unreadable, holds a pattern character or lies inside the data
+directory but outside the run's workspace and Claude's temporary base is not granted, and
+the run goes on without it. As for the wiki, an entry cab cannot resolve refuses every run
+until it is fixed: a dangling link (a link re-pointed to a missing target included), a link
+loop, a parent that is no longer a directory, or permission denied on the way. An entry that
+holds the data directory refuses every run too, and one that holds or lies in a run's
+workspace or Claude's temporary base refuses that task's runs; such a run fails before
+anything is sent. Claude gets
+each granted directory as the wiki: an additional directory by its real path, its Edit and
+Write tools denied there, its sandboxed commands denied writes there, and cab's file-access
+hook letting Read, Glob and Grep, never Write or Edit, reach it; a link or `..` that
+resolves outside it is refused. Codex is given nothing more: its workspace-write sandbox
+already reads anywhere and writes only the workspace. cab provides no sandbox of its own and
+relies on Claude Code's permission rules, hook and sandbox and on Codex's workspace-write
+sandbox, so Codex runs and Claude's sandboxed commands can read beyond the list. Whether a
+script in a configured directory can run depends on the runtime's sandbox, not on cab; its
+writes are held to the turn's writable directories like any command's. cab does not stop
+other processes changing a configured directory.
 
 **Context links.** A link lets one thread's runs read another thread. A `request` link
 binds to the thread's latest open task (or, given with a message, to the task that message
