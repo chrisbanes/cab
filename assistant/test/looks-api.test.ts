@@ -70,6 +70,23 @@ test("looks within 5 minutes of the previous one merge, and the window slides", 
   ]);
 });
 
+test("a look exactly 5 minutes after the previous one merges into it", async (t) => {
+  const l = await looking(t);
+  const first = await l.look();
+  l.advance(5 * minute);
+  assert.equal(await l.look(), first);
+  assert.equal(l.rows().length, 1);
+});
+
+test("a look after the clock steps back never moves the last look time earlier", async (t) => {
+  const l = await looking(t);
+  await l.look();
+  const seen = l.now;
+  l.advance(-2 * minute);
+  await l.look();
+  assert.equal(l.rows()[0]!.lastAt, seen);
+});
+
 test("a look more than 5 minutes after the previous one is a new look", async (t) => {
   const l = await looking(t);
   const first = await l.look();

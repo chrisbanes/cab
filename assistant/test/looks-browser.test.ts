@@ -36,13 +36,17 @@ browserTest(
     });
     await until(() => looks().length === 2);
 
-    now += 6 * minute;
+    // An alert tap within 5 minutes of a Today look merges into it and marks it.
+    now += minute;
     const decisionId = randomUUID();
     await page.goto(
       `${web.origin}/threads/${response.thread.id}?decision=${decisionId}&from=alert`,
     );
-    await until(() => looks().length === 3);
-    assert.deepEqual(looks()[2], { page: "thread", alert: 1 });
+    await until(() => looks()[1]?.alert === 1);
+    assert.deepEqual(looks(), [
+      { page: "today", alert: 0 },
+      { page: "today", alert: 1 },
+    ]);
     await until(() => !page.url().includes("from="));
     assert.equal(
       page.url(),
@@ -52,7 +56,7 @@ browserTest(
     await page.goto(`${web.origin}/automations`);
     const counts = page.getByRole("region", { name: "Looks at Today" });
     const day = `${noon.getFullYear()}-${String(noon.getMonth() + 1).padStart(2, "0")}-${String(noon.getDate()).padStart(2, "0")}`;
-    await counts.getByRole("row", { name: `${day} 3 1` }).waitFor();
+    await counts.getByRole("row", { name: `${day} 2 1` }).waitFor();
 
     // A refused or failing write shows nothing and keeps the operator signed in.
     for (const status of [500, 401]) {
@@ -80,6 +84,32 @@ browserTest(
       assert.equal(await page.getByRole("alert").count(), 0);
       await page.unroute("**/api/assistant/v1/looks");
     }
-    assert.equal(looks().length, 3);
+    assert.equal(looks().length, 2);
+
+    // A tab loaded in the background records its look only once it is shown.
+    now += 6 * minute;
+    await page.addInitScript(() => {
+      Object.defineProperty(document, "visibilityState", {
+        configurable: true,
+        get: () =>
+          (window as unknown as { shownForTest?: boolean }).shownForTest
+            ? "visible"
+            : "hidden",
+      });
+    });
+    let posts = 0;
+    page.on("request", (request) => {
+      if (request.method() === "POST" && request.url().endsWith("/looks"))
+        posts++;
+    });
+    await page.goto(`${web.origin}/today`);
+    await page.getByRole("heading", { name: "Today", level: 1 }).waitFor();
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await page.evaluate(() => {
+      (window as unknown as { shownForTest?: boolean }).shownForTest = true;
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await until(() => looks().length === 3);
+    assert.equal(posts, 1);
   },
 );

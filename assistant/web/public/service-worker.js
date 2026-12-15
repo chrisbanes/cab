@@ -41,6 +41,7 @@ self.addEventListener("notificationclick", (event) => {
   const clicked = event.notification.data?.url;
   // Opening the page reads the decision's current state; it answers nothing. `from=alert` lets
   // the page record the look as an alert tap, then it drops the parameter.
+  // Appending with `&` is safe: safeUrl guarantees the link already has its `?decision=` query.
   event.waitUntil(
     self.clients.openWindow(
       safeUrl(clicked) ? `${clicked}&from=alert` : FALLBACK_URL,

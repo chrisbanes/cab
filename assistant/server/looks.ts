@@ -38,7 +38,7 @@ export function recordLook(
         .get() as { id: string; lastAt: number } | undefined;
       if (latest && latest.lastAt >= at - mergeMs) {
         db.prepare(
-          "UPDATE looks SET lastAt = ?, alert = MAX(alert, ?) WHERE id = ?",
+          "UPDATE looks SET lastAt = MAX(lastAt, ?), alert = MAX(alert, ?) WHERE id = ?",
         ).run(at, look.alert ? 1 : 0, latest.id);
         return { lookId: latest.id };
       }

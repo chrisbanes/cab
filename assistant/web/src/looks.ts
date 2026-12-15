@@ -32,15 +32,16 @@ export function useLooks(
       return;
     }
     if (pathname !== "/today" && pathname !== "/") return;
-    const look = () => void client.look("today", false, csrfToken);
+    // A tab loaded or focused in the background is not a look until it is shown.
     const shown = () => {
-      if (document.visibilityState === "visible") look();
+      if (document.visibilityState === "visible")
+        void client.look("today", false, csrfToken);
     };
-    look();
-    window.addEventListener("focus", look);
+    shown();
+    window.addEventListener("focus", shown);
     document.addEventListener("visibilitychange", shown);
     return () => {
-      window.removeEventListener("focus", look);
+      window.removeEventListener("focus", shown);
       document.removeEventListener("visibilitychange", shown);
     };
   }, [client, csrfToken, pathname, visit]);

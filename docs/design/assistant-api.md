@@ -48,6 +48,8 @@ and `/api/logout`.
 | `POST /push/subscriptions` | `{endpoint, keys: {p256dh, auth}}` | `200` with `{apiVersion: 1, subscription: {active}}`: `false` for a revoked endpoint |
 | `POST /push/subscriptions/revoke` | `{endpoint}` | `200` with `{apiVersion: 1, subscription: {active: false}}` |
 | `POST /push/subscriptions/status` | `{endpoint}` | `200` with `{apiVersion: 1, subscription: {active}}` |
+| `POST /looks` | `{commandId, page, alert}` | `200` with `{apiVersion: 1, lookId}`, the same on a replay |
+| `GET /looks` | no query | `200` with `{apiVersion: 1, days: [{day, looks, alertLooks}]}` |
 | `POST /threads/{threadId}/context-links` | `{commandId, threadId, lifetime, taskId?}` | `201` with the thread; `200` with it on a replay |
 | `POST /threads/{threadId}/context-links/{linkId}/revoke` | `{commandId}` | `200` with the thread |
 | `POST /threads/{threadId}/tasks/{taskId}/move` | `{commandId, revision, to: {threadId} \| {newThread: true}}` | `200` with the source thread, the same on a replay |
@@ -470,7 +472,9 @@ Automations shows these counts.
 Looks are stored only in the assistant's local SQLite database and never sent to any third
 party.
 
-Known limit: looks are kept, and never pruned.
+Each recorded look event also keeps its command receipt, which holds no content either.
+
+Known limit: looks and their receipts are kept, and never pruned.
 
 ## Context
 
@@ -932,8 +936,8 @@ configured and `waiting` otherwise; a latest `failed` run stays `failed`. Each t
 threads, messages, tasks, runs with the usage their runtime reported (`runs.usage`, JSON
 read back through the attempt `usage` schema; a value that does not parse reads as absent)
 and their agent items, questions, context links, watches
-with their occurrences, links and per-watch link exclusions, created tasks' origins, task moves, findings with their subjects, command receipts, bearer credentials, push subscriptions
-and recorded alerts. The VAPID key pair is
+with their occurrences, links and per-watch link exclusions, created tasks' origins, task moves, findings with their subjects, command receipts, bearer credentials, push subscriptions,
+recorded alerts and looks. The VAPID key pair is
 `push-vapid.json` in the data directory, owner-only, created on first use. Its migrations start at 1, and a service refuses a
 database newer than it understands. Sign-in sessions are held in memory, so a restart
 signs browsers out; the password verifier is `auth.json` in the data directory. One
@@ -1015,8 +1019,8 @@ Every operation accepts one of two:
 - **Bearer credential.** `Authorization: Bearer` with a credential from
   `cab-assistant credential issue`: `GET` needs `read` scope and `POST` needs
   `read-write`. A `POST` checks the credential again after reading the body, just
-  before writing anything, and again before responding. The push routes refuse a
-  credential with `403 forbidden`.
+  before writing anything, and again before responding. The push routes and
+  `POST /looks` refuse a credential with `403 forbidden`.
 
 ## Idempotency
 
