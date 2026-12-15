@@ -20,6 +20,33 @@ export function settledAnnouncement(
       : null;
 }
 
+/** How many decisions are open: "1 decision", "4 decisions". */
+export function decisionCount(count: number): string {
+  return count === 1 ? "1 decision" : `${count} decisions`;
+}
+
+/**
+ * What Today says when no decision is open: the next check-in, with its weekday when it is not
+ * today (it is always within a week), or that nothing is waiting without one. Times are local.
+ */
+export function closureNote(
+  nextCheckInAt: number | null,
+  now: number,
+  locales?: Intl.LocalesArgument,
+): string {
+  if (nextCheckInAt === null) return "Nothing to decide.";
+  const at = new Date(nextCheckInAt);
+  const time = at.toLocaleTimeString(locales, {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+  const day =
+    at.toDateString() === new Date(now).toDateString()
+      ? ""
+      : `${at.toLocaleDateString(locales, { weekday: "short" })} `;
+  return `Nothing needs you until ${day}${time}.`;
+}
+
 /** What another client did with a decision first, with the answer it recorded. */
 export function settledElsewhereNote(decision: AssistantDecision): string {
   const recorded =

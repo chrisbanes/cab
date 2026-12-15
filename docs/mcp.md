@@ -1,0 +1,122 @@
+# Asking from an MCP client
+
+`cab-assistant mcp` is an MCP server on stdio. It gives an agent that cab does not run, such
+as Claude Code or Codex, two tools: `cab_ask` asks you a decision, which shows in Today
+named by the credential that asked it, and `cab_wait` waits for your answer. It is a client
+of the [outside decision routes](design/assistant-api.md#outside-decisions), like
+[`cab-assistant ask`](ask.md), and follows the same rules.
+
+```
+cab-assistant mcp [--url URL] [--token-file FILE]
+```
+
+## Credential and address
+
+Issue a `read-write` credential for the agent:
+
+```sh
+cab-assistant credential issue --name "Claude Code" --scope read-write
+```
+
+The name is what Today shows as the decision's source. `mcp` reads the credential from
+`CAB_ASSISTANT_TOKEN`, or from the first line of `--token-file FILE`, which wins when both
+are set. Keep a token file readable by you only (`chmod 600`). Without a credential, or with
+one that holds anything but visible ASCII characters, `mcp` exits 2 with a message on stderr
+before serving. A revoked or expired credential is found on the first tool call, which
+fails with `credential-invalid`. Neither the tools nor stderr ever show the credential.
+
+The assistant's address is `--url`, else `CAB_ASSISTANT_URL`, else `http://127.0.0.1:8788`.
+
+## Claude Code
+
+Add the server for your user, with the credential in its environment:
+
+```sh
+claude mcp add --scope user cab -e CAB_ASSISTANT_TOKEN=ens_… -- cab-assistant mcp
+```
+
+Or check a `.mcp.json` into a project that names a token file, so the credential stays out
+of the repository:
+
+```json
+{
+  "mcpServers": {
+    "cab": {
+      "command": "cab-assistant",
+      "args": ["mcp", "--token-file", "/Users/you/.config/cab/claude-token"]
+    }
+  }
+}
+```
+
+## Codex
+
+Add the server to `~/.codex/config.toml`:
+
+```toml
+[mcp_servers.cab]
+command = "cab-assistant"
+args = ["mcp", "--token-file", "/Users/you/.config/cab/codex-token"]
+tool_timeout_sec = 120
+```
+
+Codex stops a tool call after `tool_timeout_sec`, 60 seconds by default. Keep `cab_wait`'s
+`timeoutSeconds` below it. `codex exec` rejects tool approval requests, so for
+non-interactive runs also set `default_tools_approval_mode = "approve"` on the server.
+
+## Tools
+
+### `cab_ask`
+
+Asks a decision and returns at once; it does not wait for the answer.
+
+| Field                | Meaning                                                                    |
+| -------------------- | -------------------------------------------------------------------------- |
+| `question`           | The headline: one line of at most 120 characters, with no identifiers such as UUIDs or SHAs. |
+| `context`            | The detail you need to decide.                                             |
+| `options`            | `[{label, effect}]`: each choice's label, at most 80 characters, and what choosing it causes. Without options you answer in free text. |
+| `recommended`        | The label of the option the agent recommends.                              |
+| `deadline`           | ISO 8601 time with a UTC offset, such as `2026-12-16T17:00:00Z`.           |
+| `preparationMinutes` | 0 to 10080, needs `deadline`: how long before it you need to act.          |
+| `subject`            | Groups the decision with this credential's earlier one with the same subject; never shown. |
+| `threadId`           | Puts the decision in that thread.                                          |
+| `commandId`          | A UUID keying the request. Without it, the server makes one.               |
+
+The result is the decision as the API returns it, as JSON text:
+
+```json
+{"apiVersion":1,"decision":{"id":"…","threadId":"…","status":"open","form":{…},"answers":null,"outside":{"credentialId":"…","name":"Claude Code"},…}}
+```
+
+`decision.id` is what `cab_wait` takes. A refused ask is an error result naming the reason,
+such as `invalid-input: Review the request fields.`. When the outcome is unknown (the
+assistant could not be reached, or failed), the error ends `retry with commandId ID`:
+calling `cab_ask` again with that `commandId` and the same fields records the decision
+only once.
+
+### `cab_wait`
+
+| Field            | Meaning                                                            |
+| ---------------- | ------------------------------------------------------------------ |
+| `id`             | `decision.id` from `cab_ask`.                                      |
+| `timeoutSeconds` | How long to wait, up to 3600; 50 by default.                       |
+
+It reads the decision every 2 seconds until it is no longer open, or until the timeout
+passes, and returns `{"apiVersion":1,"decision":{…},"timedOut":false|true}` as JSON text.
+
+- `decision.status` is `answered`, `dismissed` or `withdrawn` once settled. The answer is
+  in `decision.answers.answer`: `{"optionIds": ["LABEL"], "text": ""}` for a choice, or
+  `{"optionIds": [], "text": "…"}` for free text.
+- `timedOut: true` means the decision is still open, or could not be read in time; a
+  snoozed decision stays open. The result adds a line telling the agent to call `cab_wait`
+  again with the same id.
+- While waiting it retries when the assistant cannot be reached, answers 502, 503 or 504,
+  or its reply is cut off mid-read, so a wait survives a restart. Any other failure, such as
+  a revoked credential, is an error result.
+
+## Waiting
+
+You may answer in minutes or hours, so the agent waits in steps: call `cab_wait` with a
+timeout below the client's tool-call timeout, and call it again while `timedOut` is true.
+Tell the agent so in its instructions when an answer is needed before it goes on, for
+example: "Ask with cab_ask, then call cab_wait until the decision is no longer open."

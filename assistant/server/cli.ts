@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-import { randomUUID } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -9,20 +8,18 @@ import { DatabaseSync } from "node:sqlite";
 import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { PasswordAuth } from "./auth.js";
-import {
-  type AssistantDecision,
-  type AssistantOutsideDecisionCreate,
-  assistantApiVersion,
-} from "./contracts.js";
+import { type AssistantDecision, assistantApiVersion } from "./contracts.js";
 import { CredentialStore } from "./credentials.js";
 import { openDatabase, schemaVersion } from "./db.js";
 import { AssistantHttp } from "./http.js";
+import { serveMcp } from "./mcp.js";
 import {
   askDecision,
   OutsideClientError,
   type OutsideConnection,
+  outsideAsk,
+  outsideCredential,
   pollIntervalMs,
-  usableToken,
   waitForDecision,
 } from "./outside-client.js";
 import { acquire, AssistantService } from "./service.js";
@@ -59,6 +56,9 @@ Commands:
       read-write credential from $CAB_ASSISTANT_TOKEN or --token-file FILE. It prints the
       decision as JSON and exits 0 asked or answered, 1 error, 2 usage, 3 dismissed or
       withdrawn, 4 timed out
+  mcp [--url URL] [--token-file FILE]
+                                    Serve cab_ask and cab_wait to an agent as an MCP server
+                                    on stdio, with ask's address and credential (see docs/mcp.md)
 
 The data directory defaults to ~/.cab-assistant. Its config.json names the agent:
   {"agent": {"runtime": "claude" | "codex", "model"?: "...", "instructions"?: "..."},
@@ -148,11 +148,7 @@ async function main(argv: string[]): Promise<number> {
   }
   const { values, positionals } = parsed;
   if (values.version) {
-    // dist/assistant/server/cli.js sits three levels below the package root.
-    const { version } = JSON.parse(
-      readFileSync(new URL("../../../package.json", import.meta.url), "utf8"),
-    ) as { version: string };
-    console.log(`cab-assistant ${version}`);
+    console.log(`cab-assistant ${packageVersion()}`);
     return 0;
   }
   const dataDir = resolve(
@@ -248,6 +244,13 @@ async function main(argv: string[]): Promise<number> {
     });
   }
   if (command === "ask") return ask(values, positionals.slice(1));
+  if (command === "mcp") {
+    if (positionals.length > 1) return usageError("mcp takes no arguments");
+    const connection = outsideConnection("mcp", values);
+    if (typeof connection === "number") return connection;
+    await serveMcp(connection, packageVersion());
+    return 0;
+  }
   if (command === "serve") {
     // The lock, then the port and sign-in, and only then recovery and runs: a serve that
     // fails to start leaves no run changed and no agent started.
@@ -300,6 +303,36 @@ type AskValues = Partial<
   > & { option: string[]; wait: boolean }
 >;
 
+function packageVersion(): string {
+  // dist/assistant/server/cli.js sits three levels below the package root.
+  return (
+    JSON.parse(
+      readFileSync(new URL("../../../package.json", import.meta.url), "utf8"),
+    ) as { version: string }
+  ).version;
+}
+
+/** The address and credential `ask` and `mcp` use, or the exit code for a problem. */
+function outsideConnection(
+  command: string,
+  values: Pick<AskValues, "url" | "token-file">,
+): OutsideConnection | number {
+  const credential = outsideCredential(command, values["token-file"]);
+  if ("error" in credential) {
+    console.error(credential.error);
+    return askExit.error;
+  }
+  if ("usage" in credential) return usageError(credential.usage);
+  const url =
+    values.url ?? process.env.CAB_ASSISTANT_URL ?? "http://127.0.0.1:8788";
+  try {
+    new URL(url);
+  } catch {
+    return usageError(`--url is not a URL: ${url}`);
+  }
+  return { url, token: credential.token };
+}
+
 /** Exit codes, as docs/ask.md documents them. */
 const askExit = { done: 0, error: 1, usage: 2, declined: 3, timedOut: 4 };
 
@@ -337,32 +370,8 @@ async function ask(values: AskValues, words: string[]): Promise<number> {
   )
     return usageError("--timeout takes a positive number of seconds");
 
-  let token = process.env.CAB_ASSISTANT_TOKEN;
-  if (values["token-file"] !== undefined) {
-    try {
-      token = readFileSync(values["token-file"], "utf8").split(/\r?\n/)[0];
-    } catch {
-      console.error(`Could not read the token file ${values["token-file"]}`);
-      return askExit.error;
-    }
-  }
-  if (!token?.trim())
-    return usageError(
-      "ask needs a read-write credential in CAB_ASSISTANT_TOKEN or --token-file",
-    );
-  if (!usableToken(token.trim()))
-    return usageError(
-      "The credential has characters a request header cannot carry: check CAB_ASSISTANT_TOKEN or --token-file",
-    );
-  const connection: OutsideConnection = {
-    url: values.url ?? process.env.CAB_ASSISTANT_URL ?? "http://127.0.0.1:8788",
-    token: token.trim(),
-  };
-  try {
-    new URL(connection.url);
-  } catch {
-    return usageError(`--url is not a URL: ${connection.url}`);
-  }
+  const connection = outsideConnection("ask", values);
+  if (typeof connection === "number") return connection;
   const timeoutMs =
     timeoutSeconds === undefined ? undefined : timeoutSeconds * 1000;
   const deadline = timeoutMs === undefined ? Infinity : Date.now() + timeoutMs;
@@ -426,68 +435,38 @@ function printDecision(decision: AssistantDecision) {
 }
 
 /** The request body `ask` sends, or a usage problem. The server checks everything else. */
-function askRequest(
-  question: string,
-  values: AskValues,
-): AssistantOutsideDecisionCreate | string {
+function askRequest(question: string, values: AskValues) {
   let preparationMinutes: number | undefined;
   if (values["preparation-minutes"] !== undefined) {
     preparationMinutes = Number(values["preparation-minutes"]);
     if (!Number.isInteger(preparationMinutes))
       return "--preparation-minutes takes a whole number";
   }
-  const common = {
-    commandId: values["command-id"] ?? randomUUID(),
-    ...(values.deadline === undefined ? {} : { deadline: values.deadline }),
-    ...(preparationMinutes === undefined ? {} : { preparationMinutes }),
-    ...(values.thread === undefined ? {} : { threadId: values.thread }),
-    ...(values.subject === undefined ? {} : { subject: values.subject }),
-  };
-  if (!values.option?.length) {
-    if (values.recommended !== undefined) return "--recommended needs --option";
-    return {
-      ...common,
-      question,
-      ...(values.context === undefined ? {} : { context: values.context }),
-    };
-  }
-  const options: { id: string; label: string; description: string }[] = [];
-  for (const option of values.option) {
+  const options: { label: string; effect: string }[] = [];
+  for (const option of values.option ?? []) {
     const split = option.indexOf("=");
     const label = option.slice(0, split).trim();
-    const description = option.slice(split + 1).trim();
-    if (split < 0 || !label || !description)
+    const effect = option.slice(split + 1).trim();
+    if (split < 0 || !label || !effect)
       return `--option takes "LABEL=WHAT CHOOSING IT CAUSES": ${option}`;
-    options.push({ id: label, label, description });
+    options.push({ label, effect });
   }
-  if (
-    values.recommended !== undefined &&
-    !options.some((o) => o.label === values.recommended)
-  )
-    return `--recommended must name an --option label: ${values.recommended}`;
-  // The one-question form; #2089's --evidence adds to this question's description.
-  return {
-    ...common,
-    form: {
-      version: 1,
-      questions: [
-        {
-          id: "answer",
-          kind: "single-choice",
-          label: question,
-          ...(values.context === undefined
-            ? {}
-            : { description: values.context }),
-          required: true,
-          customAllowed: false,
-          options,
-          ...(values.recommended === undefined
-            ? {}
-            : { recommended: [values.recommended] }),
-        },
-      ],
-    },
-  };
+  if (values.recommended !== undefined) {
+    if (!options.length) return "--recommended needs --option";
+    if (!options.some((o) => o.label === values.recommended))
+      return `--recommended must name an --option label: ${values.recommended}`;
+  }
+  return outsideAsk({
+    question,
+    context: values.context,
+    options,
+    recommended: values.recommended,
+    deadline: values.deadline,
+    preparationMinutes,
+    subject: values.subject,
+    threadId: values.thread,
+    commandId: values["command-id"],
+  });
 }
 
 main(process.argv.slice(2)).then(

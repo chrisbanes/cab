@@ -1,0 +1,261 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { once } from "node:events";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { type TestContext, test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import {
+  type AssistantDecision,
+  assistantTodayResponseSchema,
+} from "../server/contracts.js";
+import { createFixture, sessionClient, until } from "./fixtures.js";
+
+const cli = fileURLToPath(new URL("../server/cli.js", import.meta.url));
+const api = "/api/assistant/v1";
+
+/** The parent's environment without an address or credential of its own. */
+function cleanEnv() {
+  const {
+    CAB_ASSISTANT_TOKEN: _t,
+    CAB_ASSISTANT_URL: _u,
+    ...rest
+  } = process.env;
+  return rest as Record<string, string>;
+}
+
+async function started(t: TestContext) {
+  const fixture = await createFixture(t);
+  const web = await fixture.startWeb();
+  const issued = fixture.service.credentials.issue({
+    name: "Build bot",
+    scope: "read-write",
+  });
+  /**
+   * Connects an MCP client to `cab-assistant mcp` run with `token`. Every tool result and
+   * everything the server writes to stderr is checked for the credential.
+   */
+  const connect = async (token = issued.token, url = web.origin) => {
+    const transport = new StdioClientTransport({
+      command: process.execPath,
+      args: [cli, "mcp", "--url", url],
+      env: { ...cleanEnv(), CAB_ASSISTANT_TOKEN: token },
+      stderr: "pipe",
+    });
+    let stderr = "";
+    transport.stderr?.on("data", (chunk) => {
+      stderr += chunk;
+    });
+    const client = new Client({ name: "mcp-test", version: "1" });
+    await client.connect(transport);
+    t.after(async () => {
+      await client.close();
+      assert.ok(!stderr.includes(token), "the credential is in stderr");
+    });
+    const call = async (
+      name: string,
+      args: Record<string, unknown>,
+      signal?: AbortSignal,
+    ) => {
+      const result = await client.callTool(
+        { name, arguments: args },
+        undefined,
+        signal ? { signal } : {},
+      );
+      assert.ok(
+        !JSON.stringify(result).includes(token),
+        "the credential is in a tool result",
+      );
+      const content = result.content as { type: string; text: string }[];
+      return { isError: result.isError === true, text: content[0]!.text };
+    };
+    return { client, call, stderr: () => stderr };
+  };
+  return { fixture, web, issued, connect };
+}
+
+const resultOf = (text: string) =>
+  JSON.parse(text.split("\n")[0]!) as {
+    apiVersion: number;
+    decision: AssistantDecision | null;
+    timedOut?: boolean;
+  };
+
+test("mcp lists cab_ask and cab_wait", async (t) => {
+  const { connect } = await started(t);
+  const { client } = await connect();
+  const { tools } = await client.listTools();
+  assert.deepEqual(tools.map((tool) => tool.name).sort(), [
+    "cab_ask",
+    "cab_wait",
+  ]);
+  assert.equal(client.getServerVersion()?.name, "cab-assistant");
+});
+
+test("cab_ask asks at once and cab_wait returns the operator's answer", async (t) => {
+  const { web, connect } = await started(t);
+  const { call } = await connect();
+  const deadline = new Date(Date.now() + 24 * 60 * 60_000).toISOString();
+  const asked = await call("cab_ask", {
+    question: "Ship the release tonight?",
+    context: "All checks passed.",
+    options: [
+      { label: "Ship", effect: "Publishes 4.2 to every user tonight" },
+      { label: "Hold", effect: "Keeps 4.1 until Monday" },
+    ],
+    recommended: "Ship",
+    deadline,
+    preparationMinutes: 30,
+    subject: "Release 4.2",
+  });
+  assert.equal(asked.isError, false, asked.text);
+  const { apiVersion, decision } = resultOf(asked.text);
+  assert.equal(apiVersion, 1);
+  assert.ok(decision);
+  assert.equal(decision.status, "open");
+  assert.equal(decision.deadline, Date.parse(deadline));
+  assert.equal(decision.preparationMinutes, 30);
+  assert.deepEqual(decision.form, {
+    version: 1,
+    questions: [
+      {
+        id: "answer",
+        kind: "single-choice",
+        label: "Ship the release tonight?",
+        description: "All checks passed.",
+        required: true,
+        customAllowed: false,
+        options: [
+          {
+            id: "Ship",
+            label: "Ship",
+            description: "Publishes 4.2 to every user tonight",
+          },
+          { id: "Hold", label: "Hold", description: "Keeps 4.1 until Monday" },
+        ],
+        recommended: ["Ship"],
+      },
+    ],
+  });
+
+  const operator = await sessionClient(web);
+  const today = assistantTodayResponseSchema.parse(
+    await (await operator.get(`${api}/today`)).json(),
+  );
+  const shown = today.decisions.find((d) => d.id === decision.id);
+  assert.equal(shown?.outside?.name, "Build bot");
+
+  const waiting = call("cab_wait", { id: decision.id, timeoutSeconds: 30 });
+  const answer = await operator.post(`${api}/decisions/${decision.id}/answer`, {
+    commandId: randomUUID(),
+    expectedRevision: decision.revision,
+    answers: { answer: { optionIds: ["Ship"], text: "" } },
+  });
+  assert.equal(answer.status, 200);
+  const waited = await waiting;
+  assert.equal(waited.isError, false, waited.text);
+  const done = resultOf(waited.text);
+  assert.equal(done.timedOut, false);
+  assert.equal(done.decision?.status, "answered");
+  assert.deepEqual(done.decision?.answers, {
+    answer: { optionIds: ["Ship"], text: "" },
+  });
+
+  // The same subject groups the next decision in the same thread.
+  const next = await call("cab_ask", {
+    question: "Tag the release?",
+    subject: "Release 4.2",
+  });
+  assert.equal(resultOf(next.text).decision?.threadId, decision.threadId);
+});
+
+test("cab_wait returns the open decision when its timeout passes", async (t) => {
+  const { connect } = await started(t);
+  const { call } = await connect();
+  const asked = resultOf(
+    (await call("cab_ask", { question: "Order more stock?" })).text,
+  );
+  const waited = await call("cab_wait", {
+    id: asked.decision!.id,
+    timeoutSeconds: 1,
+  });
+  assert.equal(waited.isError, false, waited.text);
+  const result = resultOf(waited.text);
+  assert.equal(result.timedOut, true);
+  assert.equal(result.decision?.status, "open");
+  assert.match(waited.text, /call cab_wait again/);
+});
+
+test("mcp refuses a revoked credential and exits 2 without one", async (t) => {
+  const { fixture, web, connect } = await started(t);
+  const revoked = fixture.service.credentials.issue({
+    name: "Old bot",
+    scope: "read-write",
+  });
+  fixture.service.credentials.revoke(revoked.credential.id);
+  const { call } = await connect(revoked.token);
+  const refused = await call("cab_ask", { question: "Ship it?" });
+  assert.equal(refused.isError, true);
+  assert.match(refused.text, /credential-invalid/);
+  const bad = await call("cab_ask", {
+    question: "Ship it?",
+    recommended: "Ship",
+  });
+  assert.equal(bad.isError, true);
+
+  const child = spawn(process.execPath, [cli, "mcp", "--url", web.origin], {
+    env: cleanEnv(),
+  });
+  let stdout = "";
+  let stderr = "";
+  child.stdout.on("data", (chunk) => {
+    stdout += chunk;
+  });
+  child.stderr.on("data", (chunk) => {
+    stderr += chunk;
+  });
+  const [code] = (await once(child, "close")) as [number];
+  assert.equal(code, 2);
+  assert.equal(stdout, "");
+  assert.match(stderr, /CAB_ASSISTANT_TOKEN/);
+});
+
+test("a cancelled cab_wait stops reading the decision", async (t) => {
+  const { connect } = await started(t);
+  const asked = await (await connect()).call("cab_ask", {
+    question: "Renew the certificate?",
+  });
+  const open = resultOf(asked.text).decision!;
+  // An assistant stand-in that counts reads and always answers with the open decision.
+  let reads = 0;
+  const stub = createServer((_request, response) => {
+    reads++;
+    response.writeHead(200, { "content-type": "application/json" });
+    response.end(JSON.stringify({ apiVersion: 1, decision: open }));
+  });
+  stub.listen(0, "127.0.0.1");
+  await once(stub, "listening");
+  t.after(() => {
+    stub.closeAllConnections();
+    stub.close();
+  });
+  const { port } = stub.address() as AddressInfo;
+  const { call } = await connect(undefined, `http://127.0.0.1:${port}`);
+
+  const cancel = new AbortController();
+  const waiting = call(
+    "cab_wait",
+    { id: open.id, timeoutSeconds: 3600 },
+    cancel.signal,
+  ).catch((error: unknown) => error);
+  await until(() => reads === 1);
+  cancel.abort();
+  assert.ok((await waiting) instanceof Error);
+  // Longer than the 2-second poll interval: a wait still running would read again.
+  await delay(3000);
+  assert.equal(reads, 1);
+});
