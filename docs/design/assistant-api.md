@@ -425,7 +425,8 @@ Each alert is Web Push with an RFC 8291 encrypted payload and RFC 8292 VAPID aut
 The payload holds only a fixed title and the same-origin link
 `/threads/{threadId}?decision={decisionId}`: never a title, question or answer. Opening the
 link signs in if needed, shows the thread with that decision marked and its current state, and
-takes no action. A subscription's `endpoint` must be `https` on a browser vendor's push service
+takes no action. Tapping an alert opens the link with `&from=alert`, which the page records as
+an alert look (see Looks) and then drops from the address. A subscription's `endpoint` must be `https` on a browser vendor's push service
 with no port, credentials or fragment; every push route compares endpoints in that canonical
 form. Subscriptions are keyed by endpoint, and a revoked endpoint stays revoked: a browser
 subscribing afresh gets a new endpoint. Subscribing makes a new endpoint active, or renews an
@@ -445,6 +446,31 @@ Known limits:
 - An alert sent only to endpoints their push services refuse is not sent again to a later
   subscription: each risk alerts at most once.
 - Revoked endpoints are kept, and never pruned.
+
+## Looks
+
+A look records that the operator looked at Today: the page loading, a navigation to Today, or
+the window gaining focus or becoming visible while Today shows. Opening a thread from an alert
+is a look too. A look holds only its times, its page (`today` or `thread`) and whether an alert
+tap began it: no content, title or decision.
+
+`POST /api/assistant/v1/looks` records one: `{commandId, page, alert}`, answering
+`{apiVersion, lookId}`. A look within 5 minutes of the previous look event merges into it: its
+last time moves to now, its alert flag becomes set if either was, and its page stays. The
+window slides, so looks every 4 minutes stay one look. A repeated `commandId` records nothing
+more and answers the same `lookId`; the same `commandId` with another body answers `409`. The
+route accepts a browser session only. The page records looks as best effort: a failed or
+refused write shows nothing and never signs the operator out.
+
+`GET /api/assistant/v1/looks` answers `{apiVersion, days: [{day, looks, alertLooks}]}`, newest
+first, for each day with a look in the last 30 days; a bearer client with read scope may read
+it. A look counts on the service host's local calendar day (`YYYY-MM-DD`) of its first moment.
+Automations shows these counts.
+
+Looks are stored only in the assistant's local SQLite database and never sent to any third
+party.
+
+Known limit: looks are kept, and never pruned.
 
 ## Context
 

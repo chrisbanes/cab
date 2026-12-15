@@ -505,6 +505,38 @@ export type AssistantPushSubscribe = z.infer<
   typeof assistantPushSubscribeSchema
 >;
 
+/** A look at Today or at a thread opened from an alert; `commandId` makes a retry record it once. */
+export const assistantLookSchema = z
+  .object({
+    commandId: uuid,
+    page: z.enum(["today", "thread"]),
+    alert: z.boolean(),
+  })
+  .strict();
+export type AssistantLook = z.infer<typeof assistantLookSchema>;
+
+export const assistantLookResponseSchema = z
+  .object({ apiVersion: z.literal(assistantApiVersion), lookId: uuid })
+  .strict();
+export type AssistantLookResponse = z.infer<typeof assistantLookResponseSchema>;
+
+/** Looks per local calendar day over the last 30 days, newest first; days without looks are left out. */
+export const assistantLooksSchema = z
+  .object({
+    apiVersion: z.literal(assistantApiVersion),
+    days: z.array(
+      z
+        .object({
+          day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+          looks: z.number().int().positive(),
+          alertLooks: z.number().int().nonnegative(),
+        })
+        .strict(),
+    ),
+  })
+  .strict();
+export type AssistantLooks = z.infer<typeof assistantLooksSchema>;
+
 /** Names a browser's push subscription, to revoke it or ask whether it is active. */
 export const assistantPushEndpointSchema = z
   .object({ endpoint: pushEndpoint })

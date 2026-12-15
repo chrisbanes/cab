@@ -18,6 +18,7 @@ import { AssistantClient, lenient } from "./assistant-api.js";
 import { Automations, WatchCreate, WatchDetail } from "./automations.js";
 import { Button } from "./components.js";
 import { Notifications } from "./notifications.js";
+import { useLooks } from "./looks.js";
 import { ThreadComposer } from "./thread-composer.js";
 import { ThreadInbox } from "./thread-inbox.js";
 import { ThreadWorkspace } from "./thread-workspace.js";
@@ -312,6 +313,12 @@ export function App() {
         scope,
       ),
     [load, reload, scope],
+  );
+  useLooks(
+    client,
+    session?.authenticated ? session.csrfToken : null,
+    pathname,
+    visit,
   );
   const gate = !session ? (
     <main className="login">

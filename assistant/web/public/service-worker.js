@@ -1,6 +1,7 @@
 // cab assistant push worker, served at /service-worker.js (scope /). Copied and trimmed from the
 // legacy operator worker. It has no fetch handler and keeps no cache, so it never serves a stale
-// app. A push shows a notification; a click opens the decision it names. Nothing else.
+// app. A push shows a notification; a click opens the decision it names, marked as from an alert.
+// Nothing else.
 const TITLE = "A decision needs you soon";
 const FALLBACK_URL = "/today";
 const BODY = "Open cab to see it.";
@@ -38,8 +39,11 @@ self.addEventListener("push", (event) => {
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
   const clicked = event.notification.data?.url;
-  // Opening the page reads the decision's current state; it answers nothing.
+  // Opening the page reads the decision's current state; it answers nothing. `from=alert` lets
+  // the page record the look as an alert tap, then it drops the parameter.
   event.waitUntil(
-    self.clients.openWindow(safeUrl(clicked) ? clicked : FALLBACK_URL),
+    self.clients.openWindow(
+      safeUrl(clicked) ? `${clicked}&from=alert` : FALLBACK_URL,
+    ),
   );
 });

@@ -281,6 +281,15 @@ export const migrations: readonly string[] = [
   // A daily watch runs once a day at dailyTime (HH:MM) in timeZone; both null on an interval watch.
   `ALTER TABLE watches ADD COLUMN dailyTime TEXT;
   ALTER TABLE watches ADD COLUMN timeZone TEXT CHECK ((dailyTime IS NULL) = (timeZone IS NULL));`,
+  // A look at Today: firstAt..lastAt spans the looks merged into it; alert when any came from an alert tap.
+  `CREATE TABLE looks (
+    id TEXT PRIMARY KEY,
+    firstAt INTEGER NOT NULL,
+    lastAt INTEGER NOT NULL,
+    page TEXT NOT NULL CHECK (page IN ('today', 'thread')),
+    alert INTEGER NOT NULL CHECK (alert IN (0, 1))
+  );
+  CREATE INDEX looks_lastAt ON looks(lastAt);`,
 ];
 
 /** The newest schema this build writes. */
