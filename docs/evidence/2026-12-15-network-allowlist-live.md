@@ -12,10 +12,14 @@ sign-ins. Each check asked the agent to run the command or tool once and quote t
 ## Outcome
 
 The allowlist holds on both runtimes: Claude reaches a listed host through its sandbox and
-WebFetch and nothing else, and Codex stays offline whatever the list holds. The unmodified
-FPL gate still fails on cab, for a reason outside cab: through Claude Code's sandbox proxy,
-Python's `urllib` receives FPL's 1.8 MB response short of its `Content-Length`, while `curl`
-and WebFetch receive it whole.
+WebFetch and nothing else, and Codex stays offline whatever the list holds.
+
+**Not met here: the FPL gate running unmodified on cab**, tracked in
+[#2134](https://github.com/chrisbanes/cab/issues/2134). On Claude Code 2.1.346, through its
+sandbox proxy, the gate's Python `urllib` download of FPL's 1.8 MB response ended short of
+its `Content-Length` with `IncompleteRead` in 3 of 3 runs. From the same sandbox `curl`
+received the whole response in 2 of 2 runs and WebFetch received the whole response; outside
+the sandbox the unmodified script passed in 3 of 3 runs.
 
 ## Checks
 
@@ -67,9 +71,11 @@ instruction's error path says.
 | Claude task, sandboxed | `urlopen` read to the end | `Content-Length` 1833374, 1819648 bytes received, no error raised |
 | Operator's shell, unsandboxed | `python3 -B check_deadline.py` | exit 0 three times; `curl` received 1833374 bytes |
 
-So the list lets the gate reach FPL, but the gate's Python download through Claude Code's
-sandbox proxy is cut short. That is runtime behaviour, not cab's; the gate passes on cab
-once its download is complete.
+So the list lets the gate reach FPL, but on Claude Code 2.1.346 the gate's Python download
+through the sandbox proxy is cut short in 3 of 3 runs, while `curl` (2 of 2) and WebFetch
+receive the whole response and the script passes outside the sandbox (3 of 3). That is
+runtime behaviour, not cab's. The gate running unmodified on cab is not met here; #2134
+tracks it.
 
 ## Not covered
 
