@@ -1,4 +1,5 @@
 import type {
+  Evidence,
   QuestionAnswers,
   QuestionForm,
   StructuredQuestionSet,
@@ -157,4 +158,17 @@ export function answerStrings(answers: QuestionAnswers | null): string[] {
     ...a.optionIds,
     a.text,
   ]);
+}
+
+/** A decision's evidence strings: every agent-supplied label, value, time, link and quote. */
+export function evidenceStrings(evidence: Evidence): string[] {
+  return evidence.flatMap((e) =>
+    e.kind === "fact"
+      ? [e.label, e.value, ...(e.checkedAt === undefined ? [] : [e.checkedAt])]
+      : [
+          e.label,
+          ...(e.url === undefined ? [] : [e.url]),
+          ...(e.quote === undefined ? [] : [e.quote]),
+        ],
+  );
 }

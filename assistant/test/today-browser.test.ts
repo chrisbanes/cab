@@ -838,3 +838,99 @@ test("Enter does not answer a decision without one recommended option, or one wh
   assert.equal(recorded(f, changed).status, "open");
   assert.equal(await page.getByText(/Answering/).count(), 0);
 });
+
+test("a decision shows what the agent checked above its options, as text, with links only for http and https", async (t, browser) => {
+  const { f, page } = await signedInPage(t, browser);
+  const hotel = {
+    form: {
+      version: 1,
+      questions: [
+        {
+          id: "hotel",
+          kind: "single-choice",
+          label: "Which hotel should I book?",
+          required: true,
+          customAllowed: false,
+          options: [
+            {
+              id: "station",
+              label: "Station Hotel",
+              description: "Books 120 a night.",
+            },
+          ],
+        },
+      ],
+    },
+    evidence: [
+      {
+        kind: "fact",
+        label: "Rooms <b>x</b>",
+        value: "Free on the 14th",
+        status: "ok",
+        checkedAt: "2026-12-15T09:00:00+00:00",
+      },
+      { kind: "fact", label: "Price", value: "Up 10 percent", status: "warn" },
+      { kind: "fact", label: "Refund", value: "Not offered", status: "fail" },
+      {
+        kind: "source",
+        label: "Booking terms",
+        url: "https://example.com/terms",
+        quote: "Non-refundable.",
+      },
+      { kind: "source", label: "Plain source" },
+    ],
+  };
+  const [decision] = await askedThree(f, page, [hotel]);
+  await page.getByRole("link", { name: "Today" }).click();
+  const card = page.locator(`#decision-${decision}`);
+  const evidence = card.getByRole("list", { name: "Evidence" });
+  await evidence.waitFor();
+  const facts = evidence.locator("li");
+  assert.equal(await facts.count(), 5);
+  // The label's markup is text, never parsed.
+  await evidence.getByText("Rooms <b>x</b>").waitFor();
+  assert.equal(await evidence.locator("b").count(), 0);
+  assert.match((await facts.nth(0).innerText()) ?? "", /OK/);
+  assert.match(await facts.nth(0).innerText(), /checked/);
+  assert.match(await facts.nth(1).innerText(), /Warning/);
+  assert.match(await facts.nth(2).innerText(), /Failed/);
+  await evidence.getByText("Non-refundable.").waitFor();
+  const link = evidence.getByRole("link", { name: "Booking terms" });
+  assert.equal(await link.getAttribute("href"), "https://example.com/terms");
+  assert.equal(await link.getAttribute("target"), "_blank");
+  assert.equal(await link.getAttribute("rel"), "noopener noreferrer");
+  assert.equal(await evidence.getByRole("link").count(), 1);
+  // Evidence comes before the options it informs.
+  const before = await evidence.boundingBox();
+  const option = await card.getByLabel("Station Hotel").boundingBox();
+  assert.ok(before && option && before.y < option.y);
+});
+
+test("a stored link that is not http or https never becomes an anchor", async (t, browser) => {
+  const { f, page } = await signedInPage(t, browser);
+  const [decision] = await askedThree(f, page, [
+    {
+      question: "Which train should I take?",
+      evidence: [
+        {
+          kind: "source",
+          label: "Timetable",
+          url: "https://example.com/trains",
+        },
+      ],
+    },
+  ]);
+  // Bypasses the tool's check, as a damaged or hand-edited row would.
+  f.db
+    .prepare("UPDATE questions SET evidence = ? WHERE id = ?")
+    .run(
+      JSON.stringify([
+        { kind: "source", label: "Timetable", url: "javascript:alert(1)" },
+      ]),
+      decision!,
+    );
+  await page.getByRole("link", { name: "Today" }).click();
+  await page.locator(`#decision-${decision}`).waitFor();
+  assert.equal(await page.locator('a[href^="javascript:" i]').count(), 0);
+  assert.equal(await page.getByText("Timetable").count(), 0);
+});

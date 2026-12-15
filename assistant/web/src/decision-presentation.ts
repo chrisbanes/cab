@@ -1,5 +1,5 @@
 import type { AssistantDecision } from "../../server/contracts.js";
-import type { QuestionForm } from "../../server/questions.js";
+import type { Evidence, QuestionForm } from "../../server/questions.js";
 import { answerSummary } from "./question-response-state.js";
 
 export const statusLabels = {
@@ -90,4 +90,24 @@ export function recommendedAnswer(
   if (!(question.preselected ?? [optionId]).every((id) => id === optionId))
     return null;
   return { questionId: question.id, optionId: option.id, label: option.label };
+}
+
+/** The text a fact's status shows; the colour only repeats it. */
+export const evidenceStatusLabels = {
+  ok: "OK",
+  warn: "Warning",
+  fail: "Failed",
+} as const satisfies Record<
+  NonNullable<Extract<Evidence[number], { kind: "fact" }>["status"]>,
+  string
+>;
+
+/** A source's link, only when it is an http: or https: URL; anything else is shown as plain text. */
+export function webLink(url: string | undefined): string | null {
+  try {
+    const { protocol } = new URL(url ?? "");
+    return protocol === "http:" || protocol === "https:" ? url! : null;
+  } catch {
+    return null;
+  }
 }
