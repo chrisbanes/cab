@@ -63,7 +63,8 @@ other developers.
   keyboard navigation, preserved drafts and scroll positions, archive/restore, thread
   snooze, and a responsive layout for desktop and narrow screens.
 - **Watches and Automations.** Recurring watches run from their home thread on a fixed
-  interval (every 5 minutes to once a week). Quiet runs stay out of Inbox and Today;
+  interval (every 5 minutes to once a week) or daily at a local time in a time zone.
+  Quiet runs stay out of Inbox and Today;
   repeated failures surface once. Automations lists every watch with its runs, failures,
   and recoveries, and lets you edit, pause, resume, or remove it. A watch's run files each
   finding in the thread its subject is in, or a new thread when there is no clear one; a
