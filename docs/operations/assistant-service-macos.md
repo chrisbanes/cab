@@ -18,9 +18,9 @@ published to the npm registry yet, so install it from a tarball: in a checkout, 
 A source checkout itself is refused: it holds development dependencies and can change
 under the service. Every command takes `--data-dir DIR` (default
 `~/.cab-assistant`) and acts only on the service installed for that directory. Run every
-service command with the same data-directory path the install used: a command run through
-a different path to the same directory (a symbolic link, or the real path behind one)
-refuses to touch the job and changes nothing.
+service command with the same data-directory path the install used. Through a different
+path to the same directory (a symbolic link, or the real path behind one), a command may
+refuse the job or act on it under the other path, so don't rely on either.
 
 ```sh
 cab-assistant password                 # set the sign-in password, read from stdin
@@ -106,18 +106,18 @@ only to a version that has the `service` command.
 1. `npm i -g` the old version's tarball.
 2. If the newer version migrated the database, restore the snapshot it took. First stop
    the service and keep it from starting at login until the restore is finished, so that
-   no build serves the restored database before its credentials are checked. Note the
-   pid that `cab-assistant service status` shows (`Running: yes, pid N`), then:
+   no build serves the restored database before its credentials are checked:
 
    ```sh
    launchctl bootout gui/$(id -u)/<label>      # local.cab.assistant by default
    rm ~/Library/LaunchAgents/<label>.plist     # the data directory keeps its own copy
    ```
 
-   `bootout` can return before the process exits. Before moving any database file,
-   check that it has: `launchctl print gui/$(id -u)/<label>` must exit 113 ("Could not
-   find service"), `cab-assistant service status` must show `Running: no`, and
-   `ps -p N` with the pid you noted must list no process (exit 1).
+   `bootout` can return before the process exits, and a job launchd restarted can still
+   be shutting down. Before moving any database file, check that no process serves the
+   data directory, whether the job was running or already stopped:
+   `launchctl print gui/$(id -u)/<label>` must exit 113 ("Could not find service"), and
+   `lsof "<data dir>/service.lock"` must list no process (exit 1).
 
    Then follow steps 2 to 5 of the restore in
    [Storage](../design/assistant-api.md#storage): move the database aside, copy the
