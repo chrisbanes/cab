@@ -641,8 +641,9 @@ or that has no run yet. In one transaction the task closes as `cancelled`, cab r
 stop (`stoppedAt`), and a watch occurrence's task records its occurrence as cancelled. After
 the commit cab ends the turn as best its runtime can: Claude's turn is aborted, and Codex is
 sent `turn/interrupt` for the turn, once the turn has its id; a Codex turn that has not ended
-10 seconds later is settled here. Codex ends the turn but may let a shell command the turn
-started run on until it exits or the App Server stops. A run stopped before its prompt was handed over never
+10 seconds later is settled here. Stop ends a Codex turn, but a shell command Codex already
+started in it can keep running until it exits or the service stops; its output reaches no
+reply. A run stopped before its prompt was handed over never
 starts its turn. A stopped run is stored `failed` and reads `stopped`; it records no reply,
 even if its turn completes afterwards, and is never a watch failure. Once stopped, the turn's
 `cab_ask_question` and `cab_create_task` calls are refused and write nothing. A stop and a
