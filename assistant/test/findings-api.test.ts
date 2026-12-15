@@ -960,6 +960,38 @@ test("a finding never starts in its watch's home thread, even when a match or it
   );
 });
 
+test("a finding moved into its watch's home thread neither splits later events sharing its subject nor hides its replacement from the home thread's revision", async (t) => {
+  const s = await setup(t);
+  const w = await s.watch();
+  const turn = await s.run(w.watchId);
+  const v1 = await s.file(turn, finding());
+  s.f.runtime.complete(v1.turn);
+  await untilTaskWorkSettles(s.f, v1.taskId);
+  await s.move(v1.threadId, v1.taskId, { threadId: w.homeThreadId });
+
+  // Later events sharing its subject land in one new thread, not one each.
+  const first = await s.file(turn, finding({ event: "claim-letter" }));
+  const second = await s.file(turn, finding({ event: "inspection-due" }));
+  assert.notEqual(first.threadId, w.homeThreadId);
+  assert.equal(second.threadId, first.threadId);
+
+  // Replacing the finding in the home thread raises its revision: a request on the old one is refused.
+  const home = await s.readThread(w.homeThreadId);
+  const stale = home.context.revision;
+  await s.file(turn, finding({ change: "amended" }));
+  assert.equal(s.taskState(v1.taskId), "cancelled");
+  const refused = await s.post(
+    `/threads/${w.homeThreadId}/tasks/${home.tasks[0]!.id}/move`,
+    { revision: stale, to: { newThread: true } },
+  );
+  assert.equal(refused.status, 409);
+
+  // Moving the cancelled finding out still raises the home thread's revision.
+  const before = (await s.readThread(w.homeThreadId)).context.revision;
+  await s.move(w.homeThreadId, v1.taskId, { newThread: true });
+  assert.ok((await s.readThread(w.homeThreadId)).context.revision > before);
+});
+
 test("the decision a successor replaces is the predecessor's last asked, even when the clock stepped back", async (t) => {
   const s = await setup(t);
   const w = await s.watch();

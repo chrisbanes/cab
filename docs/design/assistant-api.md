@@ -77,6 +77,7 @@ thread = {
   snoozedUntil,                       // when its snooze ends, or null when none is in force
   pinnedAt,                           // when the operator pinned it, or null
   watchGap?: { watchId, since },      // while a watch homed here has a persistent gap
+  findingAskedAt?,                    // when a finding task here last asked a decision that is not withdrawn
   messages: [{ id, author: "operator" | "agent", text, createdAt, taskId, runId }],
   tasks: [{ id, status, stoppedAt?, watchId?, origin?, runs: [{ id, status, stoppedAt?, startedAt, finishedAt, created? }] }],   // in the order their messages started them; stoppedAt: see Execution; watchId on a watch occurrence's task; origin and created: see Created tasks
   decisions: [decision],              // oldest first, including answered, dismissed and withdrawn ones

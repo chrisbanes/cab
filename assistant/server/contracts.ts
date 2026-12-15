@@ -196,6 +196,8 @@ export const assistantThreadSchema = z
     pinnedAt: timestamp.nullable(),
     /** Present while a watch homed here has a persistent gap: that watch and when it began. */
     watchGap: watchGapSchema.optional(),
+    /** When a finding task now in the thread last asked a decision that is not withdrawn. */
+    findingAskedAt: timestamp.optional(),
     messages: z.array(assistantMessageSchema),
     /** Every decision the thread's tasks asked, oldest first, including disposed ones. */
     decisions: z.array(assistantDecisionSchema),

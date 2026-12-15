@@ -755,7 +755,9 @@ export class Assistant {
    * raises it, and a replay that inserts or revokes nothing leaves it. A move out takes a task
    * and its moved links away, so it counts them back and one more; a move in already raises it
    * by the task it brings. Anything that later closes a thread's own task must raise it too: a
-   * stop counts once in the thread it happened in, even after the task moves on.
+   * stop counts once in the thread it happened in, even after the task moves on, and a replaced
+   * finding counts once as a cancelled finding task here. Moving a cancelled finding task out
+   * would take that count away, so each move out of one counts it back.
    */
   private contextRevision(threadId: string): number {
     const { revision } = this.db
@@ -764,9 +766,16 @@ export class Assistant {
           + (SELECT COUNT(*) + COUNT(revokedAt) FROM context_links WHERE threadId = ?)
           + (SELECT COUNT(*) FROM tasks WHERE threadId = ?)
           + (SELECT COALESCE(SUM(2 + movedLinks), 0) FROM task_moves WHERE fromThreadId = ?)
-          + (SELECT COUNT(*) FROM task_stops WHERE threadId = ?) AS revision`,
+          + (SELECT COUNT(*) FROM task_stops WHERE threadId = ?)
+          + (SELECT COUNT(*) FROM tasks t JOIN task_findings f ON f.taskId = t.id
+              WHERE t.threadId = ? AND t.state = 'cancelled')
+          + (SELECT COUNT(*) FROM task_moves mv JOIN tasks t ON t.id = mv.taskId
+              WHERE mv.fromThreadId = ? AND t.state = 'cancelled'
+                AND t.id IN (SELECT taskId FROM task_findings)) AS revision`,
       )
-      .get(threadId, threadId, threadId, threadId) as { revision: number };
+      .get(threadId, threadId, threadId, threadId, threadId, threadId) as {
+      revision: number;
+    };
     return revision;
   }
 
@@ -828,6 +837,7 @@ export class Assistant {
     if (!thread) throw new ApiError(404, "not-found");
     // Read with the thread row, before any await, so archivedAt and the gap are one moment.
     const watchGap = this.options.watchGaps?.().get(threadId);
+    const findingAskedAt = this.findingAskedAt(threadId);
     const stored = this.db
       .prepare(
         "SELECT id, author, text, createdAt, taskId, runId FROM messages WHERE threadId = ? ORDER BY sequence",
@@ -944,6 +954,7 @@ export class Assistant {
       thread: {
         ...thread,
         ...(watchGap ? { watchGap } : {}),
+        ...(findingAskedAt !== null ? { findingAskedAt } : {}),
         snoozedUntil: snoozing(thread.snoozedUntil, clock.now)
           ? thread.snoozedUntil
           : null,

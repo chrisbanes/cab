@@ -440,10 +440,11 @@ export function ThreadView({
           </p>
         )}
         <div className="thread-attention-actions">
-          {/* A watch gap brought this archived thread back to the Inbox; archiving hides it again. */}
+          {/* A watch gap or a finding's decision brought this archived thread back to the Inbox;
+              archiving hides it again. */}
           {thread.archivedAt !== null &&
-            thread.watchGap &&
-            thread.watchGap.since > thread.archivedAt && (
+            ((thread.watchGap?.since ?? -1) > thread.archivedAt ||
+              (thread.findingAskedAt ?? -1) > thread.archivedAt) && (
               <Button
                 type="button"
                 variant="secondary"

@@ -123,12 +123,13 @@ export function fileFinding(
     } else {
       const keys = [...new Set(subjects)];
       // Each earlier finding's thread now, so a move teaches cab where a subject lives.
+      // The home thread is never a candidate (see below), so a finding moved there is not one either.
       const threads = db
         .prepare(
           `SELECT DISTINCT t.threadId FROM finding_subjects s JOIN tasks t ON t.id = s.taskId
-            WHERE s.watchId = ? AND s.subjectKey IN (${keys.map(() => "?").join(", ")})`,
+            WHERE s.watchId = ? AND t.threadId != ? AND s.subjectKey IN (${keys.map(() => "?").join(", ")})`,
         )
-        .all(watchId, ...keys) as { threadId: string }[];
+        .all(watchId, watch.homeThreadId, ...keys) as { threadId: string }[];
       // Ambiguity never merges: only one matching thread is a clear match.
       threadId = threads.length === 1 ? threads[0]!.threadId : null;
     }
