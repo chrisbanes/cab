@@ -20,7 +20,9 @@ ignores fields it does not know. A change that removes, renames or changes a fie
 reading a thread, recording each finished run's reply, one Inbox row per thread, Today,
 answering, dismissing or snoozing decisions, archiving and snoozing threads, decision
 deadlines with push alerts, the wiki and context links, watches, thread search and pins,
-moving a task to another thread or a new one, and filing watch findings by subject.
+moving a task to another thread or a new one, filing watch findings by subject, and
+outside decisions: an agent cab does not run asking one with a bearer credential and reading
+it back by id.
 **Planned:** paged listing, agent-created watches
 ([#1964](https://github.com/chrisbanes/cab/issues/1964)), and approvals as decisions.
 
@@ -1173,7 +1175,7 @@ Errors use the body `{error: {code, message, fieldPaths?}}`.
 
 | Status | Code | When |
 | --- | --- | --- |
-| 400 | `invalid-input` | A request or query fails validation; a thread linked to itself, by a link or with a message; a task moved to its own thread; a watch linked to its home thread; a `thread` link with a `taskId`; a snooze ending no later than now; a push endpoint that is not a vendor push service, or keys that are not a P-256 point and 16-byte secret |
+| 400 | `invalid-input` | A request or query fails validation; a thread linked to itself, by a link or with a message; a task moved to its own thread; a watch linked to its home thread; a `thread` link with a `taskId`; a snooze ending no later than now; a push endpoint that is not a vendor push service, or keys that are not a P-256 point and 16-byte secret; an outside decision whose question or `subject` holds a configured secret value |
 | 401 | `unauthenticated` | No signed-in session |
 | 401 | `credential-invalid` | A missing, expired or revoked credential |
 | 403 | `forbidden` | A wrong `Origin` or CSRF token |
@@ -1182,9 +1184,9 @@ Errors use the body `{error: {code, message, fieldPaths?}}`.
 | 403 | `forbidden` | A bearer credential on a push route; a browser session on `POST /decisions` or `GET /decisions/{decisionId}` |
 | 404 | `not-found` | An unknown thread, decision, watch, occurrence or link, a task not in the thread it is moved from, or a context link or watch to an unknown thread; a watch thread-link command naming no kept link of its home thread |
 | 405 | `method-not-allowed` | Another method on a known path |
-| 409 | `conflict` | A `commandId` reused with a different request; a decision that changed since `expectedRevision` or is no longer open; a `request` link with no open task, or meant for a task it would no longer bind to; snoozing a decision that is not open; a 21st active push subscription; a watch edit or removal at a stale `revision` or on a removed watch; cancelling an occurrence no longer pending; linking a removed watch, or revoking or restoring a thread link for one; revoking for a watch a kept link the thread already revoked; moving a task at a stale `revision`, with a run queued or running, or that is a watch occurrence's |
+| 409 | `conflict` | A `commandId` reused with a different request; a decision that changed since `expectedRevision` or is no longer open; a `request` link with no open task, or meant for a task it would no longer bind to; snoozing a decision that is not open; a 21st active push subscription; a watch edit or removal at a stale `revision` or on a removed watch; cancelling an occurrence no longer pending; linking a removed watch, or revoking or restoring a thread link for one; revoking for a watch a kept link the thread already revoked; moving a task at a stale `revision`, with a run queued or running, or that is a watch occurrence's or an outside task; an outside decision's `commandId` already used by another credential |
 | 413 | `body-too-large` | A body over 64 KiB; for `POST /decisions/{decisionId}/answer`, over the structured-answer allowance (256 KiB of answers plus the command fields); for `POST /decisions`, over 320 KiB (the 256 KiB question payload plus 64 KiB) |
 | 415 | `unsupported-media` | A body that is not JSON |
 | 503 | `redaction-limit` | Redaction exclusions past the installation bound |
-| 503 | `unavailable` | A read the service could not complete; a start or message before the service has recovered, or while it stops |
+| 503 | `unavailable` | A read the service could not complete; a start or message before the service has recovered, or while it stops; an outside decision asked while the configured secrets cannot be read |
 | 503 | `command-outcome-unknown` | A command whose outcome is unknown; retry with the same `commandId` |

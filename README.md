@@ -83,9 +83,11 @@ other developers.
 ### Planned
 
 - **Outside agents asking Today
-  ([#1994](https://github.com/chrisbanes/cab/issues/1994)).** An MCP tool and CLI so
-  Claude Code, Codex, T3 Code, cron jobs, and CI scripts running outside cab can place a
-  decision in Today and receive the answer.
+  ([#1994](https://github.com/chrisbanes/cab/issues/1994)).** The API ships: an agent
+  running outside cab asks a decision with a `read-write` bearer credential
+  (`POST /api/assistant/v1/decisions`) and reads the answer by id. Still planned: a CLI
+  `ask` command and an MCP server, so Claude Code, Codex, T3 Code, cron jobs and CI
+  scripts can use it without calling the API themselves.
 - **Faster Today and evidence-first decisions
   ([#2000](https://github.com/chrisbanes/cab/issues/2000),
   [#1999](https://github.com/chrisbanes/cab/issues/1999),
