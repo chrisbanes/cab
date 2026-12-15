@@ -184,6 +184,20 @@ export class AssistantClient {
     );
   }
 
+  /** Sends the next step an agent offered as the operator's follow-up; returns its thread. */
+  chooseNextStep(
+    threadId: string,
+    stepId: string,
+    input: { commandId: string },
+    csrfToken: string,
+  ) {
+    return this.request(
+      assistantThreadResponseSchema,
+      `${assistantApiPrefix}/threads/${encodeURIComponent(threadId)}/next-steps/${encodeURIComponent(stepId)}/choose`,
+      post(input, csrfToken),
+    );
+  }
+
   readThread(threadId: string, signal?: AbortSignal) {
     return this.request(
       assistantThreadResponseSchema,
