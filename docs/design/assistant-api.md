@@ -162,12 +162,13 @@ and brought back by a watch gap, see [Watches](#watches), or by a finding's deci
 [Findings](#findings)), newest activity first,
 counting its open decisions; `view=archived` lists the archived threads and `view=snoozed` the
 threads whose snooze is in force instead. `GET /today`
-returns `{apiVersion: 1, decisions, snoozed, reading}`: every open decision across threads,
+returns `{apiVersion: 1, decisions, snoozed, reading, nextCheckInAt}`: every open decision across threads,
 archived ones included, oldest first (by when it was asked, and questions asked in the same
 millisecond in the order they were recorded), that no snooze hides or that is at risk despite one;
 then `snoozed: [{decision, until}]`, the open decisions a snooze hides, each with when it
 wakes; and a separate reading list of each thread's latest shown agent reply that no watch
-run gave, newest first.
+run gave, newest first; `nextCheckInAt` is the next configured check-in (see
+[Attention](#attention)), or null when none is configured.
 Reading creates no decision. All derive from the same stored threads and questions as
 `GET /threads/{threadId}`.
 
@@ -458,8 +459,17 @@ deadline is cleared.
 
 A decision is at risk when it is open, has a deadline, and the operator's next look at it
 comes no earlier than the deadline less its preparation time. That next look is the later of
-now plus the routine check interval (`attention.checkIntervalMinutes` in `config.json`, 15 to
-1,440, default 240) and the end of any snooze covering the decision. An at-risk decision shows
+the next routine check and the end of any snooze covering the decision. The next routine check
+is the next check-in when `attention.checkIns` is set in `config.json`, otherwise now plus the
+routine check interval (`attention.checkIntervalMinutes`, 15 to 1,440, default 240).
+`attention.checkIns` is `{weekdays, weekends?, timeZone?}`: `weekdays` is 1 to 24 unique
+`HH:MM` times used Monday to Friday; `weekends` is 0 to 24 unique times used on Saturday and
+Sunday, the weekday times when omitted and no check-ins when `[]` (the next check-in is then
+the next weekday time, never the interval rule); `timeZone` is an IANA zone, the system's when
+omitted. Days are the local date's in that zone. The next check-in is the earliest such time
+strictly after now; a time a daylight-saving change repeats falls at its first occurrence, and
+one it skips at the transition. When `checkIns` is set, `checkIntervalMinutes` is ignored.
+An invalid `checkIns` stops the service starting, naming the field. An at-risk decision shows
 in Today despite its own or its thread's snooze, flagged `atRisk`; its snoozes stay, and its
 unaffected siblings stay hidden. A passed deadline leaves the decision open and answerable. A
 decision without a deadline is never at risk.

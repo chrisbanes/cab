@@ -448,6 +448,8 @@ export const assistantTodayResponseSchema = z
         })
         .strict(),
     ),
+    /** The next configured check-in, or null when `config.json` sets none. */
+    nextCheckInAt: timestamp.nullable(),
   })
   .strict();
 export type AssistantTodayResponse = z.infer<

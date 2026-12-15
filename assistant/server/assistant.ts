@@ -38,6 +38,7 @@ import {
   atRisk,
   defaultCheckIntervalMinutes,
   inboxVisible,
+  nextCheck,
   snoozing,
   wakesAt,
 } from "./attention.js";
@@ -142,13 +143,16 @@ const questionSelect = `SELECT q.id, t.threadId, q.taskId, t.state AS taskState,
 /** The clock and check interval decisions are read against. */
 interface Clock {
   now: number;
-  checkIntervalMs: number;
+  /** The operator's next routine check. */
+  nextCheckAt: number;
 }
 
 export interface AssistantOptions {
   now?: () => number;
   /** The operator's routine gap between checks, from `config.json`. */
   checkIntervalMs?: () => number;
+  /** The next configured check-in after `now`, or null when none is configured. */
+  nextCheckIn?: (now: number) => number | null;
   /** A snooze or push subscription changed: attention needs evaluating. */
   attentionChanged?: () => void;
   /** A decision was dismissed, or its dismissal replayed: its task may have no work left to settle. */
@@ -192,11 +196,15 @@ export class Assistant {
   }
 
   private clock(): Clock {
+    const now = this.now();
     return {
-      now: this.now(),
-      checkIntervalMs:
+      now,
+      nextCheckAt: nextCheck(
+        now,
         this.options.checkIntervalMs?.() ??
-        defaultCheckIntervalMinutes * 60_000,
+          defaultCheckIntervalMinutes * 60_000,
+        this.options.nextCheckIn,
+      ),
     };
   }
 
@@ -1328,6 +1336,7 @@ export class Assistant {
       decisions,
       snoozed,
       reading,
+      nextCheckInAt: this.options.nextCheckIn?.(clock.now) ?? null,
     });
   }
 
@@ -1812,7 +1821,7 @@ function decision(
   row: QuestionRow,
   shown: Shown,
   status: DecisionStatus,
-  { now, checkIntervalMs }: Clock,
+  { now, nextCheckAt }: Clock,
   follows?: { decisionId: string; threadId: string },
 ): AssistantDecision {
   const first = shown.form?.questions[0];
@@ -1840,7 +1849,7 @@ function decision(
     snoozedUntil: snoozing(row.snoozedUntil, now) ? row.snoozedUntil : null,
     deadline: row.deadline,
     preparationMinutes: Math.floor(row.preparationMs / 60_000),
-    atRisk: status === "open" && atRisk(row, now, checkIntervalMs),
+    atRisk: status === "open" && atRisk(row, now, nextCheckAt),
     ...(follows ? { follows } : {}),
     ...(row.outsideCredentialId !== null && row.outsideName !== null
       ? {

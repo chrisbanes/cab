@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { type TestContext, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { alertTitle } from "../server/attention.js";
@@ -10,7 +13,7 @@ import {
   assistantThreadResponseSchema,
   assistantTodayResponseSchema,
 } from "../server/contracts.js";
-import type { Config } from "../server/service.js";
+import { type Config, AssistantService } from "../server/service.js";
 import {
   createFixture,
   recordingPush,
@@ -981,4 +984,187 @@ test("Today lists decisions asked in the same millisecond in the order they were
     (await s.today()).decisions.map((d) => d.id),
     [hotel, train],
   );
+});
+
+const london = (checkIns: Record<string, unknown>) =>
+  ({
+    agent: { runtime: "claude" },
+    attention: { checkIns: { timeZone: "Europe/London", ...checkIns } },
+  }) as Config;
+const weekdays = ["08:30", "13:00", "17:30"];
+const at = (utc: string) => Date.parse(utc);
+
+test("without check-in times Today has no next check-in", async (t) => {
+  const s = await setup(t);
+  assert.equal((await s.today()).nextCheckInAt, null);
+});
+
+test("a decision due at the weekend is at risk once the last check-in before it has passed, and no weekend check-ins never fall back to the interval", async (t) => {
+  const s = await setup(t, london({ weekdays, weekends: [] }));
+  await s.subscribe();
+  // Friday 13:00; the decision is due Saturday 12:00.
+  s.advance(at("2026-12-18T13:00:00Z") - s.now);
+  const {
+    ids: [id = ""],
+  } = await s.asked([
+    {
+      question: "Which train should I take?",
+      deadline: "2026-12-19T12:00:00Z",
+    },
+  ]);
+  const shown = async () => {
+    const today = await s.today();
+    return [
+      today.decisions.find((d) => d.id === id)?.atRisk,
+      today.nextCheckInAt,
+    ];
+  };
+  await s.evaluate();
+  assert.deepEqual(await shown(), [false, at("2026-12-18T17:30:00Z")]);
+  assert.deepEqual(s.alerted(), []);
+
+  s.advance(4 * hour + 31 * minute);
+  await s.evaluate();
+  await s.evaluate();
+  assert.deepEqual(await shown(), [true, at("2026-12-21T08:30:00Z")]);
+  assert.deepEqual(s.alerted(), [id]);
+
+  // Saturday: the next check-in is still Monday's, not now plus the interval.
+  s.advance(at("2026-12-19T09:00:00Z") - s.now);
+  assert.deepEqual(await shown(), [true, at("2026-12-21T08:30:00Z")]);
+});
+
+test("weekend check-ins have their own times, or share the weekday times when omitted", async (t) => {
+  const s = await setup(t, london({ weekdays, weekends: ["10:00"] }));
+  s.advance(at("2026-12-19T08:00:00Z") - s.now);
+  assert.equal((await s.today()).nextCheckInAt, at("2026-12-19T10:00:00Z"));
+  // After Saturday's only check-in comes Sunday's.
+  s.advance(3 * hour);
+  assert.equal((await s.today()).nextCheckInAt, at("2026-12-20T10:00:00Z"));
+
+  await s.f.configure(london({ weekdays }));
+  s.advance(at("2026-12-19T09:00:00Z") - s.now);
+  assert.equal((await s.today()).nextCheckInAt, at("2026-12-19T13:00:00Z"));
+});
+
+test("a check-in time the clocks skip falls at the transition, and one they repeat at its first occurrence", async (t) => {
+  const s = await setup(
+    t,
+    london({ weekdays: ["12:00"], weekends: ["01:30"] }),
+  );
+  s.advance(at("2027-03-27T12:00:00Z") - s.now);
+  assert.equal((await s.today()).nextCheckInAt, at("2027-03-28T01:00:00Z"));
+  s.advance(at("2027-10-30T12:00:00Z") - s.now);
+  assert.equal((await s.today()).nextCheckInAt, at("2027-10-31T00:30:00Z"));
+});
+
+test("a snooze ending after the next check-in governs whether a decision is at risk; one ending earlier does not", async (t) => {
+  const s = await setup(t, london({ weekdays }));
+  // Monday 09:00; the next check-in is 13:00 and both decisions are due at 15:00.
+  const {
+    ids: [late = "", early = ""],
+  } = await s.asked([
+    {
+      question: "Which train should I take?",
+      deadline: "2026-12-14T15:00:00Z",
+    },
+    {
+      question: "Which hotel should I book?",
+      deadline: "2026-12-14T15:00:00Z",
+    },
+  ]);
+  const risk = async (id: string) =>
+    (await s.today()).decisions.find((d) => d.id === id)?.atRisk;
+  assert.deepEqual([await risk(late), await risk(early)], [false, false]);
+  await s.command(`${decisionPath(late)}/snooze`, {
+    until: at("2026-12-14T15:00:00Z"),
+  });
+  await s.command(`${decisionPath(early)}/snooze`, {
+    until: at("2026-12-14T12:00:00Z"),
+  });
+  assert.equal(await risk(late), true);
+  assert.equal((await s.today()).snoozed.length, 1);
+  assert.equal((await s.today()).snoozed[0]?.decision.id, early);
+});
+
+test("an at-risk decision alerts once as evaluations and check-ins pass, and again when its deadline moves", async (t) => {
+  const s = await setup(t, london({ weekdays: ["13:00", "17:30"] }));
+  await s.subscribe();
+  const {
+    turn,
+    ids: [id = ""],
+  } = await s.asked([
+    {
+      question: "Which train should I take?",
+      deadline: "2026-12-14T12:00:00Z",
+    },
+  ]);
+  await s.evaluate();
+  await s.evaluate();
+  assert.deepEqual(s.alerted(), [id]);
+  s.advance(4 * hour + minute);
+  await s.evaluate();
+  assert.deepEqual(s.alerted(), [id]);
+  // 13:01 now: the next check-in is 17:30, after the new deadline.
+  s.f.runtime
+    .turn(turn)
+    .hooks.setDeadline({ decisionId: id, deadline: "2026-12-14T17:00:00Z" });
+  await s.evaluate();
+  assert.deepEqual(s.alerted(), [id, id]);
+});
+
+test("check-in times default to the system's time zone", async (t) => {
+  const s = await setup(t, {
+    agent: { runtime: "claude" },
+    attention: { checkIns: { weekdays: ["12:00"] } },
+  });
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const clock = new Intl.DateTimeFormat("en-US", {
+    timeZone: zone,
+    hourCycle: "h23",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+  // The first minute after the clock's start that reads 12:00 in the zone.
+  let expected = start + minute;
+  while (clock.format(expected) !== "12:00") expected += minute;
+  assert.equal((await s.today()).nextCheckInAt, expected);
+});
+
+test("invalid check-in times stop the service starting, naming the field", async (t) => {
+  const dataDir = await mkdtemp(join(tmpdir(), "cab-check-ins-"));
+  t.after(() => rm(dataDir, { recursive: true, force: true }));
+  for (const [checkIns, message] of [
+    [
+      { weekdays: ["08:30", "25:00"] },
+      'attention.checkIns.weekdays[1]: "25:00" is not an HH:MM time',
+    ],
+    [
+      { weekdays: ["08:30"], weekends: ["9:00"] },
+      'attention.checkIns.weekends[0]: "9:00" is not an HH:MM time',
+    ],
+    [
+      { weekdays: ["08:30", "08:30"] },
+      "attention.checkIns.weekdays: lists a time twice",
+    ],
+    [{ weekdays: [] }, "attention.checkIns.weekdays: needs at least one time"],
+    [
+      { weekdays: ["08:30"], timeZone: "Mars/Base" },
+      'attention.checkIns.timeZone: "Mars/Base" is not an IANA time zone',
+    ],
+  ] as const) {
+    await writeFile(
+      join(dataDir, "config.json"),
+      JSON.stringify({ attention: { checkIns } }),
+    );
+    await assert.rejects(AssistantService.open({ dataDir }), {
+      message: `config.json ${message}`,
+    });
+  }
+  // Other invalid attention config holds runs but does not refuse the start.
+  await writeFile(
+    join(dataDir, "config.json"),
+    JSON.stringify({ attention: { checkIntervalMinutes: 5 } }),
+  );
+  await (await AssistantService.open({ dataDir })).close();
 });
