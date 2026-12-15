@@ -134,6 +134,9 @@ client with:
 npm run assistant -- credential issue --name NAME --scope read-write
 ```
 
+To run it at login as a macOS LaunchAgent from an npm install, see
+[running cab-assistant as a macOS service](docs/operations/assistant-service-macos.md).
+
 ## Legacy reference
 
 The earlier multi-project task service remains in `src/`, `web/`, and `test/` as
