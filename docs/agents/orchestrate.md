@@ -116,31 +116,10 @@ bot does not ask Chris before each merge of a PR it orchestrated. Chris's standi
 merge grant, given in the current lead thread and verified there as Chris's own
 original message, authorizes the bot to merge an orchestrated task PR at its verified
 reviewed head once every gate passes: the independent reviewer's `ship` at that
-exact head, required checks green, the Codex review gate below, and no open hold.
+exact head, required checks green, and no open hold.
 The grant belongs to the lead thread it was given in: a replacement lead thread
 needs a new grant from Chris. PRs the bot did not orchestrate, such as Renovate
 updates, still need Chris's explicit ask for each merge.
-
-## Merge gate
-
-In addition to the skill's merge gates (the standing grant in Escalation, required
-checks, independent `ship`), merge a cab PR only after the Codex connector review
-has landed for the PR's current head SHA. It has landed only when either:
-
-- a submitted PR review by `chatgpt-codex-connector[bot]` has `commit_id` equal to
-  the current head SHA; or
-- that bot's summary comment (beginning `<!-- codex-pull-request-review-summary -->`)
-  carries a `codex-review-state` whose `code_review.commit_sha` equals the current
-  head SHA and whose `code_review.status` is `completed`.
-
-The summary comment exists while a review is still running and is reused across
-heads, so its presence alone does not count. Unresolved findings are review feedback
-the worker fixes, or the bot or Chris decides, before the head counts as ready.
-
-Fallback: the 30-minute clock starts once independent `ship` and green required
-checks are both verified for that head SHA; a new head restarts the clock. After 30
-minutes without a landed Codex review, the bot may merge without it. The fallback
-waives only the Codex review, never the other merge gates.
 
 ## Review rounds
 
@@ -159,8 +138,7 @@ tie-breaker decides after three counted rounds without `ship`.
   micro-races on pre-release code. The bot files qualifying proposals as `needs-triage`
   issues under the skill's follow-ups workflow, through the follow-up grant Chris gave in
   the lead thread and verified there as his own message. A replacement lead thread needs a
-  new grant. An unresolved Codex connector finding at the final head still needs a fix, or
-  a decision from the bot or Chris.
+  new grant.
 - **Intake priority and idle slots:** Focus slots on prioritized feature work (`P0`/`P1`,
   and `P2` features/blockers). Do not backfill empty slots with `P3` defensive cleanup or
   test-hardening tasks—idle slots are fine—and never let a `P2`/`P3` defensive fix hold a
