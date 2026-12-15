@@ -21,7 +21,8 @@ process doing the waiting as well as its shell.
 
 ## Result
 
-Candidate `54ea976a2ad1f3c893d85dbffbe645fcef6acae9`.
+Candidate `54ea976a2ad1f3c893d85dbffbe645fcef6acae9`. Rebased onto `bbd83f1e`, it is
+`75998d673`: `git range-diff` shows only one context line of `docs/design/assistant-api.md`.
 
 | Check | Claude `sonnet`, foreground | Claude `sonnet`, `run_in_background` and foreground | Codex `gpt-6-luna` |
 | --- | --- | --- | --- |
@@ -39,8 +40,9 @@ Candidate `54ea976a2ad1f3c893d85dbffbe645fcef6acae9`.
 The page's labels follow its 2-second reads, so they change up to 2 s after the API does. The
 confirmation the page asked for read "Stop this task? cab ends its agent's turn and any
 command it is running, and records no reply." In the Claude foreground case the follow-up
-turn resumed the session and ran the original command again before replying `finished`: that
-was a new run the follow-up started, after the stopped command had ended at 2,057 ms.
+started a new task with a fresh session, whose prompt quotes the thread's earlier messages, and
+that agent ran the original command again before replying `finished`. It was a new run the
+follow-up started, after the stopped command had ended at 2,057 ms.
 
 ## Earlier runs on this branch
 
@@ -69,10 +71,18 @@ returned `data: []`.
 - Node v26.15.0. Agent SDK 0.3.341 with Claude Code 2.1.346 on `PATH`. `codex-cli 0.177.4`
   with a ChatGPT login.
 - Built with `npm run build` before the run.
-- One run per case. The `unconfirmed` paths were not reached live: Claude Code not exiting
-  within 10 s or killed with SIGKILL, Codex not completing the turn, a terminal still listed,
-  an App Server killed with SIGKILL, a lost `turn/start` reply. The runtime, API and browser
-  tests cover them with fake runtimes. A command that detaches a process from its runtime (for
+- How Claude Code exits on a stop: a probe through the Agent SDK with Claude Code 2.1.346,
+  aborting a query while it ran a 240-second `perl` sleep, saw the stream close 2,005 ms after
+  the abort and the process exit with code 143 at 2,565 ms, after the SDK's SIGTERM at 2 s. A
+  later commit confirms a Claude stop only on code 0, code 143 or SIGTERM. That changes no
+  result above, which all ended this way.
+- One run per case. No `unconfirmed` path was reached live. Runtime tests with a fake App
+  Server and fake Claude Code processes cover each cause: Claude Code not exiting in time,
+  crashing or killed with SIGKILL; Codex not completing the turn, whether it answered or
+  rejected the interrupt; cleaning failing or a terminal still listed; an App Server crashing or
+  killed with SIGKILL while the stop ends; a `turn/start` reply that never comes, before or
+  after the grace period, or comes malformed. An API test covers the runner's fallback for a
+  stopped run that reported nothing, and a browser test the `Stop not confirmed` label. A command that detaches a process from its runtime (for
   example with `setsid`) was not exercised.
 - The service stopped on SIGINT and exited with code 0, 41 ms later. No process with a run's
   marker was left afterwards.
