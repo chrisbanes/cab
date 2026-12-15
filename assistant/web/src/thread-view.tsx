@@ -50,8 +50,15 @@ const inFlight = (task: Task) =>
   task.status === "running" ||
   (task.status === "waiting" && task.runs.at(-1)?.status === "running");
 
-/** A task's status as shown: a stop reads Stopped, never a failure; work in flight, how long. */
+/**
+ * A task's status as shown: a stop reads Stopping until its agent stopped, then Stopped, never a
+ * failure, or Stop not confirmed when cab couldn't confirm it; work in flight, how long.
+ */
 function shownStatus(task: Task, now: number) {
+  if (task.agentStop === "ending")
+    return { label: "Stopping", tone: "idle" as const };
+  if (task.agentStop === "unconfirmed")
+    return { label: "Stop not confirmed", tone: "error" as const };
   if (task.stoppedAt !== undefined)
     return { label: "Stopped", tone: "idle" as const };
   const status = statusLabels[task.status];
@@ -197,10 +204,13 @@ export function ThreadView({
   // A Retry after signing in again resends the same command with the current session's token.
   const currentSession = useRef(session);
   currentSession.current = session;
-  // What each confirmed Stop announced: Stopped, or the status the task had already settled in.
-  const [stopNotices, setStopNotices] = useState<ReadonlyMap<string, string>>(
-    () => new Map(),
-  );
+  // What each confirmed Stop announced: the stop's own label (Stopping, then how it settled),
+  // which the stop's response gives until a read shows the stop, or the status the task had
+  // already settled in. Whether that response left the stop unconfirmed also stands until a read
+  // shows the stop.
+  const [stopNotices, setStopNotices] = useState<
+    ReadonlyMap<string, string | { stop: string; unconfirmed: boolean }>
+  >(() => new Map());
   // The task whose Stop is asking to confirm, and each task's Stop, to return focus to.
   const [confirmingStop, setConfirmingStop] = useState<string | null>(null);
   const stopButtons = useRef(new Map<string, HTMLButtonElement>());
@@ -224,8 +234,10 @@ export function ThreadView({
     );
   }, []);
   const read = state.data;
-  // Work in flight keeps the 2 s reads, and its elapsed time ticks each second.
-  const working = !!read?.tasks.some(inFlight);
+  // Work in flight, or a stop still ending, keeps the 2 s reads; elapsed time ticks each second.
+  const working = !!read?.tasks.some(
+    (task) => inFlight(task) || task.agentStop === "ending",
+  );
   const workingRef = useRef(working);
   workingRef.current = working;
   // A confirmation ends with its task's work, so a later run never reopens it.
@@ -550,6 +562,7 @@ export function ThreadView({
         <ol className="task-list">
           {thread.tasks.map((task) => {
             const status = shownStatus(task, now);
+            const notice = stopNotices.get(task.id);
             const text = starters.get(task.id)?.text;
             const stop = stops(task.id);
             return (
@@ -601,8 +614,8 @@ export function ThreadView({
                     }}
                   >
                     <p className="body">
-                      Stop this task? Its agent's turn ends and no reply is
-                      recorded.
+                      Stop this task? cab ends its agent's turn and any command
+                      it is running, and records no reply.
                     </p>
                     <Button
                       type="button"
@@ -624,9 +637,16 @@ export function ThreadView({
                           setStopNotices((prior) =>
                             new Map(prior).set(
                               task.id,
-                              after?.stoppedAt !== undefined || !after
-                                ? "Stopped."
-                                : `${statusLabels[after.status].label}.`,
+                              !after
+                                ? { stop: "Stopped", unconfirmed: false }
+                                : after.stoppedAt !== undefined
+                                  ? {
+                                      stop: shownStatus(after, Date.now())
+                                        .label,
+                                      unconfirmed:
+                                        after.agentStop === "unconfirmed",
+                                    }
+                                  : `${statusLabels[after.status].label}.`,
                             ),
                           );
                         }, "Couldn't stop.");
@@ -643,8 +663,19 @@ export function ThreadView({
                     </Button>
                   </div>
                 )}
+                {(typeof notice === "object" && task.stoppedAt === undefined
+                  ? notice.unconfirmed
+                  : task.agentStop === "unconfirmed") && (
+                  <p className="body">
+                    cab couldn't confirm this task's agent stopped. It may still
+                    be acting: stop the cab service, and if a command it started
+                    is still running, end it yourself.
+                  </p>
+                )}
                 <p className="metadata muted" role="status">
-                  {stopNotices.get(task.id) ?? ""}
+                  {typeof notice === "object"
+                    ? `${task.stoppedAt !== undefined ? status.label : notice.stop}.`
+                    : (notice ?? "")}
                 </p>
                 {stop.notice}
                 <MovedFrom move={movedIn.get(task.id)} />

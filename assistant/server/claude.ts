@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import { basename, dirname, isAbsolute } from "node:path";
@@ -29,6 +30,18 @@ import {
 } from "./runtime.js";
 
 const mcpServerName = "cab";
+/**
+ * How long a stopped turn's Claude Code process may take to exit: the SDK sends SIGTERM 2 s
+ * after closing its input and SIGKILL 5 s after that.
+ */
+const exitWaitMs = 10_000;
+
+/**
+ * Whether Claude Code exited as a stop asks: on its closed input (0) or on the SDK's SIGTERM,
+ * which it handles by exiting 143. A crash, SIGKILL or an unhandled SIGTERM (a wrapper script
+ * that does not `exec`, say) runs no cleanup and may leave the commands it ran running.
+ */
+const exitedAsAsked = (code: number | null) => code === 0 || code === 143;
 const readTools = new Set(["Read", "Glob", "Grep"]);
 const writeTools = new Set(["Write", "Edit"]);
 const builtInTools = [...readTools, ...writeTools, "Bash"];
@@ -291,15 +304,21 @@ export class ClaudeRuntime implements Runtime {
   private readonly executable: () => Promise<string>;
   private readonly start: typeof query;
   private readonly baseRoot: string;
+  private readonly exitWaitMs: number;
 
-  /** Tests replace finding the executable, the SDK's `query()` and where temporary bases go. */
+  /**
+   * Tests replace finding the executable, the SDK's `query()`, where temporary bases go and how
+   * long a stopped turn's process may take to exit.
+   */
   constructor(
     seams: {
       executable?: () => Promise<string>;
       query?: typeof query;
       baseRoot?: string;
+      exitWaitMs?: number;
     } = {},
   ) {
+    this.exitWaitMs = seams.exitWaitMs ?? exitWaitMs;
     this.executable = seams.executable ?? (() => resolveOnPath("claude"));
     this.start = seams.query ?? query;
     // Short, so `<base>/claude-<uid>` fits an AF_UNIX socket path.
@@ -324,6 +343,8 @@ export class ClaudeRuntime implements Runtime {
     input.signal?.addEventListener("abort", stopTurn, { once: true });
     if (input.signal?.aborted) abort.abort();
     let result: z.infer<typeof resultSchema> | undefined;
+    // Whether the Claude Code process exited as asked (`exitedAsAsked`); true until it is spawned.
+    let exited: Promise<boolean> = Promise.resolve(true);
     try {
       hooks.dispatched();
       const stream = this.start({
@@ -386,8 +407,23 @@ export class ClaudeRuntime implements Runtime {
               : {}),
           },
           abortController: abort,
-          // Diagnostics may contain private data; drain without keeping them.
-          stderr: () => {},
+          // Spawned here, as the SDK would, to know when the process exits: its stream can close
+          // first. Diagnostics may contain private data, so stderr is discarded.
+          spawnClaudeCodeProcess: ({ command, args, cwd, env, signal }) => {
+            const child = spawn(command, args, {
+              cwd,
+              env,
+              signal,
+              stdio: ["pipe", "pipe", "ignore"],
+              windowsHide: true,
+            });
+            // No pid: the spawn failed, so no process runs.
+            if (child.pid !== undefined)
+              exited = new Promise((resolve) =>
+                child.once("exit", (code) => resolve(exitedAsAsked(code))),
+              );
+            return child;
+          },
         },
       });
       let started = false;
@@ -420,6 +456,18 @@ export class ClaudeRuntime implements Runtime {
     } finally {
       this.turns.delete(abort);
       input.signal?.removeEventListener("abort", stopTurn);
+    }
+    // Claude Code exiting as asked ends the commands it ran, background ones included.
+    if (input.signal?.aborted) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const ended = await Promise.race([
+        exited,
+        new Promise<boolean>((resolve) => {
+          timer = setTimeout(() => resolve(false), this.exitWaitMs);
+        }),
+      ]);
+      clearTimeout(timer);
+      hooks.halted(ended ? "ended" : "unconfirmed");
     }
     return !input.signal?.aborted &&
       result?.subtype === "success" &&

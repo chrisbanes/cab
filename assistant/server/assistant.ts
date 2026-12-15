@@ -1580,9 +1580,11 @@ export class Assistant {
     const watch = this.db
       .prepare("SELECT watchId FROM watch_occurrences WHERE taskId = ?")
       .get(taskId) as { watchId: string } | undefined;
+    const agentStop = stop && this.runner.stopState(taskId);
     return {
       id: taskId,
       ...(stop ? { stoppedAt: stop.stoppedAt } : {}),
+      ...(agentStop ? { agentStop } : {}),
       ...(watch ? { watchId: watch.watchId } : {}),
       ...(origin ? { origin } : {}),
       status: taskStatus(

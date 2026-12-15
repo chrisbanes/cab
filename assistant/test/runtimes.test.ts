@@ -21,9 +21,13 @@ const seat = [
   },
 ];
 
-async function codex(t: TestContext, script: string) {
+async function codex(
+  t: TestContext,
+  script: string,
+  options?: ConstructorParameters<typeof CodexRuntime>[1],
+) {
   const fake = await fakeCodex(t, script);
-  const runtime = new CodexRuntime(fake.executable);
+  const runtime = new CodexRuntime(fake.executable, options);
   t.after(() => runtime.stop());
   const workspace = await mkdtemp(join(tmpdir(), "cab-codex-workspace-"));
   t.after(() => rm(workspace, { recursive: true, force: true }));
@@ -1072,9 +1076,11 @@ test("a stopped Claude turn is aborted and fails, even when it then reports succ
   stop.abort();
   assert.equal(await outcome, "failed");
   assert.equal(aborted?.aborted, true);
+  // The SDK's stream closed, so Claude Code exited.
+  assert.deepEqual(recorded.halted, ["ended"]);
 });
 
-test("a stopped Codex turn is interrupted by its thread and turn id, and fails when Codex ends it", async (t) => {
+test("a stopped Codex turn is interrupted by its thread and turn id, its commands cleaned, and fails when Codex ends it", async (t) => {
   const { fake, runtime, input } = await codex(
     t,
     `on("turn/start", (m) => send({ id: m.id, result: { turn: { id: "turn-1" } } }));
@@ -1096,9 +1102,95 @@ on("turn/interrupt", (m) => {
       .map((m) => m.params),
     [{ threadId: "thread-1", turnId: "turn-1" }],
   );
+  // Codex keeps a command running past the interrupt: the thread's terminals are cleaned, then
+  // listed empty, before the turn settles.
+  assert.deepEqual(
+    fake
+      .received()
+      .filter((m) => m.method?.startsWith("thread/backgroundTerminals/"))
+      .map((m) => [m.method, m.params]),
+    [
+      ["thread/backgroundTerminals/clean", { threadId: "thread-1" }],
+      ["thread/backgroundTerminals/list", { threadId: "thread-1" }],
+    ],
+  );
+  assert.deepEqual(recorded.halted, ["ended"]);
 });
 
-test("a stopped Codex turn that never ends settles failed after the grace period", async (t) => {
+test("a stopped Codex turn whose cleaned terminal takes a while to end lists until none is left, then reports its stop ended", async (t) => {
+  const { fake, runtime, input } = await codex(
+    t,
+    `on("turn/start", (m) => send({ id: m.id, result: { turn: { id: "turn-1" } } }));
+on("turn/interrupt", (m) => {
+  send({ id: m.id, result: {} });
+  send({ method: "turn/completed", params: { threadId: "thread-1", turn: { id: "turn-1", status: "interrupted" } } });
+});
+let lists = 0;
+on("thread/backgroundTerminals/list", (m) => send({ id: m.id, result: { data: ++lists < 3 ? [{ command: "sleep 240" }] : [] } }));`,
+  );
+  const stop = new AbortController();
+  const { hooks, recorded } = recordingHooks();
+  const outcome = runtime.runTurn({ ...input, signal: stop.signal }, hooks);
+  await until(() => recorded.started.length === 1);
+  stop.abort();
+  assert.equal(await outcome, "failed");
+  assert.deepEqual(recorded.halted, ["ended"]);
+  const sent = fake.received().map((m) => m.method);
+  assert.equal(
+    sent.filter((m) => m === "thread/backgroundTerminals/clean").length,
+    1,
+  );
+  assert.equal(
+    sent.filter((m) => m === "thread/backgroundTerminals/list").length,
+    3,
+  );
+});
+
+for (const [name, script] of [
+  [
+    "a background terminal still listed after cleaning",
+    `on("thread/backgroundTerminals/list", (m) => send({ id: m.id, result: { data: [{ command: "sleep 240" }] } }));`,
+  ],
+  [
+    "cleaning that fails",
+    `on("thread/backgroundTerminals/clean", (m) => send({ id: m.id, error: { code: -32600, message: "no" } }));`,
+  ],
+  [
+    "an interrupt Codex rejects and a turn it never completes",
+    `on("turn/interrupt", (m) => send({ id: m.id, error: { code: -32600, message: "no" } }));`,
+  ],
+  [
+    "an interrupt Codex answers but a turn it never completes",
+    `on("turn/interrupt", (m) => send({ id: m.id, result: {} }));`,
+  ],
+] as const)
+  test(`a stopped Codex turn with ${name} reports its stop unconfirmed after the grace period`, async (t) => {
+    const { fake, runtime, input } = await codex(
+      t,
+      `on("turn/start", (m) => send({ id: m.id, result: { turn: { id: "turn-1" } } }));
+on("turn/interrupt", (m) => {
+  send({ id: m.id, result: {} });
+  send({ method: "turn/completed", params: { threadId: "thread-1", turn: { id: "turn-1", status: "interrupted" } } });
+});
+${script}`,
+      { interruptGraceMs: 300 },
+    );
+    const stop = new AbortController();
+    const { hooks, recorded } = recordingHooks();
+    const outcome = runtime.runTurn({ ...input, signal: stop.signal }, hooks);
+    await until(() => recorded.started.length === 1);
+    stop.abort();
+    assert.equal(await outcome, "failed");
+    assert.deepEqual(recorded.halted, ["unconfirmed"]);
+    // Cleaned at least once, even when the result can only be unconfirmed.
+    await until(() =>
+      fake
+        .received()
+        .some((m) => m.method === "thread/backgroundTerminals/clean"),
+    );
+  });
+
+test("a stopped Codex turn that never ends settles failed after the grace period, its stop unconfirmed", async (t) => {
   const fake = await fakeCodex(
     t,
     `on("turn/start", (m) => send({ id: m.id, result: { turn: { id: "turn-1" } } }));`,
@@ -1124,6 +1216,17 @@ test("a stopped Codex turn that never ends settles failed after the grace period
   stop.abort();
   assert.equal(await outcome, "failed");
   await until(() => fake.received().some((m) => m.method === "turn/interrupt"));
+  assert.deepEqual(recorded.halted, ["unconfirmed"]);
+  // Cleaned once, but not listed for a second grace period: the result can't change.
+  await until(() =>
+    fake
+      .received()
+      .some((m) => m.method === "thread/backgroundTerminals/clean"),
+  );
+  assert.equal(
+    fake.received().some((m) => m.method === "thread/backgroundTerminals/list"),
+    false,
+  );
 });
 
 test("a Codex turn stopped while turn/start is answering is interrupted once its id is known", async (t) => {
@@ -1152,11 +1255,14 @@ on("turn/interrupt", (m) => {
   );
 });
 
-test("a Codex turn stopped while turn/start outlasts the grace period settles failed, and the late reply is still interrupted", async (t) => {
+test("a Codex turn stopped while turn/start outlasts the grace period settles failed unconfirmed, and the late reply is still halted", async (t) => {
   const fake = await fakeCodex(
     t,
     `on("turn/start", (m) => setTimeout(() => send({ id: m.id, result: { turn: { id: "turn-late" } } }), 1000));
-on("turn/interrupt", (m) => send({ id: m.id, result: {} }));`,
+on("turn/interrupt", (m) => {
+  send({ id: m.id, result: {} });
+  send({ method: "turn/completed", params: { threadId: "thread-1", turn: { id: "turn-late", status: "interrupted" } } });
+});`,
   );
   const runtime = new CodexRuntime(fake.executable, { interruptGraceMs: 50 });
   t.after(() => runtime.stop());
@@ -1182,7 +1288,9 @@ on("turn/interrupt", (m) => send({ id: m.id, result: {} }));`,
   // Settled by the grace period, not by the reply a second later.
   assert.ok(Date.now() - stoppedAt < 800);
   assert.deepEqual(recorded.started, []);
-  await until(() => fake.received().some((m) => m.method === "turn/interrupt"));
+  assert.deepEqual(recorded.halted, ["unconfirmed"]);
+  await until(() => recorded.halted.length === 2);
+  assert.deepEqual(recorded.halted, ["unconfirmed", "ended"]);
   assert.deepEqual(
     fake
       .received()
@@ -1190,4 +1298,367 @@ on("turn/interrupt", (m) => send({ id: m.id, result: {} }));`,
       .map((m) => m.params),
     [{ threadId: "thread-1", turnId: "turn-late" }],
   );
+});
+
+test("a Codex turn stopped while turn/start is answering, which Codex then refuses, reports its stop ended", async (t) => {
+  const { runtime, input } = await codex(
+    t,
+    `on("turn/start", (m) => setTimeout(() => send({ id: m.id, error: { code: -32600, message: "refused" } }), 300));`,
+  );
+  const stop = new AbortController();
+  const { hooks, recorded } = recordingHooks();
+  const outcome = runtime.runTurn({ ...input, signal: stop.signal }, hooks);
+  await until(() => recorded.dispatched === 1);
+  stop.abort();
+  await assert.rejects(outcome);
+  // No turn started, so nothing of it can still run.
+  assert.deepEqual(recorded.halted, ["ended"]);
+});
+
+test("a Codex turn that runs to its end reports no stop", async (t) => {
+  const { runtime, input } = await codex(
+    t,
+    `on("turn/start", (m) => {
+  send({ id: m.id, result: { turn: { id: "turn-1" } } });
+  send({ method: "turn/completed", params: { threadId: "thread-1", turn: { id: "turn-1", status: "completed" } } });
+});`,
+  );
+  const { hooks, recorded } = recordingHooks();
+  assert.equal(await runtime.runTurn(input, hooks), "completed");
+  assert.deepEqual(recorded.halted, []);
+});
+
+test("a stopped Claude turn reports its stop ended only once the Claude Code process exited, after its stream closed", async (t) => {
+  const workspace = await mkdtemp(join(tmpdir(), "cab-claude-workspace-"));
+  const baseRoot = await mkdtemp(join(tmpdir(), "cab-claude-base-"));
+  t.after(() => rm(workspace, { recursive: true, force: true }));
+  t.after(() => rm(baseRoot, { recursive: true, force: true }));
+  let streamClosed = 0;
+  const runtime = new ClaudeRuntime({
+    executable: async () => "/nonexistent/claude",
+    query: ((params: {
+      options: {
+        abortController: AbortController;
+        spawnClaudeCodeProcess: (o: {
+          command: string;
+          args: string[];
+          env: NodeJS.ProcessEnv;
+        }) => unknown;
+      };
+    }) => {
+      const { options } = params;
+      // A process that outlives the stream by 500 ms.
+      options.spawnClaudeCodeProcess({
+        command: process.execPath,
+        args: ["-e", "setTimeout(() => {}, 500)"],
+        env: process.env,
+      });
+      return (async function* () {
+        yield { type: "system", subtype: "init" };
+        await new Promise((resolve) =>
+          options.abortController.signal.addEventListener("abort", resolve),
+        );
+        streamClosed = Date.now();
+      })();
+    }) as unknown as NonNullable<
+      NonNullable<ConstructorParameters<typeof ClaudeRuntime>[0]>["query"]
+    >,
+    baseRoot,
+  });
+  t.after(() => runtime.stop());
+  const stop = new AbortController();
+  const { hooks, recorded } = recordingHooks();
+  const outcome = runtime.runTurn(
+    {
+      sessionId: null,
+      workspace,
+      prompt: () => ({ text: "Read every file" }),
+      agent: { runtime: "claude" },
+      env: {},
+      signal: stop.signal,
+    },
+    hooks,
+  );
+  await until(() => recorded.started.length === 1);
+  stop.abort();
+  assert.equal(await outcome, "failed");
+  assert.deepEqual(recorded.halted, ["ended"]);
+  assert.ok(Date.now() - streamClosed >= 300);
+});
+
+test("a stopped Codex turn whose interrupt Codex rejects is still confirmed once Codex completes the turn", async (t) => {
+  const { runtime, input } = await codex(
+    t,
+    `on("turn/start", (m) => send({ id: m.id, result: { turn: { id: "turn-1" } } }));
+on("turn/interrupt", (m) => {
+  send({ id: m.id, error: { code: -32600, message: "no" } });
+  setTimeout(() => send({ method: "turn/completed", params: { threadId: "thread-1", turn: { id: "turn-1", status: "interrupted" } } }), 50);
+});`,
+  );
+  const stop = new AbortController();
+  const { hooks, recorded } = recordingHooks();
+  const outcome = runtime.runTurn({ ...input, signal: stop.signal }, hooks);
+  await until(() => recorded.started.length === 1);
+  stop.abort();
+  assert.equal(await outcome, "failed");
+  assert.deepEqual(recorded.halted, ["ended"]);
+});
+
+for (const [name, script, result] of [
+  [
+    "exits with code 0 on SIGTERM",
+    `process.on("SIGTERM", () => process.exit(0));`,
+    "ended",
+  ],
+  // An unhandled SIGTERM runs no cleanup, as a launcher that does not forward it shows.
+  ["is ended by an unhandled SIGTERM", "", "unconfirmed"],
+  [
+    "exits with code 1 on SIGTERM",
+    `process.on("SIGTERM", () => process.exit(1));`,
+    "unconfirmed",
+  ],
+  [
+    "had to be killed with SIGKILL",
+    `process.on("SIGTERM", () => {});`,
+    "unconfirmed",
+  ],
+] as const)
+  test(`a stopped Codex turn whose App Server is lost and ${name} reports its stop ${result}`, async (t) => {
+    const fake = await fakeCodex(
+      t,
+      `on("turn/start", (m) => send({ id: m.id, result: { turn: { id: "turn-1" } } }));
+${script}`,
+    );
+    const runtime = new CodexRuntime(fake.executable, {
+      interruptGraceMs: 5000,
+      exitGraceMs: 200,
+    });
+    const workspace = await mkdtemp(join(tmpdir(), "cab-codex-workspace-"));
+    t.after(() => rm(workspace, { recursive: true, force: true }));
+    const stop = new AbortController();
+    const { hooks, recorded } = recordingHooks();
+    const outcome = runtime.runTurn(
+      {
+        sessionId: null,
+        workspace,
+        prompt: () => ({ text: "Plan the trip" }),
+        agent: { runtime: "codex" },
+        env: {},
+        signal: stop.signal,
+      },
+      hooks,
+    );
+    await until(() => recorded.started.length === 1);
+    stop.abort();
+    await until(() =>
+      fake.received().some((m) => m.method === "turn/interrupt"),
+    );
+    // The service stops while the turn is ending.
+    await runtime.stop();
+    assert.equal(await outcome, "failed");
+    assert.deepEqual(recorded.halted, [result]);
+  });
+
+test("a stopped Claude turn whose Claude Code process had to be killed with SIGKILL reports its stop unconfirmed", async (t) => {
+  const workspace = await mkdtemp(join(tmpdir(), "cab-claude-workspace-"));
+  const baseRoot = await mkdtemp(join(tmpdir(), "cab-claude-base-"));
+  t.after(() => rm(workspace, { recursive: true, force: true }));
+  t.after(() => rm(baseRoot, { recursive: true, force: true }));
+  const runtime = new ClaudeRuntime({
+    executable: async () => "/nonexistent/claude",
+    query: ((params: {
+      options: {
+        abortController: AbortController;
+        spawnClaudeCodeProcess: (o: {
+          command: string;
+          args: string[];
+          env: NodeJS.ProcessEnv;
+        }) => import("node:child_process").ChildProcess;
+      };
+    }) => {
+      const { options } = params;
+      // A hung Claude Code: it ignores SIGTERM, so the SDK's SIGKILL ends it.
+      const child = options.spawnClaudeCodeProcess({
+        command: process.execPath,
+        args: [
+          "-e",
+          'process.on("SIGTERM", () => {}); setInterval(() => {}, 1000); console.log("up")',
+        ],
+        env: process.env,
+      });
+      return (async function* () {
+        await new Promise((resolve) => child.stdout!.once("data", resolve));
+        yield { type: "system", subtype: "init" };
+        await new Promise((resolve) =>
+          options.abortController.signal.addEventListener("abort", resolve),
+        );
+        child.kill("SIGTERM");
+        setTimeout(() => child.kill("SIGKILL"), 100);
+      })();
+    }) as unknown as NonNullable<
+      NonNullable<ConstructorParameters<typeof ClaudeRuntime>[0]>["query"]
+    >,
+    baseRoot,
+  });
+  t.after(() => runtime.stop());
+  const stop = new AbortController();
+  const { hooks, recorded } = recordingHooks();
+  const outcome = runtime.runTurn(
+    {
+      sessionId: null,
+      workspace,
+      prompt: () => ({ text: "Read every file" }),
+      agent: { runtime: "claude" },
+      env: {},
+      signal: stop.signal,
+    },
+    hooks,
+  );
+  await until(() => recorded.started.length === 1);
+  stop.abort();
+  assert.equal(await outcome, "failed");
+  assert.deepEqual(recorded.halted, ["unconfirmed"]);
+});
+
+test("a Codex turn stopped while turn/start is never answered reports its stop unconfirmed at the grace period and again when the request times out", async (t) => {
+  const { runtime, input } = await codex(t, "", {
+    interruptGraceMs: 50,
+    requestTimeoutMs: 300,
+  });
+  const stop = new AbortController();
+  const { hooks, recorded } = recordingHooks();
+  const outcome = runtime.runTurn({ ...input, signal: stop.signal }, hooks);
+  await until(() => recorded.dispatched === 1);
+  stop.abort();
+  assert.equal(await outcome, "failed");
+  assert.deepEqual(recorded.halted, ["unconfirmed"]);
+  // An unanswered `turn/start` may still have started the turn: never ended.
+  await until(() => recorded.halted.length === 2);
+  assert.deepEqual(recorded.halted, ["unconfirmed", "unconfirmed"]);
+});
+
+test("a stopped Codex turn whose turn/start times out within the grace period fails, its stop unconfirmed", async (t) => {
+  const { runtime, input } = await codex(t, "", {
+    interruptGraceMs: 2000,
+    requestTimeoutMs: 200,
+  });
+  const stop = new AbortController();
+  const { hooks, recorded } = recordingHooks();
+  const outcome = runtime.runTurn({ ...input, signal: stop.signal }, hooks);
+  await until(() => recorded.dispatched === 1);
+  stop.abort();
+  await assert.rejects(outcome, /timed out/);
+  assert.deepEqual(recorded.halted, ["unconfirmed"]);
+});
+
+test("a stopped Codex turn whose App Server crashes while the stop is ending reports its stop unconfirmed", async (t) => {
+  const { runtime, input } = await codex(
+    t,
+    `on("turn/start", (m) => send({ id: m.id, result: { turn: { id: "turn-1" } } }));
+on("turn/interrupt", () => process.exit(1));`,
+  );
+  const stop = new AbortController();
+  const { hooks, recorded } = recordingHooks();
+  const outcome = runtime.runTurn({ ...input, signal: stop.signal }, hooks);
+  await until(() => recorded.started.length === 1);
+  stop.abort();
+  assert.equal(await outcome, "failed");
+  // A crashed server ends none of the commands it ran.
+  assert.deepEqual(recorded.halted, ["unconfirmed"]);
+});
+
+for (const [name, script, result] of [
+  [
+    "exits 143 on the SDK's SIGTERM",
+    'process.on("SIGTERM", () => process.exit(143));',
+    "ended",
+  ],
+  // An unhandled SIGTERM runs no cleanup, as a wrapper script that does not `exec` shows.
+  ["is ended by an unhandled SIGTERM", "", "unconfirmed"],
+  [
+    "crashes on the SDK's SIGTERM",
+    'process.on("SIGTERM", () => process.exit(1));',
+    "unconfirmed",
+  ],
+  ["never exits", 'process.on("SIGTERM", () => {});', "unconfirmed"],
+] as const)
+  test(`a stopped Claude turn whose Claude Code process ${name} reports its stop ${result}`, async (t) => {
+    const workspace = await mkdtemp(join(tmpdir(), "cab-claude-workspace-"));
+    const baseRoot = await mkdtemp(join(tmpdir(), "cab-claude-base-"));
+    t.after(() => rm(workspace, { recursive: true, force: true }));
+    t.after(() => rm(baseRoot, { recursive: true, force: true }));
+    let child: import("node:child_process").ChildProcess | undefined;
+    t.after(() => child?.kill("SIGKILL"));
+    const runtime = new ClaudeRuntime({
+      executable: async () => "/nonexistent/claude",
+      exitWaitMs: 300,
+      query: ((params: {
+        options: {
+          abortController: AbortController;
+          spawnClaudeCodeProcess: (o: {
+            command: string;
+            args: string[];
+            env: NodeJS.ProcessEnv;
+          }) => import("node:child_process").ChildProcess;
+        };
+      }) => {
+        const { options } = params;
+        child = options.spawnClaudeCodeProcess({
+          command: process.execPath,
+          args: [
+            "-e",
+            `${script} setInterval(() => {}, 1000); console.log("up")`,
+          ],
+          env: process.env,
+        });
+        const spawned = child;
+        return (async function* () {
+          await new Promise((resolve) => spawned.stdout!.once("data", resolve));
+          yield { type: "system", subtype: "init" };
+          await new Promise((resolve) =>
+            options.abortController.signal.addEventListener("abort", resolve),
+          );
+          // As the SDK does after closing the process's input.
+          spawned.kill("SIGTERM");
+        })();
+      }) as unknown as NonNullable<
+        NonNullable<ConstructorParameters<typeof ClaudeRuntime>[0]>["query"]
+      >,
+      baseRoot,
+    });
+    t.after(() => runtime.stop());
+    const stop = new AbortController();
+    const { hooks, recorded } = recordingHooks();
+    const outcome = runtime.runTurn(
+      {
+        sessionId: null,
+        workspace,
+        prompt: () => ({ text: "Read every file" }),
+        agent: { runtime: "claude" },
+        env: {},
+        signal: stop.signal,
+      },
+      hooks,
+    );
+    await until(() => recorded.started.length === 1);
+    stop.abort();
+    assert.equal(await outcome, "failed");
+    assert.deepEqual(recorded.halted, [result]);
+  });
+
+test("a Codex turn stopped while turn/start is answering, whose late reply is malformed, reports its stop unconfirmed", async (t) => {
+  const { runtime, input } = await codex(
+    t,
+    `on("turn/start", (m) => setTimeout(() => send({ id: m.id, result: { turn: {} } }), 300));`,
+    { interruptGraceMs: 50 },
+  );
+  const stop = new AbortController();
+  const { hooks, recorded } = recordingHooks();
+  const outcome = runtime.runTurn({ ...input, signal: stop.signal }, hooks);
+  await until(() => recorded.dispatched === 1);
+  stop.abort();
+  assert.equal(await outcome, "failed");
+  // Whatever turn it started, if any, can't be named to interrupt.
+  await until(() => recorded.halted.length === 2);
+  assert.deepEqual(recorded.halted, ["unconfirmed", "unconfirmed"]);
 });

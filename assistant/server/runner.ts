@@ -93,6 +93,11 @@ export class Runner {
   private readonly running = new Set<Promise<void>>();
   /** Each task's run in flight, aborted when the operator stops the task. */
   private readonly inFlight = new Map<string, AbortController>();
+  /**
+   * Stopped tasks whose agent's work has not been confirmed ended: `ending` while cab is ending
+   * it, `unconfirmed` once it could not confirm that. In memory: a restart ends every agent.
+   */
+  private readonly agentStops = new Map<string, "ending" | "unconfirmed">();
   private readonly now: () => number;
   /** No run starts before `recover` or after `stop`. */
   private stopped = true;
@@ -286,6 +291,7 @@ export class Runner {
   interrupt(taskId: string): void {
     const controller = this.inFlight.get(taskId);
     if (!controller) return;
+    this.agentStops.set(taskId, "ending");
     controller.abort();
     for (const [id, native] of [...this.natives])
       if (
@@ -294,6 +300,11 @@ export class Runner {
           .get(native.runId, taskId)
       )
         this.releaseNative(id, "Stopped");
+  }
+
+  /** A stopped task's agent still ending, or not confirmed stopped; undefined once it stopped. */
+  stopState(taskId: string): "ending" | "unconfirmed" | undefined {
+    return this.agentStops.get(taskId);
   }
 
   /** Stops starting turns and waits for runs in flight; the caller then stops the runtimes. */
@@ -328,6 +339,11 @@ export class Runner {
     const env = this.options.secrets();
     const controller = new AbortController();
     this.inFlight.set(taskId, controller);
+    const halt = (result: "ended" | "unconfirmed") => {
+      if (!controller.signal.aborted) return;
+      if (result === "ended") this.agentStops.delete(taskId);
+      else this.agentStops.set(taskId, "unconfirmed");
+    };
     try {
       // A task keeps the agent its session started on; the configured one is for new tasks.
       const agent =
@@ -375,6 +391,7 @@ export class Runner {
           usage: (report) => {
             usage = report;
           },
+          halted: halt,
         },
       );
     } catch {
@@ -382,6 +399,12 @@ export class Runner {
     } finally {
       this.inFlight.delete(taskId);
     }
+    const { dispatchedAt } = this.db
+      .prepare("SELECT dispatchedAt FROM runs WHERE id = ?")
+      .get(runId) as { dispatchedAt: number | null };
+    // A runtime that ended a stopped turn without reporting: an undispatched prompt reached no agent.
+    if (this.agentStops.get(taskId) === "ending")
+      halt(dispatchedAt === null ? "ended" : "unconfirmed");
     for (const [id, native] of [...this.natives])
       if (native.runId === runId) this.releaseNative(id, "Turn ended");
     transaction(this.db, () => {
@@ -411,9 +434,6 @@ export class Runner {
     // Answers that arrived during the run go to the agent next. A run that failed before
     // dispatching keeps its own answers owed, not retried in a loop; only an answer no run
     // carried yet (it arrived mid-run) schedules one, which then carries every owed answer.
-    const { dispatchedAt } = this.db
-      .prepare("SELECT dispatchedAt FROM runs WHERE id = ?")
-      .get(runId) as { dispatchedAt: number | null };
     if (
       outcome === "completed" ||
       dispatchedAt !== null ||
@@ -433,7 +453,7 @@ export class Runner {
     agent: Agent,
     /** The secret values the turn was given, redacted even after they are rotated away. */
     given: readonly string[],
-  ): Omit<TurnHooks, "usage"> {
+  ): Omit<TurnHooks, "usage" | "halted"> {
     // The turn's secrets and those now in force; undefined when they cannot be prepared.
     const capturing = () => {
       const current = this.options.exclusions();
