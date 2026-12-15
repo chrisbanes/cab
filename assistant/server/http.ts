@@ -47,6 +47,9 @@ const REVOKE = new RegExp(
 const TASK_COMMAND = new RegExp(
   `^${assistantApiPrefix}/threads/([^/]+)/tasks/([^/]+)/(move|stop)$`,
 );
+const NEXT_STEP_CHOOSE = new RegExp(
+  `^${assistantApiPrefix}/threads/([^/]+)/next-steps/([^/]+)/choose$`,
+);
 const DECISION = new RegExp(
   `^${assistantApiPrefix}/decisions/([^/]+)/(answer|dismiss|snooze)$`,
 );
@@ -428,7 +431,8 @@ export class AssistantHttp {
       PIN.test(path) ||
       LINKS.test(path) ||
       REVOKE.test(path) ||
-      TASK_COMMAND.test(path)
+      TASK_COMMAND.test(path) ||
+      NEXT_STEP_CHOOSE.test(path)
     )
       return { method: "POST", kind: "command", path };
     if (path === WATCHES || WATCH.test(path))
@@ -650,6 +654,18 @@ export class AssistantHttp {
           assistant,
           segment(task[1]),
           segment(task[2]),
+          body,
+          access,
+          authorized,
+        ),
+      };
+    const choose = NEXT_STEP_CHOOSE.exec(path);
+    if (choose)
+      return {
+        status: 200,
+        body: await assistant.chooseNextStep(
+          segment(choose[1]),
+          segment(choose[2]),
           body,
           access,
           authorized,

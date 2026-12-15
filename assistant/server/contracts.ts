@@ -58,6 +58,16 @@ export const assistantTaskStatusSchema = z.enum([
 ]);
 export type AssistantTaskStatus = z.infer<typeof assistantTaskStatusSchema>;
 
+/** A next step an agent offered with its reply; label and prompt are the agent's text. */
+export const assistantNextStepSchema = z
+  .object({
+    id: uuid,
+    label: z.string().min(1).max(80),
+    prompt: z.string().min(1).max(4000),
+  })
+  .strict();
+export type AssistantNextStep = z.infer<typeof assistantNextStepSchema>;
+
 export const assistantMessageSchema = z
   .object({
     id: uuid,
@@ -67,6 +77,13 @@ export const assistantMessageSchema = z
     createdAt: timestamp,
     taskId: uuid,
     runId: z.string().min(1).max(512).nullable(),
+    /** An agent reply's next steps while they are live; omitted otherwise and when none is shown safely. */
+    nextSteps: z.array(assistantNextStepSchema).min(1).max(3).optional(),
+    /** An operator message that chose a next step: the prompt the agent wrote, or null when it cannot be shown safely. */
+    chosenStep: z
+      .object({ prompt: z.string().min(1).max(4000).nullable() })
+      .strict()
+      .optional(),
   })
   .strict();
 export type AssistantMessage = z.infer<typeof assistantMessageSchema>;
@@ -448,6 +465,7 @@ export const assistantTodayResponseSchema = z
           messageId: uuid,
           text: z.string().max(assistantTextLimit),
           createdAt: timestamp,
+          nextSteps: z.array(assistantNextStepSchema).min(1).max(3).optional(),
         })
         .strict(),
     ),

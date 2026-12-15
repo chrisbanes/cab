@@ -13,6 +13,7 @@ import { literalPath, within } from "./context.js";
 import { resolveOnPath } from "./executable.js";
 import { reportCheckFailedToolArgumentsSchema } from "./contracts.js";
 import { fileFindingToolArgumentsSchema } from "./findings.js";
+import { offerNextStepsToolArgumentsSchema } from "./next-steps.js";
 import { createTaskToolArgumentsSchema } from "./origins.js";
 import {
   questionToolArgumentsSchema,
@@ -22,6 +23,7 @@ import {
   askQuestionTool,
   createTaskTool,
   fileFindingTool,
+  offerNextStepsTool,
   reportCheckFailedTool,
   setDeadlineTool,
   type RunUsage,
@@ -452,6 +454,12 @@ export class ClaudeRuntime implements Runtime {
                   createTaskTool.description,
                   createTaskToolArgumentsSchema.shape,
                   async (args) => toolResult(hooks.createTask(args)),
+                ),
+                tool(
+                  offerNextStepsTool.name,
+                  offerNextStepsTool.description,
+                  offerNextStepsToolArgumentsSchema.shape,
+                  async (args) => toolResult(hooks.offerNextSteps(args)),
                 ),
                 tool(
                   fileFindingTool.name,

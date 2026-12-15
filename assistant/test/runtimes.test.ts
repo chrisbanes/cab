@@ -312,6 +312,7 @@ on("turn/start", (m) => {
   call(11, "cab_ask_question", { question: "Which train?", deadline: "2026-12-14T12:00:00Z", preparationMinutes: 30 });
   call(12, "cab_set_deadline", { decisionId: "d-1", deadline: null });
   call(14, "cab_create_task", { key: "visa", title: "Check the visa rules", brief: "For Japan." });
+  call(17, "cab_offer_next_steps", { steps: [{ label: "Open a pull request", prompt: "Open a pull request for this branch." }] });
   call(15, "cab_file_finding", { subjects: ["policy-1"], event: "renewal", change: "v1", title: "Renew the policy", brief: "Due soon." });
   call(16, "cab_report_check_failed", { reason: "The mail API returned 503." });
   call(13, "constructor", {});
@@ -329,6 +330,7 @@ on("response:13", () => send({ method: "turn/completed", params: { threadId: "th
     "cab_ask_question",
     "cab_set_deadline",
     "cab_create_task",
+    "cab_offer_next_steps",
     "cab_file_finding",
     "cab_report_check_failed",
   ]);
@@ -357,6 +359,44 @@ on("response:13", () => send({ method: "turn/completed", params: { threadId: "th
     contentItems: [{ type: "inputText", text: "Task started." }],
     success: true,
   });
+  assert.deepEqual(recorded.offered, [
+    {
+      steps: [
+        {
+          label: "Open a pull request",
+          prompt: "Open a pull request for this branch.",
+        },
+      ],
+    },
+  ]);
+  // Both runtimes offer the tool with the schema the hook enforces: three steps, no recommended flag.
+  const offer = (
+    fake.received().find((m) => m.method === "thread/start") as {
+      params: {
+        dynamicTools: {
+          name: string;
+          inputSchema: {
+            additionalProperties: boolean;
+            properties: {
+              steps: {
+                maxItems: number;
+                items: { additionalProperties: boolean; properties: object };
+              };
+            };
+          };
+        }[];
+      };
+    }
+  ).params.dynamicTools.find(
+    (tool) => tool.name === "cab_offer_next_steps",
+  )!.inputSchema;
+  assert.equal(offer.additionalProperties, false);
+  assert.equal(offer.properties.steps.maxItems, 3);
+  assert.equal(offer.properties.steps.items.additionalProperties, false);
+  assert.deepEqual(Object.keys(offer.properties.steps.items.properties), [
+    "label",
+    "prompt",
+  ]);
   assert.deepEqual(recorded.filed, [
     {
       subjects: ["policy-1"],
@@ -634,6 +674,7 @@ test("Claude offers the cab tools on its cab MCP server, each calling its own ho
     "cab_ask_question",
     "cab_set_deadline",
     "cab_create_task",
+    "cab_offer_next_steps",
     "cab_file_finding",
     "cab_report_check_failed",
   ]);
@@ -646,6 +687,13 @@ test("Claude offers the cab tools on its cab MCP server, each calling its own ho
     content: [{ type: "text", text: "Task started." }],
   });
   assert.deepEqual(recorded.created, [args]);
+  const offered = {
+    steps: [{ label: "Open a pull request", prompt: "Open it." }],
+  };
+  assert.deepEqual(await tools.cab_offer_next_steps!.handler(offered), {
+    content: [{ type: "text", text: "Next steps offered." }],
+  });
+  assert.deepEqual(recorded.offered, [offered]);
   const finding = {
     subjects: ["policy-1"],
     event: "renewal",

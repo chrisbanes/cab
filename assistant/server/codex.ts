@@ -5,6 +5,7 @@ import { z } from "zod";
 import { resolveOnPath } from "./executable.js";
 import { reportCheckFailedToolArgumentsSchema } from "./contracts.js";
 import { fileFindingToolArgumentsSchema } from "./findings.js";
+import { offerNextStepsToolArgumentsSchema } from "./next-steps.js";
 import { createTaskToolArgumentsSchema } from "./origins.js";
 import {
   questionToolArgumentsSchema,
@@ -16,6 +17,7 @@ import {
   askQuestionTool,
   createTaskTool,
   fileFindingTool,
+  offerNextStepsTool,
   reportCheckFailedTool,
   setDeadlineTool,
   type Runtime,
@@ -184,6 +186,12 @@ export class CodexRuntime implements Runtime {
           name: createTaskTool.name,
           description: createTaskTool.description,
           inputSchema: z.toJSONSchema(createTaskToolArgumentsSchema),
+        },
+        {
+          type: "function",
+          name: offerNextStepsTool.name,
+          description: offerNextStepsTool.description,
+          inputSchema: z.toJSONSchema(offerNextStepsToolArgumentsSchema),
         },
         {
           type: "function",
@@ -816,6 +824,7 @@ export class CodexRuntime implements Runtime {
               [askQuestionTool.name, active.hooks.ask],
               [setDeadlineTool.name, active.hooks.setDeadline],
               [createTaskTool.name, active.hooks.createTask],
+              [offerNextStepsTool.name, active.hooks.offerNextSteps],
               [fileFindingTool.name, active.hooks.fileFinding],
               [reportCheckFailedTool.name, active.hooks.reportCheckFailed],
             ]).get(call.data.tool)

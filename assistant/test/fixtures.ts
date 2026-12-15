@@ -148,6 +148,11 @@ export class FakeRuntime implements Runtime {
     return this.turn(turn).hooks.createTask(args);
   }
 
+  /** The agent calls `cab_offer_next_steps` during the turn. */
+  offerNextSteps(turn: number, args: unknown) {
+    return this.turn(turn).hooks.offerNextSteps(args);
+  }
+
   /** The agent calls `cab_file_finding` during the turn. */
   fileFinding(turn: number, args: unknown) {
     return this.turn(turn).hooks.fileFinding(args);
@@ -458,6 +463,7 @@ export function recordingHooks() {
     asked: [] as unknown[],
     deadlines: [] as unknown[],
     created: [] as unknown[],
+    offered: [] as unknown[],
     filed: [] as unknown[],
     reported: [] as unknown[],
     natives: [] as {
@@ -485,6 +491,10 @@ export function recordingHooks() {
     createTask: (args) => {
       recorded.created.push(args);
       return { text: "Task started.", success: true };
+    },
+    offerNextSteps: (args) => {
+      recorded.offered.push(args);
+      return { text: "Next steps offered.", success: true };
     },
     fileFinding: (args) => {
       recorded.filed.push(args);
