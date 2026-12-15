@@ -81,6 +81,16 @@ class RequestTimeout extends Error {}
 
 type RpcId = string | number;
 
+/**
+ * A stopped thread's turns Codex has completed since the stop, kept until the stop is reported:
+ * the turn may complete after its run settled, or before `turn/start`'s reply is handled.
+ */
+interface StopWatch {
+  done: Set<string>;
+  /** Checks again whether what the stop waits for happened. */
+  wake: () => void;
+}
+
 /** The turn a thread is running: its hooks and how it ends. */
 interface ActiveTurn {
   turnId: string | undefined;
@@ -94,8 +104,6 @@ interface ActiveTurn {
    * applied once; another tool under that `callId` is a new call.
    */
   calls: Map<string, { text: string; success: boolean }>;
-  /** Codex reported the turn completed. */
-  completed: boolean;
   settle: (outcome: TurnOutcome) => void;
 }
 
@@ -119,7 +127,13 @@ export class CodexRuntime implements Runtime {
   private readonly requests = new Map<string, { resolved?: () => void }>();
   private stopped = false;
   /** Terminated App Servers that have not exited yet. */
-  private readonly exits = new Set<Promise<void>>();
+  private readonly exits = new Set<Promise<boolean>>();
+  /** Each terminated App Server's exit: false when it had to be killed with SIGKILL. */
+  private readonly exited = new WeakMap<
+    ChildProcessWithoutNullStreams,
+    Promise<boolean>
+  >();
+  private readonly watched = new Map<string, StopWatch>();
 
   /** `executable` replaces `codex` on the PATH; tests pass a fake App Server. */
   constructor(
@@ -196,26 +210,23 @@ export class CodexRuntime implements Runtime {
       early: [],
       texts: new Map(),
       calls: new Map(),
-      completed: false,
       settle,
     };
     this.turns.set(threadId, active);
     // The operator's stop: once the turn has its id, `halt` ends it and its commands. The turn
     // settles failed after a grace period if Codex never completes it.
     const server = this.child;
+    // The stop's watch, from the abort until its outcome is reported; `late` once a late
+    // `turn/start` reply will report it.
+    const stop: { watch?: StopWatch; late: boolean } = { late: false };
     let halting: Promise<void> | undefined;
     const interrupt = () => {
-      if (active.turnId === undefined || halting) return;
-      halting = this.halt(
-        threadId,
-        active.turnId,
-        hooks,
-        server,
-        done.then(() => active.completed),
-      );
+      if (active.turnId === undefined || halting || !stop.watch) return;
+      halting = this.halt(threadId, active.turnId, hooks, server, stop.watch);
     };
     let grace: ReturnType<typeof setTimeout> | undefined;
     const stopTurn = () => {
+      stop.watch = this.watch(threadId);
       interrupt();
       grace = setTimeout(() => {
         if (this.turns.get(threadId) !== active) return;
@@ -227,12 +238,32 @@ export class CodexRuntime implements Runtime {
     };
     input.signal?.addEventListener("abort", stopTurn, { once: true });
     try {
-      return await this.dispatch(input, threadId, active, done, interrupt);
+      return await this.dispatch(
+        input,
+        threadId,
+        active,
+        done,
+        interrupt,
+        stop,
+      );
     } finally {
       input.signal?.removeEventListener("abort", stopTurn);
       clearTimeout(grace);
       await halting;
+      // No halt or late reply took the watch over.
+      if (stop.watch && !halting && !stop.late)
+        this.unwatch(threadId, stop.watch);
     }
+  }
+
+  private watch(threadId: string): StopWatch {
+    const watch: StopWatch = { done: new Set(), wake: () => {} };
+    this.watched.set(threadId, watch);
+    return watch;
+  }
+
+  private unwatch(threadId: string, watch: StopWatch): void {
+    if (this.watched.get(threadId) === watch) this.watched.delete(threadId);
   }
 
   private get graceMs(): number {
@@ -241,29 +272,44 @@ export class CodexRuntime implements Runtime {
 
   /**
    * Ends a stopped turn and every command it started, and reports whether that is confirmed:
-   * Codex keeps a command running past `turn/interrupt` as a background terminal of the
-   * thread, so the thread's terminals are cleaned and then listed, which must be empty.
+   * Codex must complete the turn, and since it keeps a command running past `turn/interrupt`
+   * as a background terminal of the thread, the thread's terminals are cleaned and then listed,
+   * which must be empty.
    */
   private async halt(
     threadId: string,
     turnId: string,
     hooks: TurnHooks,
     server: ChildProcessWithoutNullStreams | undefined,
-    completed: Promise<boolean>,
+    watch: StopWatch,
   ): Promise<void> {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const ended = await Promise.race([
-      // Codex answers `turn/interrupt` once the turn is aborted.
-      this.request("turn/interrupt", { threadId, turnId }).then(
-        () => true,
-        () => false,
-      ),
-      completed.then((done) => done || new Promise<boolean>(() => {})),
-      new Promise<boolean>((resolve) => {
-        timer = setTimeout(() => resolve(false), this.graceMs);
-      }),
-    ]);
-    clearTimeout(timer);
+    try {
+      // Its answer decides nothing: only the turn's completion shows the turn ended.
+      this.request("turn/interrupt", { threadId, turnId }, this.graceMs).catch(
+        () => {},
+      );
+      const ended = await new Promise<boolean>((resolve) => {
+        const timer = setTimeout(() => resolve(false), this.graceMs);
+        watch.wake = () => {
+          const lost = this.child !== server;
+          if (!lost && !watch.done.has(turnId)) return;
+          clearTimeout(timer);
+          resolve(!lost);
+        };
+        watch.wake();
+      });
+      await this.clean(threadId, hooks, server, ended);
+    } finally {
+      this.unwatch(threadId, watch);
+    }
+  }
+
+  private async clean(
+    threadId: string,
+    hooks: TurnHooks,
+    server: ChildProcessWithoutNullStreams | undefined,
+    ended: boolean,
+  ): Promise<void> {
     // `clean` answers at once but ends the terminals after: list until none is left, within
     // the grace period, cleaning again after a failed request.
     const deadline = Date.now() + this.graceMs;
@@ -296,14 +342,20 @@ export class CodexRuntime implements Runtime {
       if (!cleaned) await delay(listIntervalMs);
     }
     // The App Server was lost meanwhile: its exit ends what it ran.
-    if (this.child !== server) return this.lost(hooks);
+    if (this.child !== server) return this.lost(hooks, server);
     hooks.halted(ended && cleaned ? "ended" : "unconfirmed");
   }
 
-  /** A stopped turn's App Server is gone, or no turn started: ended once that server exited. */
-  private async lost(hooks: TurnHooks): Promise<void> {
-    await Promise.all(this.exits);
-    hooks.halted("ended");
+  /**
+   * A stopped turn's App Server is gone: its exit ends what it ran, unless it had to be killed
+   * with SIGKILL, which leaves its commands running.
+   */
+  private async lost(
+    hooks: TurnHooks,
+    server: ChildProcessWithoutNullStreams | undefined,
+  ): Promise<void> {
+    const exit = server && this.exited.get(server);
+    hooks.halted(exit && (await exit) ? "ended" : "unconfirmed");
   }
 
   private async dispatch(
@@ -312,6 +364,7 @@ export class CodexRuntime implements Runtime {
     active: ActiveTurn,
     done: Promise<TurnOutcome>,
     interrupt: () => void,
+    stop: { watch?: StopWatch; late: boolean },
   ): Promise<TurnOutcome> {
     const { hooks } = active;
     try {
@@ -343,27 +396,36 @@ export class CodexRuntime implements Runtime {
       try {
         started = await Promise.race([starting, done.then(() => settled)]);
       } catch (error) {
-        if (input.signal?.aborted) await this.refused(error, hooks);
+        if (input.signal?.aborted) await this.refused(error, hooks, server);
         throw error;
       }
       // Settled without a stop only when the App Server was lost, which failed the turn.
       if (started === settled && !input.signal?.aborted) return "failed";
       if (started === settled) {
-        starting.then(
-          (value) => {
-            const late = turnSchema.safeParse(value);
-            if (late.success)
-              void this.halt(
-                threadId,
-                late.data.turn.id,
-                hooks,
-                server,
-                Promise.resolve(false),
-              );
-            else hooks.halted("unconfirmed");
-          },
-          (error) => void this.refused(error, hooks),
-        );
+        const watch = stop.watch;
+        stop.late = !!watch;
+        if (watch)
+          starting.then(
+            (value) => {
+              const late = turnSchema.safeParse(value);
+              if (late.success)
+                void this.halt(
+                  threadId,
+                  late.data.turn.id,
+                  hooks,
+                  server,
+                  watch,
+                );
+              else {
+                this.unwatch(threadId, watch);
+                hooks.halted("unconfirmed");
+              }
+            },
+            (error) => {
+              this.unwatch(threadId, watch);
+              void this.refused(error, hooks, server);
+            },
+          );
         return "failed";
       }
       active.turnId = turnSchema.parse(started).turn.id;
@@ -386,9 +448,14 @@ export class CodexRuntime implements Runtime {
   }
 
   /** A stopped turn's `turn/start` failed: no turn started, unless its reply never came. */
-  private async refused(error: unknown, hooks: TurnHooks): Promise<void> {
+  private async refused(
+    error: unknown,
+    hooks: TurnHooks,
+    server: ChildProcessWithoutNullStreams | undefined,
+  ): Promise<void> {
     if (error instanceof RequestTimeout) hooks.halted("unconfirmed");
-    else await this.lost(hooks);
+    else if (this.child !== server) await this.lost(hooks, server);
+    else hooks.halted("ended");
   }
 
   async stop(): Promise<void> {
@@ -461,6 +528,7 @@ export class CodexRuntime implements Runtime {
     this.requests.clear();
     if (child) {
       const exit = this.terminate(child);
+      this.exited.set(child, exit);
       this.exits.add(exit);
       void exit.finally(() => this.exits.delete(exit));
     }
@@ -472,25 +540,27 @@ export class CodexRuntime implements Runtime {
       this.turns.delete(threadId);
       turn.settle("failed");
     }
+    // A stop waiting on this server need wait no longer.
+    for (const watch of this.watched.values()) watch.wake();
   }
 
-  /** SIGTERM, then SIGKILL after the grace period; resolves once the process has exited. */
-  private terminate(child: ChildProcessWithoutNullStreams): Promise<void> {
+  /**
+   * SIGTERM, then SIGKILL after the grace period; resolves once the process has exited, with
+   * whether it exited other than by SIGKILL.
+   */
+  private terminate(child: ChildProcessWithoutNullStreams): Promise<boolean> {
     // No pid means the spawn failed, so there is nothing to wait for.
-    if (
-      child.pid === undefined ||
-      child.exitCode !== null ||
-      child.signalCode !== null
-    )
-      return Promise.resolve();
+    if (child.pid === undefined) return Promise.resolve(true);
+    if (child.exitCode !== null || child.signalCode !== null)
+      return Promise.resolve(child.signalCode !== "SIGKILL");
     return new Promise((resolve) => {
       const timer = setTimeout(
         () => child.kill("SIGKILL"),
         this.options.exitGraceMs ?? 5000,
       );
-      child.once("exit", () => {
+      child.once("exit", (_code, signal) => {
         clearTimeout(timer);
-        resolve();
+        resolve(signal !== "SIGKILL");
       });
       child.kill("SIGTERM");
     });
@@ -670,10 +740,16 @@ export class CodexRuntime implements Runtime {
     }
     if (method === "turn/completed") {
       const parsed = turnCompletedSchema.safeParse(params);
+      const watch = parsed.success
+        ? this.watched.get(parsed.data.threadId)
+        : undefined;
+      if (parsed.success && watch) {
+        watch.done.add(parsed.data.turn.id);
+        watch.wake();
+      }
       const active = parsed.success ? this.turn(params, method) : undefined;
       if (!parsed.success || typeof active !== "object") return;
       this.turns.delete(parsed.data.threadId);
-      active.completed = true;
       active.settle(
         parsed.data.turn.status === "completed" ? "completed" : "failed",
       );

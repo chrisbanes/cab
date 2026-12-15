@@ -339,10 +339,8 @@ export class Runner {
     const env = this.options.secrets();
     const controller = new AbortController();
     this.inFlight.set(taskId, controller);
-    let halted = false;
     const halt = (result: "ended" | "unconfirmed") => {
       if (!controller.signal.aborted) return;
-      halted = true;
       if (result === "ended") this.agentStops.delete(taskId);
       else this.agentStops.set(taskId, "unconfirmed");
     };
@@ -402,7 +400,7 @@ export class Runner {
       this.inFlight.delete(taskId);
     }
     // A runtime that ended a stopped turn without reporting: an undispatched prompt reached no agent.
-    if (controller.signal.aborted && !halted)
+    if (this.agentStops.get(taskId) === "ending")
       halt(
         this.db
           .prepare(

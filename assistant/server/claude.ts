@@ -330,8 +330,9 @@ export class ClaudeRuntime implements Runtime {
     input.signal?.addEventListener("abort", stopTurn, { once: true });
     if (input.signal?.aborted) abort.abort();
     let result: z.infer<typeof resultSchema> | undefined;
-    // The Claude Code process's exit; none until it is spawned.
-    let exited: Promise<unknown> = Promise.resolve();
+    // Whether the Claude Code process exited other than by SIGKILL, which would leave the
+    // commands it ran running; true until it is spawned.
+    let exited: Promise<boolean> = Promise.resolve(true);
     try {
       hooks.dispatched();
       const stream = this.start({
@@ -406,7 +407,11 @@ export class ClaudeRuntime implements Runtime {
             });
             // No pid: the spawn failed, so no process runs.
             if (child.pid !== undefined)
-              exited = new Promise((resolve) => child.once("exit", resolve));
+              exited = new Promise((resolve) =>
+                child.once("exit", (_code, signal) =>
+                  resolve(signal !== "SIGKILL"),
+                ),
+              );
             return child;
           },
         },
@@ -442,11 +447,12 @@ export class ClaudeRuntime implements Runtime {
       this.turns.delete(abort);
       input.signal?.removeEventListener("abort", stopTurn);
     }
-    // Claude Code's exit ends the commands it ran, background ones included.
+    // Claude Code's exit ends the commands it ran, background ones included, unless the SDK had
+    // to kill it with SIGKILL.
     if (input.signal?.aborted) {
       let timer: ReturnType<typeof setTimeout> | undefined;
       const ended = await Promise.race([
-        exited.then(() => true),
+        exited,
         new Promise<boolean>((resolve) => {
           timer = setTimeout(() => resolve(false), exitWaitMs);
         }),
