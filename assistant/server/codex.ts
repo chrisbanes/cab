@@ -312,6 +312,16 @@ export class CodexRuntime implements Runtime {
     server: ChildProcessWithoutNullStreams | undefined,
     ended: boolean,
   ): Promise<void> {
+    if (!ended) {
+      // Unconfirmed whatever the terminals show: clean once, without a second grace period.
+      this.request(
+        "thread/backgroundTerminals/clean",
+        { threadId },
+        this.graceMs,
+      ).catch(() => {});
+      if (this.child !== server) return this.lost(hooks, server);
+      return hooks.halted("unconfirmed");
+    }
     // `clean` answers at once but ends the terminals after: list until none is left, within
     // the grace period, cleaning again after a failed request.
     const deadline = Date.now() + this.graceMs;
@@ -345,7 +355,7 @@ export class CodexRuntime implements Runtime {
     }
     // The App Server was lost meanwhile: its exit ends what it ran.
     if (this.child !== server) return this.lost(hooks, server);
-    hooks.halted(ended && cleaned ? "ended" : "unconfirmed");
+    hooks.halted(cleaned ? "ended" : "unconfirmed");
   }
 
   /**

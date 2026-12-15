@@ -654,8 +654,8 @@ has not ended 10 seconds later is settled here.
 While cab is ending the agent's work the task reads `agentStop: "ending"`; once that work is
 confirmed ended the field is absent. When cab can't confirm it, the task reads
 `agentStop: "unconfirmed"`, and the agent may still be acting. That happens when Claude Code
-has not exited 10 seconds after its stream closed, or exited any other way (a crash, or
-SIGKILL); when Codex has not completed the turn within 10 seconds, whether it answered or
+has not exited 10 seconds after its stream closed, or exited any other way (a crash, SIGKILL,
+or a SIGTERM it did not handle); when Codex has not completed the turn within 10 seconds, whether it answered or
 rejected the interrupt; when cleaning fails or a terminal is still listed 10 seconds after the
 turn completed; when the App Server exited while the stop was ending, other than on cab's
 SIGTERM; when the reply to `turn/start` never comes, or is malformed; and when a runtime ended
@@ -663,8 +663,8 @@ a stopped turn whose prompt it had been handed without reporting either way. A C
 `turn/start` is answered after its grace period is still interrupted and cleaned, and is
 confirmed if Codex completes it within the next 10 seconds; a later confirmation clears
 `unconfirmed`. Stopping the service ends an agent's work as a stop does: an App Server or
-Claude Code that exits on SIGTERM takes its commands with it, but one that needs SIGKILL can
-leave a command running. Both confirmations rest on the runtime ending what it started: a
+Claude Code that exits as asked on SIGTERM takes its commands with it, but one that needs
+SIGKILL can leave a command running. Both confirmations rest on the runtime ending what it started: a
 process a command detaches from the runtime (for example with `setsid`) is outside them, and
 may keep running after a confirmed stop. `agentStop` is held in memory, not stored: after a
 restart it is absent. A run stopped before its prompt was handed over never starts its turn.
@@ -682,9 +682,9 @@ command it is running, and records no reply."): Stop task sends the stop and Kee
 Escape) sends nothing and returns focus to Stop. A stopped task reads `Stopping` while its
 `agentStop` is `ending`, and the page keeps its 2-second reads; then `Stopped`, or
 `Stop not confirmed` with the line "cab couldn't confirm this task's agent stopped. It may
-still be acting; stop the cab service to end it." A confirmed stop announces `Stopping.` and
-then how it settled, or the status the task had already settled in; a follow-up is accepted
-once nothing is in flight.
+still be acting: stop the cab service, and if a command it started is still running, end it
+yourself." A confirmed stop announces `Stopping.` and then how it settled, or the status the
+task had already settled in; a follow-up is accepted once nothing is in flight.
 
 ## Created tasks
 

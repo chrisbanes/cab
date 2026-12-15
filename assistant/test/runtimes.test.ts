@@ -1182,7 +1182,8 @@ ${script}`,
     stop.abort();
     assert.equal(await outcome, "failed");
     assert.deepEqual(recorded.halted, ["unconfirmed"]);
-    assert.ok(
+    // Cleaned at least once, even when the result can only be unconfirmed.
+    await until(() =>
       fake
         .received()
         .some((m) => m.method === "thread/backgroundTerminals/clean"),
@@ -1216,6 +1217,16 @@ test("a stopped Codex turn that never ends settles failed after the grace period
   assert.equal(await outcome, "failed");
   await until(() => fake.received().some((m) => m.method === "turn/interrupt"));
   assert.deepEqual(recorded.halted, ["unconfirmed"]);
+  // Cleaned once, but not listed for a second grace period: the result can't change.
+  await until(() =>
+    fake
+      .received()
+      .some((m) => m.method === "thread/backgroundTerminals/clean"),
+  );
+  assert.equal(
+    fake.received().some((m) => m.method === "thread/backgroundTerminals/list"),
+    false,
+  );
 });
 
 test("a Codex turn stopped while turn/start is answering is interrupted once its id is known", async (t) => {
@@ -1551,7 +1562,8 @@ for (const [name, script, result] of [
     'process.on("SIGTERM", () => process.exit(143));',
     "ended",
   ],
-  ["is ended by the SDK's SIGTERM", "", "ended"],
+  // An unhandled SIGTERM runs no cleanup, as a wrapper script that does not `exec` shows.
+  ["is ended by an unhandled SIGTERM", "", "unconfirmed"],
   [
     "crashes on the SDK's SIGTERM",
     'process.on("SIGTERM", () => process.exit(1));',

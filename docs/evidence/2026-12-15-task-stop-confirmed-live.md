@@ -74,15 +74,21 @@ returned `data: []`.
 - How Claude Code exits on a stop: a probe through the Agent SDK with Claude Code 2.1.346,
   aborting a query while it ran a 240-second `perl` sleep, saw the stream close 2,005 ms after
   the abort and the process exit with code 143 at 2,565 ms, after the SDK's SIGTERM at 2 s. A
-  later commit confirms a Claude stop only on code 0, code 143 or SIGTERM. That changes no
-  result above, which all ended this way.
+  later commit confirms a Claude stop only on exit code 0 or 143, so this exit is one it
+  accepts.
+- Whether the App Server takes a running command with it when it exits on SIGTERM, as stopping
+  the service relies on: a probe against `codex app-server` (`codex-cli 0.177.4`), with the
+  14 December spike's steps, started `perl -e 'sleep 240' <marker>`, then sent the App Server
+  SIGTERM with no interrupt and no `clean`. The App Server exited with code 0 38 ms later, and
+  the command's processes were gone 131 ms after the SIGTERM. None was left 3 s later.
 - One run per case. No `unconfirmed` path was reached live. Runtime tests with a fake App
   Server and fake Claude Code processes cover each cause: Claude Code not exiting in time,
-  crashing or killed with SIGKILL; Codex not completing the turn, whether it answered or
+  crashing, killed with SIGKILL or by a SIGTERM it did not handle; Codex not completing the turn, whether it answered or
   rejected the interrupt; cleaning failing or a terminal still listed; an App Server crashing or
   killed with SIGKILL while the stop ends; a `turn/start` reply that never comes, before or
   after the grace period, or comes malformed. An API test covers the runner's fallback for a
-  stopped run that reported nothing, and a browser test the `Stop not confirmed` label. A command that detaches a process from its runtime (for
-  example with `setsid`) was not exercised.
+  stopped run that reported nothing, and a browser test the `Stop not confirmed` label. A
+  command that detaches a process from its runtime (for example with `setsid`) was not
+  exercised.
 - The service stopped on SIGINT and exited with code 0, 41 ms later. No process with a run's
   marker was left afterwards.

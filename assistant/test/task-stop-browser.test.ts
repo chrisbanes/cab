@@ -98,7 +98,7 @@ test("a stop cab can't confirm reads Stop not confirmed and tells the operator h
     .waitFor();
   await task
     .getByText(
-      "cab couldn't confirm this task's agent stopped. It may still be acting; stop the cab service to end it.",
+      "cab couldn't confirm this task's agent stopped. It may still be acting: stop the cab service, and if a command it started is still running, end it yourself.",
     )
     .waitFor();
 });

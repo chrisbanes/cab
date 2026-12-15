@@ -657,7 +657,8 @@ export function ThreadView({
                 {task.agentStop === "unconfirmed" && (
                   <p className="body">
                     cab couldn't confirm this task's agent stopped. It may still
-                    be acting; stop the cab service to end it.
+                    be acting: stop the cab service, and if a command it started
+                    is still running, end it yourself.
                   </p>
                 )}
                 <p className="metadata muted" role="status">

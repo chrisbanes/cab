@@ -38,10 +38,10 @@ const exitWaitMs = 10_000;
 
 /**
  * Whether Claude Code exited as a stop asks: on its closed input (0) or on the SDK's SIGTERM,
- * which it handles by exiting 143. A crash or SIGKILL may leave the commands it ran running.
+ * which it handles by exiting 143. A crash, SIGKILL or an unhandled SIGTERM (a wrapper script
+ * that does not `exec`, say) runs no cleanup and may leave the commands it ran running.
  */
-const exitedAsAsked = (code: number | null, signal: NodeJS.Signals | null) =>
-  code === 0 || code === 143 || signal === "SIGTERM";
+const exitedAsAsked = (code: number | null) => code === 0 || code === 143;
 const readTools = new Set(["Read", "Glob", "Grep"]);
 const writeTools = new Set(["Write", "Edit"]);
 const builtInTools = [...readTools, ...writeTools, "Bash"];
@@ -420,9 +420,7 @@ export class ClaudeRuntime implements Runtime {
             // No pid: the spawn failed, so no process runs.
             if (child.pid !== undefined)
               exited = new Promise((resolve) =>
-                child.once("exit", (code, signal) =>
-                  resolve(exitedAsAsked(code, signal)),
-                ),
+                child.once("exit", (code) => resolve(exitedAsAsked(code))),
               );
             return child;
           },
