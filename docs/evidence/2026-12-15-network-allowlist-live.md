@@ -14,7 +14,9 @@ build of these cab commits:
 - `869ece4e6`'s build, with `dca87386e` (docs only after it) checked out: the FPL gate with
   the updated skill.
 - The `onFailure: "block"` check ran a standalone SDK script against Claude Code, not a cab
-  build; cab adopts the option in `f91d8ceda`, whose unit tests cover it.
+  build; cab adopts the option in `f91d8ceda`.
+- `904e46fd0` (code identical to `f91d8ceda`, where WebFetch's hook has its own matcher): the
+  final-build checks below.
 
 Runtimes:
 Claude Code 2.1.346 through the Agent SDK, and Codex CLI 0.177.4 with model `gpt-6-luna`
@@ -51,6 +53,15 @@ Claude watch runs.
 | 4 | Codex, `fantasy.premierleague.com` | `curl` FPL | exit 6, `Could not resolve host`; no web search tool |
 | 5 | `allowedDomains: ["fantasy.premierleague.com", "https://example.com"]` | `serve` | printed `config.json network.allowedDomains[1]: "https://example.com" is not a host name`, exit 1; nothing listening on 8799 |
 | 6 | Claude, `fantasy.premierleague.com` | FPL gate as a watch | see below |
+
+**Final build.** On `904e46fd0`'s build, fresh data directory, Claude agent. With no list:
+`curl` FPL exit 56, `CONNECT tunnel failed, response 403`, sandbox `deny network-outbound
+fantasy.premierleague.com:443`; no WebFetch tool and no `web-fetch` subagent offered. With
+`fantasy.premierleague.com` listed: `curl` FPL exit 0, `200`; WebFetch FPL through the
+`web-fetch` subagent returned the data (first event id 1, "Gameweek 1"); `curl
+https://example.com/` exit 56, refused by the sandbox (`CONNECT tunnel failed, response 403`,
+`deny network-outbound example.com:443`); WebFetch `https://example.com/` refused by cab's
+hook (`PreToolUse:WebFetch hook error: WebFetch is limited to fantasy.premierleague.com.`).
 
 **WebFetch's place in the turn.** With the Agent tool in the turn, Claude Code 2.1.346 does
 not give WebFetch to the main agent: its init tool list drops `WebFetch` and its agents
