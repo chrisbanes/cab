@@ -887,22 +887,22 @@ again, and revoked context links, paused or removed watches and removed push sub
 come back. So that no revoked credential is ever accepted, restore in this order:
 
 1. Stop the service.
-2. Create a new, empty directory for this restore with `mkdir pre-restore`, which fails if it
-   exists (then pick a fresh name, and use it in step 4 too). Move `assistant.sqlite` and any
+2. In the data directory, create a new, empty directory for this restore with
+   `mkdir pre-restore`, which fails if it exists (then pick a fresh name). Move `assistant.sqlite` and any
    `assistant.sqlite-wal` and `assistant.sqlite-shm` into it, keeping their names; keep them
    to compare.
 3. Copy the snapshot to `assistant.sqlite`.
 4. List the credentials to revoke. From the data directory, run the following; it
    compares copies in a temporary directory, deleted afterwards, so nothing in the data
-   directory is opened:
+   directory is opened. If step 2's directory has another name, use it in place of
+   `pre-restore` in the command:
    `(c="$(mktemp -d)" && trap 'rm -rf "$c"' EXIT && mkdir "$c/before" "$c/now" && cp pre-restore/assistant.sqlite* "$c/before/" && cp assistant.sqlite* "$c/now/" && cd "$c" && sqlite3 now/assistant.sqlite "ATTACH 'before/assistant.sqlite' AS before; SELECT c.id, c.name FROM main.credentials c LEFT JOIN before.credentials b USING (id) WHERE c.revokedAt IS NULL AND (b.id IS NULL OR b.revokedAt IS NOT NULL);")`.
    Each line it prints is the id and name of an active credential that the restore revived,
-   or that the replaced database does not have (as when an earlier restore removed it);
-   revoke each unless you know it should be live. (A credential's id is also the
+   or that the replaced database does not have (as when an earlier restore removed it).
+   Revoke every one, and issue a new credential if you need one. (A credential's id is also the
    part of its token between `ens_` and the next `_`.)
 5. Revoke each with the older build's `cab-assistant credential revoke --data-dir <data dir> --id ID`, which works
-   while the service is stopped, then run step 4 again: it must print nothing
-   but the credentials you chose to keep live.
+   while the service is stopped, then run step 4 again: it must print nothing.
 6. Start the build that last ran on the snapshot. A newer build would migrate it again.
 7. Pause or remove the watches, and revoke the context links and push subscriptions, that
    you had changed since the snapshot. The service can start work before you do: each
