@@ -84,6 +84,8 @@ API level. Browser tests cover flows and behaviour only a browser shows: drafts 
 focus, keyboard, sign-in and navigation. Test wording produced by a pure
 `assistant/web/src` function in its presentation test.
 
+Run live evidence on `claude-haiku-5-5` with `CAB_ASSISTANT_EVIDENCE_ISOLATION=1`; see [docs/development.md](docs/development.md#running-the-assistant).
+
 Use Node.js from `.nvmrc` and the package manager pinned in `package.json`.
 Run `npm ci`, then `npm run typecheck`, `npm run lint` and `npm run format:check`.
 After `npm run build`, run `npm run test:built`, adding `--profile=service` when no UI

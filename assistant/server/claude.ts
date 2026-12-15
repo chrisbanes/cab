@@ -351,10 +351,12 @@ export class ClaudeRuntime implements Runtime {
   private readonly start: typeof query;
   private readonly baseRoot: string;
   private readonly exitWaitMs: number;
+  private readonly isolated: boolean;
 
   /**
-   * Tests replace finding the executable, the SDK's `query()`, where temporary bases go and how
-   * long a stopped turn's process may take to exit.
+   * Tests replace finding the executable, the SDK's `query()`, where temporary bases go, how
+   * long a stopped turn's process may take to exit and whether turns run isolated from the
+   * service user's settings files (evidence runs only; see docs/development.md).
    */
   constructor(
     seams: {
@@ -362,6 +364,7 @@ export class ClaudeRuntime implements Runtime {
       query?: typeof query;
       baseRoot?: string;
       exitWaitMs?: number;
+      isolated?: boolean;
     } = {},
   ) {
     this.exitWaitMs = seams.exitWaitMs ?? exitWaitMs;
@@ -369,6 +372,8 @@ export class ClaudeRuntime implements Runtime {
     this.start = seams.query ?? query;
     // Short, so `<base>/claude-<uid>` fits an AF_UNIX socket path.
     this.baseRoot = seams.baseRoot ?? "/tmp";
+    this.isolated =
+      seams.isolated ?? process.env.CAB_ASSISTANT_EVIDENCE_ISOLATION === "1";
   }
 
   async runTurn(input: TurnInput, hooks: TurnHooks): Promise<TurnOutcome> {
@@ -406,6 +411,8 @@ export class ClaudeRuntime implements Runtime {
           env: turnEnvironment(base, input.env),
           ...(input.sessionId ? { resume: sessionId } : { sessionId }),
           ...(input.agent.model ? { model: input.agent.model } : {}),
+          // Evidence runs only: keep the operator's user plugins, hooks and settings out of the turn.
+          ...(this.isolated ? { settingSources: [] } : {}),
           permissionMode: "dontAsk",
           tools: [...turnTools, ...(allowedDomains.length ? ["WebFetch"] : [])],
           allowedTools: [
