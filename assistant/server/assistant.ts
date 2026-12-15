@@ -498,7 +498,8 @@ export class Assistant {
           !!this.db
             .prepare(
               `SELECT 1 WHERE EXISTS (SELECT 1 FROM runs WHERE taskId = ?1 AND state IN ('queued','running'))
-                OR NOT EXISTS (SELECT 1 FROM runs WHERE taskId = ?1)`,
+                OR NOT EXISTS (SELECT 1 FROM runs WHERE taskId = ?1)
+                OR EXISTS (SELECT 1 FROM questions WHERE taskId = ?1 AND ${owedAnswers})`,
             )
             .get(taskId);
         if (!stoppable) return {};

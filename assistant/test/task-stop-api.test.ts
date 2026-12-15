@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { type TestContext, test } from "node:test";
 import {
   assistantThreadResponseSchema,
@@ -369,4 +371,44 @@ test("stopping a task a watch cancelled while its turn runs changes nothing and 
   s.f.runtime.reply(turn, "Release 1.2 is out.");
   await untilTaskWorkSettles(s.f, occurrence.taskId);
   assert.equal(s.agentMessages(occurrence.taskId), 1);
+});
+
+test("a task owed an answer that no run carries yet stops, and the answer is never delivered", async (t) => {
+  const s = await setup(t);
+  const task = await s.thread("Plan the commute");
+  s.f.runtime.ask(task.turn, { question: "Which train should I take?" });
+  s.f.runtime.reply(task.turn, "One question first.");
+  await untilTaskWorkSettles(s.f, task.taskId);
+  // The answer is saved before the service starts, then config.json turns invalid, so
+  // no run is scheduled to carry it.
+  await s.f.reopen({ recover: false });
+  const open = (await s.f.service.assistant.today(s.f.service.access()))
+    .decisions[0]!;
+  await s.f.service.assistant.answer(
+    open.id,
+    {
+      commandId: randomUUID(),
+      expectedRevision: open.revision,
+      answers: { answer: { optionIds: [], text: "The 9:15" } },
+    },
+    s.f.service.access(),
+    () => {},
+  );
+  await writeFile(join(s.f.dataDir, "config.json"), "{ not json");
+  await s.restart();
+  assert.equal(s.count("runs", `taskId = '${task.taskId}'`), 1);
+  assert.equal((await s.readThread(task.threadId)).tasks[0]!.status, "waiting");
+  // Once config.json is valid again the task reads queued and offers Stop.
+  await s.f.configure({ agent: { runtime: "claude" } });
+  assert.equal((await s.readThread(task.threadId)).tasks[0]!.status, "queued");
+
+  const stopped = await s.stop(task.threadId, task.taskId);
+  assert.equal(stopped.status, 200);
+  assert.equal(stopped.thread!.tasks[0]!.status, "cancelled");
+  assert.equal(stopped.thread!.tasks[0]!.stoppedAt, start);
+
+  await s.restart();
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  assert.equal(s.f.runtime.turns, 1);
+  assert.equal(s.count("runs", `taskId = '${task.taskId}'`), 1);
 });

@@ -228,6 +228,15 @@ export function ThreadView({
   const working = !!read?.tasks.some(inFlight);
   const workingRef = useRef(working);
   workingRef.current = working;
+  // A confirmation ends with its task's work, so a later run never reopens it.
+  useEffect(() => {
+    if (
+      confirmingStop &&
+      read &&
+      !read.tasks.some((task) => task.id === confirmingStop && inFlight(task))
+    )
+      setConfirmingStop(null);
+  }, [read, confirmingStop]);
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (!working) return;
