@@ -277,7 +277,11 @@ function refuseInvalidConfig(dataDir: string): void {
     (i) => i.path[0] === "network" || i.path[0] === "readOnlyDirectories",
   );
   if (!issue) {
-    for (const [i, dir] of (parsed.data?.readOnlyDirectories ?? []).entries()) {
+    // Checked even when another key is invalid, so startup still names a bad entry.
+    const dirs = configSchema.shape.readOnlyDirectories.safeParse(
+      (json as { readOnlyDirectories?: unknown } | null)?.readOnlyDirectories,
+    ).data;
+    for (const [i, dir] of (dirs ?? []).entries()) {
       const problem = readOnlyProblem(dir, dataDir);
       if (problem)
         throw new Error(

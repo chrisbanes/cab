@@ -372,6 +372,17 @@ test("the service refuses to start on a read-only directory it could not grant, 
       message: `config.json readOnlyDirectories[1]: ${JSON.stringify(dir)} ${reason}`,
     });
   }
+  // Another invalid key does not hide a bad entry.
+  await writeFile(
+    join(dataDir, "config.json"),
+    JSON.stringify({
+      agent: { runtime: "invalid" },
+      readOnlyDirectories: [join(root, "missing")],
+    }),
+  );
+  await assert.rejects(AssistantService.open({ dataDir }), {
+    message: `config.json readOnlyDirectories[0]: ${JSON.stringify(join(root, "missing"))} does not exist`,
+  });
   // The lock was never taken.
   acquire(join(dataDir, "service.lock")).close();
   for (const list of [[], [valid]]) {

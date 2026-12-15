@@ -284,14 +284,15 @@ export class Runner {
 
   /**
    * cab never grants the wiki or a read-only directory as writable: a turn whose writable
-   * directory overlaps one fails.
+   * directory overlaps one fails. `readOnly` is the list the caller will grant from.
    */
-  private refuseReadOnly(dirs: readonly string[]): void {
+  private refuseReadOnly(
+    dirs: readonly string[],
+    readOnly = this.options.readOnlyDirectories(),
+  ): void {
     if (wikiOverlaps(this.options.wiki(), dirs))
       throw new Error("A writable directory of the turn overlaps the wiki");
-    if (
-      this.options.readOnlyDirectories().some((dir) => wikiOverlaps(dir, dirs))
-    )
+    if (readOnly.some((dir) => wikiOverlaps(dir, dirs)))
       throw new Error(
         "A writable directory of the turn overlaps a read-only directory",
       );
@@ -382,8 +383,10 @@ export class Runner {
                 .prepare("SELECT state FROM tasks WHERE id = ?")
                 .get(taskId) as { state: string };
               if (state !== "open") throw new Error("Task is no longer open");
+              // One read of the list, so what is granted is what was checked.
+              const configured = this.options.readOnlyDirectories();
               // Checked again: a directory may have been swapped since it was created.
-              this.refuseReadOnly([workspace, ...writable]);
+              this.refuseReadOnly([workspace, ...writable], configured);
               const wiki = wikiState(this.options.wiki(), [
                 this.options.dataDir,
               ]);
@@ -392,8 +395,7 @@ export class Runner {
                 .prepare("UPDATE runs SET prompt = ? WHERE id = ?")
                 .run(text, runId);
               // Resolved again now: what no longer resolves to a usable directory is not granted.
-              const readOnly = this.options
-                .readOnlyDirectories()
+              const readOnly = configured
                 .map((dir) => wikiState(dir, [this.options.dataDir]))
                 .flatMap((dir) =>
                   dir.status === "available" ? [dir.path] : [],
