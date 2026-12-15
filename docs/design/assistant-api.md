@@ -890,8 +890,11 @@ revoked bearer credentials are valid again, and revoked context links, paused or
 watches and removed push subscriptions come back. Before starting the older build, revoke
 those credentials once more with its `cab-assistant credential revoke`, which works while
 the service is stopped. A credential's id is the part of its token between `ens_` and the
-next `_`; to list the ones the restore revived, run
-`sqlite3 -readonly assistant.sqlite "ATTACH 'file:pre-restore/assistant.sqlite?mode=ro' AS before; SELECT c.id, c.name FROM credentials c JOIN before.credentials b USING (id) WHERE c.revokedAt IS NULL AND b.revokedAt IS NOT NULL;"`.
+next `_`. To list the ones the restore revived, compare copies, so that nothing in the data
+directory is opened; from the data directory, run
+`(c=$(mktemp -d) && mkdir $c/before $c/now && cp pre-restore/assistant.sqlite* $c/before/ && cp assistant.sqlite* $c/now/ && cd $c && sqlite3 now/assistant.sqlite "ATTACH 'before/assistant.sqlite' AS before; SELECT c.id, c.name FROM credentials c JOIN before.credentials b USING (id) WHERE c.revokedAt IS NULL AND b.revokedAt IS NOT NULL;")`.
+Each line it prints is a revived credential's id and name; run it again after revoking to
+check that it prints nothing.
 Right after the older build starts, pause or remove those watches and revoke those links and
 push subscriptions again. It can start work before you do: each restored watch that is due
 runs one occurrence at start (missed slots are never replayed), and runs the restored
