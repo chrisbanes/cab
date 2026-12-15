@@ -217,6 +217,24 @@ fixed application dimensions.
   request heading takes focus with a visible `--focus` ring and its row scrolls into
   view. A click keeps focus where it was, except that a request with an unfinished
   answer returns focus to the field last used in it. Phones have no keys.
+- **Today keys:** in Today and the thread view, a single-choice decision with exactly one
+  recommended option starts on it (not an answer until sent) and its primary button reads
+  that option's label (`aria-label` "Answer with …"); once another option or Other text is
+  chosen it reads "Answer" and sends at once. Enter on the focused card, on one of its
+  options, or the labelled button starts a 5-second "Answering … Undo" window
+  (`useUndoWindow`, `UndoNotice`: a polite `role="status"` region that stays in the
+  accessibility tree, hidden visually while empty; nothing is stored or sent meanwhile).
+  The card's controls are disabled and focus stays on it; Enter again does nothing, and
+  Undo (reachable by Tab) or Escape cancels and returns focus to the card. Leaving the
+  page or the card remounting sends nothing. Decisions without exactly one
+  recommendation, with several questions, free text or multiple choice are not answered by
+  Enter, and Enter on their options does not submit; the same holds once the choice on a
+  recommended decision has changed, when only the "Answer" button sends. In Today only,
+  at every width, J and K move focus to the next and previous decision card while focus is
+  in the Decisions section (`aria-keyshortcuts` "J K"; K from a control inside a card
+  first returns to that card). They are ignored in editable fields (text inputs, textareas,
+  selects, contenteditable), dialogs and open menus, and with Ctrl, Alt or Meta held. The
+  caption under the Decisions heading says so from 761px; phones have no keys.
 
 ## Shared components
 

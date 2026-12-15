@@ -663,3 +663,178 @@ test("a snoozed decision unlocks when the refresh after its snooze fails", async
   );
   assert.equal(await card.getByLabel("Answer").inputValue(), "The 9:15");
 });
+
+/** A decision with one recommended option and one other, for the one-key answer. */
+const recommended = (id: string, label: string, recommend: string | null) => ({
+  form: {
+    version: 1,
+    questions: [
+      {
+        id,
+        kind: "single-choice",
+        label,
+        required: true,
+        customAllowed: false,
+        ...(recommend ? { recommended: [recommend] } : {}),
+        options: [
+          { id: "merge", label: "Merge it", description: "Merges to main." },
+          { id: "hold", label: "Hold off", description: "Keeps the branch." },
+        ],
+      },
+    ],
+  },
+});
+
+/** Counts the answers sent for each decision, as the browser sends them. */
+function answersSent(page: Page) {
+  const sent: string[] = [];
+  page.on("request", (r) => {
+    const match = /\/decisions\/([^/]+)\/answer$/.exec(
+      new URL(r.url()).pathname,
+    );
+    if (r.method() === "POST" && match) sent.push(match[1]!);
+  });
+  return sent;
+}
+
+const isUndoFocused = (page: Page) =>
+  page.evaluate(() => document.activeElement?.textContent === "Undo");
+
+const recorded = (f: Fixture, id: string) =>
+  f.db
+    .prepare("SELECT status, answers FROM questions WHERE id = ?")
+    .get(id) as { status: string; answers: string | null };
+
+test("Enter answers a decision with its recommended option after an undo window, then moves on", async (t, browser) => {
+  const { f, page } = await signedInPage(t, browser);
+  const [first, second] = await askedThree(f, page, [
+    recommended("first", "Merge the release branch?", "merge"),
+    recommended("second", "Ship the release?", "merge"),
+  ]);
+  assert.ok(first && second);
+  const sent = answersSent(page);
+  await page.getByRole("link", { name: "Today" }).click();
+  const one = page.locator(`#decision-${first}`),
+    two = page.locator(`#decision-${second}`);
+  // The primary button names the answer, and the caption and shortcuts say how to use the keys.
+  await one.getByRole("button", { name: "Merge it" }).waitFor();
+  await two.getByRole("button", { name: "Merge it" }).waitFor();
+  await page.getByText("J and K move between decisions").waitFor();
+  assert.equal(await one.getAttribute("aria-keyshortcuts"), "J K Enter");
+
+  // J and K move between the cards, and stop at the ends.
+  await one.focus();
+  // From a control inside a card, K goes to that card first.
+  await one.getByLabel("Hold off").focus();
+  await page.keyboard.press("k");
+  assert.equal(await focusedId(page), `decision-${first}`);
+  await page.keyboard.press("j");
+  assert.equal(await focusedId(page), `decision-${second}`);
+  await page.keyboard.press("j");
+  assert.equal(await focusedId(page), `decision-${second}`);
+  await page.keyboard.press("k");
+  assert.equal(await focusedId(page), `decision-${first}`);
+
+  // Enter starts the window: announced, nothing sent, and a repeat neither sends nor restarts it.
+  await page.keyboard.press("Enter");
+  const notice = one.getByRole("status");
+  await notice.getByText("Answering Merge it…").waitFor();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Enter");
+  assert.equal(
+    await one.getByRole("button", { name: "Dismiss" }).isDisabled(),
+    true,
+  );
+  assert.deepEqual(sent, []);
+  assert.equal(recorded(f, first).status, "open");
+  assert.equal(await focusedId(page), `decision-${first}`);
+
+  // The window ends: recorded once with the recommended option, focus on the next decision.
+  await until(
+    async () => (await focusedId(page)) === `decision-${second}`,
+    8000,
+  );
+  assert.deepEqual(sent, [first]);
+  assert.deepEqual(JSON.parse(recorded(f, first).answers ?? "null"), {
+    first: { optionIds: ["merge"], text: "" },
+  });
+
+  // The last one by keyboard too: focus is already on its card.
+  await page.keyboard.press("Enter");
+  await two.getByText("Answering Merge it…").waitFor();
+  assert.equal(await focusedId(page), `decision-${second}`);
+  await until(async () => (await focusedId(page)) === "today-decisions", 8000);
+  assert.deepEqual(sent, [first, second]);
+  assert.equal(recorded(f, second).status, "answered");
+});
+
+test("Undo or Escape in the window sends nothing and leaves the decision open on its card", async (t, browser) => {
+  const { f, page } = await signedInPage(t, browser);
+  const [id] = await askedThree(f, page, [
+    recommended("only", "Merge the release branch?", "merge"),
+  ]);
+  assert.ok(id);
+  const sent = answersSent(page);
+  await page.getByRole("link", { name: "Today" }).click();
+  const card = page.locator(`#decision-${id}`);
+  await card.focus();
+
+  for (const cancel of ["Undo", "Escape"]) {
+    await page.keyboard.press("Enter");
+    await card.getByText("Answering Merge it…").waitFor();
+    if (cancel === "Undo") {
+      // Undo is on the tab order past the card's disabled controls.
+      for (let i = 0; i < 4 && !(await isUndoFocused(page)); i++)
+        await page.keyboard.press("Tab");
+      assert.equal(await isUndoFocused(page), true);
+      await page.keyboard.press("Enter");
+    } else await page.keyboard.press("Escape");
+    await card.getByText("Answering Merge it…").waitFor({ state: "detached" });
+    assert.equal(await focusedId(page), `decision-${id}`);
+    assert.equal(await card.getByLabel("Hold off").isEnabled(), true);
+  }
+  // Past the window both times: still open, nothing sent.
+  await page.waitForTimeout(5500);
+  assert.deepEqual(sent, []);
+  assert.equal(recorded(f, id).status, "open");
+  assert.equal(await card.getAttribute("data-status"), "open");
+
+  // Leaving the page during a window started from the button sends nothing either.
+  await card.getByRole("button", { name: "Merge it" }).click();
+  await card.getByText("Answering Merge it…").waitFor();
+  await page.getByRole("link", { name: "Threads" }).click();
+  await page.waitForTimeout(5500);
+  assert.deepEqual(sent, []);
+  assert.equal(recorded(f, id).status, "open");
+});
+
+test("Enter does not answer a decision without one recommended option, or one whose choice changed", async (t, browser) => {
+  const { f, page } = await signedInPage(t, browser);
+  const [plain, changed] = await askedThree(f, page, [
+    recommended("plain", "Merge the release branch?", null),
+    recommended("changed", "Ship the release?", "merge"),
+  ]);
+  assert.ok(plain && changed);
+  const sent = answersSent(page);
+  await page.getByRole("link", { name: "Today" }).click();
+  const card = page.locator(`#decision-${plain}`);
+  await card.getByRole("button", { name: "Answer" }).waitFor();
+  assert.equal(await card.getAttribute("aria-keyshortcuts"), "J K");
+  await card.focus();
+  await page.keyboard.press("Enter");
+  // Chromium submits a form from Enter on a radio; the card must not.
+  await card.getByLabel("Merge it").check();
+  await page.keyboard.press("Enter");
+  // The recommended decision once its choice is changed: Enter on its radio does nothing too.
+  const other = page.locator(`#decision-${changed}`);
+  await other.getByLabel("Hold off").check();
+  await page.keyboard.press("Enter");
+  await other.focus();
+  await page.keyboard.press("Enter");
+  await other.getByRole("button", { name: "Answer", exact: true }).waitFor();
+  await page.waitForTimeout(5500);
+  assert.deepEqual(sent, []);
+  assert.equal(recorded(f, plain).status, "open");
+  assert.equal(recorded(f, changed).status, "open");
+  assert.equal(await page.getByText(/Answering/).count(), 0);
+});

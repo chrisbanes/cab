@@ -1,4 +1,5 @@
 import type { AssistantDecision } from "../../server/contracts.js";
+import type { QuestionForm } from "../../server/questions.js";
 import { answerSummary } from "./question-response-state.js";
 
 export const statusLabels = {
@@ -71,3 +72,22 @@ export const snoozeChoices: { label: string; until: (now: Date) => number }[] =
       },
     },
   ];
+
+/**
+ * The one answer a decision's Enter key and labelled button give: the sole recommended option
+ * of a form that is a single single-choice question and preselects nothing else. Null for any
+ * other form, which keeps its Answer button and cannot be answered by Enter alone.
+ */
+export function recommendedAnswer(
+  form: QuestionForm | null,
+): { questionId: string; optionId: string; label: string } | null {
+  const [question, ...others] = form?.questions ?? [];
+  if (!question || others.length || question.kind !== "single-choice")
+    return null;
+  const [optionId, ...more] = question.recommended ?? [];
+  const option = question.options.find((o) => o.id === optionId);
+  if (!option || more.length) return null;
+  if (!(question.preselected ?? [optionId]).every((id) => id === optionId))
+    return null;
+  return { questionId: question.id, optionId: option.id, label: option.label };
+}

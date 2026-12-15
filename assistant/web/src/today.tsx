@@ -1,4 +1,5 @@
 import {
+  type KeyboardEvent,
   type ReactNode,
   useCallback,
   useEffect,
@@ -23,6 +24,7 @@ import { Button, ResourceStatus, StatusBadge } from "./components.js";
 import {
   deadlineNote,
   outsideNote,
+  recommendedAnswer,
   settledAnnouncement,
   settledElsewhereNote,
   snoozeChoices,
@@ -32,6 +34,7 @@ import { answerSummary } from "./question-response-state.js";
 import { useResource } from "./resource.js";
 import { Alert } from "./ui/alert.js";
 import { Textarea } from "./ui/textarea.js";
+import { UndoNotice, useUndoWindow } from "./undo-window.js";
 import "./assistant.css";
 
 const pollMs = 5000;
@@ -43,14 +46,23 @@ const refusalCopy: Record<string, string> = {
   forbidden: "cab can't show this question safely, so it can't be answered.",
 };
 
-/** Answers that start as the form preselects: chosen options, prefilled text. */
+/**
+ * Answers that start as the form preselects: chosen options, prefilled text. A form with a
+ * recommended answer starts on it; that is not an answer until it is sent.
+ */
 function initialAnswers(form: QuestionForm): QuestionAnswers {
+  const recommended = recommendedAnswer(form);
   return Object.fromEntries(
     form.questions.map((q) => [
       q.id,
       q.kind === "free-text"
         ? { optionIds: [], text: q.preselected ?? "" }
-        : { optionIds: q.preselected ?? [], text: "" },
+        : {
+            optionIds: recommended
+              ? [recommended.optionId]
+              : (q.preselected ?? []),
+            text: "",
+          },
     ]),
   );
 }
@@ -230,6 +242,7 @@ export function DecisionCard({
   snoozing,
   threadLink,
   highlighted,
+  keys,
 }: {
   decision: AssistantDecision;
   client: AssistantClient;
@@ -247,8 +260,12 @@ export function DecisionCard({
   threadLink?: boolean;
   /** The decision a link opened, marked until the page is left. */
   highlighted?: boolean;
+  /** J and K move between this card and its neighbours (Today's list handles them). */
+  keys?: boolean;
 }) {
   const own = useCommand(onSnoozed);
+  const undo = useUndoWindow();
+  const card = useRef<HTMLElement>(null);
   const snooze = snoozing ?? own;
   const snoozeUntil = (until: number | null) =>
     snooze.run(
@@ -334,16 +351,50 @@ export function DecisionCard({
     decision.form && decision.answers
       ? answerSummary(decision.form, decision.answers).lines
       : [];
-  const frozen = sending || unconfirmed !== null;
+  // The answer's undo window freezes the card like a send, so nothing changes under it.
+  const frozen = sending || unconfirmed !== null || undo.pending;
   // A snooze in flight or unconfirmed may move the card away, so no answer starts meanwhile.
-  const settling = sending || snooze.busy;
+  const settling = sending || snooze.busy || undo.pending;
   const retrying = unconfirmed?.action;
+  // Only an untouched recommended choice is answered in one step, after the undo window.
+  const recommended = open ? recommendedAnswer(decision.form) : null;
+  const onRecommended =
+    recommended !== null &&
+    !retrying &&
+    answers[recommended.questionId]?.text === "" &&
+    answers[recommended.questionId]?.optionIds.join() === recommended.optionId;
+  const answerRecommended = () => {
+    if (!onRecommended || settling) return;
+    // The controls disable for the window; keep focus on the card rather than lose it.
+    card.current?.focus();
+    undo.start(() => void send("answered"));
+  };
+  const undoAnswer = () => {
+    undo.cancel();
+    card.current?.focus();
+  };
   return (
     <article
+      ref={card}
       id={`decision-${decision.id}`}
       className="decision"
       tabIndex={-1}
       aria-labelledby={headingId}
+      aria-keyshortcuts={
+        [keys && "J K", onRecommended && "Enter"].filter(Boolean).join(" ") ||
+        undefined
+      }
+      onKeyDown={(event) => {
+        if (event.key === "Escape" && undo.pending) undoAnswer();
+        else if (
+          event.key === "Enter" &&
+          event.target === event.currentTarget &&
+          !event.ctrlKey &&
+          !event.altKey &&
+          !event.metaKey
+        )
+          answerRecommended();
+      }}
       data-status={decision.status}
       data-highlighted={highlighted || undefined}
     >
@@ -395,8 +446,21 @@ export function DecisionCard({
           aria-labelledby={headingId}
           onSubmit={(event) => {
             event.preventDefault();
-            if (open && !settling && retrying !== "dismissed")
-              void send("answered");
+            if (!open || settling || retrying === "dismissed") return;
+            if (onRecommended) answerRecommended();
+            else void send("answered");
+          }}
+          onKeyDown={(event) => {
+            // Enter on an option must not answer by implicit submission; only a recommended
+            // choice goes on, through its undo window.
+            const target = event.target as HTMLInputElement;
+            if (
+              event.key === "Enter" &&
+              (target.type === "radio" || target.type === "checkbox")
+            ) {
+              event.preventDefault();
+              answerRecommended();
+            }
           }}
         >
           {decision.form.questions.map((q, index) => (
@@ -433,13 +497,30 @@ export function DecisionCard({
           {notice}
         </Alert>
       )}
+      {recommended && (
+        <UndoNotice
+          text={undo.pending ? `Answering ${recommended.label}…` : null}
+          onUndo={undoAnswer}
+        />
+      )}
       {open && (
         <div className="decision-actions">
           {/* An unconfirmed answer is retried even if its form is now withheld. */}
           {(retrying ? retrying === "answered" : decision.form !== null) &&
             (decision.form ? (
-              <Button type="submit" form={formId} disabled={settling}>
-                {retrying ? "Retry answer" : "Answer"}
+              <Button
+                type="submit"
+                form={formId}
+                disabled={settling}
+                aria-label={
+                  onRecommended ? `Answer with ${recommended.label}` : undefined
+                }
+              >
+                {retrying
+                  ? "Retry answer"
+                  : onRecommended
+                    ? recommended.label
+                    : "Answer"}
               </Button>
             ) : (
               <Button
@@ -620,6 +701,42 @@ export function focusAfterLeaving(
   );
 }
 
+/**
+ * J and K move focus to the next and previous decision card of the Decisions section. They act
+ * only for focus inside it, never in an editable field, dialog or open menu, and with no Ctrl,
+ * Alt or Meta held. From inside a card, K first returns to that card.
+ */
+function moveBetweenDecisions(event: KeyboardEvent<HTMLElement>) {
+  const key = event.key.toLowerCase();
+  const target = event.target as Element;
+  if (
+    (key !== "j" && key !== "k") ||
+    event.ctrlKey ||
+    event.altKey ||
+    event.metaKey ||
+    target.closest(
+      "textarea, select, dialog, [role=dialog], [contenteditable], details[open], input:not([type=radio]):not([type=checkbox])",
+    )
+  )
+    return;
+  const cards = [
+    ...event.currentTarget.querySelectorAll<HTMLElement>(
+      ".decision-list .decision",
+    ),
+  ];
+  const at = cards.findIndex((card) => card.contains(target));
+  const inside = at >= 0 && cards[at] !== target;
+  const next =
+    key === "j"
+      ? cards[at < 0 ? 0 : at + 1]
+      : inside
+        ? cards[at]
+        : cards[at < 0 ? cards.length - 1 : at - 1];
+  if (!next) return;
+  event.preventDefault();
+  next.focus();
+}
+
 /** A snoozed decision in Today: when it wakes, with End snooze for its own snooze. */
 function SnoozedDecision({
   decision,
@@ -766,7 +883,10 @@ export function Today({
       <p className="sr-only" role="status">
         {announcement}
       </p>
-      <section aria-labelledby="today-decisions">
+      <section
+        aria-labelledby="today-decisions"
+        onKeyDown={moveBetweenDecisions}
+      >
         <h2
           id="today-decisions"
           ref={heading}
@@ -775,6 +895,12 @@ export function Today({
         >
           Decisions
         </h2>
+        {listed && listed.decisions.length > 0 && (
+          <p className="metadata muted today-keys">
+            J and K move between decisions; Enter answers with the recommended
+            option.
+          </p>
+        )}
         {!today && (
           <ResourceStatus
             state={state}
@@ -808,6 +934,7 @@ export function Today({
                   client={client}
                   session={session}
                   threadLink
+                  keys
                   onSnoozed={() => void refresh()}
                   snoozing={snoozes(decision.id)}
                   onSettled={async (settled, action) => {
