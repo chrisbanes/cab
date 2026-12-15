@@ -131,7 +131,7 @@ export class AssistantService {
   readonly watches: Watches;
   readonly credentials: CredentialStore;
   readonly authFile: string;
-  private readonly runner: Runner;
+  readonly runner: Runner;
   private readonly runtimes = new Map<Agent["runtime"], Runtime>();
 
   private constructor(
@@ -225,7 +225,8 @@ export class AssistantService {
 
   /**
    * Recovers and starts runs (in-flight runs failed, finished replies recorded, owed runs
-   * started), then starts due watches and evaluates attention, now and every 30 seconds.
+   * started, then waiting ones every 30 seconds), then starts due watches and evaluates
+   * attention, now and every 30 seconds.
    */
   start(): void {
     this.runner.recover();
