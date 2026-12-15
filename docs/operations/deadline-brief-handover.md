@@ -29,8 +29,8 @@ Do not start until every item holds.
 - **It keeps running.** A pinned build runs `cab-assistant serve` under a hand-written
   LaunchAgent (`RunAtLoad` and `KeepAlive` true) on a Mac set not to sleep. A Mac that
   sleeps through 09:00 runs the check at wake, once, with the missed slot counted.
-- **Known defects are fixed:** #2118 (a stopped task can leave an agent working) is merged.
-  #2113 and #2114 are closed.
+- **Known defects are fixed:** #2118 (a stopped task can leave an agent working) must be
+  merged. #2113 and #2114 are closed.
 
 ### Snapshot before an upgrade
 
@@ -47,12 +47,18 @@ current data directory: it opens any schema no newer than its own
 
 If a migration was applied, the previous build cannot open the current database and needs
 the copy. Restore it only when the new build never started serving: `serve` exited without
-printing `cab-assistant serving`, with an error from opening the data directory (a migration
-or the lock) or from taking the port. Those come before any recovery, watch run or alert
-(`assistant/server/cli.ts:112-130`), so nothing ran. Each migration commits on its own
+printing `cab-assistant serving`, with a migration error or an error taking the port, and no
+`cab-assistant serve` process now runs on this data directory. Both errors come before any
+recovery, watch run or alert (`assistant/server/cli.ts:112-130`), so nothing ran. A lock
+error, "Another cab-assistant is serving this data directory", does not qualify: it means
+another `serve` holds the lock (`assistant/server/service.ts:131`, `:225-238`), and that may
+be the new build, serving. Each migration commits on its own
 (`assistant/server/db.ts:287-291`): a failed one rolls back, but those before it stay
 applied, so the database can be left part-way migrated and the previous build may refuse
-it. The copy is the way back then, and it loses nothing.
+it. The copy is the way back then, but restoring it reverts any credential issued or revoked
+after the snapshot: `cab-assistant credential` writes the database without the service, taking the
+lock only when it must migrate (`assistant/server/cli.ts:71-108`). After restoring, revoke
+again every credential revoked after the snapshot, and issue again any you still need.
 
 Once the new build has served, do not restore. Its startup alone runs every watch whose
 slot is due and evaluates alerts at once (`assistant/server/service.ts:149-151`,
@@ -156,7 +162,12 @@ that is with no deadline on D+1, so neither sender's run on D matters.
 09:00 GMT to 10:00 BST. That is still the right London day, an hour late. To return to
 09:00, after the 10:00 run on 28 March change the interval to 1380 (the next run is then 23
 hours after that run, 09:00 on 29 March), and after the 29 March run change it back to 1440.
-On 31 October 2027 do the reverse with 1500.
+On 31 October 2027 the run moves from 09:00 BST to 08:00 GMT. After the 08:00 run that day,
+change the interval to 1500 (the next run is then 25 hours after that run, 09:00 on 1
+November), and after the 1 November run change it back to 1440. A changed interval sets the
+next run to one interval after the latest run, or now if that has passed
+(`assistant/server/watches.ts:413-429`, `:666-674`); without the change back, the run drifts
+by an hour a day.
 
 ## First-day check
 
@@ -178,8 +189,15 @@ the deadline (Roll back, step 4).
 
 1. **Pause the watch** in Automations, not while a run is in flight (pausing cancels a run
    not yet started; one already started finishes).
-2. **Dismiss any decision it left open** in Today. Pausing does not withdraw decisions, and
-   an open one with a deadline would still push when it becomes at risk.
+2. **Stop what the watch filed, and dismiss its decisions.** Pausing cancels only the watch's
+   own runs not yet started (`assistant/server/watches.ts:432-433`). A finding task the watch
+   filed runs on its own (`assistant/server/runner.ts:673-675`), and every open task is
+   started again when the service restarts (`assistant/server/runner.ts:137-141`), so it
+   can still ask a decision and push after OpenBot takes over. In Automations, open each run
+   that lists a started brief; in its thread, Stop any task still queued or running, then
+   dismiss in Today every decision the watch's tasks left open. An open decision with a
+   deadline would still push when it becomes at risk. Go on only when none of the watch's
+   tasks is queued or running and none of their decisions is open.
 3. **Turn OpenBot's sender on.** Enable the routine "FPL Deadline Brief" in OpenBot and read
    it back: active, next run at 09:00 on the next day.
 4. **Replace a missing brief, the same day.** If the first-day check, after 09:05 on the due
