@@ -6,9 +6,11 @@ import {
   mkdir,
   mkdtemp,
   readFile,
+  rm,
   stat,
   writeFile,
 } from "node:fs/promises";
+import { createServer as createHttpServer } from "node:http";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -31,8 +33,9 @@ const cli = fileURLToPath(new URL("../server/cli.js", import.meta.url));
 const password = "correct horse battery staple";
 const accountSecret = "ACCOUNT-DETAIL-NOT-FOR-OUTPUT";
 
-async function temp(_t: TestContext, prefix = "cab-init-") {
+async function temp(t: TestContext, prefix = "cab-init-") {
   const dir = await mkdtemp(join(tmpdir(), prefix));
+  t.after(() => rm(dir, { recursive: true, force: true }));
   return dir;
 }
 
@@ -254,6 +257,10 @@ test("init with tailscale signed in prints the serve command, URL and QR code", 
     run.stdout,
     /cab-assistant serve --port 9001 --origin https:\/\/box\.tail1234\.ts\.net/,
   );
+  assert.match(
+    run.stdout,
+    /Sign in at https:\/\/box\.tail1234\.ts\.net once the tailscale serve command above is running; http:\/\/127\.0\.0\.1:9001 is refused/,
+  );
 });
 
 test("init without a signed-in tailscale prints manual HTTPS guidance and succeeds", async (t) => {
@@ -313,6 +320,28 @@ test("init --sample with the service not running skips the sample and succeeds",
   assert.match(run.stdout, /not answering/);
 });
 
+test("init --sample sends nothing to a listener that is not cab-assistant", async (t) => {
+  const requests: string[] = [];
+  const foreign = createHttpServer((req, res) => {
+    requests.push(
+      `${req.method} ${req.url} ${req.headers.authorization ?? ""}`,
+    );
+    res.end("hello");
+  });
+  foreign.listen(0, "127.0.0.1");
+  await once(foreign, "listening");
+  t.after(() => foreign.close());
+  const { port } = foreign.address() as { port: number };
+  const path = await fakes(t, { claude: "in" });
+  const run = await init(t, {
+    path,
+    args: ["--sample", "--port", String(port)],
+  });
+  assert.equal(run.code, 0, run.stderr);
+  assert.match(run.stdout, /not answering/);
+  assert.deepEqual(requests, [`GET /api/session `]);
+});
+
 test("serve without a sign-in password points to init", async (t) => {
   const dir = join(await temp(t), "data");
   const child = spawn(process.execPath, [cli, "serve", "--data-dir", dir]);
@@ -340,9 +369,17 @@ function sink() {
   };
 }
 
-function terminal(): TtyInput & PassThrough {
+/** A fake terminal; `modes` records each raw-mode change. */
+function terminal() {
   const input = new PassThrough();
-  return Object.assign(input, { setRawMode: () => input });
+  const modes: boolean[] = [];
+  return Object.assign(input, {
+    modes,
+    setRawMode: (mode: boolean) => {
+      modes.push(mode);
+      return input;
+    },
+  }) as TtyInput & PassThrough & { modes: boolean[] };
 }
 
 async function inProcess(
@@ -386,7 +423,7 @@ test("a bundled starter imports paused, and none skips", async (t) => {
   const startersDir = await temp(t, "cab-starters-");
   await writeFile(
     join(startersDir, "nudge.md"),
-    "---\nname: PR nudge\nintervalMinutes: 30\n---\n\nCheck my open PRs.\n",
+    "---\nname: PR nudge\nintervalMinutes: 30\nrequires: [gh]\n---\n\nCheck my open PRs.\n",
   );
   const dataDir = join(await temp(t), "data");
   const imported = await inProcess(t, path, {
@@ -397,6 +434,7 @@ test("a bundled starter imports paused, and none skips", async (t) => {
   });
   assert.equal(imported.code, 0, imported.stderr);
   assert.match(imported.stdout, /Imported starter nudge .*\(paused\)/);
+  assert.match(imported.stdout, /^Requires: gh$/m);
   const db = openDatabase(join(dataDir, "assistant.sqlite"));
   t.after(() => db.close());
   assert.deepEqual(
@@ -428,6 +466,48 @@ test("a bundled starter imports paused, and none skips", async (t) => {
   assert.equal(unknown.code, 1);
 });
 
+test("a thread with the starter's name but no watch does not block the import", async (t) => {
+  const path = await fakes(t, { claude: "in" });
+  const startersDir = await temp(t, "cab-starters-");
+  await writeFile(
+    join(startersDir, "nudge.md"),
+    "---\nname: PR nudge\nintervalMinutes: 30\n---\n\nCheck my open PRs.\n",
+  );
+  const dataDir = join(await temp(t), "data");
+  await mkdir(dataDir);
+  const db = openDatabase(join(dataDir, "assistant.sqlite"));
+  db.prepare("INSERT INTO threads (id, title, createdAt) VALUES (?, ?, ?)").run(
+    "t1",
+    "PR nudge",
+    Date.now(),
+  );
+  db.close();
+  const run = await inProcess(t, path, {
+    dataDir,
+    startersDir,
+    starter: "nudge",
+    input: Readable.from([password]),
+  });
+  assert.match(run.stdout, /Imported starter nudge/);
+});
+
+test("an installed macOS service is reported, not reinstalled", async (t) => {
+  const path = await fakes(t, { claude: "in" });
+  const dataDir = join(await temp(t), "data");
+  await mkdir(join(dataDir, "service"), { recursive: true });
+  await writeFile(join(dataDir, "service", "launchagent.plist"), "<plist/>");
+  const run = await inProcess(t, path, {
+    dataDir,
+    installService: true,
+    platform: "darwin",
+    input: Readable.from([password]),
+    startersDir: join(dataDir, "absent"),
+  });
+  assert.equal(run.code, 0, run.stderr);
+  assert.match(run.stdout, /Service already installed/);
+  assert.ok(!/Run it yourself|install failed/.test(run.stdout));
+});
+
 test("the service offer is skipped off macOS", async (t) => {
   const path = await fakes(t, { claude: "in" });
   const dataDir = join(await temp(t), "data");
@@ -447,9 +527,11 @@ test("the masked prompt echoes nothing of the password and backspace edits it", 
   const output = sink();
   const prompter = new Prompter(input, output.stream);
   t.after(() => prompter.close());
+  assert.deepEqual(input.modes, [], "raw mode is off until a prompt reads");
   const typed = prompter.line("Password:", true);
   input.write("hunterX\x7f2\r");
   assert.equal(await typed, "hunter2");
+  assert.deepEqual(input.modes, [true, false]);
   const visible = prompter.line("Name:");
   input.write("ab\x7fc\r");
   assert.equal(await visible, "ac");

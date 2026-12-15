@@ -12,7 +12,7 @@ import { type AssistantDecision, assistantApiVersion } from "./contracts.js";
 import { CredentialStore } from "./credentials.js";
 import { type Database, openDatabase, schemaVersion } from "./db.js";
 import { AssistantHttp } from "./http.js";
-import { Prompter, readText, runInit } from "./init.js";
+import { InitAbort, Prompter, readText, runInit } from "./init.js";
 import { serveMcp } from "./mcp.js";
 import {
   askDecision,
@@ -41,7 +41,7 @@ Commands:
   init [--runtime claude|codex] [--model M] [--install-service] [--starter NAME] [--sample]
        [--port N] [--origin URL]    Set up the runtime, password and phone access (see docs/init.md)
   serve [--port N] [--origin URL]   Serve the assistant on 127.0.0.1 (default port 8788)
-  password                          Set the sign-in password, read from stdin
+  password                          Set the sign-in password: a masked prompt, or stdin when piped
   credential issue --name NAME --scope read|read-write
   credential revoke --id ID
   watch import FILE [--active]      Add the watch FILE describes, paused unless --active
@@ -165,6 +165,10 @@ async function main(argv: string[]): Promise<number> {
       const prompter = new Prompter(process.stdin, process.stdout);
       try {
         password = await prompter.newPassword();
+      } catch (error) {
+        if (!(error instanceof InitAbort)) throw error;
+        console.error("Cancelled.");
+        return 130;
       } finally {
         prompter.close();
       }

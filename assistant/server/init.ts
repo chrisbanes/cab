@@ -114,6 +114,8 @@ function probe(
     });
     // A grandchild holding the pipe open must not hold init open.
     const backstop = setTimeout(() => {
+      // The timeout's SIGTERM can be ignored.
+      child.kill("SIGKILL");
       child.stdout.destroy();
       finish(null);
     }, timeoutMs + 1000);
@@ -145,7 +147,6 @@ export class Prompter {
     private readonly input: TtyInput,
     private readonly output: Writable,
   ) {
-    input.setRawMode?.(true);
     input.setEncoding("utf8");
     input.on("data", this.onData);
     input.on("end", this.onEnd);
@@ -169,7 +170,17 @@ export class Prompter {
     return this.chars.shift()!;
   }
 
+  /** Raw mode only while a prompt reads, so Ctrl-C interrupts everything else init does. */
   async line(question: string, mask = false): Promise<string> {
+    this.input.setRawMode?.(true);
+    try {
+      return await this.read(question, mask);
+    } finally {
+      this.input.setRawMode?.(false);
+    }
+  }
+
+  private async read(question: string, mask: boolean): Promise<string> {
     this.output.write(`${question} `);
     let text = "";
     for (;;) {
@@ -318,10 +329,17 @@ async function tailscaleName(): Promise<string | undefined> {
   return undefined;
 }
 
+/** Whether cab-assistant answers at `url`: the check service install's readiness uses. */
 async function reachable(url: string): Promise<boolean> {
   try {
-    await fetch(url, { signal: AbortSignal.timeout(2000) });
-    return true;
+    const response = await fetch(`${url}/api/session`, {
+      signal: AbortSignal.timeout(2000),
+    });
+    return (
+      response.status === 200 &&
+      response.headers.get("content-type")?.includes("application/json") ===
+        true
+    );
   } catch {
     return false;
   }
@@ -507,11 +525,13 @@ async function init(
 
   // Phone access.
   let origin = options.origin;
+  let viaTailscale = false;
   if (origin) out(`Phone URL: ${origin}`);
   else {
     const name = await tailscaleName();
     if (name) {
       origin = `https://${name}`;
+      viaTailscale = true;
       out("Tailscale is signed in. Give this machine a private HTTPS address:");
       out(`  tailscale serve --bg http://127.0.0.1:${port}`);
       out(`Then open ${origin} on your phone, or scan:`);
@@ -534,6 +554,16 @@ async function init(
   let installed = false;
   if (platform !== "darwin") {
     out(`Background service is macOS only. Run: ${serve}`);
+  } else if (
+    // The plist `cab-assistant service install` writes; install refuses to run over it.
+    await stat(join(dataDir, "service", "launchagent.plist")).then(
+      () => true,
+      () => false,
+    )
+  ) {
+    out(
+      "Service already installed for this data directory: see `cab-assistant service status`, or `service upgrade` to move it to this package.",
+    );
   } else if (
     options.installService ||
     (prompter &&
@@ -578,7 +608,11 @@ async function init(
           throw new WatchFileError("The file is too large");
         const watch = parseWatchFile(readFileSync(file, "utf8"));
         const result = await options.database((db) =>
-          db.prepare("SELECT 1 FROM threads WHERE title = ?").get(watch.name)
+          db
+            .prepare(
+              "SELECT 1 FROM watches w JOIN threads t ON t.id = w.homeThreadId WHERE t.title = ? AND w.state != 'removed'",
+            )
+            .get(watch.name)
             ? undefined
             : importWatch(db, watch, { active: false, now: Date.now() }),
         );
@@ -587,6 +621,8 @@ async function init(
             ? `Imported starter ${picked} as watch ${result.watchId} (paused).`
             : `Starter ${picked} is already imported.`,
         );
+        if (result && watch.requires?.length)
+          out(`Requires: ${watch.requires.join(", ")}`);
       } catch (error) {
         failed = true;
         out(
@@ -622,7 +658,11 @@ async function init(
       `The service is not answering at ${url}. Once it runs, try a decision: cab-assistant credential issue --name me --scope read-write, then CAB_ASSISTANT_TOKEN=… cab-assistant ask "Is Today working?" --option "Yes=Nothing changes".`,
     );
 
-  out(`Sign in at ${origin ?? url}.`);
+  out(
+    origin
+      ? `Sign in at ${origin}${viaTailscale ? " once the tailscale serve command above is running" : ""}; ${url} is refused under this origin.`
+      : `Sign in at ${url}.`,
+  );
   return failed ? 1 : 0;
 }
 
