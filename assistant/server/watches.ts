@@ -19,6 +19,7 @@ import {
   assistantTextLimit,
   assistantThreadCommandSchema,
   assistantWatchCreateSchema,
+  assistantWatchFileImportSchema,
   assistantWatchLinkSchema,
   assistantWatchListResponseSchema,
   assistantWatchRemoveSchema,
@@ -35,7 +36,7 @@ import { createdByRun } from "./origins.js";
 import { sanitizeText } from "./redaction.js";
 import { owedAnswers, type Runner } from "./runner.js";
 import type { RunUsage } from "./runtime.js";
-import type { WatchFile } from "./watch-file.js";
+import { parseWatchFile, type WatchFile } from "./watch-file.js";
 
 const tickEveryMs = 30_000;
 /** Consecutive unsuccessful occurrences that make a persistent gap. */
@@ -409,6 +410,37 @@ export class Watches {
         });
         return { watchId: id };
       },
+    );
+    return {
+      created: applied,
+      response: await this.shown(result.watchId ?? "", access),
+    };
+  }
+
+  /**
+   * Imports a watch file as a new watch in a new thread titled by its name, created by the
+   * operator, paused unless `active`. A file the parser refuses is a `WatchFileError`, before
+   * anything is written.
+   */
+  async import(
+    input: unknown,
+    access: AssistantAccess,
+    authorized: () => void,
+  ): Promise<{ created: boolean; response: AssistantWatchResponse }> {
+    const request = assistantWatchFileImportSchema.parse(input);
+    const file = parseWatchFile(request.file);
+    const { applied, result } = receipted(
+      this.db,
+      this.options.now,
+      request.commandId,
+      { action: "watch-import", request },
+      authorized,
+      () => ({
+        watchId: importWatch(this.db, file, {
+          active: request.active === true,
+          now: this.options.now(),
+        }).watchId,
+      }),
     );
     return {
       created: applied,

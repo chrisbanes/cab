@@ -61,6 +61,9 @@ and `/api/logout`.
 | `POST /threads/{threadId}/next-steps/{stepId}/choose` | `{commandId}` | `200` with the thread, the same on a replay |
 | `GET /watches` | no query | `200` with every watch, newest first, each with its latest 10 occurrences |
 | `POST /watches` | `{commandId, homeThreadId, instruction, intervalMinutes}` | `201` with the new watch; `200` with it on a replay |
+| `GET /watch-starters` | no query | `200` with `{apiVersion: 1, starters: [{id, name, file}]}`, the bundled watch files sorted by id |
+| `POST /watch-files/preview` | `{file}` | `200` with `{apiVersion: 1, watchFile}` (name, schedule, instruction, `requires`) or `{apiVersion: 1, refusal}` naming the field; writes nothing |
+| `POST /watch-files/import` | `{commandId, file, active?}` | `201` with the new watch, paused unless `active`, in a new thread titled by the file's name; `200` with it on a replay; a refused file is `400 invalid-input` with `fieldPaths: ["file"]` |
 | `GET /watches/{watchId}` | no query | `200` with the watch, every occurrence and its context |
 | `POST /watches/{watchId}` | `{commandId, revision, instruction?, intervalMinutes?, state?}` | `200` with the watch |
 | `POST /watches/{watchId}/remove` | `{commandId, revision}` | `200` with the watch |

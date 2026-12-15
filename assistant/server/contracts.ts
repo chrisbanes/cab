@@ -928,6 +928,75 @@ export const assistantWatchCreateSchema = z
   });
 export type AssistantWatchCreate = z.infer<typeof assistantWatchCreateSchema>;
 
+/** The largest watch file read: far above any real one, refused before it is parsed. */
+export const watchFileLimit = 64 * 1024;
+const watchFileText = z.string().max(watchFileLimit);
+
+/** Shows what a watch file would import, or why it is refused. Writes nothing. */
+export const assistantWatchFilePreviewSchema = z
+  .object({ file: watchFileText })
+  .strict();
+
+/** Imports a watch file as a new watch in a new thread; paused unless `active`. */
+export const assistantWatchFileImportSchema = z
+  .object({
+    commandId: uuid,
+    file: watchFileText,
+    active: z.boolean().optional(),
+  })
+  .strict();
+export type AssistantWatchFileImport = z.infer<
+  typeof assistantWatchFileImportSchema
+>;
+
+/** The bundled starter watch files, by id. */
+export const assistantWatchStartersResponseSchema = z
+  .object({
+    apiVersion: z.literal(assistantApiVersion),
+    starters: z.array(
+      z
+        .object({
+          id: z.string().min(1).max(100),
+          name: z.string().min(1).max(500),
+          file: watchFileText,
+        })
+        .strict(),
+    ),
+  })
+  .strict();
+export type AssistantWatchStartersResponse = z.infer<
+  typeof assistantWatchStartersResponseSchema
+>;
+
+const parsedWatchFile = z
+  .object({
+    name: z.string().min(1).max(500),
+    intervalMinutes: watchInterval.optional(),
+    daily: watchDaily.optional(),
+    instruction: watchInstruction,
+    requires: z.array(z.string().max(100)).max(20).optional(),
+  })
+  .strict();
+
+/** A preview: the parsed watch file, or the parser's refusal, which names the field. */
+export const assistantWatchFilePreviewResponseSchema = z.union([
+  z
+    .object({
+      apiVersion: z.literal(assistantApiVersion),
+      watchFile: parsedWatchFile,
+    })
+    .strict(),
+  z
+    .object({
+      apiVersion: z.literal(assistantApiVersion),
+      refusal: z.string().max(2000),
+    })
+    .strict(),
+]);
+export type AssistantWatchFilePreviewResponse = z.infer<
+  typeof assistantWatchFilePreviewResponseSchema
+>;
+
 /** Edits, pauses or resumes a watch at the revision the client last read. */
 export const assistantWatchUpdateSchema = z
   .object({

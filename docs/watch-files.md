@@ -52,6 +52,17 @@ shows the new thread on its next load.
 `watch export` prints the watch as a file. It refuses a watch that does not exist or was
 removed.
 
+## Automations
+
+Automations has an **Import a watch** section: pick a starter, choose a file or paste text,
+then **Preview**. The preview shows the name, schedule, `requires` and instruction, or the
+refusal naming the field. Choose **Start paused** (the default) or **Start active**, then
+**Import watch**; it opens the new watch. It parses with the same code as `watch import`.
+
+The package ships four starters in `assistant/starters/`: a PR and review nudge, a daily
+deadline brief (set its `timeZone` before resuming), a dependency release watch and a price
+and availability watch. Each stays quiet unless waiting costs you.
+
 ## What does not round-trip
 
 `requires` is printed when you import (`Requires: gh`) and is not stored, so `watch export`
