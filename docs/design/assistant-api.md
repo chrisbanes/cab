@@ -865,6 +865,24 @@ service runs; a credential revoked then is refused at its next use. `credential`
 and changes nothing, while the database has a pending migration and a service holds the
 data directory: restart the service on the new build first.
 
+Before migrating a database that already holds data (schema 1 or later), the service or
+`credential` command first copies it into `snapshots/` in the data directory, an owner-only
+directory created on first use. The copy is named
+`assistant-<from>-to-<to>-<UTC time>.sqlite`, for example
+`assistant-9-to-11-2026-12-15T064552.123Z.sqlite`: the schema it holds, the schema the
+build migrated to, and when it was taken. A fresh or current database takes none. Each copy
+is written as `<name>.partial`, checked (SQLite's integrity check, and the schema version
+it holds), flushed to disk and only then renamed, so a file without that suffix is complete;
+a `.partial` file is an interrupted copy, ignored and safe to delete. If the copy cannot be
+made, for example because `snapshots` is not a writable directory or the disk is full,
+startup stops with an error naming the directory and nothing is migrated. All pending
+migrations then run in one transaction, so a failed or interrupted migration leaves the
+database at its old schema. Snapshots are never pruned automatically; delete old ones
+yourself. Migrations only go forward, so the way back is a snapshot: stop the service, move
+`assistant.sqlite` and any `assistant.sqlite-wal` and `assistant.sqlite-shm` aside, copy the
+snapshot to `assistant.sqlite`, and start the build that last ran on it. A newer build
+would migrate it again.
+
 Each stop is a row of `task_stops`: the task, the thread it was in, its `commandId`, when, and
 the run queued or running at the stop (`runId`, null when none was), the only run that reads
 `stoppedAt`.
