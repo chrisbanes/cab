@@ -21,9 +21,13 @@ const seat = [
   },
 ];
 
-async function codex(t: TestContext, script: string) {
+async function codex(
+  t: TestContext,
+  script: string,
+  options?: ConstructorParameters<typeof CodexRuntime>[1],
+) {
   const fake = await fakeCodex(t, script);
-  const runtime = new CodexRuntime(fake.executable);
+  const runtime = new CodexRuntime(fake.executable, options);
   t.after(() => runtime.stop());
   const workspace = await mkdtemp(join(tmpdir(), "cab-codex-workspace-"));
   t.after(() => rm(workspace, { recursive: true, force: true }));
@@ -1113,6 +1117,35 @@ on("turn/interrupt", (m) => {
   assert.deepEqual(recorded.halted, ["ended"]);
 });
 
+test("a stopped Codex turn whose cleaned terminal takes a while to end lists until none is left, then reports its stop ended", async (t) => {
+  const { fake, runtime, input } = await codex(
+    t,
+    `on("turn/start", (m) => send({ id: m.id, result: { turn: { id: "turn-1" } } }));
+on("turn/interrupt", (m) => {
+  send({ id: m.id, result: {} });
+  send({ method: "turn/completed", params: { threadId: "thread-1", turn: { id: "turn-1", status: "interrupted" } } });
+});
+let lists = 0;
+on("thread/backgroundTerminals/list", (m) => send({ id: m.id, result: { data: ++lists < 3 ? [{ command: "sleep 240" }] : [] } }));`,
+  );
+  const stop = new AbortController();
+  const { hooks, recorded } = recordingHooks();
+  const outcome = runtime.runTurn({ ...input, signal: stop.signal }, hooks);
+  await until(() => recorded.started.length === 1);
+  stop.abort();
+  assert.equal(await outcome, "failed");
+  assert.deepEqual(recorded.halted, ["ended"]);
+  const sent = fake.received().map((m) => m.method);
+  assert.equal(
+    sent.filter((m) => m === "thread/backgroundTerminals/clean").length,
+    1,
+  );
+  assert.equal(
+    sent.filter((m) => m === "thread/backgroundTerminals/list").length,
+    3,
+  );
+});
+
 for (const [name, script] of [
   [
     "a background terminal still listed after cleaning",
@@ -1123,7 +1156,7 @@ for (const [name, script] of [
     `on("thread/backgroundTerminals/clean", (m) => send({ id: m.id, error: { code: -32600, message: "no" } }));`,
   ],
 ] as const)
-  test(`a stopped Codex turn with ${name} reports its stop unconfirmed`, async (t) => {
+  test(`a stopped Codex turn with ${name} reports its stop unconfirmed after the grace period`, async (t) => {
     const { fake, runtime, input } = await codex(
       t,
       `on("turn/start", (m) => send({ id: m.id, result: { turn: { id: "turn-1" } } }));
@@ -1132,6 +1165,7 @@ on("turn/interrupt", (m) => {
   send({ method: "turn/completed", params: { threadId: "thread-1", turn: { id: "turn-1", status: "interrupted" } } });
 });
 ${script}`,
+      { interruptGraceMs: 300 },
     );
     const stop = new AbortController();
     const { hooks, recorded } = recordingHooks();
@@ -1140,12 +1174,10 @@ ${script}`,
     stop.abort();
     assert.equal(await outcome, "failed");
     assert.deepEqual(recorded.halted, ["unconfirmed"]);
-    // Tried once more before giving up.
-    assert.equal(
+    assert.ok(
       fake
         .received()
-        .filter((m) => m.method === "thread/backgroundTerminals/clean").length,
-      2,
+        .some((m) => m.method === "thread/backgroundTerminals/clean"),
     );
   });
 
@@ -1272,4 +1304,62 @@ test("a Codex turn that runs to its end reports no stop", async (t) => {
   const { hooks, recorded } = recordingHooks();
   assert.equal(await runtime.runTurn(input, hooks), "completed");
   assert.deepEqual(recorded.halted, []);
+});
+
+test("a stopped Claude turn reports its stop ended only once the Claude Code process exited, after its stream closed", async (t) => {
+  const workspace = await mkdtemp(join(tmpdir(), "cab-claude-workspace-"));
+  const baseRoot = await mkdtemp(join(tmpdir(), "cab-claude-base-"));
+  t.after(() => rm(workspace, { recursive: true, force: true }));
+  t.after(() => rm(baseRoot, { recursive: true, force: true }));
+  let streamClosed = 0;
+  const runtime = new ClaudeRuntime({
+    executable: async () => "/nonexistent/claude",
+    query: ((params: {
+      options: {
+        abortController: AbortController;
+        spawnClaudeCodeProcess: (o: {
+          command: string;
+          args: string[];
+          env: NodeJS.ProcessEnv;
+        }) => unknown;
+      };
+    }) => {
+      const { options } = params;
+      // A process that outlives the stream by 500 ms.
+      options.spawnClaudeCodeProcess({
+        command: process.execPath,
+        args: ["-e", "setTimeout(() => {}, 500)"],
+        env: process.env,
+      });
+      return (async function* () {
+        yield { type: "system", subtype: "init" };
+        await new Promise((resolve) =>
+          options.abortController.signal.addEventListener("abort", resolve),
+        );
+        streamClosed = Date.now();
+      })();
+    }) as unknown as NonNullable<
+      NonNullable<ConstructorParameters<typeof ClaudeRuntime>[0]>["query"]
+    >,
+    baseRoot,
+  });
+  t.after(() => runtime.stop());
+  const stop = new AbortController();
+  const { hooks, recorded } = recordingHooks();
+  const outcome = runtime.runTurn(
+    {
+      sessionId: null,
+      workspace,
+      prompt: () => ({ text: "Read every file" }),
+      agent: { runtime: "claude" },
+      env: {},
+      signal: stop.signal,
+    },
+    hooks,
+  );
+  await until(() => recorded.started.length === 1);
+  stop.abort();
+  assert.equal(await outcome, "failed");
+  assert.deepEqual(recorded.halted, ["ended"]);
+  assert.ok(Date.now() - streamClosed >= 300);
 });

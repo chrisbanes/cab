@@ -79,7 +79,7 @@ thread = {
   watchGap?: { watchId, since },      // while a watch homed here has a persistent gap
   findingAskedAt?,                    // when a finding task here last asked a decision that is not withdrawn
   messages: [{ id, author: "operator" | "agent", text, createdAt, taskId, runId }],
-  tasks: [{ id, status, stoppedAt?, watchId?, origin?, runs: [{ id, status, stoppedAt?, startedAt, finishedAt, created? }] }],   // in the order their messages started them; stoppedAt: see Execution; watchId on a watch occurrence's task; origin and created: see Created tasks
+  tasks: [{ id, status, stoppedAt?, agentStop?, watchId?, origin?, runs: [{ id, status, stoppedAt?, startedAt, finishedAt, created? }] }],   // in the order their messages started them; stoppedAt and agentStop ("ending" | "unconfirmed"): see Execution; watchId on a watch occurrence's task; origin and created: see Created tasks
   decisions: [decision],              // oldest first, including answered, dismissed and withdrawn ones
   context: {
     wiki: { status: "not-configured" | "available" | "unavailable" },
@@ -640,12 +640,27 @@ thread every 2 seconds while any task is queued or running.
 `POST /threads/{threadId}/tasks/{taskId}/stop` stops an open task whose run is queued or running,
 that has no run yet, or that is owed an answer no run has carried yet. In one transaction the task closes as `cancelled`, cab records the
 stop (`stoppedAt`), and a watch occurrence's task records its occurrence as cancelled. After
-the commit cab ends the turn as best its runtime can: Claude's turn is aborted, and Codex is
-sent `turn/interrupt` for the turn, once the turn has its id; a Codex turn that has not ended
-10 seconds later is settled here. Stop ends a Codex turn, but a shell command Codex already
-started in it can keep running until it exits or the service stops; its output reaches no
-reply. A run stopped before its prompt was handed over never
-starts its turn. The run in flight at the stop reads `failed` with `stoppedAt`; a run that had
+the commit cab ends the agent's work and confirms it ended. Claude's turn is aborted: the
+Agent SDK closes Claude Code's input and sends SIGTERM 2 seconds later, and the stop is
+confirmed once the Claude Code process exits, which ends the commands it ran, including those
+started with `run_in_background`. Codex is sent `turn/interrupt` for the turn once the turn has
+its id. A command Codex started keeps running past the interrupt as a background terminal of
+the Codex thread, so cab then calls `thread/backgroundTerminals/clean` for the thread and lists
+`thread/backgroundTerminals/list` until none is left. The stop is confirmed once Codex has
+ended the turn (it answered the interrupt or completed the turn) and no terminal is listed. A
+Codex turn that has not ended 10 seconds later is settled here.
+
+While cab is ending the agent's work the task reads `agentStop: "ending"`; once that work is
+confirmed ended the field is absent. When cab can't confirm it, the task reads
+`agentStop: "unconfirmed"` and the agent may still be acting until the service stops, which
+ends every agent it runs. That happens when Claude Code has not exited 10 seconds after its
+stream closed; when Codex has not ended the turn within 10 seconds; when cleaning fails or a
+terminal is still listed 10 seconds after the turn ended; and when the reply to `turn/start`
+never comes. A Codex turn whose `turn/start` is answered after its grace period is still
+interrupted and cleaned, and a later confirmation clears `unconfirmed`. Both confirmations
+rest on the runtime ending what it started: cab does not track a process a command detaches
+from it (for example with `setsid`), and the live check did not exercise one. `agentStop` is held in memory, not stored: after a restart it is absent. A run
+stopped before its prompt was handed over never starts its turn. The run in flight at the stop reads `failed` with `stoppedAt`; a run that had
 already failed on its own keeps plain `failed`. A stopped run is never shown as a failure; it records no reply,
 even if its turn completes afterwards, and is never a watch failure. Once stopped, the turn's
 `cab_ask_question` and `cab_create_task` calls are refused and write nothing. A stop and a
@@ -654,9 +669,14 @@ reply and the stop changes nothing. A task with nothing in flight, closed or wai
 decision, is left as it is, and the stop returns the thread as it stands. A task that is not
 in the thread is `404 not-found`. A stop raises the thread's `context.revision`, since a
 closed task no longer takes request links. The thread page offers Stop beside each queued or
-running task. It asks first, inline: Stop task sends the stop and Keep running (or Escape)
-sends nothing and returns focus to Stop. A confirmed stop announces `Stopped.`, or the status
-the task had already settled in; a follow-up is accepted once nothing is in flight.
+running task. It asks first, inline ("Stop this task? cab ends its agent's turn and any
+command it is running, and records no reply."): Stop task sends the stop and Keep running (or
+Escape) sends nothing and returns focus to Stop. A stopped task reads `Stopping` while its
+`agentStop` is `ending`, and the page keeps its 2-second reads; then `Stopped`, or
+`Stop not confirmed` with the line "cab couldn't confirm this task's agent stopped. It may
+still be acting; stop the cab service to end it." A confirmed stop announces `Stopping.` and
+then how it settled, or the status the task had already settled in; a follow-up is accepted
+once nothing is in flight.
 
 ## Created tasks
 
@@ -834,7 +854,8 @@ Claude tool calls, so it gives no exactly-once guarantee for them.
 
 A run is `queued`, `running`, `done` or `failed`. A run or watch attempt with `stoppedAt` was
 in flight when the operator stopped its task: it stays `failed` for v1 compatibility, but it is
-not a failure, and the thread page labels its task `Stopped`.
+not a failure, and the thread page labels its task `Stopped` (`Stopping` or
+`Stop not confirmed` while its `agentStop` says so).
 
 A task's status is `done` or `cancelled` once closed. An open task with an open
 decision is `waiting` for the operator. Otherwise it follows its latest run, so it is

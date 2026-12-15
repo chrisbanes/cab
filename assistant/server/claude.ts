@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import { basename, dirname, isAbsolute } from "node:path";
@@ -29,6 +30,11 @@ import {
 } from "./runtime.js";
 
 const mcpServerName = "cab";
+/**
+ * How long a stopped turn's Claude Code process may take to exit: the SDK sends SIGTERM 2 s
+ * after closing its input and SIGKILL 5 s after that.
+ */
+const exitWaitMs = 10_000;
 const readTools = new Set(["Read", "Glob", "Grep"]);
 const writeTools = new Set(["Write", "Edit"]);
 const builtInTools = [...readTools, ...writeTools, "Bash"];
@@ -324,6 +330,8 @@ export class ClaudeRuntime implements Runtime {
     input.signal?.addEventListener("abort", stopTurn, { once: true });
     if (input.signal?.aborted) abort.abort();
     let result: z.infer<typeof resultSchema> | undefined;
+    // The Claude Code process's exit; none until it is spawned.
+    let exited: Promise<unknown> = Promise.resolve();
     try {
       hooks.dispatched();
       const stream = this.start({
@@ -386,8 +394,21 @@ export class ClaudeRuntime implements Runtime {
               : {}),
           },
           abortController: abort,
-          // Diagnostics may contain private data; drain without keeping them.
-          stderr: () => {},
+          // Spawned here, as the SDK would, to know when the process exits: its stream can close
+          // first. Diagnostics may contain private data, so stderr is discarded.
+          spawnClaudeCodeProcess: ({ command, args, cwd, env, signal }) => {
+            const child = spawn(command, args, {
+              cwd,
+              env,
+              signal,
+              stdio: ["pipe", "pipe", "ignore"],
+              windowsHide: true,
+            });
+            // No pid: the spawn failed, so no process runs.
+            if (child.pid !== undefined)
+              exited = new Promise((resolve) => child.once("exit", resolve));
+            return child;
+          },
         },
       });
       let started = false;
@@ -421,8 +442,18 @@ export class ClaudeRuntime implements Runtime {
       this.turns.delete(abort);
       input.signal?.removeEventListener("abort", stopTurn);
     }
-    // The SDK's stream closes only after the Claude Code process exited, which ends its commands.
-    if (input.signal?.aborted) hooks.halted("ended");
+    // Claude Code's exit ends the commands it ran, background ones included.
+    if (input.signal?.aborted) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const ended = await Promise.race([
+        exited.then(() => true),
+        new Promise<boolean>((resolve) => {
+          timer = setTimeout(() => resolve(false), exitWaitMs);
+        }),
+      ]);
+      clearTimeout(timer);
+      hooks.halted(ended ? "ended" : "unconfirmed");
+    }
     return !input.signal?.aborted &&
       result?.subtype === "success" &&
       !result.is_error

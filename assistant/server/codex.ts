@@ -1,5 +1,6 @@
 import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
 import { createInterface } from "node:readline";
+import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
 import { resolveOnPath } from "./executable.js";
 import { fileFindingToolArgumentsSchema } from "./findings.js";
@@ -23,6 +24,8 @@ import {
 
 const maxLineBytes = 16 * 1024 * 1024;
 const requestTimeoutMs = 60_000;
+/** How often a stop lists the thread's background terminals while they end. */
+const listIntervalMs = 100;
 // Bounds on a reply rebuilt from streamed deltas, as legacy capture had.
 const maxItemBytes = 64 * 1024;
 const maxItemFragments = 4096;
@@ -261,27 +264,37 @@ export class CodexRuntime implements Runtime {
       }),
     ]);
     clearTimeout(timer);
+    // `clean` answers at once but ends the terminals after: list until none is left, within
+    // the grace period, cleaning again after a failed request.
+    const deadline = Date.now() + this.graceMs;
+    let clean = true;
     let cleaned = false;
-    for (let attempt = 0; attempt < 2 && !cleaned; attempt++)
+    while (!cleaned && this.child === server) {
+      const left = deadline - Date.now();
+      if (left <= 0) break;
       try {
-        terminalsCleanedSchema.parse(
-          await this.request(
-            "thread/backgroundTerminals/clean",
-            { threadId },
-            this.graceMs,
-          ),
-        );
+        if (clean)
+          terminalsCleanedSchema.parse(
+            await this.request(
+              "thread/backgroundTerminals/clean",
+              { threadId },
+              left,
+            ),
+          );
+        clean = false;
         cleaned =
           terminalsSchema.parse(
             await this.request(
               "thread/backgroundTerminals/list",
               { threadId },
-              this.graceMs,
+              left,
             ),
           ).data.length === 0;
       } catch {
-        // Retried once, then unconfirmed.
+        clean = true;
       }
+      if (!cleaned) await delay(listIntervalMs);
+    }
     // The App Server was lost meanwhile: its exit ends what it ran.
     if (this.child !== server) return this.lost(hooks);
     hooks.halted(ended && cleaned ? "ended" : "unconfirmed");
