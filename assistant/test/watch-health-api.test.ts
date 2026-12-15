@@ -602,3 +602,46 @@ test("a check failure report from a non-watch task, a closed task, or with an em
   assert.match(late.text, /no longer open/);
   assert.equal(stored(), "First reason.");
 });
+
+test("a check failure reported before the operator stops the run reads cancelled with no reason and no failure, and none can be reported after the stop", async (t) => {
+  const s = await setup(t);
+  const { watchId, homeThreadId } = await s.create();
+  const stop = (taskId: string) =>
+    s.post(`/threads/${homeThreadId}/tasks/${taskId}/stop`, {});
+
+  // A report, then a stop.
+  const reported = await s.occur(watchId);
+  assert.equal(
+    s.f.runtime.reportCheckFailed(reported.turn, { reason: "Source down." })
+      .success,
+    true,
+  );
+  assert.equal((await stop(reported.taskId)).status, 200);
+  s.f.runtime.reply(reported.turn, "Could not check.");
+  await untilTaskWorkSettles(s.f, reported.taskId);
+  const watch = await s.watch(watchId);
+  assert.equal(watch.occurrences[0]!.outcome, "cancelled");
+  assert.equal("checkFailure" in watch.occurrences[0]!, false);
+  assert.equal(watch.health.windows[0]!.failed, 0);
+  assert.equal(watch.health.windows[0]!.cancelled, 1);
+
+  // A stop, then a report.
+  const stopped = await s.occur(watchId);
+  assert.equal((await stop(stopped.taskId)).status, 200);
+  const late = s.f.runtime.reportCheckFailed(stopped.turn, {
+    reason: "Too late.",
+  });
+  assert.equal(late.success, false);
+  assert.match(late.text, /was stopped/);
+  s.f.runtime.reply(stopped.turn, "Could not check.");
+  await untilTaskWorkSettles(s.f, stopped.taskId);
+  assert.equal(
+    (
+      s.f.db
+        .prepare("SELECT checkFailure FROM watch_occurrences WHERE taskId = ?")
+        .get(stopped.taskId) as { checkFailure: string | null }
+    ).checkFailure,
+    null,
+  );
+  assert.equal((await s.watch(watchId)).health.windows[0]!.failed, 0);
+});

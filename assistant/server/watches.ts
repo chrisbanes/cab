@@ -990,23 +990,27 @@ export class Watches {
           ? { since: row.gapSince }
           : null,
       health: this.health(row.id),
-      occurrences: occurrences.map((o) => ({
-        id: o.id,
-        occurrenceAt: o.occurrenceAt,
-        missedSlots: o.missedSlots,
-        taskId: o.taskId,
-        outcome: outcomeOf(o),
-        createdAt: o.createdAt,
-        finishedAt:
-          o.runState === "done" || o.runState === "failed"
-            ? o.finishedAt
-            : null,
-        attempts: attempts.get(o.taskId) ?? [],
-        recovered: o.recovered === 1,
-        ...(shownFailure(o.checkFailure)
-          ? { checkFailure: shownFailure(o.checkFailure) }
-          : {}),
-      })),
+      occurrences: occurrences.map((o) => {
+        const outcome = outcomeOf(o);
+        // Only a failed occurrence shows it: a stopped or cancelled one was no failure.
+        const failure =
+          outcome === "failed" ? shownFailure(o.checkFailure) : undefined;
+        return {
+          id: o.id,
+          occurrenceAt: o.occurrenceAt,
+          missedSlots: o.missedSlots,
+          taskId: o.taskId,
+          outcome,
+          createdAt: o.createdAt,
+          finishedAt:
+            o.runState === "done" || o.runState === "failed"
+              ? o.finishedAt
+              : null,
+          attempts: attempts.get(o.taskId) ?? [],
+          recovered: o.recovered === 1,
+          ...(failure ? { checkFailure: failure } : {}),
+        };
+      }),
     };
   }
 

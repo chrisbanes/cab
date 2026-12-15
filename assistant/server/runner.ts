@@ -445,13 +445,11 @@ export class Runner {
       const stopped = this.operatorStopped(taskId);
       if (stopped) outcome = "failed";
       // A run that completed but reported its check failed settles failed, with its reply kept.
+      const occurrence = this.db
+        .prepare("SELECT checkFailure FROM watch_occurrences WHERE taskId = ?")
+        .get(taskId) as { checkFailure: string | null } | undefined;
       const reported =
-        outcome === "completed" &&
-        this.db
-          .prepare(
-            "SELECT 1 FROM watch_occurrences WHERE taskId = ? AND checkFailure IS NOT NULL",
-          )
-          .get(taskId) !== undefined;
+        outcome === "completed" && typeof occurrence?.checkFailure === "string";
       this.db
         .prepare(
           "UPDATE runs SET state = ?, finishedAt = ?, usage = ? WHERE id = ? AND state = 'running'",
@@ -464,12 +462,7 @@ export class Runner {
         );
       if (stopped) return;
       if (outcome === "completed") this.recordReply(runId);
-      if (
-        (outcome !== "completed" || reported) &&
-        this.db
-          .prepare("SELECT 1 FROM watch_occurrences WHERE taskId = ?")
-          .get(taskId)
-      )
+      if (occurrence && (outcome !== "completed" || reported))
         this.options.failed?.(taskId);
     });
     // Answers that arrived during the run go to the agent next. A run that failed before

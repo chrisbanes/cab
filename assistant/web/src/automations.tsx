@@ -1137,7 +1137,7 @@ function WatchRuns({
                   {o.recovered && (
                     <StatusBadge tone="success">Recovered</StatusBadge>
                   )}
-                  {o.checkFailure && (
+                  {o.outcome === "failed" && o.checkFailure && (
                     // Agent text: plain React text only.
                     <span className="muted">{o.checkFailure}</span>
                   )}

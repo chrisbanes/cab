@@ -157,11 +157,10 @@ is the ledger, so skip the skill's §2; a repeat of the same filing is dropped b
    you filed.
 ```
 
-Step 3 is for a pinned install that predates `cab_report_check_failed`: there a reply alone
-settles the occurrence as quiet and extends its quiet streak, so a broken gate would
-otherwise look like a quiet day. From a build with the tool, a run can instead call it with
-the error as its `reason` and the occurrence settles failed; the pinned instruction keeps
-step 3 until the own-use install moves past that build.
+The pinned install predates `cab_report_check_failed`, so its step 3 asks the operator a
+decision on error: a reply alone settles the occurrence as quiet and extends its quiet
+streak, so a broken gate would otherwise look like a quiet day. Builds from this change can
+report the failure with the tool instead, and the occurrence settles failed.
 
 **One finding per entry, season and gameweek.** The event identifies the gameweek and season,
 and the watch serves one entry: cab compares `event` and `change` within the filing watch
