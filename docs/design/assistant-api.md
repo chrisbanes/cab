@@ -899,6 +899,56 @@ service runs; a credential revoked then is refused at its next use. `credential`
 and changes nothing, while the database has a pending migration and a service holds the
 data directory: restart the service on the new build first.
 
+Before migrating a database that already holds data (schema 1 or later), the service or
+`credential` command first copies it into `snapshots/` in the data directory, an owner-only
+directory created on first use. Each copy is owner-only too, and is named
+`assistant-<from>-to-<to>-<UTC time>.sqlite`, for example
+`assistant-9-to-11-2026-12-15T064552.123Z.sqlite`: the schema it holds, the schema the
+build migrated to, and when it was taken. A fresh or current database takes none. Each copy
+is written as `<name>.partial`, checked (SQLite's integrity check, and the schema version
+it holds), flushed to disk and only then renamed. Only files ending `.sqlite` are complete
+snapshots: a `.sqlite.partial` file, and the `.sqlite.partial-journal` an interruption
+can leave beside it, are unfinished or failed copies, ignored and safe to delete. If the
+copy cannot be made, startup stops with an error naming the directory, the cause and what to
+do, and nothing is migrated: `snapshots` is a symbolic link or not a directory, the disk is
+full or the directory not writable, or the copy fails its integrity check because
+`assistant.sqlite` itself is damaged. All pending migrations then run in one transaction,
+so a failed or interrupted migration leaves the database at its old schema. Snapshots are
+never pruned automatically; delete old ones yourself. Migrations only go forward, so the way
+back is a snapshot. A restore brings back everything as it stood when the snapshot was
+taken, including what was revoked or removed since: revoked bearer credentials are valid
+again, and revoked context links, paused or removed watches and removed push subscriptions
+come back. So that no revoked credential is ever accepted, restore in this order:
+
+1. Stop the service.
+2. In the data directory, create a new, empty directory for this restore with
+   `mkdir pre-restore`, which fails if it exists (then pick a fresh name). Move `assistant.sqlite` and any
+   `assistant.sqlite-wal` and `assistant.sqlite-shm` into it, keeping their names; keep them
+   to compare.
+3. Copy the snapshot to `assistant.sqlite`.
+4. List the credentials to revoke. From the data directory, run the following; it
+   compares copies in a temporary directory, deleted afterwards, so nothing in the data
+   directory is opened. If step 2's directory has another name, use it in place of
+   `pre-restore` in the command:
+   `(c="$(mktemp -d)" && trap 'rm -rf "$c"' EXIT && mkdir "$c/before" "$c/now" && cp pre-restore/assistant.sqlite* "$c/before/" && cp assistant.sqlite* "$c/now/" && cd "$c" && sqlite3 now/assistant.sqlite "ATTACH 'before/assistant.sqlite' AS before; SELECT c.id, c.name FROM main.credentials c LEFT JOIN before.credentials b USING (id) WHERE c.revokedAt IS NULL AND (b.id IS NULL OR b.revokedAt IS NOT NULL);")`.
+   Each line it prints is the id and name of an active credential that the restore revived,
+   or that the replaced database does not have (as when an earlier restore removed it).
+   Revoke every one, and issue a new credential if you need one. (A credential's id is also the
+   part of its token between `ens_` and the next `_`.)
+5. Revoke each with the older build's `cab-assistant credential revoke --data-dir <data dir> --id ID`, which works
+   while the service is stopped, then run step 4 again: it must print nothing.
+6. Start the build that last ran on the snapshot. A newer build would migrate it again.
+7. Pause or remove the watches, and revoke the context links and push subscriptions, that
+   you had changed since the snapshot. The service can start work before you do: each
+   restored watch that is due runs one occurrence at start (missed slots are never
+   replayed), and runs the restored database owes start too. Pausing then cancels only
+   occurrences whose prompt was not yet handed to the agent.
+
+Apart from step 5, run `credential` commands only from the build that serves the data
+directory: an older build's commands take no lock on a database at their own schema, so one
+run during an upgrade or a restore can change the database behind the snapshot. Snapshots
+keep the database's content and credential verifiers until you delete them.
+
 Each stop is a row of `task_stops`: the task, the thread it was in, its `commandId`, when, and
 the run queued or running at the stop (`runId`, null when none was), the only run that reads
 `stoppedAt`.
