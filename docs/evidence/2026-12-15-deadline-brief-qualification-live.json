@@ -1,0 +1,286 @@
+{
+  "run": "deadline brief qualification, 2026-12-15",
+  "code": "82262ded7",
+  "service": "cab-assistant 0.1.0, node v26.15.0, 127.0.0.1:8791, temporary data directory",
+  "runtime": {
+    "name": "claude",
+    "claudeCode": "2.1.346",
+    "model": "sonnet"
+  },
+  "config": {
+    "attention.checkIntervalMinutes": 15,
+    "secrets": ["FPL_ENTRY_ID (value redacted)"],
+    "wiki": "<temporary directory: skill copy and public FPL snapshot>"
+  },
+  "snapshot": {
+    "fetchedAt": "2026-12-15T06:56Z",
+    "files": [
+      "bootstrap-static",
+      "fixtures",
+      "entry history",
+      "entry transfers (entry field removed)",
+      "entry picks GW11-15"
+    ]
+  },
+  "browser": {
+    "chrome": "159.0.8154.59",
+    "headed": true,
+    "profile": "fresh, persistent, deleted",
+    "subscribeMs": 34485
+  },
+  "journeyWatch": {
+    "createdAt": "2026-12-15T06:57:39Z",
+    "intervalMinutes": 5,
+    "occurrences": [
+      {
+        "occurrenceAt": "2026-12-15T07:02:39.140000Z",
+        "missedSlots": 0,
+        "outcome": "quiet",
+        "recovered": false,
+        "createdAt": "2026-12-15T07:03:04.411000Z",
+        "finishedAt": "2026-12-15T07:03:10.540000Z",
+        "attempts": [
+          {
+            "state": "done",
+            "durationMs": 6125,
+            "costUsd": 0.1756,
+            "createdTask": false
+          }
+        ],
+        "step": "official gate, unmodified (live)",
+        "reply": "CHECK NEEDED: urllib.error.URLError: <urlopen error Tunnel connection failed: 403 user denied> (sandbox denied network-outbound to fantasy.premierleague.com:443)"
+      },
+      {
+        "occurrenceAt": "2026-12-15T07:07:39.140000Z",
+        "missedSlots": 0,
+        "outcome": "quiet",
+        "recovered": false,
+        "createdAt": "2026-12-15T07:08:04.431000Z",
+        "finishedAt": "2026-12-15T07:08:10.413000Z",
+        "attempts": [
+          {
+            "state": "done",
+            "durationMs": 5969,
+            "costUsd": 0.1751,
+            "createdTask": false
+          }
+        ],
+        "step": "quiet check, real date (live, snapshot data)",
+        "reply": "Quiet: no FPL deadline tomorrow (checked 38 gameweeks for 2026-12-15)"
+      },
+      {
+        "occurrenceAt": "2026-12-15T07:12:39.140000Z",
+        "missedSlots": 0,
+        "outcome": "quiet",
+        "recovered": false,
+        "createdAt": "2026-12-15T07:13:04.449000Z",
+        "finishedAt": "2026-12-15T07:14:29.967000Z",
+        "attempts": [
+          {
+            "state": "done",
+            "durationMs": 85506,
+            "costUsd": 0.6228,
+            "createdTask": true
+          }
+        ],
+        "step": "simulated 2026-12-18: finding and decision",
+        "reply": "Filed the FPL 2026/27 GW16 brief with cab. (summary of recommendation and gaps follows)"
+      },
+      {
+        "occurrenceAt": "2026-12-15T07:17:39.140000Z",
+        "missedSlots": 0,
+        "outcome": "quiet",
+        "recovered": false,
+        "createdAt": "2026-12-15T07:18:04.475000Z",
+        "finishedAt": "2026-12-15T07:19:15.320000Z",
+        "attempts": [
+          {
+            "state": "done",
+            "durationMs": 70839,
+            "costUsd": 0.4957,
+            "createdTask": false
+          }
+        ],
+        "step": "simulated 2026-12-18 again: repeated observation",
+        "reply": "The GW16 brief ... was already filed with cab as an earlier task, so my filing changed nothing"
+      },
+      {
+        "occurrenceAt": "2026-12-15T07:22:39.140000Z",
+        "missedSlots": 0,
+        "outcome": "failed",
+        "recovered": false,
+        "createdAt": "2026-12-15T07:23:04.489000Z",
+        "finishedAt": "2026-12-15T07:23:23.489000Z",
+        "attempts": [
+          {
+            "state": "failed",
+            "durationMs": 18996,
+            "costUsd": null,
+            "createdTask": false
+          }
+        ],
+        "step": "simulated 2026-12-18: service stopped mid-run",
+        "reply": null
+      },
+      {
+        "occurrenceAt": "2026-12-15T07:32:39.140000Z",
+        "missedSlots": 1,
+        "outcome": "quiet",
+        "recovered": true,
+        "createdAt": "2026-12-15T07:33:04.599000Z",
+        "finishedAt": "2026-12-15T07:33:11.527000Z",
+        "attempts": [
+          {
+            "state": "done",
+            "durationMs": 6920,
+            "costUsd": 0.2033,
+            "createdTask": false
+          }
+        ],
+        "step": "real date after restart: missed slot and recovery",
+        "reply": "Quiet: no FPL deadline tomorrow (checked 38 gameweeks for 2026-12-15)"
+      },
+      {
+        "occurrenceAt": "2026-12-15T07:45:02.378000Z",
+        "missedSlots": 0,
+        "outcome": "quiet",
+        "recovered": false,
+        "createdAt": "2026-12-15T07:45:04.635000Z",
+        "finishedAt": "2026-12-15T07:45:11.871000Z",
+        "attempts": [
+          {
+            "state": "done",
+            "durationMs": 7222,
+            "costUsd": 0.2099,
+            "createdTask": false
+          }
+        ],
+        "step": "real date after resume",
+        "reply": "Quiet: no FPL deadline tomorrow (checked 38 gameweeks for 2026-12-15)"
+      }
+    ],
+    "finding": {
+      "subjects": ["FPL 2026/27 GW16"],
+      "event": "FPL 2026/27 GW16",
+      "change": "deadline 2026-12-19T11:00:00Z; brief for 2026-12-18",
+      "title": "FPL GW16 brief: deadline Saturday 19 December 11:00 GMT",
+      "findingRows": 1
+    },
+    "decision": {
+      "kind": "form",
+      "label": "Have you set your GW16 team?",
+      "options": ["Team set (recommended)", "Leaving it as it is"],
+      "deadline": "2026-12-19T11:00:00Z",
+      "preparationMinutes": 7200,
+      "askedAt": "2026-12-15T07:14:46Z",
+      "atRiskInToday": true,
+      "finalStatus": "dismissed through the API at 07:36Z"
+    },
+    "alerts": {
+      "rowsRecorded": 1,
+      "recordedAt": "2026-12-15T07:14:46.625Z",
+      "notificationsShown": [
+        {
+          "title": "A decision needs you soon",
+          "tag": "/threads/<finding thread>?decision=<decision>",
+          "shownAt": "2026-12-15T07:14:46.746Z"
+        }
+      ],
+      "afterRestart": {
+        "rowsRecorded": 1,
+        "notificationsShown": 1
+      }
+    },
+    "stop": {
+      "signal": "SIGTERM",
+      "at": "2026-12-15T07:23:24Z",
+      "restartedAt": "2026-12-15T07:33:08Z"
+    },
+    "pauseResume": {
+      "pausedAt": "2026-12-15T07:36Z",
+      "resumedAt": "2026-12-15T07:45:02Z",
+      "firstOccurrenceAfterResume": "2026-12-15T07:45:02Z",
+      "missedSlots": 0
+    },
+    "usage30Days": {
+      "costUsd": 1.8824,
+      "inputTokens": 7627541,
+      "cachedInputTokens": 7395128,
+      "outputTokens": 20943
+    }
+  },
+  "comparison": [
+    {
+      "asOf": "2026-11-26T09:00 Europe/London (simulated date)",
+      "dueGameweek": 12,
+      "openbot": "run succeeded with no output, no DUE handoff and no brief (missed)",
+      "cab": {
+        "outcome": "quiet",
+        "durationMs": 78636,
+        "costUsd": 0.4711,
+        "reply": "brief of 6583 characters (not reproduced)"
+      }
+    },
+    {
+      "asOf": "2026-11-30T09:00 Europe/London (simulated date)",
+      "dueGameweek": 13,
+      "openbot": "gate run finished 09:00:34 UTC with a DUE handoff; Chief brief posted 09:07:29 UTC, 3,169 characters",
+      "cab": {
+        "outcome": "quiet",
+        "durationMs": 82859,
+        "costUsd": 0.5209,
+        "reply": "brief of 5686 characters (not reproduced)"
+      }
+    },
+    {
+      "asOf": "2026-12-04T09:00 Europe/London (simulated date)",
+      "dueGameweek": 14,
+      "openbot": "gate run finished 09:00:47 UTC with a DUE handoff; Chief brief posted 09:06:53 UTC, 3,974 characters",
+      "cab": {
+        "outcome": "quiet",
+        "durationMs": 60913,
+        "costUsd": 0.4556,
+        "reply": "brief of 4411 characters (not reproduced)"
+      }
+    },
+    {
+      "asOf": "2026-12-11T09:00 Europe/London (simulated date)",
+      "dueGameweek": 15,
+      "openbot": "gate run finished 09:00:22 UTC with a DUE answer; Chief brief posted 09:06:32 UTC, 5,226 characters",
+      "cab": {
+        "outcome": "quiet",
+        "durationMs": 58771,
+        "costUsd": 0.4419,
+        "reply": "brief of 4851 characters (not reproduced)"
+      }
+    },
+    {
+      "asOf": "2026-12-13T09:00 Europe/London (simulated date)",
+      "dueGameweek": null,
+      "openbot": "quiet: gate run of 11 s, no update",
+      "cab": {
+        "outcome": "quiet",
+        "durationMs": 8749,
+        "costUsd": 0.1927,
+        "reply": "Quiet: no FPL deadline tomorrow (checked 38 gameweeks for 2026-12-13)\n\nSkipped: squad research, the duplicate check and every cab call, as the run said. The gate used the saved snapshot (FETCHED_AT 2026-12-15T06:56Z), not a live fetch. That is two days after the simulated clock, so a deadline moved since then would not show here."
+      }
+    },
+    {
+      "asOf": "2026-12-14T09:00 Europe/London (simulated date)",
+      "dueGameweek": null,
+      "openbot": "quiet: gate run of 5 s, no update",
+      "cab": {
+        "outcome": "quiet",
+        "durationMs": 7108,
+        "costUsd": 0.19,
+        "reply": "Quiet: no FPL deadline tomorrow (checked 38 gameweeks for 2026-12-14)"
+      }
+    }
+  ],
+  "cleanup": [
+    "service stopped by PID, exit verified",
+    "Chrome closed by its harness",
+    "data directory, Chrome profile, snapshot, skill copy, credential and password deleted",
+    "scratchpad copy of openbot.db and its -wal and -shm deleted"
+  ]
+}
