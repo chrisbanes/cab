@@ -35,6 +35,7 @@ import {
   statusLabels,
   webLink,
 } from "./decision-presentation.js";
+import { NextSteps } from "./next-steps.js";
 import { answerSummary } from "./question-response-state.js";
 import { useResource } from "./resource.js";
 import { Alert } from "./ui/alert.js";
@@ -1064,6 +1065,15 @@ export function Today({
                     {item.title}
                   </a>
                   <p className="body thread-message-text">{item.text}</p>
+                  {item.nextSteps && (
+                    <NextSteps
+                      steps={item.nextSteps}
+                      threadId={item.threadId}
+                      client={client}
+                      session={session}
+                      onChosen={refresh}
+                    />
+                  )}
                 </li>
               ))}
             </ul>

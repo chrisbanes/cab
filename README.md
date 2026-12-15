@@ -57,7 +57,9 @@ other developers.
   `cab_set_deadline`. Each decision is answered, dismissed, or snoozed on its own. In Today
   and the thread view, a decision with one recommended option is answered with it by one
   key (Enter, or its labelled button) after a 5-second Undo; in Today, J and K move
-  between decisions.
+  between decisions. An agent's reply can offer up to three next steps, shown under it
+  in the thread and in Today's Reading, each with the prompt the agent wrote; one tap
+  sends it after a 5-second Undo.
 - **Time-sensitive alerts.** Opt-in RFC 8291/8292 Web Push sends one content-free alert
   per newly at-risk decision, deep-linking straight to that decision. Qualified on the
   host browser; iPhone delivery is pending qualification
@@ -96,10 +98,6 @@ other developers.
 
 ### Planned
 
-- **Faster Today and evidence-first decisions
-  ([#2000](https://github.com/chrisbanes/cab/issues/2000),
-  [#2044](https://github.com/chrisbanes/cab/issues/2044)).** Agents state what they
-  checked, word options as actions, and offer one-tap next steps with undo.
 - **Watch replay ([#1993](https://github.com/chrisbanes/cab/issues/1993)) and proposed
   standing instructions ([#1991](https://github.com/chrisbanes/cab/issues/1991)).** Test
   watch changes against past runs, and shorten Today over time.
