@@ -110,12 +110,21 @@ only to a version that has the `service` command.
    rm ~/Library/LaunchAgents/<label>.plist     # the data directory keeps its own copy
    ```
 
-   Then follow the restore steps in [Storage](../design/assistant-api.md#storage) from the
-   step after stopping the service. An older build refuses a database newer than it
-   understands, so it will not start on the migrated database.
-3. Once the restore's credential check prints nothing, run `cab-assistant service
-   upgrade`. It stages and starts the version npm installed, whichever direction that
-   is, and writes the activation plist again.
+   `bootout` can return before the process exits. Before moving any database file,
+   check that it has: `launchctl print gui/$(id -u)/<label>` must exit 113 ("Could not
+   find service"), `cab-assistant service status` must show `Running: no`, and
+   `pgrep -fl "<data dir>/service/versions/"` must print nothing.
+
+   Then follow steps 2 to 5 of the restore in
+   [Storage](../design/assistant-api.md#storage): move the database aside, copy the
+   snapshot, list the credentials to revoke, and revoke them until step 4's check prints
+   nothing. Do not do its step 6 by starting `serve` by hand: step 3 below starts the
+   service instead. An older build refuses a database newer than it understands, so it
+   will not start on the migrated database.
+3. Once Storage's step 4 check prints nothing, run `cab-assistant service upgrade`, which
+   takes the place of Storage's step 6. It stages and starts the version npm installed,
+   whichever direction that is, and writes the activation plist again. Then do Storage's
+   step 7.
 
 To go back to a version without the `service` command, run `cab-assistant service
 uninstall` first (it keeps the data), then install the old tarball, restore the snapshot
