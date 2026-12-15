@@ -208,6 +208,12 @@ export const assistantThreadSchema = z
           status: assistantTaskStatusSchema,
           /** Present when the operator stopped the task (its status is then `cancelled`). */
           stoppedAt: timestamp.optional(),
+          /**
+           * Present only with `stoppedAt`, while the agent is not confirmed stopped: `ending` while
+           * cab ends its work, `unconfirmed` when cab could not confirm it ended, so it may still be
+           * acting until the service stops. Absent once the agent stopped.
+           */
+          agentStop: z.enum(["ending", "unconfirmed"]).optional(),
           /** Present on a watch occurrence's task: the watch that started it. */
           watchId: uuid.optional(),
           /** Present on a task an agent created: the run, task and thread it came from. */

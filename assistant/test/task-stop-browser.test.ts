@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { signedInPage, browserTest as test, until } from "./fixtures.js";
 
-test("a running task shows how long it has run, and its Stop asks first and stops only when confirmed", async (t, browser) => {
+test("a running task shows how long it has run, and its Stop asks first, stops only when confirmed, and reads Stopping until its agent stopped", async (t, browser) => {
   const { f, page } = await signedInPage(t, browser);
+  f.runtime.holdInterrupts = true;
   const { thread } = (
     await f.service.assistant.start(
       { commandId: randomUUID(), text: "Summarise the long report" },
@@ -35,7 +36,7 @@ test("a running task shows how long it has run, and its Stop asks first and stop
   await stop.click();
   await task
     .getByText(
-      "Stop this task? Its agent's turn ends and no reply is recorded.",
+      "Stop this task? cab ends its agent's turn and any command it is running, and records no reply.",
     )
     .waitFor();
   assert.equal(await focused(confirm), true);
@@ -52,12 +53,52 @@ test("a running task shows how long it has run, and its Stop asks first and stop
   // Only Stop task sends the stop.
   await stop.click();
   await confirm.click();
+  await task.getByRole("status").getByText("Stopping.").waitFor();
+  await task
+    .locator(".task-meta")
+    .getByText("Stopping", { exact: true })
+    .waitFor();
+  assert.equal(await stop.count(), 0);
+  assert.equal(f.runtime.turn(1).interrupted, true);
+  assert.equal(stopsSent, 1);
+
+  // The page keeps reading until the runtime confirms the agent stopped.
+  f.runtime.halted(1, "ended");
+  f.runtime.complete(1, "failed");
   await task.getByRole("status").getByText("Stopped.").waitFor();
   await task
     .locator(".task-meta")
     .getByText("Stopped", { exact: true })
     .waitFor();
-  assert.equal(await stop.count(), 0);
-  assert.equal(f.runtime.turn(1).interrupted, true);
-  assert.equal(stopsSent, 1);
+});
+
+test("a stop cab can't confirm reads Stop not confirmed and tells the operator how to end the agent", async (t, browser) => {
+  const { f, page } = await signedInPage(t, browser);
+  f.runtime.holdInterrupts = true;
+  const { thread } = (
+    await f.service.assistant.start(
+      { commandId: randomUUID(), text: "Compress the archive" },
+      f.service.access(),
+    )
+  ).response;
+  await until(() => f.runtime.turns === 1);
+  await page.goto(`${new URL(page.url()).origin}/threads/${thread.id}`);
+  const task = page.locator(`#task-${thread.tasks[0]!.id}`);
+
+  await task.getByRole("button", { name: "Stop Task 1" }).click();
+  await task.getByRole("button", { name: "Stop task", exact: true }).click();
+  await task.getByRole("status").getByText("Stopping.").waitFor();
+  f.runtime.halted(1, "unconfirmed");
+  f.runtime.complete(1, "failed");
+
+  await task.getByRole("status").getByText("Stop not confirmed.").waitFor();
+  await task
+    .locator(".task-meta")
+    .getByText("Stop not confirmed", { exact: true })
+    .waitFor();
+  await task
+    .getByText(
+      "cab couldn't confirm this task's agent stopped. It may still be acting; stop the cab service to end it.",
+    )
+    .waitFor();
 });

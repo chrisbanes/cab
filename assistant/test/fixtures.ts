@@ -65,7 +65,10 @@ export class FakeRuntime implements Runtime {
   loseNext = false;
   /** Awaited by the next turn just before it builds and hands over its prompt. */
   beforeDispatch: (() => Promise<void>) | undefined;
-  /** Keeps an interrupted turn open, for the test to end, as a slow runtime does. */
+  /**
+   * Keeps an interrupted turn open, and its agent's stop unreported, for the test to end, as a
+   * slow runtime does. Otherwise a stop ends the agent's work at once.
+   */
   holdInterrupts = false;
   private readonly started: FakeTurn[] = [];
 
@@ -98,7 +101,9 @@ export class FakeRuntime implements Runtime {
       };
       input.signal?.addEventListener("abort", () => {
         turn.interrupted = true;
-        if (!this.holdInterrupts) settle("failed");
+        if (this.holdInterrupts) return;
+        hooks.halted("ended");
+        settle("failed");
       });
       this.started.push(turn);
       this.prompts.push(text);
@@ -165,6 +170,11 @@ export class FakeRuntime implements Runtime {
   /** The runtime reports what the turn has used so far. */
   usage(turn: number, report: RunUsage): void {
     this.turn(turn).hooks.usage(report);
+  }
+
+  /** The runtime reports whether the stopped turn's agent work ended. */
+  halted(turn: number, result: "ended" | "unconfirmed"): void {
+    this.turn(turn).hooks.halted(result);
   }
 
   /** The runtime resolves a native request itself. */
@@ -394,7 +404,8 @@ export const choiceForm: QuestionForm = {
  * A scripted Codex App Server for `CodexRuntime`: `script` is module code run after these
  * helpers. `on(method, handler)` handles a request or notification from cab (a reply to a
  * server request is `response:<id>`), `send(message)` writes one, and initialize and
- * thread/start answer by default. Every line cab sends is kept for `received()`.
+ * thread/start answer by default, as do the background terminal clean and list, with none
+ * left. Every line cab sends is kept for `received()`.
  */
 export async function fakeCodex(t: Pick<TestContext, "after">, script: string) {
   const dir = await mkdtemp(join(tmpdir(), "cab-fake-codex-"));
@@ -412,6 +423,8 @@ const handlers = new Map();
 const on = (method, handler) => handlers.set(method, handler);
 on("initialize", (m) => send({ id: m.id, result: {} }));
 on("thread/start", (m) => send({ id: m.id, result: { thread: { id: "thread-1" } } }));
+on("thread/backgroundTerminals/clean", (m) => send({ id: m.id, result: {} }));
+on("thread/backgroundTerminals/list", (m) => send({ id: m.id, result: { data: [] } }));
 createInterface({ input: process.stdin }).on("line", (line) => {
   appendFileSync(${JSON.stringify(log)}, line + "\\n");
   const message = JSON.parse(line);
@@ -448,6 +461,7 @@ export function recordingHooks() {
     }[],
     resolved: [] as string[],
     usages: [] as RunUsage[],
+    halted: [] as ("ended" | "unconfirmed")[],
   };
   const hooks: TurnHooks = {
     dispatched: () => void recorded.dispatched++,
@@ -480,6 +494,7 @@ export function recordingHooks() {
       ),
     nativeResolved: (itemId) => void recorded.resolved.push(itemId),
     usage: (report) => void recorded.usages.push(report),
+    halted: (result) => void recorded.halted.push(result),
   };
   return { hooks, recorded };
 }

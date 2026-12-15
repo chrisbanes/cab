@@ -120,6 +120,8 @@ test("stopping a running task interrupts its turn, records no reply, reads as st
   const read = thread.tasks[0]!;
   assert.equal(read.status, "cancelled");
   assert.equal(read.stoppedAt, start + minute);
+  // The runtime confirmed its agent stopped.
+  assert.equal(read.agentStop, undefined);
   // Still `failed` for v1 clients; `stoppedAt` marks it as the operator's stop.
   assert.equal(read.runs[0]!.status, "failed");
   assert.equal(read.runs[0]!.stoppedAt, read.stoppedAt);
@@ -164,6 +166,8 @@ test("a task stopped before its prompt is handed over never starts a turn", asyn
   assert.deepEqual({ ...run }, { state: "failed", dispatchedAt: null });
   const read = (await s.readThread(thread.id)).tasks[0]!;
   assert.equal(read.status, "cancelled");
+  // No agent ever had the prompt, so none is acting.
+  assert.equal(read.agentStop, undefined);
   // Still `failed` for v1 clients; `stoppedAt` marks it as the operator's stop.
   assert.equal(read.runs[0]!.status, "failed");
   assert.equal(read.runs[0]!.stoppedAt, read.stoppedAt);
@@ -252,6 +256,8 @@ test("a turn that completes after the stop records no reply, and its tools are r
   assert.equal(s.agentMessages(task.taskId), 0);
   const read = (await s.readThread(task.threadId)).tasks[0]!;
   assert.equal(read.status, "cancelled");
+  // The runtime never said its agent stopped, and the agent had the prompt.
+  assert.equal(read.agentStop, "unconfirmed");
   // Still `failed` for v1 clients; `stoppedAt` marks it as the operator's stop.
   assert.equal(read.runs[0]!.status, "failed");
   assert.equal(read.runs[0]!.stoppedAt, read.stoppedAt);
@@ -310,6 +316,7 @@ test("a task with no run yet stops before any turn starts, and none starts after
   assert.equal(stopped.status, 200);
   assert.equal(stopped.thread!.tasks[0]!.status, "cancelled");
   assert.equal(stopped.thread!.tasks[0]!.stoppedAt, start);
+  assert.equal(stopped.thread!.tasks[0]!.agentStop, undefined);
 
   // An agent configured afterwards and a restart's recovery start nothing for it.
   await s.f.configure({ agent: { runtime: "claude" } });
@@ -546,4 +553,63 @@ test("the run a stop ended reads stopped even when the clock went back before it
   assert.equal(run.status, "failed");
   assert.equal(run.finishedAt, start - minute);
   assert.equal(run.stoppedAt, start + minute);
+});
+
+test("a stop reads its agent as ending until the runtime confirms it ended, then as stopped", async (t) => {
+  const s = await setup(t);
+  s.f.runtime.holdInterrupts = true;
+  const task = await s.thread("Compress the archive");
+  assert.equal(
+    (await s.readThread(task.threadId)).tasks[0]!.agentStop,
+    undefined,
+  );
+
+  const stopped = await s.stop(task.threadId, task.taskId);
+  assert.equal(stopped.thread!.tasks[0]!.agentStop, "ending");
+  assert.equal(
+    (await s.readThread(task.threadId)).tasks[0]!.agentStop,
+    "ending",
+  );
+
+  s.f.runtime.halted(task.turn, "ended");
+  assert.equal(
+    (await s.readThread(task.threadId)).tasks[0]!.agentStop,
+    undefined,
+  );
+  s.f.runtime.complete(task.turn, "failed");
+  await untilTaskWorkSettles(s.f, task.taskId);
+  const read = (await s.readThread(task.threadId)).tasks[0]!;
+  assert.equal(read.agentStop, undefined);
+  assert.equal(read.stoppedAt, start);
+});
+
+test("a stop whose agent the runtime can't confirm ended reads unconfirmed, a later confirmation clears it, and a restart ends it", async (t) => {
+  const s = await setup(t);
+  s.f.runtime.holdInterrupts = true;
+  const first = await s.thread("Compress the archive");
+  const second = await s.thread("Rotate the logs");
+  await s.stop(first.threadId, first.taskId);
+  await s.stop(second.threadId, second.taskId);
+
+  for (const task of [first, second]) {
+    s.f.runtime.halted(task.turn, "unconfirmed");
+    s.f.runtime.complete(task.turn, "failed");
+    await untilTaskWorkSettles(s.f, task.taskId);
+    assert.equal(
+      (await s.readThread(task.threadId)).tasks[0]!.agentStop,
+      "unconfirmed",
+    );
+  }
+  // A runtime may confirm after its turn settled.
+  s.f.runtime.halted(first.turn, "ended");
+  assert.equal(
+    (await s.readThread(first.threadId)).tasks[0]!.agentStop,
+    undefined,
+  );
+
+  // Stopping the service ends every agent it ran.
+  await s.restart();
+  const read = (await s.readThread(second.threadId)).tasks[0]!;
+  assert.equal(read.agentStop, undefined);
+  assert.equal(read.status, "cancelled");
 });

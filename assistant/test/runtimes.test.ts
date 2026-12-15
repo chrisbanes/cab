@@ -1072,9 +1072,11 @@ test("a stopped Claude turn is aborted and fails, even when it then reports succ
   stop.abort();
   assert.equal(await outcome, "failed");
   assert.equal(aborted?.aborted, true);
+  // The SDK's stream closed, so Claude Code exited.
+  assert.deepEqual(recorded.halted, ["ended"]);
 });
 
-test("a stopped Codex turn is interrupted by its thread and turn id, and fails when Codex ends it", async (t) => {
+test("a stopped Codex turn is interrupted by its thread and turn id, its commands cleaned, and fails when Codex ends it", async (t) => {
   const { fake, runtime, input } = await codex(
     t,
     `on("turn/start", (m) => send({ id: m.id, result: { turn: { id: "turn-1" } } }));
@@ -1096,9 +1098,58 @@ on("turn/interrupt", (m) => {
       .map((m) => m.params),
     [{ threadId: "thread-1", turnId: "turn-1" }],
   );
+  // Codex keeps a command running past the interrupt: the thread's terminals are cleaned, then
+  // listed empty, before the turn settles.
+  assert.deepEqual(
+    fake
+      .received()
+      .filter((m) => m.method?.startsWith("thread/backgroundTerminals/"))
+      .map((m) => [m.method, m.params]),
+    [
+      ["thread/backgroundTerminals/clean", { threadId: "thread-1" }],
+      ["thread/backgroundTerminals/list", { threadId: "thread-1" }],
+    ],
+  );
+  assert.deepEqual(recorded.halted, ["ended"]);
 });
 
-test("a stopped Codex turn that never ends settles failed after the grace period", async (t) => {
+for (const [name, script] of [
+  [
+    "a background terminal still listed after cleaning",
+    `on("thread/backgroundTerminals/list", (m) => send({ id: m.id, result: { data: [{ command: "sleep 240" }] } }));`,
+  ],
+  [
+    "cleaning that fails",
+    `on("thread/backgroundTerminals/clean", (m) => send({ id: m.id, error: { code: -32600, message: "no" } }));`,
+  ],
+] as const)
+  test(`a stopped Codex turn with ${name} reports its stop unconfirmed`, async (t) => {
+    const { fake, runtime, input } = await codex(
+      t,
+      `on("turn/start", (m) => send({ id: m.id, result: { turn: { id: "turn-1" } } }));
+on("turn/interrupt", (m) => {
+  send({ id: m.id, result: {} });
+  send({ method: "turn/completed", params: { threadId: "thread-1", turn: { id: "turn-1", status: "interrupted" } } });
+});
+${script}`,
+    );
+    const stop = new AbortController();
+    const { hooks, recorded } = recordingHooks();
+    const outcome = runtime.runTurn({ ...input, signal: stop.signal }, hooks);
+    await until(() => recorded.started.length === 1);
+    stop.abort();
+    assert.equal(await outcome, "failed");
+    assert.deepEqual(recorded.halted, ["unconfirmed"]);
+    // Tried once more before giving up.
+    assert.equal(
+      fake
+        .received()
+        .filter((m) => m.method === "thread/backgroundTerminals/clean").length,
+      2,
+    );
+  });
+
+test("a stopped Codex turn that never ends settles failed after the grace period, its stop unconfirmed", async (t) => {
   const fake = await fakeCodex(
     t,
     `on("turn/start", (m) => send({ id: m.id, result: { turn: { id: "turn-1" } } }));`,
@@ -1124,6 +1175,7 @@ test("a stopped Codex turn that never ends settles failed after the grace period
   stop.abort();
   assert.equal(await outcome, "failed");
   await until(() => fake.received().some((m) => m.method === "turn/interrupt"));
+  assert.deepEqual(recorded.halted, ["unconfirmed"]);
 });
 
 test("a Codex turn stopped while turn/start is answering is interrupted once its id is known", async (t) => {
@@ -1152,7 +1204,7 @@ on("turn/interrupt", (m) => {
   );
 });
 
-test("a Codex turn stopped while turn/start outlasts the grace period settles failed, and the late reply is still interrupted", async (t) => {
+test("a Codex turn stopped while turn/start outlasts the grace period settles failed unconfirmed, and the late reply is still halted", async (t) => {
   const fake = await fakeCodex(
     t,
     `on("turn/start", (m) => setTimeout(() => send({ id: m.id, result: { turn: { id: "turn-late" } } }), 1000));
@@ -1182,7 +1234,9 @@ on("turn/interrupt", (m) => send({ id: m.id, result: {} }));`,
   // Settled by the grace period, not by the reply a second later.
   assert.ok(Date.now() - stoppedAt < 800);
   assert.deepEqual(recorded.started, []);
-  await until(() => fake.received().some((m) => m.method === "turn/interrupt"));
+  assert.deepEqual(recorded.halted, ["unconfirmed"]);
+  await until(() => recorded.halted.length === 2);
+  assert.deepEqual(recorded.halted, ["unconfirmed", "ended"]);
   assert.deepEqual(
     fake
       .received()
@@ -1190,4 +1244,32 @@ on("turn/interrupt", (m) => send({ id: m.id, result: {} }));`,
       .map((m) => m.params),
     [{ threadId: "thread-1", turnId: "turn-late" }],
   );
+});
+
+test("a Codex turn stopped while turn/start is answering, which Codex then refuses, reports its stop ended", async (t) => {
+  const { runtime, input } = await codex(
+    t,
+    `on("turn/start", (m) => setTimeout(() => send({ id: m.id, error: { code: -32600, message: "refused" } }), 300));`,
+  );
+  const stop = new AbortController();
+  const { hooks, recorded } = recordingHooks();
+  const outcome = runtime.runTurn({ ...input, signal: stop.signal }, hooks);
+  await until(() => recorded.dispatched === 1);
+  stop.abort();
+  await assert.rejects(outcome);
+  // No turn started, so nothing of it can still run.
+  assert.deepEqual(recorded.halted, ["ended"]);
+});
+
+test("a Codex turn that runs to its end reports no stop", async (t) => {
+  const { runtime, input } = await codex(
+    t,
+    `on("turn/start", (m) => {
+  send({ id: m.id, result: { turn: { id: "turn-1" } } });
+  send({ method: "turn/completed", params: { threadId: "thread-1", turn: { id: "turn-1", status: "completed" } } });
+});`,
+  );
+  const { hooks, recorded } = recordingHooks();
+  assert.equal(await runtime.runTurn(input, hooks), "completed");
+  assert.deepEqual(recorded.halted, []);
 });

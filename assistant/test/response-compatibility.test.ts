@@ -104,6 +104,21 @@ test("the web app ignores response fields it does not know, at any depth, and ac
   }
 });
 
+// A tab predating `agentStop` ignores it as it does any unknown field (tested above).
+test("a stopped task's agent state is optional: the web app reads a response with or without it", async (t) => {
+  const real = await threadResponse(t);
+  assert.equal(real.thread.tasks[0]!.agentStop, undefined);
+  for (const agentStop of ["ending", "unconfirmed"] as const) {
+    const stopped = structuredClone(real);
+    extend(stopped.thread.tasks[0]!, { stoppedAt: 1, agentStop });
+    assert.doesNotThrow(() =>
+      validated(assistantThreadResponseSchema, stopped),
+    );
+    for (const outcome of await outcomes(stopped))
+      assert.deepEqual(outcome, { value: stopped });
+  }
+});
+
 test("the web app still refuses a response that lacks a known field or has an invalid one", async (t) => {
   const real = await threadResponse(t);
   const { id: _id, ...withoutId } = real.thread;

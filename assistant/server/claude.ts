@@ -421,6 +421,8 @@ export class ClaudeRuntime implements Runtime {
       this.turns.delete(abort);
       input.signal?.removeEventListener("abort", stopTurn);
     }
+    // The SDK's stream closes only after the Claude Code process exited, which ends its commands.
+    if (input.signal?.aborted) hooks.halted("ended");
     return !input.signal?.aborted &&
       result?.subtype === "success" &&
       !result.is_error

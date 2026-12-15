@@ -50,8 +50,15 @@ const inFlight = (task: Task) =>
   task.status === "running" ||
   (task.status === "waiting" && task.runs.at(-1)?.status === "running");
 
-/** A task's status as shown: a stop reads Stopped, never a failure; work in flight, how long. */
+/**
+ * A task's status as shown: a stop reads Stopping until its agent stopped, then Stopped, never a
+ * failure, or Stop not confirmed when cab couldn't confirm it; work in flight, how long.
+ */
 function shownStatus(task: Task, now: number) {
+  if (task.agentStop === "ending")
+    return { label: "Stopping", tone: "idle" as const };
+  if (task.agentStop === "unconfirmed")
+    return { label: "Stop not confirmed", tone: "error" as const };
   if (task.stoppedAt !== undefined)
     return { label: "Stopped", tone: "idle" as const };
   const status = statusLabels[task.status];
@@ -197,10 +204,11 @@ export function ThreadView({
   // A Retry after signing in again resends the same command with the current session's token.
   const currentSession = useRef(session);
   currentSession.current = session;
-  // What each confirmed Stop announced: Stopped, or the status the task had already settled in.
-  const [stopNotices, setStopNotices] = useState<ReadonlyMap<string, string>>(
-    () => new Map(),
-  );
+  // What each confirmed Stop announced: null while the stop's own label (Stopping, then how it
+  // settled) is announced, or the status the task had already settled in.
+  const [stopNotices, setStopNotices] = useState<
+    ReadonlyMap<string, string | null>
+  >(() => new Map());
   // The task whose Stop is asking to confirm, and each task's Stop, to return focus to.
   const [confirmingStop, setConfirmingStop] = useState<string | null>(null);
   const stopButtons = useRef(new Map<string, HTMLButtonElement>());
@@ -224,8 +232,10 @@ export function ThreadView({
     );
   }, []);
   const read = state.data;
-  // Work in flight keeps the 2 s reads, and its elapsed time ticks each second.
-  const working = !!read?.tasks.some(inFlight);
+  // Work in flight, or a stop still ending, keeps the 2 s reads; elapsed time ticks each second.
+  const working = !!read?.tasks.some(
+    (task) => inFlight(task) || task.agentStop === "ending",
+  );
   const workingRef = useRef(working);
   workingRef.current = working;
   // A confirmation ends with its task's work, so a later run never reopens it.
@@ -601,8 +611,8 @@ export function ThreadView({
                     }}
                   >
                     <p className="body">
-                      Stop this task? Its agent's turn ends and no reply is
-                      recorded.
+                      Stop this task? cab ends its agent's turn and any command
+                      it is running, and records no reply.
                     </p>
                     <Button
                       type="button"
@@ -625,7 +635,7 @@ export function ThreadView({
                             new Map(prior).set(
                               task.id,
                               after?.stoppedAt !== undefined || !after
-                                ? "Stopped."
+                                ? null
                                 : `${statusLabels[after.status].label}.`,
                             ),
                           );
@@ -643,8 +653,16 @@ export function ThreadView({
                     </Button>
                   </div>
                 )}
+                {task.agentStop === "unconfirmed" && (
+                  <p className="body">
+                    cab couldn't confirm this task's agent stopped. It may still
+                    be acting; stop the cab service to end it.
+                  </p>
+                )}
                 <p className="metadata muted" role="status">
-                  {stopNotices.get(task.id) ?? ""}
+                  {stopNotices.get(task.id) === null
+                    ? `${status.label}.`
+                    : (stopNotices.get(task.id) ?? "")}
                 </p>
                 {stop.notice}
                 <MovedFrom move={movedIn.get(task.id)} />

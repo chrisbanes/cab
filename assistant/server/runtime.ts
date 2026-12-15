@@ -80,6 +80,11 @@ export interface TurnHooks {
   }): Promise<StructuredQuestionAnswers>;
   /** The runtime resolved a native request itself, so its question is withdrawn. */
   nativeResolved(itemId: string): void;
+  /**
+   * After `signal` aborts: whether the agent's work ended. `unconfirmed` may be followed by
+   * `ended`, and either may come after `runTurn` returned. Never reported without an abort.
+   */
+  halted(result: "ended" | "unconfirmed"): void;
 }
 
 export type TurnOutcome = "completed" | "failed";
