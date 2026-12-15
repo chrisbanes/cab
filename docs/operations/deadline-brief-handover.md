@@ -26,7 +26,7 @@ Do not start until every item holds.
 - **Data is safe across upgrades.** Migrations are forward-only and take no snapshot
   (`assistant/server/db.ts:273-290`). Until #2102's snapshot-before-migration lands, stop
   the service and copy the whole data directory before every upgrade (below).
-- **It keeps running.** A pinned build runs `cab-assistant serve` under a hand-written
+- **It keeps running.** A pinned build runs `cab-assistant serve --data-dir <data dir>` under a hand-written
   LaunchAgent (`RunAtLoad` and `KeepAlive` true) on a Mac set not to sleep. A Mac that
   sleeps through 09:00 runs the check at wake, once, with the missed slot counted.
 - **Known defects are fixed:** #2118 (a stopped task can leave an agent working) must be
@@ -58,12 +58,19 @@ applied, so the database can be left part-way migrated and the previous build ma
 it. The copy is the way back then, but restoring it reverts any credential issued or revoked
 after the snapshot: `cab-assistant credential` writes the database without the service, taking the
 lock only when it must migrate (`assistant/server/cli.ts:71-108`). After restoring, revoke
-again every credential revoked after the snapshot, and issue again any you still need. The
+again every credential revoked after the snapshot with
+`cab-assistant credential revoke --id <id> --data-dir <data dir>`, and issue again any you
+still need with
+`cab-assistant credential issue --name <name> --scope read|read-write --data-dir <data dir>`. The
 sign-in password's verifier lives in `auth.json`, not the database
 (`assistant/server/cli.ts:67`, `assistant/server/auth.ts:260-282`), so keep the current
 `auth.json` rather than the copy's, or remove `auth.json` and then set the password with
-`cab-assistant password` before starting the restored service: the command refuses to
-replace an existing `auth.json` (`assistant/server/auth.ts:201`).
+`cab-assistant password --data-dir <data dir>`, naming the service's data directory (without
+it the command writes to `~/.cab-assistant`, `assistant/server/cli.ts:58-60`), before
+starting the restored service. The command refuses to replace an existing `auth.json`
+(`assistant/server/auth.ts:201`), and reads the password from standard input until it ends,
+without a prompt (`assistant/server/cli.ts:28-34`): pipe it in from a password manager, or
+type it and end the input with Ctrl-D, never on the command line.
 
 Once the new build has served, do not restore. Its startup alone runs every watch whose
 slot is due and evaluates alerts at once (`assistant/server/service.ts:149-151`,
