@@ -619,11 +619,13 @@ until it is fixed. cab keeps nothing from startup: each run resolves each entry 
 grants the directory it resolves to then, so a directory replaced, or a link re-pointed to
 an existing directory, since startup is granted at its new target. An entry that is now
 missing, not a directory, unreadable, holds a pattern character or lies inside the data
-directory is not granted, and the run goes on without it. An entry cab cannot resolve
-refuses every run until it is fixed: a dangling link (a link re-pointed to a missing target
-included), a parent that is no longer a directory, or permission denied on the way. So does
-an entry that holds the data directory, or any run's workspace or Claude's temporary base;
-such a run fails before anything is sent. Claude gets
+directory but outside the run's workspace and Claude's temporary base is not granted, and
+the run goes on without it. As for the wiki, an entry cab cannot resolve refuses every run
+until it is fixed: a dangling link (a link re-pointed to a missing target included), a link
+loop, a parent that is no longer a directory, or permission denied on the way. An entry that
+holds the data directory refuses every run too, and one that holds or lies in a run's
+workspace or Claude's temporary base refuses that task's runs; such a run fails before
+anything is sent. Claude gets
 each granted directory as the wiki: an additional directory by its real path, its Edit and
 Write tools denied there, its sandboxed commands denied writes there, and cab's file-access
 hook letting Read, Glob and Grep, never Write or Edit, reach it; a link or `..` that
