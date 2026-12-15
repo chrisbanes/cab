@@ -1,0 +1,479 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readFile,
+  stat,
+  writeFile,
+} from "node:fs/promises";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { PassThrough, Readable, Writable } from "node:stream";
+import { type TestContext, test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { PasswordAuth } from "../server/auth.js";
+import { assistantTodayResponseSchema } from "../server/contracts.js";
+import { openDatabase } from "../server/db.js";
+import {
+  type InitOptions,
+  Prompter,
+  runInit,
+  type TtyInput,
+} from "../server/init.js";
+import { configSchema } from "../server/service.js";
+import { createFixture, sessionClient } from "./fixtures.js";
+
+const cli = fileURLToPath(new URL("../server/cli.js", import.meta.url));
+const password = "correct horse battery staple";
+const accountSecret = "ACCOUNT-DETAIL-NOT-FOR-OUTPUT";
+
+async function temp(_t: TestContext, prefix = "cab-init-") {
+  const dir = await mkdtemp(join(tmpdir(), prefix));
+  return dir;
+}
+
+type Login = "in" | "out" | "none";
+
+/** A directory of fake `claude`, `codex` and `tailscale` executables. */
+async function fakes(
+  t: TestContext,
+  {
+    claude = "none",
+    codex = "none",
+    tailscale = "none",
+  }: {
+    claude?: Login;
+    codex?: Login;
+    tailscale?: Login;
+  },
+) {
+  const dir = await temp(t, "cab-init-bin-");
+  const script = async (name: string, body: string) => {
+    await writeFile(join(dir, name), `#!/bin/sh\n${body}\n`);
+    await chmod(join(dir, name), 0o755);
+  };
+  if (claude !== "none")
+    await script(
+      "claude",
+      `[ "$1 $2 $3" = "auth status --json" ] || exit 2
+echo '{"loggedIn": ${claude === "in"}, "email": "${accountSecret}"}'`,
+    );
+  if (codex !== "none")
+    await script(
+      "codex",
+      `[ "$1 $2" = "login status" ] || exit 2
+echo "${accountSecret}"
+exit ${codex === "in" ? 0 : 1}`,
+    );
+  if (tailscale !== "none")
+    await script(
+      "tailscale",
+      `[ "$1 $2" = "status --json" ] || exit 2
+echo '{"BackendState": "${tailscale === "in" ? "Running" : "NeedsLogin"}", "Self": {"DNSName": "box.tail1234.ts.net."}}'`,
+    );
+  // Only the fakes: a real claude, codex or tailscale on this machine must never run.
+  return dir;
+}
+
+/** Runs `cab-assistant init` as a subprocess; its output must hold no secret. */
+async function init(
+  t: TestContext,
+  {
+    path,
+    args = [],
+    stdin = password,
+    dataDir,
+    secrets = [password],
+  }: {
+    path: string;
+    args?: string[];
+    stdin?: string;
+    dataDir?: string;
+    secrets?: string[];
+  },
+) {
+  const home = await temp(t, "cab-init-home-");
+  const dir = dataDir ?? join(await temp(t), "data");
+  const child = spawn(
+    process.execPath,
+    [cli, "init", "--data-dir", dir, ...args],
+    { env: { HOME: home, PATH: path } },
+  );
+  let stdout = "";
+  let stderr = "";
+  child.stdout.on("data", (c) => {
+    stdout += c;
+  });
+  child.stderr.on("data", (c) => {
+    stderr += c;
+  });
+  child.stdin.end(stdin);
+  const [code] = (await once(child, "close")) as [number];
+  for (const secret of [...secrets, accountSecret]) {
+    assert.ok(!stdout.includes(secret), "a secret is in stdout");
+    assert.ok(!stderr.includes(secret), "a secret is in stderr");
+  }
+  return { code, stdout, stderr, dir };
+}
+
+async function accepts(dataDir: string, candidate: string) {
+  const auth = await PasswordAuth.open({
+    authFile: join(dataDir, "auth.json"),
+    origin: "http://127.0.0.1:8788",
+  });
+  try {
+    const session = auth.createAnonymousSession();
+    return (await auth.authenticate(session.id, candidate)) !== undefined;
+  } finally {
+    auth.close();
+  }
+}
+
+const exists = (file: string) =>
+  stat(file).then(
+    () => true,
+    () => false,
+  );
+
+const configOf = async (dir: string) =>
+  JSON.parse(await readFile(join(dir, "config.json"), "utf8"));
+
+test("init writes a valid config and the password for a signed-in claude", async (t) => {
+  const path = await fakes(t, { claude: "in", codex: "out" });
+  const run = await init(t, { path });
+  assert.equal(run.code, 0, run.stderr);
+  const config = await configOf(run.dir);
+  configSchema.parse(config);
+  assert.deepEqual(config, { agent: { runtime: "claude" } });
+  assert.equal((await stat(join(run.dir, "config.json"))).mode & 0o777, 0o600);
+  assert.ok(await accepts(run.dir, password));
+  assert.ok(!(await accepts(run.dir, "wrong")));
+});
+
+test("init picks the one runtime that is signed in and applies --model", async (t) => {
+  const path = await fakes(t, { claude: "out", codex: "in" });
+  const run = await init(t, { path, args: ["--model", "gpt-x"] });
+  assert.equal(run.code, 0, run.stderr);
+  assert.deepEqual((await configOf(run.dir)).agent, {
+    runtime: "codex",
+    model: "gpt-x",
+  });
+});
+
+test("init with no signed-in runtime prints login commands and writes nothing", async (t) => {
+  const path = await fakes(t, { claude: "out", codex: "out" });
+  const run = await init(t, { path });
+  assert.equal(run.code, 1);
+  assert.match(run.stderr, /claude auth login/);
+  assert.match(run.stderr, /codex login/);
+  assert.ok(!(await exists(join(run.dir, "config.json"))));
+  assert.ok(!(await exists(join(run.dir, "auth.json"))));
+});
+
+test("init keeps other config keys and replaces the agent only with --runtime", async (t) => {
+  const path = await fakes(t, { claude: "in", codex: "out" });
+  const dir = join(await temp(t), "data");
+  await mkdir(dir);
+  const kept = {
+    wiki: "/tmp/wiki",
+    secrets: { TOKEN: "s3cret-value" },
+    agent: { runtime: "codex", instructions: "Be brief." },
+  };
+  await writeFile(join(dir, "config.json"), JSON.stringify(kept));
+  const same = await init(t, {
+    path,
+    dataDir: dir,
+    secrets: [password, "s3cret-value"],
+  });
+  assert.equal(same.code, 0, same.stderr);
+  assert.deepEqual(await configOf(dir), kept);
+  assert.ok(await accepts(dir, password));
+  const changed = await init(t, {
+    path,
+    dataDir: dir,
+    stdin: "second password\n",
+    secrets: [password, "second password", "s3cret-value"],
+  });
+  assert.equal(changed.code, 0, changed.stderr);
+  assert.match(changed.stdout, /Changed the sign-in password/);
+  assert.ok(await accepts(dir, "second password"));
+  assert.ok(!(await accepts(dir, password)));
+  const kept2 = await init(t, { path, dataDir: dir, stdin: "" });
+  assert.match(kept2.stdout, /Kept the existing sign-in password/);
+  assert.ok(await accepts(dir, "second password"));
+
+  const replaced = await init(t, {
+    path,
+    dataDir: dir,
+    args: ["--runtime", "claude"],
+    secrets: [password, "s3cret-value"],
+  });
+  assert.equal(replaced.code, 0, replaced.stderr);
+  assert.deepEqual(await configOf(dir), {
+    ...kept,
+    agent: { runtime: "claude" },
+  });
+});
+
+test("init leaves an invalid config untouched and does not echo its text", async (t) => {
+  const path = await fakes(t, { claude: "in" });
+  for (const text of [
+    '{"agent": {"runtime": "gpt"}, "secrets": {"A": "s3cret-value"}',
+    '{"agent": {"runtime": "gpt"}, "secrets": {"A": "s3cret-value"}}',
+  ]) {
+    const dir = join(await temp(t), "data");
+    await mkdir(dir);
+    await writeFile(join(dir, "config.json"), text);
+    const run = await init(t, {
+      path,
+      dataDir: dir,
+      secrets: [password, "s3cret-value"],
+    });
+    assert.equal(run.code, 1);
+    assert.match(run.stderr, /config\.json/);
+    assert.equal(await readFile(join(dir, "config.json"), "utf8"), text);
+    assert.ok(!(await exists(join(dir, "auth.json"))));
+  }
+});
+
+test("init with tailscale signed in prints the serve command, URL and QR code", async (t) => {
+  const path = await fakes(t, { claude: "in", tailscale: "in" });
+  const run = await init(t, { path, args: ["--port", "9001"] });
+  assert.equal(run.code, 0, run.stderr);
+  assert.match(
+    run.stdout,
+    /^ {2}tailscale serve --bg http:\/\/127\.0\.0\.1:9001$/m,
+  );
+  assert.match(run.stdout, /https:\/\/box\.tail1234\.ts\.net/);
+  assert.match(run.stdout, /[█▀▄]/);
+  assert.match(
+    run.stdout,
+    /cab-assistant serve --port 9001 --origin https:\/\/box\.tail1234\.ts\.net/,
+  );
+});
+
+test("init without a signed-in tailscale prints manual HTTPS guidance and succeeds", async (t) => {
+  for (const tailscale of ["out", "none"] as const) {
+    const path = await fakes(t, { claude: "in", tailscale });
+    const run = await init(t, { path });
+    assert.equal(run.code, 0, run.stderr);
+    assert.match(run.stdout, /Phone access needs HTTPS/);
+    assert.match(run.stdout, /--origin https:\/\/YOUR-HOST/);
+    assert.ok(!run.stdout.includes("box.tail1234"));
+  }
+});
+
+test("init --sample records one decision in Today and revokes its credential", async (t) => {
+  const fixture = await createFixture(t);
+  const web = await fixture.startWeb();
+  const path = await fakes(t, { claude: "in" });
+  const run = await init(t, {
+    path,
+    dataDir: fixture.dataDir,
+    stdin: "",
+    args: ["--sample", "--port", new URL(web.origin).port],
+    secrets: [fixture.password],
+  });
+  assert.equal(run.code, 0, run.stderr);
+  const operator = await sessionClient(web);
+  const today = assistantTodayResponseSchema.parse(
+    await (await operator.get("/api/assistant/v1/today")).json(),
+  );
+  const asked = today.decisions.filter(
+    (d) => d.outside?.name === "cab-assistant init",
+  );
+  assert.equal(asked.length, 1);
+  const credentials = fixture.service.credentials
+    .list()
+    .filter((c) => c.name === "cab-assistant init");
+  assert.deepEqual(
+    credentials.map((c) => c.state),
+    ["revoked"],
+  );
+  // The token is never printed, and the revoked credential no longer works.
+  assert.ok(!/ens_[0-9a-f-]{36}_/.test(run.stdout + run.stderr));
+});
+
+test("init --sample with the service not running skips the sample and succeeds", async (t) => {
+  const server = createServer();
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const { port } = server.address() as { port: number };
+  server.close();
+  const path = await fakes(t, { claude: "in" });
+  const run = await init(t, {
+    path,
+    args: ["--sample", "--port", String(port)],
+  });
+  assert.equal(run.code, 0, run.stderr);
+  assert.match(run.stdout, /not answering/);
+});
+
+test("serve without a sign-in password points to init", async (t) => {
+  const dir = join(await temp(t), "data");
+  const child = spawn(process.execPath, [cli, "serve", "--data-dir", dir]);
+  let stderr = "";
+  child.stderr.on("data", (c) => {
+    stderr += c;
+  });
+  const [code] = (await once(child, "close")) as [number];
+  assert.equal(code, 1);
+  assert.match(stderr, /run cab-assistant init/);
+});
+
+// In-process runs: they read PATH and drive prompts and bundled starters.
+
+function sink() {
+  const chunks: string[] = [];
+  return {
+    stream: new Writable({
+      write(chunk, _encoding, done) {
+        chunks.push(String(chunk));
+        done();
+      },
+    }),
+    text: () => chunks.join(""),
+  };
+}
+
+function terminal(): TtyInput & PassThrough {
+  const input = new PassThrough();
+  return Object.assign(input, { setRawMode: () => input });
+}
+
+async function inProcess(
+  t: TestContext,
+  path: string,
+  options: Partial<InitOptions> & { dataDir: string },
+) {
+  const previous = process.env.PATH;
+  process.env.PATH = path;
+  t.after(() => {
+    process.env.PATH = previous;
+  });
+  const output = sink();
+  const error = sink();
+  const dbFile = join(options.dataDir, "assistant.sqlite");
+  const code = await runInit({
+    // Nothing listens here, so the sample offer is never made.
+    port: 1,
+    installService: false,
+    sample: false,
+    interactive: false,
+    input: Readable.from([]),
+    output: output.stream,
+    error: error.stream,
+    database: async (use) => {
+      const db = openDatabase(dbFile);
+      try {
+        return use(db);
+      } finally {
+        db.close();
+      }
+    },
+    ...options,
+  });
+  process.env.PATH = previous;
+  return { code, stdout: output.text(), stderr: error.text() };
+}
+
+test("a bundled starter imports paused, and none skips", async (t) => {
+  const path = await fakes(t, { claude: "in" });
+  const startersDir = await temp(t, "cab-starters-");
+  await writeFile(
+    join(startersDir, "nudge.md"),
+    "---\nname: PR nudge\nintervalMinutes: 30\n---\n\nCheck my open PRs.\n",
+  );
+  const dataDir = join(await temp(t), "data");
+  const imported = await inProcess(t, path, {
+    dataDir,
+    startersDir,
+    starter: "nudge",
+    input: Readable.from([password]),
+  });
+  assert.equal(imported.code, 0, imported.stderr);
+  assert.match(imported.stdout, /Imported starter nudge .*\(paused\)/);
+  const db = openDatabase(join(dataDir, "assistant.sqlite"));
+  t.after(() => db.close());
+  assert.deepEqual(
+    db
+      .prepare("SELECT state FROM watches")
+      .all()
+      .map((r) => r.state),
+    ["paused"],
+  );
+  const again = await inProcess(t, path, {
+    dataDir,
+    startersDir,
+    starter: "nudge",
+  });
+  assert.match(again.stdout, /already imported/);
+  assert.equal(db.prepare("SELECT count(*) AS n FROM watches").get()!.n, 1);
+
+  const missing = await inProcess(t, path, {
+    dataDir,
+    startersDir: join(dataDir, "absent"),
+  });
+  assert.equal(missing.code, 0, missing.stderr);
+  assert.match(missing.stdout, /No bundled starters/);
+  const unknown = await inProcess(t, path, {
+    dataDir,
+    startersDir,
+    starter: "nope",
+  });
+  assert.equal(unknown.code, 1);
+});
+
+test("the service offer is skipped off macOS", async (t) => {
+  const path = await fakes(t, { claude: "in" });
+  const dataDir = join(await temp(t), "data");
+  const run = await inProcess(t, path, {
+    dataDir,
+    installService: true,
+    platform: "linux",
+    input: Readable.from([password]),
+    startersDir: join(dataDir, "absent"),
+  });
+  assert.equal(run.code, 0, run.stderr);
+  assert.match(run.stdout, /macOS only/);
+});
+
+test("the masked prompt echoes nothing of the password and backspace edits it", async (t) => {
+  const input = terminal();
+  const output = sink();
+  const prompter = new Prompter(input, output.stream);
+  t.after(() => prompter.close());
+  const typed = prompter.line("Password:", true);
+  input.write("hunterX\x7f2\r");
+  assert.equal(await typed, "hunter2");
+  const visible = prompter.line("Name:");
+  input.write("ab\x7fc\r");
+  assert.equal(await visible, "ac");
+  assert.ok(!/hunter|X|2/.test(output.text().replace("Password:", "")));
+  const cancelled = prompter.line("Password:", true);
+  input.write("\x03");
+  await assert.rejects(cancelled);
+});
+
+test("an interactive init asks for the password twice and keeps it off the screen", async (t) => {
+  const path = await fakes(t, { claude: "in" });
+  const dataDir = join(await temp(t), "data");
+  const input = terminal();
+  // Mismatch first, then a match; answers wait in the buffer for their prompts.
+  input.write("one\rtwo\rpa55word\rpa55word\r");
+  const run = await inProcess(t, path, {
+    dataDir,
+    interactive: true,
+    input,
+    startersDir: join(dataDir, "absent"),
+    platform: "linux",
+  });
+  assert.equal(run.code, 0, run.stderr);
+  assert.match(run.stdout, /The passwords differ/);
+  assert.ok(!run.stdout.includes("pa55word"));
+  assert.ok(await accepts(dataDir, "pa55word"));
+});
