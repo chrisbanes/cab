@@ -20,6 +20,7 @@ const answered: AssistantDecision = {
   kind: "plain",
   question: "Ship it?",
   form: null,
+  evidence: [],
   answers: { answer: { optionIds: [], text: "Yes" } },
   createdAt: Date.now(),
   disposedAt: Date.now(),
