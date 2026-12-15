@@ -49,12 +49,12 @@ import {
   type TurnOutcome,
 } from "./runtime.js";
 
+const sweepEveryMs = 30_000;
+
 /**
  * A task's plain and form answers its agent is still owed (SQL over `questions`): never
  * carried, or carried by a run that failed before dispatching it.
  */
-const sweepEveryMs = 30_000;
-
 export const owedAnswers =
   "kind != 'native' AND status = 'answered' AND (deliveredRunId IS NULL OR deliveredRunId IN (SELECT id FROM runs WHERE state = 'failed' AND dispatchedAt IS NULL))";
 
@@ -163,6 +163,7 @@ export class Runner {
       .prepare("SELECT id FROM tasks WHERE state = 'open' ORDER BY rowid")
       .all() as { id: string }[])
       this.schedule(id);
+    clearInterval(this.timer);
     this.timer = setInterval(() => this.sweep(), sweepEveryMs);
     this.timer.unref();
   }
@@ -414,6 +415,7 @@ export class Runner {
         "SELECT EXISTS (SELECT 1 FROM task_origins WHERE taskId = ?1) AS created, (SELECT COUNT(*) FROM runs WHERE taskId = ?1) AS runs",
       )
       .get(taskId) as { created: number; runs: number };
+    // runs = 1 marks the first-message run only while an undispatched failed first run is never retried.
     if (!created || runs !== 1) return request;
     const redacted = exclusions && sanitizeText(request, exclusions);
     if (redacted === undefined)

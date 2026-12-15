@@ -160,6 +160,10 @@ test("an answer whose run failed before its turn started reaches the agent at th
   await untilTaskWorkSettles(fixture, taskId);
   assert.equal(runsOf(fixture, taskId).length, 2);
   assert.equal(fixture.runtime.turns, 1);
+  // The periodic check leaves it to the next start, so a failing run is not retried every sweep.
+  fixture.service.runner.sweep();
+  await new Promise((settle) => setTimeout(settle, 50));
+  assert.equal(runsOf(fixture, taskId).length, 2);
 
   await fixture.reopen();
   await until(() => fixture.runtime.turns === 2);

@@ -1091,7 +1091,7 @@ listed in its run's `created`, counts toward the 20 tasks its root may start (a 
 nothing), and moves like any task. It is refused, writing nothing, for the same text,
 secret, closed-task, cap and storage reasons as `cab_create_task`, every key and subject
 checked; a run that can't be started after the commit starts at the next check once it can,
-or at the next start. Filing grants
+or at the next start. Its first prompt is redacted at handover as a created task's is. Filing grants
 nothing: no watch is copied and no context link is written, the result names only the task
 and thread, and the finding task's runs see their own thread as any task there does.
 
