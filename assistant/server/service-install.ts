@@ -466,18 +466,18 @@ class ServiceCommand {
     // Staging happens while the old version still runs, so a failed copy changes nothing.
     const version = await this.stage();
     const job = this.job(version, old);
-    const stopped = async (stage: string) => {
+    const stopped = async (stage: string, cause = "") => {
       const confirmed = await this.stop(old.label);
       await rm(this.activationFile(old.label), { force: true });
       await this.fail(
-        `Upgrade to ${version} failed while ${stage}; the service is ${confirmed ? "stopped" : "not confirmed stopped"} and will not start at login. Run cab-assistant service upgrade again once the cause is fixed.`,
+        `Upgrade to ${version} failed while ${stage}; the service is ${confirmed ? "stopped" : "not confirmed stopped"} and will not start at login. Run cab-assistant service upgrade again once the cause is fixed.${cause && `\n${cause}`}`,
       );
     };
     if (!(await this.stop(old.label)))
       await stopped("stopping the running version");
     await this.writePlists(job);
     const failure = await this.start(job);
-    if (failure !== undefined) await stopped(`starting it: ${failure}`);
+    if (failure !== undefined) await stopped("starting it", failure);
     await rm(this.failureFile, { force: true });
     for (const name of await readdir(this.versionsDir))
       if (name !== version)
