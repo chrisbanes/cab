@@ -667,7 +667,10 @@ as a stop does: an App Server that exits with code 0 on SIGTERM, or Claude Code 
 asked, takes its commands with it, but one that crashes, dies of the signal or needs SIGKILL
 can leave a command running. Both confirmations rest on the runtime ending what it started: a
 process a command detaches from the runtime (for example with `setsid`) is outside them, and
-may keep running after a confirmed stop. `agentStop` is held in memory, not stored: after a
+may keep running after a confirmed stop. Each confirmation reads the exit of the executable
+cab starts, `claude` or `codex app-server`: a launcher in its place must `exec` the real
+program, or forward the signal and exit with it, or a confirmed stop is only as good as that
+launcher's cleanup. `agentStop` is held in memory, not stored: after a
 restart it is absent. A run stopped before its prompt was handed over never starts its turn.
 The run in flight at the stop reads `failed` with `stoppedAt`; a run that had already failed on
 its own keeps plain `failed`. A stopped run is never shown as a failure; it records no reply,

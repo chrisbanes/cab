@@ -102,3 +102,42 @@ test("a stop cab can't confirm reads Stop not confirmed and tells the operator h
     )
     .waitFor();
 });
+
+test("a stop whose response says it wasn't confirmed shows how to end the agent while the next read hangs", async (t, browser) => {
+  const { f, page } = await signedInPage(t, browser);
+  f.runtime.holdInterrupts = true;
+  const { thread } = (
+    await f.service.assistant.start(
+      { commandId: randomUUID(), text: "Rebuild the index" },
+      f.service.access(),
+    )
+  ).response;
+  await until(() => f.runtime.turns === 1);
+  await page.goto(`${new URL(page.url()).origin}/threads/${thread.id}`);
+  const task = page.locator(`#task-${thread.tasks[0]!.id}`);
+  await task.getByRole("button", { name: "Stop Task 1" }).waitFor();
+
+  // The stop's first response is lost; the runtime then can't confirm the stop, and the
+  // replayed command's response says so. Every read after it hangs.
+  let stopped = false;
+  await page.route(/\/threads\/[^/]+$/, async (route) => {
+    if (stopped && route.request().method() === "GET") return;
+    await route.continue();
+  });
+  await page.route(/\/stop$/, async (route) => {
+    await route.fetch();
+    f.runtime.halted(1, "unconfirmed");
+    f.runtime.complete(1, "failed");
+    stopped = true;
+    await route.fulfill({ response: await route.fetch() });
+  });
+  await task.getByRole("button", { name: "Stop Task 1" }).click();
+  await task.getByRole("button", { name: "Stop task", exact: true }).click();
+
+  await task.getByRole("status").getByText("Stop not confirmed.").waitFor();
+  await task
+    .getByText(
+      "cab couldn't confirm this task's agent stopped. It may still be acting: stop the cab service, and if a command it started is still running, end it yourself.",
+    )
+    .waitFor();
+});

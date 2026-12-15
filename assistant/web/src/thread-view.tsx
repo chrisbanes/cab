@@ -206,9 +206,10 @@ export function ThreadView({
   currentSession.current = session;
   // What each confirmed Stop announced: the stop's own label (Stopping, then how it settled),
   // which the stop's response gives until a read shows the stop, or the status the task had
-  // already settled in.
+  // already settled in. Whether that response left the stop unconfirmed also stands until a read
+  // shows the stop.
   const [stopNotices, setStopNotices] = useState<
-    ReadonlyMap<string, string | { stop: string }>
+    ReadonlyMap<string, string | { stop: string; unconfirmed: boolean }>
   >(() => new Map());
   // The task whose Stop is asking to confirm, and each task's Stop, to return focus to.
   const [confirmingStop, setConfirmingStop] = useState<string | null>(null);
@@ -637,11 +638,13 @@ export function ThreadView({
                             new Map(prior).set(
                               task.id,
                               !after
-                                ? { stop: "Stopped" }
+                                ? { stop: "Stopped", unconfirmed: false }
                                 : after.stoppedAt !== undefined
                                   ? {
                                       stop: shownStatus(after, Date.now())
                                         .label,
+                                      unconfirmed:
+                                        after.agentStop === "unconfirmed",
                                     }
                                   : `${statusLabels[after.status].label}.`,
                             ),
@@ -660,7 +663,9 @@ export function ThreadView({
                     </Button>
                   </div>
                 )}
-                {task.agentStop === "unconfirmed" && (
+                {(typeof notice === "object" && task.stoppedAt === undefined
+                  ? notice.unconfirmed
+                  : task.agentStop === "unconfirmed") && (
                   <p className="body">
                     cab couldn't confirm this task's agent stopped. It may still
                     be acting: stop the cab service, and if a command it started
