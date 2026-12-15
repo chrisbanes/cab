@@ -770,8 +770,8 @@ export class Assistant {
           + (SELECT COUNT(*) FROM tasks t JOIN task_findings f ON f.taskId = t.id
               WHERE t.threadId = ? AND t.state = 'cancelled')
           + (SELECT COUNT(*) FROM task_moves mv JOIN tasks t ON t.id = mv.taskId
-              WHERE mv.fromThreadId = ? AND t.state = 'cancelled'
-                AND t.id IN (SELECT taskId FROM task_findings)) AS revision`,
+              JOIN task_findings f ON f.taskId = t.id
+              WHERE mv.fromThreadId = ? AND t.state = 'cancelled') AS revision`,
       )
       .get(threadId, threadId, threadId, threadId, threadId, threadId) as {
       revision: number;

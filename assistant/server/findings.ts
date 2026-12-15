@@ -108,7 +108,7 @@ export function fileFinding(
           WHERE f.watchId = ? AND f.eventKey = ? ORDER BY f.rowid DESC LIMIT 1`,
       )
       .get(watchId, event) as { taskId: string; threadId: string } | undefined;
-    let threadId: string | null;
+    let threadId: string | null = null;
     let superseded: string[] = [];
     if (latest) {
       superseded = (
@@ -119,8 +119,11 @@ export function fileFinding(
           )
           .all(watchId, event) as { id: string }[]
       ).map((row) => row.id);
+    }
+    // Where the event's latest version is now; one in the home thread is placed by subject instead.
+    if (latest && latest.threadId !== watch.homeThreadId)
       threadId = latest.threadId;
-    } else {
+    else {
       const keys = [...new Set(subjects)];
       // Each earlier finding's thread now, so a move teaches cab where a subject lives.
       // The home thread is never a candidate (see below), so a finding moved there is not one either.

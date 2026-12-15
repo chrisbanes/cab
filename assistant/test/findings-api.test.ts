@@ -940,11 +940,14 @@ test("a finding never starts in its watch's home thread, even when a match or it
   assert.notEqual(matched.threadId, w.homeThreadId);
   assert.match(matched.text, /in new thread/);
 
+  // Placed by subject match, as a new event is: where the other event on its subject went.
   const v2 = await s.file(turn, finding({ change: "amended" }));
-  assert.notEqual(v2.threadId, w.homeThreadId);
+  assert.equal(v2.threadId, matched.threadId);
   assert.match(
     v2.text,
-    /replacing this event's earlier version, in new thread/,
+    new RegExp(
+      `replacing this event's earlier version, in thread ${matched.threadId}`,
+    ),
   );
   assert.equal(s.taskState(v1.taskId), "cancelled");
   const d2 = s.ask(v2.turn, { question: "Should I accept the amended price?" });
@@ -978,13 +981,18 @@ test("a finding moved into its watch's home thread neither splits later events s
   // Replacing the finding in the home thread raises its revision: a request on the old one is refused.
   const home = await s.readThread(w.homeThreadId);
   const stale = home.context.revision;
-  await s.file(turn, finding({ change: "amended" }));
+  const amended = await s.file(turn, finding({ change: "amended" }));
+  assert.equal(amended.threadId, first.threadId);
   assert.equal(s.taskState(v1.taskId), "cancelled");
   const refused = await s.post(
     `/threads/${w.homeThreadId}/tasks/${home.tasks[0]!.id}/move`,
     { revision: stale, to: { newThread: true } },
   );
   assert.equal(refused.status, 409);
+
+  // A later event on the subject still joins them.
+  const later = await s.file(turn, finding({ event: "premium-paid" }));
+  assert.equal(later.threadId, first.threadId);
 
   // Moving the cancelled finding out still raises the home thread's revision.
   const before = (await s.readThread(w.homeThreadId)).context.revision;
