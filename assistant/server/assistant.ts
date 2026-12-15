@@ -468,7 +468,8 @@ export class Assistant {
   }
 
   /**
-   * Stops a task in `threadId` whose run is queued or running, or that has no run yet: it closes
+   * Stops a task in `threadId` whose run is queued or running, that has no run yet, or that is
+   * owed an answer no run has carried yet: it closes
    * as cancelled with a stop record, a watch occurrence's task as cancelled too, and after commit
    * its turn is interrupted. A task with nothing in flight is left as it is. Keyed in `receipts`,
    * so a replay stops nothing more and returns the thread.
@@ -1215,12 +1216,13 @@ export class Assistant {
       until !== null && !decision.atRisk ? [{ decision, until }] : [],
     );
     const routine = this.occurrenceTasks();
-    // A finding version a newer one replaced: its late reply is obsolete advice.
+    // A finding version a newer one replaced: its late reply is obsolete advice. One the operator
+    // stopped was not replaced, so its earlier reply stays.
     const replaced = new Set(
       (
         this.db
           .prepare(
-            "SELECT f.taskId FROM task_findings f JOIN tasks t ON t.id = f.taskId WHERE t.state = 'cancelled'",
+            "SELECT f.taskId FROM task_findings f JOIN tasks t ON t.id = f.taskId WHERE t.state = 'cancelled' AND f.taskId NOT IN (SELECT taskId FROM task_stops)",
           )
           .all() as { taskId: string }[]
       ).map((row) => row.taskId),
@@ -1528,8 +1530,12 @@ export class Assistant {
     const runs = stored.map((run, i) => ({
       id: run.id,
       status: runStatus(run.state),
-      // A stopped task runs no more, so its latest run, failed, is the one the stop ended.
-      ...(stop && run.state === "failed" && i === stored.length - 1
+      // Only a run in flight at the stop is the one it ended: one that had already failed keeps
+      // its own failure.
+      ...(stop &&
+      run.state === "failed" &&
+      i === stored.length - 1 &&
+      (run.finishedAt === null || run.finishedAt >= stop.stoppedAt)
         ? { stoppedAt: stop.stoppedAt }
         : {}),
       startedAt: run.createdAt,

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { type TestContext, test } from "node:test";
 import {
   assistantThreadResponseSchema,
+  assistantTodayResponseSchema,
   assistantWatchResponseSchema,
 } from "../server/contracts.js";
 import {
@@ -41,6 +42,7 @@ async function setup(
     },
     post: (path: string, body: Record<string, unknown>) =>
       client.post(`${api}${path}`, body),
+    get: (path: string) => client.get(`${api}${path}`),
     async watch(id: string) {
       return assistantWatchResponseSchema.parse(
         await (await client.get(`${api}/watches/${id}`)).json(),
@@ -411,4 +413,102 @@ test("a task owed an answer that no run carries yet stops, and the answer is nev
   await new Promise((resolve) => setTimeout(resolve, 100));
   assert.equal(s.f.runtime.turns, 1);
   assert.equal(s.count("runs", `taskId = '${task.taskId}'`), 1);
+});
+
+test("a stop with no run in flight marks no earlier failed run as stopped", async (t) => {
+  const s = await setup(t);
+  const task = await s.thread("Plan the commute");
+  s.f.runtime.ask(task.turn, { question: "Which train should I take?" });
+  s.f.runtime.reply(task.turn, "One question first.");
+  await untilTaskWorkSettles(s.f, task.taskId);
+  const open = (await s.readThread(task.threadId)).decisions[0]!;
+
+  // The run carrying the answer fails before dispatch, so the answer stays owed.
+  s.f.runtime.refuseNext = true;
+  const answered = await s.post(`/decisions/${open.id}/answer`, {
+    commandId: randomUUID(),
+    expectedRevision: open.revision,
+    answers: { answer: { optionIds: [], text: "The 9:15" } },
+  });
+  assert.equal(answered.status, 200);
+  await until(
+    () =>
+      s.count("runs", `taskId = '${task.taskId}' AND state = 'failed'`) === 1,
+  );
+  await untilTaskWorkSettles(s.f, task.taskId);
+
+  s.advance(minute);
+  const stopped = await s.stop(task.threadId, task.taskId);
+  assert.equal(stopped.status, 200);
+  const read = stopped.thread!.tasks[0]!;
+  assert.equal(read.status, "cancelled");
+  assert.equal(read.stoppedAt, start + minute);
+  assert.deepEqual(
+    read.runs.map((r) => [r.status, r.stoppedAt]),
+    [
+      ["done", undefined],
+      ["failed", undefined],
+    ],
+  );
+});
+
+test("a watch finding the operator stops keeps its earlier reply in Today's reading", async (t) => {
+  const s = await setup(t);
+  const home = await s.thread("Release notes home");
+  s.f.runtime.reply(home.turn, "Noted.");
+  await untilTaskWorkSettles(s.f, home.taskId);
+  const created = await s.post("/watches", {
+    commandId: randomUUID(),
+    homeThreadId: home.threadId,
+    instruction: "Check the mail for anything needing me",
+    intervalMinutes: 60,
+  });
+  assert.equal(created.status, 201);
+  const run = s.f.runtime.turns + 1;
+  s.advance(60 * minute);
+  s.f.service.watches.tick();
+  await until(() => s.f.runtime.turns === run);
+
+  const turn = run + 1;
+  const filed = s.f.runtime.fileFinding(run, {
+    subjects: ["https://insurer.example/policies/H-1001"],
+    event: "renewal-notice-2026",
+    change: "issued",
+    title: "Renew the home insurance",
+    brief: "The home policy renews on 1 January. Compare the quote.",
+  });
+  assert.equal(filed.success, true, filed.text);
+  await until(() => s.f.runtime.turns === turn);
+  const finding = s.f.db
+    .prepare(
+      "SELECT t.id AS taskId, t.threadId FROM runs r JOIN tasks t ON t.id = r.taskId WHERE r.turnId = ?",
+    )
+    .get(`fixture-turn-${turn}`) as { taskId: string; threadId: string };
+  s.f.runtime.ask(turn, { question: "Should I pay annually?" });
+  s.advance(1000);
+  s.f.runtime.reply(turn, "Renew at last year's price.");
+  await untilTaskWorkSettles(s.f, finding.taskId);
+
+  // The answer starts a later run on the finding's task, which the operator stops.
+  const open = (await s.readThread(finding.threadId)).decisions[0]!;
+  const later = s.f.runtime.turns + 1;
+  const answered = await s.post(`/decisions/${open.id}/answer`, {
+    commandId: randomUUID(),
+    expectedRevision: open.revision,
+    answers: { answer: { optionIds: [], text: "Yes" } },
+  });
+  assert.equal(answered.status, 200);
+  await until(() => s.f.runtime.turns === later);
+  assert.equal((await s.stop(finding.threadId, finding.taskId)).status, 200);
+  await untilTaskWorkSettles(s.f, finding.taskId);
+
+  const today = assistantTodayResponseSchema.parse(
+    await (await s.get("/today")).json(),
+  );
+  assert.deepEqual(
+    today.reading
+      .filter((r) => r.threadId === finding.threadId)
+      .map((r) => r.text),
+    ["Renew at last year's price."],
+  );
 });

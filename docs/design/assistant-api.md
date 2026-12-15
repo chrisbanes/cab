@@ -636,7 +636,7 @@ or running. The thread page shows a queued or running task's status with the tim
 latest run started (`Running · 1m 05s`), counting each second between reads, and reads the
 thread every 2 seconds while any task is queued or running.
 
-`POST /threads/{threadId}/tasks/{taskId}/stop` stops a task whose run is queued or running,
+`POST /threads/{threadId}/tasks/{taskId}/stop` stops an open task whose run is queued or running,
 that has no run yet, or that is owed an answer no run has carried yet. In one transaction the task closes as `cancelled`, cab records the
 stop (`stoppedAt`), and a watch occurrence's task records its occurrence as cancelled. After
 the commit cab ends the turn as best its runtime can: Claude's turn is aborted, and Codex is
@@ -644,7 +644,8 @@ sent `turn/interrupt` for the turn, once the turn has its id; a Codex turn that 
 10 seconds later is settled here. Stop ends a Codex turn, but a shell command Codex already
 started in it can keep running until it exits or the service stops; its output reaches no
 reply. A run stopped before its prompt was handed over never
-starts its turn. A stopped run reads `failed` with `stoppedAt`, never shown as a failure; it records no reply,
+starts its turn. The run in flight at the stop reads `failed` with `stoppedAt`; a run that had
+already failed on its own keeps plain `failed`. A stopped run is never shown as a failure; it records no reply,
 even if its turn completes afterwards, and is never a watch failure. Once stopped, the turn's
 `cab_ask_question` and `cab_create_task` calls are refused and write nothing. A stop and a
 run's completion race: whichever commits first wins, so a run that completed first keeps its
