@@ -49,7 +49,16 @@ export const configSchema = z
     network: z
       .object({
         allowedDomains: z
-          .array(z.string().regex(hostName, { error: "is not a host name" }))
+          .array(
+            z
+              .string()
+              // The WHATWG check refuses what a URL reads as another host, such as `0x7f.0x1`.
+              .refine(
+                (h) =>
+                  hostName.test(h) && URL.parse(`https://${h}`)?.hostname === h,
+                { error: "is not a host name" },
+              ),
+          )
           .max(100)
           .optional(),
       })
@@ -260,7 +269,7 @@ function refuseInvalidNetwork(dataDir: string): void {
     )
     .join("");
   throw new Error(
-    `config.json ${path}: ${typeof entry === "string" ? `${JSON.stringify(entry)} ${issue.message}` : issue.message}`,
+    `config.json ${path}: ${entry === null || ["string", "number", "boolean"].includes(typeof entry) ? `${JSON.stringify(entry)} ${issue.message}` : issue.message}`,
   );
 }
 

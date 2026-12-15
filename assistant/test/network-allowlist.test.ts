@@ -35,6 +35,9 @@ test("the allowlist takes exact lowercase host names and refuses anything else, 
     "a.com.",
     "-a.com",
     "a-.com",
+    "0x7f.0x1",
+    "127.0.0.0x1",
+    "0x7f.0x0.0x0.0x1",
     "",
   ]) {
     const parsed = configSchema.safeParse({
@@ -75,6 +78,10 @@ test("the service refuses to start on an invalid allowlist entry, naming it, and
     message:
       'config.json network.allowedDomains[1]: "https://x.com" is not a host name',
   });
+  await config({ network: { allowedDomains: [42] } });
+  await assert.rejects(AssistantService.open({ dataDir }), {
+    message: /^config\.json network\.allowedDomains\[0\]: 42 /,
+  });
   // The lock was never taken.
   acquire(join(dataDir, "service.lock")).close();
   for (const value of [
@@ -89,12 +96,10 @@ test("the service refuses to start on an invalid allowlist entry, naming it, and
 });
 
 async function startTask(f: Fixture, text: string) {
-  const turns = f.runtime.turns;
-  const { response } = await f.service.assistant.start(
+  await f.service.assistant.start(
     { commandId: randomUUID(), text },
     f.service.access(),
   );
-  return { taskId: response.thread.tasks[0]!.id, turns };
 }
 
 test("each turn gets the allowlist in force when it starts, and an invalid edit holds the task", async (t) => {
@@ -158,18 +163,29 @@ test("WebFetch reaches only a listed host, however the URL is written", async ()
     await decide({ url: "https://Fantasy.PremierLeague.com/" }),
     undefined,
   );
-  for (const input of [
+  for (const [index, input] of [
     { url: "https://example.com" },
     { url: `https://${fpl}.evil.com/` },
     { url: `https://evil.com/?u=${fpl}` },
     { url: `https://${fpl}@evil.com/` },
     { url: `ftp://${fpl}/` },
+    { url: `https://${fpl}./` },
+    { url: "https://127.0.0.1/" },
+    { url: "https://[::1]/" },
+    // A Cyrillic "а" in place of the Latin "a".
+    { url: "https://f\u0430ntasy.premierleague.com/" },
     { url: "not a url" },
+    // Input that throws as it is read.
+    {
+      get url(): string {
+        throw new Error("unreadable");
+      },
+    },
     { url: 42 },
     {},
     null,
-  ])
-    assert.equal(await decide(input), "deny", JSON.stringify(input));
+  ].entries())
+    assert.equal(await decide(input), "deny", `case ${index}`);
   assert.equal(
     await decide({ url: `https://${fpl}/` }, "WebFetch", webFetchHook([])),
     "deny",
@@ -259,7 +275,13 @@ test("a Claude turn offers WebFetch only for listed hosts, and never WebSearch",
     return configured;
   };
   const closed = await options([]);
-  assert.ok(!closed.tools?.toString().includes("Web"));
+  assert.ok(
+    Array.isArray(closed.tools) &&
+      !closed.tools.some((tool) => tool.startsWith("Web")),
+  );
+  assert.ok(closed.disallowedTools?.includes("WebFetch"));
+  assert.ok(closed.disallowedTools?.includes("WebSearch"));
+  assert.ok(!closed.hooks?.PreToolUse?.some((m) => m.matcher === "WebFetch"));
   assert.ok(!closed.allowedTools?.some((tool) => tool.startsWith("Web")));
   assert.deepEqual(closed.sandbox?.network?.allowedDomains, []);
 
@@ -271,7 +293,9 @@ test("a Claude turn offers WebFetch only for listed hosts, and never WebSearch",
   assert.ok(!open.disallowedTools?.includes("WebFetch"));
   assert.deepEqual(open.sandbox?.network?.allowedDomains, [fpl]);
   // The turn's PreToolUse hooks include the host check.
-  const hooks = open.hooks?.PreToolUse?.[0]?.hooks ?? [];
+  const matcher = open.hooks?.PreToolUse?.find((m) => m.matcher === "WebFetch");
+  assert.equal(matcher?.onFailure, "block");
+  const hooks = matcher?.hooks ?? [];
   const decisions = await Promise.all(
     hooks.map((hook) =>
       hook(

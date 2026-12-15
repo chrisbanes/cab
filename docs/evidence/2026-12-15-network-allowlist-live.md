@@ -14,12 +14,13 @@ sign-ins. Each check asked the agent to run the command or tool once and quote t
 The allowlist holds on both runtimes: Claude reaches a listed host through its sandbox and
 WebFetch and nothing else, and Codex stays offline whatever the list holds.
 
-**Not met here: the FPL gate running unmodified on cab**, tracked in
-[#2134](https://github.com/chrisbanes/cab/issues/2134). On Claude Code 2.1.346, through its
-sandbox proxy, the gate's Python `urllib` download of FPL's 1.8 MB response ended short of
-its `Content-Length` with `IncompleteRead` in 3 of 3 runs. From the same sandbox `curl`
-received the whole response in 2 of 2 runs and WebFetch received the whole response; outside
-the sandbox the unmodified script passed in 3 of 3 runs.
+**The FPL gate runs unmodified on cab with the updated skill.** On Claude Code 2.1.346,
+through its sandbox proxy, the earlier gate's Python `urllib` download of FPL's 1.8 MB
+response ended short of its `Content-Length` with `IncompleteRead` in 3 of 3 runs, while
+`curl` received the whole response in 2 of 2 runs and WebFetch received it whole; outside
+the sandbox that script passed in 3 of 3 runs. The skill's gate now downloads with `curl`
+([#2134](https://github.com/chrisbanes/cab/issues/2134)); with it, the gate passed in 3 of 3
+Claude watch runs.
 
 ## Checks
 
@@ -41,7 +42,9 @@ the sandbox the unmodified script passed in 3 of 3 runs.
 **WebFetch's place in the turn.** With the Agent tool in the turn, Claude Code 2.1.346 does
 not give WebFetch to the main agent: its init tool list drops `WebFetch` and its agents
 include `web-fetch`. The checks above fetched through that subagent, and its calls reached
-cab's hook.
+cab's hook. cab registers that hook with `onFailure: "block"`; through the SDK, Claude Code
+2.1.346 accepted the option and blocked a call whose PreToolUse hook threw
+(`blocking because onFailure is "block"`).
 
 **Settings that might widen the list.** Through the SDK with cab's options and
 `fantasy.premierleague.com` listed, `curl https://example.com/` was still refused (exit 56)
@@ -74,8 +77,14 @@ instruction's error path says.
 So the list lets the gate reach FPL, but on Claude Code 2.1.346 the gate's Python download
 through the sandbox proxy is cut short in 3 of 3 runs, while `curl` (2 of 2) and WebFetch
 receive the whole response and the script passes outside the sandbox (3 of 3). That is
-runtime behaviour, not cab's. The gate running unmodified on cab is not met here; #2134
-tracks it.
+runtime behaviour, not cab's.
+
+**With the updated gate.** The skill's gate was changed to download with
+`curl -fsS --max-time 25` (#2134). On a fresh data directory with `fantasy.premierleague.com`
+listed, three Claude watch runs (Claude Code 2.1.346), with the same instruction and the
+updated skill copied into the configured `wiki`, each replied `Quiet: no FPL deadline
+tomorrow (checked 38 gameweeks for 2026-12-15)` in 6–9 seconds, and each occurrence settled
+as quiet with no question or finding.
 
 ## Not covered
 

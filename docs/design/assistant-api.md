@@ -535,8 +535,11 @@ the service runs makes the whole configuration invalid, so runs wait until it is
 On Claude, sandboxed commands reach only the listed hosts, through Claude Code's sandbox
 proxy, and WebFetch is offered only when the list has a host. Where the turn has the Agent
 tool, Claude Code moves WebFetch into its `web-fetch` subagent, so the agent fetches through
-that subagent. cab's own hook refuses any WebFetch call, the subagent's included, whose URL
-is not `http` or `https` with a listed host, whatever the service user's settings allow.
+that subagent. WebFetch runs in the Claude Code process, with Anthropic's own domain check
+and summariser, not through the sandbox proxy, so cab's own hook is what holds it to the
+list: it refuses any WebFetch call, the subagent's included, whose URL is not `http` or
+`https` with a listed host, whatever the service user's settings allow, and a failure of the
+hook blocks the call.
 WebFetch reports a redirect to another host instead of following it. A
 `sandbox.network.allowedDomains` in the workspace's settings, or in settings passed with
 the turn, does not widen the list; one in the service user's own settings has not been

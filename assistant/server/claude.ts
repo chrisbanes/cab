@@ -212,15 +212,19 @@ export function webFetchHook(allowedDomains: readonly string[]): HookCallback {
       input.tool_name !== "WebFetch"
     )
       return {};
-    const url = (input.tool_input as { url?: unknown } | null)?.url;
-    // WHATWG parsing lowercases the host, as the fetch will read it.
-    const parsed = typeof url === "string" ? URL.parse(url) : null;
-    if (
-      parsed &&
-      (parsed.protocol === "https:" || parsed.protocol === "http:") &&
-      hosts.has(parsed.hostname)
-    )
-      return {};
+    try {
+      const url = (input.tool_input as { url?: unknown } | null)?.url;
+      // WHATWG parsing lowercases the host, as the fetch will read it.
+      const parsed = typeof url === "string" ? URL.parse(url) : null;
+      if (
+        parsed &&
+        (parsed.protocol === "https:" || parsed.protocol === "http:") &&
+        hosts.has(parsed.hostname)
+      )
+        return {};
+    } catch {
+      // Fails closed.
+    }
     return {
       hookSpecificOutput: {
         hookEventName: "PreToolUse",
@@ -405,9 +409,18 @@ export class ClaudeRuntime implements Runtime {
               {
                 hooks: [
                   fileAccessHook(input.workspace, base, grantedWiki(wiki)),
-                  webFetchHook(allowedDomains),
                 ],
               },
+              // WebFetch is offered only with a host listed; a hook that fails blocks the fetch.
+              ...(allowedDomains.length
+                ? [
+                    {
+                      matcher: "WebFetch",
+                      hooks: [webFetchHook(allowedDomains)],
+                      onFailure: "block" as const,
+                    },
+                  ]
+                : []),
             ],
           },
           mcpServers: {
