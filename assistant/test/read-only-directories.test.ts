@@ -252,6 +252,27 @@ test("a turn is granted only the configured directories still available, and non
   assert.equal(state, "failed");
 });
 
+test("a configured directory that has become a dangling link fails every turn before anything is sent", async (t) => {
+  const root = await directory(t, "cab-ro-dangling-");
+  const link = join(root, "skills");
+  await symlink(join(root, "missing"), link);
+  const f = await createFixture(t);
+  // An edit while the service runs: startup never saw it.
+  await f.configure({
+    agent: { runtime: "claude" },
+    readOnlyDirectories: [link],
+  });
+  const taskId = await startTask(f);
+  await untilTaskWorkSettles(f, taskId);
+  assert.equal(f.runtime.turns, 0);
+  const { state } = f.db
+    .prepare(
+      "SELECT state FROM runs WHERE taskId = ? ORDER BY createdAt DESC LIMIT 1",
+    )
+    .get(taskId) as { state: string };
+  assert.equal(state, "failed");
+});
+
 test("a turn whose Claude temporary base overlaps a configured directory fails before anything is sent", async (t) => {
   const skills = await directory(t, "cab-ro-skills-");
   const f = await createFixture(t, {
