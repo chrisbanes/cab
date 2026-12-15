@@ -11,6 +11,7 @@ import { CredentialStore } from "./credentials.js";
 import { openDatabase, schemaVersion } from "./db.js";
 import { AssistantHttp } from "./http.js";
 import { acquire, AssistantService } from "./service.js";
+import { serviceActions, serviceCommand } from "./service-install.js";
 
 const usage = `Usage: cab-assistant <command> [--data-dir DIR]
        cab-assistant --version
@@ -20,6 +21,9 @@ Commands:
   password                          Set the sign-in password, read from stdin
   credential issue --name NAME --scope read|read-write
   credential revoke --id ID
+  service install [--port N] [--origin URL] [--label LABEL]
+                                    Run serve as a macOS LaunchAgent from a staged copy
+  service status|upgrade|uninstall  Report it, move it to this package, or remove it
 
 The data directory defaults to ~/.cab-assistant. Its config.json names the agent:
   {"agent": {"runtime": "claude" | "codex", "model"?: "...", "instructions"?: "..."},
@@ -44,6 +48,7 @@ async function main(argv: string[]): Promise<number> {
       name: { type: "string" },
       scope: { type: "string" },
       id: { type: "string" },
+      label: { type: "string" },
       version: { type: "boolean" },
     },
   });
@@ -105,6 +110,25 @@ async function main(argv: string[]): Promise<number> {
     } finally {
       lock?.close();
     }
+  }
+  if (command === "service" && action && serviceActions.includes(action)) {
+    if (
+      action !== "install" &&
+      (values.label !== undefined ||
+        values.port !== undefined ||
+        values.origin !== undefined)
+    ) {
+      console.error(
+        "--label, --port and --origin apply to service install only: upgrade, status and uninstall read them from the installed plist",
+      );
+      return 2;
+    }
+    return serviceCommand(action, {
+      dataDir,
+      label: values.label,
+      port: values.port === undefined ? undefined : Number(values.port),
+      origin: values.origin,
+    });
   }
   if (command === "serve") {
     // The lock, then the port and sign-in, and only then recovery and runs: a serve that
