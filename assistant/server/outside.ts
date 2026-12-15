@@ -1,8 +1,12 @@
 import { randomUUID } from "node:crypto";
 import type { AssistantOutsideDecisionCreate } from "./contracts.js";
 import type { Database } from "./db.js";
-import { type QuestionForm, questionToolRefusal } from "./questions.js";
-import { formStrings } from "./redaction.js";
+import {
+  type Evidence,
+  type QuestionForm,
+  questionToolRefusal,
+} from "./questions.js";
+import { evidenceStrings, formStrings } from "./redaction.js";
 
 /** An outside decision's question as stored: a plain prompt, or a form. */
 export interface OutsideQuestion {
@@ -11,7 +15,9 @@ export interface OutsideQuestion {
   form: QuestionForm | null;
   /** Its headline, which titles the task and any new thread. */
   headline: string;
-  /** The asker's strings the secret check covers. */
+  /** What the asker checked, as given. */
+  evidence: Evidence;
+  /** The asker's strings the secret check covers, evidence included. */
   strings: string[];
 }
 
@@ -25,13 +31,15 @@ export function outsideQuestion(
   const { commandId: _c, threadId: _t, subject: _s, ...asked } = request;
   if (questionToolRefusal(asked)) return null;
   if (asked.preparationMinutes !== undefined && !asked.deadline) return null;
+  const evidence = asked.evidence ?? [];
   if ("form" in asked)
     return {
       kind: "form",
       prompt: null,
       form: asked.form,
       headline: asked.form.questions[0]!.label,
-      strings: formStrings(asked.form),
+      evidence,
+      strings: [...formStrings(asked.form), ...evidenceStrings(evidence)],
     };
   // A plain question with context is stored as a one-question form, as the ask tool does.
   if (asked.context) {
@@ -53,7 +61,8 @@ export function outsideQuestion(
       prompt: null,
       form,
       headline: asked.question,
-      strings: formStrings(form),
+      evidence,
+      strings: [...formStrings(form), ...evidenceStrings(evidence)],
     };
   }
   return {
@@ -61,7 +70,8 @@ export function outsideQuestion(
     prompt: asked.question,
     form: null,
     headline: asked.question,
-    strings: [asked.question],
+    evidence,
+    strings: [asked.question, ...evidenceStrings(evidence)],
   };
 }
 
@@ -120,7 +130,7 @@ export function insertOutsideDecision(
   ).run(runId, taskId, now, now);
   db.prepare(
     `INSERT INTO questions (id, taskId, runId, kind, prompt, form, request, requestItemId, withheld, status, answers, revision,
-      deliveredRunId, createdAt, deadline, preparationMs) VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, 0, 'open', NULL, 1, ?, ?, ?, ?)`,
+      deliveredRunId, createdAt, deadline, preparationMs, evidence) VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, 0, 'open', NULL, 1, ?, ?, ?, ?, ?)`,
   ).run(
     decisionId,
     taskId,
@@ -132,6 +142,7 @@ export function insertOutsideDecision(
     now,
     input.deadline === undefined ? null : Date.parse(input.deadline),
     (input.preparationMinutes ?? 0) * 60_000,
+    question.evidence.length ? JSON.stringify(question.evidence) : null,
   );
   return decisionId;
 }

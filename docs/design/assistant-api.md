@@ -43,7 +43,7 @@ and `/api/logout`.
 | `POST /decisions/{decisionId}/answer` | `{commandId, expectedRevision, answers}` | `200` with the decision |
 | `POST /decisions/{decisionId}/dismiss` | `{commandId, expectedRevision}` | `200` with the decision |
 | `POST /decisions/{decisionId}/snooze` | `{commandId, until}` | `200` with the decision |
-| `POST /decisions` | `{commandId, question, context?}` or `{commandId, form}`, with `deadline?`, `preparationMinutes?`, `threadId?`, `subject?`; bearer only | `201` with the outside decision; `200` with it on the same credential's replay |
+| `POST /decisions` | `{commandId, question, context?}` or `{commandId, form}`, with `evidence?`, `deadline?`, `preparationMinutes?`, `threadId?`, `subject?`; bearer only | `201` with the outside decision; `200` with it on the same credential's replay |
 | `GET /decisions/{decisionId}` | no query; bearer only | `200` with the decision, for the credential that asked it |
 | `POST /threads/{threadId}/archive` | `{commandId}` | `200` with the thread |
 | `POST /threads/{threadId}/restore` | `{commandId}` | `200` with the thread |
@@ -132,6 +132,7 @@ decision = {
   question,                           // the question as shown
   form,                               // the questions to answer: each description is evidence, each option's description its consequence
   answers,                            // the recorded answer, or null
+  evidence,                           // what the agent checked, see Evidence; [] when none or withheld
   createdAt, disposedAt,              // disposedAt: when it was answered, dismissed or withdrawn, when known
   snoozedUntil,                       // when its own snooze ends, or null when none is in force
   deadline, preparationMinutes,       // when it must be settled by (or null), and how long before it the operator needs
@@ -206,6 +207,26 @@ not sent again.
 Dismissal records the disposition only, with no answer or approval, and wakes no agent;
 dismissing a native question releases the waiting turn without an answer.
 
+## Evidence
+
+An agent passes what it checked before asking as `evidence` on `cab_ask_question` or
+`POST /decisions`: at most 8 items, each strict and one of
+
+```ts
+{ kind: "fact", label /* 1-120 */, value /* 1-500 */,
+  checkedAt? /* ISO 8601 with a UTC offset */, status? /* "ok" | "warn" | "fail" */ }
+{ kind: "source", label /* 1-120 */,
+  url? /* up to 2048, http: or https: only */, quote? /* 1-500 */ }
+```
+
+It is display text: cab fetches and previews nothing, and the web app shows it above the
+options, linking only http and https sources. A request with a field outside these limits is
+refused naming the field (`evidence.0.url`). Evidence is redacted as question text is: a
+configured secret value in it withholds an agent's decision whole (shown with `evidence: []`)
+and is `400 invalid-input` on `POST /decisions`, storing nothing. Stored evidence that no longer
+parses, or that holds a value excluded since, withholds the decision on read. A decision without
+evidence, or a native one, reads `evidence: []`.
+
 ## Outside decisions
 
 An agent cab does not run can ask the operator a decision
@@ -218,6 +239,7 @@ a browser session gets `403 forbidden`.
 {
   commandId,
   question, context?,                 // or form: as cab_ask_question takes them
+  evidence?,                          // what was checked, see Evidence
   deadline?, preparationMinutes?,     // preparationMinutes needs a deadline
   threadId?,                          // the thread to put it in
   subject?,                           // 1 to 200 characters, one line: groups this credential's decisions

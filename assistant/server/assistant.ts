@@ -58,12 +58,15 @@ import {
   outsideThread,
 } from "./outside.js";
 import {
+  type Evidence,
+  evidenceSchema,
   nativeQuestionAnswers,
   nativeQuestionForm,
   type QuestionAnswers,
   questionAnswersSchema,
   type QuestionForm,
   questionFormSchema,
+  refusalIssues,
   structuredQuestionSetSchema,
   validateQuestionAnswers,
 } from "./questions.js";
@@ -74,6 +77,7 @@ import {
 } from "./push.js";
 import {
   answerStrings,
+  evidenceStrings,
   formStrings,
   intact,
   sanitizeText,
@@ -128,6 +132,8 @@ interface QuestionRow {
   threadSnoozedUntil: number | null;
   deadline: number | null;
   preparationMs: number;
+  /** What the agent checked, as stored JSON; null when it gave none. */
+  evidence: string | null;
   /** The credential an agent outside cab asked it with, and that credential's name. */
   outsideCredentialId: string | null;
   outsideName: string | null;
@@ -136,7 +142,7 @@ interface QuestionRow {
 const questionSelect = `SELECT q.id, t.threadId, q.taskId, t.state AS taskState, q.kind, q.prompt,
     q.form, q.request, q.withheld, q.status, q.answers, q.revision, q.createdAt, q.answeredAt,
     q.dismissedAt, q.cancelledAt, q.snoozedUntil, th.snoozedUntil AS threadSnoozedUntil,
-    q.deadline, q.preparationMs, ot.credentialId AS outsideCredentialId, cr.name AS outsideName
+    q.deadline, q.preparationMs, q.evidence, ot.credentialId AS outsideCredentialId, cr.name AS outsideName
   FROM questions q JOIN tasks t ON t.id = q.taskId JOIN threads th ON th.id = t.threadId
   LEFT JOIN outside_tasks ot ON ot.taskId = q.taskId LEFT JOIN credentials cr ON cr.id = ot.credentialId`;
 
@@ -172,6 +178,7 @@ interface Shown {
   source: "plain" | "form" | "native";
   form: QuestionForm | null;
   answers: QuestionAnswers | null;
+  evidence: Evidence;
 }
 
 /** What a decision command's receipt records: its decision and the question revision it applied to. */
@@ -1529,7 +1536,10 @@ export class Assistant {
     access: AssistantAccess,
     authorized: () => void,
   ): Promise<{ created: boolean; response: AssistantDecisionResponse }> {
-    const request = assistantOutsideDecisionCreateSchema.parse(input);
+    const parsed = assistantOutsideDecisionCreateSchema.safeParse(input);
+    if (!parsed.success)
+      throw new z.ZodError(refusalIssues(parsed.error.issues));
+    const request = parsed.data;
     const question = outsideQuestion(request);
     if (!question) throw new ApiError(400, "invalid-input");
     // Exclusions are the installation's: the decision has no task yet to name.
@@ -1783,11 +1793,17 @@ export class Assistant {
     row: QuestionRow,
     excluded: readonly string[] | undefined,
   ): Shown {
-    const withheld = { source: row.kind, form: null, answers: null };
+    const withheld = {
+      source: row.kind,
+      form: null,
+      answers: null,
+      evidence: [],
+    };
     // It held a secret when it was captured, whatever the exclusions are now.
     if (row.withheld) return withheld;
     let form: QuestionForm;
     let answers: QuestionAnswers | null;
+    let evidence: Evidence;
     try {
       form =
         row.kind === "plain"
@@ -1803,6 +1819,10 @@ export class Assistant {
         row.answers === null
           ? null
           : questionAnswersSchema.parse(JSON.parse(row.answers));
+      evidence =
+        row.evidence === null
+          ? []
+          : evidenceSchema.parse(JSON.parse(row.evidence));
     } catch {
       // An agent's question too large to show as a form, or an unreadable stored answer:
       // withheld, never a failed read.
@@ -1810,8 +1830,11 @@ export class Assistant {
     }
     // A plain question is its prompt; its form's own label and id are cab's.
     const asked = row.kind === "plain" ? [row.prompt ?? ""] : formStrings(form);
-    return intact([...asked, ...answerStrings(answers)], excluded)
-      ? { source: row.kind, form, answers }
+    return intact(
+      [...asked, ...evidenceStrings(evidence), ...answerStrings(answers)],
+      excluded,
+    )
+      ? { source: row.kind, form, answers, evidence }
       : withheld;
   }
 }
@@ -1837,6 +1860,7 @@ function decision(
       (row.kind === "plain" ? first?.description : first?.label) ?? null,
     form: shown.form,
     answers: shown.form && shown.answers,
+    evidence: shown.evidence,
     createdAt: row.createdAt,
     disposedAt:
       status === "answered"

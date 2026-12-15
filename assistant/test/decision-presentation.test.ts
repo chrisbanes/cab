@@ -8,6 +8,8 @@ import {
   settledAnnouncement,
   settledElsewhereNote,
   snoozeChoices,
+  evidenceStatusLabels,
+  webLink,
 } from "../web/src/decision-presentation.js";
 import type { QuestionForm } from "../server/questions.js";
 import { choiceForm } from "./fixtures.js";
@@ -24,6 +26,7 @@ const decision = (
   question: "Choose the guide's audience",
   form: choiceForm,
   answers: null,
+  evidence: [],
   createdAt: 1_000,
   disposedAt: 2_000,
   snoozedUntil: null,
@@ -144,4 +147,26 @@ test("only a lone single-choice question with one recommended option has a recom
     } as QuestionForm,
   ])
     assert.equal(recommendedAnswer(ineligible), null);
+});
+
+test("a fact's status is worded in text, and only http and https sources link", () => {
+  assert.deepEqual(evidenceStatusLabels, {
+    ok: "OK",
+    warn: "Warning",
+    fail: "Failed",
+  });
+  assert.equal(
+    webLink("https://example.com/a?b=1"),
+    "https://example.com/a?b=1",
+  );
+  assert.equal(webLink("http://example.com"), "http://example.com");
+  for (const url of [
+    "javascript:alert(1)",
+    "JavaScript:alert(1)",
+    "data:text/html,hi",
+    "/relative",
+    "",
+    undefined,
+  ])
+    assert.equal(webLink(url), null, String(url));
 });

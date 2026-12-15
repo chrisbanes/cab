@@ -532,3 +532,126 @@ test("a restart never runs an outside task, and keeps its answer", async (t) => 
     Array(2).fill({ state: "done", dispatchedAt: null }),
   );
 });
+
+const evidence = [
+  {
+    kind: "fact",
+    label: "Unit tests",
+    value: "All 40 pass",
+    status: "ok",
+    checkedAt: "2026-12-15T09:00:00+00:00",
+  },
+  { kind: "fact", label: "Lint", value: "3 errors", status: "fail" },
+  {
+    kind: "source",
+    label: "Release notes",
+    url: "https://example.com/notes",
+    quote: "Ships on Thursday.",
+  },
+];
+
+test("an outside decision's evidence is stored, and read back by the credential, Today and its thread", async (t) => {
+  const { outside, operator } = await started(t);
+  const decision = await asked(outside, {
+    question: "Ship the release?",
+    evidence,
+  });
+  assert.deepEqual(decision.evidence, evidence);
+  const read = assistantDecisionResponseSchema.parse(
+    await (await outside.get(`${api}/decisions/${decision.id}`)).json(),
+  ).decision;
+  assert.deepEqual(read.evidence, evidence);
+  const today = assistantTodayResponseSchema.parse(
+    await (await operator.get(`${api}/today`)).json(),
+  );
+  assert.deepEqual(today.decisions[0]!.evidence, evidence);
+  const thread = assistantThreadResponseSchema.parse(
+    await (await operator.get(`${api}/threads/${decision.threadId}`)).json(),
+  ).thread;
+  assert.deepEqual(thread.decisions[0]!.evidence, evidence);
+  assert.deepEqual(
+    (await asked(outside, { question: "Ship it tomorrow?" })).evidence,
+    [],
+  );
+});
+
+test("outside evidence the ask tool refuses is a 400 naming the field, and stores nothing", async (t) => {
+  const { fixture, outside } = await started(t);
+  const fact = { kind: "fact", label: "Tests", value: "pass" };
+  for (const [bad, field] of [
+    [
+      [{ kind: "source", label: "x", url: "javascript:alert(1)" }],
+      "evidence.url",
+    ],
+    [
+      [{ kind: "source", label: "x", url: "data:text/html,hi" }],
+      "evidence.url",
+    ],
+    [
+      [{ kind: "source", label: "x", quote: "q".repeat(501) }],
+      "evidence.quote",
+    ],
+    [Array.from({ length: 9 }, () => fact), "evidence"],
+    [[{ kind: "link", label: "x" }], "evidence.kind"],
+    [[{ ...fact, extra: true }], "evidence"],
+  ] as const) {
+    const refused = await errorOf(
+      await outside.post(`${api}/decisions`, {
+        commandId: randomUUID(),
+        question: "Ship it?",
+        evidence: bad,
+      }),
+    );
+    assert.equal(refused.status, 400);
+    assert.ok(
+      (
+        refused.body as { error: { fieldPaths: string[] } }
+      ).error.fieldPaths.includes(field),
+      `${field} in ${JSON.stringify(refused.body)}`,
+    );
+  }
+  assert.equal(
+    fixture.db.prepare("SELECT COUNT(*) AS n FROM questions").get()!.n,
+    0,
+  );
+});
+
+test("a secret in outside evidence is a 400 and stores nothing, and one excluded later withholds its evidence", async (t) => {
+  const { fixture, outside, operator } = await started(t);
+  await fixture.secret("hunter2-private");
+  const refused = await outside.post(`${api}/decisions`, {
+    commandId: randomUUID(),
+    question: "Ship it?",
+    evidence: [
+      { kind: "fact", label: "Key", value: "rotated to hunter2-private" },
+    ],
+  });
+  assert.equal(refused.status, 400);
+  assert.equal(
+    fixture.db.prepare("SELECT COUNT(*) AS n FROM questions").get()!.n,
+    0,
+  );
+  await fixture.secret("unrelated");
+  const decision = await asked(outside, {
+    question: "Ship it?",
+    evidence: [
+      { kind: "fact", label: "Key", value: "rotated to hunter2-private" },
+    ],
+  });
+  assert.equal(decision.evidence.length, 1);
+  await fixture.secret("hunter2-private");
+  const bodies = [
+    await (await outside.get(`${api}/decisions/${decision.id}`)).text(),
+    await (await operator.get(`${api}/today`)).text(),
+    await (await operator.get(`${api}/threads/${decision.threadId}`)).text(),
+  ];
+  for (const body of bodies) {
+    assert.ok(!body.includes("hunter2-private"));
+    assert.ok(!body.includes("rotated"));
+  }
+  assert.deepEqual(
+    assistantDecisionResponseSchema.parse(JSON.parse(bodies[0]!)).decision
+      .evidence,
+    [],
+  );
+});

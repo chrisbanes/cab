@@ -225,15 +225,79 @@ const deadlineFields = {
   deadline: deadlineSchema.optional(),
   preparationMinutes: preparationMinutesSchema.optional(),
 };
+
+/**
+ * What an agent checked before asking: a fact with an optional status and check time, or a source
+ * with an optional http(s) link and quote. Display text only; cab fetches nothing.
+ */
+export const evidenceSchema = z
+  .array(
+    z.discriminatedUnion("kind", [
+      z
+        .object({
+          kind: z.literal("fact"),
+          label: z.string().min(1).max(120),
+          value: z.string().min(1).max(500),
+          checkedAt: z.iso.datetime({ offset: true }).optional(),
+          status: z.enum(["ok", "warn", "fail"]).optional(),
+        })
+        .strict(),
+      z
+        .object({
+          kind: z.literal("source"),
+          label: z.string().min(1).max(120),
+          url: z
+            .string()
+            .max(2048)
+            .refine(isWebUrl, "A source link must be an http: or https: URL")
+            .optional(),
+          quote: z.string().min(1).max(500).optional(),
+        })
+        .strict(),
+    ]),
+  )
+  .max(8);
+export type Evidence = z.infer<typeof evidenceSchema>;
+/**
+ * A failed parse's issues with each union's own, from the branch nearest to matching, so a
+ * refusal names the field to fix (`evidence.0.url`) rather than only `Invalid input`.
+ */
+export function refusalIssues(issues: z.core.$ZodIssue[]): z.core.$ZodIssue[] {
+  return issues.flatMap((issue) => {
+    if (issue.code !== "invalid_union" || !issue.errors.length) return [issue];
+    const nearest = issue.errors.reduce((best, branch) =>
+      branch.length < best.length ? branch : best,
+    );
+    return refusalIssues(
+      nearest.map((inner) => ({
+        ...inner,
+        path: [...issue.path, ...inner.path],
+      })),
+    );
+  });
+}
+function isWebUrl(value: string): boolean {
+  try {
+    const { protocol } = new URL(value);
+    return protocol === "http:" || protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+const evidenceField = { evidence: evidenceSchema.optional() };
 export const questionToolArgumentsSchema = z.union([
   z
     .object({
       question: z.string().min(1).max(16000),
       context: z.string().min(1).max(16000).optional(),
       ...deadlineFields,
+      ...evidenceField,
     })
     .strict(),
-  z.object({ form: questionFormSchema, ...deadlineFields }).strict(),
+  z
+    .object({ form: questionFormSchema, ...deadlineFields, ...evidenceField })
+    .strict(),
 ]);
 
 /** `cab_set_deadline`: moves or clears (`deadline: null`) the deadline of one of the task's open decisions. */

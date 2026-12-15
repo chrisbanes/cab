@@ -297,6 +297,38 @@
   background: var(--overlay);
 }
 
+.decision-checks {
+  display: grid;
+  gap: var(--space-8);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+
+.decision-check-label {
+  font-weight: 600;
+}
+
+.decision-checks blockquote {
+  margin: var(--space-8) 0 0;
+  padding-left: var(--space-8);
+  border-left: 2px solid var(--line-strong);
+  white-space: pre-wrap;
+}
+
+.decision-checks [data-status="ok"] .decision-check-status {
+  color: var(--ok);
+}
+
+.decision-checks [data-status="warn"] .decision-check-status {
+  color: var(--attn);
+}
+
+.decision-checks [data-status="fail"] .decision-check-status {
+  color: var(--risk);
+}
+
 .decision-deadline {
   margin: 0;
 }

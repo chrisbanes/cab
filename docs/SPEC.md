@@ -3656,10 +3656,13 @@ surface the question in the attention inbox and task detail.
 
 Direct agents to structured forms, one question per decision with options and a
 recommended option, for decisions with known alternatives; plain questions are for
-open-ended input. The `cab_ask_question` description also advises agents to say
-what they checked and how recently before the options, and to word each option label
-as the action it takes; this is guidance only, and no question is refused for
-lacking either. Each question and approval leads with a request headline: one
+open-ended input. The `cab_ask_question` description also advises agents to pass
+what they checked as `evidence` (facts with a status and check time, sources with a
+link and quote) rather than prose only, and to word each option label as the action
+it takes; this is guidance only, and no question is refused for lacking either.
+Evidence is display text: at most 8 items, links limited to http and https, and cab
+fetches nothing. It is redacted like question text; a decision whose evidence holds
+an excluded value is withheld whole. Each question and approval leads with a request headline: one
 plain-language line stating the decision. `cab_ask_question` refuses a form question
 label or plain question longer than 120 characters and an option label longer than
 80 characters. It also refuses any of these that contains a line break, a UUID, a SHA

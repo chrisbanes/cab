@@ -302,6 +302,8 @@ export const migrations: readonly string[] = [
   CREATE INDEX outside_tasks_subject ON outside_tasks(credentialId, subject);`,
   // Why a watch run reported its check could not be made (cab_report_check_failed); null unless it did.
   `ALTER TABLE watch_occurrences ADD COLUMN checkFailure TEXT;`,
+  // What the agent checked before asking (JSON array, validated on read); null when it gave none.
+  `ALTER TABLE questions ADD COLUMN evidence TEXT;`,
 ];
 
 /** The newest schema this build writes. */

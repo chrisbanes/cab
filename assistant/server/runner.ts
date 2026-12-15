@@ -17,6 +17,7 @@ import {
   questionFormSchema,
   questionToolArgumentsSchema,
   questionToolRefusal,
+  refusalIssues,
   setDeadlineToolArgumentsSchema,
   type StructuredQuestionAnswers,
   structuredQuestionSetSchema,
@@ -31,6 +32,7 @@ import {
   secretRefusal,
 } from "./origins.js";
 import {
+  evidenceStrings,
   formStrings,
   intact,
   nativeStrings,
@@ -548,7 +550,9 @@ export class Runner {
         if (!parsed.success)
           return {
             success: false,
-            text: `Request refused. ${parsed.error.issues.map((i) => `${i.path.join(".") || "arguments"}: ${i.message}`).join("; ")}`,
+            text: `Request refused. ${refusalIssues(parsed.error.issues)
+              .map((i) => `${i.path.join(".") || "arguments"}: ${i.message}`)
+              .join("; ")}`,
           };
         const refusal = questionToolRefusal(parsed.data);
         if (refusal) return { success: false, text: refusal };
@@ -587,9 +591,15 @@ export class Runner {
             request: null,
             // Fail closed: a question holding a secret, or captured without exclusions, is withheld.
             withheld: !intact(
-              form ? formStrings(form) : [prompt ?? ""],
+              [
+                ...(form ? formStrings(form) : [prompt ?? ""]),
+                ...evidenceStrings(args.evidence ?? []),
+              ],
               capturing(),
             ),
+            evidence: args.evidence?.length
+              ? JSON.stringify(args.evidence)
+              : null,
             ...(args.deadline
               ? {
                   deadline: Date.parse(args.deadline),
@@ -841,6 +851,7 @@ export class Runner {
       request: string | null;
       requestItemId?: string;
       withheld: boolean;
+      evidence?: string | null;
       deadline?: number;
       preparationMs?: number;
     },
@@ -848,7 +859,7 @@ export class Runner {
     const id = randomUUID();
     this.db
       .prepare(
-        "INSERT INTO questions (id, taskId, runId, kind, prompt, form, request, requestItemId, withheld, status, answers, revision, deliveredRunId, createdAt, deadline, preparationMs) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', NULL, 1, NULL, ?, ?, ?)",
+        "INSERT INTO questions (id, taskId, runId, kind, prompt, form, request, requestItemId, withheld, status, answers, revision, deliveredRunId, createdAt, deadline, preparationMs, evidence) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', NULL, 1, NULL, ?, ?, ?, ?)",
       )
       .run(
         id,
@@ -863,6 +874,7 @@ export class Runner {
         this.now(),
         question.deadline ?? null,
         question.preparationMs ?? 0,
+        question.evidence ?? null,
       );
     return id;
   }

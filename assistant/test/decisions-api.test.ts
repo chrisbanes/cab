@@ -1088,3 +1088,179 @@ test("a string over the display bound is not intact, and one at it is", () => {
   assert.equal(intact(["x".repeat(16000)], []), true);
   assert.equal(intact(["x".repeat(16001)], []), false);
 });
+
+const checked = [
+  {
+    kind: "fact",
+    label: "Unit tests",
+    value: "All 40 pass",
+    status: "ok",
+    checkedAt: "2026-12-15T09:00:00+00:00",
+  },
+  { kind: "fact", label: "Coverage", value: "81 percent", status: "warn" },
+  { kind: "fact", label: "Lint", value: "3 errors", status: "fail" },
+  {
+    kind: "source",
+    label: "Release notes",
+    url: "https://example.com/notes",
+    quote: "Ships on Thursday.",
+  },
+];
+
+/** A thread whose agent's first turn is running, for asking in. */
+async function runningTurn({ fixture, client }: Setup) {
+  const opened = assistantThreadResponseSchema.parse(
+    await (
+      await client.post(`${api}/threads`, {
+        commandId: randomUUID(),
+        text: "Ship it",
+      })
+    ).json(),
+  ).thread;
+  await until(() => fixture.runtime.turns === 1);
+  return opened;
+}
+
+const evidenceBodies = (setup: Setup, threadId: string) =>
+  Promise.all(
+    [`${api}/today`, `${api}/inbox`, `${api}/threads/${threadId}`].map(
+      async (path) => (await setup.client.get(path)).text(),
+    ),
+  );
+
+test("evidence an agent attaches is refused naming the field, and a refused ask stores nothing", async (t) => {
+  const setup = await started(t);
+  await runningTurn(setup);
+  const ask = (evidence: unknown, extra: Record<string, unknown> = {}) =>
+    setup.fixture.runtime.ask(1, {
+      question: "Ship it?",
+      evidence,
+      ...extra,
+    });
+  const fact = { kind: "fact", label: "Tests", value: "pass" };
+  for (const [evidence, field] of [
+    [
+      [{ kind: "source", label: "x", url: "javascript:alert(1)" }],
+      "evidence.0.url",
+    ],
+    [
+      [{ kind: "source", label: "x", url: "data:text/html,hi" }],
+      "evidence.0.url",
+    ],
+    [[{ kind: "source", label: "x", url: "/relative" }], "evidence.0.url"],
+    [
+      [{ kind: "source", label: "x", quote: "q".repeat(501) }],
+      "evidence.0.quote",
+    ],
+    [Array.from({ length: 9 }, () => fact), "evidence"],
+    [[{ kind: "link", label: "x" }], "evidence.0.kind"],
+    [[{ ...fact, extra: true }], "evidence.0"],
+    [[{ ...fact, status: "great" }], "evidence.0.status"],
+    [[{ ...fact, checkedAt: "yesterday" }], "evidence.0.checkedAt"],
+  ] as const) {
+    const result = await ask(evidence);
+    assert.equal(result.success, false, JSON.stringify(evidence));
+    assert.match(result.text, new RegExp(`${field.replaceAll(".", "\\.")}:`));
+    assert.match(result.text, /^Request refused\./);
+  }
+  assert.equal(
+    setup.fixture.db.prepare("SELECT COUNT(*) AS n FROM questions").get()!.n,
+    0,
+  );
+});
+
+test("evidence reads back whole on the thread, Today and the Inbox, and a decision without it reads none", async (t) => {
+  const setup = await started(t);
+  const { client, fixture } = setup;
+  const opened = await runningTurn(setup);
+  assert.equal(
+    (
+      await fixture.runtime.ask(1, {
+        question: "Ship it?",
+        evidence: checked,
+      })
+    ).success,
+    true,
+  );
+  assert.equal(
+    (await fixture.runtime.ask(1, { question: "Ship it tomorrow?" })).success,
+    true,
+  );
+  // A row from before the migration has a NULL column, as one without evidence does.
+  assert.equal(
+    fixture.db
+      .prepare("SELECT COUNT(*) AS n FROM questions WHERE evidence IS NULL")
+      .get()!.n,
+    1,
+  );
+  const shown = (decisions: AssistantDecision[]) =>
+    decisions.map((d) => [d.question, d.evidence]);
+  const expected = [
+    ["Ship it?", checked],
+    ["Ship it tomorrow?", []],
+  ];
+  assert.deepEqual(
+    shown((await read.thread(client, opened.id)).decisions),
+    expected,
+  );
+  assert.deepEqual(shown((await read.today(client)).decisions), expected);
+});
+
+test("a decision withheld for a secret in its evidence shows no evidence anywhere", async (t) => {
+  const secret = "vault code 7731-alpha-quartz";
+  const withSecret = [
+    ...checked,
+    { kind: "fact", label: "Key", value: `rotated to ${secret}` },
+  ];
+  const strings = ["Unit tests", "Release notes", "Ships on Thursday."];
+  const assertWithheld = async (setup: Setup, threadId: string) => {
+    for (const body of await evidenceBodies(setup, threadId)) {
+      assert.ok(!body.includes(secret));
+      for (const s of strings) assert.ok(!body.includes(s), s);
+    }
+    const decision = (await read.thread(setup.client, threadId)).decisions[0]!;
+    assert.deepEqual(
+      [decision.question, decision.form, decision.evidence],
+      [null, null, []],
+    );
+  };
+  // Captured holding the secret.
+  const captured = await started(t);
+  await captured.fixture.secret(secret);
+  const first = await runningTurn(captured);
+  assert.equal(
+    (
+      await captured.fixture.runtime.ask(1, {
+        question: "Ship it?",
+        evidence: withSecret,
+      })
+    ).success,
+    true,
+  );
+  await assertWithheld(captured, first.id);
+  // Passing at capture, then excluded.
+  const later = await started(t);
+  const second = await runningTurn(later);
+  await later.fixture.runtime.ask(1, {
+    question: "Ship it?",
+    evidence: withSecret,
+  });
+  assert.equal(
+    (await read.thread(later.client, second.id)).decisions[0]!.evidence.length,
+    5,
+  );
+  await later.fixture.secret(secret);
+  await assertWithheld(later, second.id);
+  // Stored evidence that does not parse is withheld, never shown.
+  const planted = await started(t);
+  const third = await runningTurn(planted);
+  await planted.fixture.runtime.ask(1, {
+    question: "Ship it?",
+    evidence: checked,
+  });
+  planted.fixture.db
+    .prepare("UPDATE questions SET evidence = ?")
+    .run(JSON.stringify([{ kind: "source", label: "x", url: "javascript:1" }]));
+  const decision = (await read.thread(planted.client, third.id)).decisions[0]!;
+  assert.deepEqual([decision.question, decision.evidence], [null, []]);
+});

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import {
+  evidenceSchema,
   questionAnswersSchema,
   questionFormSchema,
   questionToolArgumentsSchema,
@@ -98,6 +99,8 @@ export const assistantDecisionSchema = z
     question: z.string().min(1).max(assistantTextLimit).nullable(),
     form: questionFormSchema.nullable(),
     answers: questionAnswersSchema.nullable(),
+    /** What the agent checked before asking; empty when it gave none or the decision is withheld. */
+    evidence: evidenceSchema,
     createdAt: timestamp,
     disposedAt: timestamp.nullable(),
     /** When the decision's own snooze ends; null when it has none in force. */

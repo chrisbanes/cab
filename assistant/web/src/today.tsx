@@ -9,6 +9,7 @@ import {
 } from "react";
 import {
   canSupplyCustomText,
+  type Evidence,
   type QuestionAnswers,
   type QuestionForm,
 } from "../../server/questions.js";
@@ -23,12 +24,14 @@ import { randomUUID } from "./browser-crypto.js";
 import { Button, ResourceStatus, StatusBadge } from "./components.js";
 import {
   deadlineNote,
+  evidenceStatusLabels,
   outsideNote,
   recommendedAnswer,
   settledAnnouncement,
   settledElsewhereNote,
   snoozeChoices,
   statusLabels,
+  webLink,
 } from "./decision-presentation.js";
 import { answerSummary } from "./question-response-state.js";
 import { useResource } from "./resource.js";
@@ -225,6 +228,55 @@ export function SnoozeMenu({
         ))}
       </div>
     </details>
+  );
+}
+
+/** What the agent checked: React text only, with a link just for an http(s) source. */
+function EvidenceList({ evidence }: { evidence: Evidence }) {
+  if (!evidence.length) return null;
+  return (
+    <ul className="decision-checks" aria-label="Evidence">
+      {evidence.map((item, index) => {
+        if (item.kind === "fact")
+          return (
+            // biome-ignore lint/suspicious/noArrayIndexKey: a fixed list of text the agent may repeat.
+            <li key={index} data-status={item.status}>
+              <span className="decision-check-label">{item.label}</span>{" "}
+              <span>{item.value}</span>
+              {item.status && (
+                <>
+                  {" "}
+                  <strong className="decision-check-status">
+                    {evidenceStatusLabels[item.status]}
+                  </strong>
+                </>
+              )}
+              {item.checkedAt && (
+                <>
+                  {" "}
+                  <time className="muted" dateTime={item.checkedAt}>
+                    checked {shownTime(Date.parse(item.checkedAt))}
+                  </time>
+                </>
+              )}
+            </li>
+          );
+        const href = webLink(item.url);
+        return (
+          // biome-ignore lint/suspicious/noArrayIndexKey: a fixed list of text the agent may repeat.
+          <li key={index}>
+            {href ? (
+              <a href={href} target="_blank" rel="noopener noreferrer">
+                {item.label}
+              </a>
+            ) : (
+              <span className="decision-check-label">{item.label}</span>
+            )}
+            {item.quote && <blockquote>{item.quote}</blockquote>}
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 
@@ -439,6 +491,7 @@ export function DecisionCard({
           Snoozed until {shownTime(decision.snoozedUntil)}
         </p>
       )}
+      <EvidenceList evidence={decision.evidence} />
       {decision.form && (
         <form
           id={formId}
