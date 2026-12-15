@@ -397,6 +397,7 @@ export class CodexRuntime implements Runtime {
         sandboxPolicy: {
           type: "workspaceWrite",
           writableRoots: [input.workspace],
+          // Off whatever `allowedDomains` lists: Codex can only open every domain, not some.
           networkAccess: false,
           excludeSlashTmp: true,
           excludeTmpdirEnvVar: true,
@@ -499,6 +500,9 @@ export class CodexRuntime implements Runtime {
         "sandbox_mode=workspace-write",
         "-c",
         "features.multi_agent=false",
+        // Search results and queries would cross the network outside any list cab keeps.
+        "-c",
+        "web_search=disabled",
       ],
       { stdio: "pipe", env: process.env },
     );

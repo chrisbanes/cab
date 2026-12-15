@@ -61,6 +61,8 @@ export interface RunnerOptions {
   runtime: (name: Agent["runtime"]) => Runtime;
   /** The configured wiki directory, or undefined when none is configured. */
   wiki: () => string | undefined;
+  /** The hosts a turn may reach; empty for none. */
+  allowedDomains: () => readonly string[];
   now?: () => number;
   /** A decision's deadline was set or moved: its attention needs evaluating. */
   deadlineChanged?: () => void;
@@ -384,6 +386,7 @@ export class Runner {
             }),
           agent,
           env,
+          allowedDomains: this.options.allowedDomains(),
           signal: controller.signal,
         },
         {

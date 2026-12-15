@@ -302,6 +302,18 @@ test("Claude reads the wiki as an extra directory with edits and sandboxed write
       disallowedTools: denied,
       sandbox: sandbox({ allowWrite: ["/data/ws", "/tmp/ens-1"] }),
     });
+  // A listed host opens WebFetch and sandboxed commands to it alone; WebSearch stays off.
+  const fpl = "fantasy.premierleague.com";
+  assert.deepEqual(
+    permissionOptions("/data/ws", "/tmp/ens-1", undefined, [fpl]),
+    {
+      disallowedTools: denied.filter((tool) => tool !== "WebFetch"),
+      sandbox: {
+        ...sandbox({ allowWrite: ["/data/ws", "/tmp/ens-1"] }),
+        network: { allowedDomains: [fpl] },
+      },
+    },
+  );
 
   const fake = await fakeCodex(
     t,
