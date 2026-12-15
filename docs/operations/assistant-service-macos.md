@@ -18,7 +18,8 @@ published to the npm registry yet, so install it from a tarball: in a checkout, 
 A source checkout itself is refused: it holds development dependencies and can change
 under the service. Every command takes `--data-dir DIR` (default
 `~/.cab-assistant`) and acts only on the service installed for that directory. Run every
-service command with the same data-directory path the install used. Through a different
+service command with the same absolute data-directory path you installed with, spelled the
+same way (keep any symbolic link in it). Through a different
 path to the same directory (a symbolic link, or the real path behind one), a command may
 refuse the job or act on it under the other path, so don't rely on either.
 
@@ -40,7 +41,10 @@ cab-assistant service uninstall
   directory's `service.lock` is held. A failed install is undone (the job unloaded, its
   plists and staged copy removed) and prints the service's error output; if the job
   cannot be confirmed stopped, install keeps its plist and staged copy, writes
-  `service/last-failure.txt`, and `uninstall` cleans up. `--origin` is the public origin
+  `service/last-failure.txt`, and `uninstall` cleans up. Undo removes the job, both
+  plists and the staged copy, but not database changes: if the new build migrated the
+  database before failing, its snapshot is in `snapshots/`, and going back to an older
+  build needs the restore in [Storage](../design/assistant-api.md#storage). `--origin` is the public origin
   when served behind an HTTPS proxy; it defaults to `http://127.0.0.1:<port>`, and
   install refuses an origin `serve` would refuse. These options apply to install only: the other
   commands read them from the installed plist. To change them, uninstall and install
