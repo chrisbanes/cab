@@ -215,7 +215,7 @@
   gap: var(--space-8);
 }
 
-/* The answer's undo window: its notice and Undo, empty (and unseen) outside the window. */
+/* The answer's undo window: its notice and Undo; outside the window the live region stays in the tree, hidden visually only. */
 .undo-notice {
   display: flex;
   align-items: center;
@@ -224,7 +224,11 @@
 }
 
 .undo-notice:empty {
-  display: none;
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
 }
 
 /* Keys need a keyboard: phones don't show their caption. */

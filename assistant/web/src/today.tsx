@@ -358,13 +358,13 @@ export function DecisionCard({
   const retrying = unconfirmed?.action;
   // Only an untouched recommended choice is answered in one step, after the undo window.
   const recommended = open ? recommendedAnswer(decision.form) : null;
-  const quick =
+  const onRecommended =
     recommended !== null &&
     !retrying &&
     answers[recommended.questionId]?.text === "" &&
     answers[recommended.questionId]?.optionIds.join() === recommended.optionId;
   const answerRecommended = () => {
-    if (!quick || settling) return;
+    if (!onRecommended || settling) return;
     // The controls disable for the window; keep focus on the card rather than lose it.
     card.current?.focus();
     undo.start(() => void send("answered"));
@@ -381,7 +381,8 @@ export function DecisionCard({
       tabIndex={-1}
       aria-labelledby={headingId}
       aria-keyshortcuts={
-        keys ? (quick ? "J K Enter" : "J K") : quick ? "Enter" : undefined
+        [keys && "J K", onRecommended && "Enter"].filter(Boolean).join(" ") ||
+        undefined
       }
       onKeyDown={(event) => {
         if (event.key === "Escape" && undo.pending) undoAnswer();
@@ -446,7 +447,7 @@ export function DecisionCard({
           onSubmit={(event) => {
             event.preventDefault();
             if (!open || settling || retrying === "dismissed") return;
-            if (quick) answerRecommended();
+            if (onRecommended) answerRecommended();
             else void send("answered");
           }}
           onKeyDown={(event) => {
@@ -455,7 +456,7 @@ export function DecisionCard({
             const target = event.target as HTMLInputElement;
             if (
               event.key === "Enter" &&
-              target.type?.match(/^(radio|checkbox)$/)
+              (target.type === "radio" || target.type === "checkbox")
             ) {
               event.preventDefault();
               answerRecommended();
@@ -512,12 +513,12 @@ export function DecisionCard({
                 form={formId}
                 disabled={settling}
                 aria-label={
-                  quick ? `Answer with ${recommended.label}` : undefined
+                  onRecommended ? `Answer with ${recommended.label}` : undefined
                 }
               >
                 {retrying
                   ? "Retry answer"
-                  : quick
+                  : onRecommended
                     ? recommended.label
                     : "Answer"}
               </Button>
@@ -702,7 +703,8 @@ export function focusAfterLeaving(
 
 /**
  * J and K move focus to the next and previous decision card of the Decisions section. They act
- * only for focus inside it, never in a text field or an open menu, and with no Ctrl, Alt or Meta held.
+ * only for focus inside it, never in an editable field, dialog or open menu, and with no Ctrl,
+ * Alt or Meta held. From inside a card, K first returns to that card.
  */
 function moveBetweenDecisions(event: KeyboardEvent<HTMLElement>) {
   const key = event.key.toLowerCase();
@@ -713,7 +715,7 @@ function moveBetweenDecisions(event: KeyboardEvent<HTMLElement>) {
     event.altKey ||
     event.metaKey ||
     target.closest(
-      "textarea, select, details[open], input:not([type=radio]):not([type=checkbox])",
+      "textarea, select, dialog, [role=dialog], [contenteditable], details[open], input:not([type=radio]):not([type=checkbox])",
     )
   )
     return;
@@ -723,10 +725,13 @@ function moveBetweenDecisions(event: KeyboardEvent<HTMLElement>) {
     ),
   ];
   const at = cards.findIndex((card) => card.contains(target));
+  const inside = at >= 0 && cards[at] !== target;
   const next =
     key === "j"
       ? cards[at < 0 ? 0 : at + 1]
-      : cards[at < 0 ? cards.length - 1 : at - 1];
+      : inside
+        ? cards[at]
+        : cards[at < 0 ? cards.length - 1 : at - 1];
   if (!next) return;
   event.preventDefault();
   next.focus();

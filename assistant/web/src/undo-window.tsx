@@ -31,8 +31,9 @@ export function useUndoWindow(delayMs = 5000) {
 }
 
 /**
- * The window's notice with its Undo button. The polite live region is always present, empty
- * while `text` is null, so assistive technology announces the text when it appears.
+ * The window's notice with its Undo button. The polite live region is always rendered and kept
+ * in the accessibility tree, empty while `text` is null (the caller hides it visually), so
+ * assistive technology announces the text when it appears.
  */
 export function UndoNotice({
   text,

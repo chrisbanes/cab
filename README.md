@@ -54,9 +54,10 @@ other developers.
   root task) and misfiled tasks can be moved to another thread with links left behind.
 - **Today and independent decisions.** Agents ask structured form or plain questions via
   `cab_ask_question` (or native runtime questions) and set or move deadlines with
-  `cab_set_deadline`. Each decision is answered, dismissed, or snoozed on its own. A
-  decision with one recommended option is answered with it by one key (Enter, or its
-  labelled button) after a 5-second Undo, and J and K move between decisions.
+  `cab_set_deadline`. Each decision is answered, dismissed, or snoozed on its own. In Today
+  and the thread view, a decision with one recommended option is answered with it by one
+  key (Enter, or its labelled button) after a 5-second Undo; in Today, J and K move
+  between decisions.
 - **Time-sensitive alerts.** Opt-in RFC 8291/8292 Web Push sends one content-free alert
   per newly at-risk decision, deep-linking straight to that decision. Qualified on the
   host browser; iPhone delivery is pending qualification

@@ -697,6 +697,9 @@ function answersSent(page: Page) {
   return sent;
 }
 
+const isUndoFocused = (page: Page) =>
+  page.evaluate(() => document.activeElement?.textContent === "Undo");
+
 const recorded = (f: Fixture, id: string) =>
   f.db
     .prepare("SELECT status, answers FROM questions WHERE id = ?")
@@ -721,6 +724,10 @@ test("Enter answers a decision with its recommended option after an undo window,
 
   // J and K move between the cards, and stop at the ends.
   await one.focus();
+  // From a control inside a card, K goes to that card first.
+  await one.getByLabel("Hold off").focus();
+  await page.keyboard.press("k");
+  assert.equal(await focusedId(page), `decision-${first}`);
   await page.keyboard.press("j");
   assert.equal(await focusedId(page), `decision-${second}`);
   await page.keyboard.press("j");
@@ -752,8 +759,8 @@ test("Enter answers a decision with its recommended option after an undo window,
     first: { optionIds: ["merge"], text: "" },
   });
 
-  // The last one, from its button.
-  await two.getByRole("button", { name: "Merge it" }).click();
+  // The last one by keyboard too: focus is already on its card.
+  await page.keyboard.press("Enter");
   await two.getByText("Answering Merge it…").waitFor();
   assert.equal(await focusedId(page), `decision-${second}`);
   await until(async () => (await focusedId(page)) === "today-decisions", 8000);
@@ -775,9 +782,13 @@ test("Undo or Escape in the window sends nothing and leaves the decision open on
   for (const cancel of ["Undo", "Escape"]) {
     await page.keyboard.press("Enter");
     await card.getByText("Answering Merge it…").waitFor();
-    if (cancel === "Undo")
-      await card.getByRole("button", { name: "Undo" }).click();
-    else await page.keyboard.press("Escape");
+    if (cancel === "Undo") {
+      // Undo is on the tab order past the card's disabled controls.
+      for (let i = 0; i < 4 && !(await isUndoFocused(page)); i++)
+        await page.keyboard.press("Tab");
+      assert.equal(await isUndoFocused(page), true);
+      await page.keyboard.press("Enter");
+    } else await page.keyboard.press("Escape");
     await card.getByText("Answering Merge it…").waitFor({ state: "detached" });
     assert.equal(await focusedId(page), `decision-${id}`);
     assert.equal(await card.getByLabel("Hold off").isEnabled(), true);
@@ -788,8 +799,8 @@ test("Undo or Escape in the window sends nothing and leaves the decision open on
   assert.equal(recorded(f, id).status, "open");
   assert.equal(await card.getAttribute("data-status"), "open");
 
-  // Leaving the page during a window sends nothing either.
-  await page.keyboard.press("Enter");
+  // Leaving the page during a window started from the button sends nothing either.
+  await card.getByRole("button", { name: "Merge it" }).click();
   await card.getByText("Answering Merge it…").waitFor();
   await page.getByRole("link", { name: "Threads" }).click();
   await page.waitForTimeout(5500);
