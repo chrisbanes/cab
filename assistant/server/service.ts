@@ -1,4 +1,4 @@
-import { readFileSync, statSync } from "node:fs";
+import { accessSync, constants, readFileSync, statSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -263,7 +263,7 @@ export class AssistantService {
  * Throws, naming the entry, when config.json parses but its `network` or `readOnlyDirectories`
  * is invalid: the service does not start on a list it would not apply. A read-only directory is
  * refused when its real path is missing, not a directory, one a permission rule would read as a
- * pattern, or overlapping the data directory. Other invalid config only holds runs.
+ * pattern, overlapping the data directory, or unreadable. Other invalid config only holds runs.
  */
 function refuseInvalidConfig(dataDir: string): void {
   let json: unknown;
@@ -312,6 +312,11 @@ function readOnlyProblem(dir: string, dataDir: string): string | undefined {
   }
   if (!literalPath(real)) return "is not a literal path";
   if (wikiOverlaps(real, [dataDir])) return "overlaps the data directory";
+  try {
+    accessSync(real, constants.R_OK | constants.X_OK);
+  } catch {
+    return "cannot be read";
+  }
   return undefined;
 }
 

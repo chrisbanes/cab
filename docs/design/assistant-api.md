@@ -481,9 +481,9 @@ Known limit: looks and their receipts are kept, and never pruned.
 
 ## Context
 
-Every run may consult its own thread and, besides it, only the configured wiki and
-the threads linked to its thread. A fresh request uses only its own thread and the
-wiki.
+Every run may consult its own thread and, besides it, only the configured wiki, the
+configured read-only directories and the threads linked to its thread. A fresh request uses
+only its own thread, the wiki and the read-only directories.
 
 **Watch runs.** A watch occurrence's run gets its home thread (its earlier messages,
 quoted as for a follow-up), the wiki as for any run, the home thread's live `thread` links
@@ -608,15 +608,18 @@ These are the runtimes' controls, not a cab sandbox.
 
 **Read-only directories.** `readOnlyDirectories` in `config.json` lists absolute
 directories every run may read in place and never change, at most 20, such as a skills
-directory. With the list missing or empty, runs get nothing beyond the wiki, as before. The
-service resolves each entry to its real path at startup and refuses to start, naming the
-entry, when it does not exist, is not a directory, is not absolute, holds a character a
-permission rule reads as a pattern (as for the wiki), or overlaps the data directory
-(`config.json readOnlyDirectories[0]: "/x/skills" does not exist`); `serve` exits 1. An
-edit while the service runs applies from the next run without a restart: an invalid one
-makes the whole configuration invalid, so runs wait until it is fixed. Each run resolves
-each entry again by its real path and grants only those still readable directories; one
-removed or replaced since startup is not granted. A run whose workspace or Claude's
+directory. With the list missing or empty, runs get nothing beyond the wiki. The service
+resolves each entry to its real path at startup and refuses to start, naming the entry,
+when it does not exist, is not a directory, cannot be read, is not absolute, holds a
+character a permission rule reads as a pattern (as for the wiki), or overlaps the data
+directory (`config.json readOnlyDirectories[0]: "/x/skills" does not exist`); `serve` exits
+1. An edit while the service runs applies from the next run without a restart. An edit the
+schema refuses, such as a relative path, makes the whole configuration invalid, so runs wait
+until it is fixed; an entry that is well formed but unusable is simply not granted. cab keeps
+nothing from startup: each run resolves each entry again and grants the directory it resolves
+to then, so a directory replaced, or a link re-pointed, since startup is granted at its new
+target. An entry that no longer resolves to a readable directory, holds a pattern character
+or overlaps the data directory is not granted. A run whose workspace or Claude's
 temporary base overlaps a configured directory fails before anything is sent. Claude gets
 each granted directory as the wiki: an additional directory by its real path, its Edit and
 Write tools denied there, its sandboxed commands denied writes there, and cab's file-access

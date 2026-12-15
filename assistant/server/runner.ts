@@ -391,7 +391,7 @@ export class Runner {
               this.db
                 .prepare("UPDATE runs SET prompt = ? WHERE id = ?")
                 .run(text, runId);
-              // A directory gone or changed since startup is not granted.
+              // Resolved again now: what no longer resolves to a usable directory is not granted.
               const readOnly = this.options
                 .readOnlyDirectories()
                 .map((dir) => wikiState(dir, [this.options.dataDir]))

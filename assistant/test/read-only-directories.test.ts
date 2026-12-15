@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import {
+  chmod,
   mkdir,
   mkdtemp,
   readdir,
@@ -251,6 +252,36 @@ test("a turn is granted only the configured directories still available, and non
   assert.equal(state, "failed");
 });
 
+test("a turn whose Claude temporary base overlaps a configured directory fails before anything is sent", async (t) => {
+  const skills = await directory(t, "cab-ro-skills-");
+  const f = await createFixture(t, {
+    agent: { runtime: "claude" },
+    readOnlyDirectories: [skills],
+  });
+  const runTurn = f.runtime.runTurn.bind(f.runtime);
+  // As ClaudeRuntime hands over its prompt: the base is among the turn's writable directories.
+  f.runtime.runTurn = (input, hooks) =>
+    runTurn(
+      {
+        ...input,
+        prompt: (writable) => input.prompt([...writable, join(skills, "base")]),
+      },
+      hooks,
+    );
+  const taskId = await startTask(f);
+  await untilTaskWorkSettles(f, taskId);
+  assert.equal(f.runtime.turns, 0);
+  const { state, dispatchedAt } = f.db
+    .prepare(
+      "SELECT state, dispatchedAt FROM runs WHERE taskId = ? ORDER BY createdAt DESC LIMIT 1",
+    )
+    .get(taskId) as { state: string; dispatchedAt: number | null };
+  assert.deepEqual(
+    { state, dispatchedAt },
+    { state: "failed", dispatchedAt: null },
+  );
+});
+
 test("a Codex turn writes only its workspace whatever read-only directories it is given", async (t) => {
   const fake = await fakeCodex(
     t,
@@ -291,6 +322,9 @@ test("the service refuses to start on a read-only directory it could not grant, 
   const file = join(root, "file.md");
   const glob = join(root, "a[b]");
   const inside = join(dataDir, "inside");
+  const unreadable = join(root, "unreadable");
+  await mkdir(unreadable);
+  await chmod(unreadable, 0);
   await mkdir(valid);
   await mkdir(glob);
   await mkdir(inside);
@@ -306,6 +340,10 @@ test("the service refuses to start on a read-only directory it could not grant, 
     ["relative/skills", "is not an absolute path"],
     [glob, "is not a literal path"],
     [inside, "overlaps the data directory"],
+    // Root reads any directory, so it gets no refusal.
+    ...(process.getuid?.() === 0
+      ? []
+      : ([[unreadable, "cannot be read"]] as const)),
     [root.replace(/\/[^/]+$/, ""), "overlaps the data directory"],
   ] as const) {
     await config([valid, dir]);

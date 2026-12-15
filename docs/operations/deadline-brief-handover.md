@@ -35,14 +35,14 @@ resume at 09:00 and a manual log.
   access: Claude turns run with an empty sandbox domain allowlist and without WebFetch
   (`assistant/server/claude.ts:36-42`, `:128`), and Codex turns with `networkAccess: false`
   (`assistant/server/codex.ts:241`).
-- **The skill is read where it lives** (#2129): operator-configured read-only directories
-  let the run read the shared `fpl-deadline-brief` skill and gate script that OpenBot's
-  routine uses. Today Claude's file tools read only the turn's workspace, its temporary base
-  and the configured `wiki` (`assistant/server/claude.ts:136-180`).
+- **The skill is read where it lives** (#2129): `readOnlyDirectories` in `config.json` lets
+  the run read the shared `fpl-deadline-brief` skill and gate script that OpenBot's routine
+  uses, in place and never changed (`assistant/server/claude.ts` `permissionOptions` and
+  `fileAccessHook`).
 
-The qualification ran on two workarounds that end when #2128 and #2129 land: an
-operator-fetched FPL snapshot and a copy of the skill in the configured wiki. Neither is
-part of the shadow, the switch or a rollback.
+The qualification ran on two workarounds that #2128 and #2129 replace: an operator-fetched
+FPL snapshot and a copy of the skill in the configured wiki. Neither is part of the shadow,
+the switch or a rollback.
 
 ### Snapshot before an upgrade
 

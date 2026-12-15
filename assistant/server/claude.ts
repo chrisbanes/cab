@@ -118,8 +118,9 @@ const granted = (readOnly: readonly string[]) => readOnly.filter(literalPath);
  * temporary base. The file tools are confined by `fileAccessHook`; each read-only directory
  * (the wiki or a configured one) is also kept read-only by its Edit and Write deny rules and the
  * sandbox's denyWrite, and is added as a working directory to name it as one to read. A path a
- * rule would read as a pattern is not granted at all. Sandboxed commands reach only `allowedDomains`; with any listed, WebFetch is
- * offered for them alone (`webFetchHook` enforces it). WebSearch is never offered.
+ * rule would read as a pattern is not granted at all. Sandboxed commands reach only
+ * `allowedDomains`; with any listed, WebFetch is offered for them alone (`webFetchHook`
+ * enforces it). WebSearch is never offered.
  */
 export function permissionOptions(
   workspace: string,
