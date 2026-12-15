@@ -481,7 +481,9 @@ export class Assistant {
     authorized: () => void,
   ): Promise<AssistantThreadResponse> {
     const request = assistantThreadCommandSchema.parse(input);
-    const applied = this.receipted(
+    // Only a stop that closed the task interrupts: a turn of a task closed otherwise keeps going.
+    let stopped = false;
+    this.receipted(
       request.commandId,
       { threadId, taskId, action: "stop", request },
       authorized,
@@ -514,10 +516,11 @@ export class Assistant {
             "UPDATE watch_occurrences SET cancelledAt = ? WHERE taskId = ? AND cancelledAt IS NULL",
           )
           .run(now, taskId);
+        stopped = true;
         return { stopped: taskId };
       },
     );
-    if (applied)
+    if (stopped)
       try {
         this.runner.interrupt(taskId);
       } catch {

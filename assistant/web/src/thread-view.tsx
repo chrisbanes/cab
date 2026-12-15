@@ -41,9 +41,14 @@ const statusLabels: Record<
 
 type Task = AssistantThread["tasks"][number];
 
-/** Whether the task's work is queued or running, so it can be stopped. */
+/**
+ * Whether the task's work is queued or running, so it can be stopped: a turn waiting on a
+ * native question reads `waiting` but its run is still running.
+ */
 const inFlight = (task: Task) =>
-  task.status === "queued" || task.status === "running";
+  task.status === "queued" ||
+  task.status === "running" ||
+  (task.status === "waiting" && task.runs.at(-1)?.status === "running");
 
 /** A task's status as shown: a stop reads Stopped, never a failure; work in flight, how long. */
 function shownStatus(task: Task, now: number) {

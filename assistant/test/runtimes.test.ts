@@ -1125,3 +1125,29 @@ test("a stopped Codex turn that never ends settles failed after the grace period
   assert.equal(await outcome, "failed");
   await until(() => fake.received().some((m) => m.method === "turn/interrupt"));
 });
+
+test("a Codex turn stopped while turn/start is answering is interrupted once its id is known", async (t) => {
+  const { fake, runtime, input } = await codex(
+    t,
+    `on("turn/start", (m) => setTimeout(() => send({ id: m.id, result: { turn: { id: "turn-1" } } }), 300));
+on("turn/interrupt", (m) => {
+  send({ id: m.id, result: {} });
+  send({ method: "turn/completed", params: { threadId: "thread-1", turn: { id: "turn-1", status: "interrupted" } } });
+});`,
+  );
+  const stop = new AbortController();
+  const outcome = runtime.runTurn(
+    { ...input, signal: stop.signal },
+    recordingHooks().hooks,
+  );
+  await until(() => fake.received().some((m) => m.method === "turn/start"));
+  stop.abort();
+  assert.equal(await outcome, "failed");
+  assert.deepEqual(
+    fake
+      .received()
+      .filter((m) => m.method === "turn/interrupt")
+      .map((m) => m.params),
+    [{ threadId: "thread-1", turnId: "turn-1" }],
+  );
+});

@@ -17,13 +17,23 @@ const minute = 60_000;
 const start = Date.parse("2026-12-14T09:00:00Z");
 
 /** A signed-in client on a service whose clock the test drives. */
-async function setup(t: TestContext) {
+async function setup(
+  t: TestContext,
+  config: Parameters<typeof createFixture>[1] = {
+    agent: { runtime: "claude" },
+  },
+) {
   let now = start;
-  const f = await createFixture(t, { agent: { runtime: "claude" } }, () => now);
-  const client = await sessionClient(await f.startWeb());
+  const f = await createFixture(t, config, () => now);
+  let client = await sessionClient(await f.startWeb());
   const s = {
     f,
     now: () => now,
+    /** Restarts the service, as recovery after a crash or upgrade does. */
+    async restart() {
+      await f.reopen();
+      client = await sessionClient(await f.startWeb());
+    },
     advance: (ms: number) => {
       now += ms;
     },
@@ -272,4 +282,84 @@ test("a stopped watch occurrence reads cancelled with a stopped attempt, never a
     .prepare("SELECT cancelledAt FROM watch_occurrences WHERE taskId = ?")
     .get(occurrence.taskId)?.cancelledAt;
   assert.equal(cancelledAt, start + 61 * minute);
+});
+
+test("a task with no run yet stops before any turn starts, and none starts after a restart", async (t) => {
+  // No agent configured: the task waits with no run.
+  const s = await setup(t, {});
+  const response = await s.post("/threads", {
+    commandId: randomUUID(),
+    text: "Sort the photos",
+  });
+  const { thread } = assistantThreadResponseSchema.parse(await response.json());
+  const taskId = thread.tasks[0]!.id;
+  assert.equal(thread.tasks[0]!.runs.length, 0);
+
+  const stopped = await s.stop(thread.id, taskId);
+  assert.equal(stopped.status, 200);
+  assert.equal(stopped.thread!.tasks[0]!.status, "cancelled");
+  assert.equal(stopped.thread!.tasks[0]!.stoppedAt, start);
+
+  // An agent configured afterwards and a restart's recovery start nothing for it.
+  await s.f.configure({ agent: { runtime: "claude" } });
+  await s.restart();
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  assert.equal(s.f.runtime.turns, 0);
+  assert.equal(s.count("runs"), 0);
+});
+
+test("a stop releases the turn's waiting native question without an answer", async (t) => {
+  const s = await setup(t);
+  s.f.runtime.holdInterrupts = true;
+  const task = await s.thread("Pick the seats");
+  const native = s.f.runtime.native(task.turn, [
+    {
+      id: "seat",
+      header: "Seat",
+      question: "Window or aisle?",
+      isOther: false,
+      isSecret: false as const,
+      options: [{ label: "Window", description: "Sit by the window" }],
+    },
+  ]);
+  await until(() => s.count("questions") === 1);
+
+  assert.equal((await s.stop(task.threadId, task.taskId)).status, 200);
+  assert.ok((await native) instanceof Error);
+  const thread = await s.readThread(task.threadId);
+  assert.equal(thread.decisions[0]!.status, "withdrawn");
+});
+
+test("stopping a task a watch cancelled while its turn runs changes nothing and keeps its reply", async (t) => {
+  const s = await setup(t);
+  const home = await s.thread("Release notes home");
+  s.f.runtime.reply(home.turn, "Noted.");
+  await untilTaskWorkSettles(s.f, home.taskId);
+  const created = await s.post("/watches", {
+    commandId: randomUUID(),
+    homeThreadId: home.threadId,
+    instruction: "Check the release status",
+    intervalMinutes: 60,
+  });
+  const { watch } = assistantWatchResponseSchema.parse(await created.json());
+  const turn = s.f.runtime.turns + 1;
+  s.advance(60 * minute);
+  s.f.service.watches.tick();
+  await until(() => s.f.runtime.turns === turn);
+  const occurrence = (await s.watch(watch.id)).occurrences[0]!;
+  const cancelled = await s.post(
+    `/watches/${watch.id}/occurrences/${occurrence.id}/cancel`,
+    { commandId: randomUUID() },
+  );
+  assert.equal(cancelled.status, 200);
+
+  const stopped = await s.stop(home.threadId, occurrence.taskId);
+  assert.equal(stopped.status, 200);
+  assert.equal(s.f.runtime.turn(turn).interrupted, false);
+  assert.equal(s.count("task_stops"), 0);
+
+  // The turn goes on and its reply is recorded, as for any cancelled occurrence.
+  s.f.runtime.reply(turn, "Release 1.2 is out.");
+  await untilTaskWorkSettles(s.f, occurrence.taskId);
+  assert.equal(s.agentMessages(occurrence.taskId), 1);
 });
