@@ -392,7 +392,8 @@ export type Withheld = "redaction-unavailable" | "too-large";
  * first message that cannot be included ends the quote, so what is quoted is always the most
  * recent part, with a count of the older messages left out. When nothing can be quoted the line
  * says why, and so does `withheld`. A run's own thread is quoted the same way without a
- * lifetime, up to the message `before` (a sequence) that started the run's task.
+ * lifetime, up to the message `before` (a sequence) that started the run's task. A message of
+ * a task the operator stopped is quoted with `stoppedByOperator: true`.
  */
 export function quotedLink(
   db: Database,
@@ -418,11 +419,14 @@ export function quotedLink(
     .get(targetThreadId, before) as { total: number };
   const stored = db
     .prepare(
-      "SELECT author, text FROM messages WHERE threadId = ? AND sequence < ? ORDER BY sequence DESC",
+      `SELECT m.author, m.text, s.taskId IS NOT NULL AS stopped FROM messages m
+       LEFT JOIN task_stops s ON s.taskId = m.taskId
+       WHERE m.threadId = ? AND m.sequence < ? ORDER BY m.sequence DESC`,
     )
     .iterate(targetThreadId, before) as Iterable<{
     author: string;
     text: string;
+    stopped: number;
   }>;
   // Exact: the line is its envelope (with the omitted count it would carry) plus its encoded
   // items, comma-separated, inside the envelope's empty array.
@@ -430,12 +434,16 @@ export function quotedLink(
     Buffer.byteLength(
       encode({ ...head, messagesNewestFirst: [], omittedOlderMessages }),
     );
-  const messagesNewestFirst: { author: string; text: string }[] = [];
+  const messagesNewestFirst: object[] = [];
   let items = 0;
   for (const message of stored) {
     const text = sanitizeText(message.text, excluded);
     if (text === undefined) break;
-    const shown = { author: message.author, text };
+    const shown = {
+      author: message.author,
+      text,
+      ...(message.stopped ? { stoppedByOperator: true } : {}),
+    };
     const next =
       items +
       Buffer.byteLength(encode(shown)) +
@@ -497,6 +505,7 @@ export const contextRules = [
   "Only the context listed in this run is available.",
   "Context from an earlier run that is no longer listed here was removed: do not use it, even if it is still in this session.",
   "Use only each listed thread's quote in this run, and ignore any earlier version of it from previous runs, including content now withheld.",
+  "A quoted message marked stoppedByOperator belongs to a task the operator stopped: its request is not pending work, so do not resume, retry or redo it unless this request asks for it.",
 ] as const;
 
 /**
