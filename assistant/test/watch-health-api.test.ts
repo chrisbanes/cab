@@ -302,3 +302,109 @@ test("a watch's quiet streak counts newest quiet runs that raised and created no
     quietStreak: 1,
   });
 });
+
+test("a watch run's reported usage is stored when the run ends, done or failed, shown per attempt and summed per window", async (t) => {
+  const s = await setup(t);
+  const { watchId } = await s.create();
+  const storedUsage = (taskId: string) =>
+    (
+      s.f.db.prepare("SELECT usage FROM runs WHERE taskId = ?").get(taskId) as {
+        usage: string | null;
+      }
+    ).usage;
+
+  // Twenty days before the rest: in the 30-day window only. The latest report is the run's.
+  const old = await s.occur(watchId);
+  s.f.runtime.usage(old.turn, { inputTokens: 1, outputTokens: 1 });
+  s.f.runtime.usage(old.turn, {
+    inputTokens: 1000,
+    outputTokens: 200,
+    cachedInputTokens: 600,
+    costUsd: 0.5,
+  });
+  // Nothing is stored before the run ends, so a crash leaves no partial usage.
+  assert.equal(storedUsage(old.taskId), null);
+  s.f.runtime.reply(old.turn, "All fine.");
+  await untilTaskWorkSettles(s.f, old.taskId);
+  s.advance(20 * day);
+
+  // A failed run keeps what it reported.
+  const failed = await s.occur(watchId);
+  s.f.runtime.usage(failed.turn, { inputTokens: 300, outputTokens: 50 });
+  s.f.runtime.complete(failed.turn, "failed");
+  await untilTaskWorkSettles(s.f, failed.taskId);
+  const silent = await s.quiet(watchId);
+
+  const watch = await s.watch(watchId);
+  const usageOf = (id: string) =>
+    watch.occurrences.find((o) => o.id === id)!.attempts.map((a) => a.usage);
+  assert.deepEqual(usageOf(old.id), [
+    {
+      inputTokens: 1000,
+      outputTokens: 200,
+      cachedInputTokens: 600,
+      costUsd: 0.5,
+    },
+  ]);
+  assert.deepEqual(usageOf(failed.id), [
+    { inputTokens: 300, outputTokens: 50 },
+  ]);
+  assert.deepEqual(usageOf(silent.id), [undefined]);
+  // Cache and cost are summed only from the runs that reported them.
+  assert.deepEqual(
+    watch.health.windows.map((w) => w.usage),
+    [
+      { inputTokens: 300, outputTokens: 50 },
+      {
+        inputTokens: 1300,
+        outputTokens: 250,
+        cachedInputTokens: 600,
+        costUsd: 0.5,
+      },
+    ],
+  );
+  assert.deepEqual((await s.listed(watchId)).health, watch.health);
+
+  // A stored value that does not parse reads as absent, in the attempt and the windows.
+  s.f.db
+    .prepare("UPDATE runs SET usage = ? WHERE taskId = ?")
+    .run('{"inputTokens":-1,"outputTokens":2}', failed.taskId);
+  s.f.db
+    .prepare("UPDATE runs SET usage = ? WHERE taskId = ?")
+    .run("not json", old.taskId);
+  const unreadable = await s.watch(watchId);
+  assert.deepEqual(
+    unreadable.occurrences
+      .filter((o) => o.id === failed.id || o.id === old.id)
+      .flatMap((o) => o.attempts.map((a) => a.usage)),
+    [undefined, undefined],
+  );
+  assert.deepEqual(
+    unreadable.health.windows.map((w) => w.usage),
+    [undefined, undefined],
+  );
+});
+
+test("a watch run a crash interrupted fails at the next start with no usage", async (t) => {
+  const s = await setup(t);
+  const { watchId } = await s.create();
+  const o = await s.occur(watchId);
+  s.f.runtime.usage(o.turn, { inputTokens: 10, outputTokens: 2 });
+  await s.f.reopen({ recover: false });
+  // As a crash leaves it: still running, with nothing recorded at its end.
+  s.f.db
+    .prepare(
+      "UPDATE runs SET state = 'running', finishedAt = NULL, usage = NULL WHERE taskId = ?",
+    )
+    .run(o.taskId);
+  s.f.service.start();
+  await untilTaskWorkSettles(s.f, o.taskId);
+  assert.deepEqual(
+    {
+      ...s.f.db
+        .prepare("SELECT state, usage FROM runs WHERE taskId = ?")
+        .get(o.taskId),
+    },
+    { state: "failed", usage: null },
+  );
+});

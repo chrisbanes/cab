@@ -32,6 +32,7 @@ import {
 import {
   type Agent,
   agentSchema,
+  type RunUsage,
   type Runtime,
   type TurnHooks,
   type TurnItem,
@@ -303,6 +304,8 @@ export class Runner {
       .prepare("UPDATE runs SET state = 'running' WHERE id = ?")
       .run(runId);
     let outcome: TurnOutcome = "failed";
+    // The latest the runtime reported, written only with the state that ends the run.
+    let usage: RunUsage | undefined;
     const env = this.options.secrets();
     try {
       // A task keeps the agent its session started on; the configured one is for new tasks.
@@ -345,7 +348,12 @@ export class Runner {
           agent,
           env,
         },
-        this.hooks(runId, taskId, agent, Object.values(env)),
+        {
+          ...this.hooks(runId, taskId, agent, Object.values(env)),
+          usage: (report) => {
+            usage = report;
+          },
+        },
       );
     } catch {
       outcome = "failed";
@@ -355,9 +363,14 @@ export class Runner {
     transaction(this.db, () => {
       this.db
         .prepare(
-          "UPDATE runs SET state = ?, finishedAt = ? WHERE id = ? AND state = 'running'",
+          "UPDATE runs SET state = ?, finishedAt = ?, usage = ? WHERE id = ? AND state = 'running'",
         )
-        .run(outcome === "completed" ? "done" : "failed", this.now(), runId);
+        .run(
+          outcome === "completed" ? "done" : "failed",
+          this.now(),
+          usage ? JSON.stringify(usage) : null,
+          runId,
+        );
       if (outcome === "completed") this.recordReply(runId);
       else if (
         this.db
@@ -391,7 +404,7 @@ export class Runner {
     agent: Agent,
     /** The secret values the turn was given, redacted even after they are rotated away. */
     given: readonly string[],
-  ): TurnHooks {
+  ): Omit<TurnHooks, "usage"> {
     // The turn's secrets and those now in force; undefined when they cannot be prepared.
     const capturing = () => {
       const current = this.options.exclusions();

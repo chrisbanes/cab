@@ -23,6 +23,7 @@ import type {
   StructuredQuestionSet,
 } from "../server/questions.js";
 import type {
+  RunUsage,
   Runtime,
   TurnHooks,
   TurnInput,
@@ -150,6 +151,11 @@ export class FakeRuntime implements Runtime {
     return this.turn(turn)
       .hooks.native({ itemId, questions })
       .catch((error: Error) => error);
+  }
+
+  /** The runtime reports what the turn has used so far. */
+  usage(turn: number, report: RunUsage): void {
+    this.turn(turn).hooks.usage(report);
   }
 
   /** The runtime resolves a native request itself. */
@@ -432,6 +438,7 @@ export function recordingHooks() {
       release: () => void;
     }[],
     resolved: [] as string[],
+    usages: [] as RunUsage[],
   };
   const hooks: TurnHooks = {
     dispatched: () => void recorded.dispatched++,
@@ -463,6 +470,7 @@ export function recordingHooks() {
         }),
       ),
     nativeResolved: (itemId) => void recorded.resolved.push(itemId),
+    usage: (report) => void recorded.usages.push(report),
   };
   return { hooks, recorded };
 }

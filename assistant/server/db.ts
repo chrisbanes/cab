@@ -252,6 +252,8 @@ export const migrations: readonly string[] = [
     PRIMARY KEY (taskId, subjectKey)
   );
   CREATE INDEX finding_subjects_watch ON finding_subjects(watchId, subjectKey);`,
+  // What a finished run's runtime reported using, as JSON; null when it reported nothing.
+  `ALTER TABLE runs ADD COLUMN usage TEXT;`,
 ];
 
 /** The newest schema this build writes. */
