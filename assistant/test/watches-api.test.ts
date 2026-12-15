@@ -197,6 +197,7 @@ test("a watch is created by the operator, inspected, edited, paused, resumed and
   const watch = assistantWatchResponseSchema.parse(await created.json()).watch;
   assert.equal(watch.createdBy, "operator");
   assert.equal(watch.state, "active");
+  assert.equal(watch.daily, null);
   assert.equal(watch.homeThreadTitle, "Track the 2.0 release");
   assert.equal(watch.nextDueAt, start + hour);
   assert.deepEqual(watch.occurrences, []);
@@ -717,6 +718,134 @@ test("a database from before watches gains them on open, keeping what it held", 
     ["Kept"],
   );
   assert.deepEqual(db.prepare("SELECT * FROM watches").all(), []);
+});
+
+test("an interval watch from before daily schedules migrates unchanged and stays an interval watch", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "cab-watch-migration-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = join(dir, "assistant.sqlite");
+  const old = new DatabaseSync(file);
+  for (const migration of migrations.slice(0, schemaVersion - 1))
+    old.exec(migration);
+  const thread = randomUUID(),
+    watch = randomUUID();
+  old.exec(`INSERT INTO threads (id, title, createdAt) VALUES ('${thread}', 'Home', 1);
+    INSERT INTO watches (id, homeThreadId, instruction, intervalMinutes, state, createdBy, revision, nextDueAt, createdAt, removedAt, gapSince)
+      VALUES ('${watch}', '${thread}', 'Check', 60, 'active', 'operator', 1, ${start + hour}, ${start}, NULL, NULL);
+    PRAGMA user_version = ${schemaVersion - 1};`);
+  old.close();
+  const db = openDatabase(file);
+  t.after(() => db.close());
+  assert.deepEqual(
+    {
+      ...db
+        .prepare(
+          "SELECT intervalMinutes, nextDueAt, dailyTime, timeZone FROM watches WHERE id = ?",
+        )
+        .get(watch),
+    },
+    {
+      intervalMinutes: 60,
+      nextDueAt: start + hour,
+      dailyTime: null,
+      timeZone: null,
+    },
+  );
+  // A daily time and its zone are stored together or not at all.
+  assert.throws(
+    () =>
+      db
+        .prepare("UPDATE watches SET dailyTime = '09:00' WHERE id = ?")
+        .run(watch),
+    /CHECK constraint failed/,
+  );
+});
+
+test("a watch runs on an interval or daily at a local time, never both, and a refusal names the field", async (t) => {
+  const s = await setup(t);
+  const home = await s.thread("Morning digest");
+  const refused = async (path: string, body: Record<string, unknown>) => {
+    const response = await s.post(path, body);
+    const json = (await response.json()) as {
+      error: { code: string; fieldPaths?: string[] };
+    };
+    return [response.status, json.error.code, json.error.fieldPaths];
+  };
+  const base = { homeThreadId: home, instruction: "Summarise the news" };
+  const daily = { time: "09:00", timeZone: "Europe/London" };
+  assert.deepEqual(await refused("/watches", base), [
+    400,
+    "invalid-input",
+    ["intervalMinutes"],
+  ]);
+  assert.deepEqual(
+    await refused("/watches", { ...base, intervalMinutes: 60, daily }),
+    [400, "invalid-input", ["intervalMinutes", "daily"]],
+  );
+  for (const time of ["9:00", "24:00", "09:60", "09:00:00"])
+    assert.deepEqual(
+      await refused("/watches", { ...base, daily: { ...daily, time } }),
+      [400, "invalid-input", ["daily.time"]],
+    );
+  assert.deepEqual(
+    await refused("/watches", {
+      ...base,
+      daily: { ...daily, timeZone: "Europe/Atlantis" },
+    }),
+    [400, "invalid-input", ["daily.timeZone"]],
+  );
+  assert.deepEqual(
+    await refused("/watches", { ...base, daily: { time: "09:00" } }),
+    [400, "invalid-input", ["daily.timeZone"]],
+  );
+
+  // The zone is kept as Intl names it; a daily watch's interval is its one-day overrun bound.
+  const created = await s.command("/watches", {
+    ...base,
+    daily: { time: "09:00", timeZone: "europe/london" },
+  });
+  assert.equal(created.status, 201);
+  assert.deepEqual(created.watch?.daily, daily);
+  assert.equal(created.watch?.intervalMinutes, 1440);
+  const listed = assistantWatchListResponseSchema.parse(
+    await (await s.get("/watches")).json(),
+  ).watches;
+  assert.deepEqual(listed[0]?.daily, daily);
+
+  const id = created.watch!.id;
+  assert.deepEqual(
+    await refused(`/watches/${id}`, {
+      revision: created.watch!.revision,
+      intervalMinutes: 60,
+      daily,
+    }),
+    [400, "invalid-input", ["intervalMinutes", "daily"]],
+  );
+  assert.deepEqual(
+    await refused(`/watches/${id}`, {
+      revision: created.watch!.revision,
+      daily: { ...daily, time: "nine" },
+    }),
+    [400, "invalid-input", ["daily.time"]],
+  );
+  // Sending an interval makes it an interval watch; sending a daily time makes it daily again.
+  const interval = await s.command(`/watches/${id}`, {
+    revision: created.watch!.revision,
+    intervalMinutes: 1440,
+  });
+  assert.deepEqual(
+    [interval.watch?.daily, interval.watch?.intervalMinutes],
+    [null, 1440],
+  );
+  const again = await s.command(`/watches/${id}`, {
+    revision: interval.watch!.revision,
+    daily: { time: "18:30", timeZone: "Asia/Tokyo" },
+  });
+  assert.deepEqual(again.watch?.daily, {
+    time: "18:30",
+    timeZone: "Asia/Tokyo",
+  });
+  assert.equal(again.watch?.intervalMinutes, 1440);
 });
 
 const seat = [

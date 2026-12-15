@@ -24,6 +24,7 @@ import {
   assistantWatchRemoveSchema,
   assistantWatchResponseSchema,
   assistantWatchUpdateSchema,
+  canonicalTimeZone,
   runUsageSchema,
   watchQuietStreakLimit,
 } from "./contracts.js";
@@ -42,12 +43,89 @@ const listedOccurrences = 10;
 /** The rolling windows a watch's health is counted over, in days. */
 const healthWindows = [14, 30] as const;
 const day = 24 * 60 * 60_000;
+/** A daily watch's interval: a run pending longer than a day has overrun. */
+const dailyIntervalMinutes = 1440;
+
+const zoneFormats = new Map<string, Intl.DateTimeFormat>();
+
+/** The zone's offset from UTC at `at`, in milliseconds. */
+function offsetAt(at: number, timeZone: string): number {
+  let format = zoneFormats.get(timeZone);
+  if (!format) {
+    format = new Intl.DateTimeFormat("en-US", {
+      timeZone,
+      hourCycle: "h23",
+      year: "numeric",
+      month: "numeric",
+      day: "numeric",
+      hour: "numeric",
+      minute: "numeric",
+      second: "numeric",
+    });
+    zoneFormats.set(timeZone, format);
+  }
+  const part = (type: string) =>
+    Number(format.formatToParts(at).find((p) => p.type === type)?.value);
+  const second = Math.floor(at / 1000) * 1000;
+  return (
+    Date.UTC(
+      part("year"),
+      part("month") - 1,
+      part("day"),
+      part("hour"),
+      part("minute"),
+      part("second"),
+    ) - second
+  );
+}
+
+/**
+ * The instant a daily watch's slot falls on for the local date `date` (as a UTC midnight):
+ * `time` on that date in `timeZone`. On a day that repeats the time, its first occurrence; on
+ * one that skips it, the next valid local minute, which is the transition itself.
+ */
+function dailySlot(date: number, time: string, timeZone: string): number {
+  const [hours, minutes] = time.split(":").map(Number);
+  // The wall time read as if it were UTC; each offset in force near it gives one candidate.
+  const wall = date + (hours! * 60 + minutes!) * 60_000;
+  const candidates = [
+    ...new Set([
+      offsetAt(wall - day, timeZone),
+      offsetAt(wall + day, timeZone),
+    ]),
+  ]
+    .map((offset) => wall - offset)
+    .sort((a, b) => a - b);
+  const valid = candidates.find((at) => at + offsetAt(at, timeZone) === wall);
+  if (valid !== undefined) return valid;
+  // Skipped: the offset changes between the two candidates; find the first instant after it.
+  let before = candidates[0]!,
+    after = candidates.at(-1)!;
+  const offset = offsetAt(before, timeZone);
+  while (after - before > 1) {
+    const mid = before + Math.floor((after - before) / 2);
+    if (offsetAt(mid, timeZone) === offset) before = mid;
+    else after = mid;
+  }
+  return after;
+}
+
+/** A daily watch's first slot strictly after `at`. */
+function nextDailyAfter(at: number, time: string, timeZone: string): number {
+  const local = at + offsetAt(at, timeZone);
+  const today = local - (((local % day) + day) % day);
+  const slot = dailySlot(today, time, timeZone);
+  return slot > at ? slot : dailySlot(today + day, time, timeZone);
+}
 
 interface WatchRow {
   id: string;
   homeThreadId: string;
   instruction: string;
   intervalMinutes: number;
+  /** A daily watch's local `HH:MM` and IANA zone; both null on an interval watch. */
+  dailyTime: string | null;
+  timeZone: string | null;
   state: "active" | "paused" | "removed";
   createdBy: "operator" | "agent";
   revision: number;
@@ -83,7 +161,8 @@ export interface WatchesOptions {
 }
 
 /**
- * Watches (CONTEXT.md): a recurring instruction run in its home thread on a fixed interval.
+ * Watches (CONTEXT.md): a recurring instruction run in its home thread on a fixed interval or
+ * daily at a local time.
  * Each due slot becomes one occurrence: a fresh task in the home thread, started like a
  * follow-up and handed to the runner, so watches have no execution path of their own. The
  * occurrence, its task and message, and the watch's next slot commit together, keyed by
@@ -174,12 +253,26 @@ export class Watches {
     const taskId = transaction(this.db, () => {
       const watch = this.row(watchId);
       if (watch.state !== "active" || watch.nextDueAt > now) return undefined;
-      const interval = watch.intervalMinutes * 60_000;
-      const missedSlots = Math.floor((now - watch.nextDueAt) / interval);
-      const occurrenceAt = watch.nextDueAt + missedSlots * interval;
+      let missedSlots: number, occurrenceAt: number, nextDueAt: number;
+      if (watch.dailyTime !== null && watch.timeZone !== null) {
+        const { dailyTime, timeZone } = watch;
+        const after = (at: number) => nextDailyAfter(at, dailyTime, timeZone);
+        missedSlots = 0;
+        occurrenceAt = watch.nextDueAt;
+        for (let slot = after(occurrenceAt); slot <= now; slot = after(slot)) {
+          occurrenceAt = slot;
+          missedSlots += 1;
+        }
+        nextDueAt = after(occurrenceAt);
+      } else {
+        const interval = watch.intervalMinutes * 60_000;
+        missedSlots = Math.floor((now - watch.nextDueAt) / interval);
+        occurrenceAt = watch.nextDueAt + missedSlots * interval;
+        nextDueAt = occurrenceAt + interval;
+      }
       this.db
         .prepare("UPDATE watches SET nextDueAt = ? WHERE id = ?")
-        .run(occurrenceAt + interval, watchId);
+        .run(nextDueAt, watchId);
       if (
         this.db
           .prepare(
@@ -344,7 +437,10 @@ export class Watches {
     });
   }
 
-  /** Creates an active watch for a thread, created by the operator; its first slot is one interval away. */
+  /**
+   * Creates an active watch for a thread, created by the operator. An interval watch's first
+   * slot is one interval away; a daily watch's is its next local time.
+   */
   async create(
     input: unknown,
     access: AssistantAccess,
@@ -366,16 +462,22 @@ export class Watches {
           throw new ApiError(404, "not-found");
         const id = randomUUID(),
           now = this.options.now();
+        const daily = request.daily && storedDaily(request.daily);
+        const intervalMinutes = request.intervalMinutes ?? dailyIntervalMinutes;
         this.db
           .prepare(
-            "INSERT INTO watches (id, homeThreadId, instruction, intervalMinutes, state, createdBy, revision, nextDueAt, createdAt, removedAt, gapSince) VALUES (?, ?, ?, ?, 'active', 'operator', 1, ?, ?, NULL, NULL)",
+            "INSERT INTO watches (id, homeThreadId, instruction, intervalMinutes, dailyTime, timeZone, state, createdBy, revision, nextDueAt, createdAt, removedAt, gapSince) VALUES (?, ?, ?, ?, ?, ?, 'active', 'operator', 1, ?, ?, NULL, NULL)",
           )
           .run(
             id,
             request.homeThreadId,
             request.instruction,
-            request.intervalMinutes,
-            now + request.intervalMinutes * 60_000,
+            intervalMinutes,
+            daily?.time ?? null,
+            daily?.timeZone ?? null,
+            daily
+              ? nextDailyAfter(now, daily.time, daily.timeZone)
+              : now + intervalMinutes * 60_000,
             now,
           );
         return { watchId: id };
@@ -388,8 +490,10 @@ export class Watches {
   }
 
   /**
-   * Edits, pauses or resumes a watch at `revision`. A changed interval, or resuming, moves the
-   * next slot to one interval after the latest occurrence, or now if that has passed. Pausing
+   * Edits, pauses or resumes a watch at `revision`. On an interval watch a changed interval, a
+   * switch from daily, or resuming, moves the next slot to one interval after the latest
+   * occurrence, or now if that has passed. On a daily watch a changed time or zone, a switch
+   * from an interval, or resuming, moves it to the next local time, so resuming runs nothing at once. Pausing
    * cancels occurrences whose prompt was never handed to the agent, so none starts later, as
    * after a restart (a queued run then fails before dispatch); one already dispatched goes on. A gap is kept while paused, unshown, so resuming never
    * moves its start.
@@ -410,23 +514,39 @@ export class Watches {
       () => {
         const watch = this.current(watchId, request.revision);
         const now = this.options.now();
-        const intervalMinutes =
-          request.intervalMinutes ?? watch.intervalMinutes;
+        const was =
+          watch.dailyTime !== null && watch.timeZone !== null
+            ? { time: watch.dailyTime, timeZone: watch.timeZone }
+            : null;
+        const daily = request.daily
+          ? storedDaily(request.daily)
+          : request.intervalMinutes === undefined
+            ? was
+            : null;
+        const intervalMinutes = daily
+          ? dailyIntervalMinutes
+          : (request.intervalMinutes ?? watch.intervalMinutes);
         const state = request.state ?? watch.state;
         const rescheduled =
           (watch.state === "paused" && state === "active") ||
-          intervalMinutes !== watch.intervalMinutes;
+          intervalMinutes !== watch.intervalMinutes ||
+          daily?.time !== was?.time ||
+          daily?.timeZone !== was?.timeZone;
         this.db
           .prepare(
-            "UPDATE watches SET instruction = ?, intervalMinutes = ?, state = ?, nextDueAt = ?, revision = revision + 1 WHERE id = ?",
+            "UPDATE watches SET instruction = ?, intervalMinutes = ?, dailyTime = ?, timeZone = ?, state = ?, nextDueAt = ?, revision = revision + 1 WHERE id = ?",
           )
           .run(
             request.instruction ?? watch.instruction,
             intervalMinutes,
+            daily?.time ?? null,
+            daily?.timeZone ?? null,
             state,
-            rescheduled
-              ? this.nextDue(watchId, intervalMinutes, now)
-              : watch.nextDueAt,
+            !rescheduled
+              ? watch.nextDueAt
+              : daily
+                ? nextDailyAfter(now, daily.time, daily.timeZone)
+                : this.nextDue(watchId, intervalMinutes, now),
             watchId,
           );
         if (state === "paused")
@@ -859,6 +979,10 @@ export class Watches {
           ? instruction
           : null,
       intervalMinutes: row.intervalMinutes,
+      daily:
+        row.dailyTime !== null && row.timeZone !== null
+          ? { time: row.dailyTime, timeZone: row.timeZone }
+          : null,
       state: row.state,
       createdBy: row.createdBy,
       revision: row.revision,
@@ -1068,5 +1192,13 @@ function sumUsage(usages: RunUsage[]): RunUsage | undefined {
     outputTokens: sum("outputTokens")!,
     ...(cachedInputTokens !== undefined ? { cachedInputTokens } : {}),
     ...(costUsd !== undefined ? { costUsd } : {}),
+  };
+}
+
+/** A requested daily schedule as stored: its zone spelled as `Intl` names it. */
+function storedDaily(daily: { time: string; timeZone: string }) {
+  return {
+    time: daily.time,
+    timeZone: canonicalTimeZone(daily.timeZone) ?? daily.timeZone,
   };
 }
