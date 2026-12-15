@@ -452,7 +452,7 @@ test("a stop with no run in flight marks no earlier failed run as stopped", asyn
   );
 });
 
-test("a watch finding the operator stops keeps its earlier reply in Today's reading", async (t) => {
+test("a watch finding the operator stops keeps its earlier reply in Today's reading until a newer version of its event is filed", async (t) => {
   const s = await setup(t);
   const home = await s.thread("Release notes home");
   s.f.runtime.reply(home.turn, "Noted.");
@@ -510,5 +510,24 @@ test("a watch finding the operator stops keeps its earlier reply in Today's read
       .filter((r) => r.threadId === finding.threadId)
       .map((r) => r.text),
     ["Renew at last year's price."],
+  );
+
+  // A newer version of the event replaces it at once, though its own turn has not replied yet.
+  const v2 = s.f.runtime.turns + 1;
+  const amended = s.f.runtime.fileFinding(run, {
+    subjects: ["https://insurer.example/policies/H-1001"],
+    event: "renewal-notice-2026",
+    change: "amended",
+    title: "Renew the home insurance at the amended price",
+    brief: "The insurer amended the renewal quote.",
+  });
+  assert.equal(amended.success, true, amended.text);
+  await until(() => s.f.runtime.turns === v2);
+  const after = assistantTodayResponseSchema.parse(
+    await (await s.get("/today")).json(),
+  );
+  assert.deepEqual(
+    after.reading.filter((r) => r.threadId === finding.threadId),
+    [],
   );
 });

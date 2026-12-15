@@ -1217,12 +1217,14 @@ export class Assistant {
     );
     const routine = this.occurrenceTasks();
     // A finding version a newer one replaced: its late reply is obsolete advice. One the operator
-    // stopped was not replaced, so its earlier reply stays.
+    // stopped keeps its earlier reply until a newer version of its event is filed.
     const replaced = new Set(
       (
         this.db
           .prepare(
-            "SELECT f.taskId FROM task_findings f JOIN tasks t ON t.id = f.taskId WHERE t.state = 'cancelled' AND f.taskId NOT IN (SELECT taskId FROM task_stops)",
+            `SELECT f.taskId FROM task_findings f JOIN tasks t ON t.id = f.taskId
+              WHERE (t.state = 'cancelled' AND f.taskId NOT IN (SELECT taskId FROM task_stops))
+                OR f.taskId IN (SELECT previousTaskId FROM task_findings WHERE previousTaskId IS NOT NULL)`,
           )
           .all() as { taskId: string }[]
       ).map((row) => row.taskId),
