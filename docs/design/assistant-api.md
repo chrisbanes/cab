@@ -77,6 +77,7 @@ thread = {
   snoozedUntil,                       // when its snooze ends, or null when none is in force
   pinnedAt,                           // when the operator pinned it, or null
   watchGap?: { watchId, since },      // while a watch homed here has a persistent gap
+  findingAskedAt?,                    // when a finding task here last asked a decision that is not withdrawn
   messages: [{ id, author: "operator" | "agent", text, createdAt, taskId, runId }],
   tasks: [{ id, status, stoppedAt?, watchId?, origin?, runs: [{ id, status, stoppedAt?, startedAt, finishedAt, created? }] }],   // in the order their messages started them; stoppedAt: see Execution; watchId on a watch occurrence's task; origin and created: see Created tasks
   decisions: [decision],              // oldest first, including answered, dismissed and withdrawn ones
@@ -556,7 +557,7 @@ not, `reason` is `redaction-unavailable` (the exclusions cannot be prepared) or
 A thread's `context` also carries `requestTaskId`, the task a `request` link added now
 binds to (its latest open task that is not a watch occurrence's, as above), or `null` when
 none is open, and `revision`, a positive integer read in one snapshot with the links. It
-only grows: each link, each revoke, each new task and each task moved in or out raises it, and a replay
+only grows: each link, each revoke, each new task, each task moved in or out and each finding replaced in the thread raises it, and a replay
 that links or revokes nothing leaves it. Of two snapshots the one with the larger `revision` is newer, and equal
 ones are the same: a client shows the newest whole snapshot it has seen from any read or
 link or revoke response, and never merges two. The web app does so per thread and
@@ -789,10 +790,10 @@ Placement, in one transaction with the task, its first message and its origin:
   lives. When no thread or several do, it starts in a new top-level thread, as
   `cab_create_task` does: an ambiguous match never merges.
 
-A finding never starts in its own watch's home thread: when the match, or a changed
-event's current thread, is the home thread, it starts in a new top-level thread instead (a
-changed event still replaces its earlier versions). A task there would get the home thread's
-kept links, including any the operator excluded for the watch's runs.
+A finding never starts in its own watch's home thread. The home thread is never a subject
+match, and a changed event whose latest version is in the home thread is placed as a new
+event is, by subject match (it still replaces its earlier versions). A task there would get
+the home thread's kept links, including any the operator excluded for the watch's runs.
 
 A finding task carries the same `origin` as a created task (with the watch's `watchId`), is
 listed in its run's `created`, counts toward the 20 tasks its root may start (a replay counts
