@@ -139,6 +139,9 @@ client with:
 npm run assistant -- credential issue --name NAME --scope read-write
 ```
 
+A script or agent that holds a `read-write` credential can ask you a decision in Today
+and wait for your answer with `cab-assistant ask` ([asking from outside cab](docs/ask.md)).
+
 Share or back up a watch as a file with `watch export` and `watch import`
 ([watch files](docs/watch-files.md)).
 

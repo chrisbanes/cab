@@ -1,0 +1,114 @@
+# Asking from outside cab
+
+`cab-assistant ask` lets a script or an agent that cab does not run ask you a decision. The
+decision shows in Today, named by the credential that asked it, and the command can wait for
+your answer. It is a client of the [outside decision routes](design/assistant-api.md#outside-decisions)
+([ADR-1044](adr/1044-outside-decisions.md)).
+
+```
+cab-assistant ask QUESTION [--context TEXT] [--option "LABEL=WHAT CHOOSING IT CAUSES"]...
+                  [--recommended LABEL] [--deadline ISO] [--preparation-minutes N]
+                  [--subject TEXT] [--thread ID] [--command-id UUID]
+                  [--wait [--timeout SECONDS]] [--url URL] [--token-file FILE]
+cab-assistant ask --wait --id DECISION_ID [--timeout SECONDS] [--url URL] [--token-file FILE]
+```
+
+## Credential and address
+
+Issue a `read-write` credential for the asker:
+
+```sh
+cab-assistant credential issue --name "Build bot" --scope read-write
+```
+
+`ask` reads it from `CAB_ASSISTANT_TOKEN`, or from the first line of `--token-file FILE`,
+which wins when both are set. There is no option that takes the credential itself, because
+it would show in the process list and shell history. `ask` never prints the credential.
+Without one, or with one that holds anything but visible ASCII characters (such as a stray
+line break), `ask` exits 2 before sending any request.
+
+The assistant's address is `--url`, else `CAB_ASSISTANT_URL`, else `http://127.0.0.1:8788`.
+
+## The question
+
+- `QUESTION` is the headline: one line of at most 120 characters, with no identifiers such as
+  UUIDs or SHAs. Put the detail in `--context`.
+- Without `--option`, you answer in free text.
+- Each `--option "LABEL=WHAT CHOOSING IT CAUSES"` adds a choice; the question becomes a
+  single choice. The text before the first `=` is the label, at most 80 characters, so a label
+  cannot contain `=`; the text after says what choosing it causes. A missing `=` or an empty
+  label or consequence is a usage error. `--recommended LABEL` marks one option as recommended.
+- `--deadline` is an ISO 8601 time with a UTC offset, such as `2026-12-16T17:00:00Z`.
+  `--preparation-minutes` (0 to 10080, needs `--deadline`) is how long before the deadline
+  you need to act.
+- `--thread ID` puts the decision in that thread. Otherwise `--subject TEXT` groups it with
+  this credential's earlier decision with the same subject; else it starts a new thread
+  titled from the question. The subject is never shown.
+- `--command-id UUID` keys the request. Without it, `ask` makes one, and every retry within
+  one run uses the same key. When an ask fails without a clear outcome, `ask` prints
+  `retry with --command-id ID`: rerunning with that key and the same arguments records it
+  only once. A rerun that changes any field, including a `--deadline` computed afresh, is
+  refused as `conflict`.
+
+The assistant checks everything else. A refusal prints `invalid-input: Review the request
+fields.`, followed by the names of the fields when the request's shape is wrong, such as
+`(deadline)`. A question its headline rules refuse names no field.
+
+## Output
+
+`ask` prints the decision as one line of JSON, as the API returns it:
+
+```json
+{"apiVersion":1,"decision":{"id":"…","threadId":"…","status":"open","form":{…},"answers":null,"outside":{"credentialId":"…","name":"Build bot"},…}}
+```
+
+`decision.id` names the decision. When it is answered, `decision.answers` holds the answer
+by question: `answer` for a question asked through `ask`, as
+`{"answer": {"optionIds": ["LABEL"], "text": ""}}` for a choice, or
+`{"answer": {"optionIds": [], "text": "…"}}` for free text. A plain question without
+`--context` or `--option` is stored as a `plain` decision, with `form: null`; its answer is
+under `answer` too.
+
+## Waiting
+
+With `--wait`, `ask` reads the decision every 2 seconds until it is no longer open, then
+prints it. A snoozed decision stays open, so waiting continues. `--timeout SECONDS` limits
+the wait; there is no limit by default. While waiting, `ask` retries when the assistant
+cannot be reached or answers 502, 503 or 504, so it survives a restart. Any other failure,
+such as a revoked credential, stops it.
+
+`ask --wait --id DECISION_ID` resumes waiting on a decision this credential asked, such as
+after a timeout.
+
+## Exit codes
+
+| Code | Meaning                                                                       |
+| ---- | ----------------------------------------------------------------------------- |
+| 0    | Asked (without `--wait`), or answered.                                        |
+| 1    | Error: unreachable, refused by the assistant, or a bad reply. An ask still unrecorded when `--timeout` passes is an error too. |
+| 2    | Usage: a missing or malformed credential, or a wrong option.                  |
+| 3    | Dismissed or withdrawn.                                                       |
+| 4    | `--timeout` passed before the asked decision was settled. The last read, if any, is printed. |
+
+## Example
+
+A deploy script that waits for a go-ahead:
+
+```sh
+#!/bin/sh
+out=$(cab-assistant ask "Deploy 4.2 to production?" \
+  --token-file ~/.config/deploy-bot/cab-token \
+  --context "Staging has run clean for two days." \
+  --option "Deploy=Ships 4.2 to every user now" \
+  --option "Wait=Keeps 4.1 live until tomorrow" \
+  --recommended Deploy \
+  --subject "Release 4.2" \
+  --wait --timeout 3600)
+case $? in
+  0) choice=$(printf '%s' "$out" | jq -r '.decision.answers.answer.optionIds[0]') ;;
+  3) echo "Dismissed"; exit 1 ;;
+  4) echo "No answer within an hour"; exit 1 ;;
+  *) exit 1 ;;
+esac
+[ "$choice" = Deploy ] && ./deploy.sh
+```

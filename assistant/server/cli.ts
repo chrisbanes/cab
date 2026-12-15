@@ -1,15 +1,30 @@
 #!/usr/bin/env node
+import { randomUUID } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DatabaseSync } from "node:sqlite";
+import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { PasswordAuth } from "./auth.js";
+import {
+  type AssistantDecision,
+  type AssistantOutsideDecisionCreate,
+  assistantApiVersion,
+} from "./contracts.js";
 import { CredentialStore } from "./credentials.js";
 import { openDatabase, schemaVersion } from "./db.js";
 import { AssistantHttp } from "./http.js";
+import {
+  askDecision,
+  OutsideClientError,
+  type OutsideConnection,
+  pollIntervalMs,
+  usableToken,
+  waitForDecision,
+} from "./outside-client.js";
 import { acquire, AssistantService } from "./service.js";
 import { serviceActions, serviceCommand } from "./service-install.js";
 import {
@@ -34,6 +49,16 @@ Commands:
   service install [--port N] [--origin URL] [--label LABEL]
                                     Run serve as a macOS LaunchAgent from a staged copy
   service status|upgrade|uninstall  Report it, move it to this package, or remove it
+  ask QUESTION [--context TEXT] [--option "LABEL=WHAT CHOOSING IT CAUSES"]...
+      [--recommended LABEL] [--deadline ISO] [--preparation-minutes N] [--subject TEXT]
+      [--thread ID] [--command-id UUID] [--wait [--timeout SECONDS]]
+                                    Ask the operator a decision in Today (see docs/ask.md)
+  ask --wait --id ID [--timeout SECONDS]
+                                    Wait for a decision asked earlier
+      ask takes --url URL (default $CAB_ASSISTANT_URL, else http://127.0.0.1:8788) and a
+      read-write credential from $CAB_ASSISTANT_TOKEN or --token-file FILE. It prints the
+      decision as JSON and exits 0 asked or answered, 1 error, 2 usage, 3 dismissed or
+      withdrawn, 4 timed out
 
 The data directory defaults to ~/.cab-assistant. Its config.json names the agent:
   {"agent": {"runtime": "claude" | "codex", "model"?: "...", "instructions"?: "..."},
@@ -82,8 +107,8 @@ async function withDatabase(
   }
 }
 
-async function main(argv: string[]): Promise<number> {
-  const { values, positionals } = parseArgs({
+const parse = (argv: string[]) =>
+  parseArgs({
     args: argv,
     allowPositionals: true,
     options: {
@@ -96,8 +121,32 @@ async function main(argv: string[]): Promise<number> {
       label: { type: "string" },
       version: { type: "boolean" },
       active: { type: "boolean" },
+      context: { type: "string" },
+      option: { type: "string", multiple: true },
+      recommended: { type: "string" },
+      deadline: { type: "string" },
+      "preparation-minutes": { type: "string" },
+      subject: { type: "string" },
+      thread: { type: "string" },
+      "command-id": { type: "string" },
+      wait: { type: "boolean" },
+      timeout: { type: "string" },
+      url: { type: "string" },
+      "token-file": { type: "string" },
     },
   });
+
+async function main(argv: string[]): Promise<number> {
+  let parsed: ReturnType<typeof parse>;
+  try {
+    parsed = parse(argv);
+  } catch (error) {
+    // Name the option only: its value may be a credential.
+    if (!(error instanceof Error && "code" in error)) throw error;
+    console.error(`${error.message}\n\n${usage}`);
+    return 2;
+  }
+  const { values, positionals } = parsed;
   if (values.version) {
     // dist/assistant/server/cli.js sits three levels below the package root.
     const { version } = JSON.parse(
@@ -198,6 +247,7 @@ async function main(argv: string[]): Promise<number> {
       origin: values.origin,
     });
   }
+  if (command === "ask") return ask(values, positionals.slice(1));
   if (command === "serve") {
     // The lock, then the port and sign-in, and only then recovery and runs: a serve that
     // fails to start leaves no run changed and no agent started.
@@ -231,6 +281,213 @@ async function main(argv: string[]): Promise<number> {
   }
   console.error(usage);
   return 2;
+}
+
+type AskValues = Partial<
+  Record<
+    | "context"
+    | "recommended"
+    | "deadline"
+    | "preparation-minutes"
+    | "subject"
+    | "thread"
+    | "command-id"
+    | "timeout"
+    | "url"
+    | "token-file"
+    | "id",
+    string
+  > & { option: string[]; wait: boolean }
+>;
+
+/** Exit codes, as docs/ask.md documents them. */
+const askExit = { done: 0, error: 1, usage: 2, declined: 3, timedOut: 4 };
+
+function usageError(message: string): number {
+  console.error(`${message}\n\n${usage}`);
+  return askExit.usage;
+}
+
+/** `cab-assistant ask`: asks a decision through the outside decision routes, and may wait for it. */
+async function ask(values: AskValues, words: string[]): Promise<number> {
+  const askOnly = [
+    "context",
+    "option",
+    "recommended",
+    "deadline",
+    "preparation-minutes",
+    "subject",
+    "thread",
+    "command-id",
+  ] as const;
+  if (values.id !== undefined) {
+    if (!values.wait) return usageError("--id needs --wait");
+    if (words.length) return usageError("--id takes no QUESTION");
+    const extra = askOnly.find((key) => values[key] !== undefined);
+    if (extra) return usageError(`--${extra} applies to a new question only`);
+  } else if (words.length !== 1 || !words[0])
+    return usageError("ask takes one QUESTION");
+  if (values.timeout !== undefined && !values.wait)
+    return usageError("--timeout needs --wait");
+  const timeoutSeconds =
+    values.timeout === undefined ? undefined : Number(values.timeout);
+  if (
+    timeoutSeconds !== undefined &&
+    !(Number.isFinite(timeoutSeconds) && timeoutSeconds > 0)
+  )
+    return usageError("--timeout takes a positive number of seconds");
+
+  let token = process.env.CAB_ASSISTANT_TOKEN;
+  if (values["token-file"] !== undefined) {
+    try {
+      token = readFileSync(values["token-file"], "utf8").split(/\r?\n/)[0];
+    } catch {
+      console.error(`Could not read the token file ${values["token-file"]}`);
+      return askExit.error;
+    }
+  }
+  if (!token?.trim())
+    return usageError(
+      "ask needs a read-write credential in CAB_ASSISTANT_TOKEN or --token-file",
+    );
+  if (!usableToken(token.trim()))
+    return usageError(
+      "The credential has characters a request header cannot carry: check CAB_ASSISTANT_TOKEN or --token-file",
+    );
+  const connection: OutsideConnection = {
+    url: values.url ?? process.env.CAB_ASSISTANT_URL ?? "http://127.0.0.1:8788",
+    token: token.trim(),
+  };
+  try {
+    new URL(connection.url);
+  } catch {
+    return usageError(`--url is not a URL: ${connection.url}`);
+  }
+  const timeoutMs =
+    timeoutSeconds === undefined ? undefined : timeoutSeconds * 1000;
+  const deadline = timeoutMs === undefined ? Infinity : Date.now() + timeoutMs;
+
+  let id = values.id;
+  let decision: AssistantDecision | null = null;
+  if (id === undefined) {
+    const request = askRequest(words[0]!, values);
+    if (typeof request === "string") return usageError(request);
+    // Every attempt in this run sends the same commandId, so the decision is recorded once.
+    const retry = `retry with --command-id ${request.commandId}`;
+    for (;;) {
+      try {
+        decision = await askDecision(connection, request, deadline);
+        break;
+      } catch (error) {
+        if (!(error instanceof OutsideClientError)) throw error;
+        const unknown = error.status === undefined || error.status >= 500;
+        if (values.wait && error.retryable && Date.now() < deadline) {
+          await sleep(Math.min(pollIntervalMs, deadline - Date.now()));
+          continue;
+        }
+        console.error(unknown ? `${error.message}; ${retry}` : error.message);
+        return askExit.error;
+      }
+    }
+    if (!values.wait) {
+      printDecision(decision);
+      return askExit.done;
+    }
+    id = decision.id;
+  }
+
+  let waited: Awaited<ReturnType<typeof waitForDecision>>;
+  try {
+    waited = await waitForDecision(connection, id, {
+      ...(timeoutMs === undefined
+        ? {}
+        : { timeoutMs: Math.max(0, deadline - Date.now()) }),
+    });
+  } catch (error) {
+    if (!(error instanceof OutsideClientError)) throw error;
+    console.error(error.message);
+    return askExit.error;
+  }
+  decision = waited.decision ?? decision;
+  if (decision) printDecision(decision);
+  if (waited.timedOut) {
+    console.error(
+      decision
+        ? `Decision ${id} is still open; resume with --wait --id ${id}`
+        : `Could not read decision ${id} in time; resume with --wait --id ${id}`,
+    );
+    return askExit.timedOut;
+  }
+  return decision?.status === "answered" ? askExit.done : askExit.declined;
+}
+
+function printDecision(decision: AssistantDecision) {
+  console.log(JSON.stringify({ apiVersion: assistantApiVersion, decision }));
+}
+
+/** The request body `ask` sends, or a usage problem. The server checks everything else. */
+function askRequest(
+  question: string,
+  values: AskValues,
+): AssistantOutsideDecisionCreate | string {
+  let preparationMinutes: number | undefined;
+  if (values["preparation-minutes"] !== undefined) {
+    preparationMinutes = Number(values["preparation-minutes"]);
+    if (!Number.isInteger(preparationMinutes))
+      return "--preparation-minutes takes a whole number";
+  }
+  const common = {
+    commandId: values["command-id"] ?? randomUUID(),
+    ...(values.deadline === undefined ? {} : { deadline: values.deadline }),
+    ...(preparationMinutes === undefined ? {} : { preparationMinutes }),
+    ...(values.thread === undefined ? {} : { threadId: values.thread }),
+    ...(values.subject === undefined ? {} : { subject: values.subject }),
+  };
+  if (!values.option?.length) {
+    if (values.recommended !== undefined) return "--recommended needs --option";
+    return {
+      ...common,
+      question,
+      ...(values.context === undefined ? {} : { context: values.context }),
+    };
+  }
+  const options: { id: string; label: string; description: string }[] = [];
+  for (const option of values.option) {
+    const split = option.indexOf("=");
+    const label = option.slice(0, split).trim();
+    const description = option.slice(split + 1).trim();
+    if (split < 0 || !label || !description)
+      return `--option takes "LABEL=WHAT CHOOSING IT CAUSES": ${option}`;
+    options.push({ id: label, label, description });
+  }
+  if (
+    values.recommended !== undefined &&
+    !options.some((o) => o.label === values.recommended)
+  )
+    return `--recommended must name an --option label: ${values.recommended}`;
+  // The one-question form; #2089's --evidence adds to this question's description.
+  return {
+    ...common,
+    form: {
+      version: 1,
+      questions: [
+        {
+          id: "answer",
+          kind: "single-choice",
+          label: question,
+          ...(values.context === undefined
+            ? {}
+            : { description: values.context }),
+          required: true,
+          customAllowed: false,
+          options,
+          ...(values.recommended === undefined
+            ? {}
+            : { recommended: [values.recommended] }),
+        },
+      ],
+    },
+  };
 }
 
 main(process.argv.slice(2)).then(
