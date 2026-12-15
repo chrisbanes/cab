@@ -393,7 +393,7 @@ export class ClaudeRuntime implements Runtime {
           ...(input.sessionId ? { resume: sessionId } : { sessionId }),
           ...(input.agent.model ? { model: input.agent.model } : {}),
           permissionMode: "dontAsk",
-          tools: [...turnTools],
+          tools: [...turnTools, ...(allowedDomains.length ? ["WebFetch"] : [])],
           allowedTools: [
             ...turnTools,
             `mcp__${mcpServerName}__*`,

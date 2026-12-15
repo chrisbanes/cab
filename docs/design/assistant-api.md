@@ -524,6 +524,28 @@ Deployment requirements, which cab does not detect:
   creating it and again at the handoff, but does not lock it, so a swap between a check
   and the directory's creation or use is not caught.
 
+**Network.** `network.allowedDomains` in `config.json` lists the hosts a run may reach, at
+most 100. Each entry is an exact lowercase host name, such as `fantasy.premierleague.com`:
+no scheme, path, port, wildcard, IP address, `localhost` or trailing dot, and it does not
+cover subdomains. With the list missing or empty, runs have no network access. The service
+refuses to start when an entry is invalid, naming it
+(`config.json network.allowedDomains[1]: "https://x.com" is not a host name`); `serve`
+exits 1. A change applies from the next run without a restart, and an invalid edit while
+the service runs makes the whole configuration invalid, so runs wait until it is fixed.
+On Claude, sandboxed commands reach only the listed hosts, through Claude Code's sandbox
+proxy, and WebFetch is offered only when the list has a host. Where the turn has the Agent
+tool, Claude Code moves WebFetch into its `web-fetch` subagent, so the agent fetches through
+that subagent. cab's own hook refuses any WebFetch call, the subagent's included, whose URL
+is not `http` or `https` with a listed host, whatever the service user's settings allow.
+WebFetch reports a redirect to another host instead of following it. A
+`sandbox.network.allowedDomains` in the workspace's settings, or in settings passed with
+the turn, does not widen the list; one in the service user's own settings has not been
+checked. WebSearch is always off. Codex runs have no network access whatever the list holds,
+and its web search is off: Codex turns network access on or off for the whole run and
+cannot limit it to some hosts, so a list would open every host. Secrets are in the run's
+environment, so a listed host can receive them: list only hosts you would trust with them.
+These are the runtimes' controls, not a cab sandbox.
+
 **Context links.** A link lets one thread's runs read another thread. A `request` link
 binds to the thread's latest open task (or, given with a message, to the task that message
 starts) and lasts while that task is open, across all its

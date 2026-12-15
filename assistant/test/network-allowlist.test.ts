@@ -4,8 +4,8 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
-import type { HookInput } from "@anthropic-ai/claude-agent-sdk";
-import { webFetchHook } from "../server/claude.js";
+import type { HookInput, Options } from "@anthropic-ai/claude-agent-sdk";
+import { ClaudeRuntime, webFetchHook } from "../server/claude.js";
 import { CodexRuntime } from "../server/codex.js";
 import { acquire, AssistantService, configSchema } from "../server/service.js";
 import {
@@ -222,4 +222,78 @@ on("turn/start", (m) => {
   );
   const argv = JSON.parse(await readFile(argvLog, "utf8")) as string[];
   assert.equal(argv[argv.indexOf("web_search=disabled") - 1], "-c");
+});
+
+test("a Claude turn offers WebFetch only for listed hosts, and never WebSearch", async (t) => {
+  const workspace = await mkdtemp(join(tmpdir(), "cab-claude-ws-"));
+  const baseRoot = await mkdtemp(join(tmpdir(), "cab-claude-base-"));
+  t.after(() => rm(workspace, { recursive: true, force: true }));
+  t.after(() => rm(baseRoot, { recursive: true, force: true }));
+  const options = async (allowedDomains: string[]) => {
+    let configured: Options | undefined;
+    const runtime = new ClaudeRuntime({
+      executable: async () => "/nonexistent/claude",
+      query: ((params: { options: Options }) => {
+        configured = params.options;
+        return (async function* () {
+          yield { type: "result", subtype: "success", is_error: false };
+        })();
+      }) as unknown as NonNullable<
+        NonNullable<ConstructorParameters<typeof ClaudeRuntime>[0]>["query"]
+      >,
+      baseRoot,
+    });
+    t.after(() => runtime.stop());
+    await runtime.runTurn(
+      {
+        sessionId: null,
+        workspace,
+        prompt: () => ({ text: "Fetch the fixtures" }),
+        agent: { runtime: "claude" },
+        env: {},
+        allowedDomains,
+      },
+      recordingHooks().hooks,
+    );
+    assert.ok(configured);
+    return configured;
+  };
+  const closed = await options([]);
+  assert.ok(!closed.tools?.toString().includes("Web"));
+  assert.ok(!closed.allowedTools?.some((tool) => tool.startsWith("Web")));
+  assert.deepEqual(closed.sandbox?.network?.allowedDomains, []);
+
+  const open = await options([fpl]);
+  assert.ok(Array.isArray(open.tools) && open.tools.includes("WebFetch"));
+  assert.ok(!open.tools.includes("WebSearch"));
+  assert.ok(open.allowedTools?.includes(`WebFetch(domain:${fpl})`));
+  assert.ok(open.disallowedTools?.includes("WebSearch"));
+  assert.ok(!open.disallowedTools?.includes("WebFetch"));
+  assert.deepEqual(open.sandbox?.network?.allowedDomains, [fpl]);
+  // The turn's PreToolUse hooks include the host check.
+  const hooks = open.hooks?.PreToolUse?.[0]?.hooks ?? [];
+  const decisions = await Promise.all(
+    hooks.map((hook) =>
+      hook(
+        {
+          hook_event_name: "PreToolUse",
+          tool_name: "WebFetch",
+          tool_input: { url: "https://example.com/" },
+          tool_use_id: "t",
+          session_id: "s",
+          transcript_path: "/x/s.jsonl",
+          cwd: workspace,
+        } as HookInput,
+        "t",
+        { signal: new AbortController().signal },
+      ),
+    ),
+  );
+  assert.ok(
+    decisions.some(
+      (d) =>
+        (d as { hookSpecificOutput?: { permissionDecision?: string } })
+          .hookSpecificOutput?.permissionDecision === "deny",
+    ),
+  );
 });

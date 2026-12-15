@@ -1,0 +1,79 @@
+# Network allowlist for agent runs, live, 15 December 2026
+
+Bounded live check of the operator network allowlist
+([#2128](https://github.com/chrisbanes/cab/issues/2128)). The real `cab-assistant` service
+(`dist/assistant/server/cli.js serve`), built from the branch, ran on a temporary data
+directory on `127.0.0.1:8799`, driven through the API with a bearer credential. Runtimes:
+Claude Code 2.1.346 through the Agent SDK, and Codex CLI 0.177.4 with model `gpt-6-luna`
+(the service user's default Codex model, `gpt-6.2-sol`, is refused for a ChatGPT account,
+with or without this change). Agent credentials came from the service user's existing
+sign-ins. Each check asked the agent to run the command or tool once and quote the result.
+
+## Outcome
+
+The allowlist holds on both runtimes: Claude reaches a listed host through its sandbox and
+WebFetch and nothing else, and Codex stays offline whatever the list holds. The unmodified
+FPL gate still fails on cab, for a reason outside cab: through Claude Code's sandbox proxy,
+Python's `urllib` receives FPL's 1.8 MB response short of its `Content-Length`, while `curl`
+and WebFetch receive it whole.
+
+## Checks
+
+| # | Configuration | Check | Result |
+| - | - | - | - |
+| 1 | Claude, no list | `curl` FPL `bootstrap-static` | exit 56, `CONNECT tunnel failed, response 403`; sandbox `deny network-outbound fantasy.premierleague.com:443` |
+| 1 | Claude, no list | WebFetch, WebSearch | neither tool offered; no `web-fetch` subagent offered; a `general-purpose` subagent reported "I have no WebFetch tool" |
+| 2 | Codex, no list | `curl` FPL | exit 6, `Could not resolve host: fantasy.premierleague.com`; no web search tool |
+| 3 | Claude, `fantasy.premierleague.com`, `httpbin.org` | `curl` FPL | exit 0, `200` |
+| 3 | same | WebFetch FPL, through the `web-fetch` subagent | HTTP 200, `application/json`, 1,833,152 characters; first event id 1, "Gameweek 1" |
+| 3 | same | `curl https://example.com/` | exit 56, `CONNECT tunnel failed, response 403`; sandbox `deny network-outbound example.com:443` |
+| 3 | same | WebFetch `https://example.com/` | refused by cab's hook: `WebFetch is limited to fantasy.premierleague.com, httpbin.org.` |
+| 3 | same | WebFetch `httpbin.org/redirect-to?url=https://example.com/` | `REDIRECT DETECTED`, 302 to `https://example.com/`, not followed |
+| 3 | same | WebSearch | not offered to the agent or the subagent |
+| 4 | Codex, `fantasy.premierleague.com` | `curl` FPL | exit 6, `Could not resolve host`; no web search tool |
+| 5 | `allowedDomains: ["fantasy.premierleague.com", "https://example.com"]` | `serve` | printed `config.json network.allowedDomains[1]: "https://example.com" is not a host name`, exit 1; nothing listening on 8799 |
+| 6 | Claude, `fantasy.premierleague.com` | FPL gate as a watch | see below |
+
+**WebFetch's place in the turn.** With the Agent tool in the turn, Claude Code 2.1.346 does
+not give WebFetch to the main agent: its init tool list drops `WebFetch` and its agents
+include `web-fetch`. The checks above fetched through that subagent, and its calls reached
+cab's hook.
+
+**Settings that might widen the list.** Through the SDK with cab's options and
+`fantasy.premierleague.com` listed, `curl https://example.com/` was still refused (exit 56)
+with `sandbox.network.allowedDomains: ["example.com"]` set in the workspace's
+`.claude/settings.json`, and again with it passed as the SDK's `settings`. A list in the
+service user's own `~/.claude/settings.json` was not tested.
+
+**Codex web search.** With an empty `CODEX_HOME`, Codex 0.177.4's `config/read` reports
+`web_search: null` (unset); the service user's `~/.codex/config.toml` sets
+`web_search = "cached"`. With `-c web_search=disabled`, `config/read` reports `"disabled"`,
+and Codex runs reported no web search tool.
+
+## FPL gate
+
+The watch instruction from
+[`deadline-brief-handover.md`](../operations/deadline-brief-handover.md), unchanged but for
+`<skills>` (a copy of the `fpl-deadline-brief` skill in the configured `wiki`, as the
+qualification did, since #2129 is open) and the entry id (a placeholder; the gate does not
+use it), ran as a 5-minute Claude watch. Its run reached FPL, the gate failed with
+`IncompleteRead` (16,221 bytes short) and the run asked the operator to check, as the
+instruction's error path says.
+
+| Where | Gate script, three runs | Result |
+| - | - | - |
+| Claude task, sandboxed | `python3 -B check_deadline.py` | exit 1 each time: `IncompleteRead(1807040 bytes read, 26334 more expected)`, `(1825984, 7390)`, `(1808384, 24990)` |
+| Claude task, sandboxed | `curl` twice | `1833374 200` both times |
+| Claude task, sandboxed | `urlopen` read to the end | `Content-Length` 1833374, 1819648 bytes received, no error raised |
+| Operator's shell, unsandboxed | `python3 -B check_deadline.py` | exit 0 three times; `curl` received 1833374 bytes |
+
+So the list lets the gate reach FPL, but the gate's Python download through Claude Code's
+sandbox proxy is cut short. That is runtime behaviour, not cab's; the gate passes on cab
+once its download is complete.
+
+## Not covered
+
+- A `sandbox.network.allowedDomains` in the service user's own settings.
+- The web app: no UI changed.
+
+Deleted afterwards: the data directory, the wiki copy and the credential with it.
