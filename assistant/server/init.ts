@@ -497,10 +497,32 @@ async function init(
     );
   } else out("Kept the existing sign-in password.");
 
+  // The plist `cab-assistant service install` writes; install refuses to run over it.
+  const plist =
+    platform === "darwin"
+      ? await readFile(
+          join(dataDir, "service", "launchagent.plist"),
+          "utf8",
+        ).catch(() => undefined)
+      : undefined;
+  let job: ReturnType<typeof parseLaunchAgentPlist> | undefined;
+  try {
+    job = plist === undefined ? undefined : parseLaunchAgentPlist(plist);
+  } catch {
+    // An unreadable plist leaves the sign-in address unknown.
+  }
+
   // Phone access.
   let origin = options.origin;
   let viaTailscale = false;
-  if (origin) out(`Phone URL: ${origin}`);
+  // An installed service only accepts its own address, so that is the one to open.
+  if (plist !== undefined)
+    out(
+      job
+        ? `Phone URL: ${job.origin}, the installed service's address.`
+        : "Phone URL: the address `cab-assistant service status` shows.",
+    );
+  else if (origin) out(`Phone URL: ${origin}`);
   else {
     const name = await tailscaleName();
     if (name) {
@@ -526,20 +548,6 @@ async function init(
   // Service.
   const serve = `cab-assistant serve${port === 8788 ? "" : ` --port ${port}`}${origin ? ` --origin ${origin}` : ""}`;
   let installed = false;
-  // The plist `cab-assistant service install` writes; install refuses to run over it.
-  const plist =
-    platform === "darwin"
-      ? await readFile(
-          join(dataDir, "service", "launchagent.plist"),
-          "utf8",
-        ).catch(() => undefined)
-      : undefined;
-  let job: ReturnType<typeof parseLaunchAgentPlist> | undefined;
-  try {
-    job = plist === undefined ? undefined : parseLaunchAgentPlist(plist);
-  } catch {
-    // An unreadable plist leaves the sign-in address unknown.
-  }
   if (platform !== "darwin") {
     out(`Background service is macOS only. Run: ${serve}`);
   } else if (plist !== undefined) {
@@ -618,6 +626,8 @@ async function init(
 
   // Sample decision.
   const url = `http://127.0.0.1:${job?.port ?? port}`;
+  // The address the service actually runs on: an installed service's own, never a recomputed one.
+  const signIn = plist === undefined ? (origin ?? url) : job?.origin;
   if (await reachable(url)) {
     if (
       options.sample ||
@@ -627,7 +637,7 @@ async function init(
       try {
         await sendSample(options, url);
         out(
-          `Sent a sample decision: open ${origin ?? url} to answer it in Today.`,
+          `Sent a sample decision: open ${signIn ?? "the address `cab-assistant service status` shows"} to answer it in Today.`,
         );
       } catch (error) {
         failed = true;
@@ -641,8 +651,6 @@ async function init(
       `The service is not answering at ${url}. Once it runs, try a decision: cab-assistant credential issue --name me --scope read-write, then CAB_ASSISTANT_TOKEN=… cab-assistant ask "Is Today working?" --option "Yes=Nothing changes".`,
     );
 
-  // The address the service actually runs on: an installed service's own, never a recomputed one.
-  const signIn = plist === undefined ? (origin ?? url) : job?.origin;
   if (!signIn)
     out("Sign in at the address `cab-assistant service status` shows.");
   else
