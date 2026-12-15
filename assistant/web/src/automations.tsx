@@ -211,9 +211,72 @@ function GapBadge({ since }: { since: number }) {
 
 /**
  * Automations: every watch, newest first, with its state, schedule, next run, last outcome,
- * any persistent gap and who created it. Each opens its watch.
+ * any persistent gap and who created it. Each opens its watch. Below them, the daily looks at Today.
  */
 export function Automations({
+  client,
+  session,
+}: {
+  client: AssistantClient;
+  session: Session;
+}) {
+  return (
+    <>
+      <WatchList client={client} session={session} />
+      <LookCounts client={client} session={session} />
+    </>
+  );
+}
+
+/** How often the operator looked at Today each day, and how many of those looks an alert began. */
+function LookCounts({
+  client,
+  session,
+}: {
+  client: AssistantClient;
+  session: Session;
+}) {
+  const loader = useCallback(
+    (signal: AbortSignal) => client.readLooks(signal),
+    [client],
+  );
+  const { state, refresh } = useResource(`${session.csrfToken}:looks`, loader);
+  return (
+    <section className="watch-runs" aria-labelledby="looks-heading">
+      <h2 id="looks-heading">Looks at Today</h2>
+      {!state.data ? (
+        <ResourceStatus
+          state={state}
+          retry={() => void refresh()}
+          label="Looks"
+        />
+      ) : state.data.days.length === 0 ? (
+        <p className="body muted">No looks in the last 30 days.</p>
+      ) : (
+        <table className="watch-health metadata">
+          <thead>
+            <tr>
+              <th scope="col">Day</th>
+              <th scope="col">Looks</th>
+              <th scope="col">From alerts</th>
+            </tr>
+          </thead>
+          <tbody>
+            {state.data.days.map((day) => (
+              <tr key={day.day}>
+                <th scope="row">{day.day}</th>
+                <td>{day.looks}</td>
+                <td>{day.alertLooks}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </section>
+  );
+}
+
+function WatchList({
   client,
   session,
 }: {

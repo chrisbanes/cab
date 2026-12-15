@@ -4,6 +4,7 @@ import {
   assistantApiPrefix,
   assistantDecisionResponseSchema,
   assistantInboxResponseSchema,
+  assistantLooksSchema,
   assistantPinResponseSchema,
   assistantPushKeyResponseSchema,
   assistantPushSubscriptionResponseSchema,
@@ -32,6 +33,7 @@ import {
   questionAnswersSchema,
 } from "../../server/questions.js";
 import { ClientError } from "./api.js";
+import { randomUUID } from "./browser-crypto.js";
 
 const lenientSchemas = new WeakMap<z.ZodType, z.ZodType>();
 
@@ -282,6 +284,31 @@ export class AssistantClient {
       assistantPushSubscriptionResponseSchema,
       `${assistantApiPrefix}/push/subscriptions/status`,
       post({ endpoint }, csrfToken),
+    );
+  }
+
+  /**
+   * Records a look at Today, or at a thread opened from an alert. Best effort: every failure,
+   * a 401 included, is dropped without a word and never ends the session.
+   */
+  async look(page: "today" | "thread", alert: boolean, csrfToken: string) {
+    try {
+      const fetcher = this.fetcher;
+      await fetcher(`${assistantApiPrefix}/looks`, {
+        ...post({ commandId: randomUUID(), page, alert }, csrfToken),
+        credentials: "same-origin",
+      });
+    } catch {
+      // A look that is not recorded changes nothing the operator sees.
+    }
+  }
+
+  /** Looks at Today per day over the last 30 days. */
+  readLooks(signal?: AbortSignal) {
+    return this.request(
+      assistantLooksSchema,
+      `${assistantApiPrefix}/looks`,
+      signal ? { signal } : {},
     );
   }
 

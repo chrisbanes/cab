@@ -18,6 +18,7 @@ import {
   sessionSchema,
 } from "./contracts.js";
 import { PasswordAuth, type Session } from "./auth.js";
+import { readLooks, recordLook } from "./looks.js";
 import { questionPayloadLimit } from "./questions.js";
 import type { AssistantService } from "./service.js";
 
@@ -78,6 +79,8 @@ const PUSH_KEY = `${assistantApiPrefix}/push/key`;
 const PUSH_SUBSCRIPTIONS = `${assistantApiPrefix}/push/subscriptions`;
 const PUSH_REVOKE = `${PUSH_SUBSCRIPTIONS}/revoke`;
 const PUSH_STATUS = `${PUSH_SUBSCRIPTIONS}/status`;
+/** Looks at Today: a signed-in browser records them; any reader may read the daily counts. */
+const LOOKS = `${assistantApiPrefix}/looks`;
 const READS = new Set([
   `${assistantApiPrefix}/inbox`,
   `${assistantApiPrefix}/today`,
@@ -392,6 +395,10 @@ export class AssistantHttp {
       path === PUSH_STATUS
     )
       return { method: "POST", kind: "command", path, sessionOnly: true };
+    if (path === LOOKS)
+      return method === "POST"
+        ? { method: "POST", kind: "command", path, sessionOnly: true }
+        : { method: "GET", kind: "read", path };
     if (path === "/api/session")
       return { method: "GET", kind: "session", path };
     if (path === "/api/login") return { method: "POST", kind: "login", path };
@@ -426,7 +433,7 @@ export class AssistantHttp {
 
   /**
    * A GET read: one thread, the Inbox (or with `view=archived` or `view=snoozed`, those threads),
-   * Today, a search (`q` only), the watches or one watch, or the push key. No other query is
+   * Today, a search (`q` only), the watches or one watch, the push key, or the daily looks. No other query is
    * accepted.
    */
   private async read(
@@ -452,6 +459,7 @@ export class AssistantHttp {
         ? view
         : undefined;
     if ([...query].length && !listed) throw new ApiError(400, "invalid-input");
+    if (path === LOOKS) return readLooks(service.db, service.assistant.now);
     if (path === PUSH_KEY)
       return assistantPushKeyResponseSchema.parse({
         apiVersion: assistantApiVersion,
@@ -493,7 +501,7 @@ export class AssistantHttp {
    * Answers, dismisses or snoozes the decision a decision path names; archives, restores or
    * snoozes a thread; pins or unpins it; links or revokes a thread's context; moves a task; creates, edits, removes or links a
    * watch or cancels its occurrence; or makes a push endpoint active,
-   * revokes it or reports whether it is active. `authorized` runs inside its write transaction. Returns the status and body.
+   * revokes it or reports whether it is active; or records a look. `authorized` runs inside its write transaction. Returns the status and body.
    */
   private async command(
     service: AssistantService,
@@ -638,6 +646,11 @@ export class AssistantHttp {
       };
     if (path === PUSH_STATUS)
       return { status: 200, body: assistant.subscriptionStatus(body) };
+    if (path === LOOKS)
+      return {
+        status: 200,
+        body: recordLook(service.db, assistant.now, body, authorized),
+      };
     const [, id, action] = DECISION.exec(path) ?? [];
     return {
       status: 200,

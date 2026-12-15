@@ -48,6 +48,8 @@ and `/api/logout`.
 | `POST /push/subscriptions` | `{endpoint, keys: {p256dh, auth}}` | `200` with `{apiVersion: 1, subscription: {active}}`: `false` for a revoked endpoint |
 | `POST /push/subscriptions/revoke` | `{endpoint}` | `200` with `{apiVersion: 1, subscription: {active: false}}` |
 | `POST /push/subscriptions/status` | `{endpoint}` | `200` with `{apiVersion: 1, subscription: {active}}` |
+| `POST /looks` | `{commandId, page, alert}` | `200` with `{apiVersion: 1, lookId}`, the same on a replay |
+| `GET /looks` | no query | `200` with `{apiVersion: 1, days: [{day, looks, alertLooks}]}` |
 | `POST /threads/{threadId}/context-links` | `{commandId, threadId, lifetime, taskId?}` | `201` with the thread; `200` with it on a replay |
 | `POST /threads/{threadId}/context-links/{linkId}/revoke` | `{commandId}` | `200` with the thread |
 | `POST /threads/{threadId}/tasks/{taskId}/move` | `{commandId, revision, to: {threadId} \| {newThread: true}}` | `200` with the source thread, the same on a replay |
@@ -425,7 +427,8 @@ Each alert is Web Push with an RFC 8291 encrypted payload and RFC 8292 VAPID aut
 The payload holds only a fixed title and the same-origin link
 `/threads/{threadId}?decision={decisionId}`: never a title, question or answer. Opening the
 link signs in if needed, shows the thread with that decision marked and its current state, and
-takes no action. A subscription's `endpoint` must be `https` on a browser vendor's push service
+takes no action. Tapping an alert opens the link with `&from=alert`, which the page records as
+an alert look (see Looks) and then drops from the address. A subscription's `endpoint` must be `https` on a browser vendor's push service
 with no port, credentials or fragment; every push route compares endpoints in that canonical
 form. Subscriptions are keyed by endpoint, and a revoked endpoint stays revoked: a browser
 subscribing afresh gets a new endpoint. Subscribing makes a new endpoint active, or renews an
@@ -445,6 +448,36 @@ Known limits:
 - An alert sent only to endpoints their push services refuse is not sent again to a later
   subscription: each risk alerts at most once.
 - Revoked endpoints are kept, and never pruned.
+
+## Looks
+
+A look records that the operator looked at Today: the page loading, a navigation to Today, or
+the window gaining focus or becoming visible while Today shows. Opening a thread from an alert
+is a look too. A look holds only its times, its page (`today` or `thread`) and whether an alert
+tap began it: no content, title or decision. The alert flag records a page opened with
+`from=alert`, which the service worker adds when an alert is tapped; it does not otherwise
+prove a tap.
+
+`POST /api/assistant/v1/looks` records one: `{commandId, page, alert}`, answering
+`{apiVersion, lookId}`. A look within 5 minutes of the previous look event merges into it: its
+last time moves to now, its alert flag becomes set if either was, and its page stays. The
+window slides, so looks every 4 minutes stay one look. A repeated `commandId` records nothing
+more and answers the same `lookId`; the same `commandId` with another body answers `409`. The
+route accepts a browser session only. The page records looks as best effort: a failed or
+refused write shows nothing and never signs the operator out.
+
+`GET /api/assistant/v1/looks` answers `{apiVersion, days: [{day, looks, alertLooks}]}`, newest
+first, for each day with a look in the last 30 days, ending today (a look dated later, after the
+clock stepped back, is left out); a bearer client with read scope may read
+it. A look counts on the service host's local calendar day (`YYYY-MM-DD`) of its first moment.
+Automations shows these counts.
+
+Looks are stored only in the assistant's local SQLite database and never sent to any third
+party.
+
+Each recorded look event also keeps its command receipt, which holds no content either.
+
+Known limit: looks and their receipts are kept, and never pruned.
 
 ## Context
 
@@ -906,8 +939,8 @@ configured and `waiting` otherwise; a latest `failed` run stays `failed`. Each t
 threads, messages, tasks, runs with the usage their runtime reported (`runs.usage`, JSON
 read back through the attempt `usage` schema; a value that does not parse reads as absent)
 and their agent items, questions, context links, watches
-with their occurrences, links and per-watch link exclusions, created tasks' origins, task moves, findings with their subjects, command receipts, bearer credentials, push subscriptions
-and recorded alerts. The VAPID key pair is
+with their occurrences, links and per-watch link exclusions, created tasks' origins, task moves, findings with their subjects, command receipts, bearer credentials, push subscriptions,
+recorded alerts and looks. The VAPID key pair is
 `push-vapid.json` in the data directory, owner-only, created on first use. Its migrations start at 1, and a service refuses a
 database newer than it understands. Sign-in sessions are held in memory, so a restart
 signs browsers out; the password verifier is `auth.json` in the data directory. One
@@ -989,8 +1022,8 @@ Every operation accepts one of two:
 - **Bearer credential.** `Authorization: Bearer` with a credential from
   `cab-assistant credential issue`: `GET` needs `read` scope and `POST` needs
   `read-write`. A `POST` checks the credential again after reading the body, just
-  before writing anything, and again before responding. The push routes refuse a
-  credential with `403 forbidden`.
+  before writing anything, and again before responding. The push routes and
+  `POST /looks` refuse a credential with `403 forbidden`.
 
 ## Idempotency
 

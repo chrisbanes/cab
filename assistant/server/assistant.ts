@@ -171,7 +171,7 @@ const receiptSchema = z
  * execution only through these.
  */
 export class Assistant {
-  private readonly now: () => number;
+  readonly now: () => number;
 
   constructor(
     private readonly db: Database,
