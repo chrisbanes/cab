@@ -146,6 +146,7 @@ interface OccurrenceRow {
   createdAt: number;
   cancelledAt: number | null;
   recovered: number;
+  checkFailure: string | null;
   taskState: string;
   /** Whether any run of its task was handed its prompt. */
   dispatched: number;
@@ -883,7 +884,7 @@ export class Watches {
     return this.db
       .prepare(
         `SELECT o.id, o.occurrenceAt, o.missedSlots, o.intervalMinutes, o.taskId, o.createdAt,
-          o.cancelledAt, o.recovered, t.state AS taskState, r.state AS runState, r.finishedAt,
+          o.cancelledAt, o.recovered, o.checkFailure, t.state AS taskState, r.state AS runState, r.finishedAt,
           EXISTS (SELECT 1 FROM runs WHERE taskId = o.taskId AND dispatchedAt IS NOT NULL) AS dispatched
         FROM watch_occurrences o JOIN tasks t ON t.id = o.taskId
         LEFT JOIN runs r ON r.rowid = (SELECT MAX(rowid) FROM runs WHERE taskId = o.taskId)
@@ -954,6 +955,12 @@ export class Watches {
     // Exclusions are the installation's: a watch has no task of its own to name.
     const excluded = await access.exclusions(row.id);
     const instruction = excluded && sanitizeText(row.instruction, excluded);
+    // Agent text, redacted like the instruction; absent when it cannot be shown safely.
+    const shownFailure = (reason: string | null) => {
+      const text =
+        reason && excluded ? sanitizeText(reason, excluded) : undefined;
+      return text && text.length <= assistantTextLimit ? text : undefined;
+    };
     const home = await this.options.assistant.linkedThread(
       row.homeThreadId,
       "watch",
@@ -983,20 +990,27 @@ export class Watches {
           ? { since: row.gapSince }
           : null,
       health: this.health(row.id),
-      occurrences: occurrences.map((o) => ({
-        id: o.id,
-        occurrenceAt: o.occurrenceAt,
-        missedSlots: o.missedSlots,
-        taskId: o.taskId,
-        outcome: outcomeOf(o),
-        createdAt: o.createdAt,
-        finishedAt:
-          o.runState === "done" || o.runState === "failed"
-            ? o.finishedAt
-            : null,
-        attempts: attempts.get(o.taskId) ?? [],
-        recovered: o.recovered === 1,
-      })),
+      occurrences: occurrences.map((o) => {
+        const outcome = outcomeOf(o);
+        // Only a failed occurrence shows it: a stopped or cancelled one was no failure.
+        const failure =
+          outcome === "failed" ? shownFailure(o.checkFailure) : undefined;
+        return {
+          id: o.id,
+          occurrenceAt: o.occurrenceAt,
+          missedSlots: o.missedSlots,
+          taskId: o.taskId,
+          outcome,
+          createdAt: o.createdAt,
+          finishedAt:
+            o.runState === "done" || o.runState === "failed"
+              ? o.finishedAt
+              : null,
+          attempts: attempts.get(o.taskId) ?? [],
+          recovered: o.recovered === 1,
+          ...(failure ? { checkFailure: failure } : {}),
+        };
+      }),
     };
   }
 

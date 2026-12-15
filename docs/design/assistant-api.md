@@ -276,7 +276,8 @@ watch = {
   },
   occurrences: [{ id, occurrenceAt, missedSlots, taskId, outcome, createdAt, finishedAt,
     attempts: [{ state, createdAt, finishedAt, durationMs, stoppedAt?, usage?, created? }],  // every run of its task, oldest first; stoppedAt: see Execution; created: see Created tasks
-    recovered }],                     // newest first
+    recovered,
+    checkFailure? }],                 // newest first; checkFailure: see Findings
   context: {
     wiki: { status },
     inherited: [{ id, threadId, title, createdAt, usable, reason?, excluded }],  // the home thread's kept links
@@ -330,7 +331,8 @@ answer owed and no run in flight, the task closes as `done`. An answer recorded 
 is in flight is carried by the next run, and the occurrence stays `pending` meanwhile. The
 service also closes any occurrence task left open with its work over at every scheduler
 check. Its task carries `watchId` in the home thread's `tasks`. An occurrence's `outcome` is derived on every read: `cancelled`
-once its task is, `failed` when its latest run failed, `quiet` once its latest run is
+once its task is, `failed` when its latest run failed (including one that completed but
+reported its check failed, see [Findings](#findings)), `quiet` once its latest run is
 `done` and its task closed, and `pending` otherwise, including while a decision it asked
 is open. A watch's question is a decision like any other and follows Today's rules.
 `attempts` lists every run of the occurrence's task, so an earlier attempt stays listed
@@ -1014,6 +1016,19 @@ archived (one a replaced version's still-running turn asks is born withdrawn, an
 question counts only while its turn waits on it), until it is archived again, which sets `archivedAt` to now; a quiet finding, a replay or a version that
 asks nothing leaves it archived. Watches keep running whether their home thread or a
 finding's thread is archived.
+
+**Failed checks.** Every turn also offers `cab_report_check_failed {reason}`, which only a
+watch occurrence's own open task may use; any other task's call is refused, as is one after the
+operator stopped the task. It says the run could not make its check (a source errored or
+returned something unexpected). `reason` is one plain line of 1 to 200 characters, refused when it
+holds a secret, as a finding is. cab stores the first reason on the occurrence when the tool is
+called, so a restart before the turn ends keeps it; a repeat is a success that changes
+nothing. A run the runtime reports `completed` after a report is written `failed`, its reply
+still recorded, so the occurrence is `failed` with `checkFailure` set, its task closes, and
+the usual rules apply: it breaks the quiet streak, counts in `windows[].failed`, and three in
+a row open the watch's gap. `checkFailure` is agent text, redacted at read time like
+`instruction` and absent when it cannot be shown safely; the web app shows it as plain text
+beside the `Failed` badge. An operator stop keeps precedence: a stopped run is never a failure.
 
 ## Tool-call replay
 

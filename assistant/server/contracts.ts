@@ -11,6 +11,17 @@ export const wellFormed = z
   // A lone surrogate is its own code point under the u flag; a pair is not.
   .refine((s) => !/\p{Cs}/u.test(s), "contains ill-formed Unicode");
 
+/** `cab_report_check_failed`: why a watch run could not make its check; one plain line. */
+export const reportCheckFailedToolArgumentsSchema = z
+  .object({
+    reason: wellFormed
+      .min(1)
+      .max(200)
+      .refine((s) => !/[\r\n\u2028\u2029]/.test(s), "must be one line")
+      .refine((s) => s.trim().length > 0, "must not be blank"),
+  })
+  .strict();
+
 /** A run's created task's title and brief, as `cab_create_task` and `cab_file_finding` take them. */
 export const titleSchema = wellFormed.min(1).max(512);
 export const briefSchema = wellFormed.min(1).max(16000);
@@ -697,6 +708,8 @@ const watchOccurrenceSchema = z
     ),
     /** A quiet occurrence that ended a run of unsuccessful ones, as it stood when it settled. */
     recovered: z.boolean(),
+    /** Why its run said the check could not be made; agent text, redacted at read time. Present only then. */
+    checkFailure: z.string().max(assistantTextLimit).optional(),
   })
   .strict();
 export type AssistantWatchOccurrence = z.infer<typeof watchOccurrenceSchema>;

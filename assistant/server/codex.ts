@@ -3,6 +3,7 @@ import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
 import { resolveOnPath } from "./executable.js";
+import { reportCheckFailedToolArgumentsSchema } from "./contracts.js";
 import { fileFindingToolArgumentsSchema } from "./findings.js";
 import { createTaskToolArgumentsSchema } from "./origins.js";
 import {
@@ -15,6 +16,7 @@ import {
   askQuestionTool,
   createTaskTool,
   fileFindingTool,
+  reportCheckFailedTool,
   setDeadlineTool,
   type Runtime,
   type TurnHooks,
@@ -188,6 +190,12 @@ export class CodexRuntime implements Runtime {
           name: fileFindingTool.name,
           description: fileFindingTool.description,
           inputSchema: z.toJSONSchema(fileFindingToolArgumentsSchema),
+        },
+        {
+          type: "function",
+          name: reportCheckFailedTool.name,
+          description: reportCheckFailedTool.description,
+          inputSchema: z.toJSONSchema(reportCheckFailedToolArgumentsSchema),
         },
       ],
     };
@@ -809,6 +817,7 @@ export class CodexRuntime implements Runtime {
               [setDeadlineTool.name, active.hooks.setDeadline],
               [createTaskTool.name, active.hooks.createTask],
               [fileFindingTool.name, active.hooks.fileFinding],
+              [reportCheckFailedTool.name, active.hooks.reportCheckFailed],
             ]).get(call.data.tool)
           : undefined;
       if (!call.success || !handler) {
