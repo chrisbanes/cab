@@ -3,6 +3,7 @@ import type { AssistantInboxResponse } from "../../server/contracts.js";
 import type { Session } from "../../server/contracts.js";
 import type { AssistantClient } from "./assistant-api.js";
 import { ResourceStatus, StatusBadge } from "./components.js";
+import { decisionCount } from "./decision-presentation.js";
 import { useResource } from "./resource.js";
 import "./assistant.css";
 
@@ -111,9 +112,7 @@ export function InboxRow({
         {row.title}
       </a>
       <StatusBadge tone={row.openDecisions > 0 ? "warning" : "neutral"}>
-        {row.openDecisions === 1
-          ? "1 decision"
-          : `${row.openDecisions} decisions`}
+        {decisionCount(row.openDecisions)}
       </StatusBadge>
       {row.watchGap && (
         <a href={`/automations/${row.watchGap.watchId}`}>

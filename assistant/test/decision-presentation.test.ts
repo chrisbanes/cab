@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { AssistantDecision } from "../server/contracts.js";
 import {
+  closureNote,
   deadlineNote,
+  decisionCount,
   outsideNote,
   recommendedAnswer,
   settledAnnouncement,
@@ -169,4 +171,25 @@ test("a fact's status is worded in text, and only http and https sources link", 
     undefined,
   ])
     assert.equal(webLink(url), null, String(url));
+});
+
+test("a decision count is singular for one and plural otherwise", () => {
+  assert.equal(decisionCount(0), "0 decisions");
+  assert.equal(decisionCount(1), "1 decision");
+  assert.equal(decisionCount(4), "4 decisions");
+});
+
+test("the closure note names the next check-in, with its weekday when it is not today", () => {
+  const now = new Date(2026, 11, 14, 10, 0).getTime(); // a Monday
+  const next = (day: number, hour: number, minute: number) =>
+    new Date(2026, 11, day, hour, minute).getTime();
+  assert.equal(closureNote(null, now, "en-GB"), "Nothing to decide.");
+  assert.equal(
+    closureNote(next(14, 17, 30), now, "en-GB"),
+    "Nothing needs you until 17:30.",
+  );
+  assert.equal(
+    closureNote(next(15, 8, 30), now, "en-GB"),
+    "Nothing needs you until Tue 08:30.",
+  );
 });
