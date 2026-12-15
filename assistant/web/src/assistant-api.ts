@@ -13,6 +13,8 @@ import {
   assistantTodayResponseSchema,
   assistantWatchListResponseSchema,
   assistantWatchResponseSchema,
+  assistantWatchFilePreviewResponseSchema,
+  assistantWatchStartersResponseSchema,
   type AssistantContextLinkCreate,
   type AssistantContextLinkRevoke,
   type AssistantDecisionAnswer,
@@ -23,6 +25,7 @@ import {
   type AssistantThreadCommand,
   type AssistantThreadStart,
   type AssistantWatchCreate,
+  type AssistantWatchFileImport,
   type AssistantWatchLink,
   type AssistantWatchRemove,
   type AssistantWatchUpdate,
@@ -364,6 +367,31 @@ export class AssistantClient {
     return this.request(
       assistantWatchResponseSchema,
       `${assistantApiPrefix}/watches`,
+      post(input, csrfToken),
+    );
+  }
+
+  readWatchStarters(signal?: AbortSignal) {
+    return this.request(
+      assistantWatchStartersResponseSchema,
+      `${assistantApiPrefix}/watch-starters`,
+      signal ? { signal } : {},
+    );
+  }
+
+  /** What a watch file would import, or why it is refused. Writes nothing. */
+  previewWatchFile(file: string, csrfToken: string) {
+    return this.request(
+      assistantWatchFilePreviewResponseSchema,
+      `${assistantApiPrefix}/watch-files/preview`,
+      post({ file }, csrfToken),
+    );
+  }
+
+  importWatchFile(input: AssistantWatchFileImport, csrfToken: string) {
+    return this.request(
+      assistantWatchResponseSchema,
+      `${assistantApiPrefix}/watch-files/import`,
       post(input, csrfToken),
     );
   }

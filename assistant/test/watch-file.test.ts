@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -13,6 +13,7 @@ import {
   watchFileLimit,
 } from "../server/watch-file.js";
 import { exportWatch, importWatch } from "../server/watches.js";
+import { readStarters } from "../server/watch-file.js";
 
 const cli = fileURLToPath(new URL("../server/cli.js", import.meta.url));
 const run = promisify(execFile);
@@ -228,4 +229,26 @@ test("the CLI imports a watch file and exports it again, refusing a bad one", as
     assert.match((error as { stderr: string }).stderr, /No such watch/);
     return true;
   });
+});
+
+test("the four bundled starters parse, are listed once each and say what they need", async () => {
+  const { starters } = await readStarters();
+  assert.equal(starters.length, 4);
+  assert.equal(new Set(starters.map(({ id }) => id)).size, 4);
+  assert.equal(new Set(starters.map(({ name }) => name)).size, 4);
+  for (const starter of starters) {
+    const parsed = parseWatchFile(starter.file);
+    assert.equal(parsed.name, starter.name);
+    assert.deepEqual(
+      parsed.requires ?? [],
+      ["pr-review-nudge", "dependency-release-watch"].includes(starter.id)
+        ? ["gh"]
+        : [],
+      starter.id,
+    );
+  }
+  const pack = JSON.parse(
+    await readFile(new URL("../../../package.json", import.meta.url), "utf8"),
+  ) as { files: string[] };
+  assert.ok(pack.files.includes("assistant/starters"));
 });

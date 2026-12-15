@@ -527,7 +527,11 @@ export function App() {
                 onStarted={(started) => navigate(`/threads/${started.id}`)}
               />
             ) : page === "automations" ? (
-              <Automations client={client} session={active} />
+              <Automations
+                client={client}
+                session={active}
+                onImported={(id) => navigate(`/automations/${id}`)}
+              />
             ) : page === "watch-new" ? (
               <WatchCreate
                 key={`${active.csrfToken}:${search}`}

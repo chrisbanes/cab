@@ -3,9 +3,11 @@ import { z } from "zod";
 import {
   type AssistantWatch,
   type AssistantWatchDetail,
+  type AssistantWatchFilePreviewResponse,
   type AssistantWatchOutcome,
   type AssistantWatchState,
   assistantMessageLimit,
+  watchFileLimit,
   canonicalTimeZone,
   type Session,
   watchDailyTimePattern,
@@ -216,15 +218,262 @@ function GapBadge({ since }: { since: number }) {
 export function Automations({
   client,
   session,
+  onImported,
 }: {
   client: AssistantClient;
   session: Session;
+  onImported: (watchId: string) => void;
 }) {
   return (
     <>
+      <WatchImport client={client} session={session} onImported={onImported} />
       <WatchList client={client} session={session} />
       <LookCounts client={client} session={session} />
     </>
+  );
+}
+
+const tooLarge = `The file is larger than ${watchFileLimit / 1024} KiB`;
+
+/** What an import sent, kept so Retry resends exactly it. */
+interface SentImport {
+  commandId: string;
+  file: string;
+  active: boolean;
+}
+
+/**
+ * Imports a watch file: a bundled starter, a chosen file or pasted text. Preview shows what the
+ * server's parser reads, or its refusal naming the field; import then makes the watch paused
+ * unless chosen active, and opens it. A preview gets its own command id, and Retry after an
+ * unconfirmed import resends the same request, so a watch is never made twice.
+ */
+function WatchImport({
+  client,
+  session,
+  onImported,
+}: {
+  client: AssistantClient;
+  session: Session;
+  onImported: (watchId: string) => void;
+}) {
+  const loader = useCallback(
+    (signal: AbortSignal) => client.readWatchStarters(signal),
+    [client],
+  );
+  const { state, refresh } = useResource(
+    `${session.csrfToken}:watch-starters`,
+    loader,
+  );
+  const [text, setText] = useState("");
+  const [preview, setPreview] = useState<AssistantWatchFilePreviewResponse>();
+  const [active, setActive] = useState(false);
+  const [commandId, setCommandId] = useState(randomUUID);
+  const [sent, setSent] = useState<SentImport>();
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  const edit = (next: string) => {
+    setText(next);
+    // A new file never inherits the last one's choice: it starts paused.
+    setActive(false);
+    setPreview(undefined);
+    setNotice(null);
+    setCommandId(randomUUID());
+  };
+  const check = async () => {
+    setBusy(true);
+    setNotice(null);
+    try {
+      setPreview(await client.previewWatchFile(text, session.csrfToken));
+    } catch (error) {
+      setPreview(undefined);
+      setNotice(
+        error instanceof ClientError && error.code === "body-too-large"
+          ? tooLarge
+          : "The file couldn't be checked. Try again.",
+      );
+    }
+    if (mounted.current) setBusy(false);
+  };
+  const send = async () => {
+    const request = sent ?? { commandId, file: text, active };
+    setSent(request);
+    setBusy(true);
+    setNotice(null);
+    try {
+      const { watch } = await client.importWatchFile(
+        request,
+        session.csrfToken,
+      );
+      onImported(watch.id);
+      return;
+    } catch (error) {
+      const code =
+        error instanceof ClientError ? error.code : "command-outcome-unknown";
+      if (code === "command-outcome-unknown")
+        setNotice(
+          "We couldn't confirm the watch was imported. Retry sends the same request and never imports it twice.",
+        );
+      else {
+        setSent(undefined);
+        setNotice("The watch was not imported. Check the file and try again.");
+      }
+    }
+    if (mounted.current) setBusy(false);
+  };
+  const pick = async (file: File | undefined) => {
+    if (!file) return;
+    if (file.size > watchFileLimit) {
+      edit("");
+      setNotice(tooLarge);
+    } else edit(await file.text());
+  };
+  const shown =
+    preview && "watchFile" in preview ? preview.watchFile : undefined;
+  return (
+    <section className="watch-form" aria-labelledby="import-heading">
+      <h2 id="import-heading">Import a watch</h2>
+      <p className="metadata muted">
+        Start from a bundled watch, a file or pasted text. You choose whether it
+        runs before it is made.
+      </p>
+      {!state.data && (
+        <ResourceStatus
+          state={state}
+          retry={() => void refresh()}
+          label="Starters"
+        />
+      )}
+      {state.data && (
+        <div className="decision-actions">
+          {state.data.starters.map((starter) => (
+            <Button
+              key={starter.id}
+              type="button"
+              variant="secondary"
+              disabled={busy || sent !== undefined}
+              onClick={() => edit(starter.file)}
+            >
+              {starter.name}
+            </Button>
+          ))}
+        </div>
+      )}
+      <label className="field body" htmlFor="watch-import-file">
+        Watch file
+        <input
+          id="watch-import-file"
+          type="file"
+          accept=".md,text/markdown,text/plain"
+          disabled={busy || sent !== undefined}
+          onChange={(event) => {
+            void pick(event.target.files?.[0]);
+            event.target.value = "";
+          }}
+        />
+      </label>
+      <label className="field body" htmlFor="watch-import-text">
+        Or paste its text
+        <Textarea
+          id="watch-import-text"
+          autoGrow
+          value={text}
+          readOnly={busy || sent !== undefined}
+          onChange={(event) => edit(event.target.value)}
+        />
+      </label>
+      <div className="decision-actions">
+        <Button
+          type="button"
+          variant="secondary"
+          disabled={busy || sent !== undefined || !text.trim()}
+          onClick={() => void check()}
+        >
+          Preview
+        </Button>
+      </div>
+      {preview && "refusal" in preview && (
+        <Alert variant="destructive" role="alert">
+          <span className="watch-instruction">{preview.refusal}</span>
+        </Alert>
+      )}
+      {shown && (
+        <form
+          className="watch-form"
+          aria-label="Preview"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (!busy) void send();
+          }}
+        >
+          <p className="body">{shown.name}</p>
+          <p className="metadata muted">
+            {scheduleLabel({
+              intervalMinutes: shown.intervalMinutes ?? 1440,
+              daily: shown.daily ?? null,
+            })}
+          </p>
+          {shown.requires && shown.requires.length > 0 && (
+            <p className="metadata muted">Needs: {shown.requires.join(", ")}</p>
+          )}
+          <p className="body watch-instruction">{shown.instruction}</p>
+          <fieldset
+            className="watch-form"
+            disabled={busy || sent !== undefined}
+          >
+            <legend className="body">When it is made</legend>
+            <label className="body">
+              <input
+                type="radio"
+                name="watch-import-state"
+                checked={!active}
+                onChange={() => setActive(false)}
+              />{" "}
+              Start paused
+            </label>
+            <label className="body">
+              <input
+                type="radio"
+                name="watch-import-state"
+                checked={active}
+                onChange={() => setActive(true)}
+              />{" "}
+              Start active
+            </label>
+          </fieldset>
+          <div className="decision-actions">
+            <Button type="submit" disabled={busy}>
+              {sent ? "Retry" : "Import watch"}
+            </Button>
+            {sent && !busy && (
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={() => {
+                  setSent(undefined);
+                  setNotice(null);
+                  setCommandId(randomUUID());
+                }}
+              >
+                Discard
+              </Button>
+            )}
+          </div>
+        </form>
+      )}
+      {notice && (
+        <Alert variant={sent ? "warning" : "destructive"} role="alert">
+          {notice}
+        </Alert>
+      )}
+    </section>
   );
 }
 
@@ -306,7 +555,8 @@ function WatchList({
   if (state.data.watches.length === 0)
     return (
       <p className="body muted">
-        No watches yet. Open a thread and choose Watch this thread.
+        No watches yet. Open a thread and choose Watch this thread, or import
+        one above.
       </p>
     );
   return (

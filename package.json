@@ -16,7 +16,8 @@
   },
   "files": [
     "dist/assistant/server",
-    "dist/assistant/public"
+    "dist/assistant/public",
+    "assistant/starters"
   ],
   "scripts": {
     "assistant": "node dist/assistant/server/cli.js",
