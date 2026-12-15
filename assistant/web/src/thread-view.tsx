@@ -194,6 +194,9 @@ export function ThreadView({
   const attention = useCommand(reread);
   // Each task's Stop, keyed by task, so a retry after an unconfirmed send reuses its command id.
   const stops = useCommands(reread);
+  // A Retry after signing in again resends the same command with the current session's token.
+  const currentSession = useRef(session);
+  currentSession.current = session;
   // What each confirmed Stop announced: Stopped, or the status the task had already settled in.
   const [stopNotices, setStopNotices] = useState<ReadonlyMap<string, string>>(
     () => new Map(),
@@ -603,7 +606,7 @@ export function ThreadView({
                             thread.id,
                             task.id,
                             { commandId },
-                            session.csrfToken,
+                            currentSession.current.csrfToken,
                           );
                           const after = settled.tasks.find(
                             (t) => t.id === task.id,
