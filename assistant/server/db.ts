@@ -333,6 +333,8 @@ function snapshot(db: Database, dir: string, from: number): void {
     let stat = lstatSync(dir, { throwIfNoEntry: false });
     if (!stat) {
       mkdirSync(dir, { mode: 0o700 });
+      // Make the new directory's entry durable too, not only the snapshot inside it.
+      fsyncPath(dirname(dir));
       stat = lstatSync(dir);
     }
     if (stat.isSymbolicLink())
