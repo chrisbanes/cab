@@ -637,7 +637,7 @@ latest run started (`Running · 1m 05s`), counting each second between reads, an
 thread every 2 seconds while any task is queued or running.
 
 `POST /threads/{threadId}/tasks/{taskId}/stop` stops a task whose run is queued or running,
-or that has no run yet. In one transaction the task closes as `cancelled`, cab records the
+that has no run yet, or that is owed an answer no run has carried yet. In one transaction the task closes as `cancelled`, cab records the
 stop (`stoppedAt`), and a watch occurrence's task records its occurrence as cancelled. After
 the commit cab ends the turn as best its runtime can: Claude's turn is aborted, and Codex is
 sent `turn/interrupt` for the turn, once the turn has its id; a Codex turn that has not ended
