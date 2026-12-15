@@ -108,30 +108,27 @@ expiry; and a 4–6 gameweek outlook with uncertainties and missing coverage.
 
 ## Gaps that would stop #1982
 
-No `assistant/` code changed. Gaps 1–3 are open prerequisites for #1982: not yet decided
-and not filed. Gaps 4 and 6 are decided and filed.
+No `assistant/` code changed. Gaps 1–4 and 6 are decided and filed; 5 and 7 are proposals.
 
-1. **Watch runs have no network access (open prerequisite, needs code).** Claude turns run
+1. **Watch runs have no network access (decided: #2128, P1, needs code).** Claude turns run
    with the sandbox's `network: { allowedDomains: [] }` and with WebFetch and WebSearch
    disallowed (`claude.ts:36-42`, `claude.ts:128`); Codex turns run with
    `networkAccess: false` (`codex.ts:241`); `config.json` has no setting for it
-   (`service.ts:28-42`). The brief's official gate and its research cannot run. This journey
-   worked around it with an operator-fetched FPL snapshot placed in the configured wiki; that
-   is a qualification workaround, not the plan. One option: an operator-set outbound domain
-   allowlist for an agent or a watch (here `fantasy.premierleague.com`, and the club sites
-   the skill cites if wanted), applied to the Claude sandbox and to Codex. **Blocks #1982.**
-2. **The skill's path is not readable from Claude runs (open prerequisite).** Claude's file
-   tools read only the workspace, the temporary base and the configured wiki
+   (`service.ts:28-42`). The brief's official gate and its research cannot run. #2128 adds
+   an operator domain allowlist in `config.json`. This journey worked around it with an
+   operator-fetched FPL snapshot placed in the configured wiki, a qualification-only
+   workaround. **Blocks #1982.**
+2. **The skill's path is not readable from Claude runs (decided: #2129, P1, needs code).**
+   Claude's file tools read only the workspace, the temporary base and the configured wiki
    (`claude.ts:136-180`), so the shared `fpl-deadline-brief` skill and its gate script are
-   not readable where they live. This journey worked around it with a copy of the skill
-   inside a wiki directory; that is a qualification workaround, not the plan. Whether a
-   sandboxed command can read `~/plugins` was not checked. Options: a copy in the configured
-   wiki, or a read-only extra directory, which needs code. **Blocks #1982.**
-3. **A failed check settles as quiet (open prerequisite).** `CHECK NEEDED` settled `quiet`
+   not readable where they live. Whether a sandboxed command can read `~/plugins` was not
+   checked. #2129 adds operator-configured read-only directories, so the skill is read where
+   it lives. This journey worked around it with a copy of the skill inside a wiki directory,
+   a qualification-only workaround. **Blocks #1982.**
+3. **A failed check settles as quiet (decided: #2130, P2).** `CHECK NEEDED` settled `quiet`
    and extended the quiet streak (`watches.ts:899-915`), as OpenBot's GW12 miss looked
-   quiet. The handover instruction works around it by asking a decision on error; that is a
-   workaround, not a fix. One option, in code: a way for a watch run to report a failed
-   check, counted as `failed`. **Blocks #1982 until decided.**
+   quiet. #2130 lets a watch run report a failed check. Until it lands, the handover
+   instruction asks a decision on error. Not a blocker.
 4. **No time-of-day schedule (decided: #2124).** First run is one interval after create or
    resume; a resume after a pause runs at once; DST moves the run an hour
    (`watches.ts:413-429`, `watches.ts:666-674`). #2124 runs the watch at 09:00

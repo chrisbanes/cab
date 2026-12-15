@@ -30,23 +30,19 @@ resume at 09:00 and a manual log.
   nothing records it.
 - **Known defects are fixed:** #2118 (a stopped task can leave an agent working) must be
   merged. #2113 and #2114 are closed.
-
-Three more are open prerequisites, not yet decided (gaps 1–3 of the qualification record):
-
-- **Network for watch runs.** A watch run has no network access today: Claude turns run
-  with an empty sandbox domain allowlist and without WebFetch
+- **Watch runs reach FPL** (#2128): an operator domain allowlist in `config.json` lets the
+  run read `https://fantasy.premierleague.com/api/`. Today a watch run has no network
+  access: Claude turns run with an empty sandbox domain allowlist and without WebFetch
   (`assistant/server/claude.ts:36-42`, `:128`), and Codex turns with `networkAccess: false`
-  (`assistant/server/codex.ts:241`). The gate cannot read
-  `https://fantasy.premierleague.com/api/` until that changes. The qualification's
-  operator-fetched FPL snapshot was a workaround for the journey, not for the shadow.
-- **The shared skill is readable.** The instruction points at the same `fpl-deadline-brief`
-  skill and gate script as OpenBot's routine. Claude's file tools read only the turn's
-  workspace, its temporary base and the configured `wiki`
-  (`assistant/server/claude.ts:136-180`), so a Claude run cannot read them where they live.
-  The qualification's copy inside the wiki was a workaround, not the plan.
-- **A failed check is not quiet.** A reply alone settles a run as quiet and extends its
-  quiet streak, so a broken gate looks like a quiet day. Until that is decided, the
-  instruction's step 3 works around it by asking a decision on error.
+  (`assistant/server/codex.ts:241`).
+- **The skill is read where it lives** (#2129): operator-configured read-only directories
+  let the run read the shared `fpl-deadline-brief` skill and gate script that OpenBot's
+  routine uses. Today Claude's file tools read only the turn's workspace, its temporary base
+  and the configured `wiki` (`assistant/server/claude.ts:136-180`).
+
+The qualification ran on two workarounds that end when #2128 and #2129 land: an
+operator-fetched FPL snapshot and a copy of the skill in the configured wiki. Neither is
+part of the shadow, the switch or a rollback.
 
 ### Snapshot before an upgrade
 
@@ -120,7 +116,8 @@ risk alerts at most once, so there is no second reminder.
 ## Watch instruction
 
 Adjust the paths and send it as the watch's `instruction`, with a daily 09:00
-Europe/London run (#2124). `<skills>` is the shared skills directory OpenBot's routine uses.
+Europe/London run (#2124). `<skills>` is the shared skills directory OpenBot's routine uses,
+configured as a read-only directory (#2129); the gate fetches live FPL data (#2128).
 
 ```text
 FPL gameweek deadline brief, report only, for FPL entry <entry id>. Goal: best overall rank.
@@ -154,7 +151,7 @@ is the ledger, so skip the skill's §2; a repeat of the same filing is dropped b
    you filed.
 ```
 
-Step 3 is the workaround for the open failed-check prerequisite: a reply alone settles the
+Step 3 is the workaround until #2130 (P2, not a precondition): a reply alone settles the
 occurrence as quiet and extends its quiet streak, so a broken gate would otherwise look like
 a quiet day.
 
