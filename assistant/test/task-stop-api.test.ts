@@ -415,7 +415,7 @@ test("a task owed an answer that no run carries yet stops, and the answer is nev
   assert.equal(s.count("runs", `taskId = '${task.taskId}'`), 1);
 });
 
-test("a stop with no run in flight marks no earlier failed run as stopped", async (t) => {
+test("a stop with no run in flight marks no earlier failed run as stopped, even one that failed in the same millisecond", async (t) => {
   const s = await setup(t);
   const task = await s.thread("Plan the commute");
   s.f.runtime.ask(task.turn, { question: "Which train should I take?" });
@@ -437,12 +437,13 @@ test("a stop with no run in flight marks no earlier failed run as stopped", asyn
   );
   await untilTaskWorkSettles(s.f, task.taskId);
 
-  s.advance(minute);
+  // In the same millisecond as that failure: the clock alone cannot tell them apart.
   const stopped = await s.stop(task.threadId, task.taskId);
   assert.equal(stopped.status, 200);
   const read = stopped.thread!.tasks[0]!;
   assert.equal(read.status, "cancelled");
-  assert.equal(read.stoppedAt, start + minute);
+  assert.equal(read.stoppedAt, start);
+  assert.equal(read.runs[1]!.finishedAt, start);
   assert.deepEqual(
     read.runs.map((r) => [r.status, r.stoppedAt]),
     [
@@ -530,4 +531,19 @@ test("a watch finding the operator stops keeps its earlier reply in Today's read
     after.reading.filter((r) => r.threadId === finding.threadId),
     [],
   );
+});
+
+test("the run a stop ended reads stopped even when the clock went back before it finished", async (t) => {
+  const s = await setup(t);
+  s.f.runtime.holdInterrupts = true;
+  const task = await s.thread("Tidy the inbox");
+  s.advance(minute);
+  assert.equal((await s.stop(task.threadId, task.taskId)).status, 200);
+  s.advance(-2 * minute);
+  s.f.runtime.reply(task.turn, "Tidied.");
+  await untilTaskWorkSettles(s.f, task.taskId);
+  const run = (await s.readThread(task.threadId)).tasks[0]!.runs[0]!;
+  assert.equal(run.status, "failed");
+  assert.equal(run.finishedAt, start - minute);
+  assert.equal(run.stoppedAt, start + minute);
 });

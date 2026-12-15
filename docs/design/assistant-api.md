@@ -864,7 +864,9 @@ service runs; a credential revoked then is refused at its next use. `credential`
 and changes nothing, while the database has a pending migration and a service holds the
 data directory: restart the service on the new build first.
 
-Each stop is a row of `task_stops`: the task, the thread it was in, its `commandId` and when.
+Each stop is a row of `task_stops`: the task, the thread it was in, its `commandId`, when, and
+the run queued or running at the stop (`runId`, null when none was), the only run that reads
+`stoppedAt`.
 It never changes, so a stopped task's thread keeps counting it in its revision after the task
 moves.
 

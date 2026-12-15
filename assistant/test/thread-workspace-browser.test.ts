@@ -1402,6 +1402,11 @@ async function pausedThread(t: TestContext, browser: Browser) {
   const f = await createFixture(t);
   const web = await f.startWeb();
   const id = await start(f, "Plan the move");
+  // Settled: work in flight keeps the 2 s reads, so a quiet spell needs none.
+  f.runtime.reply(1, "Noted.");
+  await until(
+    () => !f.db.prepare("SELECT 1 FROM runs WHERE state = 'running'").get(),
+  );
   const page = await browser.newPage({ viewport: desktop });
   page.setDefaultTimeout(5000);
   await signIn(page, web, "/threads");

@@ -505,14 +505,19 @@ export class Assistant {
             .get(taskId);
         if (!stoppable) return {};
         const now = this.now();
+        const inFlight = this.db
+          .prepare(
+            "SELECT id FROM runs WHERE taskId = ? AND state IN ('queued','running') ORDER BY rowid DESC LIMIT 1",
+          )
+          .get(taskId) as { id: string } | undefined;
         this.db
           .prepare("UPDATE tasks SET state = 'cancelled' WHERE id = ?")
           .run(taskId);
         this.db
           .prepare(
-            "INSERT INTO task_stops (taskId, threadId, commandId, stoppedAt) VALUES (?, ?, ?, ?)",
+            "INSERT INTO task_stops (taskId, threadId, commandId, stoppedAt, runId) VALUES (?, ?, ?, ?, ?)",
           )
-          .run(taskId, threadId, request.commandId, now);
+          .run(taskId, threadId, request.commandId, now, inFlight?.id ?? null);
         this.db
           .prepare(
             "UPDATE watch_occurrences SET cancelledAt = ? WHERE taskId = ? AND cancelledAt IS NULL",
@@ -1516,8 +1521,8 @@ export class Assistant {
   private task(taskId: string, asking: boolean) {
     const created = createdByRun(this.db, "sourceTaskId", taskId);
     const stop = this.db
-      .prepare("SELECT stoppedAt FROM task_stops WHERE taskId = ?")
-      .get(taskId) as { stoppedAt: number } | undefined;
+      .prepare("SELECT stoppedAt, runId FROM task_stops WHERE taskId = ?")
+      .get(taskId) as { stoppedAt: number; runId: string | null } | undefined;
     const stored = this.db
       .prepare(
         // Insertion order: the clock can go back, and the latest run decides the status.
@@ -1529,17 +1534,12 @@ export class Assistant {
       createdAt: number;
       finishedAt: number | null;
     }[];
-    const runs = stored.map((run, i) => ({
+    const runs = stored.map((run) => ({
       id: run.id,
       status: runStatus(run.state),
-      // Only a run in flight at the stop is the one it ended: one that had already failed keeps
+      // Only the run in flight at the stop is the one it ended: one that had already failed keeps
       // its own failure.
-      ...(stop &&
-      run.state === "failed" &&
-      i === stored.length - 1 &&
-      (run.finishedAt === null || run.finishedAt >= stop.stoppedAt)
-        ? { stoppedAt: stop.stoppedAt }
-        : {}),
+      ...(stop && run.id === stop.runId ? { stoppedAt: stop.stoppedAt } : {}),
       startedAt: run.createdAt,
       finishedAt: run.finishedAt,
       ...(created.has(run.id) ? { created: created.get(run.id)! } : {}),
