@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import type { Locator, Page, Route } from "playwright";
 import {
   browserTest as test,
+  createFixture,
   type Fixture,
+  signIn,
   signedInPage,
   until,
   untilTaskWorkSettles,
@@ -64,6 +66,52 @@ async function askedThree(
       .all() as { id: string }[]
   ).map((row) => row.id);
 }
+
+test("Today counts the open decisions, then says when the next check-in is once none are open", async (t, browser) => {
+  const now = Date.parse("2026-12-15T10:00:00Z"); // a Tuesday
+  const f = await createFixture(
+    t,
+    {
+      agent: { runtime: "claude" },
+      attention: {
+        checkIns: { weekdays: ["08:30", "13:00", "17:30"], timeZone: "UTC" },
+      },
+    },
+    () => now,
+  );
+  const web = await f.startWeb();
+  const page = await browser.newPage({
+    timezoneId: "UTC",
+    locale: "en-GB",
+    viewport: { width: 1366, height: 900 },
+  });
+  t.after(() => page.close());
+  page.setDefaultTimeout(5000);
+  await page.clock.setFixedTime(now);
+  await signIn(page, web, "/today");
+  const ids = await askedThree(f, page);
+  await page.getByRole("link", { name: "Today" }).click();
+  const batch = page.locator(".today-batch");
+  await batch.getByText("3 decisions").waitFor();
+
+  await page
+    .locator(`#decision-${ids[0]}`)
+    .getByRole("button", { name: "Dismiss" })
+    .click();
+  await batch.getByText("2 decisions").waitFor();
+
+  for (const id of ids.slice(1))
+    await page
+      .locator(`#decision-${id}`)
+      .getByRole("button", { name: "Dismiss" })
+      .click();
+  await page.getByText("Nothing needs you until 13:00.").waitFor();
+  assert.equal(await batch.count(), 0);
+
+  // Without check-in times there is no next one to name; the next poll shows it.
+  await f.configure({ agent: { runtime: "claude" } });
+  await page.getByText("Nothing to decide.").waitFor({ timeout: 10_000 });
+});
 
 const focusedId = (page: Page) =>
   page.evaluate(() => document.activeElement?.id ?? "");

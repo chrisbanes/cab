@@ -23,7 +23,9 @@ import type { AssistantClient } from "./assistant-api.js";
 import { randomUUID } from "./browser-crypto.js";
 import { Button, ResourceStatus, StatusBadge } from "./components.js";
 import {
+  closureNote,
   deadlineNote,
+  decisionCount,
   evidenceStatusLabels,
   outsideNote,
   recommendedAnswer,
@@ -949,10 +951,15 @@ export function Today({
           Decisions
         </h2>
         {listed && listed.decisions.length > 0 && (
-          <p className="metadata muted today-keys">
-            J and K move between decisions; Enter answers with the recommended
-            option.
-          </p>
+          <>
+            <p className="body today-batch">
+              {decisionCount(listed.decisions.length)}
+            </p>
+            <p className="metadata muted today-keys">
+              J and K move between decisions; Enter answers with the recommended
+              option.
+            </p>
+          </>
         )}
         {!today && (
           <ResourceStatus
@@ -975,8 +982,10 @@ export function Today({
             />
           </div>
         )}
-        {listed && listed.decisions.length === 0 && (
-          <p className="body muted">Nothing to decide.</p>
+        {today && listed && listed.decisions.length === 0 && (
+          <p className="body muted">
+            {closureNote(today.nextCheckInAt, Date.now())}
+          </p>
         )}
         {listed && listed.decisions.length > 0 && (
           <ul className="decision-list">
