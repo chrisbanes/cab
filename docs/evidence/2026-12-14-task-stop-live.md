@@ -7,7 +7,9 @@ directory with a password set through `cab-assistant password`. A Playwright Chr
 signed in to the web app. One task per runtime was started through the API from that
 session. Its brief told the agent to run `sleep 240 && echo <marker>` and then reply
 `finished`. Once a `sleep 240` process appeared, the page opened the thread and pressed the
-task's Stop button. The script then read the run, stop and message rows from the service's
+task's Stop button, which then sent the stop at once. Stop's inline confirmation (Stop task or
+Keep running) was added after this run; it changes only the page's steps before the same
+command, and the browser tests cover it. The script then read the run, stop and message rows from the service's
 SQLite database and checked the processes with `ps`. Both runtimes ran in one service:
 `config.json` named Claude for the first task and Codex for the second, since a new task
 takes the configured agent.

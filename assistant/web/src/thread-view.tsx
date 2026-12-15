@@ -193,6 +193,13 @@ export function ThreadView({
   const [stopNotices, setStopNotices] = useState<ReadonlyMap<string, string>>(
     () => new Map(),
   );
+  // The task whose Stop is asking to confirm, and each task's Stop, to return focus to.
+  const [confirmingStop, setConfirmingStop] = useState<string | null>(null);
+  const stopButtons = useRef(new Map<string, HTMLButtonElement>());
+  const keepRunning = (taskId: string) => {
+    setConfirmingStop(null);
+    stopButtons.current.get(taskId)?.focus();
+  };
   // The context shown is the newest whole snapshot any read or confirmed change returned in
   // this scope, by the server's revision: a late or failed read never brings back an older one,
   // and two snapshots are never merged. Messages, tasks and decisions come only from reads.
@@ -553,34 +560,70 @@ export function ThreadView({
                 </p>
                 {inFlight(task) && (
                   <Button
+                    ref={(button) => {
+                      if (button) stopButtons.current.set(task.id, button);
+                      else stopButtons.current.delete(task.id);
+                    }}
                     type="button"
                     variant="destructive"
                     disabled={stop.busy}
+                    aria-expanded={confirmingStop === task.id}
                     aria-label={`Stop ${taskName(task.id)}`}
-                    onClick={() =>
-                      stop.run(async (commandId) => {
-                        const { thread: settled } = await client.stopTask(
-                          thread.id,
-                          task.id,
-                          { commandId },
-                          session.csrfToken,
-                        );
-                        const after = settled.tasks.find(
-                          (t) => t.id === task.id,
-                        );
-                        setStopNotices((prior) =>
-                          new Map(prior).set(
-                            task.id,
-                            after?.stoppedAt !== undefined || !after
-                              ? "Stopped."
-                              : `${statusLabels[after.status].label}.`,
-                          ),
-                        );
-                      }, "Couldn't stop.")
-                    }
+                    onClick={() => setConfirmingStop(task.id)}
                   >
                     Stop
                   </Button>
+                )}
+                {inFlight(task) && confirmingStop === task.id && (
+                  // biome-ignore lint/a11y/noStaticElementInteractions: Escape anywhere in the prompt keeps the task running.
+                  <div
+                    className="metadata"
+                    onKeyDown={(event) => {
+                      if (event.key === "Escape") keepRunning(task.id);
+                    }}
+                  >
+                    <p className="body">
+                      Stop this task? Its agent's turn ends and no reply is
+                      recorded.
+                    </p>
+                    <Button
+                      type="button"
+                      variant="destructive"
+                      // Focus moves to the confirmation the Stop opened.
+                      autoFocus
+                      onClick={() => {
+                        setConfirmingStop(null);
+                        stop.run(async (commandId) => {
+                          const { thread: settled } = await client.stopTask(
+                            thread.id,
+                            task.id,
+                            { commandId },
+                            session.csrfToken,
+                          );
+                          const after = settled.tasks.find(
+                            (t) => t.id === task.id,
+                          );
+                          setStopNotices((prior) =>
+                            new Map(prior).set(
+                              task.id,
+                              after?.stoppedAt !== undefined || !after
+                                ? "Stopped."
+                                : `${statusLabels[after.status].label}.`,
+                            ),
+                          );
+                        }, "Couldn't stop.");
+                      }}
+                    >
+                      Stop task
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      onClick={() => keepRunning(task.id)}
+                    >
+                      Keep running
+                    </Button>
+                  </div>
                 )}
                 <p className="metadata muted" role="status">
                   {stopNotices.get(task.id) ?? ""}

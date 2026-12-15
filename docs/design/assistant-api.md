@@ -652,8 +652,9 @@ reply and the stop changes nothing. A task with nothing in flight, closed or wai
 decision, is left as it is, and the stop returns the thread as it stands. A task that is not
 in the thread is `404 not-found`. A stop raises the thread's `context.revision`, since a
 closed task no longer takes request links. The thread page offers Stop beside each queued or
-running task, with no confirmation, and announces `Stopped.`, or the status the task had
-already settled in; a follow-up is accepted once nothing is in flight.
+running task. It asks first, inline: Stop task sends the stop and Keep running (or Escape)
+sends nothing and returns focus to Stop. A confirmed stop announces `Stopped.`, or the status
+the task had already settled in; a follow-up is accepted once nothing is in flight.
 
 ## Created tasks
 
