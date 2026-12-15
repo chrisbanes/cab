@@ -14,8 +14,9 @@ Check my open PRs and tell me which need a reply.
 ```
 
 The settings are YAML between two `---` lines; everything after the second line is the
-instruction. Unknown keys, wrong types, duplicate keys, YAML tags and aliases are refused,
-and every refusal names the field. A file over 64 KiB is refused.
+instruction. Unknown keys, wrong types, duplicate keys, unknown or custom YAML tags and aliases are
+refused, and every refusal names the field (standard YAML tags resolve, and the value must
+still have the type the setting needs). A file over 64 KiB is refused.
 
 | Setting           | Meaning                                                                         |
 | ----------------- | ------------------------------------------------------------------------------- |
@@ -32,7 +33,8 @@ daily:
   timeZone: Europe/London
 ```
 
-The instruction follows the API's rule: not blank, at most 16000 characters.
+The instruction follows the API's rule: not blank, at most 16000 characters. It is trimmed on
+import, so leading and trailing whitespace in a watch's instruction does not round-trip.
 
 ## Commands
 

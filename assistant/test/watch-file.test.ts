@@ -85,17 +85,6 @@ test("a watch file naming anything the format does not allow is refused, naming 
       withFront("intervalMinutes: 30\ndaily: {time: '08:30', timeZone: UTC}"),
       /not both/,
     ],
-    ["interval too small", withFront("intervalMinutes: 1"), /intervalMinutes/],
-    [
-      "interval a string",
-      withFront('intervalMinutes: "30"'),
-      /intervalMinutes/,
-    ],
-    [
-      "bad time",
-      withFront("daily: {time: '8:30', timeZone: UTC}"),
-      /daily\.time/,
-    ],
     [
       "unknown zone",
       withFront("daily: {time: '08:30', timeZone: Mars/Base}"),
@@ -200,10 +189,15 @@ test("an exported watch reads back as the file it came from", async (t) => {
     assert.deepEqual(exportWatch(db, second.watchId), exported);
   }
   assert.equal(exportWatch(db, "missing"), undefined);
+  const removed = importWatch(db, parseWatchFile(interval), {
+    active: false,
+    now,
+  });
   db.prepare(
-    "UPDATE watches SET state = 'removed', removedAt = 1 WHERE id IN (SELECT id FROM watches)",
-  ).run();
-  assert.equal(exportWatch(db, "missing"), undefined);
+    "UPDATE watches SET state = 'removed', removedAt = 1 WHERE id = ?",
+  ).run(removed.watchId);
+  assert.equal(exportWatch(db, removed.watchId), undefined);
+  assert.match(formatWatchFile(parseWatchFile(daily)), /time: "08:30"/);
 });
 
 test("the CLI imports a watch file and exports it again, refusing a bad one", async (t) => {

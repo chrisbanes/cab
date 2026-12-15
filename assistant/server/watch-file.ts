@@ -1,4 +1,4 @@
-import { parseDocument, stringify } from "yaml";
+import { parseDocument, Scalar, stringify } from "yaml";
 import { z } from "zod";
 import { assistantWatchCreateSchema } from "./contracts.js";
 
@@ -80,17 +80,17 @@ export function parseWatchFile(text: string): WatchFile {
   }
   const body = (match[2] ?? "").trim();
   const front = frontmatterSchema.safeParse(data);
-  const text_ = instruction.safeParse(body);
+  const checked = instruction.safeParse(body);
   const issues = [
     ...(front.success ? [] : front.error.issues),
-    ...(text_.success
+    ...(checked.success
       ? []
-      : text_.error.issues.map((issue) => ({
+      : checked.error.issues.map((issue) => ({
           ...issue,
           path: ["instruction"],
         }))),
   ];
-  if (issues.length)
+  if (!front.success || !checked.success)
     throw new WatchFileError(
       issues
         .map((issue) =>
@@ -100,12 +100,12 @@ export function parseWatchFile(text: string): WatchFile {
         )
         .join("\n"),
     );
-  const { name, requires } = front.data!;
+  const { name, requires, intervalMinutes, daily } = front.data;
   return {
     name,
-    ...(front.data!.intervalMinutes !== undefined
-      ? { intervalMinutes: front.data!.intervalMinutes }
-      : { daily: front.data!.daily! }),
+    ...(intervalMinutes !== undefined
+      ? { intervalMinutes }
+      : { daily: daily! }),
     instruction: body,
     ...(requires ? { requires } : {}),
   };
@@ -116,7 +116,15 @@ export function formatWatchFile(file: WatchFile): string {
   const front = stringify({
     name: file.name,
     ...(file.daily
-      ? { daily: { time: file.daily.time, timeZone: file.daily.timeZone } }
+      ? {
+          daily: {
+            // Quoted, so a reader that takes 08:30 as a base-60 number still reads text.
+            time: Object.assign(new Scalar(file.daily.time), {
+              type: "QUOTE_DOUBLE" as const,
+            }),
+            timeZone: file.daily.timeZone,
+          },
+        }
       : { intervalMinutes: file.intervalMinutes }),
   });
   return `---\n${front}---\n\n${file.instruction}\n`;
