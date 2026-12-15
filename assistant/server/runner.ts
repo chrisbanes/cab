@@ -24,6 +24,7 @@ import {
 } from "./questions.js";
 import { reportCheckFailedToolArgumentsSchema } from "./contracts.js";
 import { fileFinding } from "./findings.js";
+import { chosenStepPrompt, offerNextSteps, owedSteps } from "./next-steps.js";
 import {
   createTask,
   issues,
@@ -239,6 +240,7 @@ export class Runner {
         .get(taskId);
       let prompt: string;
       let answered: { id: string; prompt: string }[] = [];
+      let chosen: { id: string; prompt: string }[] = [];
       if (!ran)
         prompt = (
           this.db
@@ -269,8 +271,26 @@ export class Runner {
             questionAnswersSchema.parse(JSON.parse(row.answers)),
           ),
         }));
-        if (!answered.length) return undefined;
-        prompt = `The operator answered your ${answered.length === 1 ? "question" : "questions"}:\n\n${answered.map((a) => a.prompt).join("\n\n")}`;
+        chosen = (
+          this.db
+            .prepare(
+              `SELECT s.id, s.label, s.prompt FROM next_steps s JOIN runs r ON r.id = s.runId
+                WHERE r.taskId = ? AND ${owedSteps} ORDER BY s.rowid`,
+            )
+            .all(taskId) as { id: string; label: string; prompt: string }[]
+        ).map((row) => ({
+          id: row.id,
+          prompt: chosenStepPrompt(row.label, row.prompt),
+        }));
+        if (!answered.length && !chosen.length) return undefined;
+        prompt = [
+          ...(answered.length
+            ? [
+                `The operator answered your ${answered.length === 1 ? "question" : "questions"}:\n\n${answered.map((a) => a.prompt).join("\n\n")}`,
+              ]
+            : []),
+          ...chosen.map((c) => c.prompt),
+        ].join("\n\n");
       }
       const id = randomUUID();
       this.db
@@ -282,6 +302,10 @@ export class Runner {
         this.db
           .prepare("UPDATE questions SET deliveredRunId = ? WHERE id = ?")
           .run(id, questionId);
+      for (const { id: stepId } of chosen)
+        this.db
+          .prepare("UPDATE next_steps SET deliveredRunId = ? WHERE id = ?")
+          .run(id, stepId);
       return id;
     });
     if (!scheduled) return;
@@ -673,6 +697,25 @@ export class Runner {
               ? "Deadline cleared."
               : `Deadline set to ${deadline}.`,
         };
+      },
+      offerNextSteps: (input) => {
+        if (this.operatorStopped(taskId)) return stoppedRefusal;
+        // A storage failure stays inside the tool call: it must never end the service.
+        try {
+          return offerNextSteps(this.db, {
+            runId,
+            taskId,
+            input,
+            excluded: capturing(),
+            now: this.now(),
+          });
+        } catch {
+          console.warn("cab-assistant: next steps could not be recorded");
+          return {
+            success: false,
+            text: "Request refused. The next steps couldn't be recorded; try again later.",
+          };
+        }
       },
       createTask: (input) => {
         if (this.operatorStopped(taskId)) return stoppedRefusal;

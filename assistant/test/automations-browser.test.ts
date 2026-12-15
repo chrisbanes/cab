@@ -947,3 +947,60 @@ test("a watch shows the usage its runtime reported per run and in its recent act
     })
     .waitFor();
 });
+
+test("a bundled starter is previewed, then imported paused and opened", async (t, browser) => {
+  const { f, page } = await signedInPage(t, browser);
+  await page
+    .getByRole("navigation", { name: "Main" })
+    .getByRole("link", { name: "Automations" })
+    .click();
+  const section = page.getByRole("region", { name: "Import a watch" });
+  await section.getByRole("button", { name: "PR and review nudge" }).click();
+  await section.getByRole("button", { name: "Preview" }).click();
+  const preview = section.getByRole("form", { name: "Preview" });
+  await preview.getByText("Every hour").waitFor();
+  await preview.getByText("Needs: gh").waitFor();
+  await preview.getByText("pull requests I opened").waitFor();
+  assert.equal(await preview.getByLabel("Start paused").isChecked(), true);
+
+  // Choosing Active never carries over to the next file.
+  await preview.getByLabel("Start active").check();
+  await section.getByRole("button", { name: "PR and review nudge" }).click();
+  await section.getByRole("button", { name: "Preview" }).click();
+  assert.equal(await preview.getByLabel("Start paused").isChecked(), true);
+
+  await preview.getByRole("button", { name: "Import watch" }).click();
+  await page.getByRole("heading", { level: 1, name: "Watch" }).waitFor();
+  const summary = page.getByRole("region", { name: "Watch" });
+  await summary.getByText("Paused", { exact: true }).waitFor();
+  const [stored] = f.db
+    .prepare(
+      "SELECT w.id, w.state, t.title FROM watches w JOIN threads t ON t.id = w.homeThreadId",
+    )
+    .all() as { id: string; state: string; title: string }[];
+  assert.equal(stored?.state, "paused");
+  assert.equal(stored?.title, "PR and review nudge");
+  assert.equal(new URL(page.url()).pathname, `/automations/${stored?.id}`);
+
+  await page
+    .getByRole("navigation", { name: "Main" })
+    .getByRole("link", { name: "Automations" })
+    .click();
+  const row = page.getByRole("list", { name: "Watches" }).getByRole("listitem");
+  await row.getByText("Paused", { exact: true }).waitFor();
+  await row.getByText("Every hour").waitFor();
+});
+
+test("a refused file shows the refusal naming its field", async (t, browser) => {
+  const { page } = await signedInPage(t, browser);
+  await page
+    .getByRole("navigation", { name: "Main" })
+    .getByRole("link", { name: "Automations" })
+    .click();
+  const section = page.getByRole("region", { name: "Import a watch" });
+  await section
+    .getByLabel("Or paste its text")
+    .fill("---\nintervalMinutes: 60\n---\n\nDo it.\n");
+  await section.getByRole("button", { name: "Preview" }).click();
+  await section.getByRole("alert").getByText(/name/).waitFor();
+});

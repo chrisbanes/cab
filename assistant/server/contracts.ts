@@ -58,6 +58,16 @@ export const assistantTaskStatusSchema = z.enum([
 ]);
 export type AssistantTaskStatus = z.infer<typeof assistantTaskStatusSchema>;
 
+/** A next step an agent offered with its reply; label and prompt are the agent's text. */
+export const assistantNextStepSchema = z
+  .object({
+    id: uuid,
+    label: z.string().min(1).max(80),
+    prompt: z.string().min(1).max(4000),
+  })
+  .strict();
+export type AssistantNextStep = z.infer<typeof assistantNextStepSchema>;
+
 export const assistantMessageSchema = z
   .object({
     id: uuid,
@@ -67,6 +77,13 @@ export const assistantMessageSchema = z
     createdAt: timestamp,
     taskId: uuid,
     runId: z.string().min(1).max(512).nullable(),
+    /** An agent reply's next steps while they are live; omitted otherwise and when none is shown safely. */
+    nextSteps: z.array(assistantNextStepSchema).min(1).max(3).optional(),
+    /** An operator message that chose a next step: the prompt the agent wrote, or null when it cannot be shown safely. */
+    chosenStep: z
+      .object({ prompt: z.string().min(1).max(4000).nullable() })
+      .strict()
+      .optional(),
   })
   .strict();
 export type AssistantMessage = z.infer<typeof assistantMessageSchema>;
@@ -448,6 +465,7 @@ export const assistantTodayResponseSchema = z
           messageId: uuid,
           text: z.string().max(assistantTextLimit),
           createdAt: timestamp,
+          nextSteps: z.array(assistantNextStepSchema).min(1).max(3).optional(),
         })
         .strict(),
     ),
@@ -909,6 +927,76 @@ export const assistantWatchCreateSchema = z
     else oneSchedule(create, ctx);
   });
 export type AssistantWatchCreate = z.infer<typeof assistantWatchCreateSchema>;
+
+/** The largest watch file read: far above any real one, refused before it is parsed. */
+export const watchFileLimit = 64 * 1024;
+/** Unbounded here: the route's body limit bounds it, and the parser refuses an over-limit file in words. */
+const watchFileText = z.string();
+
+/** Shows what a watch file would import, or why it is refused. Writes nothing. */
+export const assistantWatchFilePreviewSchema = z
+  .object({ file: watchFileText })
+  .strict();
+
+/** Imports a watch file as a new watch in a new thread; paused unless `active`. */
+export const assistantWatchFileImportSchema = z
+  .object({
+    commandId: uuid,
+    file: watchFileText,
+    active: z.boolean().optional(),
+  })
+  .strict();
+export type AssistantWatchFileImport = z.infer<
+  typeof assistantWatchFileImportSchema
+>;
+
+/** The bundled starter watch files, by id. */
+export const assistantWatchStartersResponseSchema = z
+  .object({
+    apiVersion: z.literal(assistantApiVersion),
+    starters: z.array(
+      z
+        .object({
+          id: z.string().min(1).max(100),
+          name: z.string().min(1).max(500),
+          file: z.string().max(watchFileLimit),
+        })
+        .strict(),
+    ),
+  })
+  .strict();
+export type AssistantWatchStartersResponse = z.infer<
+  typeof assistantWatchStartersResponseSchema
+>;
+
+const parsedWatchFile = z
+  .object({
+    name: z.string().min(1).max(500),
+    intervalMinutes: watchInterval.optional(),
+    daily: watchDaily.optional(),
+    instruction: watchInstruction,
+    requires: z.array(z.string().max(100)).max(20).optional(),
+  })
+  .strict();
+
+/** A preview: the parsed watch file, or the parser's refusal, which names the field. */
+export const assistantWatchFilePreviewResponseSchema = z.union([
+  z
+    .object({
+      apiVersion: z.literal(assistantApiVersion),
+      watchFile: parsedWatchFile,
+    })
+    .strict(),
+  z
+    .object({
+      apiVersion: z.literal(assistantApiVersion),
+      refusal: z.string().max(2000),
+    })
+    .strict(),
+]);
+export type AssistantWatchFilePreviewResponse = z.infer<
+  typeof assistantWatchFilePreviewResponseSchema
+>;
 
 /** Edits, pauses or resumes a watch at the revision the client last read. */
 export const assistantWatchUpdateSchema = z

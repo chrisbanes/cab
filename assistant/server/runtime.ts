@@ -75,6 +75,8 @@ export interface TurnHooks {
   setDeadline(args: unknown): { text: string; success: boolean };
   /** `cab_create_task`: starts a task in a new thread and returns the tool's result text. */
   createTask(args: unknown): { text: string; success: boolean };
+  /** `cab_offer_next_steps`: stores the run's next steps and returns the tool's result text. */
+  offerNextSteps(args: unknown): { text: string; success: boolean };
   /** `cab_file_finding`: files a watch run's finding and returns the tool's result text. */
   fileFinding(args: unknown): { text: string; success: boolean };
   /** `cab_report_check_failed`: records that a watch run's check failed and returns the tool's result text. */
@@ -110,7 +112,7 @@ export interface Runtime {
 export const askQuestionTool = {
   name: "cab_ask_question",
   description:
-    'Create a durable question for operator attention. Write for a person: state the decision in one plain sentence (at most 120 characters, one line, no IDs, SHAs or failure codes) and put background in `description` or plain `context`. For any decision with known alternatives pass `form` (version 1): one question per decision, kind single-choice or multiple-choice, concrete options whose labels are at most 80 characters, each with a description saying what choosing it causes, and a `recommended` option id; never bundle several decisions into one plain question. Pass what you checked as `evidence`, not as prose only, so the operator decides on evidence rather than your confidence: up to 8 items, each a fact (`label`, `value`, `status` ok, warn or fail, and `checkedAt` as ISO 8601 with a UTC offset) or a source (`label`, an http or https `url`, and a short `quote`). Word each option label as the action ("Merge it", "Hold until Thursday"), not "Yes" or "Option A". Pass plain `question` only for open-ended input with no fixed choices. The answer arrives in a later message; end your turn when you have nothing else to do. Rule-breaking questions are refused with the field to fix. When the decision is time-sensitive, pass `deadline` (ISO 8601 with a UTC offset) and `preparationMinutes` (how long the operator needs before it to act); cab alerts the operator only when they would otherwise miss it. Omit both for routine questions. The result names the decision\'s id, for `cab_set_deadline`.',
+    'Create a durable question for operator attention. Write for a person: state the decision in one plain sentence (at most 120 characters, one line, no IDs, SHAs or failure codes) and put background in `description` or plain `context`. For any decision with known alternatives pass `form` (version 1): one question per decision, kind single-choice or multiple-choice, concrete options whose labels are at most 80 characters, each with a description saying what choosing it causes, and a `recommended` option id; never bundle several decisions into one plain question. Pass what you checked as `evidence`, not as prose only, so the operator decides on evidence rather than your confidence: up to 8 items, each a fact (`label`, `value`, `status` ok, warn or fail, and `checkedAt` as ISO 8601 with a UTC offset) or a source (`label`, an http or https `url`, and a short `quote`). Word each option label as the action ("Merge it", "Hold until Thursday"), not "Yes" or "Option A". Pass plain `question` only for open-ended input with no fixed choices. The answer arrives in a later message; end your turn when you have nothing else to do. Rule-breaking questions are refused with the field to fix. When the decision is time-sensitive, pass `deadline` (ISO 8601 with a UTC offset) and `preparationMinutes` (how long the operator needs before it to act); cab alerts the operator only when they would otherwise miss it. Omit both for routine questions. The result names the decision\'s id, for `cab_set_deadline`. To offer optional follow-ups with a finished reply, use `cab_offer_next_steps`, not a question.',
 } as const;
 
 /** The cab tool that moves or clears the deadline of a decision the task asked. */
@@ -118,6 +120,13 @@ export const setDeadlineTool = {
   name: "cab_set_deadline",
   description:
     "Move or clear the deadline of an open decision this task asked with `cab_ask_question`. Pass its `decisionId`, the new `deadline` (ISO 8601 with a UTC offset) or null to clear it, and optionally `preparationMinutes` (how long the operator needs before the deadline; kept when omitted, 0 when cleared). Decisions of other tasks, and answered, dismissed or withdrawn ones, are refused.",
+} as const;
+
+/** The cab tool that offers the operator up to three next steps with a reply. */
+export const offerNextStepsTool = {
+  name: "cab_offer_next_steps",
+  description:
+    'Offer the operator up to three next steps with your reply, when the task is complete without their choice and they might want one of them done next. Pass `steps`, each with a `label` (one plain line of at most 80 characters, worded as the action, such as "Open a pull request", with no IDs, SHAs or failure codes) and a `prompt` (at most 4000 characters): if the operator chooses a step, its prompt is sent to you as written, in this task and workspace, with a statement that you wrote it. Steps are equal: don\'t mark one as recommended. Offering none is the default; offer only what you would otherwise wait to be asked. A later call in the same turn replaces the offer, and `steps: []` withdraws it. When you cannot finish without the operator, ask with `cab_ask_question` instead. Next steps never alert the operator and hide when anything newer arrives. A watch run cannot offer them: it files a finding or asks a decision instead. Secrets are refused.',
 } as const;
 
 /** The cab tool that starts a task in a new top-level thread. */

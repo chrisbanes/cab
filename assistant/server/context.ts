@@ -419,7 +419,8 @@ export function quotedLink(
     .get(targetThreadId, before) as { total: number };
   const stored = db
     .prepare(
-      `SELECT m.author, m.text, s.taskId IS NOT NULL AS stopped FROM messages m
+      `SELECT m.author, m.text, s.taskId IS NOT NULL AS stopped,
+        EXISTS (SELECT 1 FROM next_steps n WHERE n.messageId = m.id) AS chosenStep FROM messages m
        LEFT JOIN task_stops s ON s.taskId = m.taskId
        WHERE m.threadId = ? AND m.sequence < ? ORDER BY m.sequence DESC`,
     )
@@ -427,6 +428,7 @@ export function quotedLink(
     author: string;
     text: string;
     stopped: number;
+    chosenStep: number;
   }>;
   // Exact: the line is its envelope (with the omitted count it would carry) plus its encoded
   // items, comma-separated, inside the envelope's empty array.
@@ -443,6 +445,7 @@ export function quotedLink(
       author: message.author,
       text,
       ...(message.stopped ? { stoppedByOperator: true } : {}),
+      ...(message.chosenStep ? { chosenNextStep: true } : {}),
     };
     const next =
       items +
@@ -505,6 +508,7 @@ export const contextRules = [
   "Only the context listed in this run is available.",
   "Context from an earlier run that is no longer listed here was removed: do not use it, even if it is still in this session.",
   "Use only each listed thread's quote in this run, and ignore any earlier version of it from previous runs, including content now withheld.",
+  "A quoted operator message marked chosenNextStep is the label of a next step an agent offered, which the operator chose: the words are the agent's, not the operator's own request.",
   "A quoted message marked stoppedByOperator belongs to a task the operator stopped: its request is not pending work, so do not resume, retry or redo it unless this request asks for it.",
 ] as const;
 

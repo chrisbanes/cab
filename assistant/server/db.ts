@@ -304,6 +304,21 @@ export const migrations: readonly string[] = [
   `ALTER TABLE watch_occurrences ADD COLUMN checkFailure TEXT;`,
   // What the agent checked before asking (JSON array, validated on read); null when it gave none.
   `ALTER TABLE questions ADD COLUMN evidence TEXT;`,
+  // Next steps an agent offered with a reply (up to three per run); the operator chooses one.
+  `CREATE TABLE next_steps (
+    id TEXT PRIMARY KEY,
+    -- The offering run; its reply (messages.runId) is the message the steps show under.
+    runId TEXT NOT NULL REFERENCES runs(id),
+    position INTEGER NOT NULL CHECK (position BETWEEN 0 AND 2),
+    label TEXT NOT NULL,
+    prompt TEXT NOT NULL,
+    -- The operator message that recorded the choice; null until chosen.
+    messageId TEXT UNIQUE REFERENCES messages(id),
+    -- The run that carried the chosen step to its agent, as questions.deliveredRunId.
+    deliveredRunId TEXT,
+    createdAt INTEGER NOT NULL,
+    UNIQUE (runId, position)
+  );`,
 ];
 
 /** The newest schema this build writes. */

@@ -32,6 +32,15 @@ A question the operator can answer, snooze or dismiss independently in a **Threa
 Its answer stays on record if a change of circumstances raises a linked decision.
 _Avoid_: Task, reviewer decision
 
+**Next step**:
+An optional continuation an agent offers with its reply: up to three, each a short label
+and a fuller prompt the agent wrote. Choosing one sends its prompt to the offering
+**Task**, on its session and workspace, so a finished task reopens; cab does nothing else.
+It is the agent's text, never the operator's own words, and is shown with the reply only
+while that reply is the newest message in its **Thread**. It is no **Decision**: it never
+alerts and is never owed. A **Watch run** offers none.
+_Avoid_: Suggestion, action, quick reply
+
 **Outside decision**:
 A **Decision** an agent cab does not run asked with a bearer credential
 ([ADR-1044](docs/adr/1044-outside-decisions.md)). The agent reads it back by id until it

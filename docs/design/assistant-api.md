@@ -58,8 +58,12 @@ and `/api/logout`.
 | `POST /threads/{threadId}/context-links/{linkId}/revoke` | `{commandId}` | `200` with the thread |
 | `POST /threads/{threadId}/tasks/{taskId}/move` | `{commandId, revision, to: {threadId} \| {newThread: true}}` | `200` with the source thread, the same on a replay |
 | `POST /threads/{threadId}/tasks/{taskId}/stop` | `{commandId}` | `200` with the thread, the same on a replay |
+| `POST /threads/{threadId}/next-steps/{stepId}/choose` | `{commandId}` | `200` with the thread, the same on a replay |
 | `GET /watches` | no query | `200` with every watch, newest first, each with its latest 10 occurrences |
 | `POST /watches` | `{commandId, homeThreadId, instruction, intervalMinutes}` | `201` with the new watch; `200` with it on a replay |
+| `GET /watch-starters` | no query | `200` with `{apiVersion: 1, starters: [{id, name, file}]}`, the bundled watch files sorted by id |
+| `POST /watch-files/preview` | `{file}` | `200` with `{apiVersion: 1, watchFile}` (name, schedule, instruction, `requires`) or `{apiVersion: 1, refusal}` naming the field; writes nothing |
+| `POST /watch-files/import` | `{commandId, file, active?}` | `201` with the new watch, paused unless `active`, in a new thread titled by the file's name; `200` with it on a replay; a refused file is `400 invalid-input` with `fieldPaths: ["file"]` |
 | `GET /watches/{watchId}` | no query | `200` with the watch, every occurrence and its context |
 | `POST /watches/{watchId}` | `{commandId, revision, instruction?, intervalMinutes?, state?}` | `200` with the watch |
 | `POST /watches/{watchId}/remove` | `{commandId, revision}` | `200` with the watch |
@@ -84,7 +88,7 @@ thread = {
   pinnedAt,                           // when the operator pinned it, or null
   watchGap?: { watchId, since },      // while a watch homed here has a persistent gap
   findingAskedAt?,                    // when a finding task here last asked a decision that is not withdrawn
-  messages: [{ id, author: "operator" | "agent", text, createdAt, taskId, runId }],
+  messages: [{ id, author: "operator" | "agent", text, createdAt, taskId, runId, nextSteps?, chosenStep? }],   // nextSteps and chosenStep: see Next steps
   tasks: [{ id, status, stoppedAt?, agentStop?, watchId?, origin?, runs: [{ id, status, stoppedAt?, startedAt, finishedAt, created? }] }],   // in the order their messages started them; stoppedAt and agentStop ("ending" | "unconfirmed"): see Execution; watchId on a watch occurrence's task; origin and created: see Created tasks
   decisions: [decision],              // oldest first, including answered, dismissed and withdrawn ones
   context: {
@@ -168,7 +172,8 @@ archived ones included, oldest first (by when it was asked, and questions asked 
 millisecond in the order they were recorded), that no snooze hides or that is at risk despite one;
 then `snoozed: [{decision, until}]`, the open decisions a snooze hides, each with when it
 wakes; and a separate reading list of each thread's latest shown agent reply that no watch
-run gave, newest first; `nextCheckInAt` is the next configured check-in (see
+run gave, newest first, each entry carrying that reply's live `nextSteps` when it has any (see
+[Next steps](#next-steps)); `nextCheckInAt` is the next configured check-in (see
 [Attention](#attention)), or null when none is configured.
 Reading creates no decision. All derive from the same stored threads and questions as
 `GET /threads/{threadId}`.
@@ -802,8 +807,10 @@ starting a thread creates its first task, and each follow-up message another in 
 thread. A new task starts with a fresh agent session; it learns the thread's earlier
 messages only from its quoted context (see [What a run receives](#context)). Tasks in a
 thread run independently, one run at a time each: a task waiting for an answer, or
-finished, holds no other task, and an answer resumes only its decision's task, on that
-task's session with the agent it started on. A follow-up is accepted after every task has finished. The thread page
+finished, holds no other task. Only two things resume a task: an answer resumes its
+decision's task, and a chosen next step (see [Next steps](#next-steps)) resumes the task
+that offered it, each on that task's session, workspace and the agent it started on. A
+follow-up is accepted after every task has finished. The thread page
 lists the thread's tasks, each with its own status and run count, and names the task of
 each message and decision. The task's title is the message when it is already a whole title (one line, no surrounding
 space, at most 120 characters) and `Thread request` otherwise, so no stored title holds
@@ -838,7 +845,7 @@ latest run started (`Running · 1m 05s`), counting each second between reads, an
 thread every 2 seconds while any task is queued or running.
 
 `POST /threads/{threadId}/tasks/{taskId}/stop` stops an open task whose run is queued or running,
-that has no run yet, or that is owed an answer no run has carried yet. In one transaction the task closes as `cancelled`, cab records the
+that has no run yet, or that is owed an answer or a chosen next step no run has carried yet. In one transaction the task closes as `cancelled`, cab records the
 stop (`stoppedAt`), and a watch occurrence's task records its occurrence as cancelled. After
 the commit cab ends the agent's work and confirms it ended. Claude's turn is aborted: the Agent
 SDK closes Claude Code's input and sends SIGTERM 2 seconds later. Claude Code exiting as asked,
@@ -876,7 +883,7 @@ restart it is absent. A run stopped before its prompt was handed over never star
 The run in flight at the stop reads `failed` with `stoppedAt`; a run that had already failed on
 its own keeps plain `failed`. A stopped run is never shown as a failure; it records no reply,
 even if its turn completes afterwards, and is never a watch failure. Once stopped, the turn's
-`cab_ask_question` and `cab_create_task` calls are refused and write nothing. A stop and a
+`cab_ask_question`, `cab_offer_next_steps` and `cab_create_task` calls are refused and write nothing. A stop and a
 run's completion race: whichever commits first wins, so a run that completed first keeps its
 reply and the stop changes nothing. A task with nothing in flight, closed or waiting on a
 decision, is left as it is, and the stop returns the thread as it stands. A task that is not in
@@ -890,6 +897,52 @@ the line "cab couldn't confirm this task's agent stopped. It may still be acting
 service, and if a command it started is still running, end it yourself." A confirmed stop
 announces `Stopping.` and then how it settled, or the status the task had already settled in; a
 follow-up is accepted once nothing is in flight.
+
+## Next steps
+
+Every turn offers the agent `cab_offer_next_steps {steps: [{label, prompt}]}` (a Claude `cab`
+MCP tool and a Codex dynamic tool, like the others). A **next step** is an optional
+continuation of the task's reply, offered when the task is complete without the operator's
+choice; a task that cannot finish without them asks with `cab_ask_question` instead. Offering
+none is the default. Both fields are the agent's text, so every read treats them as data,
+never as the operator's words.
+
+- **Limits.** At most 3 steps, no other field (a `recommended` flag is refused). `label` is one
+  plain line of at most 80 characters with no surrounding space, no IDs, SHAs or failure codes
+  (the option-label rule of `cab_ask_question`); `prompt` is not blank and at most 4,000
+  characters. A refusal names the field to fix (`steps`, `steps.1.prompt`) and stores nothing.
+  A secret in a label or prompt is refused at capture as `cab_create_task` refuses one, and
+  text that cannot be checked is refused too. A later call in the same turn replaces the turn's
+  offer, and `steps: []` withdraws it. A stopped or closed task's call is refused, and so is a
+  watch run's (`A watch's run can't offer next steps; file a finding or ask a decision
+  instead.`), which stores nothing and leaves its occurrence as it was: a watch occurrence's
+  task closes `done` as its run settles, and continuing it would change the occurrence's
+  outcome. Watch runs therefore offer no next steps, and none shows in the thread or Today.
+- **Where shown.** A run's steps belong to that run's reply: the agent message carries
+  `nextSteps: [{id, label, prompt}]` in the thread, and the reply's entry in Today's reading
+  list carries the same. They are never decisions, never alert and are never owed. A step whose
+  label or prompt is not intact under the task's current redaction exclusions is left out of
+  every read; when none remains the field is absent.
+- **Lifetime.** Steps are live while their reply is the newest message in its thread (by time,
+  then by position, so a moved task's older replies stay hidden), its task is open and the
+  offering run is its latest, no run is queued or running, no decision is open, no answer is
+  owed, and no step of the offer is chosen. There is no timer. A typed follow-up, another
+  task's reply, a chosen step, an open decision or a stop retires them.
+- **Choosing.** `POST /threads/{threadId}/next-steps/{stepId}/choose {commandId}` records the
+  choice as an operator message on the offering task (its text is the label, and it carries
+  `chosenStep: {prompt}`, `null` when the prompt can no longer be shown safely) and starts the
+  task's next run. The run resumes the task's session on its stored agent in its workspace, so a
+  finished task reopens. Its prompt is `The operator chose your next step "<label>". You wrote
+  this prompt yourself; it is not the operator's own words:` and then the prompt. A later task
+  in the thread quotes the chosen message with `chosenNextStep: true` and is told the label is
+  the agent's. A choice recorded but not yet carried by a run is owed to the agent like an
+  answer: recovery starts it, and Stop is accepted for it. The response is the thread.
+  `commandId` shares the key space of messages and receipts: the same `commandId` and step
+  returns the thread as it stands and starts nothing more. The same `commandId` for anything
+  else, or a step no longer live (retired, already chosen, run in flight, task not open, an open
+  decision), is `409 conflict`; an unknown step, or one in another thread, is `404 not-found`;
+  one whose label or prompt cannot be shown safely is `403 forbidden`. A run that cannot be
+  started after the commit is `503 command-outcome-unknown`: retry with the same `commandId`.
 
 ## Created tasks
 
@@ -1085,8 +1138,8 @@ not a failure, and the thread page labels its task `Stopped` (`Stopping` or
 
 A task's status is `done` or `cancelled` once closed. An open task with an open
 decision is `waiting` for the operator. Otherwise it follows its latest run, so it is
-`done` once that run is, unless an answer is still owed to its agent. With no run, or
-with a latest `done` run and an answer still owed, it is `queued` when an agent is
+`done` once that run is, unless an answer or a chosen next step is still owed to its agent. With no run, or
+with a latest `done` run and an answer or chosen step still owed, it is `queued` when an agent is
 configured and `waiting` otherwise; a latest `failed` run stays `failed`. Each task's status is its own: no task's status changes another's.
 
 ## Storage
@@ -1095,7 +1148,7 @@ configured and `waiting` otherwise; a latest `failed` run stays `failed`. Each t
 threads, messages, tasks, runs with the usage their runtime reported (`runs.usage`, JSON
 read back through the attempt `usage` schema; a value that does not parse reads as absent)
 and their agent items, questions, context links, watches
-with their occurrences, links and per-watch link exclusions, created tasks' origins, task moves, findings with their subjects, command receipts, bearer credentials, push subscriptions,
+with their occurrences, links and per-watch link exclusions, agents' next steps, created tasks' origins, task moves, findings with their subjects, command receipts, bearer credentials, push subscriptions,
 recorded alerts and looks. `outside_tasks` records each outside task's credential and subject. The VAPID key pair is
 `push-vapid.json` in the data directory, owner-only, created on first use. Its migrations start at 1, and a service refuses a
 database newer than it understands. Sign-in sessions are held in memory, so a restart
@@ -1258,13 +1311,13 @@ Errors use the body `{error: {code, message, fieldPaths?}}`.
 | 401 | `unauthenticated` | No signed-in session |
 | 401 | `credential-invalid` | A missing, expired or revoked credential |
 | 403 | `forbidden` | A wrong `Origin` or CSRF token |
-| 403 | `forbidden` | Answering a decision whose question cannot be shown safely |
+| 403 | `forbidden` | Answering a decision whose question cannot be shown safely; choosing a next step whose label or prompt cannot be shown safely |
 | 403 | `insufficient-scope` | A `read` credential sending any `POST` |
 | 403 | `forbidden` | A bearer credential on a push route; a browser session on `POST /decisions` or `GET /decisions/{decisionId}` |
-| 404 | `not-found` | An unknown thread, decision, watch, occurrence or link, a task not in the thread it is moved from, or a context link or watch to an unknown thread; a watch thread-link command naming no kept link of its home thread |
+| 404 | `not-found` | An unknown thread, decision, watch, occurrence or link, a next step not in the thread it is chosen in, a task not in the thread it is moved from, or a context link or watch to an unknown thread; a watch thread-link command naming no kept link of its home thread |
 | 405 | `method-not-allowed` | Another method on a known path |
-| 409 | `conflict` | A `commandId` reused with a different request; a decision that changed since `expectedRevision` or is no longer open; a `request` link with no open task, or meant for a task it would no longer bind to; snoozing a decision that is not open; a 21st active push subscription; a watch edit or removal at a stale `revision` or on a removed watch; cancelling an occurrence no longer pending; linking a removed watch, or revoking or restoring a thread link for one; revoking for a watch a kept link the thread already revoked; moving a task at a stale `revision`, with a run queued or running, or that is a watch occurrence's or an outside task; an outside decision's `commandId` already used by another credential |
-| 413 | `body-too-large` | A body over 64 KiB; for `POST /decisions/{decisionId}/answer`, over the structured-answer allowance (256 KiB of answers plus the command fields); for `POST /decisions`, over 320 KiB (the 256 KiB question payload plus 64 KiB) |
+| 409 | `conflict` | A `commandId` reused with a different request; a decision that changed since `expectedRevision` or is no longer open; a `request` link with no open task, or meant for a task it would no longer bind to; snoozing a decision that is not open; a 21st active push subscription; a watch edit or removal at a stale `revision` or on a removed watch; cancelling an occurrence no longer pending; linking a removed watch, or revoking or restoring a thread link for one; revoking for a watch a kept link the thread already revoked; choosing a next step that is no longer live; moving a task at a stale `revision`, with a run queued or running, or that is a watch occurrence's or an outside task; an outside decision's `commandId` already used by another credential |
+| 413 | `body-too-large` | A body over 64 KiB; for `POST /decisions/{decisionId}/answer`, over the structured-answer allowance (256 KiB of answers plus the command fields); for `POST /decisions`, over 320 KiB (the 256 KiB question payload plus 64 KiB); for `POST /watch-files/preview` and `POST /watch-files/import`, over 6 × 64 KiB plus 64 KiB, so a 64 KiB file fits with every character JSON-escaped (a file over 64 KiB is refused by the parser, naming the limit) |
 | 415 | `unsupported-media` | A body that is not JSON |
 | 503 | `redaction-limit` | Redaction exclusions past the installation bound |
 | 503 | `unavailable` | A read the service could not complete; a start or message before the service has recovered, or while it stops; an outside decision asked while the configured secrets cannot be read |

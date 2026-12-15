@@ -16,11 +16,17 @@ import {
   assistantPushKeyResponseSchema,
   assistantSearchQueryLimit,
   sessionSchema,
+  watchFileLimit,
 } from "./contracts.js";
 import { PasswordAuth, type Session } from "./auth.js";
 import { readLooks, recordLook } from "./looks.js";
 import { questionPayloadLimit } from "./questions.js";
 import type { AssistantService } from "./service.js";
+import {
+  previewWatchFile,
+  readStarters,
+  WatchFileError,
+} from "./watch-file.js";
 
 const SESSION_COOKIE = "cab_assistant_session";
 const MAX_JSON_BYTES = 64 * 1024;
@@ -47,6 +53,9 @@ const REVOKE = new RegExp(
 const TASK_COMMAND = new RegExp(
   `^${assistantApiPrefix}/threads/([^/]+)/tasks/([^/]+)/(move|stop)$`,
 );
+const NEXT_STEP_CHOOSE = new RegExp(
+  `^${assistantApiPrefix}/threads/([^/]+)/next-steps/([^/]+)/choose$`,
+);
 const DECISION = new RegExp(
   `^${assistantApiPrefix}/decisions/([^/]+)/(answer|dismiss|snooze)$`,
 );
@@ -63,6 +72,12 @@ const SEARCH = `${assistantApiPrefix}/search`;
 /** `/watches` and one watch are read with GET and written with POST. */
 const WATCHES = `${assistantApiPrefix}/watches`;
 const WATCH = new RegExp(`^${assistantApiPrefix}/watches/([^/]+)$`);
+/** Watch files: the bundled starters, a preview of a file, and its import. Outside `/watches/`. */
+const WATCH_STARTERS = `${assistantApiPrefix}/watch-starters`;
+const WATCH_FILE_PREVIEW = `${assistantApiPrefix}/watch-files/preview`;
+const WATCH_FILE_IMPORT = `${assistantApiPrefix}/watch-files/import`;
+/** A file under its limit fits after JSON escaping (at most six characters a character). */
+const WATCH_FILE_JSON_BYTES = 6 * watchFileLimit + MAX_JSON_BYTES;
 const WATCH_REMOVE = new RegExp(
   `^${assistantApiPrefix}/watches/([^/]+)/remove$`,
 );
@@ -177,6 +192,8 @@ function failure(error: unknown, method: string | undefined) {
             : "invalid-input",
       ),
     };
+  if (error instanceof WatchFileError)
+    return { status: 400, body: apiError("invalid-input", ["file"]) };
   if (error instanceof z.ZodError)
     return {
       status: 400,
@@ -428,8 +445,12 @@ export class AssistantHttp {
       PIN.test(path) ||
       LINKS.test(path) ||
       REVOKE.test(path) ||
-      TASK_COMMAND.test(path)
+      TASK_COMMAND.test(path) ||
+      NEXT_STEP_CHOOSE.test(path)
     )
+      return { method: "POST", kind: "command", path };
+    if (path === WATCH_STARTERS) return { method: "GET", kind: "read", path };
+    if (path === WATCH_FILE_PREVIEW || path === WATCH_FILE_IMPORT)
       return { method: "POST", kind: "command", path };
     if (path === WATCHES || WATCH.test(path))
       return method === "POST"
@@ -496,6 +517,7 @@ export class AssistantHttp {
     if (thread)
       return assistant.read(decodeSegment(thread[1] ?? "") ?? "", access);
     if (path === WATCHES) return service.watches.list(access);
+    if (path === WATCH_STARTERS) return readStarters();
     const watch = WATCH.exec(path);
     if (watch)
       return service.watches.read(decodeSegment(watch[1] ?? "") ?? "", access);
@@ -549,6 +571,12 @@ export class AssistantHttp {
       return { status: asked.created ? 201 : 200, body: asked.response };
     }
     const watches = service.watches;
+    if (path === WATCH_FILE_PREVIEW)
+      return { status: 200, body: previewWatchFile(body) };
+    if (path === WATCH_FILE_IMPORT) {
+      const imported = await watches.import(body, access, authorized);
+      return { status: imported.created ? 201 : 200, body: imported.response };
+    }
     if (path === WATCHES) {
       const created = await watches.create(body, access, authorized);
       return { status: created.created ? 201 : 200, body: created.response };
@@ -655,6 +683,18 @@ export class AssistantHttp {
           authorized,
         ),
       };
+    const choose = NEXT_STEP_CHOOSE.exec(path);
+    if (choose)
+      return {
+        status: 200,
+        body: await assistant.chooseNextStep(
+          segment(choose[1]),
+          segment(choose[2]),
+          body,
+          access,
+          authorized,
+        ),
+      };
     const pin = PIN.exec(path);
     if (pin)
       return {
@@ -699,6 +739,8 @@ export class AssistantHttp {
   }
 
   private bodyLimit(path: string) {
+    if (path === WATCH_FILE_PREVIEW || path === WATCH_FILE_IMPORT)
+      return WATCH_FILE_JSON_BYTES;
     return DECISION.exec(path)?.[2] === "answer"
       ? ANSWER_JSON_BYTES
       : // A form may take the whole question payload limit.

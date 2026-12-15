@@ -1,9 +1,18 @@
+import { readdir, readFile } from "node:fs/promises";
 import { parseDocument, Scalar, stringify } from "yaml";
 import { z } from "zod";
-import { assistantWatchCreateSchema } from "./contracts.js";
+import {
+  type AssistantWatchFilePreviewResponse,
+  type AssistantWatchStartersResponse,
+  assistantApiVersion,
+  assistantWatchCreateSchema,
+  assistantWatchFilePreviewResponseSchema,
+  assistantWatchFilePreviewSchema,
+  assistantWatchStartersResponseSchema,
+  watchFileLimit,
+} from "./contracts.js";
 
-/** The largest watch file read: far above any real one, refused before it is parsed. */
-export const watchFileLimit = 64 * 1024;
+export { watchFileLimit };
 
 /** What a watch file holds: a title, one schedule, and the instruction. */
 export interface WatchFile {
@@ -128,4 +137,53 @@ export function formatWatchFile(file: WatchFile): string {
       : { intervalMinutes: file.intervalMinutes }),
   });
   return `---\n${front}---\n\n${file.instruction}\n`;
+}
+
+/** Where the bundled starters sit, the same relative path from `dist/` in a checkout and in the package. */
+const startersDirectory = new URL(
+  "../../../assistant/starters/",
+  import.meta.url,
+);
+
+/** The bundled starter watch files, sorted by id; a starter the parser refuses is a fault. */
+export async function readStarters(): Promise<AssistantWatchStartersResponse> {
+  const names = (await readdir(startersDirectory))
+    .filter((name) => name.endsWith(".md"))
+    .sort();
+  const starters = await Promise.all(
+    names.map(async (name) => {
+      const file = await readFile(new URL(name, startersDirectory), "utf8");
+      try {
+        return { id: name.slice(0, -3), name: parseWatchFile(file).name, file };
+      } catch (error) {
+        // A broken bundled file is a service fault, not the caller's invalid input.
+        throw new Error(
+          `Starter ${name} is invalid: ${error instanceof Error ? error.message : error}`,
+        );
+      }
+    }),
+  );
+  return assistantWatchStartersResponseSchema.parse({
+    apiVersion: assistantApiVersion,
+    starters,
+  });
+}
+
+/** What a request's file would import, or the parser's refusal; nothing is written. */
+export function previewWatchFile(
+  input: unknown,
+): AssistantWatchFilePreviewResponse {
+  const { file } = assistantWatchFilePreviewSchema.parse(input);
+  try {
+    return assistantWatchFilePreviewResponseSchema.parse({
+      apiVersion: assistantApiVersion,
+      watchFile: parseWatchFile(file),
+    });
+  } catch (error) {
+    if (!(error instanceof WatchFileError)) throw error;
+    return assistantWatchFilePreviewResponseSchema.parse({
+      apiVersion: assistantApiVersion,
+      refusal: error.message.slice(0, 2000),
+    });
+  }
 }
