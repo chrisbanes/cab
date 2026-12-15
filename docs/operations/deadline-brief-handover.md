@@ -159,8 +159,8 @@ is the ledger, so skip the skill's §2; a repeat of the same filing is dropped b
 
 The pinned install predates `cab_report_check_failed`, so its step 3 asks the operator a
 decision on error: a reply alone settles the occurrence as quiet and extends its quiet
-streak, so a broken gate would otherwise look like a quiet day. Builds from this change can
-report the failure with the tool instead, and the occurrence settles failed.
+streak, so a broken gate would otherwise look like a quiet day. Installs with
+`cab_report_check_failed` report the failure with it instead, and the occurrence settles failed.
 
 **One finding per entry, season and gameweek.** The event identifies the gameweek and season,
 and the watch serves one entry: cab compares `event` and `change` within the filing watch
