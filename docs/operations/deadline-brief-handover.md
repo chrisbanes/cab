@@ -58,7 +58,12 @@ applied, so the database can be left part-way migrated and the previous build ma
 it. The copy is the way back then, but restoring it reverts any credential issued or revoked
 after the snapshot: `cab-assistant credential` writes the database without the service, taking the
 lock only when it must migrate (`assistant/server/cli.ts:71-108`). After restoring, revoke
-again every credential revoked after the snapshot, and issue again any you still need.
+again every credential revoked after the snapshot, and issue again any you still need. The
+sign-in password's verifier lives in `auth.json`, not the database
+(`assistant/server/cli.ts:67`, `assistant/server/auth.ts:260-282`), so keep the current
+`auth.json` rather than the copy's, or remove `auth.json` and then set the password with
+`cab-assistant password` before starting the restored service: the command refuses to
+replace an existing `auth.json` (`assistant/server/auth.ts:201`).
 
 Once the new build has served, do not restore. Its startup alone runs every watch whose
 slot is due and evaluates alerts at once (`assistant/server/service.ts:149-151`,
@@ -197,7 +202,9 @@ the deadline (Roll back, step 4).
    that lists a started brief; in its thread, Stop any task still queued or running, then
    dismiss in Today every decision the watch's tasks left open. An open decision with a
    deadline would still push when it becomes at risk. Go on only when none of the watch's
-   tasks is queued or running and none of their decisions is open.
+   tasks is queued or running and none of their decisions is open. A push sent before a
+   dismissal may still arrive for up to its 24-hour TTL (`assistant/server/push.ts:343`),
+   linking to the dismissed decision; ignore it, as it is not a second sender.
 3. **Turn OpenBot's sender on.** Enable the routine "FPL Deadline Brief" in OpenBot and read
    it back: active, next run at 09:00 on the next day.
 4. **Replace a missing brief, the same day.** If the first-day check, after 09:05 on the due
