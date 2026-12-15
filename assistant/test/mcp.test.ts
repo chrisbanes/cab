@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { type TestContext, test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
@@ -10,7 +13,7 @@ import {
   type AssistantDecision,
   assistantTodayResponseSchema,
 } from "../server/contracts.js";
-import { createFixture, sessionClient } from "./fixtures.js";
+import { createFixture, sessionClient, until } from "./fixtures.js";
 
 const cli = fileURLToPath(new URL("../server/cli.js", import.meta.url));
 const api = "/api/assistant/v1";
@@ -36,10 +39,10 @@ async function started(t: TestContext) {
    * Connects an MCP client to `cab-assistant mcp` run with `token`. Every tool result and
    * everything the server writes to stderr is checked for the credential.
    */
-  const connect = async (token = issued.token) => {
+  const connect = async (token = issued.token, url = web.origin) => {
     const transport = new StdioClientTransport({
       command: process.execPath,
-      args: [cli, "mcp", "--url", web.origin],
+      args: [cli, "mcp", "--url", url],
       env: { ...cleanEnv(), CAB_ASSISTANT_TOKEN: token },
       stderr: "pipe",
     });
@@ -53,8 +56,16 @@ async function started(t: TestContext) {
       await client.close();
       assert.ok(!stderr.includes(token), "the credential is in stderr");
     });
-    const call = async (name: string, args: Record<string, unknown>) => {
-      const result = await client.callTool({ name, arguments: args });
+    const call = async (
+      name: string,
+      args: Record<string, unknown>,
+      signal?: AbortSignal,
+    ) => {
+      const result = await client.callTool(
+        { name, arguments: args },
+        undefined,
+        signal ? { signal } : {},
+      );
       assert.ok(
         !JSON.stringify(result).includes(token),
         "the credential is in a tool result",
@@ -211,4 +222,40 @@ test("mcp refuses a revoked credential and exits 2 without one", async (t) => {
   assert.equal(code, 2);
   assert.equal(stdout, "");
   assert.match(stderr, /CAB_ASSISTANT_TOKEN/);
+});
+
+test("a cancelled cab_wait stops reading the decision", async (t) => {
+  const { connect } = await started(t);
+  const asked = await (await connect()).call("cab_ask", {
+    question: "Renew the certificate?",
+  });
+  const open = resultOf(asked.text).decision!;
+  // An assistant stand-in that counts reads and always answers with the open decision.
+  let reads = 0;
+  const stub = createServer((_request, response) => {
+    reads++;
+    response.writeHead(200, { "content-type": "application/json" });
+    response.end(JSON.stringify({ apiVersion: 1, decision: open }));
+  });
+  stub.listen(0, "127.0.0.1");
+  await once(stub, "listening");
+  t.after(() => {
+    stub.closeAllConnections();
+    stub.close();
+  });
+  const { port } = stub.address() as AddressInfo;
+  const { call } = await connect(undefined, `http://127.0.0.1:${port}`);
+
+  const cancel = new AbortController();
+  const waiting = call(
+    "cab_wait",
+    { id: open.id, timeoutSeconds: 3600 },
+    cancel.signal,
+  ).catch((error: unknown) => error);
+  await until(() => reads === 1);
+  cancel.abort();
+  assert.ok((await waiting) instanceof Error);
+  // Longer than the 2-second poll interval: a wait still running would read again.
+  await delay(3000);
+  assert.equal(reads, 1);
 });

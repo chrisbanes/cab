@@ -28,7 +28,11 @@ export async function serveMcp(
   version: string,
 ): Promise<void> {
   const stopped = new AbortController();
-  const outside = { ...connection, signal: stopped.signal };
+  /** The connection for one tool call: it stops when the client cancels the call or stdin closes. */
+  const outside = (signal: AbortSignal) => ({
+    ...connection,
+    signal: AbortSignal.any([stopped.signal, signal]),
+  });
   const server = new McpServer({ name: "cab-assistant", version });
 
   server.registerTool(
@@ -93,11 +97,11 @@ export async function serveMcp(
           ),
       },
     },
-    async (args) => {
+    async (args, { signal }) => {
       const request = outsideAsk(args);
       if (typeof request === "string") return text(request, true);
       try {
-        const decision = await askDecision(outside, request);
+        const decision = await askDecision(outside(signal), request);
         return text(
           JSON.stringify({ apiVersion: assistantApiVersion, decision }),
         );
@@ -134,11 +138,15 @@ export async function serveMcp(
           ),
       },
     },
-    async ({ id, timeoutSeconds = defaultWaitSeconds }) => {
+    async ({ id, timeoutSeconds = defaultWaitSeconds }, { signal }) => {
       try {
-        const { decision, timedOut } = await waitForDecision(outside, id, {
-          timeoutMs: timeoutSeconds * 1000,
-        });
+        const { decision, timedOut } = await waitForDecision(
+          outside(signal),
+          id,
+          {
+            timeoutMs: timeoutSeconds * 1000,
+          },
+        );
         const result = JSON.stringify({
           apiVersion: assistantApiVersion,
           decision,
@@ -146,7 +154,7 @@ export async function serveMcp(
         });
         return text(
           timedOut
-            ? `${result}\nDecision ${id} is still open: call cab_wait again with this id.`
+            ? `${result}\n${decision ? `Decision ${id} is still open` : `Could not read decision ${id} in time`}: call cab_wait again with this id.`
             : result,
         );
       } catch (error) {
