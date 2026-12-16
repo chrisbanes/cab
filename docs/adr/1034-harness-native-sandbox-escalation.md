@@ -70,8 +70,8 @@ A store migration maps `dangerouslySkipSandbox: true` to `unsandboxed`, everythi
     denial from a `permission_denied` message whose reason type is `classifier`. Neither has a
     risk level, and only Claude Code's reason is kept as a denial's rationale. cab-assistant has no sandbox
     levels ([ADR-1042](1042-assistant-own-modules-and-database.md)), and its hook checks
-    only file-tool paths and gives no decision on other tools, which its tool list,
-    `allowedTools`/`disallowedTools` and `dontAsk` bound, though a settings allow rule or a hook that returns `allow` can still approve an MCP tool `allowedTools` does not name.
+    file-tool paths and refuses every MCP tool but cab's own, and gives no decision on other tools, which its tool list,
+    `allowedTools`/`disallowedTools` and `dontAsk` bound, though a mod can still approve an MCP tool the hook refuses.
   - **Bash timeouts:** at the escalate levels and `unsandboxed`, a Bash call can request up to
     60 minutes. A timed-out command moves to the background and keeps running, so the request
     ceiling does not bound execution.
