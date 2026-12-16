@@ -452,7 +452,10 @@ export function App() {
                 </li>
               ))}
             </ul>
-            <Notifications client={client} session={active} />
+            {/* Settings shows this control in its own section: one per page. */}
+            {page !== "settings" && (
+              <Notifications client={client} session={active} />
+            )}
             <Button
               variant="secondary"
               disabled={signingOut}

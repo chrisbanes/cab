@@ -9,6 +9,15 @@ test("a credential issued in Settings shows its token and setup once, then is li
   await page.getByRole("heading", { name: "Settings", level: 1 }).waitFor();
   const agents = page.getByRole("region", { name: "Connected agents" });
   await agents.getByText("No credentials yet.").waitFor();
+  // One alerts control on the page: Settings' own, not the nav's too.
+  await page
+    .getByRole("region", { name: "Notifications" })
+    .getByRole("button", { name: "Turn on alerts" })
+    .waitFor();
+  assert.equal(
+    await page.getByRole("button", { name: "Turn on alerts" }).count(),
+    1,
+  );
 
   await agents.getByLabel("Name").fill("Claude Code on laptop");
   await agents.getByLabel("Access").selectOption("read-write");

@@ -1176,11 +1176,12 @@ createdAt, expiresAt, lastUsedAt, revokedAt, state}`, `state` being `active`, `e
 `revoked`. No response but the issue carries a token, and none carries its verifier.
 `POST /credentials` issues one as `cab-assistant credential issue` does (`expiresInDays` 1 to
 90, default 90), answering `201` with its `token` once. A `read-write` one also carries
-`setup: {tokenFile, claude, codex}`: a suggested token file `tokens/<credential id>.token` in
-the data directory, and the Claude Code command and Codex table that connect
-`cab-assistant mcp` to it at the service's origin, as `init --connect` prints them. cab does
-not write that file; the page tells the operator to save the token there, readable only by
-them. An issue is not keyed by `commandId`: when its outcome is unknown, the list shows
+`setup: {tokenFile, claude, codex}`: a suggested token file
+`<data directory>/tokens/<credential id>.token`, the Claude Code command
+(`claude mcp add --scope user cab -- cab-assistant mcp --token-file <tokenFile> --url <origin>`)
+and the Codex `[mcp_servers.cab]` table with the same arguments, `<origin>` being the
+service's origin. cab writes neither the file nor the `tokens` directory: the page tells the
+operator to save the token there themselves, as a file only they can read (mode `600`). An issue is not keyed by `commandId`: when its outcome is unknown, the list shows
 whether it was made. `POST /credentials/{credentialId}/revoke` revokes for good, answering the
 credential (a repeat answers it unchanged); an unknown id is `404 not-found`. There is no
 undo: recovery is issuing a replacement.

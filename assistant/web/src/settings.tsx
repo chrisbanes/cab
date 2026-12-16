@@ -30,6 +30,13 @@ import {
 } from "./settings-presentation.js";
 import { Alert } from "./ui/alert.js";
 
+/** Whether this browser can take alerts: the same check Notifications makes. */
+const pushSupported = () =>
+  window.isSecureContext &&
+  "serviceWorker" in navigator &&
+  "PushManager" in window &&
+  "Notification" in window;
+
 /** The error code of a failed request; a sign-in that ended is handled by the app. */
 const codeOf = (error: unknown) =>
   error instanceof ClientError ? error.code : "unavailable";
@@ -54,10 +61,16 @@ export function Settings({
       <section className="settings-section" aria-labelledby="alerts-heading">
         <h2 id="alerts-heading">Notifications</h2>
         <p className="body muted">
-          Alerts for time-sensitive decisions on this browser. They need an
-          HTTPS address and a browser that supports push.
+          Alerts for time-sensitive decisions on this browser.
         </p>
-        <Notifications client={client} session={session} />
+        {pushSupported() ? (
+          <Notifications client={client} session={session} />
+        ) : (
+          <p className="body" role="status">
+            Alerts aren't available in this browser. They need an HTTPS address
+            and a browser that supports push.
+          </p>
+        )}
       </section>
       <ConnectedAgents client={client} session={session} />
     </div>
@@ -299,10 +312,9 @@ function ConnectedAgents({
         <IssueForm
           client={client}
           session={session}
-          onIssued={(next) => {
-            setIssued(next);
-            void refresh();
-          }}
+          onIssued={setIssued}
+          // After any outcome: one whose response was lost may still have issued a credential.
+          onSettled={() => void refresh()}
         />
       )}
       {notice && (
@@ -400,10 +412,12 @@ function IssueForm({
   client,
   session,
   onIssued,
+  onSettled,
 }: {
   client: AssistantClient;
   session: Session;
   onIssued: (issued: AssistantCredentialIssued) => void;
+  onSettled: () => void;
 }) {
   const [name, setName] = useState("");
   const [scope, setScope] = useState<"read" | "read-write">("read-write");
@@ -426,6 +440,7 @@ function IssueForm({
         setNotice(settingsRefusal("credential", code));
     } finally {
       setBusy(false);
+      onSettled();
     }
   };
   return (
