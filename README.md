@@ -57,9 +57,11 @@ other developers.
   `cab_ask_question` (or native runtime questions) and set or move deadlines with
   `cab_set_deadline`. An agent can attach the evidence it checked, shown with the decision.
   Each decision is answered, dismissed, or snoozed on its own. In Today
-  and the thread view, a decision with one recommended option is answered with it by one
-  key (Enter, or its labelled button) after a 5-second Undo; in Today, J and K move
-  between decisions. An agent's reply can offer up to three next steps, shown under it
+  and the thread view, an open decision keeps its actions in a bar pinned while you scroll
+  its evidence; a decision with one recommended option is answered with it by one key
+  (Enter, or its labelled button), and a single-choice decision with key 1 to 9 for that
+  option, each after a 5-second Undo; custom text sits behind "Answer in your own words";
+  in Today, J and K move between decisions and P peeks at a decision's thread. An agent's reply can offer up to three next steps, shown under it
   in the thread and in Today's Reading, each with the prompt the agent wrote; one tap
   sends it after a 5-second Undo. With named check-in times (`attention.checkIns` in
   `config.json`), a decision is measured against your next check-in, and an empty Today

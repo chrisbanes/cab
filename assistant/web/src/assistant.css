@@ -216,6 +216,30 @@
   gap: var(--space-8);
 }
 
+/* An open decision's one action bar stays in view while its evidence and options scroll; the mobile nav is static, so top 0 holds at every width. */
+.decision > .decision-actions {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  flex-wrap: wrap;
+  align-items: center;
+  padding-block: var(--space-8);
+  background: inherit;
+}
+
+/* The key that chooses an option; its empty alternative text keeps it out of the option's name. */
+.decision-option label[data-key]::before {
+  content: attr(data-key) / "";
+  display: inline-block;
+  min-width: 1.25em;
+  margin-right: var(--space-4);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  color: var(--muted-foreground);
+  font-size: var(--type-xs);
+  text-align: center;
+}
+
 /* A decision's thread peek: a side drawer beside Today on wide screens, the card's last part on narrow ones. */
 .thread-peek {
   display: grid;

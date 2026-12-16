@@ -217,23 +217,39 @@ fixed application dimensions.
   request heading takes focus with a visible `--focus` ring and its row scrolls into
   view. A click keeps focus where it was, except that a request with an unfinished
   answer returns focus to the field last used in it. Phones have no keys.
-- **Today keys:** in Today and the thread view, a single-choice decision with exactly one
-  recommended option starts on it (not an answer until sent) and its primary button reads
-  that option's label (`aria-label` "Answer with …"); once another option or Other text is
-  chosen it reads "Answer" and sends at once. Enter on the focused card, on one of its
-  options, or the labelled button starts a 5-second "Answering … Undo" window
+- **Today keys:** in Today and the thread view, an open decision has one action bar,
+  under its heading and above its evidence and options, that stays pinned to the top of
+  its scroll area (`position: sticky`) while the card is in view, at every width: the
+  primary button, Dismiss, Snooze (or End snooze), "Answer in your own words" when a
+  choice question allows custom text, and the Undo notice. A single-choice decision with
+  exactly one recommended option starts on it (not an answer until sent) and its primary
+  button reads that option's label (`aria-label` "Answer with …"); once another option or
+  custom text is chosen it reads "Answer" and sends at once. Enter on the focused card, on
+  one of its options, or the labelled button starts a 5-second "Answering … Undo" window
   (`useUndoWindow`, `UndoNotice`: a polite `role="status"` region that stays in the
   accessibility tree, hidden visually while empty; nothing is stored or sent meanwhile).
-  The card's controls are disabled and focus stays on it; Enter again does nothing, and
-  Undo (reachable by Tab) or Escape cancels and returns focus to the card. Leaving the
-  page or the card remounting sends nothing. Decisions without exactly one
-  recommendation, with several questions, free text or multiple choice are not answered by
-  Enter, and Enter on their options does not submit; the same holds once the choice on a
-  recommended decision has changed, when only the "Answer" button sends. In Today only,
-  at every width, J and K move focus to the next and previous decision card while focus is
-  in the Decisions section (`aria-keyshortcuts` "J K"; K from a control inside a card
-  first returns to that card). They are ignored in editable fields (text inputs, textareas,
-  selects, contenteditable), dialogs and open menus, and with Ctrl, Alt or Meta held. The
+  On a decision that is exactly one single-choice question, keys 1 to 9 choose the
+  matching option and start the same window with it ("Answering Hold off…"); each option
+  shows its key as a small badge hidden from assistive technology, and the card's
+  `aria-keyshortcuts` lists the digits. A digit past the last option does nothing. During
+  the window the card's controls are disabled and focus stays on it; Enter or a digit again
+  does nothing, and Undo (reachable by Tab) or Escape cancels, returns focus to the card
+  and leaves the chosen option selected. Leaving the page or the card remounting sends
+  nothing. Decisions without exactly one recommendation, with several questions, free text
+  or multiple choice are not answered by Enter, and Enter on their options does not
+  submit; the same holds once the choice on a recommended decision has changed, when only
+  the "Answer" button sends. Digits need one single-choice question, recommended or not.
+  "Answer in your own words" is a disclosure (`aria-expanded`, `aria-controls`): opening
+  it shows each custom text field, labelled "Your own words", and focuses the first;
+  closing it hides them and keeps their text, which stays part of the answer. It starts
+  open when any custom text is already filled in. In Today only, at every width, J and K
+  move focus to the next and previous decision card while focus is in the Decisions
+  section (`aria-keyshortcuts` "J K"; K from a control inside a card first returns to that
+  card), and P on a focused card or a control in it opens or closes its thread peek;
+  Escape closes an open peek and returns focus to the card. All of these keys are ignored
+  with Ctrl, Alt or Meta held. J and K are ignored in editable fields (text inputs,
+  textareas, selects, contenteditable), dialogs and open menus; digits and P in any input,
+  an option included, textarea, select or contenteditable, and digits inside the peek. The
   caption under the Decisions heading says so from 761px; phones have no keys.
 
 ## Shared components

@@ -187,6 +187,25 @@ export function recommendedAnswer(
   return { questionId: question.id, optionId: option.id, label: option.label };
 }
 
+/**
+ * The options keys 1 to 9 choose: the first nine of a form that is exactly one single-choice
+ * question; null for any other form.
+ */
+export function keyedOptions(form: QuestionForm | null): {
+  questionId: string;
+  options: { id: string; label: string }[];
+} | null {
+  const [question, ...others] = form?.questions ?? [];
+  if (!question || others.length || question.kind !== "single-choice")
+    return null;
+  return {
+    questionId: question.id,
+    options: question.options
+      .slice(0, 9)
+      .map(({ id, label }) => ({ id, label })),
+  };
+}
+
 /** The text a fact's status shows; the colour only repeats it. */
 export const evidenceStatusLabels = {
   ok: "OK",
