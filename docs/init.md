@@ -13,6 +13,18 @@ cab-assistant init [--runtime claude|codex] [--model MODEL] [--install-service]
 Run it again at any time: each step reports what it did or skipped, and nothing is replaced
 without a prompt or an explicit flag.
 
+## Supported setup
+
+macOS is the first qualified platform, and the background service is its LaunchAgent. It
+works best on a Mac that stays awake; a laptop works too. A watch that was due while the
+machine slept or cab was stopped does not catch up: on the next check it skips the missed
+slots, for daily and interval schedules alike, and runs once for the latest one.
+Automations shows "N missed runs skipped" on that run.
+
+`assistant/` is portable Node and SQLite, so a spare Mac mini or a Linux host reached over
+Tailscale can run `cab-assistant serve` in the foreground or under your own process
+supervisor. cab ships no Linux service yet. Windows is not supported.
+
 ## What it does
 
 1. **Runtime and login.** Finds `claude` and `codex` on `PATH` and asks each whether it is
@@ -54,7 +66,11 @@ without a prompt or an explicit flag.
    Open the URL on your phone, add Today to the Home Screen, and enable notifications there.
 6. **Service.** On macOS, offers to install the background service
    ([service guide](operations/assistant-service-macos.md)); `--install-service` does it
-   without asking. Elsewhere, or if declined, it prints the `cab-assistant serve` command.
+   without asking. Elsewhere (Linux; Windows is not supported), even with
+   `--install-service`, it says the background service is macOS only, prints the
+   `cab-assistant serve` command and does not count it as a failure; run that command in
+   the foreground or under your own process supervisor. If declined, it prints the same
+   command.
    An already installed service is reported and left alone, and the sign-in address init
    prints is the one that service was installed with. An install failure is reported,
    the rest of init continues, and the exit code is 1.
