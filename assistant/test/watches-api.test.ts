@@ -981,6 +981,30 @@ test("dismissing a watch run's last open decision settles it as quiet", async (t
   assert.deepEqual(outcomes(await s.watch(watch.id)), ["quiet"]);
 });
 
+test("a watch run's expired decision no longer holds it open: the next tick after its expiry settles it", async (t) => {
+  const s = await setup(t);
+  const home = await s.thread("Watch the invoices");
+  const watch = await s.create(home, 1440);
+  const { turn, taskId } = await s.occur(watch.id, 1440 * minute);
+  const asked = s.f.runtime.ask(turn, {
+    question: "Pay invoice 12?",
+    expiresAt: new Date(s.now + 30 * minute).toISOString(),
+  });
+  assert.equal(asked.success, true, asked.text);
+  s.f.runtime.reply(turn, "Waiting on you.");
+  await untilTaskWorkSettles(s.f, taskId);
+  // Before its expiry, the open decision keeps the run open.
+  s.advance(30 * minute - 1);
+  s.tick();
+  assert.equal(taskState(s, taskId), "open");
+  assert.deepEqual(outcomes(await s.watch(watch.id)), ["pending"]);
+  s.advance(1);
+  s.tick();
+  assert.equal(taskState(s, taskId), "done");
+  assert.deepEqual(outcomes(await s.watch(watch.id)), ["quiet"]);
+  assert.equal((await s.decision(home, taskId)).status, "withdrawn");
+});
+
 test("a gap's start holds while the gap does: cancelling an overrun occurrence or changing the interval never moves it", async (t) => {
   const s = await setup(t);
   const home = await s.thread("Watch the mirrors");
