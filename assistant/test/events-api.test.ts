@@ -168,6 +168,62 @@ test("signing out ends the session's stream, and revoking a credential ends its 
   await until(() => session.ended);
 });
 
+test("an open bearer stream records no use, and ends once its credential expires", async (t) => {
+  const { fixture, web, reader } = await started(t);
+  const bearer = await stream(web.origin, {
+    authorization: reader.authorization,
+  });
+  const lastUsed = () =>
+    (
+      fixture.db
+        .prepare("SELECT lastUsedAt FROM credentials WHERE id = ?")
+        .get(reader.id) as { lastUsedAt: number | null }
+    ).lastUsedAt;
+  // Last used long enough ago that a check recording use would record it again.
+  fixture.db
+    .prepare("UPDATE credentials SET lastUsedAt = 0 WHERE id = ?")
+    .run(reader.id);
+  await sleep(750);
+  assert.equal(lastUsed(), 0);
+  assert.equal(bearer.ended, false);
+
+  fixture.db
+    .prepare("UPDATE credentials SET expiresAt = ? WHERE id = ?")
+    .run(Date.now() - 1, reader.id);
+  await until(() => bearer.ended);
+  assert.equal(lastUsed(), 0);
+});
+
+test("a session holds at most three streams; closing one admits another", async (t) => {
+  const { web, operator } = await started(t);
+  const open = () => {
+    const controller = new AbortController();
+    return fetch(`${web.origin}${events}`, {
+      headers: { cookie: operator.cookie },
+      signal: controller.signal,
+    }).then((response) => ({ response, controller }));
+  };
+  const held = [await open(), await open(), await open()];
+  for (const { response } of held) assert.equal(response.status, 200);
+  const refused = (await open()).response;
+  assert.equal(refused.status, 503);
+  assert.equal(
+    ((await refused.json()) as { error: { code: string } }).error.code,
+    "unavailable",
+  );
+
+  held[0]?.controller.abort();
+  let next: Response | undefined;
+  await until(async () => {
+    next = (await open()).response;
+    if (next.status === 200) return true;
+    await next.body?.cancel();
+    return false;
+  });
+  for (const { controller } of held.slice(1)) controller.abort();
+  await next?.body?.cancel();
+});
+
 test("closing the HTTP server ends open streams without waiting for them", async (t) => {
   const { web, operator } = await started(t);
   const session = await stream(web.origin, { cookie: operator.cookie });

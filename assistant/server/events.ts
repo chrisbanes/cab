@@ -2,6 +2,10 @@ import type { ServerResponse } from "node:http";
 
 /** Open streams allowed per session or credential and in total; HTTP/1.1 browsers allow six connections per origin. */
 export const changeStreamLimits = { perOwner: 3, total: 32 } as const;
+/** How often the change count and each stream's session or credential are checked. */
+const tickMs = 250;
+/** Ticks between keep-alive comments: 15 seconds. */
+const beatTicks = 60;
 
 interface ChangeStream {
   /** The browser session or bearer credential the stream was opened with. */
@@ -28,8 +32,6 @@ export class ChangeStreams {
   constructor(
     /** A count that changes whenever saved state changes. */
     private readonly changes: () => number,
-    private readonly tickMs = 250,
-    private readonly beatTicks = 60,
   ) {}
 
   /** Whether one more stream fits within `changeStreamLimits`. */
@@ -47,6 +49,8 @@ export class ChangeStreams {
     headers: Readonly<Record<string, string>>,
     current: () => boolean,
   ): void {
+    // Read first: if it throws, no stream is left behind.
+    const seen = this.timer ? this.seen : this.changes();
     response.writeHead(200, {
       ...headers,
       "content-type": "text/event-stream; charset=utf-8",
@@ -59,8 +63,8 @@ export class ChangeStreams {
     response.once("close", () => this.end(stream));
     response.write(": connected\n\n");
     if (!this.timer) {
-      this.seen = this.changes();
-      this.timer = setInterval(() => this.tick(), this.tickMs).unref();
+      this.seen = seen;
+      this.timer = setInterval(() => this.tick(), tickMs).unref();
     }
   }
 
@@ -87,7 +91,7 @@ export class ChangeStreams {
       this.seen = count;
       frame = `event: changed\ndata: ${JSON.stringify({ scope: "all", sequence: ++this.sequence })}\n\n`;
     }
-    const beat = ++this.ticks % this.beatTicks === 0;
+    const beat = ++this.ticks % beatTicks === 0;
     for (const stream of this.streams) {
       let current = false;
       try {

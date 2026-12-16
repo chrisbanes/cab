@@ -3,26 +3,19 @@ import { randomUUID } from "node:crypto";
 import type { Page } from "playwright";
 import { browserTest as test, type Fixture, signedInPage } from "./fixtures.js";
 
-/** Asks an outside decision through the API, as an agent outside cab does. */
-async function askFromOutside(
-  f: Fixture,
-  origin: string,
-  question: string,
-): Promise<string> {
-  const { token } = f.service.credentials.issue({
-    name: `Bot ${randomUUID().slice(0, 8)}`,
+/** Asks an outside decision, as an agent outside cab does; the page learns of it only by reading. */
+async function askFromOutside(f: Fixture, question: string): Promise<string> {
+  const { credential } = f.service.credentials.issue({
+    name: "Build bot",
     scope: "read-write",
   });
-  const response = await fetch(`${origin}/api/assistant/v1/decisions`, {
-    method: "POST",
-    headers: {
-      authorization: `Bearer ${token}`,
-      "content-type": "application/json",
-    },
-    body: JSON.stringify({ commandId: randomUUID(), question }),
-  });
-  assert.equal(response.status, 201);
-  return ((await response.json()) as { decision: { id: string } }).decision.id;
+  const { response } = await f.service.assistant.askFromOutside(
+    credential.id,
+    { commandId: randomUUID(), question },
+    f.service.access(),
+    () => {},
+  );
+  return response.decision.id;
 }
 
 /** Opens Today with the page's clock paused, so no poll timer fires unless the test runs it. */
@@ -41,7 +34,7 @@ test("an outside decision appears on an open Today without waiting for a poll", 
   await opened;
   await page.getByText("Nothing to decide.").waitFor();
 
-  const id = await askFromOutside(f, web.origin, "Ship the release tonight?");
+  const id = await askFromOutside(f, "Ship the release tonight?");
   await page
     .locator(`#decision-${id}`)
     .getByText("Ship the release tonight?")
@@ -51,12 +44,12 @@ test("an outside decision appears on an open Today without waiting for a poll", 
 test("without the change stream, Today still shows a change at the next poll and keeps a draft", async (t, browser) => {
   const { f, web, page } = await signedInPage(t, browser);
   await page.route("**/api/assistant/v1/events", (route) => route.abort());
-  const first = await askFromOutside(f, web.origin, "Which train?");
+  const first = await askFromOutside(f, "Which train?");
   await frozenToday(page, web.origin);
   const card = page.locator(`#decision-${first}`);
   await card.getByLabel("Answer").fill("The 9:15");
 
-  const second = await askFromOutside(f, web.origin, "Which hotel?");
+  const second = await askFromOutside(f, "Which hotel?");
   await page.clock.runFor(5000);
   await page.locator(`#decision-${second}`).getByText("Which hotel?").waitFor();
   assert.equal(await card.getByLabel("Answer").inputValue(), "The 9:15");

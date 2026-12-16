@@ -865,7 +865,8 @@ export class AssistantHttp {
         `credential:${credential.id}`,
         request,
         response,
-        () => !!verify(),
+        // Checked every tick: by id, so an open stream records no use.
+        () => service.credentials.active(credential.id),
       );
     if (route.kind === "read") {
       // The read can outlast the credential; check it again whether the read returns or fails.
@@ -961,7 +962,11 @@ export class AssistantHttp {
       return deny(401, "unauthenticated");
     if (route.bearerOnly) return deny(403, "forbidden");
     if (route.kind === "events" && session)
-      return this.events(session.id, request, response, () => current(session));
+      return this.events(session.id, request, response, () => {
+        // Checked every tick without refreshing the idle clock: a stream alone keeps no session.
+        const now = this.auth.peekSession(session.id);
+        return !!now?.authenticated && now.csrfToken === session.csrfToken;
+      });
     if (route.kind === "read") {
       // The read can outlast the session; check it again whether the read returns or fails.
       const body = await this.read(

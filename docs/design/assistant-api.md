@@ -1373,7 +1373,8 @@ the service stops, without delaying it.
 The web app holds one stream while signed in. Each event, and each time the stream opens or
 reopens, makes every view shown poll once, as its timer would. The views keep polling on their
 timers, so without a stream (blocked, refused or closed) every change still shows at the next
-poll.
+poll. The browser reconnects a stream that ended after opening, but not one refused with a
+non-`200` answer: the page then stays on polling until it is reloaded or signed in again.
 
 ## Authentication
 
