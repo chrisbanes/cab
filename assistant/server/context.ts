@@ -390,10 +390,11 @@ export type Withheld = "redaction-unavailable" | "too-large";
  * A linked thread as one JSON line of quoted data: its messages redacted with the current
  * exclusions, whole, newest first, while the encoded line stays within `linkQuoteBytes`. The
  * first message that cannot be included ends the quote, so what is quoted is always the most
- * recent part, with a count of the older messages left out. When nothing can be quoted the line
- * says why, and so does `withheld`. A run's own thread is quoted the same way without a
- * lifetime, up to the message `before` (a sequence) that started the run's task. A message of
- * a task the operator stopped is quoted with `stoppedByOperator: true`.
+ * recent part, with a count of the older messages left out. A thread with no messages (every
+ * task moved away) is quoted with an empty list. When nothing can be quoted the line says why,
+ * and so does `withheld`. A run's own thread is quoted the same way without a lifetime, up to
+ * the message `before` (a sequence) that started the run's task. A message of a task the
+ * operator stopped is quoted with `stoppedByOperator: true`.
  */
 export function quotedLink(
   db: Database,
@@ -456,7 +457,7 @@ export function quotedLink(
     items = next;
     messagesNewestFirst.push(shown);
   }
-  if (!messagesNewestFirst.length) return nothing("too-large");
+  if (!messagesNewestFirst.length && total) return nothing("too-large");
   return {
     line: encode({
       ...head,

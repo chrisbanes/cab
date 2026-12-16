@@ -515,7 +515,8 @@ Each alert is Web Push with an RFC 8291 encrypted payload and RFC 8292 VAPID aut
 The payload holds only a fixed title and the same-origin link
 `/threads/{threadId}?decision={decisionId}`: never a title, question or answer. Opening the
 link signs in if needed, shows the thread with that decision marked and its current state, and
-takes no action. Tapping an alert opens the link with `&from=alert`, which the page records as
+takes no action. When the decision's task has since moved, the page follows the thread's
+moves out to the thread that has it now and opens it there. Tapping an alert opens the link with `&from=alert`, which the page records as
 an alert look (see Looks) and then drops from the address. A subscription's `endpoint` must be `https` on a browser vendor's push service
 with no port, credentials or fragment; every push route compares endpoints in that canonical
 form. Subscriptions are keyed by endpoint, and a revoked endpoint stays revoked: a browser
@@ -757,7 +758,8 @@ link of the thread; revoking a revoked link changes nothing. Both return the thr
 as its own read shows it, or `null` when it cannot be shown. `usable` is whether the
 next run gets any of the thread quoted, by the same rule the run applies; when it does
 not, `reason` is `redaction-unavailable` (the exclusions cannot be prepared) or
-`too-large` (the thread's newest message alone is past the bound).
+`too-large` (the thread's newest message alone is past the bound). A thread with no
+messages, as when every task moved away, is usable and quoted with an empty list.
 
 A thread's `context` also carries `requestTaskId`, the task a `request` link added now
 binds to (its latest open task that is not a watch occurrence's, as above), or `null` when
@@ -785,7 +787,8 @@ run's own thread up to that task's first message, as one more JSON line of data 
 lifetime, encoded and bounded as a link's line is; the thread's first task gets no such
 line, and answered decisions are not quoted. It then quotes each live link as one JSON
 line of data: the linked thread's messages redacted with the current exclusions, whole,
-newest first, with the count of older messages left out. Each link's line, as encoded with its
+newest first, with the count of older messages left out; a thread with no messages is
+quoted with an empty list and none left out. Each link's line, as encoded with its
 escaping, is at most 64 KiB; the first message that would pass that ends the quote.
 Quoted text cannot end the block or forge a line in it. When the exclusions cannot be
 prepared, or the newest message alone is too large, the link is quoted as withheld with
