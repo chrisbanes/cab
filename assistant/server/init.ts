@@ -30,7 +30,11 @@ import {
 import { CREDENTIAL_TOKEN_PATTERN, canonicalTimeZone } from "./contracts.js";
 import type { Agent } from "./runtime.js";
 import { configSchema } from "./service.js";
-import { parseLaunchAgentPlist, serviceCommand } from "./service-install.js";
+import {
+  installedJob,
+  serviceCommand,
+  servicePlatforms,
+} from "./service-install.js";
 import {
   missingDomains,
   missingDomainsNote,
@@ -618,26 +622,16 @@ async function init(
     );
   } else out("Kept the existing sign-in password.");
 
-  // The plist `cab-assistant service install` writes; install refuses to run over it.
-  const plist =
-    platform === "darwin"
-      ? await readFile(
-          join(dataDir, "service", "launchagent.plist"),
-          "utf8",
-        ).catch(() => undefined)
-      : undefined;
-  let job: ReturnType<typeof parseLaunchAgentPlist> | undefined;
-  try {
-    job = plist === undefined ? undefined : parseLaunchAgentPlist(plist);
-  } catch {
-    // An unreadable plist leaves the sign-in address unknown.
-  }
+  // The job `cab-assistant service install` wrote; install refuses to run over it. An
+  // unreadable one leaves the sign-in address unknown.
+  const installedService = await installedJob(dataDir, platform);
+  const job = installedService?.job;
 
   // Phone access.
   let origin = options.origin;
   let viaTailscale = false;
   // An installed service only accepts its own address, so that is the one to open.
-  if (plist !== undefined)
+  if (installedService !== undefined)
     out(
       job
         ? `Phone URL: ${job.origin}, the installed service's address.`
@@ -669,9 +663,9 @@ async function init(
   // Service.
   const serve = `cab-assistant serve${port === 8788 ? "" : ` --port ${port}`}${origin ? ` --origin ${origin}` : ""}`;
   let installed = false;
-  if (platform !== "darwin") {
-    out(`Background service is macOS only. Run: ${serve}`);
-  } else if (plist !== undefined) {
+  if (!servicePlatforms.includes(platform)) {
+    out(`Background service runs on macOS and Linux only. Run: ${serve}`);
+  } else if (installedService !== undefined) {
     out(
       "Service already installed for this data directory: see `cab-assistant service status`, or `service upgrade` to move it to this package.",
     );
@@ -689,6 +683,7 @@ async function init(
           dataDir,
           port,
           origin,
+          platform,
           print: out,
         })) === 0;
     } catch (error) {
@@ -794,7 +789,7 @@ async function init(
 
   // Sample decision.
   // The address the service actually runs on: an installed service's own, never a recomputed one.
-  const signIn = plist === undefined ? (origin ?? url) : job?.origin;
+  const signIn = installedService === undefined ? (origin ?? url) : job?.origin;
   if (await reachable(url)) {
     if (
       options.sample ||
@@ -822,7 +817,7 @@ async function init(
     out("Sign in at the address `cab-assistant service status` shows.");
   else
     out(
-      `Sign in at ${signIn}${viaTailscale && plist === undefined ? " once the tailscale serve command above is running" : ""}${signIn === url ? "" : `; ${url} is refused under this origin`}.`,
+      `Sign in at ${signIn}${viaTailscale && installedService === undefined ? " once the tailscale serve command above is running" : ""}${signIn === url ? "" : `; ${url} is refused under this origin`}.`,
     );
   return failed ? 1 : 0;
 }
