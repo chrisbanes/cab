@@ -25,15 +25,14 @@ One message can raise several **Decisions** or none.
 **Task**:
 One piece of work in a **Thread**, started by an operator message, a **Watch** occurrence
 or an agent. It has one **Agent**, which holds its conversation and is accountable for its
-outcome, and it can span several **Agent runs** on the same session. A task that is moved
+outcome, and it can span several **Agent runs** on the same agent session. A task that is moved
 keeps its **Messages**, runs and **Decisions**.
 _Avoid_: Decision, project, assignment
 
 **Agent**:
 The Claude Code or Codex setup that works a **Task**: the runtime configured in the
-service's `config.json`, with an optional model and instructions. A started task continues
-on the agent it started on. Its authentication, skills, plugins and MCP servers come from
-the service user's native harness setup, which cab's action tools do not confine.
+data directory's `config.json`, with an optional model and instructions. A started task
+continues on the agent it started on.
 _Avoid_: Assistant, delegate, lead
 
 **Agent run**:
