@@ -2,7 +2,7 @@ import { useCallback } from "react";
 import type { AssistantThreadResponse } from "../../server/contracts.js";
 import type { AssistantClient } from "./assistant-api.js";
 import { Button, ResourceStatus } from "./components.js";
-import { statusLabels, threadEntries } from "./decision-presentation.js";
+import { statusLabel, threadEntries } from "./decision-presentation.js";
 import { answerSummary } from "./question-response-state.js";
 import { useResource } from "./resource.js";
 
@@ -88,7 +88,7 @@ export function ThreadPeek({
               ) : (
                 <li key={entry.decision.id} className="thread-peek-entry">
                   <p className="metadata muted">
-                    Decision · {statusLabels[entry.decision.status].label}
+                    Decision · {statusLabel(entry.decision)}
                   </p>
                   <p className="body">
                     {entry.decision.question ??

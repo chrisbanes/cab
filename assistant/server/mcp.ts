@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
@@ -9,6 +10,7 @@ import {
   outsideAsk,
   readNextCheckIn,
   waitForDecision,
+  withdrawDecision,
 } from "./outside-client.js";
 import { evidenceSchema } from "./questions.js";
 
@@ -21,7 +23,7 @@ const text = (value: string, isError = false) => ({
 });
 
 /**
- * `cab-assistant mcp`: serves `cab_ask`, `cab_wait` and `cab_next_check_in` over stdio until stdin closes. Only
+ * `cab-assistant mcp`: serves `cab_ask`, `cab_wait`, `cab_withdraw` and `cab_next_check_in` over stdio until stdin closes. Only
  * the protocol goes to stdout. Tool results carry `OutsideClientError` messages, which never
  * quote the credential.
  */
@@ -80,6 +82,12 @@ export async function serveMcp(
           .optional()
           .describe(
             "How long before the deadline the operator needs to act (0 to 10080)",
+          ),
+        expiresAt: z
+          .string()
+          .optional()
+          .describe(
+            "When the decision stops mattering: ISO 8601 with a UTC offset, later than now and no earlier than deadline. From then it reads withdrawn",
           ),
         subject: z
           .string()
@@ -169,6 +177,51 @@ export async function serveMcp(
       } catch (error) {
         if (!(error instanceof OutsideClientError)) throw error;
         return text(error.message, true);
+      }
+    },
+  );
+
+  server.registerTool(
+    "cab_withdraw",
+    {
+      description:
+        "Withdraw a decision cab_ask asked that no longer matters, so it leaves the operator's Today. " +
+        "Returns {apiVersion, decision} as JSON. A decision already answered, dismissed or withdrawn " +
+        "comes back as it stands: check decision.status, since the operator may have answered first.",
+      inputSchema: {
+        decisionId: z.string().describe("decision.id from cab_ask"),
+        reason: z
+          .string()
+          .optional()
+          .describe(
+            "Why, in one line of at most 200 characters, shown to the operator. Never put secrets in it.",
+          ),
+        commandId: z
+          .string()
+          .optional()
+          .describe(
+            "A UUID keying the request; resend the same one, with the same fields, to retry it",
+          ),
+      },
+    },
+    async ({ decisionId, reason, commandId = randomUUID() }, { signal }) => {
+      try {
+        const decision = await withdrawDecision(outside(signal), decisionId, {
+          commandId,
+          reason,
+        });
+        return text(
+          JSON.stringify({ apiVersion: assistantApiVersion, decision }),
+        );
+      } catch (error) {
+        if (!(error instanceof OutsideClientError)) throw error;
+        const unknown = error.status === undefined || error.status >= 500;
+        return text(
+          unknown
+            ? `${error.message}; retry with commandId ${commandId}`
+            : error.message,
+          true,
+        );
       }
     },
   );

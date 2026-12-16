@@ -44,8 +44,9 @@ and `/api/logout`.
 | `POST /decisions/{decisionId}/answer` | `{commandId, expectedRevision, answers}` | `200` with the decision |
 | `POST /decisions/{decisionId}/dismiss` | `{commandId, expectedRevision}` | `200` with the decision |
 | `POST /decisions/{decisionId}/snooze` | `{commandId, until}` | `200` with the decision |
-| `POST /decisions` | `{commandId, question, context?}` or `{commandId, form}`, with `evidence?`, `deadline?`, `preparationMinutes?`, `threadId?`, `subject?`; bearer only | `201` with the outside decision; `200` with it on the same credential's replay |
+| `POST /decisions` | `{commandId, question, context?}` or `{commandId, form}`, with `evidence?`, `deadline?`, `preparationMinutes?`, `expiresAt?`, `threadId?`, `subject?`; bearer only | `201` with the outside decision; `200` with it on the same credential's replay |
 | `GET /decisions/{decisionId}` | no query; bearer only | `200` with the decision, for the credential that asked it |
+| `POST /decisions/{decisionId}/withdraw` | `{commandId, reason?}`; bearer only | `200` with the decision, withdrawn or as it already stood |
 | `POST /threads/{threadId}/archive` | `{commandId}` | `200` with the thread |
 | `POST /threads/{threadId}/restore` | `{commandId}` | `200` with the thread |
 | `POST /threads/{threadId}/snooze` | `{commandId, until}` | `200` with the thread |
@@ -145,10 +146,12 @@ decision = {
   form,                               // the questions to answer: each description is evidence, each option's description its consequence
   answers,                            // the recorded answer, or null
   evidence,                           // what the agent checked, see Evidence; [] when none or withheld
-  createdAt, disposedAt,              // disposedAt: when it was answered, dismissed or withdrawn, when known
+  createdAt, disposedAt,              // disposedAt: when it was answered, dismissed or withdrawn (its expiresAt when it expired), when known
   snoozedUntil,                       // when its own snooze ends, or null when none is in force
   deadline, preparationMinutes,       // when it must be settled by (or null), and how long before it the operator needs
   atRisk,                             // open, with a deadline the operator would miss before next seeing it
+  expiresAt,                          // when it stops being actionable and reads withdrawn, or null when it never expires
+  withdrawReason,                     // why its outside asker withdrew it, redacted like the question; null when none or not shown
   follows?,                           // {decisionId, threadId, status, disposedAt, form, answers}: the decision this one replaces, see Findings
   watch?,                             // {id, instruction}: the watch whose run or finding started its task, see Watches
   outside?,                           // {credentialId, name}: the credential an outside agent asked it with, see Outside decisions
@@ -158,8 +161,15 @@ decision = {
 A decision is `open` while its task is open and its question unanswered and
 undismissed. A native question is open only while the runtime turn that asked it is
 still waiting for the answer. A decision is `withdrawn` when its task closes, its
-question is cancelled, or, for a native question, its turn ends, the runtime settles
-the request itself, or the service restarts; a withdrawn decision can be neither answered nor dismissed. Dismissal is
+question is cancelled, its outside asker withdraws it, its `expiresAt` passes while it is
+still open, or, for a native question, its turn ends, the runtime settles
+the request itself, or the service restarts; a withdrawn decision can be neither answered nor dismissed.
+Expiry is read from the clock on every read, write and alert evaluation, with nothing written
+and no timer, so it holds across restarts and sleep: from `expiresAt` on the decision reads
+`withdrawn` with `disposedAt` equal to `expiresAt` and a new `revision`, leaves Today, never
+alerts or reads `atRisk`, and answering, dismissing, snoozing it or changing its deadline or
+expiry is `409 conflict` (a tool refusal for `cab_set_deadline`), even under a snooze that
+outlasts it. Whichever of an answer, dismissal, withdrawal or expiry commits first stands. Dismissal is
 final: a dismissed decision cannot be restored, a deliberate change (3) in
 [ADR-1042](../adr/1042-assistant-own-modules-and-database.md). A decision that is no
 longer open never becomes open again. An answer and a dismissal stay on
@@ -261,13 +271,15 @@ a browser session gets `403 forbidden`.
   question, context?,                 // or form: as cab_ask_question takes them
   evidence?,                          // what was checked, see Evidence
   deadline?, preparationMinutes?,     // preparationMinutes needs a deadline
+  expiresAt?,                         // ISO 8601 with a UTC offset: later than now, no earlier than deadline
   threadId?,                          // the thread to put it in
   subject?,                           // 1 to 200 characters, one line: groups this credential's decisions
 }
 ```
 
 The fields, limits and headline rules are `cab_ask_question`'s, and a question with context
-is stored as a one-question form as it is there. A request they refuse, or a question,
+is stored as a one-question form as it is there. An `expiresAt` no later than now, or before
+`deadline`, is `400 invalid-input`. A request they refuse, or a question,
 evidence or `subject` holding a configured secret value, is `400 invalid-input` and stores nothing; when the
 secrets cannot be read, `503 unavailable`. The decision goes in the thread named (unknown:
 `404 not-found`); else in the thread the same credential's latest outside decision with the
@@ -285,11 +297,24 @@ milliseconds, or `null` without check-in windows. `cab_next_check_in` exposes on
 credential that asked it. Any other id (unknown, asked by a cab task, or by another
 credential) is the same `404 not-found`. The subject is never returned.
 
+`POST /decisions/{decisionId}/withdraw` withdraws one it asked, with `read-write` scope. The
+body is strict: `{commandId, reason?}`, `reason` one line of 1 to 200 characters once trimmed,
+shown to the operator as the decision's `withdrawReason`. An open decision becomes
+`withdrawn` with `disposedAt` now and a new `revision`, and its outside task closes; a decision
+already answered, dismissed, withdrawn or expired is returned as it stands, its answers,
+disposition and earlier reason untouched. Either answers `200` with `{apiVersion: 1, decision}`.
+A `reason` holding a configured secret value is `400 invalid-input`; when the secrets cannot be
+read, `503 unavailable`. Any decision the credential did not ask is the same `404 not-found`
+as a read. `commandId` keys the request with the decision and credential as `POST /decisions`
+does: a replay answers with the decision as it now stands, and a different body or decision
+under the same key is `409 conflict`.
+
 Each outside decision is held by its own outside task, which never runs and has no message.
 Its one run is a placeholder, done and never dispatched, which counts as having carried the
 answer, so no answer is ever sent to an agent; thread reads list the outside task with
 `runs: []`, and a thread it started takes its stored title. Answering or dismissing the
-decision closes the task in the same transaction; a snooze leaves it open, so the decision
+decision closes the task in the same transaction, as withdrawing does; once it expires the task
+reads `done`; a snooze leaves it open, so the decision
 stays in Today. An outside task cannot be moved (`409 conflict`), and no request link binds
 to it. A credential revoked or expired after asking can no longer ask or read; what it asked
 stays in Today.
@@ -502,10 +527,14 @@ wakes it.
 
 An agent gives a decision a deadline with `cab_ask_question`'s optional `deadline` (ISO 8601
 with a UTC offset, after 1970) and `preparationMinutes` (0 to 10,080, default 0), or moves or clears it
-with `cab_set_deadline {decisionId, deadline | null, preparationMinutes?}`. The ask result
-names the decision's id. `cab_set_deadline` accepts only an open plain or form decision of
-the calling task, keeps the preparation time when it is omitted and resets it when the
-deadline is cleared.
+with `cab_set_deadline {decisionId, deadline? | null, preparationMinutes?, expiresAt? | null}`.
+`cab_ask_question` and `cab_set_deadline` also take an optional `expiresAt` (ISO 8601 with a
+UTC offset): when the decision stops being actionable, independent of the deadline (see
+[Decisions](#decisions)). It must be later than now and no earlier than the deadline, or the
+tool refuses. The ask result names the decision's id. `cab_set_deadline` accepts only an
+open, unexpired plain or form decision of the calling task and at least one of `deadline` and
+`expiresAt`; an omitted one is kept and null clears it. It keeps the preparation time when it
+is omitted and resets it when the deadline is cleared.
 
 A decision is at risk when it is open, has a deadline, and the operator's next look at it
 comes no earlier than the deadline less its preparation time. That next look is the later of
@@ -522,7 +551,7 @@ one it skips at the transition. When `checkIns` is set, `checkIntervalMinutes` i
 An invalid `checkIns` stops the service starting, naming the field. An at-risk decision shows
 in Today despite its own or its thread's snooze, flagged `atRisk`; its snoozes stay, and its
 unaffected siblings stay hidden. A passed deadline leaves the decision open and answerable. A
-decision without a deadline is never at risk.
+decision without a deadline, or whose expiry has passed, is never at risk.
 
 The service evaluates risk at start (after recovery), every 30 seconds and after each change
 to a deadline, snooze or subscription. Each newly at-risk decision is recorded as an alert
@@ -1371,8 +1400,8 @@ treats a scope it does not know as `all`. The service checks every 250 ms for wr
 database, including commits by another connection such as `cab-assistant watch import`, and
 sends at most one event per check, however many writes it covers, so an event can arrive for a
 write that changed nothing a client shows. Saving the [Settings](#settings)
-check-in times, kept in `config.json`, counts as a change too; an edit to `config.json` by hand
-does not. Reads write nothing, so reading after an event sends no further event; recording a
+check-in times, kept in `config.json`, counts as a change too, and so does a decision's expiry
+passing, which writes nothing; an edit to `config.json` by hand does not. Reads write nothing, so reading after an event sends no further event; recording a
 credential's last use, at most once a minute, does.
 
 A `: keep-alive` comment follows every 15 seconds. The stream ends when its session signs out,

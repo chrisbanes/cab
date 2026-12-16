@@ -35,6 +35,7 @@ import {
   settledAnnouncement,
   settledElsewhereNote,
   snoozeChoices,
+  statusLabel,
   statusLabels,
   watchNote,
   webLink,
@@ -566,7 +567,7 @@ export function DecisionCard({
         {decision.question ?? "Question withheld: cab can't show it safely."}
       </h3>
       <p className="decision-meta metadata">
-        <StatusBadge tone={status.tone}>{status.label}</StatusBadge>
+        <StatusBadge tone={status.tone}>{statusLabel(decision)}</StatusBadge>
         {decision.disposedAt !== null && (
           <span className="muted">
             {new Date(decision.disposedAt).toLocaleString()}

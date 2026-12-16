@@ -337,13 +337,20 @@ export class AssistantService {
 
   /**
    * A key that changes with every write to the database: this connection's writes, commits by
-   * another connection (such as `cab-assistant watch import`), and every check-in settings save.
-   * Its parts are kept apart, so a change in one can never cancel a change in another.
+   * another connection (such as `cab-assistant watch import`), every check-in settings save, and
+   * every decision expiry, which writes nothing. Its parts are kept apart, so a change in one can
+   * never cancel a change in another.
    */
   changeKey(): string {
     const total = this.db.prepare("SELECT total_changes() AS n").get();
     const version = this.db.prepare("PRAGMA data_version").get();
-    return `${total?.n}:${version?.data_version}:${this.savedOutside}`;
+    // A decision expiring writes nothing: count the expired ones, so one passing is a change.
+    const expired = this.db
+      .prepare(
+        "SELECT COUNT(*) AS n FROM questions WHERE status = 'open' AND dismissedAt IS NULL AND expiresAt <= ?",
+      )
+      .get(this.assistant.now());
+    return `${total?.n}:${version?.data_version}:${this.savedOutside}:${expired?.n}`;
   }
 
   async close(): Promise<void> {

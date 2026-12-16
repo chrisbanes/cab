@@ -17,6 +17,7 @@ import {
   questionFormSchema,
   questionToolArgumentsSchema,
   questionToolRefusal,
+  expiryRefusal,
   refusalIssues,
   setDeadlineToolArgumentsSchema,
   type StructuredQuestionAnswers,
@@ -656,6 +657,12 @@ export class Runner {
             success: false,
             text: "Request refused. `preparationMinutes` needs a `deadline`.",
           };
+        const expiry = expiryRefusal(
+          args.deadline ? Date.parse(args.deadline) : null,
+          args.expiresAt ? Date.parse(args.expiresAt) : null,
+          this.now(),
+        );
+        if (expiry) return { success: false, text: expiry };
         // A plain question with context is stored as a one-question form, as legacy did.
         const form: QuestionForm | undefined =
           "form" in args
@@ -700,6 +707,9 @@ export class Runner {
                   preparationMs: (args.preparationMinutes ?? 0) * 60_000,
                 }
               : {}),
+            ...(args.expiresAt
+              ? { expiresAt: Date.parse(args.expiresAt) }
+              : {}),
           });
         } catch {
           // A storage failure stays inside the tool call; no argument or error text is logged.
@@ -722,31 +732,78 @@ export class Runner {
             success: false,
             text: `Request refused. ${parsed.error.issues.map((i) => `${i.path.join(".") || "arguments"}: ${i.message}`).join("; ")}`,
           };
-        const { decisionId, deadline, preparationMinutes } = parsed.data;
-        if (deadline === null && preparationMinutes !== undefined)
+        const { decisionId, deadline, preparationMinutes, expiresAt } =
+          parsed.data;
+        if (!deadline && preparationMinutes !== undefined)
           return {
             success: false,
             text: "Request refused. `preparationMinutes` needs a `deadline`.",
           };
-        // Only an open plain or form decision this task asked; native questions take no deadline.
-        let changed: number | bigint;
+        const notOpen = {
+          success: false,
+          text: "Request refused. That is not an open decision this task asked.",
+        };
+        // Only an open, unexpired plain or form decision this task asked; native questions take neither.
+        let result: { success: boolean; text: string };
         try {
-          changed = this.db
-            .prepare(
-              `UPDATE questions SET deadline = ?, preparationMs = COALESCE(?, CASE WHEN ? IS NULL THEN 0 ELSE preparationMs END)
-            WHERE id = ? AND taskId = ? AND kind != 'native' AND status = 'open' AND dismissedAt IS NULL
-              AND (SELECT state FROM tasks WHERE id = ?) = 'open'`,
-            )
-            .run(
-              deadline === null ? null : Date.parse(deadline),
-              preparationMinutes === undefined
-                ? null
-                : preparationMinutes * 60_000,
-              deadline,
-              decisionId,
-              taskId,
-              taskId,
-            ).changes;
+          result = transaction(this.db, () => {
+            const now = this.now();
+            const row = this.db
+              .prepare(
+                `SELECT q.deadline, q.expiresAt FROM questions q JOIN tasks t ON t.id = q.taskId
+                WHERE q.id = ? AND q.taskId = ? AND q.kind != 'native' AND q.status = 'open'
+                  AND q.dismissedAt IS NULL AND t.state = 'open' AND (q.expiresAt IS NULL OR q.expiresAt > ?)`,
+              )
+              .get(decisionId, taskId, now) as
+              | { deadline: number | null; expiresAt: number | null }
+              | undefined;
+            if (!row) return notOpen;
+            // An omitted field keeps its value; null clears it.
+            const at = (
+              value: string | null | undefined,
+              kept: number | null,
+            ) =>
+              value === undefined
+                ? kept
+                : value === null
+                  ? null
+                  : Date.parse(value);
+            const nextDeadline = at(deadline, row.deadline),
+              nextExpiry = at(expiresAt, row.expiresAt);
+            const refusal = expiryRefusal(nextDeadline, nextExpiry, now);
+            if (refusal) return { success: false, text: refusal };
+            this.db
+              .prepare(
+                `UPDATE questions SET deadline = ?, expiresAt = ?, preparationMs = CASE
+                  WHEN ? IS NOT NULL THEN ? WHEN ? IS NULL THEN 0 ELSE preparationMs END
+                WHERE id = ?`,
+              )
+              .run(
+                nextDeadline,
+                nextExpiry,
+                preparationMinutes ?? null,
+                (preparationMinutes ?? 0) * 60_000,
+                nextDeadline,
+                decisionId,
+              );
+            return {
+              success: true,
+              text: [
+                deadline === undefined
+                  ? null
+                  : deadline === null
+                    ? "Deadline cleared."
+                    : `Deadline set to ${deadline}.`,
+                expiresAt === undefined
+                  ? null
+                  : expiresAt === null
+                    ? "Expiry cleared."
+                    : `Expires at ${expiresAt}.`,
+              ]
+                .filter(Boolean)
+                .join(" "),
+            };
+          });
         } catch {
           console.warn("cab-assistant: a deadline could not be recorded");
           return {
@@ -754,19 +811,8 @@ export class Runner {
             text: "Request refused. The deadline couldn't be recorded; try again later.",
           };
         }
-        if (Number(changed) !== 1)
-          return {
-            success: false,
-            text: "Request refused. That is not an open decision this task asked.",
-          };
-        this.options.deadlineChanged?.();
-        return {
-          success: true,
-          text:
-            deadline === null
-              ? "Deadline cleared."
-              : `Deadline set to ${deadline}.`,
-        };
+        if (result.success) this.options.deadlineChanged?.();
+        return result;
       },
       offerNextSteps: (input) => {
         if (this.operatorStopped(taskId)) return stoppedRefusal;
@@ -1027,6 +1073,7 @@ export class Runner {
       evidence?: string | null;
       deadline?: number;
       preparationMs?: number;
+      expiresAt?: number;
       /** Marks the question as a request for this standing instruction. */
       standingInstruction?: string;
     },
@@ -1034,7 +1081,7 @@ export class Runner {
     const id = randomUUID();
     this.db
       .prepare(
-        "INSERT INTO questions (id, taskId, runId, kind, prompt, form, request, requestItemId, withheld, status, answers, revision, deliveredRunId, createdAt, deadline, preparationMs, evidence, standingInstruction) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', NULL, 1, NULL, ?, ?, ?, ?, ?)",
+        "INSERT INTO questions (id, taskId, runId, kind, prompt, form, request, requestItemId, withheld, status, answers, revision, deliveredRunId, createdAt, deadline, preparationMs, evidence, standingInstruction, expiresAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', NULL, 1, NULL, ?, ?, ?, ?, ?, ?)",
       )
       .run(
         id,
@@ -1051,6 +1098,7 @@ export class Runner {
         question.preparationMs ?? 0,
         question.evidence ?? null,
         question.standingInstruction ?? null,
+        question.expiresAt ?? null,
       );
     return id;
   }

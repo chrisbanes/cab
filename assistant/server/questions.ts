@@ -220,11 +220,32 @@ const deadlineSchema = z.iso
   .datetime({ offset: true })
   .refine((value) => Date.parse(value) > 0, "Deadline must be after 1970");
 const preparationMinutesSchema = z.number().int().min(0).max(10080);
-/** Optional on a question: when it must be settled by, and how long the operator needs first. */
+/**
+ * Optional on a question: when it must be settled by, how long the operator needs first, and when
+ * it stops being actionable (it then reads withdrawn).
+ */
 const deadlineFields = {
   deadline: deadlineSchema.optional(),
   preparationMinutes: preparationMinutesSchema.optional(),
+  expiresAt: deadlineSchema.optional(),
 };
+
+/**
+ * Why a decision's expiry is refused, or null: it must be later than `now` and no earlier than
+ * its deadline. Epoch milliseconds; null means none.
+ */
+export function expiryRefusal(
+  deadline: number | null,
+  expiresAt: number | null,
+  now: number,
+): string | null {
+  if (expiresAt === null) return null;
+  if (expiresAt <= now)
+    return "Request refused. `expiresAt` must be later than now.";
+  if (deadline !== null && expiresAt < deadline)
+    return "Request refused. `expiresAt` must not be before `deadline`.";
+  return null;
+}
 
 /**
  * What an agent checked before asking: a fact with an optional status and check time, or a source
@@ -300,14 +321,22 @@ export const questionToolArgumentsSchema = z.union([
     .strict(),
 ]);
 
-/** `cab_set_deadline`: moves or clears (`deadline: null`) the deadline of one of the task's open decisions. */
+/**
+ * `cab_set_deadline`: moves or clears (null) the deadline or expiry of one of the task's open
+ * decisions. An omitted field is kept; at least one is given.
+ */
 export const setDeadlineToolArgumentsSchema = z
   .object({
     decisionId: z.string().min(1).max(64),
-    deadline: deadlineSchema.nullable(),
+    deadline: deadlineSchema.nullable().optional(),
     preparationMinutes: preparationMinutesSchema.optional(),
+    expiresAt: deadlineSchema.nullable().optional(),
   })
-  .strict();
+  .strict()
+  .refine(
+    (args) => args.deadline !== undefined || args.expiresAt !== undefined,
+    "Pass `deadline`, `expiresAt` or both",
+  );
 
 // Request headline rules for agent-written questions and approvals. They apply
 // at the cab tools only; stored forms and native runtime questions are not checked.

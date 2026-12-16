@@ -41,8 +41,12 @@ function agent(
 }
 type Agent = ReturnType<typeof agent>;
 
-async function started(t: { after: (fn: () => unknown) => void }) {
-  const fixture = await createFixture(t);
+async function started(
+  t: { after: (fn: () => unknown) => void },
+  /** The service's clock, when the test controls time. */
+  now?: () => number,
+) {
+  const fixture = await createFixture(t, undefined, now);
   const web = await fixture.startWeb();
   return {
     fixture,
@@ -654,4 +658,382 @@ test("a secret in outside evidence is a 400 and stores nothing, and one excluded
       .evidence,
     [],
   );
+});
+
+const hour = 60 * 60_000;
+const iso = (at: number) => new Date(at).toISOString();
+
+/** A started service whose clock the test moves. */
+async function clocked(t: { after: (fn: () => unknown) => void }) {
+  const clock = { now: Date.parse("2026-12-14T09:00:00Z") };
+  return { clock, ...(await started(t, () => clock.now)) };
+}
+
+const decisionOf = async (response: Response) =>
+  assistantDecisionResponseSchema.parse(await response.json()).decision;
+
+test("an outside decision's expiry must be later than now and no earlier than its deadline", async (t) => {
+  const { fixture, clock, outside } = await clocked(t);
+  for (const body of [
+    { question: "Ship it?", expiresAt: iso(clock.now) },
+    {
+      question: "Ship it?",
+      deadline: iso(clock.now + 2 * hour),
+      expiresAt: iso(clock.now + hour),
+    },
+    { question: "Ship it?", expiresAt: "tomorrow" },
+  ])
+    assert.equal(
+      (
+        await outside.post(`${api}/decisions`, {
+          commandId: randomUUID(),
+          ...body,
+        })
+      ).status,
+      400,
+    );
+  assert.equal(
+    fixture.db.prepare("SELECT COUNT(*) AS n FROM questions").get()!.n,
+    0,
+  );
+  const decision = await asked(outside, {
+    question: "Ship it?",
+    deadline: iso(clock.now + hour),
+    expiresAt: iso(clock.now + hour),
+  });
+  assert.deepEqual(
+    [
+      decision.status,
+      decision.deadline,
+      decision.expiresAt,
+      decision.withdrawReason,
+    ],
+    ["open", clock.now + hour, clock.now + hour, null],
+  );
+});
+
+test("an expired outside decision reads withdrawn everywhere, across a restart, and refuses every change; a deadline alone never expires", async (t) => {
+  const { fixture, clock, web, operator, outside } = await clocked(t);
+  const expiring = await asked(outside, {
+    question: "Hold the meeting room?",
+    expiresAt: iso(clock.now + hour),
+  });
+  const overdue = await asked(outside, {
+    question: "Approve the invoice?",
+    deadline: iso(clock.now + hour),
+  });
+  // A snooze that outlasts the expiry does not keep it open.
+  assert.equal(
+    (
+      await operator.post(`${api}/decisions/${expiring.id}/snooze`, {
+        commandId: randomUUID(),
+        until: clock.now + 2 * hour,
+      })
+    ).status,
+    200,
+  );
+  clock.now += hour;
+  const read = async (origin: string, id: string) =>
+    decisionOf(
+      await fetch(`${origin}${api}/decisions/${id}`, {
+        headers: outside.headers,
+      }),
+    );
+  const expired = await read(web.origin, expiring.id);
+  assert.equal(expired.status, "withdrawn");
+  assert.equal(expired.disposedAt, expiring.expiresAt);
+  assert.equal(expired.withdrawReason, null);
+  assert.notEqual(expired.revision, expiring.revision);
+  // Nothing was written: the row is still open.
+  assert.equal(
+    fixture.db
+      .prepare("SELECT status FROM questions WHERE id = ?")
+      .get(expiring.id)!.status,
+    "open",
+  );
+
+  const today = assistantTodayResponseSchema.parse(
+    await (await operator.get(`${api}/today`)).json(),
+  );
+  assert.deepEqual(
+    [today.decisions.map((d) => d.id), today.snoozed.map((s) => s.decision.id)],
+    [[overdue.id], []],
+  );
+  const { thread } = assistantThreadResponseSchema.parse(
+    await (await operator.get(`${api}/threads/${expiring.threadId}`)).json(),
+  );
+  assert.deepEqual(
+    thread.tasks.map((task) => [task.id, task.status]),
+    [[expiring.taskId, "done"]],
+  );
+  for (const [action, body] of [
+    [
+      "answer",
+      {
+        expectedRevision: expiring.revision,
+        answers: { answer: { optionIds: [], text: "Yes" } },
+      },
+    ],
+    ["dismiss", { expectedRevision: expiring.revision }],
+    ["snooze", { until: clock.now + hour }],
+  ] as const)
+    assert.deepEqual(
+      await errorOf(
+        await operator.post(`${api}/decisions/${expiring.id}/${action}`, {
+          commandId: randomUUID(),
+          ...body,
+        }),
+      ),
+      {
+        status: 409,
+        body: {
+          error: {
+            code: "conflict",
+            message:
+              "Saved state conflicts with this request. Review before retrying.",
+          },
+        },
+      },
+    );
+
+  // A fresh service on the same database reads it the same way.
+  await web.close();
+  await fixture.reopen();
+  const reopened = await fixture.startWeb();
+  assert.deepEqual(await read(reopened.origin, expiring.id), expired);
+
+  // Past its deadline, a decision without an expiry stays open and answerable.
+  const stillOpen = await read(reopened.origin, overdue.id);
+  assert.equal(stillOpen.status, "open");
+  const answer = await (await sessionClient(reopened)).post(
+    `${api}/decisions/${overdue.id}/answer`,
+    {
+      commandId: randomUUID(),
+      expectedRevision: stillOpen.revision,
+      answers: { answer: { optionIds: [], text: "Approved" } },
+    },
+  );
+  assert.equal(answer.status, 200);
+});
+
+test("an outside agent withdraws its open decision with a reason, keyed by its commandId", async (t) => {
+  const { fixture, clock, operator, outside } = await clocked(t);
+  const decision = await asked(outside, {
+    question: "Restart the build agent?",
+  });
+  const commandId = randomUUID();
+  const body = { commandId, reason: "  The build passed on retry.  " };
+  const response = await outside.post(
+    `${api}/decisions/${decision.id}/withdraw`,
+    body,
+  );
+  assert.equal(response.status, 200);
+  const withdrawn = await decisionOf(response);
+  assert.deepEqual(
+    [withdrawn.status, withdrawn.disposedAt, withdrawn.withdrawReason],
+    ["withdrawn", clock.now, "The build passed on retry."],
+  );
+  assert.notEqual(withdrawn.revision, decision.revision);
+  assert.equal(taskState(fixture, decision.taskId), "done");
+  const today = assistantTodayResponseSchema.parse(
+    await (await operator.get(`${api}/today`)).json(),
+  );
+  assert.deepEqual(today.decisions, []);
+
+  // A replay answers with it as it stands; another body under the key conflicts.
+  clock.now += hour;
+  const replay = await outside.post(
+    `${api}/decisions/${decision.id}/withdraw`,
+    body,
+  );
+  assert.equal(replay.status, 200);
+  assert.deepEqual(await decisionOf(replay), withdrawn);
+  assert.equal(
+    (
+      await outside.post(`${api}/decisions/${decision.id}/withdraw`, {
+        commandId,
+        reason: "Something else",
+      })
+    ).status,
+    409,
+  );
+  // Withdrawing again keeps the first reason, and the operator can no longer answer.
+  const again = await outside.post(`${api}/decisions/${decision.id}/withdraw`, {
+    commandId: randomUUID(),
+    reason: "Again",
+  });
+  assert.deepEqual(await decisionOf(again), withdrawn);
+  assert.equal(
+    (
+      await operator.post(`${api}/decisions/${decision.id}/answer`, {
+        commandId: randomUUID(),
+        expectedRevision: decision.revision,
+        answers: { answer: { optionIds: [], text: "Yes" } },
+      })
+    ).status,
+    409,
+  );
+});
+
+test("withdrawing a decision already answered, dismissed or expired returns it unchanged", async (t) => {
+  const { clock, operator, outside } = await clocked(t);
+  const [answered, dismissed, expiring] = await Promise.all(
+    ["Approve the invoice?", "Renew the domain?", "Book the venue?"].map(
+      (question) =>
+        asked(outside, { question, expiresAt: iso(clock.now + hour) }),
+    ),
+  );
+  assert.equal(
+    (
+      await operator.post(`${api}/decisions/${answered!.id}/answer`, {
+        commandId: randomUUID(),
+        expectedRevision: answered!.revision,
+        answers: { answer: { optionIds: [], text: "Approved" } },
+      })
+    ).status,
+    200,
+  );
+  assert.equal(
+    (
+      await operator.post(`${api}/decisions/${dismissed!.id}/dismiss`, {
+        commandId: randomUUID(),
+        expectedRevision: dismissed!.revision,
+      })
+    ).status,
+    200,
+  );
+  const settledAt = clock.now;
+  // An answer committed before the expiry stands after it.
+  clock.now += hour;
+  const withdraw = async (id: string) => {
+    const response = await outside.post(`${api}/decisions/${id}/withdraw`, {
+      commandId: randomUUID(),
+      reason: "No longer needed",
+    });
+    assert.equal(response.status, 200);
+    return decisionOf(response);
+  };
+  const kept = await withdraw(answered!.id);
+  assert.deepEqual(
+    [kept.status, kept.disposedAt, kept.answers, kept.withdrawReason],
+    [
+      "answered",
+      settledAt,
+      { answer: { optionIds: [], text: "Approved" } },
+      null,
+    ],
+  );
+  const stillDismissed = await withdraw(dismissed!.id);
+  assert.deepEqual(
+    [
+      stillDismissed.status,
+      stillDismissed.disposedAt,
+      stillDismissed.withdrawReason,
+    ],
+    ["dismissed", settledAt, null],
+  );
+  const expired = await withdraw(expiring!.id);
+  assert.deepEqual(
+    [expired.status, expired.disposedAt, expired.withdrawReason],
+    ["withdrawn", expiring!.expiresAt, null],
+  );
+});
+
+test("a withdraw reason must be one short line without a secret", async (t) => {
+  const { fixture, outside } = await started(t);
+  await fixture.secret("hunter2-private");
+  const decision = await asked(outside, {
+    question: "Restart the build agent?",
+  });
+  for (const reason of [
+    "key hunter2-private leaked",
+    "two\nlines",
+    "   ",
+    "x".repeat(201),
+  ])
+    assert.equal(
+      (
+        await outside.post(`${api}/decisions/${decision.id}/withdraw`, {
+          commandId: randomUUID(),
+          reason,
+        })
+      ).status,
+      400,
+      reason,
+    );
+  const read = await decisionOf(
+    await outside.get(`${api}/decisions/${decision.id}`),
+  );
+  assert.equal(read.status, "open");
+  // A reason excluded after it was given is not shown.
+  const withdrawn = await decisionOf(
+    await outside.post(`${api}/decisions/${decision.id}/withdraw`, {
+      commandId: randomUUID(),
+      reason: "Rotated to hunter3-private",
+    }),
+  );
+  assert.equal(withdrawn.withdrawReason, "Rotated to hunter3-private");
+  await fixture.secret("hunter3-private");
+  const redacted = await (
+    await outside.get(`${api}/decisions/${decision.id}`)
+  ).text();
+  assert.ok(!redacted.includes("hunter3-private"));
+  assert.equal(
+    assistantDecisionResponseSchema.parse(JSON.parse(redacted)).decision
+      .withdrawReason,
+    null,
+  );
+});
+
+test("only the asking read-write credential withdraws; every other decision is the same not-found", async (t) => {
+  const { fixture, web, operator, outside } = await started(t);
+  const decision = await asked(outside, {
+    question: "Rotate the staging key?",
+  });
+  const thread = assistantThreadResponseSchema.parse(
+    await (
+      await operator.post(`${api}/threads`, {
+        commandId: randomUUID(),
+        text: "Plan the trip",
+      })
+    ).json(),
+  ).thread;
+  await until(() => fixture.runtime.turns === 1);
+  assert.equal(
+    fixture.runtime.ask(1, { question: "Which train should I take?" }).success,
+    true,
+  );
+  const cabDecision = fixture.db
+    .prepare("SELECT id FROM questions WHERE taskId = ?")
+    .get(thread.tasks[0]!.id)!.id as string;
+  const withdraw = (client: Agent, id: string) =>
+    client.post(`${api}/decisions/${id}/withdraw`, { commandId: randomUUID() });
+  const notFound = {
+    status: 404,
+    body: { error: { code: "not-found", message: "Not found." } },
+  };
+  const other = agent(fixture, web.origin, "Other bot");
+  assert.deepEqual(await errorOf(await withdraw(other, decision.id)), notFound);
+  assert.deepEqual(
+    await errorOf(await withdraw(outside, randomUUID())),
+    notFound,
+  );
+  assert.deepEqual(
+    await errorOf(await withdraw(outside, cabDecision)),
+    notFound,
+  );
+  const reader = agent(fixture, web.origin, "Reader", "read");
+  assert.equal((await withdraw(reader, decision.id)).status, 403);
+  assert.equal(
+    (
+      await operator.post(`${api}/decisions/${decision.id}/withdraw`, {
+        commandId: randomUUID(),
+      })
+    ).status,
+    403,
+  );
+  const read = await decisionOf(
+    await outside.get(`${api}/decisions/${decision.id}`),
+  );
+  assert.equal(read.status, "open");
 });

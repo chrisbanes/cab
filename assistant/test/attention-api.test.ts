@@ -1340,3 +1340,100 @@ test("invalid check-in times stop the service starting, naming the field", async
   );
   await (await AssistantService.open({ dataDir })).close();
 });
+
+test("the question tools take an expiry no earlier than the deadline, and cab_set_deadline moves or clears it", async (t) => {
+  const s = await setup(t);
+  const first = await s.asked([{ question: "Which train should I take?" }]);
+  const ask = (args: Record<string, unknown>) =>
+    s.f.runtime.ask(first.turn, args);
+  const set = (args: Record<string, unknown>) =>
+    s.f.runtime
+      .turn(first.turn)
+      .hooks.setDeadline({ decisionId: own, ...args });
+  const [own = ""] = first.ids;
+  const later = /`expiresAt` must be later than now/;
+  const beforeDeadline = /`expiresAt` must not be before `deadline`/;
+  assert.match(
+    ask({ question: "Which hotel?", expiresAt: iso(start) }).text,
+    later,
+  );
+  assert.match(
+    ask({
+      question: "Which hotel?",
+      deadline: iso(start + 2 * hour),
+      expiresAt: iso(start + hour),
+    }).text,
+    beforeDeadline,
+  );
+  const asked = ask({
+    question: "Which hotel?",
+    deadline: iso(start + hour),
+    expiresAt: iso(start + 2 * hour),
+  });
+  assert.equal(asked.success, true, asked.text);
+  const hotel = /decision ([0-9a-f-]{36})/.exec(asked.text)?.[1];
+  const shown = async (id = own) =>
+    (await s.thread(first.threadId)).decisions.find((d) => d.id === id);
+  assert.deepEqual(
+    [(await shown(hotel))?.deadline, (await shown(hotel))?.expiresAt],
+    [start + hour, start + 2 * hour],
+  );
+
+  assert.match(set({}).text, /Pass `deadline`, `expiresAt` or both/);
+  assert.match(set({ expiresAt: iso(start) }).text, later);
+  assert.equal(
+    set({ deadline: iso(start + hour), expiresAt: iso(start + 3 * hour) }).text,
+    `Deadline set to ${iso(start + hour)}. Expires at ${iso(start + 3 * hour)}.`,
+  );
+  // The deadline is kept and checked against a new expiry, and the expiry against a new deadline.
+  assert.match(
+    set({ expiresAt: iso(start + 30 * minute) }).text,
+    beforeDeadline,
+  );
+  assert.match(set({ deadline: iso(start + 4 * hour) }).text, beforeDeadline);
+  assert.equal(set({ expiresAt: null }).text, "Expiry cleared.");
+  assert.equal(set({ deadline: iso(start + 4 * hour) }).success, true);
+  assert.deepEqual(
+    [(await shown())?.deadline, (await shown())?.expiresAt],
+    [start + 4 * hour, null],
+  );
+
+  // Once expired, neither field can change.
+  assert.equal(set({ expiresAt: iso(start + 5 * hour) }).success, true);
+  s.advance(5 * hour);
+  assert.equal((await shown())?.status, "withdrawn");
+  assert.match(
+    set({ expiresAt: iso(s.now + hour) }).text,
+    /not an open decision this task asked/,
+  );
+  assert.deepEqual(
+    [(await shown())?.disposedAt, (await shown())?.expiresAt],
+    [start + 5 * hour, start + 5 * hour],
+  );
+});
+
+test("an expired decision never alerts or reads at risk, even with a deadline", async (t) => {
+  const s = await setup(t);
+  const {
+    threadId,
+    ids: [id = ""],
+  } = await s.asked([
+    {
+      question: "Which train should I take?",
+      deadline: iso(start + hour),
+      expiresAt: iso(start + 2 * hour),
+    },
+  ]);
+  assert.equal((await s.today()).decisions[0]?.atRisk, true);
+  s.advance(2 * hour);
+  // A risk found with no subscription alerts once one is added, unless it has expired by then.
+  await s.subscribe();
+  await s.evaluate();
+  assert.deepEqual(s.alerted(), []);
+  assert.equal(s.f.db.prepare("SELECT COUNT(*) AS n FROM alerts").get()!.n, 0);
+  assert.deepEqual((await s.today()).decisions, []);
+  const decision = (await s.thread(threadId)).decisions.find(
+    (d) => d.id === id,
+  );
+  assert.deepEqual([decision?.status, decision?.atRisk], ["withdrawn", false]);
+});

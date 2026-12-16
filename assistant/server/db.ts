@@ -336,6 +336,11 @@ export const migrations: readonly string[] = [
     revision INTEGER NOT NULL CHECK (revision > 0),
     CHECK ((status = 'withdrawn') = (withdrawnAt IS NOT NULL))
   );`,
+  // Decision expiry: an open, undismissed question reads withdrawn from expiresAt on, with nothing
+  // written. withdrawReason: why an outside asker withdrew it (status 'cancelled'); null otherwise.
+  `ALTER TABLE questions ADD COLUMN expiresAt INTEGER;
+  ALTER TABLE questions ADD COLUMN withdrawReason TEXT;
+  CREATE INDEX questions_expiry ON questions(expiresAt) WHERE status = 'open';`,
 ];
 
 /** The newest schema this build writes. */

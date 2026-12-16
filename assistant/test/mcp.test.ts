@@ -94,6 +94,7 @@ test("mcp lists its tools", async (t) => {
     "cab_ask",
     "cab_next_check_in",
     "cab_wait",
+    "cab_withdraw",
   ]);
   assert.equal(client.getServerVersion()?.name, "cab-assistant");
 });
@@ -309,4 +310,39 @@ test("a cancelled cab_wait stops reading the decision", async (t) => {
   // Longer than the 2-second poll interval: a wait still running would read again.
   await delay(3000);
   assert.equal(reads, 1);
+});
+
+test("cab_ask takes an expiry and cab_withdraw takes the decision back, which cab_wait then returns", async (t) => {
+  const { connect } = await started(t);
+  const { call } = await connect();
+  const expiresAt = new Date(Date.now() + 60 * 60_000).toISOString();
+  const asked = await call("cab_ask", {
+    question: "Hold the meeting room?",
+    expiresAt,
+  });
+  assert.equal(asked.isError, false, asked.text);
+  const decision = resultOf(asked.text).decision!;
+  assert.equal(decision.expiresAt, Date.parse(expiresAt));
+
+  const withdrawn = await call("cab_withdraw", {
+    decisionId: decision.id,
+    reason: "The meeting moved online.",
+  });
+  assert.equal(withdrawn.isError, false, withdrawn.text);
+  const shown = resultOf(withdrawn.text);
+  assert.equal(shown.apiVersion, 1);
+  assert.deepEqual(
+    [shown.decision?.status, shown.decision?.withdrawReason],
+    ["withdrawn", "The meeting moved online."],
+  );
+  const waited = resultOf(
+    (await call("cab_wait", { id: decision.id, timeoutSeconds: 5 })).text,
+  );
+  assert.deepEqual(
+    [waited.decision?.status, waited.timedOut],
+    ["withdrawn", false],
+  );
+  const unknown = await call("cab_withdraw", { decisionId: decision.taskId });
+  assert.equal(unknown.isError, true);
+  assert.match(unknown.text, /not-found/);
 });

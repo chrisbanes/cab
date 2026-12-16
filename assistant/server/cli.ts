@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -23,6 +24,7 @@ import {
   outsideCredential,
   pollIntervalMs,
   waitForDecision,
+  withdrawDecision,
 } from "./outside-client.js";
 import { type Evidence, evidenceSchema, refusalIssues } from "./questions.js";
 import { acquire, AssistantService, readConfig } from "./service.js";
@@ -58,17 +60,20 @@ Commands:
   service status|upgrade|uninstall  Report it, move it to this package, or remove it
   ask QUESTION [--context TEXT] [--option "LABEL=WHAT CHOOSING IT CAUSES"]...
       [--fact "LABEL=VALUE"]... [--source "LABEL=URL"]... [--evidence JSON]...
-      [--recommended LABEL] [--deadline ISO] [--preparation-minutes N] [--subject TEXT]
-      [--thread ID] [--command-id UUID] [--wait [--timeout SECONDS]]
+      [--recommended LABEL] [--deadline ISO] [--preparation-minutes N] [--expires ISO]
+      [--subject TEXT] [--thread ID] [--command-id UUID] [--wait [--timeout SECONDS]]
                                     Ask the operator a decision in Today (see docs/ask.md)
   ask --wait --id ID [--timeout SECONDS]
                                     Wait for a decision asked earlier
+  ask --withdraw --id ID [--reason TEXT] [--command-id UUID]
+                                    Withdraw a decision asked earlier that no longer matters
       ask takes --url URL (default $CAB_ASSISTANT_URL, else http://127.0.0.1:8788) and a
       read-write credential from $CAB_ASSISTANT_TOKEN or --token-file FILE. It prints the
-      decision as JSON and exits 0 asked or answered, 1 error, 2 usage, 3 dismissed or
-      withdrawn, 4 timed out
+      decision as JSON and exits 0 asked, answered or withdraw sent, 1 error, 2 usage,
+      3 dismissed or withdrawn, 4 timed out
   mcp [--url URL] [--token-file FILE]
-                                    Serve cab_ask, cab_wait and cab_next_check_in as an MCP server
+                                    Serve cab_ask, cab_wait, cab_withdraw and cab_next_check_in
+                                    as an MCP server
                                     on stdio, with ask's address and credential (see docs/mcp.md)
 
 The data directory defaults to ~/.cab-assistant. Its config.json names the agent:
@@ -134,6 +139,9 @@ const parse = (argv: string[]) =>
       recommended: { type: "string" },
       deadline: { type: "string" },
       "preparation-minutes": { type: "string" },
+      expires: { type: "string" },
+      withdraw: { type: "boolean" },
+      reason: { type: "string" },
       subject: { type: "string" },
       thread: { type: "string" },
       "command-id": { type: "string" },
@@ -374,6 +382,8 @@ type AskValues = Partial<
     | "recommended"
     | "deadline"
     | "preparation-minutes"
+    | "expires"
+    | "reason"
     | "subject"
     | "thread"
     | "command-id"
@@ -388,6 +398,7 @@ type AskValues = Partial<
     source: string[];
     evidence: string[];
     wait: boolean;
+    withdraw: boolean;
   }
 >;
 
@@ -446,12 +457,26 @@ async function ask(
     "recommended",
     "deadline",
     "preparation-minutes",
+    "expires",
     "subject",
     "thread",
     "command-id",
   ] as const;
+  if (values.reason !== undefined && !values.withdraw)
+    return usageError("--reason needs --withdraw");
+  if (values.withdraw) {
+    if (values.id === undefined) return usageError("--withdraw needs --id");
+    if (words.length) return usageError("--withdraw takes no QUESTION");
+    if (values.wait || values.timeout !== undefined)
+      return usageError("--withdraw takes no --wait or --timeout");
+    const extra = askOnly.find(
+      (key) => key !== "command-id" && values[key] !== undefined,
+    );
+    if (extra) return usageError(`--${extra} applies to a new question only`);
+    return withdraw(values.id, values);
+  }
   if (values.id !== undefined) {
-    if (!values.wait) return usageError("--id needs --wait");
+    if (!values.wait) return usageError("--id needs --wait or --withdraw");
     if (words.length) return usageError("--id takes no QUESTION");
     const extra = askOnly.find((key) => values[key] !== undefined);
     if (extra) return usageError(`--${extra} applies to a new question only`);
@@ -527,6 +552,31 @@ async function ask(
   return decision?.status === "answered" ? askExit.done : askExit.declined;
 }
 
+/** `cab-assistant ask --withdraw`: withdraws a decision this credential asked. */
+async function withdraw(id: string, values: AskValues): Promise<number> {
+  const connection = outsideConnection("ask", values);
+  if (typeof connection === "number") return connection;
+  const commandId = values["command-id"] ?? randomUUID();
+  try {
+    printDecision(
+      await withdrawDecision(connection, id, {
+        commandId,
+        reason: values.reason,
+      }),
+    );
+    return askExit.done;
+  } catch (error) {
+    if (!(error instanceof OutsideClientError)) throw error;
+    const unknown = error.status === undefined || error.status >= 500;
+    console.error(
+      unknown
+        ? `${error.message}; retry with --command-id ${commandId}`
+        : error.message,
+    );
+    return askExit.error;
+  }
+}
+
 function printDecision(decision: AssistantDecision) {
   console.log(JSON.stringify({ apiVersion: assistantApiVersion, decision }));
 }
@@ -562,6 +612,7 @@ function askRequest(question: string, values: AskValues, tokens: ArgTokens) {
     recommended: values.recommended,
     deadline: values.deadline,
     preparationMinutes,
+    expiresAt: values.expires,
     subject: values.subject,
     threadId: values.thread,
     commandId: values["command-id"],

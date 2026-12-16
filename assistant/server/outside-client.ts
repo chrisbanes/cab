@@ -153,6 +153,28 @@ export async function askDecision(
   );
 }
 
+/**
+ * Withdraws a decision this credential asked, saying why in one optional line. A settled one comes
+ * back as it stands; a replay under the same `commandId` returns it as it now stands.
+ */
+export async function withdrawDecision(
+  connection: OutsideConnection,
+  id: string,
+  withdraw: { commandId: string; reason?: string | undefined },
+): Promise<AssistantDecision> {
+  return decisionOf(
+    request(
+      connection,
+      `/decisions/${encodeURIComponent(id)}/withdraw`,
+      assistantDecisionResponseSchema,
+      {
+        commandId: withdraw.commandId,
+        ...(withdraw.reason === undefined ? {} : { reason: withdraw.reason }),
+      },
+    ),
+  );
+}
+
 /** Reads a decision this credential asked. */
 export async function readDecision(
   connection: OutsideConnection,
@@ -240,6 +262,8 @@ export interface OutsideAsk {
   recommended?: string | undefined;
   deadline?: string | undefined;
   preparationMinutes?: number | undefined;
+  /** When it stops mattering and reads withdrawn. */
+  expiresAt?: string | undefined;
   subject?: string | undefined;
   threadId?: string | undefined;
   commandId?: string | undefined;
@@ -260,6 +284,7 @@ export function outsideAsk(
     ...(ask.preparationMinutes === undefined
       ? {}
       : { preparationMinutes: ask.preparationMinutes }),
+    ...(ask.expiresAt === undefined ? {} : { expiresAt: ask.expiresAt }),
     ...(ask.threadId === undefined ? {} : { threadId: ask.threadId }),
     ...(ask.subject === undefined ? {} : { subject: ask.subject }),
     ...(ask.evidence === undefined ? {} : { evidence: ask.evidence }),

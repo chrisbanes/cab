@@ -19,6 +19,7 @@ import {
   assistantDecisionResponseSchema,
   assistantInboxResponseSchema,
   assistantOutsideDecisionCreateSchema,
+  assistantOutsideDecisionWithdrawSchema,
   assistantPinResponseSchema,
   assistantPinSchema,
   assistantPushSubscribeSchema,
@@ -68,6 +69,7 @@ import {
   questionAnswersSchema,
   type QuestionForm,
   questionFormSchema,
+  expiryRefusal,
   refusalIssues,
   structuredQuestionSetSchema,
   validateQuestionAnswers,
@@ -137,6 +139,10 @@ interface QuestionRow {
   threadSnoozedUntil: number | null;
   deadline: number | null;
   preparationMs: number;
+  /** From when it reads withdrawn, unless settled first; null when it never expires. */
+  expiresAt: number | null;
+  /** Why its outside asker withdrew it, as given. */
+  withdrawReason: string | null;
   /** What the agent checked, as stored JSON; null when it gave none. */
   evidence: string | null;
   /** The credential an agent outside cab asked it with, and that credential's name. */
@@ -147,7 +153,7 @@ interface QuestionRow {
 const questionSelect = `SELECT q.id, t.threadId, q.taskId, t.state AS taskState, q.kind, q.prompt,
     q.form, q.request, q.withheld, q.status, q.answers, q.revision, q.createdAt, q.answeredAt,
     q.dismissedAt, q.cancelledAt, q.snoozedUntil, th.snoozedUntil AS threadSnoozedUntil,
-    q.deadline, q.preparationMs, q.evidence, ot.credentialId AS outsideCredentialId, cr.name AS outsideName
+    q.deadline, q.preparationMs, q.expiresAt, q.withdrawReason, q.evidence, ot.credentialId AS outsideCredentialId, cr.name AS outsideName
   FROM questions q JOIN tasks t ON t.id = q.taskId JOIN threads th ON th.id = t.threadId
   LEFT JOIN outside_tasks ot ON ot.taskId = q.taskId LEFT JOIN credentials cr ON cr.id = ot.credentialId`;
 
@@ -186,6 +192,8 @@ interface Shown {
   form: QuestionForm | null;
   answers: QuestionAnswers | null;
   evidence: Evidence;
+  /** Its outside asker's withdrawal reason when it can be shown safely, else null. */
+  withdrawReason: string | null;
 }
 
 /** What a decision command's receipt records: its decision and the question revision it applied to. */
@@ -637,12 +645,13 @@ export class Assistant {
       { decisionId, action: "snooze", request },
       authorized,
       () => {
-        const row = this.located(decisionId);
-        if (decisionStatus(row, this.askable(row)) !== "open")
+        const row = this.located(decisionId),
+          now = this.now();
+        if (this.status(row, now) !== "open")
           throw new ApiError(409, "conflict");
         this.db
           .prepare("UPDATE questions SET snoozedUntil = ? WHERE id = ?")
-          .run(snoozeEnd(request, this.now()), decisionId);
+          .run(snoozeEnd(request, now), decisionId);
         return {};
       },
     );
@@ -903,7 +912,7 @@ export class Assistant {
     // One status per decision, so a task waits on exactly the decisions this read shows open.
     const rows = this.questionRows("t.threadId = ?", threadId).map((row) => ({
       row,
-      status: decisionStatus(row, this.askable(row)),
+      status: this.status(row, clock.now),
     }));
     const asking = new Set(
       rows.filter((d) => d.status === "open").map((d) => d.row.taskId),
@@ -1420,13 +1429,18 @@ export class Assistant {
         if (shown.source === "plain" && !request.answers.answer?.text.trim())
           throw new ApiError(400, "invalid-input");
         // The recorded answers carry the revision; the native turn gets them once committed.
-        return (revision) => {
-          const now = this.now();
+        return (revision, now) => {
           const result = this.db
             .prepare(
-              "UPDATE questions SET status = 'answered', answers = ?, answeredAt = ?, revision = revision + 1 WHERE id = ? AND status = 'open' AND dismissedAt IS NULL AND revision = ?",
+              `UPDATE questions SET status = 'answered', answers = ?, answeredAt = ?, revision = revision + 1 WHERE id = ? AND status = 'open' AND dismissedAt IS NULL AND revision = ? AND ${unexpired}`,
             )
-            .run(JSON.stringify(request.answers), now, decisionId, revision);
+            .run(
+              JSON.stringify(request.answers),
+              now,
+              decisionId,
+              revision,
+              now,
+            );
           // Only the operator's answer gives a standing instruction, in this same commit.
           if (Number(result.changes) === 1)
             grantStandingInstruction(this.db, {
@@ -1496,7 +1510,7 @@ export class Assistant {
         throw new ApiError(409, "conflict");
       const [step] = liveSteps(this.db, { stepId }, (taskId) =>
         this.questionRows("q.taskId = ?", taskId).some(
-          (row) => decisionStatus(row, this.askable(row)) === "open",
+          (row) => this.status(row) === "open",
         ),
       );
       if (!step) throw new ApiError(409, "conflict");
@@ -1546,12 +1560,12 @@ export class Assistant {
       "dismiss",
       request,
       authorized,
-      () => (revision) =>
+      () => (revision, now) =>
         this.db
           .prepare(
-            "UPDATE questions SET dismissedAt = ?, revision = revision + 1 WHERE id = ? AND status = 'open' AND dismissedAt IS NULL AND revision = ?",
+            `UPDATE questions SET dismissedAt = ?, revision = revision + 1 WHERE id = ? AND status = 'open' AND dismissedAt IS NULL AND revision = ? AND ${unexpired}`,
           )
-          .run(this.now(), decisionId, revision),
+          .run(now, decisionId, revision, now),
     );
     // A native turn waiting on it goes on without an answer. Both follow the dismissal on every
     // apply and replay, so a failure after the commit is repaired by retrying; both are idempotent.
@@ -1573,7 +1587,10 @@ export class Assistant {
     action: "answer" | "dismiss",
     request: { commandId: string; expectedRevision: number },
     authorized: () => void,
-    prepare: () => (revision: number) => { changes: number | bigint },
+    prepare: () => (
+      revision: number,
+      now: number,
+    ) => { changes: number | bigint },
   ): boolean {
     const payloadHash = digest({ decisionId, action, request });
     return transaction(this.db, () => {
@@ -1592,13 +1609,15 @@ export class Assistant {
         return false;
       }
       const row = this.located(decisionId);
+      // One clock for the check and the write: an expiry between them cannot slip through.
+      const now = this.now();
       if (
-        decisionStatus(row, this.askable(row)) !== "open" ||
+        this.status(row, now) !== "open" ||
         decisionRevision(row, "open") !== request.expectedRevision
       )
         throw new ApiError(409, "conflict");
       const effect = prepare();
-      if (Number(effect(row.revision).changes) !== 1)
+      if (Number(effect(row.revision, now).changes) !== 1)
         throw new ApiError(409, "conflict");
       // An outside task holds only this decision: settling it closes the task.
       this.db
@@ -1614,7 +1633,7 @@ export class Assistant {
           request.commandId,
           payloadHash,
           JSON.stringify({ decisionId, revision: row.revision }),
-          this.now(),
+          now,
         );
       return true;
     });
@@ -1646,7 +1665,7 @@ export class Assistant {
       decision: decision(
         row,
         this.shownQuestion(row, excluded),
-        decisionStatus(row, this.askable(row)),
+        this.status(row, clock.now),
         clock,
         await this.lineage(row.taskId, access, clock),
       ),
@@ -1694,6 +1713,18 @@ export class Assistant {
         )
           throw new ApiError(400, "invalid-input");
         const now = this.now();
+        if (
+          expiryRefusal(
+            request.deadline === undefined
+              ? null
+              : Date.parse(request.deadline),
+            request.expiresAt === undefined
+              ? null
+              : Date.parse(request.expiresAt),
+            now,
+          )
+        )
+          throw new ApiError(400, "invalid-input");
         let threadId = outsideThread(this.db, credentialId, request);
         if (threadId === undefined) {
           threadId = randomUUID();
@@ -1713,6 +1744,7 @@ export class Assistant {
             question,
             deadline: request.deadline,
             preparationMinutes: request.preparationMinutes,
+            expiresAt: request.expiresAt,
             now,
           }),
         };
@@ -1746,6 +1778,66 @@ export class Assistant {
   }
 
   /**
+   * The credential `credentialId` withdraws a decision it asked from outside cab, optionally saying
+   * why in one line, which the secret check covers as the question did. An open decision becomes
+   * withdrawn and its outside task closes; a settled or expired one is returned as it stands, its
+   * answer and disposition untouched. Keyed by `commandId` like the outside ask; any decision the
+   * credential did not ask, or none, is the same not-found.
+   */
+  async withdrawFromOutside(
+    decisionId: string,
+    credentialId: string,
+    input: unknown,
+    access: AssistantAccess,
+    authorized: () => void,
+  ): Promise<AssistantDecisionResponse> {
+    const request = assistantOutsideDecisionWithdrawSchema.parse(input);
+    const owned = () =>
+      this.db
+        .prepare(
+          "SELECT 1 FROM questions q JOIN outside_tasks o ON o.taskId = q.taskId WHERE q.id = ? AND o.credentialId = ?",
+        )
+        .get(decisionId, credentialId);
+    if (!owned()) throw new ApiError(404, "not-found");
+    const excluded =
+      request.reason === undefined
+        ? undefined
+        : await access.exclusions(this.located(decisionId).taskId);
+    const { applied } = receipted(
+      this.db,
+      this.now,
+      request.commandId,
+      { action: "outside-withdraw", credentialId, decisionId, request },
+      authorized,
+      () => {
+        if (!owned()) throw new ApiError(404, "not-found");
+        if (request.reason !== undefined) {
+          if (!excluded) throw new ApiError(503, "unavailable");
+          if (!intact([request.reason], excluded))
+            throw new ApiError(400, "invalid-input");
+        }
+        const row = this.located(decisionId),
+          now = this.now();
+        if (this.status(row, now) !== "open") return {};
+        this.db
+          .prepare(
+            `UPDATE questions SET status = 'cancelled', cancelledAt = ?, withdrawReason = ?, revision = revision + 1
+              WHERE id = ? AND status = 'open' AND dismissedAt IS NULL AND ${unexpired}`,
+          )
+          .run(now, request.reason ?? null, decisionId, now);
+        this.db
+          .prepare(
+            "UPDATE tasks SET state = 'done' WHERE id = ? AND state = 'open'",
+          )
+          .run(row.taskId);
+        return {};
+      },
+    );
+    if (applied) this.options.attentionChanged?.();
+    return this.disposed(decisionId, access);
+  }
+
+  /**
    * Where a task's decisions come from: the decision a finding task's decisions replace, as
    * recorded when it was filed, in the thread its task is in now and shown as its own read
    * shows it; and the watch whose run or finding started the task, its instruction redacted as
@@ -1760,7 +1852,7 @@ export class Assistant {
       "q.id = (SELECT followsDecisionId FROM task_findings WHERE taskId = ?)",
       taskId,
     );
-    const status = prior && decisionStatus(prior, this.askable(prior));
+    const status = prior && this.status(prior, clock.now);
     const watch = this.db
       .prepare(
         `SELECT id, instruction FROM watches WHERE id IN
@@ -1859,9 +1951,7 @@ export class Assistant {
     if (!findings.size) return null;
     const asked = this.questionRows("t.threadId = ?", threadId)
       .filter(
-        (row) =>
-          findings.has(row.taskId) &&
-          decisionStatus(row, this.askable(row)) !== "withdrawn",
+        (row) => findings.has(row.taskId) && this.status(row) !== "withdrawn",
       )
       .map((row) => row.createdAt);
     return asked.length ? Math.max(...asked) : null;
@@ -1930,7 +2020,14 @@ export class Assistant {
       ...(watch ? { watchId: watch.watchId } : {}),
       ...(origin ? { origin } : {}),
       status: taskStatus(
-        task?.state ?? "cancelled",
+        // An outside task never runs: once its decision is no longer open (it expired), it is done.
+        task?.state === "open" &&
+          !asking &&
+          this.db
+            .prepare("SELECT 1 FROM outside_tasks WHERE taskId = ?")
+            .get(taskId)
+          ? "done"
+          : (task?.state ?? "cancelled"),
         runs.map((run) => run.status),
         asking,
         owed,
@@ -1952,6 +2049,11 @@ export class Assistant {
     return row;
   }
 
+  /** Where a decision stands at `now`. */
+  private status(row: QuestionRow, now = this.now()): DecisionStatus {
+    return decisionStatus(row, this.askable(row), now);
+  }
+
   private askable(row: QuestionRow): boolean {
     // A native question can take an answer only while its turn waits for one.
     return row.kind !== "native" || this.runner.nativeLive(row.id);
@@ -1965,11 +2067,16 @@ export class Assistant {
     row: QuestionRow,
     excluded: readonly string[] | undefined,
   ): Shown {
+    const withdrawReason =
+      row.withdrawReason !== null && intact([row.withdrawReason], excluded)
+        ? row.withdrawReason
+        : null;
     const withheld = {
       source: row.kind,
       form: null,
       answers: null,
       evidence: [],
+      withdrawReason,
     };
     // It held a secret when it was captured, whatever the exclusions are now.
     if (row.withheld) return withheld;
@@ -2006,7 +2113,7 @@ export class Assistant {
       [...asked, ...evidenceStrings(evidence), ...answerStrings(answers)],
       excluded,
     )
-      ? { source: row.kind, form, answers, evidence }
+      ? { source: row.kind, form, answers, evidence, withdrawReason }
       : withheld;
   }
 }
@@ -2042,12 +2149,15 @@ function decision(
         : status === "dismissed"
           ? row.dismissedAt
           : status === "withdrawn"
-            ? row.cancelledAt
+            ? // An explicit withdrawal, else its expiry once passed.
+              (row.cancelledAt ?? (expired(row, now) ? row.expiresAt : null))
             : null,
     snoozedUntil: snoozing(row.snoozedUntil, now) ? row.snoozedUntil : null,
     deadline: row.deadline,
     preparationMinutes: Math.floor(row.preparationMs / 60_000),
     atRisk: status === "open" && atRisk(row, now, nextCheckAt),
+    expiresAt: row.expiresAt,
+    withdrawReason: shown.withdrawReason,
     ...lineage,
     ...(row.outsideCredentialId !== null && row.outsideName !== null
       ? {
@@ -2145,15 +2255,29 @@ function pushState(active: boolean): AssistantPushSubscriptionResponse {
 type DecisionStatus = AssistantDecision["status"];
 
 /**
- * Where a decision stands. An answer and a dismissal outlive the task. `askable` is whether the
- * question's requesting turn can still take an answer.
+ * Where a decision stands at `now`. An answer and a dismissal outlive the task. `askable` is
+ * whether the question's requesting turn can still take an answer; an open one past its expiry
+ * reads withdrawn.
  */
-function decisionStatus(row: QuestionRow, askable: boolean): DecisionStatus {
+function decisionStatus(
+  row: QuestionRow,
+  askable: boolean,
+  now: number,
+): DecisionStatus {
   if (row.status === "answered") return "answered";
   if (row.status !== "open") return "withdrawn";
   if (row.dismissedAt !== null) return "dismissed";
-  return row.taskState === "open" && askable ? "open" : "withdrawn";
+  return row.taskState === "open" && askable && !expired(row, now)
+    ? "open"
+    : "withdrawn";
 }
+
+/** Whether an open question's expiry has passed at `now`; nothing is written when it does. */
+const expired = (row: Pick<QuestionRow, "expiresAt">, now: number) =>
+  row.expiresAt !== null && row.expiresAt <= now;
+
+/** SQL true while an open question has not expired at the bound `now`. */
+const unexpired = "(expiresAt IS NULL OR expiresAt > ?)";
 
 /**
  * One opaque revision for the question and whether it is withdrawn. The question's revision
