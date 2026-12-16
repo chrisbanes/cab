@@ -1414,6 +1414,8 @@ async function pausedThread(t: TestContext, browser: Browser) {
   );
   const page = await browser.newPage({ viewport: desktop });
   page.setDefaultTimeout(5000);
+  // Polling alone: a change event would add reads the cadence does not make.
+  await page.route("**/api/assistant/v1/events", (route) => route.abort());
   await signIn(page, web, "/threads");
   const now = Date.now();
   await page.clock.install({ time: now - 60_000 });
