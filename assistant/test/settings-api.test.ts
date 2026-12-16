@@ -187,7 +187,9 @@ test("credentials are issued with their token once, listed without it, and revok
     ],
   );
   for (const token of [writer.token, reader.token]) {
-    assert.ok(!text.includes(token.split("_").at(-1) ?? token));
+    const tokenSecret = token.replace(/^ens_[^_]+_/, "");
+    assert.ok(tokenSecret);
+    assert.ok(!text.includes(tokenSecret));
   }
   assert.ok(!text.includes("verifier"));
 
@@ -289,5 +291,17 @@ test("the shared config writer replaces a file atomically as mode 0600", async (
   assert.deepEqual(
     (await readdir(f.dataDir)).filter((name) => name.endsWith(".tmp")),
     [],
+  );
+});
+
+test("credentials issued in the same millisecond list in issue order", async (t) => {
+  const s = await setup(t);
+  const now = Date.now();
+  const names = Array.from({ length: 8 }, (_, i) => `credential-${i}`);
+  for (const name of names)
+    s.f.service.credentials.issue({ name, scope: "read" }, now);
+  assert.deepEqual(
+    s.f.service.credentials.list(now).map((c) => c.name),
+    names,
   );
 });
