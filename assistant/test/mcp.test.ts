@@ -13,6 +13,7 @@ import {
   type AssistantDecision,
   assistantTodayResponseSchema,
 } from "../server/contracts.js";
+import type { Config } from "../server/service.js";
 import { createFixture, sessionClient, until } from "./fixtures.js";
 
 const cli = fileURLToPath(new URL("../server/cli.js", import.meta.url));
@@ -28,8 +29,8 @@ function cleanEnv() {
   return rest as Record<string, string>;
 }
 
-async function started(t: TestContext) {
-  const fixture = await createFixture(t);
+async function started(t: TestContext, config?: Config) {
+  const fixture = await createFixture(t, config);
   const web = await fixture.startWeb();
   const issued = fixture.service.credentials.issue({
     name: "Build bot",
@@ -85,12 +86,13 @@ const resultOf = (text: string) =>
     timedOut?: boolean;
   };
 
-test("mcp lists cab_ask and cab_wait", async (t) => {
+test("mcp lists its tools", async (t) => {
   const { connect } = await started(t);
   const { client } = await connect();
   const { tools } = await client.listTools();
   assert.deepEqual(tools.map((tool) => tool.name).sort(), [
     "cab_ask",
+    "cab_next_check_in",
     "cab_wait",
   ]);
   assert.equal(client.getServerVersion()?.name, "cab-assistant");
@@ -171,6 +173,55 @@ test("cab_ask asks at once and cab_wait returns the operator's answer", async (t
     subject: "Release 4.2",
   });
   assert.equal(resultOf(next.text).decision?.threadId, decision.threadId);
+});
+
+test("cab_ask shows the evidence it is given, and refuses an invalid item without asking", async (t) => {
+  const { web, connect } = await started(t);
+  const { call } = await connect();
+  const evidence = [
+    { kind: "fact", label: "Checks", value: "All green", status: "ok" },
+    { kind: "source", label: "Run", url: "https://example.com/run/1" },
+  ];
+  const asked = await call("cab_ask", { question: "Ship it?", evidence });
+  assert.equal(asked.isError, false, asked.text);
+  assert.deepEqual(resultOf(asked.text).decision?.evidence, evidence);
+
+  const bad = await call("cab_ask", {
+    question: "Ship it too?",
+    evidence: [{ kind: "source", label: "Run", url: "file:///etc/passwd" }],
+  });
+  assert.equal(bad.isError, true);
+  const today = assistantTodayResponseSchema.parse(
+    await (await (await sessionClient(web)).get(`${api}/today`)).json(),
+  );
+  assert.deepEqual(
+    today.decisions.map((d) => d.question),
+    ["Ship it?"],
+  );
+});
+
+test("cab_next_check_in returns only the time, null without check-in windows", async (t) => {
+  const none = await started(t);
+  const { call } = await none.connect();
+  await call("cab_ask", { question: "Order more stock?" });
+  const unset = await call("cab_next_check_in", {});
+  assert.equal(unset.isError, false, unset.text);
+  assert.deepEqual(JSON.parse(unset.text), {
+    apiVersion: 1,
+    nextCheckInAt: null,
+  });
+
+  const windows = await started(t, {
+    agent: { runtime: "claude" },
+    attention: {
+      checkIns: { timeZone: "Europe/London", weekdays: ["08:30", "17:30"] },
+    },
+  });
+  const { call: configured } = await windows.connect();
+  await configured("cab_ask", { question: "Order more stock?" });
+  const set = JSON.parse((await configured("cab_next_check_in", {})).text);
+  assert.deepEqual(Object.keys(set).sort(), ["apiVersion", "nextCheckInAt"]);
+  assert.ok(set.nextCheckInAt > Date.now());
 });
 
 test("cab_wait returns the open decision when its timeout passes", async (t) => {

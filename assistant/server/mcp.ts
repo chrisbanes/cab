@@ -7,8 +7,10 @@ import {
   OutsideClientError,
   type OutsideConnection,
   outsideAsk,
+  readNextCheckIn,
   waitForDecision,
 } from "./outside-client.js";
+import { evidenceSchema } from "./questions.js";
 
 /** How long `cab_wait` waits by default: under Codex's 60-second default tool timeout. */
 const defaultWaitSeconds = 50;
@@ -19,7 +21,7 @@ const text = (value: string, isError = false) => ({
 });
 
 /**
- * `cab-assistant mcp`: serves `cab_ask` and `cab_wait` over stdio until stdin closes. Only
+ * `cab-assistant mcp`: serves `cab_ask`, `cab_wait` and `cab_next_check_in` over stdio until stdin closes. Only
  * the protocol goes to stdout. Tool results carry `OutsideClientError` messages, which never
  * quote the credential.
  */
@@ -95,6 +97,13 @@ export async function serveMcp(
           .describe(
             "A UUID keying the request; resend the same one, with the same fields, to retry it",
           ),
+        evidence: evidenceSchema
+          .optional()
+          .describe(
+            "What you checked before asking, at most 8 items shown with the decision: " +
+              '{kind:"fact",label,value,status?:ok|warn|fail,checkedAt?} or {kind:"source",label,url?,quote?}. ' +
+              "Display text only; cab fetches nothing. Never put secrets in it.",
+          ),
       },
     },
     async (args, { signal }) => {
@@ -156,6 +165,29 @@ export async function serveMcp(
           timedOut
             ? `${result}\n${decision ? `Decision ${id} is still open` : `Could not read decision ${id} in time`}: call cab_wait again with this id.`
             : result,
+        );
+      } catch (error) {
+        if (!(error instanceof OutsideClientError)) throw error;
+        return text(error.message, true);
+      }
+    },
+  );
+
+  server.registerTool(
+    "cab_next_check_in",
+    {
+      description:
+        "When the operator next checks in, so you can time a question or know how long an answer may take. " +
+        "Returns {apiVersion, nextCheckInAt} as JSON: nextCheckInAt is epoch milliseconds, or null when " +
+        "the operator has set no check-in windows. Nothing else of their Today is returned.",
+      inputSchema: {},
+      annotations: { readOnlyHint: true },
+    },
+    async (_args, { signal }) => {
+      try {
+        const nextCheckInAt = await readNextCheckIn(outside(signal));
+        return text(
+          JSON.stringify({ apiVersion: assistantApiVersion, nextCheckInAt }),
         );
       } catch (error) {
         if (!(error instanceof OutsideClientError)) throw error;

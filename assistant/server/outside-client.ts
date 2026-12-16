@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
+import { z } from "zod";
 import {
   type AssistantDecision,
   type AssistantOutsideDecisionCreate,
@@ -8,6 +9,7 @@ import {
   assistantApiPrefix,
   assistantDecisionResponseSchema,
 } from "./contracts.js";
+import type { Evidence } from "./questions.js";
 
 /**
  * A client for the outside decision routes (docs/design/assistant-api.md#outside-decisions):
@@ -47,13 +49,16 @@ const requestTimeoutMs = 30_000;
  */
 export const usableToken = (token: string) => /^[\x21-\x7e]+$/.test(token);
 
-async function request(
+async function request<T>(
   connection: OutsideConnection,
   path: string,
+  schema: z.ZodType<T>,
   body?: unknown,
   /** When the caller stops waiting, in epoch milliseconds; caps this request's timeout. */
   deadline = Infinity,
-): Promise<AssistantDecision> {
+  /** What the reply should be, for the error when it is not. */
+  noun = "a decision",
+): Promise<T> {
   if (!usableToken(connection.token))
     throw new OutsideClientError(
       "The credential has characters a request header cannot carry",
@@ -118,14 +123,17 @@ async function request(
       code,
     );
   }
-  const parsed = assistantDecisionResponseSchema.safeParse(json);
+  const parsed = schema.safeParse(json);
   if (!parsed.success)
     throw new OutsideClientError(
-      "The assistant's response is not a decision",
+      `The assistant's response is not ${noun}`,
       response.status,
     );
-  return parsed.data.decision;
+  return parsed.data;
 }
+
+const decisionOf = async (read: Promise<{ decision: AssistantDecision }>) =>
+  (await read).decision;
 
 /** Asks a decision. A replay under the same `commandId` returns it as it now stands. */
 export async function askDecision(
@@ -134,7 +142,15 @@ export async function askDecision(
   /** When the caller stops waiting, in epoch milliseconds. */
   deadline?: number,
 ): Promise<AssistantDecision> {
-  return request(connection, "/decisions", ask, deadline);
+  return decisionOf(
+    request(
+      connection,
+      "/decisions",
+      assistantDecisionResponseSchema,
+      ask,
+      deadline,
+    ),
+  );
 }
 
 /** Reads a decision this credential asked. */
@@ -142,7 +158,32 @@ export async function readDecision(
   connection: OutsideConnection,
   id: string,
 ): Promise<AssistantDecision> {
-  return request(connection, `/decisions/${encodeURIComponent(id)}`);
+  return decisionOf(
+    request(
+      connection,
+      `/decisions/${encodeURIComponent(id)}`,
+      assistantDecisionResponseSchema,
+    ),
+  );
+}
+
+/**
+ * When the operator next checks in, from Today (a bearer credential of either scope reads it):
+ * epoch milliseconds, or null when no check-in windows are configured. Nothing else of Today
+ * is parsed or returned.
+ */
+export async function readNextCheckIn(
+  connection: OutsideConnection,
+): Promise<number | null> {
+  const today = await request(
+    connection,
+    "/today",
+    z.object({ nextCheckInAt: z.number().nullable() }),
+    undefined,
+    undefined,
+    "a Today response",
+  );
+  return today.nextCheckInAt;
 }
 
 /**
@@ -162,11 +203,14 @@ export async function waitForDecision(
   let last: AssistantDecision | null = null;
   for (;;) {
     try {
-      last = await request(
-        connection,
-        `/decisions/${encodeURIComponent(id)}`,
-        undefined,
-        deadline,
+      last = await decisionOf(
+        request(
+          connection,
+          `/decisions/${encodeURIComponent(id)}`,
+          assistantDecisionResponseSchema,
+          undefined,
+          deadline,
+        ),
       );
       if (last.status !== "open") return { decision: last, timedOut: false };
     } catch (error) {
@@ -199,6 +243,8 @@ export interface OutsideAsk {
   subject?: string | undefined;
   threadId?: string | undefined;
   commandId?: string | undefined;
+  /** What the agent checked: facts and sources, shown with the decision. */
+  evidence?: Evidence | undefined;
 }
 
 /**
@@ -216,6 +262,7 @@ export function outsideAsk(
       : { preparationMinutes: ask.preparationMinutes }),
     ...(ask.threadId === undefined ? {} : { threadId: ask.threadId }),
     ...(ask.subject === undefined ? {} : { subject: ask.subject }),
+    ...(ask.evidence === undefined ? {} : { evidence: ask.evidence }),
   };
   if (!ask.options?.length) {
     if (ask.recommended !== undefined) return "recommended needs options";
@@ -230,7 +277,7 @@ export function outsideAsk(
     !ask.options.some((o) => o.label === ask.recommended)
   )
     return `recommended must name an option label: ${ask.recommended}`;
-  // The one-question form; #2089's evidence adds to this question's description.
+  // The one-question form.
   return {
     ...common,
     form: {

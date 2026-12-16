@@ -23,6 +23,7 @@ import {
   pollIntervalMs,
   waitForDecision,
 } from "./outside-client.js";
+import { type Evidence, evidenceSchema, refusalIssues } from "./questions.js";
 import { acquire, AssistantService } from "./service.js";
 import { serviceActions, serviceCommand } from "./service-install.js";
 import {
@@ -50,6 +51,7 @@ Commands:
                                     Run serve as a macOS LaunchAgent from a staged copy
   service status|upgrade|uninstall  Report it, move it to this package, or remove it
   ask QUESTION [--context TEXT] [--option "LABEL=WHAT CHOOSING IT CAUSES"]...
+      [--fact "LABEL=VALUE"]... [--source "LABEL=URL"]... [--evidence JSON]...
       [--recommended LABEL] [--deadline ISO] [--preparation-minutes N] [--subject TEXT]
       [--thread ID] [--command-id UUID] [--wait [--timeout SECONDS]]
                                     Ask the operator a decision in Today (see docs/ask.md)
@@ -60,7 +62,7 @@ Commands:
       decision as JSON and exits 0 asked or answered, 1 error, 2 usage, 3 dismissed or
       withdrawn, 4 timed out
   mcp [--url URL] [--token-file FILE]
-                                    Serve cab_ask and cab_wait to an agent as an MCP server
+                                    Serve cab_ask, cab_wait and cab_next_check_in as an MCP server
                                     on stdio, with ask's address and credential (see docs/mcp.md)
 
 The data directory defaults to ~/.cab-assistant. Its config.json names the agent:
@@ -106,6 +108,8 @@ const parse = (argv: string[]) =>
   parseArgs({
     args: argv,
     allowPositionals: true,
+    // Tokens keep --fact, --source and --evidence in command-line order.
+    tokens: true,
     options: {
       "data-dir": { type: "string" },
       port: { type: "string" },
@@ -118,6 +122,9 @@ const parse = (argv: string[]) =>
       active: { type: "boolean" },
       context: { type: "string" },
       option: { type: "string", multiple: true },
+      fact: { type: "string", multiple: true },
+      source: { type: "string", multiple: true },
+      evidence: { type: "string", multiple: true },
       recommended: { type: "string" },
       deadline: { type: "string" },
       "preparation-minutes": { type: "string" },
@@ -146,7 +153,7 @@ async function main(argv: string[]): Promise<number> {
     console.error(`${error.message}\n\n${usage}`);
     return 2;
   }
-  const { values, positionals } = parsed;
+  const { values, positionals, tokens } = parsed;
   if (values.version) {
     console.log(`cab-assistant ${packageVersion()}`);
     return 0;
@@ -291,7 +298,7 @@ async function main(argv: string[]): Promise<number> {
       origin: values.origin,
     });
   }
-  if (command === "ask") return ask(values, positionals.slice(1));
+  if (command === "ask") return ask(values, positionals.slice(1), tokens);
   if (command === "mcp") {
     if (positionals.length > 1) return usageError("mcp takes no arguments");
     const connection = outsideConnection("mcp", values);
@@ -356,8 +363,16 @@ type AskValues = Partial<
     | "token-file"
     | "id",
     string
-  > & { option: string[]; wait: boolean }
+  > & {
+    option: string[];
+    fact: string[];
+    source: string[];
+    evidence: string[];
+    wait: boolean;
+  }
 >;
+
+type ArgTokens = ReturnType<typeof parse>["tokens"];
 
 function packageVersion(): string {
   // dist/assistant/server/cli.js sits three levels below the package root.
@@ -398,10 +413,17 @@ function usageError(message: string): number {
 }
 
 /** `cab-assistant ask`: asks a decision through the outside decision routes, and may wait for it. */
-async function ask(values: AskValues, words: string[]): Promise<number> {
+async function ask(
+  values: AskValues,
+  words: string[],
+  tokens: ArgTokens,
+): Promise<number> {
   const askOnly = [
     "context",
     "option",
+    "fact",
+    "source",
+    "evidence",
     "recommended",
     "deadline",
     "preparation-minutes",
@@ -435,7 +457,7 @@ async function ask(values: AskValues, words: string[]): Promise<number> {
   let id = values.id;
   let decision: AssistantDecision | null = null;
   if (id === undefined) {
-    const request = askRequest(words[0]!, values);
+    const request = askRequest(words[0]!, values, tokens);
     if (typeof request === "string") return usageError(request);
     // Every attempt in this run sends the same commandId, so the decision is recorded once.
     const retry = `retry with --command-id ${request.commandId}`;
@@ -491,7 +513,7 @@ function printDecision(decision: AssistantDecision) {
 }
 
 /** The request body `ask` sends, or a usage problem. The server checks everything else. */
-function askRequest(question: string, values: AskValues) {
+function askRequest(question: string, values: AskValues, tokens: ArgTokens) {
   let preparationMinutes: number | undefined;
   if (values["preparation-minutes"] !== undefined) {
     preparationMinutes = Number(values["preparation-minutes"]);
@@ -512,6 +534,8 @@ function askRequest(question: string, values: AskValues) {
     if (!options.some((o) => o.label === values.recommended))
       return `--recommended must name an --option label: ${values.recommended}`;
   }
+  const evidence = evidenceFrom(tokens);
+  if (typeof evidence === "string") return evidence;
   return outsideAsk({
     question,
     context: values.context,
@@ -522,7 +546,48 @@ function askRequest(question: string, values: AskValues) {
     subject: values.subject,
     threadId: values.thread,
     commandId: values["command-id"],
+    evidence,
   });
+}
+
+/**
+ * The evidence from --fact, --source and --evidence in command-line order, or a problem. The
+ * server validates it again; this refuses earlier, naming the field.
+ */
+function evidenceFrom(tokens: ArgTokens): Evidence | undefined | string {
+  const items: unknown[] = [];
+  for (const token of tokens) {
+    if (token.kind !== "option" || typeof token.value !== "string") continue;
+    const { name, value } = token;
+    if (name === "evidence") {
+      let json: unknown;
+      try {
+        json = JSON.parse(value);
+      } catch {
+        return `--evidence is not valid JSON: ${value}`;
+      }
+      items.push(...(Array.isArray(json) ? json : [json]));
+    } else if (name === "fact" || name === "source") {
+      const split = value.indexOf("=");
+      const label = value.slice(0, split).trim();
+      const rest = value.slice(split + 1).trim();
+      if (split < 0 || !label || !rest)
+        return `--${name} takes "${name === "fact" ? "LABEL=VALUE" : "LABEL=URL"}": ${value}`;
+      items.push(
+        name === "fact"
+          ? { kind: "fact", label, value: rest }
+          : { kind: "source", label, url: rest },
+      );
+    }
+  }
+  if (!items.length) return undefined;
+  const parsed = evidenceSchema.safeParse(items);
+  if (parsed.success) return parsed.data;
+  return `The evidence is invalid: ${refusalIssues(parsed.error.issues)
+    .map(
+      (issue) => `${["evidence", ...issue.path].join(".")}: ${issue.message}`,
+    )
+    .join("; ")}`;
 }
 
 main(process.argv.slice(2)).then(
