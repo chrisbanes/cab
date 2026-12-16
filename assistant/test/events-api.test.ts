@@ -176,3 +176,15 @@ test("closing the HTTP server ends open streams without waiting for them", async
   assert.ok(Date.now() - started_ < 1000);
   await until(() => session.ended);
 });
+
+test("saving check-in settings, kept outside the database, sends a change", async (t) => {
+  const { web, operator } = await started(t);
+  const session = await stream(web.origin, { cookie: operator.cookie });
+  await quiet(session);
+  const before = session.changes.length;
+  const saved = await operator.post(`${api}/settings/check-ins`, {
+    checkIns: { weekdays: ["09:00"] },
+  });
+  assert.equal(saved.status, 200);
+  await until(() => session.changes.length > before);
+});

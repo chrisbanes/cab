@@ -101,6 +101,8 @@ export class AssistantService {
   readonly authFile: string;
   readonly runner: Runner;
   private readonly runtimes = new Map<Agent["runtime"], Runtime>();
+  /** Saves outside the database that `changeCount` also counts: check-in settings. */
+  private savedOutside = 0;
 
   private constructor(
     readonly db: Database,
@@ -252,6 +254,7 @@ export class AssistantService {
     configSchema.parse(next);
     authorized();
     await writeAtomic(file, `${JSON.stringify(next, null, 2)}\n`);
+    this.savedOutside++;
     void this.attention.evaluate();
     return checkInSettings(checkIns ?? undefined);
   }
@@ -325,12 +328,12 @@ export class AssistantService {
   }
 
   /**
-   * A count that changes with every write to the database: this service is its only writer, and
-   * every write goes through this connection.
+   * A count that changes with every write to the database (this service is its only writer, and
+   * every write goes through this connection) and every check-in settings save.
    */
   changeCount(): number {
     const row = this.db.prepare("SELECT total_changes() AS n").get();
-    return Number(row?.n);
+    return Number(row?.n) + this.savedOutside;
   }
 
   async close(): Promise<void> {

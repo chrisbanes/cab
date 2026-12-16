@@ -1109,6 +1109,9 @@ test("a query typed as the session ends is searched only once signed in again", 
     caught = resolve;
   });
   await page.route("**/api/assistant/v1/**", async (route) => {
+    // The change stream reconnecting after sign-out is not the poll; this test measures polling.
+    if (new URL(route.request().url()).pathname.endsWith("/events"))
+      return route.abort();
     caught();
     await held;
     await route.continue().catch(() => undefined);
@@ -1305,6 +1308,8 @@ test("an open thread slows its reads once nothing changes and speeds up on focus
   );
   const page = await browser.newPage({ viewport: desktop });
   page.setDefaultTimeout(5000);
+  // Polling alone: a change event would add reads the cadence does not make.
+  await page.route("**/api/assistant/v1/events", (route) => route.abort());
   await signIn(page, web, "/threads");
   // Paused before the thread opens, so its reads happen only when the test moves the clock.
   const now = Date.now();
