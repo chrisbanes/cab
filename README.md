@@ -156,8 +156,8 @@ skipped".
 `assistant/` is portable Node and SQLite: a spare Mac mini or a Linux host reached over
 Tailscale can run `cab-assistant serve` in the foreground or under your own process
 supervisor, or as a `systemd --user` service
-([running as a Linux service](docs/operations/assistant-service-linux.md)), verified so far
-on the CI Ubuntu runner rather than a qualified host.
+([running as a Linux service](docs/operations/assistant-service-linux.md)), which CI
+checks against a real `systemd --user` manager on Ubuntu.
 Windows is not supported. [First run](docs/init.md) covers setup.
 
 ## Development

@@ -10,10 +10,12 @@ service command runs at a time, install refuses before staging anything when no
 password is set or the port or data directory is taken, an upgrade never runs two
 versions at once, and a failed upgrade leaves the service stopped with
 `service/last-failure.txt`. Read that page for the details; this one covers what differs.
+A data directory whose path contains whitespace is not refused up front: install stages,
+fails to write the unit (its log paths cannot hold whitespace) and undoes itself.
 
-Verification so far is a fake `systemctl` in the test suite, `systemd-analyze verify` of
-the generated unit, and a real `systemd --user` smoke test (install, status, upgrade,
-uninstall) on the GitHub Actions Ubuntu runner. No Linux host has been qualified yet.
+The test suite runs the lifecycle against a fake `systemctl`. CI on the GitHub Actions
+Ubuntu runner also checks the generated unit with `systemd-analyze verify` and runs
+install, status, upgrade and uninstall against a real `systemd --user` manager.
 
 ## Commands
 
@@ -33,8 +35,8 @@ a letter or digit, without the `.service` suffix. Install refuses when
 `~/.config/systemd/user/NAME.service` already exists or systemd already knows a unit of
 that name from anywhere else.
 
-`status` adds one line on Linux, `Starts at boot without login: yes|no`, from
-`loginctl show-user`. `install` and `upgrade` print how to turn lingering on when it is
+`status` adds one line on Linux, `Starts at boot without login: yes|no|unknown`, from
+`loginctl show-user` (`unknown` when `loginctl` gives no answer). `install` and `upgrade` print how to turn lingering on when it is
 off.
 
 ## Files
@@ -74,10 +76,10 @@ cab never turns lingering on itself. `loginctl disable-linger "$USER"` turns it 
 
 When `systemctl --user` cannot reach a user manager, `install` refuses and `status`
 reports `no systemd user manager for this login`; `upgrade` and `uninstall` cannot confirm
-the service stopped, so they start and remove nothing. That happens in a shell from `su` or `sudo -u`, or over SSH on hosts
-where SSH does not start a logind session, because `XDG_RUNTIME_DIR` is unset there. Log
-in as the account directly, or turn lingering on and run the command with
-`XDG_RUNTIME_DIR=/run/user/$(id -u)` set.
+the service stopped, so they start and remove nothing. That happens in a shell from `su`
+or `sudo -u`, or over SSH on hosts where SSH does not start a logind session, because
+`XDG_RUNTIME_DIR` is unset there. Log in as the account directly, or turn lingering on
+and run the command with `XDG_RUNTIME_DIR=/run/user/$(id -u)` set.
 
 ## Going back to an earlier version
 
