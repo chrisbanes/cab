@@ -1,8 +1,9 @@
 # Asking from an MCP client
 
 `cab-assistant mcp` is an MCP server on stdio. It gives an agent that cab does not run, such
-as Claude Code or Codex, two tools: `cab_ask` asks you a decision, which shows in Today
-named by the credential that asked it, and `cab_wait` waits for your answer. It is a client
+as Claude Code or Codex, three tools: `cab_ask` asks you a decision, which shows in Today
+named by the credential that asked it, `cab_wait` waits for your answer, and
+`cab_next_check_in` says when you next check in. It is a client
 of the [outside decision routes](design/assistant-api.md#outside-decisions), like
 [`cab-assistant ask`](ask.md), and follows the same rules.
 
@@ -81,6 +82,7 @@ Asks a decision and returns at once; it does not wait for the answer.
 | `subject`            | Groups the decision with this credential's earlier one with the same subject; never shown. |
 | `threadId`           | Puts the decision in that thread.                                          |
 | `commandId`          | A UUID keying the request. Without it, the server makes one.               |
+| `evidence`           | What the agent checked, at most 8 items shown with the decision: `{kind: "fact", label, value, status?: "ok"\|"warn"\|"fail", checkedAt?}` or `{kind: "source", label, url?, quote?}`. An invalid item is an error result and nothing is asked; a secret in it is refused by the assistant. |
 
 The result is the decision as the API returns it, as JSON text:
 
@@ -113,6 +115,13 @@ passes, and returns `{"apiVersion":1,"decision":{…},"timedOut":false|true}` as
 - While waiting it retries when the assistant cannot be reached, answers 502, 503 or 504,
   or its reply is cut off mid-read, so a wait survives a restart. Any other failure, such as
   a revoked credential, is an error result.
+
+### `cab_next_check_in`
+
+Takes no arguments. Returns `{"apiVersion":1,"nextCheckInAt":N|null}` as JSON text:
+`nextCheckInAt` is when you next check in, in epoch milliseconds, or `null` when no check-in
+windows are set. It is read-only and returns nothing else of Today, so an agent can time
+its questions without seeing your decisions or threads.
 
 ## Waiting
 

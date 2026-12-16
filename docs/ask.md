@@ -8,6 +8,7 @@ your answer. It is a client of the [outside decision routes](design/assistant-ap
 
 ```
 cab-assistant ask QUESTION [--context TEXT] [--option "LABEL=WHAT CHOOSING IT CAUSES"]...
+                  [--fact "LABEL=VALUE"]... [--source "LABEL=URL"]... [--evidence JSON]...
                   [--recommended LABEL] [--deadline ISO] [--preparation-minutes N]
                   [--subject TEXT] [--thread ID] [--command-id UUID]
                   [--wait [--timeout SECONDS]] [--url URL] [--token-file FILE]
@@ -39,6 +40,16 @@ The assistant's address is `--url`, else `CAB_ASSISTANT_URL`, else `http://127.0
   single choice. The text before the first `=` is the label, at most 80 characters, so a label
   cannot contain `=`; the text after says what choosing it causes. A missing `=` or an empty
   label or consequence is a usage error. `--recommended LABEL` marks one option as recommended.
+- Evidence is what you checked before asking, shown with the decision (at most 8 items; display
+  text only, cab fetches nothing). `--fact "LABEL=VALUE"` adds a fact and
+  `--source "LABEL=URL"` a source with an http(s) link; both split at the first `=`, so a value
+  or link may contain `=`. For a fact's `status` (`ok`, `warn`, `fail`) or `checkedAt`, or a
+  source's `quote`, use `--evidence JSON`: one evidence item, or an array of them, such as
+  `--evidence '{"kind":"fact","label":"Tests","value":"412 passed","status":"ok"}'`. The three
+  flags repeat and mix; items keep command-line order. Malformed JSON, a missing `=`, an empty
+  side, or an item the evidence rules refuse is a usage error naming the problem and the field,
+  such as `evidence.0.url`, before any request. Evidence applies to a new question only, not
+  `--wait --id`. The assistant checks it again, and refuses a secret in it.
 - `--deadline` is an ISO 8601 time with a UTC offset, such as `2026-12-16T17:00:00Z`.
   `--preparation-minutes` (0 to 10080, needs `--deadline`) is how long before the deadline
   you need to act.
@@ -69,6 +80,18 @@ by question: `answer` for a question asked through `ask`, as
 `{"answer": {"optionIds": [], "text": "…"}}` for free text. A plain question without
 `--context` or `--option` is stored as a `plain` decision, with `form: null`; its answer is
 under `answer` too.
+
+## When you next check in
+
+`ask` has no mode for it. A script reads `nextCheckInAt` from Today with the same credential
+(either scope works); it is epoch milliseconds, or `null` when no check-in windows are set:
+
+```sh
+curl -s -H "Authorization: Bearer $CAB_ASSISTANT_TOKEN" \
+  "${CAB_ASSISTANT_URL:-http://127.0.0.1:8788}/api/assistant/v1/today" | jq .nextCheckInAt
+```
+
+An MCP agent calls [`cab_next_check_in`](mcp.md#cab_next_check_in) instead.
 
 ## Waiting
 

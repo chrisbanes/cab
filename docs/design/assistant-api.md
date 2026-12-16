@@ -264,6 +264,9 @@ answers `201` with `{apiVersion: 1, decision}`, the decision as reads show it wi
 now stands; a different body, or the same `commandId` from another credential, is
 `409 conflict`.
 
+A bearer credential of either scope also reads `nextCheckInAt` from `GET /today`: epoch
+milliseconds, or `null` without check-in windows. `cab_next_check_in` exposes only that field.
+
 `GET /decisions/{decisionId}` reads it, as `{apiVersion: 1, decision}`, only for the
 credential that asked it. Any other id (unknown, asked by a cab task, or by another
 credential) is the same `404 not-found`. The subject is never returned.
