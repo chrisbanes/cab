@@ -64,9 +64,10 @@ without a prompt or an explicit flag.
    it a non-interactive run connects none. Each client gets a `read-write` credential named
    `Claude Code` or `Codex` in `<data dir>/tokens/<client>.token` (mode 0600, directory 0700),
    and init prints the `claude mcp add` command or the Codex `[mcp_servers.cab]` table that
-   uses it, at `http://127.0.0.1:PORT` (an installed service's port). It never prints the
-   token and never edits `~/.claude.json` or `~/.codex/config.toml`. An existing token file
-   is kept and no credential is issued: to replace it, revoke its credential with
+   uses it, at `http://127.0.0.1:PORT` (an installed service's port, else `--port`). It never prints the
+   token and never edits `~/.claude.json` or `~/.codex/config.toml`. The credential expires
+   after 90 days, like any `credential issue`. A re-run keeps an existing token file and
+   issues no credential: to replace it, revoke its credential with
    `cab-assistant credential revoke --id ID`, delete the file and run init again. If the
    file cannot be written, its new credential is revoked, the rest of init continues and the
    exit code is 1.

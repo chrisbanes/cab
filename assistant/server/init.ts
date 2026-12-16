@@ -833,9 +833,13 @@ async function connect(
   const file = join(dir, `${client}.token`);
   const held = await readFile(file, "utf8").catch(
     (error: NodeJS.ErrnoException) =>
-      error.code === "ENOENT" || error.code === "ENOTDIR" ? undefined : "",
+      error.code === "ENOENT" || error.code === "ENOTDIR"
+        ? undefined
+        : Promise.reject(error),
   );
   if (held === undefined) {
+    // Before issuing, so a path that cannot hold the file leaves no credential behind.
+    await mkdir(dir, { recursive: true, mode: 0o700 });
     const issued = await options.database((db) => {
       const { credential, token } = new CredentialStore(db).issue({
         name,
@@ -844,7 +848,6 @@ async function connect(
       return { id: credential.id, token };
     });
     try {
-      await mkdir(dir, { recursive: true, mode: 0o700 });
       await writeAtomic(file, `${issued.token}\n`, false);
     } catch (error) {
       // Nobody holds the token, so its credential goes too.

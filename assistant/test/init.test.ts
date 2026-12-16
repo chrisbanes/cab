@@ -5,9 +5,12 @@ import {
   chmod,
   mkdir,
   mkdtemp,
+  readdir,
   readFile,
+  readlink,
   rm,
   stat,
+  symlink,
   writeFile,
 } from "node:fs/promises";
 import { createServer as createHttpServer } from "node:http";
@@ -1111,7 +1114,7 @@ test("the client setup names an installed service's port", async (t) => {
   );
 });
 
-test("a token file that cannot be written revokes its new credential and fails init", async (t) => {
+test("a tokens path that is not a directory issues no credential and fails init", async (t) => {
   const path = await fakes(t, { claude: "in" });
   const dataDir = join(await temp(t), "data");
   await mkdir(dataDir);
@@ -1126,6 +1129,27 @@ test("a token file that cannot be written revokes its new credential and fails i
   assert.equal(run.code, 1);
   assert.match(run.stdout, /Could not connect Claude Code/);
   assert.match(run.stdout, /^Sign in at /m);
+  assert.deepEqual(credentialsOf(t, dataDir).list(), []);
+});
+
+test("a token file that appears before it is written is left alone and its new credential revoked", async (t) => {
+  const path = await fakes(t, { claude: "in" });
+  const dataDir = join(await temp(t), "data");
+  await mkdir(join(dataDir, "tokens"), { recursive: true, mode: 0o700 });
+  // Reads as no file, but the no-clobber link refuses it.
+  const target = join(dataDir, "elsewhere");
+  await symlink(target, tokenFile(dataDir, "claude"));
+  const run = await inProcess(t, path, {
+    dataDir,
+    connect: ["claude"],
+    input: Readable.from([password]),
+    starters: async () => [],
+  });
+  assert.equal(run.code, 1);
+  assert.match(run.stdout, /Could not connect Claude Code/);
+  assert.equal(await readlink(tokenFile(dataDir, "claude")), target);
+  assert.ok(!(await exists(target)));
+  assert.deepEqual(await readdir(join(dataDir, "tokens")), ["claude.token"]);
   assert.deepEqual(
     credentialsOf(t, dataDir)
       .list()

@@ -15,7 +15,9 @@ cab-assistant mcp [--url URL] [--token-file FILE]
 
 `cab-assistant init --connect claude,codex` (or one of them) sets up a credential for each
 client in a token file and prints the setup below with its path; see
-[init](init.md#what-it-does). To do it by hand, issue a `read-write` credential for the agent:
+[init](init.md#what-it-does). The credential expires after 90 days, like any
+`credential issue`, and a re-run keeps the token file: to replace it, revoke the credential,
+delete the file and run init again. To do it by hand, issue a `read-write` credential for the agent:
 
 ```sh
 cab-assistant credential issue --name "Claude Code" --scope read-write
