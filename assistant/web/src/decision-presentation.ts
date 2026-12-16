@@ -1,4 +1,7 @@
-import type { AssistantDecision } from "../../server/contracts.js";
+import type {
+  AssistantDecision,
+  AssistantMessage,
+} from "../../server/contracts.js";
 import type { Evidence, QuestionForm } from "../../server/questions.js";
 import { answerSummary } from "./question-response-state.js";
 
@@ -65,6 +68,71 @@ export function outsideNote(
   return decision.outside
     ? `Asked from outside cab by ${decision.outside.name}`
     : null;
+}
+
+/**
+ * What a finding's decision says about the decision it replaces: the earlier answer with the day
+ * it was recorded, when that answer can be shown; otherwise only that it replaces one. Null when
+ * it replaces none. `format` renders a day.
+ */
+export function lineageNote(
+  decision: Pick<AssistantDecision, "follows">,
+  format: (at: number) => string,
+): string | null {
+  const prior = decision.follows;
+  if (!prior) return null;
+  const lines =
+    prior.status === "answered" && prior.form && prior.answers
+      ? answerSummary(prior.form, prior.answers).lines
+      : [];
+  if (!lines.length || prior.disposedAt === null)
+    return "Replaces an earlier decision";
+  // One question needs no number.
+  const summary =
+    prior.form!.questions.length === 1
+      ? lines[0]!.replace(/^Q1 · /, "")
+      : lines.join("; ");
+  return `Follows your ${format(prior.disposedAt)} choice: ${summary}`;
+}
+
+/** The watch that raised a decision, by its instruction's first 60 characters; null for none. */
+export function watchNote(
+  decision: Pick<AssistantDecision, "watch">,
+): string | null {
+  if (!decision.watch) return null;
+  const instruction = decision.watch.instruction?.trim().split(/\r?\n/)[0];
+  if (!instruction) return "From a watch";
+  const characters = [...instruction];
+  return `From watch: ${
+    characters.length <= 60
+      ? instruction
+      : `${characters.slice(0, 59).join("").trimEnd()}…`
+  }`;
+}
+
+/**
+ * A thread's messages in the order its read gives them, which a moved task's older messages
+ * keep, with each decision placed before the first message sent after it was asked.
+ */
+export function threadEntries(
+  messages: readonly AssistantMessage[],
+  decisions: readonly AssistantDecision[],
+): ({ message: AssistantMessage } | { decision: AssistantDecision })[] {
+  const entries: (
+    | { message: AssistantMessage }
+    | { decision: AssistantDecision }
+  )[] = [];
+  let next = 0;
+  for (const message of messages) {
+    while (
+      next < decisions.length &&
+      decisions[next]!.createdAt < message.createdAt
+    )
+      entries.push({ decision: decisions[next++]! });
+    entries.push({ message });
+  }
+  for (const decision of decisions.slice(next)) entries.push({ decision });
+  return entries;
 }
 
 /**

@@ -1113,6 +1113,41 @@ test("pausing cancels an occurrence whose run started but was never handed its p
   assert.deepEqual(outcomes(await s.watch(watch.id)), ["cancelled"]);
 });
 
+test("a decision a watch run asks names its watch, with the instruction as the watch read shows it", async (t) => {
+  const s = await setup(t);
+  const home = await s.thread("Watch the certificates");
+  const watch = await s.create(home, 60, "Renew what vault-7731 signed");
+  const { turn, taskId } = await s.occur(watch.id, hour);
+  assert.equal(s.f.runtime.ask(turn, { question: "Renew now?" }).success, true);
+  assert.deepEqual((await s.decision(home, taskId)).watch, {
+    id: watch.id,
+    instruction: "Renew what vault-7731 signed",
+  });
+  await s.f.secret("vault-7731");
+  assert.equal(
+    (await s.watch(watch.id)).instruction,
+    "Renew what [redacted] signed",
+  );
+  assert.deepEqual((await s.decision(home, taskId)).watch, {
+    id: watch.id,
+    instruction: "Renew what [redacted] signed",
+  });
+  // A decision a task outside any watch asks names none.
+  const turns = s.f.runtime.turns;
+  const started = await s.post("/threads", { text: "Plan the renewal" });
+  assert.equal(started.status, 201);
+  const { thread } = assistantThreadResponseSchema.parse(await started.json());
+  await until(() => s.f.runtime.turns === turns + 1);
+  assert.equal(
+    s.f.runtime.ask(turns + 1, { question: "List them all?" }).success,
+    true,
+  );
+  assert.equal(
+    (await s.decision(thread.id, thread.tasks[0]!.id)).watch,
+    undefined,
+  );
+});
+
 test("a failed occurrence closes at once: its decisions are withdrawn, an answer owed it never runs, and removal leaves it failed", async (t) => {
   const s = await setup(t);
   const home = await s.thread("Watch the certificates");

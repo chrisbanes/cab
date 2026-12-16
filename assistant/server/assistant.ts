@@ -919,11 +919,12 @@ export class Assistant {
         taskIds.map(async (id) => [id, await access.exclusions(id)] as const),
       ),
     );
-    const follows = new Map(
-      [...new Set(rows.map(({ row }) => row.taskId))].map((id) => [
-        id,
-        this.follows(id),
-      ]),
+    const lineage = new Map(
+      await Promise.all(
+        [...new Set(rows.map(({ row }) => row.taskId))].map(
+          async (id) => [id, await this.lineage(id, access, clock)] as const,
+        ),
+      ),
     );
     const decisions = rows.map(({ row, status }) =>
       decision(
@@ -931,7 +932,7 @@ export class Assistant {
         this.shownQuestion(row, excluded.get(row.taskId)),
         status,
         clock,
-        follows.get(row.taskId),
+        lineage.get(row.taskId),
       ),
     );
     // Next steps are the agent's text: one not intact under the current exclusions is left out.
@@ -1634,14 +1635,15 @@ export class Assistant {
     const { taskId } = this.located(decisionId);
     const excluded = await access.exclusions(taskId);
     const row = this.located(decisionId);
+    const clock = this.clock();
     return validated(assistantDecisionResponseSchema, {
       apiVersion: assistantApiVersion,
       decision: decision(
         row,
         this.shownQuestion(row, excluded),
         decisionStatus(row, this.askable(row)),
-        this.clock(),
-        this.follows(row.taskId),
+        clock,
+        await this.lineage(row.taskId, access, clock),
       ),
     });
   }
@@ -1739,20 +1741,58 @@ export class Assistant {
   }
 
   /**
-   * The decision a finding task's decisions replace, as recorded when it was filed, in the
-   * thread its task is in now.
+   * Where a task's decisions come from: the decision a finding task's decisions replace, as
+   * recorded when it was filed, in the thread its task is in now and shown as its own read
+   * shows it; and the watch whose run or finding started the task, its instruction redacted as
+   * the watch read redacts it.
    */
-  private follows(
+  private async lineage(
     taskId: string,
-  ): { decisionId: string; threadId: string } | undefined {
-    const row = this.db
+    access: AssistantAccess,
+    clock: Clock,
+  ): Promise<Lineage> {
+    const [prior] = this.questionRows(
+      "q.id = (SELECT followsDecisionId FROM task_findings WHERE taskId = ?)",
+      taskId,
+    );
+    const status = prior && decisionStatus(prior, this.askable(prior));
+    const watch = this.db
       .prepare(
-        `SELECT q.id AS decisionId, t.threadId FROM task_findings f
-          JOIN questions q ON q.id = f.followsDecisionId JOIN tasks t ON t.id = q.taskId
-          WHERE f.taskId = ?`,
+        `SELECT id, instruction FROM watches WHERE id IN
+          (SELECT watchId FROM task_findings WHERE taskId = ?1
+            UNION SELECT watchId FROM watch_occurrences WHERE taskId = ?1)`,
       )
-      .get(taskId) as { decisionId: string; threadId: string } | undefined;
-    return row && { ...row };
+      .get(taskId) as { id: string; instruction: string } | undefined;
+    const lineage: Lineage = {};
+    if (prior && status) {
+      const shown = decision(
+        prior,
+        this.shownQuestion(prior, await access.exclusions(prior.taskId)),
+        status,
+        clock,
+      );
+      lineage.follows = {
+        decisionId: shown.id,
+        threadId: shown.threadId,
+        status: shown.status,
+        disposedAt: shown.disposedAt,
+        form: shown.form,
+        answers: shown.answers,
+      };
+    }
+    if (watch) {
+      // Exclusions are the installation's: a watch has no task of its own to name.
+      const excluded = await access.exclusions(watch.id);
+      const instruction = excluded && sanitizeText(watch.instruction, excluded);
+      lineage.watch = {
+        id: watch.id,
+        instruction:
+          instruction !== undefined && instruction.length <= assistantTextLimit
+            ? instruction
+            : null,
+      };
+    }
+    return lineage;
   }
 
   /** The tasks watch occurrences started: routine work, kept out of Inbox activity and Today reading. */
@@ -1966,13 +2006,15 @@ export class Assistant {
   }
 }
 
+type Lineage = Pick<AssistantDecision, "follows" | "watch">;
+
 /** A decision as shown: the question's redacted form and answers, the row's disposition. */
 function decision(
   row: QuestionRow,
   shown: Shown,
   status: DecisionStatus,
   { now, nextCheckAt }: Clock,
-  follows?: { decisionId: string; threadId: string },
+  lineage: Lineage = {},
 ): AssistantDecision {
   const first = shown.form?.questions[0];
   return {
@@ -2001,7 +2043,7 @@ function decision(
     deadline: row.deadline,
     preparationMinutes: Math.floor(row.preparationMs / 60_000),
     atRisk: status === "open" && atRisk(row, now, nextCheckAt),
-    ...(follows ? { follows } : {}),
+    ...lineage,
     ...(row.outsideCredentialId !== null && row.outsideName !== null
       ? {
           outside: {
