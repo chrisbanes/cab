@@ -1800,7 +1800,9 @@ results and artifacts. Distinguish empty, loading, stale, failed, paused, waitin
 stopping, disconnected and uncertain states. Provide both list and Kanban board
 views, with the list as the initial default.
 Keep known state and uncertainty legible and retain unfinished drafts across
-transient failures.
+transient failures. The assistant web app keeps a tab's unsent drafts when its session
+ends and the operator signs in again; an explicit Sign out removes every draft the tab
+stores.
 
 The operator interface calls a task an item (ADR-1039); the CLI, the API and text the
 service writes keep task. Copy in `src/operator` that both the web and the CLI show takes the

@@ -214,6 +214,15 @@ function SignIn({
   );
 }
 
+/** An explicit sign-out forgets every unsent draft and kept request the tab stores; expiry keeps them. */
+function forgetDrafts() {
+  try {
+    sessionStorage.clear();
+  } catch {
+    // Storage can be unavailable; there is nothing to forget then.
+  }
+}
+
 /** The assistant web app: sign-in, then Today, Threads, New thread, each thread and Automations. */
 export function App() {
   const { pathname, search, visit, navigate } = useLocation();
@@ -299,6 +308,7 @@ export function App() {
           expiredGeneration.current = generation.current;
           if (abandonedGeneration.current === generation.current) {
             generation.current++;
+            forgetDrafts();
             setKept(null);
             setSession(null);
             load();
@@ -477,11 +487,13 @@ export function App() {
                     // Signed out, or unreadable: as for a completed sign-out.
                     if (!current()) return;
                     generation.current++;
+                    forgetDrafts();
                     setKept(null);
                     if (!next) setSession(null);
                     return;
                   }
                   generation.current++;
+                  forgetDrafts();
                   setKept(null);
                   setSession(null);
                   load();
