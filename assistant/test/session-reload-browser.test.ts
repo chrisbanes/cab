@@ -527,6 +527,8 @@ async function pauseTimers(page: Page) {
   const now = Date.now();
   await page.clock.install({ time: now - 1000 });
   await page.clock.pauseAt(now);
+  // The change stream would make calls too.
+  await page.route("**/api/assistant/v1/events", (route) => route.abort());
 }
 
 test("a sign-in made while a sign-out's reply is held stays signed in once that reply arrives", async (t, browser) => {
