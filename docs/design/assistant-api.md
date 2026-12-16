@@ -1368,8 +1368,10 @@ credential's last use, at most once a minute, does.
 
 A `: keep-alive` comment follows every 15 seconds. The stream ends when its session signs out,
 when the session or credential is no longer valid (ended, revoked or expired; checked every
-250 ms), when the client disconnects, when the client stops reading for two keep-alives, and when
-the service stops, without delaying it.
+250 ms), when the client disconnects, when its connection has accepted no data for two
+keep-alives, and when the service stops, without delaying it. A client that stops reading is
+dropped only once its connection's buffers fill; until then its stream holds its place within
+the limits, and is released when its connection closes or its session or credential ends.
 
 The web app holds one stream while signed in. Each event, and each time the stream opens or
 reopens, makes every view shown poll once, as its timer would. The views keep polling on their
