@@ -103,7 +103,7 @@ other developers.
   [`cab-assistant mcp`](docs/mcp.md) server's `cab_ask` and `cab_wait` tools; both call the
   `/api/assistant/v1/decisions` routes.
 - **Guided first run.** [`cab-assistant init`](docs/init.md) detects a signed-in Claude or
-  Codex, writes `config.json`, sets the sign-in password with a masked prompt, prints
+  Codex, writes `config.json` with your check-in times, sets the sign-in password with a masked prompt, prints
   Tailscale phone-access steps with a QR code, and can install the macOS service and send
   a sample decision. The macOS LaunchAgent service installs and upgrades from staged
   copies, never runs two versions at once, leaves the service stopped rather than
