@@ -19,6 +19,7 @@ import { Button, ResourceStatus, StatusBadge } from "./components.js";
 import { Notifications } from "./notifications.js";
 import { useResource } from "./resource.js";
 import {
+  alertsUnavailableMessage,
   checkInSummary,
   credentialDates,
   credentialStateLabels,
@@ -36,6 +37,16 @@ const pushSupported = () =>
   "serviceWorker" in navigator &&
   "PushManager" in window &&
   "Notification" in window;
+
+/** The page runs on an iPhone or iPad, which reports itself as a Mac when asked for desktop sites. */
+const onIos = () =>
+  /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+  (navigator.userAgent.includes("Macintosh") && navigator.maxTouchPoints > 1);
+
+/** The page was opened from the Home Screen rather than in a browser tab. */
+const standalone = () =>
+  window.matchMedia("(display-mode: standalone)").matches ||
+  (navigator as Navigator & { standalone?: boolean }).standalone === true;
 
 /** The error code of a failed request; a sign-in that ended is handled by the app. */
 const codeOf = (error: unknown) =>
@@ -67,8 +78,11 @@ export function Settings({
           <Notifications client={client} session={session} />
         ) : (
           <p className="body" role="status">
-            Alerts aren't available in this browser. They need an HTTPS address
-            and a browser that supports push.
+            {alertsUnavailableMessage({
+              secureContext: window.isSecureContext,
+              ios: onIos(),
+              standalone: standalone(),
+            })}
           </p>
         )}
       </section>

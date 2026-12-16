@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { AssistantCredential } from "../server/contracts.js";
 import {
+  alertsUnavailableMessage,
   checkInSummary,
   credentialDates,
   parseTimes,
@@ -91,5 +92,21 @@ test("a refused save or issue says why, and whether it may have taken effect", (
   assert.equal(
     settingsRefusal("check-ins", "unavailable"),
     "Couldn't save check-ins. Try again.",
+  );
+});
+
+test("alerts name the Home Screen only on an iPhone or iPad in a secure browser tab", () => {
+  const generic =
+    "Alerts aren't available in this browser. They need an HTTPS address and a browser that supports push.";
+  const open = { secureContext: true, ios: true, standalone: false };
+  assert.match(alertsUnavailableMessage(open), /Add to Home Screen/);
+  assert.equal(
+    alertsUnavailableMessage({ ...open, secureContext: false }),
+    generic,
+  );
+  assert.equal(alertsUnavailableMessage({ ...open, ios: false }), generic);
+  assert.equal(
+    alertsUnavailableMessage({ ...open, standalone: true }),
+    generic,
   );
 });

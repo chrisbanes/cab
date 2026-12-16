@@ -124,11 +124,18 @@ const PAGE =
   /^\/(?:|login|today|threads|threads\/new|threads\/archived|threads\/snoozed|threads\/[0-9a-f-]{36}|automations|automations\/new|automations\/[0-9a-f-]{36}|settings)$/;
 /** The push service worker: served from the root so its scope is the whole app, never cached. */
 const WORKER = "/service-worker.js";
+/** Home Screen files at the root, unhashed so never cached for long. */
+const HOME_SCREEN_FILES = new Set([
+  "/manifest.webmanifest",
+  "/apple-touch-icon.png",
+  "/icon-192.png",
+  "/icon-512.png",
+]);
 
 const RESPONSE_HEADERS = {
   "cache-control": "no-store",
   "content-security-policy":
-    "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; form-action 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'",
+    "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; manifest-src 'self'; form-action 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'",
   "referrer-policy": "same-origin",
   "x-content-type-options": "nosniff",
   "x-frame-options": "DENY",
@@ -138,6 +145,8 @@ const CONTENT_TYPES: Record<string, string> = {
   ".js": "text/javascript; charset=utf-8",
   ".css": "text/css; charset=utf-8",
   ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".webmanifest": "application/manifest+json; charset=utf-8",
   ".woff2": "font/woff2",
   ".woff": "font/woff",
 };
@@ -1061,9 +1070,8 @@ export class AssistantHttp {
       return;
     }
     const asset = path.startsWith("/assets/") || path === "/favicon.svg";
-    const file = normalize(
-      join(webDir, asset || path === WORKER ? path : "index.html"),
-    );
+    const served = asset || path === WORKER || HOME_SCREEN_FILES.has(path);
+    const file = normalize(join(webDir, served ? path : "index.html"));
     if (!file.startsWith(normalize(webDir) + sep)) {
       response.writeHead(404, RESPONSE_HEADERS).end("Not found");
       return;
@@ -1075,17 +1083,14 @@ export class AssistantHttp {
       response.writeHead(404, RESPONSE_HEADERS).end("Not found");
       return;
     }
-    response.writeHead(
-      asset || path === WORKER || PAGE.test(path) ? 200 : 404,
-      {
-        ...RESPONSE_HEADERS,
-        "content-type":
-          CONTENT_TYPES[extname(file)] ?? "application/octet-stream",
-        ...(asset
-          ? { "cache-control": "public, max-age=31536000, immutable" }
-          : {}),
-      },
-    );
+    response.writeHead(served || PAGE.test(path) ? 200 : 404, {
+      ...RESPONSE_HEADERS,
+      "content-type":
+        CONTENT_TYPES[extname(file)] ?? "application/octet-stream",
+      ...(asset
+        ? { "cache-control": "public, max-age=31536000, immutable" }
+        : {}),
+    });
     response.end(method === "HEAD" ? undefined : body);
   }
 }
