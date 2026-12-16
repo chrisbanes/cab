@@ -3,6 +3,7 @@ import {
   MessageSquarePlus,
   MessagesSquare,
   Repeat,
+  Settings as SettingsIcon,
 } from "lucide-react";
 import {
   type FormEvent,
@@ -19,6 +20,7 @@ import { Automations, WatchCreate, WatchDetail } from "./automations.js";
 import { Button } from "./components.js";
 import { Notifications } from "./notifications.js";
 import { useLooks } from "./looks.js";
+import { Settings } from "./settings.js";
 import { ThreadComposer } from "./thread-composer.js";
 import { ThreadInbox } from "./thread-inbox.js";
 import { ThreadWorkspace } from "./thread-workspace.js";
@@ -223,7 +225,7 @@ function forgetDrafts() {
   }
 }
 
-/** The assistant web app: sign-in, then Today, Threads, New thread, each thread and Automations. */
+/** The assistant web app: sign-in, then Today, Threads, New thread, each thread, Automations and Settings. */
 export function App() {
   const { pathname, search, visit, navigate } = useLocation();
   const [session, setSession] = useState<Session | null>(null);
@@ -388,7 +390,9 @@ export function App() {
                       ? "watch-new"
                       : watch
                         ? "watch"
-                        : "missing";
+                        : pathname === "/settings"
+                          ? "settings"
+                          : "missing";
   const title =
     page === "today"
       ? "Today"
@@ -408,12 +412,15 @@ export function App() {
                     ? "New watch"
                     : page === "watch"
                       ? "Watch"
-                      : "Page not found";
+                      : page === "settings"
+                        ? "Settings"
+                        : "Page not found";
   const nav = [
     { href: "/today", label: "Today", Icon: CalendarCheck },
     { href: "/threads", label: "Threads", Icon: MessagesSquare },
     { href: "/threads/new", label: "New thread", Icon: MessageSquarePlus },
     { href: "/automations", label: "Automations", Icon: Repeat },
+    { href: "/settings", label: "Settings", Icon: SettingsIcon },
   ];
   return (
     <>
@@ -445,7 +452,10 @@ export function App() {
                 </li>
               ))}
             </ul>
-            <Notifications client={client} session={active} />
+            {/* Settings shows this control in its own section: one per page. */}
+            {page !== "settings" && (
+              <Notifications client={client} session={active} />
+            )}
             <Button
               variant="secondary"
               disabled={signingOut}
@@ -559,6 +569,8 @@ export function App() {
                 session={active}
                 watchId={watch}
               />
+            ) : page === "settings" ? (
+              <Settings client={client} session={active} />
             ) : (
               <p className="body">
                 Nothing is at this address. Go to <a href="/today">Today</a>.

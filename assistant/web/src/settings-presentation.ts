@@ -1,0 +1,90 @@
+import type { AssistantCredential, CheckIns } from "../../server/contracts.js";
+
+export const credentialStateLabels = {
+  active: { label: "Active", tone: "success" },
+  expired: { label: "Expired", tone: "idle" },
+  revoked: { label: "Revoked", tone: "idle" },
+} as const;
+
+export const scopeLabels = {
+  read: "Read only",
+  "read-write": "Read and write",
+} as const;
+
+/** How the weekend times relate to the weekday ones: the same, none, or their own. */
+export type WeekendMode = "same" | "none" | "custom";
+
+export function weekendMode(checkIns: CheckIns | null): WeekendMode {
+  const weekends = checkIns?.weekends;
+  return weekends === undefined ? "same" : weekends.length ? "custom" : "none";
+}
+
+/** Times typed as a list, such as `09:00, 13:00`: split on commas and spaces, blanks dropped. */
+export function parseTimes(text: string): string[] {
+  return text.split(/[\s,]+/).filter(Boolean);
+}
+
+/** One line for the saved check-ins, or for the interval fallback when there are none. */
+export function checkInSummary(
+  checkIns: CheckIns | null,
+  systemTimeZone: string,
+): string {
+  if (!checkIns)
+    return "No check-in times. cab alerts you by its check interval instead.";
+  const weekends =
+    checkIns.weekends === undefined
+      ? "weekends the same"
+      : checkIns.weekends.length
+        ? `weekends ${checkIns.weekends.join(", ")}`
+        : "no weekend check-ins";
+  const zone = checkIns.timeZone ?? `${systemTimeZone} (system)`;
+  return `Weekdays ${checkIns.weekdays.join(", ")}; ${weekends}; ${zone}.`;
+}
+
+/** When a credential was issued, last used, and expires or was revoked. */
+export function credentialDates(
+  credential: AssistantCredential,
+  locales?: Intl.LocalesArgument,
+  timeZone?: string,
+): string {
+  const format = new Intl.DateTimeFormat(locales, {
+    dateStyle: "medium",
+    ...(timeZone ? { timeZone } : {}),
+  });
+  const date = (at: number) => format.format(at);
+  const end =
+    credential.revokedAt !== null
+      ? `revoked ${date(credential.revokedAt)}`
+      : credential.state === "expired"
+        ? `expired ${date(credential.expiresAt)}`
+        : `expires ${date(credential.expiresAt)}`;
+  const used =
+    credential.lastUsedAt === null
+      ? "never used"
+      : `last used ${date(credential.lastUsedAt)}`;
+  return `Issued ${date(credential.createdAt)}; ${used}; ${end}.`;
+}
+
+/** Why a check-in save or credential issue did not take effect, by the error code. */
+export function settingsRefusal(
+  action: "check-ins" | "credential",
+  code: string,
+): string {
+  const checkIns = action === "check-ins";
+  switch (code) {
+    case "config-invalid":
+      return "config.json is unreadable or invalid, so cab can't change check-ins. Fix it, or run cab-assistant init.";
+    case "invalid-input":
+      return checkIns
+        ? "Check the times and zone: 24-hour HH:MM times, each listed once, and an IANA zone such as Europe/London."
+        : "Name it with 1 to 64 characters.";
+    case "command-outcome-unknown":
+      return checkIns
+        ? "cab may have saved them. Reload to check before saving again."
+        : "cab may have issued it. Check the list before issuing again.";
+    default:
+      return checkIns
+        ? "Couldn't save check-ins. Try again."
+        : "Couldn't issue a credential. Try again.";
+  }
+}

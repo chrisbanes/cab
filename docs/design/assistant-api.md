@@ -54,6 +54,11 @@ and `/api/logout`.
 | `POST /push/subscriptions/status` | `{endpoint}` | `200` with `{apiVersion: 1, subscription: {active}}` |
 | `POST /looks` | `{commandId, page, alert}` | `200` with `{apiVersion: 1, lookId}`, the same on a replay |
 | `GET /looks` | no query | `200` with `{apiVersion: 1, days: [{day, looks, alertLooks}]}` |
+| `GET /settings/check-ins` | no query; browser session only | `200` with `{apiVersion: 1, checkIns, systemTimeZone}` |
+| `POST /settings/check-ins` | `{checkIns: {weekdays, weekends?, timeZone?} \| null}`; browser session only | `200` with the saved `{apiVersion: 1, checkIns, systemTimeZone}` |
+| `GET /credentials` | no query; browser session only | `200` with `{apiVersion: 1, credentials}` |
+| `POST /credentials` | `{name, scope, expiresInDays?}`; browser session only | `201` with `{apiVersion: 1, credential, token, setup?}` |
+| `POST /credentials/{credentialId}/revoke` | `{}`; browser session only | `200` with `{apiVersion: 1, credential}` |
 | `POST /threads/{threadId}/context-links` | `{commandId, threadId, lifetime, taskId?}` | `201` with the thread; `200` with it on a replay |
 | `POST /threads/{threadId}/context-links/{linkId}/revoke` | `{commandId}` | `200` with the thread |
 | `POST /threads/{threadId}/tasks/{taskId}/move` | `{commandId, revision, to: {threadId} \| {newThread: true}}` | `200` with the source thread, the same on a replay |
@@ -1145,6 +1150,42 @@ a row open the watch's gap. `checkFailure` is agent text, redacted at read time 
 `instruction` and absent when it cannot be shown safely; the web app shows it as plain text
 beside the `Failed` badge. An operator stop keeps precedence: a stopped run is never a failure.
 
+## Settings
+
+The web app's Settings page (`/settings`) edits check-in times, shows alerts on this browser
+(the push routes in [Attention](#attention)) and manages the bearer credentials agents outside
+cab connect with. Its routes accept a browser session only: a bearer credential of either
+scope gets `403 forbidden`, so no credential can read the configuration, list credentials or
+mint one.
+
+**Check-ins.** `GET /settings/check-ins` answers `config.json`'s `attention.checkIns`, or
+`null` when none are set and attention uses `checkIntervalMinutes`, with `systemTimeZone`, the
+zone check-ins use when they name none. No other configuration key is returned.
+`POST /settings/check-ins` takes `{checkIns}` with the same rules as `config.json`
+(`weekdays` 1 to 24 distinct `HH:MM` times, `weekends` 0 to 24, `timeZone` an IANA zone),
+refused `400 invalid-input` naming the field; `null` removes `attention.checkIns`, and an
+`attention` left empty. It reads `config.json` afresh, changes only that key, keeping every
+other key as written, and writes the file atomically as mode `0600`, the format
+`cab-assistant init` reads and writes. Today's `nextCheckInAt` and `atRisk` use the new times
+on the next read, and attention is evaluated again at once, with no restart. When
+`config.json` is unreadable or invalid, both routes answer `409 config-invalid` and nothing is
+written. Saves are not keyed by `commandId`: a repeat sets the same value again.
+
+**Credentials.** `GET /credentials` lists every credential, oldest first: `{id, name, scope,
+createdAt, expiresAt, lastUsedAt, revokedAt, state}`, `state` being `active`, `expired` or
+`revoked`. No response but the issue carries a token, and none carries its verifier.
+`POST /credentials` issues one as `cab-assistant credential issue` does (`expiresInDays` 1 to
+90, default 90), answering `201` with its `token` once. A `read-write` one also carries
+`setup: {tokenFile, claude, codex}`: a suggested token file
+`<data directory>/tokens/<credential id>.token`, the Claude Code command
+(`claude mcp add --scope user cab -- cab-assistant mcp --token-file <tokenFile> --url <origin>`)
+and the Codex `[mcp_servers.cab]` table with the same arguments, `<origin>` being the
+service's origin. cab writes neither the file nor the `tokens` directory: the page tells the
+operator to save the token there themselves, as a file only they can read (mode `600`). An issue is not keyed by `commandId`: when its outcome is unknown, the list shows
+whether it was made. `POST /credentials/{credentialId}/revoke` revokes for good, answering the
+credential (a repeat answers it unchanged); an unknown id is `404 not-found`. There is no
+undo: recovery is issuing a replacement.
+
 ## Standing instructions
 
 A standing instruction is a rule the operator gave for later tasks. cab records it and lists
@@ -1308,8 +1349,9 @@ Every operation accepts one of two:
 - **Bearer credential.** `Authorization: Bearer` with a credential from
   `cab-assistant credential issue`: `GET` needs `read` scope and `POST` needs
   `read-write`. A `POST` checks the credential again after reading the body, just
-  before writing anything, and again before responding. The push routes and
-  `POST /looks` refuse a credential with `403 forbidden`.
+  before writing anything, and again before responding. The push routes,
+  `POST /looks`, and the [Settings](#settings) routes refuse a credential with
+  `403 forbidden`.
 
 ## Idempotency
 
@@ -1394,10 +1436,11 @@ Errors use the body `{error: {code, message, fieldPaths?}}`.
 | 403 | `forbidden` | A wrong `Origin` or CSRF token |
 | 403 | `forbidden` | Answering a decision whose question cannot be shown safely; choosing a next step whose label or prompt cannot be shown safely |
 | 403 | `insufficient-scope` | A `read` credential sending any `POST` |
-| 403 | `forbidden` | A bearer credential on a push route; a browser session on `POST /decisions` or `GET /decisions/{decisionId}` |
-| 404 | `not-found` | An unknown thread, decision, watch, occurrence or link, a next step not in the thread it is chosen in, a task not in the thread it is moved from, or a context link or watch to an unknown thread; a watch thread-link command naming no kept link of its home thread |
+| 403 | `forbidden` | A bearer credential on a push or Settings route; a browser session on `POST /decisions` or `GET /decisions/{decisionId}` |
+| 404 | `not-found` | An unknown thread, decision, watch, occurrence, link or credential, a next step not in the thread it is chosen in, a task not in the thread it is moved from, or a context link or watch to an unknown thread; a watch thread-link command naming no kept link of its home thread |
 | 405 | `method-not-allowed` | Another method on a known path |
 | 409 | `conflict` | A `commandId` reused with a different request; a decision that changed since `expectedRevision` or is no longer open; a `request` link with no open task, or meant for a task it would no longer bind to; snoozing a decision that is not open; a 21st active push subscription; a watch edit or removal at a stale `revision` or on a removed watch; cancelling an occurrence no longer pending; linking a removed watch, or revoking or restoring a thread link for one; revoking for a watch a kept link the thread already revoked; choosing a next step that is no longer live; moving a task at a stale `revision`, with a run queued or running, or that is a watch occurrence's or an outside task; an outside decision's `commandId` already used by another credential |
+| 409 | `config-invalid` | A Settings check-in read or write while `config.json` is unreadable or invalid |
 | 413 | `body-too-large` | A body over 64 KiB; for `POST /decisions/{decisionId}/answer`, over the structured-answer allowance (256 KiB of answers plus the command fields); for `POST /decisions`, over 320 KiB (the 256 KiB question payload plus 64 KiB); for `POST /watch-files/preview` and `POST /watch-files/import`, over 6 × 64 KiB plus 64 KiB, so a 64 KiB file fits with every character JSON-escaped (a file over 64 KiB is refused by the parser, naming the limit) |
 | 415 | `unsupported-media` | A body that is not JSON |
 | 503 | `redaction-limit` | Redaction exclusions past the installation bound |

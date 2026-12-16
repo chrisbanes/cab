@@ -708,6 +708,36 @@ export const allowedDomainsSchema = z
   .max(100);
 /** A daily watch's local time of day, as `HH:MM` on a 24-hour clock. */
 export const watchDailyTimePattern = /^([01]\d|2[0-3]):[0-5]\d$/;
+const checkInTimes = (min: number) =>
+  z
+    .array(
+      z.string().regex(watchDailyTimePattern, {
+        error: "is not an HH:MM time",
+      }),
+    )
+    .min(min, { error: "needs at least one time" })
+    .max(24, { error: "lists more than 24 times" })
+    .refine((times) => new Set(times).size === times.length, {
+      error: "lists a time twice",
+    });
+/**
+ * `config.json`'s `attention.checkIns`: local check-in times, `weekdays` Monday to Friday and
+ * `weekends` on Saturday and Sunday (the weekday times when omitted, none when `[]`), in
+ * `timeZone` (the system's when omitted).
+ */
+export const checkInsSchema = z
+  .object({
+    weekdays: checkInTimes(1),
+    weekends: checkInTimes(0).optional(),
+    timeZone: z
+      .string()
+      .refine((zone) => canonicalTimeZone(zone) !== undefined, {
+        error: "is not an IANA time zone",
+      })
+      .optional(),
+  })
+  .strict();
+export type CheckIns = z.infer<typeof checkInsSchema>;
 /** A daily watch's schedule: once a day at `time` in the IANA zone `timeZone`. */
 const watchDaily = z
   .object({
@@ -1176,6 +1206,7 @@ export const apiErrorCodeSchema = z.enum([
   "command-outcome-unknown",
   "credential-invalid",
   "insufficient-scope",
+  "config-invalid",
 ]);
 export type ApiErrorCode = z.infer<typeof apiErrorCodeSchema>;
 export const apiErrorSchema = z
@@ -1219,3 +1250,71 @@ export const credentialIssueRequestSchema = z
 /** Capture groups: credential id, secret. */
 export const CREDENTIAL_TOKEN_PATTERN =
   /^ens_([0-9a-f-]{36})_([A-Za-z0-9_-]{43})$/;
+
+/** Settings: the check-in times in `config.json`, or null when Attention uses its interval. */
+export const assistantCheckInSettingsSchema = z
+  .object({
+    apiVersion: z.literal(assistantApiVersion),
+    checkIns: checkInsSchema.nullable(),
+    /** The zone check-ins use when they name none. */
+    systemTimeZone: z.string(),
+  })
+  .strict();
+export type AssistantCheckInSettings = z.infer<
+  typeof assistantCheckInSettingsSchema
+>;
+/** Sets the check-in times, or clears them (`null`) back to the interval. */
+export const assistantCheckInUpdateSchema = z
+  .object({ checkIns: checkInsSchema.nullable() })
+  .strict();
+export type AssistantCheckInUpdate = z.infer<
+  typeof assistantCheckInUpdateSchema
+>;
+
+/** A bearer credential as Settings lists it: never its token or verifier. */
+export const assistantCredentialSchema = z
+  .object({
+    id: uuid,
+    name: z.string(),
+    scope: credentialScopeSchema,
+    createdAt: timestamp,
+    expiresAt: timestamp,
+    lastUsedAt: timestamp.nullable(),
+    revokedAt: timestamp.nullable(),
+    state: z.enum(["active", "expired", "revoked"]),
+  })
+  .strict();
+export type AssistantCredential = z.infer<typeof assistantCredentialSchema>;
+export const assistantCredentialListResponseSchema = z
+  .object({
+    apiVersion: z.literal(assistantApiVersion),
+    credentials: z.array(assistantCredentialSchema),
+  })
+  .strict();
+export const assistantCredentialResponseSchema = z
+  .object({
+    apiVersion: z.literal(assistantApiVersion),
+    credential: assistantCredentialSchema,
+  })
+  .strict();
+export type AssistantCredentialIssue = z.infer<
+  typeof credentialIssueRequestSchema
+>;
+/**
+ * A new credential with its token, shown this once. A read-write one also carries where to save
+ * the token and the setup that connects Claude Code and Codex to `cab-assistant mcp` with it.
+ */
+export const assistantCredentialIssueResponseSchema = z
+  .object({
+    apiVersion: z.literal(assistantApiVersion),
+    credential: assistantCredentialSchema,
+    token: z.string().regex(CREDENTIAL_TOKEN_PATTERN),
+    setup: z
+      .object({ tokenFile: z.string(), claude: z.string(), codex: z.string() })
+      .strict()
+      .optional(),
+  })
+  .strict();
+export type AssistantCredentialIssued = z.infer<
+  typeof assistantCredentialIssueResponseSchema
+>;

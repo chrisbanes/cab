@@ -1,5 +1,5 @@
 import { accessSync, constants, readFileSync, statSync } from "node:fs";
-import { mkdir } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
@@ -13,12 +13,18 @@ import { literalPath, resolveReal, wikiOverlaps } from "./context.js";
 import { ClaudeRuntime } from "./claude.js";
 import { CodexRuntime } from "./codex.js";
 import { CredentialStore } from "./credentials.js";
+import { writeAtomic } from "./config-file.js";
 import {
   allowedDomainsSchema,
-  canonicalTimeZone,
-  watchDailyTimePattern,
+  type AssistantCheckInSettings,
+  type AssistantCredentialIssued,
+  assistantApiVersion,
+  assistantCheckInUpdateSchema,
+  checkInsSchema,
+  type CheckIns,
 } from "./contracts.js";
-import { type Database, openDatabase } from "./db.js";
+import { mcpSetup } from "./mcp-setup.js";
+import { type Database, openDatabase, transaction } from "./db.js";
 import {
   redactionExclusionLimits,
   withinRedactionLimits,
@@ -42,38 +48,13 @@ import { Watches } from "./watches.js";
  * `network.allowedDomains` are the hosts a run may reach; none when empty or missing.
  * `readOnlyDirectories` are further directories every run may read in place, never change.
  */
-const checkInTimes = (min: number) =>
-  z
-    .array(
-      z.string().regex(watchDailyTimePattern, {
-        error: "is not an HH:MM time",
-      }),
-    )
-    .min(min, { error: "needs at least one time" })
-    .max(24, { error: "lists more than 24 times" })
-    .refine((times) => new Set(times).size === times.length, {
-      error: "lists a time twice",
-    });
-
 export const configSchema = z
   .object({
     agent: agentSchema.optional(),
     attention: z
       .object({
         checkIntervalMinutes: z.number().int().min(15).max(1440).optional(),
-        checkIns: z
-          .object({
-            weekdays: checkInTimes(1),
-            weekends: checkInTimes(0).optional(),
-            timeZone: z
-              .string()
-              .refine((zone) => canonicalTimeZone(zone) !== undefined, {
-                error: "is not an IANA time zone",
-              })
-              .optional(),
-          })
-          .strict()
-          .optional(),
+        checkIns: checkInsSchema.optional(),
       })
       .strict()
       .optional(),
@@ -227,6 +208,99 @@ export class AssistantService {
     return readConfig(this.options.dataDir);
   }
 
+  /** Settings: the check-in times in config.json; `config-invalid` when it is unreadable or invalid. */
+  checkInSettings(): AssistantCheckInSettings {
+    const config = this.config();
+    if (!config) throw new ApiError(409, "config-invalid");
+    return checkInSettings(config.attention?.checkIns);
+  }
+
+  /**
+   * Sets or clears (`null`) `attention.checkIns` in config.json, keeping every other key, then
+   * evaluates attention again. Refuses `config-invalid`, writing nothing, when the file is
+   * unreadable or invalid. `authorized` runs just before the write.
+   */
+  async setCheckIns(
+    input: unknown,
+    authorized: () => void,
+  ): Promise<AssistantCheckInSettings> {
+    const { checkIns } = assistantCheckInUpdateSchema.parse(input);
+    const file = join(this.options.dataDir, "config.json");
+    // Read afresh as JSON, not through the schema, so every other key is written back as it was.
+    const json = await readFile(file, "utf8").then(
+      (text) => {
+        try {
+          return JSON.parse(text) as unknown;
+        } catch {
+          return undefined;
+        }
+      },
+      (error: NodeJS.ErrnoException) =>
+        error.code === "ENOENT" ? {} : undefined,
+    );
+    if (!configSchema.safeParse(json).success)
+      throw new ApiError(409, "config-invalid");
+    const next = { ...(json as Record<string, unknown>) };
+    const attention = { ...(next.attention as object | undefined) } as Record<
+      string,
+      unknown
+    >;
+    if (checkIns) attention.checkIns = checkIns;
+    else delete attention.checkIns;
+    if (Object.keys(attention).length) next.attention = attention;
+    else delete next.attention;
+    configSchema.parse(next);
+    authorized();
+    await writeAtomic(file, `${JSON.stringify(next, null, 2)}\n`);
+    void this.attention.evaluate();
+    return checkInSettings(checkIns ?? undefined);
+  }
+
+  /**
+   * Issues a bearer credential; its token is in this response only. A read-write one also gets
+   * where to save its token and the setup connecting Claude Code and Codex at `origin`.
+   */
+  issueCredential(
+    input: unknown,
+    origin: string,
+    authorized: () => void,
+  ): AssistantCredentialIssued {
+    const { credential, token } = transaction(this.db, () => {
+      authorized();
+      return this.credentials.issue(input);
+    });
+    const tokenFile = join(
+      this.options.dataDir,
+      "tokens",
+      `${credential.id}.token`,
+    );
+    return {
+      apiVersion: assistantApiVersion,
+      credential,
+      token,
+      ...(credential.scope === "read-write"
+        ? {
+            setup: {
+              tokenFile,
+              claude: mcpSetup("claude", tokenFile, origin),
+              codex: mcpSetup("codex", tokenFile, origin),
+            },
+          }
+        : {}),
+    };
+  }
+
+  /** Revokes a credential: irreversible, recovered by issuing a replacement. */
+  revokeCredential(id: string, input: unknown, authorized: () => void) {
+    z.object({}).strict().parse(input);
+    const credential = transaction(this.db, () => {
+      authorized();
+      return this.credentials.revoke(id);
+    });
+    if (!credential) throw new ApiError(404, "not-found");
+    return { apiVersion: assistantApiVersion, credential };
+  }
+
   /** What every operation reads exclusions through: the configured secret values. */
   access(): AssistantAccess {
     return { exclusions: async () => this.exclusions() };
@@ -275,6 +349,16 @@ export class AssistantService {
     }
     return runtime;
   }
+}
+
+function checkInSettings(
+  checkIns: CheckIns | undefined,
+): AssistantCheckInSettings {
+  return {
+    apiVersion: assistantApiVersion,
+    checkIns: checkIns ?? null,
+    systemTimeZone: new Intl.DateTimeFormat().resolvedOptions().timeZone,
+  };
 }
 
 /** `dataDir`'s configuration: empty when there is no `config.json`, undefined when it is unreadable or invalid. */

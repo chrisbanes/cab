@@ -2,6 +2,10 @@ import { apiErrorSchema } from "../../server/contracts.js";
 import type { z } from "zod";
 import {
   assistantApiPrefix,
+  assistantCheckInSettingsSchema,
+  assistantCredentialIssueResponseSchema,
+  assistantCredentialListResponseSchema,
+  assistantCredentialResponseSchema,
   assistantDecisionResponseSchema,
   assistantInboxResponseSchema,
   assistantLooksSchema,
@@ -17,7 +21,9 @@ import {
   assistantWatchResponseSchema,
   assistantWatchFilePreviewResponseSchema,
   assistantWatchStartersResponseSchema,
+  type AssistantCheckInUpdate,
   type AssistantContextLinkCreate,
+  type AssistantCredentialIssue,
   type AssistantContextLinkRevoke,
   type AssistantDecisionAnswer,
   type AssistantDecisionDismiss,
@@ -500,6 +506,49 @@ export class AssistantClient {
       assistantWatchResponseSchema,
       `${assistantApiPrefix}/watches/${encodeURIComponent(watchId)}/thread-links/${encodeURIComponent(linkId)}/${action}`,
       post(input, csrfToken),
+    );
+  }
+
+  readCheckIns(signal?: AbortSignal) {
+    return this.request(
+      assistantCheckInSettingsSchema,
+      `${assistantApiPrefix}/settings/check-ins`,
+      signal ? { signal } : {},
+    );
+  }
+
+  /** Sets the check-in times, or clears them back to the interval. */
+  setCheckIns(input: AssistantCheckInUpdate, csrfToken: string) {
+    return this.request(
+      assistantCheckInSettingsSchema,
+      `${assistantApiPrefix}/settings/check-ins`,
+      post(input, csrfToken),
+    );
+  }
+
+  readCredentials(signal?: AbortSignal) {
+    return this.request(
+      assistantCredentialListResponseSchema,
+      `${assistantApiPrefix}/credentials`,
+      signal ? { signal } : {},
+    );
+  }
+
+  /** Issues a credential; its token is in this response only. */
+  issueCredential(input: AssistantCredentialIssue, csrfToken: string) {
+    return this.request(
+      assistantCredentialIssueResponseSchema,
+      `${assistantApiPrefix}/credentials`,
+      post(input, csrfToken),
+    );
+  }
+
+  /** Revokes a credential: irreversible. */
+  revokeCredential(credentialId: string, csrfToken: string) {
+    return this.request(
+      assistantCredentialResponseSchema,
+      `${assistantApiPrefix}/credentials/${encodeURIComponent(credentialId)}/revoke`,
+      post({}, csrfToken),
     );
   }
 

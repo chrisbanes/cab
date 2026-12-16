@@ -13,6 +13,10 @@ cab-assistant mcp [--url URL] [--token-file FILE]
 
 ## Credential and address
 
+In the web app, Settings › Connected agents issues a `read` or `read-write` credential and
+shows its token once, with a suggested token file and, for `read-write`, the Claude Code and
+Codex setup below for it; save the token to that file, readable only by you. Settings also
+lists credentials and revokes them. From the command line,
 `cab-assistant init --connect claude,codex` (or one of them) sets up a credential for each
 client in a token file and prints the setup below with its path; see
 [init](init.md#what-it-does). The credential expires after 90 days, like any

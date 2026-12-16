@@ -13,6 +13,7 @@ import {
   apiErrorSchema,
   assistantApiPrefix,
   assistantApiVersion,
+  assistantCredentialListResponseSchema,
   assistantPushKeyResponseSchema,
   assistantSearchQueryLimit,
   sessionSchema,
@@ -103,6 +104,12 @@ const PUSH_KEY = `${assistantApiPrefix}/push/key`;
 const PUSH_SUBSCRIPTIONS = `${assistantApiPrefix}/push/subscriptions`;
 const PUSH_REVOKE = `${PUSH_SUBSCRIPTIONS}/revoke`;
 const PUSH_STATUS = `${PUSH_SUBSCRIPTIONS}/status`;
+/** Settings and credentials serve a signed-in browser only: a credential never lists or mints one. */
+const CHECK_INS = `${assistantApiPrefix}/settings/check-ins`;
+const CREDENTIALS = `${assistantApiPrefix}/credentials`;
+const CREDENTIAL_REVOKE = new RegExp(
+  `^${assistantApiPrefix}/credentials/([^/]+)/revoke$`,
+);
 /** Looks at Today: a signed-in browser records them; any reader may read the daily counts. */
 const LOOKS = `${assistantApiPrefix}/looks`;
 const READS = new Set([
@@ -112,7 +119,7 @@ const READS = new Set([
 ]);
 /** The pages the web app renders; any other address gets the app with 404. */
 const PAGE =
-  /^\/(?:|login|today|threads|threads\/new|threads\/archived|threads\/snoozed|threads\/[0-9a-f-]{36}|automations|automations\/new|automations\/[0-9a-f-]{36})$/;
+  /^\/(?:|login|today|threads|threads\/new|threads\/archived|threads\/snoozed|threads\/[0-9a-f-]{36}|automations|automations\/new|automations\/[0-9a-f-]{36}|settings)$/;
 /** The push service worker: served from the root so its scope is the whole app, never cached. */
 const WORKER = "/service-worker.js";
 
@@ -155,6 +162,8 @@ const messages: Record<ApiErrorCode, string> = {
     "Command outcome is unknown. Reconcile the same key and input.",
   "credential-invalid": "Credential is invalid.",
   "insufficient-scope": "Credential scope does not allow this request.",
+  "config-invalid":
+    "config.json is unreadable or invalid. Fix it, or run cab-assistant init.",
 };
 
 function writeJson(
@@ -429,6 +438,12 @@ export class AssistantHttp {
       path === PUSH_STATUS
     )
       return { method: "POST", kind: "command", path, sessionOnly: true };
+    if (path === CHECK_INS || path === CREDENTIALS)
+      return method === "POST"
+        ? { method: "POST", kind: "command", path, sessionOnly: true }
+        : { method: "GET", kind: "read", path, sessionOnly: true };
+    if (CREDENTIAL_REVOKE.test(path))
+      return { method: "POST", kind: "command", path, sessionOnly: true };
     if (path === LOOKS)
       return method === "POST"
         ? { method: "POST", kind: "command", path, sessionOnly: true }
@@ -507,6 +522,12 @@ export class AssistantHttp {
         : undefined;
     if ([...query].length && !listed) throw new ApiError(400, "invalid-input");
     if (path === LOOKS) return readLooks(service.db, service.assistant.now);
+    if (path === CHECK_INS) return service.checkInSettings();
+    if (path === CREDENTIALS)
+      return assistantCredentialListResponseSchema.parse({
+        apiVersion: assistantApiVersion,
+        credentials: service.credentials.list(),
+      });
     if (path === PUSH_KEY)
       return assistantPushKeyResponseSchema.parse({
         apiVersion: assistantApiVersion,
@@ -575,6 +596,23 @@ export class AssistantHttp {
         ...(credentialId === undefined ? {} : { credentialId }),
       },
       segment = (part: string | undefined) => decodeSegment(part ?? "") ?? "";
+    if (path === CHECK_INS)
+      return { status: 200, body: await service.setCheckIns(body, authorized) };
+    if (path === CREDENTIALS)
+      return {
+        status: 201,
+        body: service.issueCredential(body, this.origin, authorized),
+      };
+    const credentialRevoke = CREDENTIAL_REVOKE.exec(path);
+    if (credentialRevoke)
+      return {
+        status: 200,
+        body: service.revokeCredential(
+          segment(credentialRevoke[1]),
+          body,
+          authorized,
+        ),
+      };
     if (path === DECISIONS) {
       const asked = await assistant.askFromOutside(
         bearerId(credentialId),

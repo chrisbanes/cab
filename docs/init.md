@@ -52,7 +52,8 @@ supervisor, or as a `systemd --user` service
    then the current setting is kept. `--check-ins 09:00,17:00` sets the times without
    asking and `--check-ins none` removes them; an invalid list exits 1 naming the problem,
    with nothing written. A run without a terminal and without the flag leaves check-ins as
-   they are.
+   they are. The web app's Settings page edits the same `attention.checkIns`, weekend times
+   included, without a restart.
 4. **Password.** A masked prompt, entered twice. When stdin is not a terminal, init reads
    the password from stdin, as `password` does; empty stdin keeps an existing password and
    fails when there is none. A password change takes effect when a running service restarts.
