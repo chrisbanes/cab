@@ -824,13 +824,14 @@ workspace. The service user's MCP servers, plugins and hooks start in every Clau
 `dontAsk` denies a call instead of prompting, but tools pre-approved by `allowedTools`,
 `settings.json` allow rules or a hook run as normal
 ([Agent SDK permissions](https://code.claude.com/docs/en/agent-sdk/permissions)). So
-neither `dontAsk` nor `allowedTools` bounds native extensions: an allow rule in the
-service user's settings, or a hook that returns `allow`, can approve an MCP tool that
-`allowedTools` does not name. Whether a workspace allow rule applies follows Claude Code's
+neither `dontAsk` nor `allowedTools` bounds native extensions by itself. cab's own
+`PreToolUse` hook refuses every MCP tool but cab's own, and neither an allow rule in the
+service user's settings nor another hook can reverse that; a mod can (see the
+[connector tool list](#connector-tool-list)). Whether a workspace allow rule applies follows Claude Code's
 [workspace trust](https://code.claude.com/docs/en/permissions#project-allow-rules-and-workspace-trust).
 The [connector tool list](#connector-tool-list) is cab's check on MCP tools, and
-cab-assistant's hook does not yet enforce it: it checks file-tool paths only, so until it
-does such a tool runs. A skill's `SKILL.md` reaches the turn through the Skill tool. The
+cab-assistant's hook enforces it: besides file-tool paths, it refuses every MCP tool but
+cab's own. A skill's `SKILL.md` reaches the turn through the Skill tool. The
 hook refuses Read, Glob and Grep on the skill's other files outside cab's directories;
 Bash can still read them. Codex keeps explicit approval policy `never`, workspace-write,
 `tools.update_plan.enabled=true` and disabled subagents. Its configuration follows
@@ -2328,6 +2329,20 @@ checks, and the hook fails closed: an error in cab's check, or a hook the CLI ca
 run, blocks the call. The model still sees unlisted tools; it can't run them. Draft
 turns and project drafting runs get no connector tools.
 
+cab-assistant has no connector tool lists, so every agent's list is empty. Its Claude
+`PreToolUse` hook refuses every MCP tool but cab's own `cab` tools, whether it comes from
+a connector, a plugin or a project server and whatever the case of its name, and refuses
+the built-in `ListMcpResourcesTool`, `ReadMcpResourceTool` and `ReadMcpResourceDirTool`,
+with the reason above. It runs for subagent calls and fails closed: an error in its check
+blocks the call. A settings allow rule, another hook, the permission mode and
+`allowedTools` cannot reverse its refusal; a mod can. Per Claude Code's
+[permissions documentation](https://code.claude.com/docs/en/permissions), section
+"Precedence among rules, hooks, and mods", without managed settings, a
+`managed-mcp.json` or a Team or Enterprise login as the session credential, a
+user-installed mod that handles `tool.check` can approve a call the `PreToolUse` hook
+blocked. cab sets none of those, because they change the operator's own Claude Code
+beyond cab's turns, so a mod the operator installed can still approve an MCP tool.
+
 A list holds full tool names, each `mcp__claude_ai_<connector>__<tool>` (for example
 `mcp__claude_ai_Gmail__search_threads`), and Codex servers, each `codex:<server>`; at
 most 200 names in all, each once. Claude turns can be given only claude.ai connector
@@ -2435,13 +2450,13 @@ another version is a disclosed limit
 Codex's ([ADR-1008](adr/1008-claude-code-execution-harness.md)):
 
 - `dontAsk` permissions with an explicit tool allowlist and a `PreToolUse` hook.
-  cab-assistant's hook checks only file-tool paths and gives no decision on other tools;
-  the legacy service's hook denies calls outside policy, including MCP tools off the
+  cab-assistant's hook checks file-tool paths and refuses every MCP tool but cab's own,
+  and gives no decision on other tools; the legacy service's hook denies calls outside policy, including MCP tools off the
   connector tool list, and its task turn at `escalate-approval` uses `auto` instead.
   cab-assistant has no sandbox levels
   ([ADR-1042](adr/1042-assistant-own-modules-and-database.md)). The allowlist and
-  `dontAsk` do not bound native extensions, and cab-assistant's hook does not yet enforce
-  the [connector tool list](#connector-tool-list): see
+  `dontAsk` do not bound native extensions, and a mod can still approve an MCP tool
+  cab-assistant's hook refuses under the [connector tool list](#connector-tool-list): see
   [Native harness setup](#execution-and-recovery).
 - Shell commands run in Claude Code's Seatbelt sandbox with no network and no
   unsandboxed retry. In the legacy service at `escalate-approval`, a command runs outside
