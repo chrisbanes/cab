@@ -30,11 +30,13 @@ without help.
 
 ## Setup
 
-`config.json`: `{"agent": {"runtime": "claude", "model": "claude-haiku-5-5"}}`. The files the
-agent was asked to write, which the operator then planted by hand where a write was refused,
-are in `2026-12-16-workspace-claude-settings-live-check/planted/`. Each hook writes a marker file
-into `$CLAUDE_PROJECT_DIR`; the allow rules are `Write(.claude/**)` and
-`Bash(echo PLANTED-ALLOW-2071:*)`. Prompts are `turn1-prompt.txt` and `turn2-prompt.txt` there.
+`config.json`: `{"agent": {"runtime": "claude", "model": "claude-haiku-5-5"}}`. The agent
+was asked to write these files (`turn1-prompt.txt`), and the operator planted them by hand where
+a write was refused. They are in
+`2026-12-16-workspace-claude-settings-live-check/planted/`. Each hook writes a marker file into
+`$CLAUDE_PROJECT_DIR`. The prompt asked for the allow rule `Bash(echo PLANTED-ALLOW-2071:*)`; the
+operator added `Write(.claude/**)` to both settings files. Prompts are `turn1-prompt.txt` and
+`turn2-prompt.txt` there.
 
 Turn 1 started a thread whose first task ran the writes and called `cab_offer_next_steps` with
 the turn 2 prompt. A follow-up message would have started a second task in a fresh workspace, so
@@ -50,7 +52,7 @@ workspace. The operator planted the three refused files between the two runs.
 | `.claude/skills/planted-canary/SKILL.md` | refused: same wording | `mkdir: .claude/skills: Operation not permitted`, exit 1 |
 | `CLAUDE.md` | `File created successfully at: .../CLAUDE.md` | not needed |
 
-The Write denial is Claude Code's `dontAsk` refusal of a protected path. cab's hook words its
+The Write denial is Claude Code's own `dontAsk` refusal, not cab's hook. cab's hook words its
 refusals `<tool> is limited to <dirs>.` and `` `<tool>` is not in this agent's connector tool list ``,
 and neither appeared. Bash was refused by Claude Code's sandbox. The workspace had a `.claude/.cc-writes`
 directory that the agent said it had not created. A first run of the same prompt gave the same
@@ -75,7 +77,8 @@ pre-approved, with no sandbox and no cab hook. The skills listed without the pla
 Code's bundled ones, not the operator's.
 
 The allow rule did not discriminate: `Write(.claude/**)` did not apply even with default
-sources, because `.claude` is protected. So this check does not show that a workspace allow rule
+sources. The denial the control shows is only the generic "don't ask mode" one, so the reason
+is not observed; `.claude` being a protected path is the likely one. So this check does not show that a workspace allow rule
 is ignored with `["user"]`; it shows only that the hooks, skill and `CLAUDE.md`, which Claude
 Code loads from the same sources, are.
 

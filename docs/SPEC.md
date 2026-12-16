@@ -822,8 +822,7 @@ containment. A Claude turn passes the Agent SDK `settingSources: ["user"]`, so C
 loads only the service user's settings: user settings, plugins, hooks, MCP servers,
 user `CLAUDE.md` and skills. Project and local settings, project skills and a workspace
 `CLAUDE.md` never load, because the turn can write its workspace and would otherwise plant
-what later turns load. The service user's MCP servers, plugins and hooks start in every
-Claude turn.
+what later turns load.
 `dontAsk` denies a call instead of prompting, but tools pre-approved by `allowedTools`,
 `settings.json` allow rules or a hook run as normal
 ([Agent SDK permissions](https://code.claude.com/docs/en/agent-sdk/permissions)). So

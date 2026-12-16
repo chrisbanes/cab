@@ -664,9 +664,8 @@ Read, Glob, Grep, Write and Edit calls and enforces the
 own. Neither `dontAsk` nor `allowedTools` bounds native extensions. A turn passes
 `settingSources: ["user"]`, so Claude Code loads only the service user's settings (user
 settings, plugins, hooks, MCP servers, `CLAUDE.md` and skills). Project and local settings,
-project skills and a workspace `CLAUDE.md` never load, and the service user's MCP servers,
-plugins and hooks start in every turn. `dontAsk` denies a call instead of prompting, but tools pre-approved
-by `allowedTools`, `settings.json` allow rules or a hook run as normal
+project skills and a workspace `CLAUDE.md` never load. `dontAsk` denies a call instead of
+prompting, but tools pre-approved by `allowedTools`, `settings.json` allow rules or a hook run as normal
 ([Agent SDK permissions](https://code.claude.com/docs/en/agent-sdk/permissions)), so an
 allow rule in the service user's settings, or a hook that returns `allow`, cannot approve
 an MCP tool the hook refuses, though a mod can. Workspace trust does not decide any of this, since no workspace
