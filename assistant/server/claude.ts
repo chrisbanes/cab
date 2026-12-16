@@ -498,8 +498,9 @@ export class ClaudeRuntime implements Runtime {
           env: turnEnvironment(base, input.env),
           ...(input.sessionId ? { resume: sessionId } : { sessionId }),
           ...(input.agent.model ? { model: input.agent.model } : {}),
-          // Evidence runs only: keep the operator's user plugins, hooks and settings out of the turn.
-          ...(this.isolated ? { settingSources: [] } : {}),
+          // The turn can write its workspace, so project and local sources would let it plant
+          // settings, hooks, skills or CLAUDE.md that later turns load. Evidence runs also drop the user source.
+          settingSources: this.isolated ? [] : ["user"],
           permissionMode: "dontAsk",
           tools: [...turnTools, ...(allowedDomains.length ? ["WebFetch"] : [])],
           allowedTools: [
