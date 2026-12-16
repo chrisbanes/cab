@@ -643,6 +643,8 @@ test("a watch whose instruction can't be shown keeps it on a schedule edit and t
     () => stored().instruction === "Check the mailing list and digest it",
   );
   assert.equal(stored().intervalMinutes, 90);
+  // A read still in flight at teardown would otherwise fail on its disposed response.
+  await page.unrouteAll({ behavior: "ignoreErrors" });
 });
 
 test("a watch shows its last run and quiet streak in Automations, and its recent activity on its page", async (t, browser) => {
