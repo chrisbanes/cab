@@ -51,15 +51,19 @@ other developers.
 - **Subject threads and independent tasks.** Start a thread from one message and send
   follow-ups that each run as an independent task in the same thread, surviving restarts.
   Agents can start a new top-level thread via `cab_create_task` (capped at 20 under a
-  root task) and misfiled tasks can be moved to another thread with links left behind.
+  root task) and misfiled tasks can be moved to another thread with links left behind. A
+  running task shows how long it has run, and you can stop it from its thread.
 - **Today and independent decisions.** Agents ask structured form or plain questions via
   `cab_ask_question` (or native runtime questions) and set or move deadlines with
-  `cab_set_deadline`. Each decision is answered, dismissed, or snoozed on its own. In Today
+  `cab_set_deadline`. An agent can attach the evidence it checked, shown with the decision.
+  Each decision is answered, dismissed, or snoozed on its own. In Today
   and the thread view, a decision with one recommended option is answered with it by one
   key (Enter, or its labelled button) after a 5-second Undo; in Today, J and K move
   between decisions. An agent's reply can offer up to three next steps, shown under it
   in the thread and in Today's Reading, each with the prompt the agent wrote; one tap
-  sends it after a 5-second Undo.
+  sends it after a 5-second Undo. With named check-in times (`attention.checkIns` in
+  `config.json`), a decision is measured against your next check-in, and an empty Today
+  shows when your next check-in is.
 - **Time-sensitive alerts.** Opt-in RFC 8291/8292 Web Push sends one content-free alert
   per newly at-risk decision, deep-linking straight to that decision. Qualified on the
   host browser; iPhone delivery is pending qualification
@@ -74,10 +78,17 @@ other developers.
   and recoveries, and lets you edit, pause, resume, or remove it. A watch's run files each
   finding in the thread its subject is in, or a new thread when there is no clear one; a
   repeated notice files nothing, a changed one replaces the earlier version, and a finding
-  that asks a decision brings an archived thread back once.
-- **Wiki and context links.** Agents read a configured local wiki directory in place
-  (never copied, never granted writable) plus explicit per-request or per-thread context
-  links. Secret values configured for the agent are redacted on capture and on read.
+  that asks a decision brings an archived thread back once. Each watch shows its quiet-run
+  streak and, over the last 14 and 30 days, its runs, the decisions it raised and how they
+  were settled, run time, and reported token usage and cost. Watches export and import as
+  portable files, and four starter watches are included
+  ([watch files](docs/watch-files.md)).
+- **Wiki, read-only directories and context links.** Agents read a configured local wiki
+  directory in place (never copied, never granted writable) plus explicit per-request or
+  per-thread context links. Further `readOnlyDirectories` you list are readable in place
+  the same way. Secret values configured for the agent are redacted on capture and on
+  read. Claude runs reach only the hosts listed in `network.allowedDomains`; Codex runs
+  have no network access.
 - **Claude Code and Codex runtimes.** Runs turns using your local Claude or Codex login.
   `cab-assistant` relies on the runtime's own sandbox settings and adds no independent
   sandbox of its own.
@@ -94,17 +105,35 @@ other developers.
 - **Guided first run.** [`cab-assistant init`](docs/init.md) detects a signed-in Claude or
   Codex, writes `config.json`, sets the sign-in password with a masked prompt, prints
   Tailscale phone-access steps with a QR code, and can install the macOS service and send
-  a sample decision.
+  a sample decision. The macOS LaunchAgent service installs and upgrades from staged
+  copies, never runs two versions at once, leaves the service stopped rather than
+  half-started if an upgrade fails after stopping the old version, and snapshots the
+  database before migrations
+  ([running as a macOS service](docs/operations/assistant-service-macos.md)).
 
 ### Planned
 
-- **Watch replay ([#1993](https://github.com/chrisbanes/cab/issues/1993)) and proposed
-  standing instructions ([#1991](https://github.com/chrisbanes/cab/issues/1991)).** Test
-  watch changes against past runs, and shorten Today over time.
-- **First-run setup, starter watches, and npm release
-  ([#1981](https://github.com/chrisbanes/cab/issues/1981),
-  [#1267](https://github.com/chrisbanes/cab/issues/1267)).** Zero-config login detection,
-  file-based starter watches, guided phone Web Push setup, and `npm install -g`.
+- **npm release and Linux service
+  ([#1267](https://github.com/chrisbanes/cab/issues/1267),
+  [#1328](https://github.com/chrisbanes/cab/issues/1328),
+  [#2163](https://github.com/chrisbanes/cab/issues/2163)).** A published
+  `npm install -g`, qualified in a VM, and a `systemd --user` service.
+- **iPhone qualification and first-release polish
+  ([#1150](https://github.com/chrisbanes/cab/issues/1150),
+  [#1981](https://github.com/chrisbanes/cab/issues/1981)).** Private iPhone access, Web
+  Push and decision deep links qualified on a phone.
+- **Watch replay ([#1993](https://github.com/chrisbanes/cab/issues/1993)), proposed
+  standing instructions ([#1991](https://github.com/chrisbanes/cab/issues/1991),
+  [#2101](https://github.com/chrisbanes/cab/issues/2101)), and a local precedent engine
+  ([#2110](https://github.com/chrisbanes/cab/issues/2110)).** Test watch changes against
+  past runs, and shorten Today over time.
+- **Frontier
+  ([#2109](https://github.com/chrisbanes/cab/issues/2109),
+  [#2111](https://github.com/chrisbanes/cab/issues/2111),
+  [#2112](https://github.com/chrisbanes/cab/issues/2112),
+  [#2164](https://github.com/chrisbanes/cab/issues/2164)).** Optimistic consent with timed
+  defaults, a cross-model check before interrupting, a menu-bar Today overlay, and bespoke
+  visual decision surfaces.
 - **Background coding projects
   ([ADR-1043](docs/adr/1043-projects-coordinators-and-agent-tools.md),
   [#1964](https://github.com/chrisbanes/cab/issues/1964)).** Projects with managed
