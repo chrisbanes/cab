@@ -24,11 +24,7 @@ import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import { canonicalLoopbackOrigin } from "./auth.js";
 import { acquire } from "./service.js";
-import {
-  defaultUnitDir,
-  parseSystemdUnit,
-  systemd,
-} from "./service-systemd.js";
+import { defaultUnitDir, systemd } from "./service-systemd.js";
 
 export interface CommandResult {
   status: number;
@@ -838,18 +834,11 @@ export async function installedJob(
   platform: NodeJS.Platform,
 ): Promise<{ job: LaunchJob | undefined } | undefined> {
   if (!servicePlatforms.includes(platform)) return undefined;
-  const linux = platform === "linux";
-  const text = await readFile(
-    join(
-      dataDir,
-      "service",
-      linux ? "cab-assistant.service" : "launchagent.plist",
-    ),
-    "utf8",
-  ).catch(() => undefined);
+  const { jobFile, manager } = new ServiceCommand({ dataDir, platform });
+  const text = await readFile(jobFile, "utf8").catch(() => undefined);
   if (text === undefined) return undefined;
   try {
-    return { job: (linux ? parseSystemdUnit : parseLaunchAgentPlist)(text) };
+    return { job: manager.parse(text) };
   } catch {
     return { job: undefined };
   }
