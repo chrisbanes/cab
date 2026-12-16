@@ -143,7 +143,8 @@ decision = {
   snoozedUntil,                       // when its own snooze ends, or null when none is in force
   deadline, preparationMinutes,       // when it must be settled by (or null), and how long before it the operator needs
   atRisk,                             // open, with a deadline the operator would miss before next seeing it
-  follows?,                           // {decisionId, threadId}: the decision this one replaces, see Findings
+  follows?,                           // {decisionId, threadId, status, disposedAt, form, answers}: the decision this one replaces, see Findings
+  watch?,                             // {id, instruction}: the watch whose run or finding started its task, see Watches
   outside?,                           // {credentialId, name}: the credential an outside agent asked it with, see Outside decisions
 }
 ```
@@ -178,7 +179,12 @@ run gave, newest first, each entry carrying that reply's live `nextSteps` when i
 [Next steps](#next-steps)); `nextCheckInAt` is the next configured check-in (see
 [Attention](#attention)), or null when none is configured.
 Reading creates no decision. All derive from the same stored threads and questions as
-`GET /threads/{threadId}`.
+`GET /threads/{threadId}`. The web app's Today offers Peek thread on each decision card, and
+`P` on a focused card (never while typing in a field): it reads that thread with
+`GET /threads/{threadId}` only when opened and shows its latest 20 messages and decisions,
+read only, with a link to the full thread, in a side drawer on screens wider than 720px and
+under the card on narrower ones. Escape first cancels an answer's undo window, then closes the
+peek and returns focus to its card; Today's scroll and unsent answers stay as they were.
 
 `GET /search?q=` finds threads by what a read shows. `q` is required and is the only
 query key; it is trimmed and must then be 1 to 200 characters, otherwise `400
@@ -369,6 +375,11 @@ once its task is, `failed` when its latest run failed (including one that comple
 reported its check failed, see [Findings](#findings)), `quiet` once its latest run is
 `done` and its task closed, and `pending` otherwise, including while a decision it asked
 is open. A watch's question is a decision like any other and follows Today's rules.
+Each decision whose task a watch occurrence or a watch's finding started carries
+`watch: {id, instruction}`, the instruction redacted exactly as the watch read redacts it
+(`null` when it cannot be shown); it is absent otherwise. The web app shows it on the card
+as `From watch: ` and the instruction's first line, shortened, or `From a watch`, linking to
+the watch.
 `attempts` lists every run of the occurrence's task, so an earlier attempt stays listed
 whatever its latest run did. An attempt the operator stopped (see [Execution](#execution)) is
 `failed` with `stoppedAt`, its occurrence `cancelled`, and neither counts as a failure. An attempt's `durationMs` is from when its prompt was handed to
@@ -1104,11 +1115,16 @@ nothing: no watch is copied and no context link is written, the result names onl
 and thread, and the finding task's runs see their own thread as any task there does.
 
 Each decision of a finding task whose event had an earlier version carries
-`follows: {decisionId, threadId}`: the latest decision asked, by the time this version was
-filed, by the nearest earlier version that had asked any (a replaced version's turn asking
-later never changes it), and the thread that version's task is in now; it is absent otherwise. A
+`follows: {decisionId, threadId, status, disposedAt, form, answers}`: the latest decision
+asked, by the time this version was filed, by the nearest earlier version that had asked any
+(a replaced version's turn asking later never changes it), and the thread that version's task
+is in now; it is absent otherwise. `status` and `disposedAt` are that decision's, and `form`
+and `answers` are exactly what its own read shows, under its own task's exclusions: `null`
+when withheld, which never fails the read of the decision that follows it. A
 version that asks nothing is how an event is cancelled. The web app shows it on the card as
-`Replaces an earlier decision`, linking to `/threads/{threadId}?decision={decisionId}`.
+`Follows your 12 Dec choice: ` and the recorded answer when that decision was answered and
+its answer can be shown, and otherwise as `Replaces an earlier decision`, linking to
+`/threads/{threadId}?decision={decisionId}`.
 
 A finding is meaningful when it raises a decision. An archived thread returns to the Inbox
 when a finding task now in it asked a decision that is not withdrawn after the thread was

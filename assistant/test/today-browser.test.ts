@@ -139,8 +139,9 @@ test("when a decision leaves Today, focus moves to the next, then the previous, 
     .waitFor();
   assert.equal(await decisions.count(), 2);
 
-  // Dismiss the last: no next, so focus moves to the previous. Its link, field and Answer come first.
-  for (let i = 0; i < 4; i++) await page.keyboard.press("Tab");
+  // Dismiss the last: no next, so focus moves to the previous. Its link, Peek thread, field and
+  // Answer come first.
+  for (let i = 0; i < 5; i++) await page.keyboard.press("Tab");
   assert.equal(
     await page.evaluate(() => document.activeElement?.textContent),
     "Dismiss",
@@ -768,7 +769,7 @@ test("Enter answers a decision with its recommended option after an undo window,
   await one.getByRole("button", { name: "Merge it" }).waitFor();
   await two.getByRole("button", { name: "Merge it" }).waitFor();
   await page.getByText("J and K move between decisions").waitFor();
-  assert.equal(await one.getAttribute("aria-keyshortcuts"), "J K Enter");
+  assert.equal(await one.getAttribute("aria-keyshortcuts"), "J K P Enter");
 
   // J and K move between the cards, and stop at the ends.
   await one.focus();
@@ -867,7 +868,7 @@ test("Enter does not answer a decision without one recommended option, or one wh
   await page.getByRole("link", { name: "Today" }).click();
   const card = page.locator(`#decision-${plain}`);
   await card.getByRole("button", { name: "Answer" }).waitFor();
-  assert.equal(await card.getAttribute("aria-keyshortcuts"), "J K");
+  assert.equal(await card.getAttribute("aria-keyshortcuts"), "J K P");
   await card.focus();
   await page.keyboard.press("Enter");
   // Chromium submits a form from Enter on a radio; the card must not.
@@ -981,4 +982,184 @@ test("a stored link that is not http or https never becomes an anchor", async (t
   await page.locator(`#decision-${decision}`).waitFor();
   assert.equal(await page.locator('a[href^="javascript:" i]').count(), 0);
   assert.equal(await page.getByText("Timetable").count(), 0);
+});
+
+test("a decision's lineage line names the choice it replaces and the watch that raised it, or only that it replaces one", async (t, browser) => {
+  const { f, page } = await signedInPage(t, browser);
+  const [hotel, train] = await askedThree(f, page);
+  assert.ok(hotel && train);
+  const earlier = crypto.randomUUID(),
+    watch = crypto.randomUUID();
+  // What the service sends; the API tests cover how it is read and redacted.
+  await page.route("**/today", async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    for (const decision of body.decisions) {
+      const follows = {
+        decisionId: earlier,
+        threadId: decision.threadId,
+        status: "answered",
+        disposedAt: Date.parse("2026-12-12T12:00:00Z"),
+      };
+      if (decision.id === hotel) {
+        decision.follows = {
+          ...follows,
+          form: decision.form,
+          answers: { hotel: { optionIds: ["harbour"], text: "" } },
+        };
+        decision.watch = { id: watch, instruction: "Hotel prices\nDaily" };
+      } else if (decision.id === train) {
+        decision.follows = { ...follows, form: null, answers: null };
+        decision.watch = { id: watch, instruction: null };
+      }
+    }
+    await route.fulfill({ response, json: body });
+  });
+  await page.getByRole("link", { name: "Today" }).click();
+  const answered = page.locator(`#decision-${hotel} .decision-lineage`);
+  const choice = answered.getByRole("link", { name: /^Follows your / });
+  await choice.waitFor();
+  const day = await page.evaluate(
+    (at) =>
+      new Date(at).toLocaleDateString(undefined, {
+        day: "numeric",
+        month: "short",
+      }),
+    Date.parse("2026-12-12T12:00:00Z"),
+  );
+  assert.equal(
+    await choice.textContent(),
+    `Follows your ${day} choice: Harbour Inn`,
+  );
+  assert.equal(
+    await choice.getAttribute("href"),
+    `/threads/${threadOf(f)}?decision=${earlier}`,
+  );
+  assert.equal(
+    await answered
+      .getByRole("link", { name: "From watch: Hotel prices" })
+      .getAttribute("href"),
+    `/automations/${watch}`,
+  );
+  // A withheld earlier answer never shows; the link only says what it is.
+  const withheld = page.locator(`#decision-${train} .decision-lineage`);
+  assert.equal(
+    await withheld
+      .getByRole("link", { name: "Replaces an earlier decision" })
+      .getAttribute("href"),
+    `/threads/${threadOf(f)}?decision=${earlier}`,
+  );
+  await withheld.getByRole("link", { name: "From a watch" }).waitFor();
+  // A decision with neither has no lineage line.
+  assert.equal(await page.locator(".decision-lineage").count(), 2);
+});
+
+/** Counts reads of one thread, as the browser sends them. */
+function threadReads(page: Page, threadId: string) {
+  const reads: string[] = [];
+  page.on("request", (r) => {
+    if (new URL(r.url()).pathname.endsWith(`/threads/${threadId}`))
+      reads.push(r.url());
+  });
+  return reads;
+}
+
+for (const { name, width } of [
+  { name: "a side drawer", width: 1366 },
+  { name: "the card's own disclosure on a narrow screen", width: 700 },
+])
+  test(`Peek thread shows the thread in ${name}, read only when opened, and closing it returns focus to its card with the draft and scroll kept`, async (t, browser) => {
+    const { f, page } = await signedInPage(t, browser);
+    const [hotel, train, day] = await askedThree(f, page);
+    assert.ok(hotel && train && day);
+    await page.setViewportSize({ width, height: 600 });
+    const reads = threadReads(page, threadOf(f));
+    await page.getByRole("link", { name: "Today" }).click();
+    const card = page.locator(`#decision-${train}`);
+    await card.getByLabel("Answer").fill("The 9:15");
+    await card.scrollIntoViewIfNeeded();
+    const scrolled = await page.evaluate(() => window.scrollY);
+    assert.deepEqual(reads, []);
+
+    // By pointer: the button opens it beside Today or under the card, without leaving Today.
+    const button = card.getByRole("button", { name: "Peek thread" });
+    await button.click();
+    const peek = card.getByRole("region", { name: "Plan the trip" });
+    await peek.getByText("Three choices before I book.").waitFor();
+    await peek.getByText("Which day should I return?").waitFor();
+    assert.equal(await button.getAttribute("aria-expanded"), "true");
+    assert.equal(reads.length, 1);
+    assert.match(page.url(), /\/today$/);
+    assert.equal(
+      await peek.evaluate((e) => getComputedStyle(e).position),
+      width > 720 ? "fixed" : "static",
+    );
+    assert.equal(
+      await peek
+        .getByRole("link", { name: "Open full thread" })
+        .getAttribute("href"),
+      `/threads/${threadOf(f)}`,
+    );
+    // Escape from the button closes it and returns to the card that opened it.
+    await page.keyboard.press("Escape");
+    await peek.waitFor({ state: "detached" });
+    assert.equal(await focusedId(page), `decision-${train}`);
+    assert.equal(await button.getAttribute("aria-expanded"), "false");
+
+    // By keyboard: P on the focused card opens it, P again closes it, as does Escape.
+    await page.keyboard.press("p");
+    await peek.getByText("Three choices before I book.").waitFor();
+    await page.keyboard.press("p");
+    await peek.waitFor({ state: "detached" });
+    await page.keyboard.press("p");
+    await peek.waitFor();
+    await page.keyboard.press("Escape");
+    await peek.waitFor({ state: "detached" });
+    assert.equal(await focusedId(page), `decision-${train}`);
+
+    // Typed into a field, P is text: the peek stays shut.
+    await card.getByLabel("Answer").press("End");
+    await card.getByLabel("Answer").press("p");
+    assert.equal(await card.getByLabel("Answer").inputValue(), "The 9:15p");
+    assert.equal(await peek.count(), 0);
+    assert.equal(await page.evaluate(() => window.scrollY), scrolled);
+    assert.equal(
+      await page.locator(`#decision-${day}`).getByLabel("Answer").inputValue(),
+      "",
+    );
+
+    // Escape from inside the peek, too, returns to the card that opened it.
+    await card.focus();
+    await page.keyboard.press("p");
+    await peek.getByRole("link", { name: "Open full thread" }).focus();
+    await page.keyboard.press("Escape");
+    await peek.waitFor({ state: "detached" });
+    assert.equal(await focusedId(page), `decision-${train}`);
+  });
+
+test("Escape during an answer's undo window cancels the answer before it closes the peek", async (t, browser) => {
+  const { f, page } = await signedInPage(t, browser);
+  const [id] = await askedThree(f, page, [
+    recommended("only", "Merge the release branch?", "merge"),
+  ]);
+  assert.ok(id);
+  const sent = answersSent(page);
+  await page.getByRole("link", { name: "Today" }).click();
+  const card = page.locator(`#decision-${id}`);
+  await card.focus();
+  await page.keyboard.press("p");
+  const peek = card.getByRole("region", { name: "Plan the trip" });
+  await peek.getByText("Three choices before I book.").waitFor();
+
+  await page.keyboard.press("Enter");
+  await card.getByText("Answering Merge it…").waitFor();
+  await page.keyboard.press("Escape");
+  await card.getByText("Answering Merge it…").waitFor({ state: "detached" });
+  assert.equal(await peek.isVisible(), true);
+  await page.keyboard.press("Escape");
+  await peek.waitFor({ state: "detached" });
+  assert.equal(await focusedId(page), `decision-${id}`);
+  await page.waitForTimeout(5500);
+  assert.deepEqual(sent, []);
+  assert.equal(recorded(f, id).status, "open");
 });

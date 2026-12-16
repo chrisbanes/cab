@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { flushSync } from "react-dom";
 import {
   canSupplyCustomText,
   type Evidence,
@@ -27,17 +28,20 @@ import {
   deadlineNote,
   decisionCount,
   evidenceStatusLabels,
+  lineageNote,
   outsideNote,
   recommendedAnswer,
   settledAnnouncement,
   settledElsewhereNote,
   snoozeChoices,
   statusLabels,
+  watchNote,
   webLink,
 } from "./decision-presentation.js";
 import { NextSteps } from "./next-steps.js";
 import { answerSummary } from "./question-response-state.js";
 import { useResource } from "./resource.js";
+import { ThreadPeek } from "./thread-peek.js";
 import { Alert } from "./ui/alert.js";
 import { Textarea } from "./ui/textarea.js";
 import { UndoNotice, useUndoWindow } from "./undo-window.js";
@@ -76,6 +80,11 @@ function initialAnswers(form: QuestionForm): QuestionAnswers {
 type Settled = "answered" | "dismissed";
 
 const shownTime = (at: number) => new Date(at).toLocaleString();
+const shownDay = (at: number) =>
+  new Date(at).toLocaleDateString(undefined, {
+    day: "numeric",
+    month: "short",
+  });
 
 /** A keyed snooze, archive or restore request: `send` puts its fixed body under `commandId`. */
 interface Command {
@@ -298,6 +307,8 @@ export function DecisionCard({
   threadLink,
   highlighted,
   keys,
+  peeking,
+  onPeek,
 }: {
   decision: AssistantDecision;
   client: AssistantClient;
@@ -317,6 +328,10 @@ export function DecisionCard({
   highlighted?: boolean;
   /** J and K move between this card and its neighbours (Today's list handles them). */
   keys?: boolean;
+  /** Whether the card shows its thread's peek. */
+  peeking?: boolean;
+  /** Opens or closes the peek; without it the card offers none. */
+  onPeek?: (open: boolean) => void;
 }) {
   const own = useCommand(onSnoozed);
   const undo = useUndoWindow();
@@ -428,6 +443,13 @@ export function DecisionCard({
     undo.cancel();
     card.current?.focus();
   };
+  // Focus returns to the card, never to the page, when the peek holding it goes; only once it
+  // has gone, so a tall inline peek never scrolls the page.
+  const closePeek = () => {
+    flushSync(() => onPeek?.(false));
+    card.current?.focus();
+  };
+  const peekId = `decision-${decision.id}-peek`;
   return (
     <article
       ref={card}
@@ -436,12 +458,30 @@ export function DecisionCard({
       tabIndex={-1}
       aria-labelledby={headingId}
       aria-keyshortcuts={
-        [keys && "J K", onRecommended && "Enter"].filter(Boolean).join(" ") ||
-        undefined
+        [keys && "J K", onPeek && "P", onRecommended && "Enter"]
+          .filter(Boolean)
+          .join(" ") || undefined
       }
       onKeyDown={(event) => {
+        const target = event.target as HTMLElement;
+        // Keys typed into a field are text, never a peek shortcut.
+        const typing =
+          !!target.closest("input, textarea, select") ||
+          target.isContentEditable;
         if (event.key === "Escape" && undo.pending) undoAnswer();
+        else if (event.key === "Escape" && peeking && !typing) closePeek();
         else if (
+          event.key === "p" &&
+          onPeek &&
+          !typing &&
+          !event.ctrlKey &&
+          !event.altKey &&
+          !event.metaKey
+        ) {
+          event.preventDefault();
+          if (peeking) closePeek();
+          else onPeek(true);
+        } else if (
           event.key === "Enter" &&
           event.target === event.currentTarget &&
           !event.ctrlKey &&
@@ -468,17 +508,35 @@ export function DecisionCard({
             Open in thread
           </a>
         )}
+        {onPeek && (
+          <Button
+            type="button"
+            variant="secondary"
+            aria-expanded={!!peeking}
+            aria-controls={peeking ? peekId : undefined}
+            onClick={() => (peeking ? closePeek() : onPeek(true))}
+          >
+            Peek thread
+          </Button>
+        )}
       </p>
       {decision.outside && (
         <p className="metadata muted">{outsideNote(decision)}</p>
       )}
-      {decision.follows && (
-        <p className="metadata">
-          <a
-            href={`/threads/${decision.follows.threadId}?decision=${decision.follows.decisionId}`}
-          >
-            Replaces an earlier decision
-          </a>
+      {(decision.follows || decision.watch) && (
+        <p className="metadata decision-lineage">
+          {decision.follows && (
+            <a
+              href={`/threads/${decision.follows.threadId}?decision=${decision.follows.decisionId}`}
+            >
+              {lineageNote(decision, shownDay)}
+            </a>
+          )}
+          {decision.watch && (
+            <a className="muted" href={`/automations/${decision.watch.id}`}>
+              {watchNote(decision)}
+            </a>
+          )}
         </p>
       )}
       {open && deadline && (
@@ -617,6 +675,15 @@ export function DecisionCard({
         </div>
       )}
       {snooze.notice}
+      {peeking && (
+        <ThreadPeek
+          id={peekId}
+          threadId={decision.threadId}
+          client={client}
+          scope={session.csrfToken}
+          onClose={closePeek}
+        />
+      )}
     </article>
   );
 }
@@ -771,7 +838,7 @@ function moveBetweenDecisions(event: KeyboardEvent<HTMLElement>) {
     event.altKey ||
     event.metaKey ||
     target.closest(
-      "textarea, select, dialog, [role=dialog], [contenteditable], details[open], input:not([type=radio]):not([type=checkbox])",
+      "textarea, select, dialog, [role=dialog], [contenteditable], details[open], input:not([type=radio]):not([type=checkbox]), .thread-peek",
     )
   )
     return;
@@ -888,6 +955,8 @@ export function Today({
   const [elsewhere, setElsewhere] = useState<AssistantDecision | null>(null);
   // Decisions a conflict reread found no longer open; one never reopens (assistant-api.md, Decisions).
   const [closed, setClosed] = useState<ReadonlySet<string>>(new Set());
+  // The decision whose thread is peeked at; one at a time.
+  const [peek, setPeek] = useState<string | null>(null);
   useEffect(() => {
     const timer = setInterval(() => void poll(), pollMs);
     return () => clearInterval(timer);
@@ -957,8 +1026,8 @@ export function Today({
               {decisionCount(listed.decisions.length)}
             </p>
             <p className="metadata muted today-keys">
-              J and K move between decisions; Enter answers with the recommended
-              option.
+              J and K move between decisions; P peeks at a decision's thread;
+              Enter answers with the recommended option.
             </p>
           </>
         )}
@@ -998,6 +1067,8 @@ export function Today({
                   session={session}
                   threadLink
                   keys
+                  peeking={peek === decision.id}
+                  onPeek={(open) => setPeek(open ? decision.id : null)}
                   onSnoozed={() => void refresh()}
                   snoozing={snoozes(decision.id)}
                   onSettled={async (settled, action) => {

@@ -153,9 +153,31 @@ export const assistantDecisionSchema = z
     atRisk: z.boolean(),
     /**
      * The decision this one replaces: the latest one an earlier version of the same finding
-     * event asked, where its task is now. Absent for any other decision.
+     * event asked, where its task is now, with where it stands and its form and answers redacted
+     * as its own read shows them (null when withheld). Absent for any other decision.
      */
-    follows: z.object({ decisionId: uuid, threadId: uuid }).strict().optional(),
+    follows: z
+      .object({
+        decisionId: uuid,
+        threadId: uuid,
+        status: assistantDecisionStatusSchema,
+        disposedAt: timestamp.nullable(),
+        form: questionFormSchema.nullable(),
+        answers: questionAnswersSchema.nullable(),
+      })
+      .strict()
+      .optional(),
+    /**
+     * The watch whose run or finding started the decision's task, with its instruction redacted
+     * as the watch read shows it (null when it cannot be shown). Absent for any other decision.
+     */
+    watch: z
+      .object({
+        id: uuid,
+        instruction: z.string().max(assistantTextLimit).nullable(),
+      })
+      .strict()
+      .optional(),
     /**
      * The bearer credential an agent outside cab asked it with, named as issued, revoked or
      * not. Absent for a decision a cab task asked.

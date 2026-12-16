@@ -68,6 +68,46 @@ export function outsideNote(
 }
 
 /**
+ * What a finding's decision says about the decision it replaces: the earlier answer with the day
+ * it was recorded, when that answer can be shown; otherwise only that it replaces one. Null when
+ * it replaces none. `format` renders a day.
+ */
+export function lineageNote(
+  decision: Pick<AssistantDecision, "follows">,
+  format: (at: number) => string,
+): string | null {
+  const prior = decision.follows;
+  if (!prior) return null;
+  const lines =
+    prior.status === "answered" && prior.form && prior.answers
+      ? answerSummary(prior.form, prior.answers).lines
+      : [];
+  if (!lines.length || prior.disposedAt === null)
+    return "Replaces an earlier decision";
+  // One question needs no number.
+  const summary =
+    prior.form!.questions.length === 1
+      ? lines[0]!.replace(/^Q1 · /, "")
+      : lines.join("; ");
+  return `Follows your ${format(prior.disposedAt)} choice: ${summary}`;
+}
+
+/** The watch that raised a decision, by its instruction's first 60 characters; null for none. */
+export function watchNote(
+  decision: Pick<AssistantDecision, "watch">,
+): string | null {
+  if (!decision.watch) return null;
+  const instruction = decision.watch.instruction?.trim().split(/\r?\n/)[0];
+  if (!instruction) return "From a watch";
+  const characters = [...instruction];
+  return `From watch: ${
+    characters.length <= 60
+      ? instruction
+      : `${characters.slice(0, 59).join("").trimEnd()}…`
+  }`;
+}
+
+/**
  * What a decision's deadline says on its card: at risk, or simply due, with any preparation
  * time; null without a deadline. `format` renders a time.
  */

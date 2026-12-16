@@ -5,12 +5,14 @@ import {
   closureNote,
   deadlineNote,
   decisionCount,
+  lineageNote,
   outsideNote,
   recommendedAnswer,
   settledAnnouncement,
   settledElsewhereNote,
   snoozeChoices,
   evidenceStatusLabels,
+  watchNote,
   webLink,
 } from "../web/src/decision-presentation.js";
 import type { QuestionForm } from "../server/questions.js";
@@ -62,6 +64,77 @@ test("a decision settled elsewhere names what happened and the answer recorded",
       }),
     ),
     "Already answered elsewhere.",
+  );
+});
+
+test("a decision that replaces another says what was chosen there, or only that it replaces one", () => {
+  const follows = {
+    decisionId: "00000000-0000-4000-8000-000000000004",
+    threadId: "00000000-0000-4000-8000-000000000002",
+    status: "answered" as const,
+    disposedAt: 2_000,
+    form: choiceForm,
+    answers: { choice: { optionIds: ["owners"], text: "" } },
+  };
+  const day = (at: number) => `day ${at}`;
+  assert.equal(lineageNote(decision({}), day), null);
+  // One question needs no number; several keep theirs.
+  assert.equal(
+    lineageNote(decision({ follows }), day),
+    "Follows your day 2000 choice: Team owners",
+  );
+  const two: QuestionForm = {
+    ...choiceForm,
+    questions: [
+      ...choiceForm.questions,
+      { ...choiceForm.questions[0]!, id: "second" },
+    ],
+  };
+  assert.equal(
+    lineageNote(
+      decision({
+        follows: {
+          ...follows,
+          form: two,
+          answers: {
+            ...follows.answers,
+            second: { optionIds: ["members"], text: "" },
+          },
+        },
+      }),
+      day,
+    ),
+    "Follows your day 2000 choice: Q1 · Team owners; Q2 · Every new member",
+  );
+  // Withheld, dismissed, withdrawn or still open: only the link's own words.
+  for (const prior of [
+    { ...follows, form: null, answers: null },
+    { ...follows, status: "dismissed" as const, answers: null },
+    { ...follows, status: "withdrawn" as const, answers: null },
+    { ...follows, status: "open" as const, disposedAt: null, answers: null },
+  ])
+    assert.equal(
+      lineageNote(decision({ follows: prior }), day),
+      "Replaces an earlier decision",
+    );
+});
+
+test("a decision a watch raised names the watch by its instruction's first line, shortened", () => {
+  const id = "00000000-0000-4000-8000-000000000005";
+  assert.equal(watchNote(decision({})), null);
+  assert.equal(
+    watchNote(
+      decision({ watch: { id, instruction: "Price watch\nBelow £400" } }),
+    ),
+    "From watch: Price watch",
+  );
+  assert.equal(
+    watchNote(decision({ watch: { id, instruction: "a".repeat(80) } })),
+    `From watch: ${"a".repeat(59)}…`,
+  );
+  assert.equal(
+    watchNote(decision({ watch: { id, instruction: null } })),
+    "From a watch",
   );
 });
 

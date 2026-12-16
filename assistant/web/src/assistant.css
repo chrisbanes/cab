@@ -174,6 +174,7 @@
 }
 
 .decision-meta,
+.decision-lineage,
 .thread-row {
   display: flex;
   flex-wrap: wrap;
@@ -213,6 +214,63 @@
 .decision-actions {
   display: flex;
   gap: var(--space-8);
+}
+
+/* A decision's thread peek: a side drawer beside Today on wide screens, the card's last part on narrow ones. */
+.thread-peek {
+  display: grid;
+  align-content: start;
+  gap: var(--space-12);
+  padding: var(--space-16);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--raised);
+}
+
+@media (min-width: 721px) {
+  .thread-peek {
+    position: fixed;
+    inset: 0 0 0 auto;
+    z-index: 10;
+    width: min(400px, 40vw);
+    overflow-y: auto;
+    border-width: 0 0 0 1px;
+    border-radius: 0;
+  }
+
+  /* Today keeps its column clear of the drawer. */
+  .shell:has(.thread-peek) {
+    padding-right: min(400px, 40vw);
+  }
+}
+
+.thread-peek-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-8);
+}
+
+.thread-peek-title {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.thread-peek-entries {
+  display: grid;
+  gap: var(--space-12);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.thread-peek-entry {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.thread-peek-entry p {
+  margin: 0;
 }
 
 /* The answer's undo window: its notice and Undo; outside the window the live region stays in the tree, hidden visually only. */

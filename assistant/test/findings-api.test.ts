@@ -216,6 +216,10 @@ async function setup(t: TestContext) {
   return s;
 }
 
+/** The decision a `follows` names, without what it shows of it. */
+const link = (follows?: { decisionId: string; threadId: string }) =>
+  follows && { decisionId: follows.decisionId, threadId: follows.threadId };
+
 const finding = (over: Record<string, unknown> = {}) => ({
   subjects: ["https://insurer.example/policies/H-1001"],
   event: "renewal-notice-2026",
@@ -622,9 +626,19 @@ test("an answered decision keeps its answers when its event changes; a successor
   });
   assert.equal(answered.follows, undefined);
   const d2 = s.ask(v2.turn, { question: "Should I accept the amended price?" });
-  assert.deepEqual((await s.decision(v2.threadId, d2)).follows, {
+  // It carries the earlier decision as that decision's own read shows it, and the watch it came from.
+  const successor = await s.decision(v2.threadId, d2);
+  assert.deepEqual(successor.follows, {
     decisionId: d1,
     threadId: v1.threadId,
+    status: "answered",
+    disposedAt: answered.disposedAt,
+    form: answered.form,
+    answers: { answer: { optionIds: [], text: "Yes, renew" } },
+  });
+  assert.deepEqual(successor.watch, {
+    id: w.watchId,
+    instruction: "Check the mail for anything needing me",
   });
 
   // A version that asks nothing is a cancellation: d2 is withdrawn, nothing new is asked.
@@ -643,7 +657,7 @@ test("an answered decision keeps its answers when its event changes; a successor
     ],
   );
   assert.deepEqual(
-    thread.decisions.map((d) => d.follows),
+    thread.decisions.map((d) => link(d.follows)),
     [undefined, { decisionId: d1, threadId: v1.threadId }],
   );
 
@@ -652,10 +666,70 @@ test("an answered decision keeps its answers when its event changes; a successor
   const d4 = s.ask(v4.turn, {
     question: "Should I renew at the reissued price?",
   });
-  assert.deepEqual((await s.decision(v4.threadId, d4)).follows, {
+  const followsWithdrawn = (await s.decision(v4.threadId, d4)).follows;
+  assert.deepEqual(link(followsWithdrawn), {
     decisionId: d2,
     threadId: v1.threadId,
   });
+  assert.equal(followsWithdrawn?.status, "withdrawn");
+  assert.equal(followsWithdrawn?.answers, null);
+});
+
+test("an earlier answer and a watch instruction holding a secret are redacted on the decision that follows, and Today still reads", async (t) => {
+  const s = await setup(t);
+  const w = await s.watch("Check the mail from vault-7731 for anything");
+  const turn = await s.run(w.watchId);
+  const v1 = await s.file(turn, finding());
+  const d1 = s.ask(v1.turn, {
+    question: "Should I renew with the same insurer?",
+  });
+  s.f.runtime.complete(v1.turn);
+  await untilTaskWorkSettles(s.f, v1.taskId);
+  const answerTurn = s.f.runtime.turns + 1;
+  assert.equal(await s.answer(v1.threadId, d1, "Renew under vault-7731"), 200);
+  await until(() => s.f.runtime.turns === answerTurn);
+  await s.settle(answerTurn);
+  const v2 = await s.file(turn, finding({ change: "amended" }));
+  const d2 = s.ask(v2.turn, { question: "Should I accept the amended price?" });
+  const today = async () => {
+    const response = await s.get("/today");
+    assert.equal(response.status, 200);
+    const found = assistantTodayResponseSchema
+      .parse(await response.json())
+      .decisions.find((d) => d.id === d2);
+    assert.ok(found);
+    return found;
+  };
+
+  // Now a secret: the earlier answer is withheld whole, as its own read withholds it, and the
+  // instruction is redacted as the watch read redacts it.
+  await s.f.secret("vault-7731");
+  const prior = await s.decision(v1.threadId, d1);
+  assert.equal(prior.answers, null);
+  const shown = await today();
+  assert.deepEqual(shown.follows, {
+    decisionId: d1,
+    threadId: v1.threadId,
+    status: "answered",
+    disposedAt: prior.disposedAt,
+    form: null,
+    answers: null,
+  });
+  const instruction = "Check the mail from [redacted] for anything";
+  assert.equal(
+    assistantWatchResponseSchema.parse(
+      await (await s.get(`/watches/${w.watchId}`)).json(),
+    ).watch.instruction,
+    instruction,
+  );
+  assert.deepEqual(shown.watch, { id: w.watchId, instruction });
+
+  // While the exclusions can't be prepared, neither is shown, and the read still succeeds.
+  await s.f.secret("x".repeat(64 * 1024 + 1));
+  const unchecked = await today();
+  assert.equal(unchecked.follows?.form, null);
+  assert.equal(unchecked.follows?.answers, null);
+  assert.deepEqual(unchecked.watch, { id: w.watchId, instruction: null });
 });
 
 test("two events on one subject stay independent, and a changed event follows its earlier version to where the operator moved it", async (t) => {
@@ -708,7 +782,7 @@ test("two events on one subject stay independent, and a changed event follows it
   const db2 = s.ask(b2.turn, {
     question: "Was the confirmed Paris sign-in you?",
   });
-  assert.deepEqual((await s.decision(security.threadId, db2)).follows, {
+  assert.deepEqual(link((await s.decision(security.threadId, db2)).follows), {
     decisionId: db,
     threadId: security.threadId,
   });
@@ -849,7 +923,7 @@ test("a replaced version's late question never becomes the decision its successo
   // v1's turn is still running after its task was replaced, and asks again.
   const d3 = s.ask(v1.turn, { question: "Should I pay by card?" });
   assert.equal((await s.decision(v1.threadId, d3)).status, "withdrawn");
-  assert.deepEqual((await s.decision(v2.threadId, d2)).follows, {
+  assert.deepEqual(link((await s.decision(v2.threadId, d2)).follows), {
     decisionId: d1,
     threadId: v1.threadId,
   });
@@ -951,7 +1025,7 @@ test("a finding never starts in its watch's home thread, even when a match or it
   );
   assert.equal(s.taskState(v1.taskId), "cancelled");
   const d2 = s.ask(v2.turn, { question: "Should I accept the amended price?" });
-  assert.deepEqual((await s.decision(v2.threadId, d2)).follows, {
+  assert.deepEqual(link((await s.decision(v2.threadId, d2)).follows), {
     decisionId: d1,
     threadId: w.homeThreadId,
   });
