@@ -993,6 +993,36 @@ test("a host zone with no IANA name leaves timeZone out", async (t) => {
   });
 });
 
+for (const [host, wrote] of [
+  ["Europe/London", /in America\/New_York\./],
+  ["Nowhere/Fake", /in America\/New_York\./],
+] as const)
+  test(`--check-ins keeps a saved time zone on host zone ${host}`, async (t) => {
+    hostZone(t, host);
+    const path = await fakes(t, { claude: "in" });
+    const dataDir = join(await temp(t), "data");
+    await mkdir(dataDir);
+    await writeFile(
+      join(dataDir, "config.json"),
+      JSON.stringify({
+        agent: { runtime: "claude" },
+        attention: {
+          checkIns: { weekdays: ["10:00"], timeZone: "America/New_York" },
+        },
+      }),
+    );
+    const run = await inProcess(t, path, {
+      dataDir,
+      checkIns: "09:00",
+      input: Readable.from([password]),
+    });
+    assert.equal(run.code, 0, run.stderr);
+    assert.match(run.stdout, wrote);
+    assert.deepEqual((await configOf(dataDir)).attention, {
+      checkIns: { weekdays: ["09:00"], timeZone: "America/New_York" },
+    });
+  });
+
 const tokenFile = (dataDir: string, client: string) =>
   join(dataDir, "tokens", `${client}.token`);
 
