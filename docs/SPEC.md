@@ -818,17 +818,19 @@ subscription login, instructions, skills, plugins, MCP connections and hooks
 ([ADR-1021](adr/1021-profile-skill-plugins-and-subagents.md)). cab does not copy
 credentials, create a login link or force credential storage. Native extensions
 are trusted and may act outside cab tools; shell controls are not universal effect
-containment. A Claude turn does not pass the Agent SDK's `settingSources`, so Claude Code
-loads the service user's settings and any project or local settings for the task's
-workspace. The service user's MCP servers, plugins and hooks start in every Claude turn.
+containment. A Claude turn passes the Agent SDK `settingSources: ["user"]`, so Claude Code
+loads only the service user's settings: user settings, plugins, hooks, MCP servers,
+user `CLAUDE.md` and skills. Project and local settings, project skills and a workspace
+`CLAUDE.md` never load, because the turn can write its workspace and would otherwise plant
+what later turns load.
 `dontAsk` denies a call instead of prompting, but tools pre-approved by `allowedTools`,
 `settings.json` allow rules or a hook run as normal
 ([Agent SDK permissions](https://code.claude.com/docs/en/agent-sdk/permissions)). So
 neither `dontAsk` nor `allowedTools` bounds native extensions by itself. cab's own
 `PreToolUse` hook refuses every MCP tool but cab's own, and neither an allow rule in the
 service user's settings nor another hook can reverse that; a mod can (see the
-[connector tool list](#connector-tool-list)). Whether a workspace allow rule applies follows Claude Code's
-[workspace trust](https://code.claude.com/docs/en/permissions#project-allow-rules-and-workspace-trust).
+[connector tool list](#connector-tool-list)). Workspace trust does not decide any of this,
+since no workspace setting loads.
 The [connector tool list](#connector-tool-list) is cab's check on MCP tools, and
 cab-assistant's hook enforces it: besides file-tool paths, it refuses every MCP tool but
 cab's own. A skill's `SKILL.md` reaches the turn through the Skill tool. The
