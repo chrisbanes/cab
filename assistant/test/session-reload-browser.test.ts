@@ -755,3 +755,73 @@ test("Sign out is enabled again after a sign-out and a new sign-in, and works a 
     await page.getByLabel("Password").waitFor();
   }
 });
+
+test("unsent drafts survive a session that ended elsewhere, and an explicit Sign out forgets them all", async (t, browser) => {
+  const f = await createFixture(t);
+  const web = await f.startWeb();
+  const { thread } = (
+    await f.service.assistant.start(
+      { commandId: randomUUID(), text: "Watch supplier prices" },
+      f.service.access(),
+    )
+  ).response;
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  page.setDefaultTimeout(5000);
+  await signIn(page, web, "/threads/new");
+  const newThread = page.getByLabel("Message");
+  await newThread.fill("Book a table for Friday");
+  await page.goto(`${web.origin}/threads/${thread.id}`);
+  const followUp = page
+    .getByRole("region", { name: "Follow up" })
+    .getByLabel("Message");
+  await followUp.fill("Ask about the van");
+  await page.getByRole("link", { name: "Watch this thread" }).click();
+  const instruction = page.getByLabel("Instruction");
+  await instruction.fill("Check supplier prices");
+  const watchUrl = page.url();
+  // Each draft is read where it lives, from a fresh load of the tab.
+  const drafts = async () => {
+    await page.goto(`${web.origin}/threads/new`);
+    const first = await newThread.inputValue();
+    await page.goto(`${web.origin}/threads/${thread.id}`);
+    const second = await followUp.inputValue();
+    await page.goto(watchUrl);
+    return [first, second, await instruction.inputValue()];
+  };
+  const stored = () =>
+    page.evaluate(() =>
+      Object.keys(sessionStorage).filter(
+        (key) =>
+          key.startsWith("cab.assistant.thread-composer.v1") ||
+          key.startsWith("cab.assistant.watch-create.v1"),
+      ),
+    );
+  const signInAgain = async () => {
+    await page.getByLabel("Password").waitFor({ timeout: 15_000 });
+    await page.getByLabel("Password").fill(web.password);
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
+    await page.locator("main.page h1").waitFor();
+  };
+
+  // The session ends in another tab: this tab takes it as an expiry and keeps its drafts.
+  const other = await context.newPage();
+  other.setDefaultTimeout(5000);
+  await other.goto(`${web.origin}/today`);
+  await other.getByRole("button", { name: "Sign out" }).click();
+  await other.getByLabel("Password").waitFor();
+  // This tab's next call is refused.
+  await page.getByRole("link", { name: "Threads", exact: true }).click();
+  await signInAgain();
+  assert.deepEqual(await drafts(), [
+    "Book a table for Friday",
+    "Ask about the van",
+    "Check supplier prices",
+  ]);
+
+  // An explicit Sign out in this tab forgets every one of them.
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await signInAgain();
+  assert.deepEqual(await drafts(), ["", "", ""]);
+  assert.deepEqual(await stored(), []);
+});
