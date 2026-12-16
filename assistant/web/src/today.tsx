@@ -7,7 +7,6 @@ import {
   useRef,
   useState,
 } from "react";
-import { flushSync } from "react-dom";
 import {
   canSupplyCustomText,
   type Evidence,
@@ -443,11 +442,11 @@ export function DecisionCard({
     undo.cancel();
     card.current?.focus();
   };
-  // Focus returns to the card, never to the page, when the peek holding it goes; only once it
-  // has gone, so a tall inline peek never scrolls the page.
+  // Focus returns to the card, never to the page, when the peek holding it goes; without
+  // scrolling, so Today stays where it was.
   const closePeek = () => {
-    flushSync(() => onPeek?.(false));
-    card.current?.focus();
+    onPeek?.(false);
+    card.current?.focus({ preventScroll: true });
   };
   const peekId = `decision-${decision.id}-peek`;
   return (
@@ -679,6 +678,7 @@ export function DecisionCard({
         <ThreadPeek
           id={peekId}
           threadId={decision.threadId}
+          decisionId={decision.id}
           client={client}
           scope={session.csrfToken}
           onClose={closePeek}

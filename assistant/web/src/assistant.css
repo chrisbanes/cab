@@ -271,6 +271,7 @@
 
 .thread-peek-entry p {
   margin: 0;
+  overflow-wrap: anywhere;
 }
 
 /* The answer's undo window: its notice and Undo; outside the window the live region stays in the tree, hidden visually only. */

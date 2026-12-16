@@ -12,6 +12,7 @@ import {
   settledElsewhereNote,
   snoozeChoices,
   evidenceStatusLabels,
+  threadEntries,
   watchNote,
   webLink,
 } from "../web/src/decision-presentation.js";
@@ -117,6 +118,27 @@ test("a decision that replaces another says what was chosen there, or only that 
       lineageNote(decision({ follows: prior }), day),
       "Replaces an earlier decision",
     );
+});
+
+test("a thread's entries keep its messages in the read's order, a moved task's older ones included, with each decision before the first message after it", () => {
+  const message = (id: string, createdAt: number) => ({
+    id,
+    author: "agent" as const,
+    text: id,
+    createdAt,
+    taskId: "00000000-0000-4000-8000-000000000003",
+    runId: null,
+  });
+  const asked = (id: string, createdAt: number) => decision({ id, createdAt });
+  const entries = threadEntries(
+    // m3 came in with a moved task: older, yet after m2 in the thread.
+    [message("m1", 10), message("m2", 30), message("m3", 5), message("m4", 50)],
+    [asked("d1", 20), asked("d2", 40), asked("d3", 60)],
+  );
+  assert.deepEqual(
+    entries.map((e) => ("message" in e ? e.message.id : e.decision.id)),
+    ["m1", "d1", "m2", "m3", "d2", "m4", "d3"],
+  );
 });
 
 test("a decision a watch raised names the watch by its instruction's first line, shortened", () => {

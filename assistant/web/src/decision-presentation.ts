@@ -1,4 +1,7 @@
-import type { AssistantDecision } from "../../server/contracts.js";
+import type {
+  AssistantDecision,
+  AssistantMessage,
+} from "../../server/contracts.js";
 import type { Evidence, QuestionForm } from "../../server/questions.js";
 import { answerSummary } from "./question-response-state.js";
 
@@ -105,6 +108,31 @@ export function watchNote(
       ? instruction
       : `${characters.slice(0, 59).join("").trimEnd()}…`
   }`;
+}
+
+/**
+ * A thread's messages in the order its read gives them, which a moved task's older messages
+ * keep, with each decision placed before the first message sent after it was asked.
+ */
+export function threadEntries(
+  messages: readonly AssistantMessage[],
+  decisions: readonly AssistantDecision[],
+): ({ message: AssistantMessage } | { decision: AssistantDecision })[] {
+  const entries: (
+    | { message: AssistantMessage }
+    | { decision: AssistantDecision }
+  )[] = [];
+  let next = 0;
+  for (const message of messages) {
+    while (
+      next < decisions.length &&
+      decisions[next]!.createdAt < message.createdAt
+    )
+      entries.push({ decision: decisions[next++]! });
+    entries.push({ message });
+  }
+  for (const decision of decisions.slice(next)) entries.push({ decision });
+  return entries;
 }
 
 /**

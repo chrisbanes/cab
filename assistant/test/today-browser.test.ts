@@ -1098,7 +1098,7 @@ for (const { name, width } of [
       await peek
         .getByRole("link", { name: "Open full thread" })
         .getAttribute("href"),
-      `/threads/${threadOf(f)}`,
+      `/threads/${threadOf(f)}?decision=${train}`,
     );
     // Escape from the button closes it and returns to the card that opened it.
     await page.keyboard.press("Escape");

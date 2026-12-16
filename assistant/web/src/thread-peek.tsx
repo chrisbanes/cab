@@ -2,7 +2,7 @@ import { useCallback } from "react";
 import type { AssistantThreadResponse } from "../../server/contracts.js";
 import type { AssistantClient } from "./assistant-api.js";
 import { Button, ResourceStatus } from "./components.js";
-import { statusLabels } from "./decision-presentation.js";
+import { statusLabels, threadEntries } from "./decision-presentation.js";
 import { answerSummary } from "./question-response-state.js";
 import { useResource } from "./resource.js";
 
@@ -17,12 +17,15 @@ const shownEntries = 20;
 export function ThreadPeek({
   id,
   threadId,
+  decisionId,
   client,
   scope,
   onClose,
 }: {
   id: string;
   threadId: string;
+  /** The decision the peek opened from; the full thread opens on it. */
+  decisionId: string;
   client: AssistantClient;
   /** The session's token: a new session reads again. */
   scope: string;
@@ -37,18 +40,8 @@ export function ThreadPeek({
     loader,
   );
   const thread = state.data?.thread;
-  // Stable sort: a message and a decision of the same moment keep the message first.
   const entries = thread
-    ? [
-        ...thread.messages.map((message) => ({
-          at: message.createdAt,
-          message,
-        })),
-        ...thread.decisions.map((decision) => ({
-          at: decision.createdAt,
-          decision,
-        })),
-      ].sort((a, b) => a.at - b.at)
+    ? threadEntries(thread.messages, thread.decisions)
     : [];
   const shown = entries.slice(-shownEntries);
   const headingId = `${id}-heading`;
@@ -116,7 +109,7 @@ export function ThreadPeek({
           </ol>
         </>
       )}
-      <a className="body" href={`/threads/${threadId}`}>
+      <a className="body" href={`/threads/${threadId}?decision=${decisionId}`}>
         Open full thread
       </a>
     </section>
