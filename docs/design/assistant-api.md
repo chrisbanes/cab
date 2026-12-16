@@ -49,8 +49,8 @@ and `/api/logout`.
 | `POST /threads/{threadId}/archive` | `{commandId}` | `200` with the thread |
 | `POST /threads/{threadId}/restore` | `{commandId}` | `200` with the thread |
 | `POST /threads/{threadId}/snooze` | `{commandId, until}` | `200` with the thread |
-| `GET /push/key` | no query | `200` with `{apiVersion: 1, publicKey}` |
-| `POST /push/subscriptions` | `{endpoint, keys: {p256dh, auth}}` | `200` with `{apiVersion: 1, subscription: {active}}`: `false` for a revoked endpoint |
+| `GET /push/key` | no query | `200` with `{apiVersion: 1, publicKey}`: `null` while `attention.vapidSubject` is unset |
+| `POST /push/subscriptions` | `{endpoint, keys: {p256dh, auth}}` | `200` with `{apiVersion: 1, subscription: {active}}`: `false` for a revoked endpoint; `409 conflict` while `attention.vapidSubject` is unset |
 | `POST /push/subscriptions/revoke` | `{endpoint}` | `200` with `{apiVersion: 1, subscription: {active: false}}` |
 | `POST /push/subscriptions/status` | `{endpoint}` | `200` with `{apiVersion: 1, subscription: {active}}` |
 | `POST /looks` | `{commandId, page, alert}` | `200` with `{apiVersion: 1, lookId}`, the same on a replay |
@@ -533,7 +533,16 @@ is recorded, so a later subscription still gets the alert. A send that fails is 
 a `404` or `410` from the push service revokes that subscription, unless it was renewed with
 new keys since the send.
 
-Each alert is Web Push with an RFC 8291 encrypted payload and RFC 8292 VAPID authorization.
+Each alert is Web Push with an RFC 8291 encrypted payload and RFC 8292 VAPID authorization,
+whose JWT `sub` is `config.json`'s `attention.vapidSubject`, the contact push services see. It is
+a `mailto:` address (one dot-atom local part, no query) or an `https:` URL without credentials or
+fragment, with no whitespace or control characters, on a host name that has a dot and is not
+`localhost`, `*.localhost`, `*.invalid` or an IP address. An invalid one stops the service
+starting, naming the field. It is read on every use, so adding or changing it applies without a
+restart. While it is unset push is unconfigured: the service runs as usual, but evaluating risk
+sends nothing and records no alert, so a risk still open once it is set alerts then;
+`GET /push/key` answers `publicKey: null` without creating a key; subscribing is refused
+`409 conflict`, storing nothing; revoke and status work as usual.
 The payload holds only a fixed title and the same-origin link
 `/threads/{threadId}?decision={decisionId}`: never a title, question or answer. Opening the
 link signs in if needed, shows the thread with that decision marked and its current state, and
@@ -1439,9 +1448,11 @@ between Decisions and Snoozed keeps Retry and Discard with it.
 
 Push requests carry no `commandId`: each sets or reads the state of one endpoint, and
 revocation is permanent for it, so repeating one is safe and a late one cannot undo a later
-opt-in. The web app remembers nothing about alerts. It reads their state, on load and after
-each action, from the browser's subscription and cab's status for its endpoint, and loading
-changes nothing. Alerts show on only when cab reports that endpoint active; a subscription cab
+opt-in. The web app remembers nothing about alerts. On load it first reads the push key: while
+push is unconfigured it offers no way to turn alerts on, never asks for notification permission,
+and says alerts need `attention.vapidSubject` set in `config.json` to a `mailto:` or `https:`
+URI. Otherwise it reads their state, on load and after each action, from the browser's
+subscription and cab's status for its endpoint, and loading changes nothing. Alerts show on only when cab reports that endpoint active; a subscription cab
 sends nothing to shows off, saying alerts stopped; and when either read fails the page says it
 couldn't check. Turning alerts off revokes the endpoint and only then unsubscribes the browser,
 and only if it still holds that endpoint. A subscription not confirmed active, including one
@@ -1480,7 +1491,7 @@ Errors use the body `{error: {code, message, fieldPaths?}}`.
 | 403 | `forbidden` | A bearer credential on a push or Settings route; a browser session on `POST /decisions` or `GET /decisions/{decisionId}` |
 | 404 | `not-found` | An unknown thread, decision, watch, occurrence, link or credential, a next step not in the thread it is chosen in, a task not in the thread it is moved from, or a context link or watch to an unknown thread; a watch thread-link command naming no kept link of its home thread |
 | 405 | `method-not-allowed` | Another method on a known path |
-| 409 | `conflict` | A `commandId` reused with a different request; a decision that changed since `expectedRevision` or is no longer open; a `request` link with no open task, or meant for a task it would no longer bind to; snoozing a decision that is not open; a 21st active push subscription; a watch edit or removal at a stale `revision` or on a removed watch; cancelling an occurrence no longer pending; linking a removed watch, or revoking or restoring a thread link for one; revoking for a watch a kept link the thread already revoked; choosing a next step that is no longer live; moving a task at a stale `revision`, with a run queued or running, or that is a watch occurrence's or an outside task; an outside decision's `commandId` already used by another credential |
+| 409 | `conflict` | A `commandId` reused with a different request; a decision that changed since `expectedRevision` or is no longer open; a `request` link with no open task, or meant for a task it would no longer bind to; snoozing a decision that is not open; a 21st active push subscription, or any subscribe while `attention.vapidSubject` is unset; a watch edit or removal at a stale `revision` or on a removed watch; cancelling an occurrence no longer pending; linking a removed watch, or revoking or restoring a thread link for one; revoking for a watch a kept link the thread already revoked; choosing a next step that is no longer live; moving a task at a stale `revision`, with a run queued or running, or that is a watch occurrence's or an outside task; an outside decision's `commandId` already used by another credential |
 | 409 | `config-invalid` | A Settings check-in read or write while `config.json` is unreadable or invalid |
 | 413 | `body-too-large` | A body over 64 KiB; for `POST /decisions/{decisionId}/answer`, over the structured-answer allowance (256 KiB of answers plus the command fields); for `POST /decisions`, over 320 KiB (the 256 KiB question payload plus 64 KiB); for `POST /watch-files/preview` and `POST /watch-files/import`, over 6 × 64 KiB plus 64 KiB, so a 64 KiB file fits with every character JSON-escaped (a file over 64 KiB is refused by the parser, naming the limit) |
 | 415 | `unsupported-media` | A body that is not JSON |

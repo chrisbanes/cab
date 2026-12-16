@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { access, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type TestContext, test } from "node:test";
@@ -12,6 +12,7 @@ import {
   assistantPushSubscriptionResponseSchema,
   assistantThreadResponseSchema,
   assistantTodayResponseSchema,
+  vapidSubjectSchema,
 } from "../server/contracts.js";
 import { type Config, AssistantService } from "../server/service.js";
 import {
@@ -27,11 +28,15 @@ const minute = 60_000;
 const hour = 60 * minute;
 const start = Date.parse("2026-12-14T09:00:00Z");
 const iso = (at: number) => new Date(at).toISOString();
+const vapidSubject = "mailto:operator@example.com";
 
 /** A signed-in client on a service whose clock and push service the test controls. */
 async function setup(
   t: TestContext,
-  config: Config = { agent: { runtime: "claude" } },
+  config: Config = {
+    agent: { runtime: "claude" },
+    attention: { vapidSubject },
+  },
 ) {
   let now = start;
   const push = recordingPush();
@@ -363,7 +368,7 @@ test("only the endangered decision breaks through its thread's snooze, and only 
 test("a decision is at risk once the next check reaches its deadline less its preparation time", async (t) => {
   const s = await setup(t, {
     agent: { runtime: "claude" },
-    attention: { checkIntervalMinutes: 60 },
+    attention: { checkIntervalMinutes: 60, vapidSubject },
   });
   await s.subscribe();
   // Deadline in 3h with 90 minutes to prepare: act by +90m; the next check is at +60m.
@@ -544,6 +549,156 @@ test("a risk found with no subscription is alerted once one is added", async (t)
   await s.subscribe();
   await s.evaluate();
   assert.deepEqual(s.alerted(), [id]);
+});
+
+/** The `sub` claim of an alert's VAPID JWT. */
+const subjectOf = (authorization = "") =>
+  (
+    JSON.parse(
+      Buffer.from(
+        /^vapid t=[\w-]+\.([\w-]+)\./.exec(authorization)?.[1] ?? "",
+        "base64url",
+      ).toString(),
+    ) as { sub: string }
+  ).sub;
+
+test("without attention.vapidSubject the service runs but alerts nothing, records no alert, refuses subscribing and still revokes", async (t) => {
+  const s = await setup(t, { agent: { runtime: "claude" } });
+  assert.deepEqual(await (await s.client.get(`${api}/push/key`)).json(), {
+    apiVersion: 1,
+    publicKey: null,
+  });
+  await assert.rejects(access(join(s.f.dataDir, "push-vapid.json")));
+  // A browser subscribed while it was set; then it is removed.
+  await s.f.configure({
+    agent: { runtime: "claude" },
+    attention: { vapidSubject },
+  });
+  const earlier = await s.subscribe();
+  await s.f.configure({ agent: { runtime: "claude" } });
+
+  const {
+    turn,
+    ids: [id = ""],
+  } = await s.asked([
+    { question: "Which train should I take?", deadline: iso(start + hour) },
+  ]);
+  s.f.runtime.reply(turn, "One choice before I book.");
+  await s.evaluate();
+  assert.deepEqual(s.alerted(), []);
+  assert.deepEqual(s.f.db.prepare("SELECT * FROM alerts").all(), []);
+  assert.equal((await s.today()).decisions[0]?.id, id);
+
+  const refused = s.push.subscription();
+  const response = await s.client.post(`${api}/push/subscriptions`, refused);
+  assert.equal(response.status, 409);
+  assert.equal((await response.json()).error.code, "conflict");
+  assert.equal(await s.active(refused.endpoint), false);
+  assert.deepEqual(
+    s.f.db
+      .prepare(
+        "SELECT endpoint FROM push_subscriptions WHERE revokedAt IS NULL",
+      )
+      .all()
+      .map((row) => row.endpoint),
+    [earlier],
+  );
+
+  const revoke = await s.client.post(`${api}/push/subscriptions/revoke`, {
+    endpoint: earlier,
+  });
+  assert.equal(revoke.status, 200);
+  assert.equal(await s.active(earlier), false);
+});
+
+test("setting attention.vapidSubject without a restart lets a browser subscribe, alerts a risk found before, and signs each alert with the current subject", async (t) => {
+  const s = await setup(t, { agent: { runtime: "claude" } });
+  const {
+    ids: [first = ""],
+  } = await s.asked([
+    { question: "Which train should I take?", deadline: iso(start + hour) },
+  ]);
+  await s.evaluate();
+
+  await s.f.configure({
+    agent: { runtime: "claude" },
+    attention: { vapidSubject },
+  });
+  const { publicKey } = (await (
+    await s.client.get(`${api}/push/key`)
+  ).json()) as { publicKey: string };
+  assert.match(publicKey, /^[\w-]{87}$/);
+  await s.subscribe();
+  await s.evaluate();
+  assert.deepEqual(s.alerted(), [first]);
+  assert.equal(subjectOf(s.push.sent[0]?.headers.authorization), vapidSubject);
+
+  const changed = "https://example.com/contact";
+  await s.f.configure({
+    agent: { runtime: "claude" },
+    attention: { vapidSubject: changed },
+  });
+  const {
+    ids: [second = ""],
+  } = await s.asked(
+    [{ question: "Which hotel?", deadline: iso(start + hour) }],
+    "Plan the hotel",
+  );
+  await s.evaluate();
+  assert.deepEqual(s.alerted(), [first, second]);
+  assert.equal(subjectOf(s.push.sent[1]?.headers.authorization), changed);
+});
+
+test("attention.vapidSubject is a mailto: address or https: URL on a public host name", () => {
+  for (const subject of [
+    "mailto:ops@example.com",
+    "mailto:first.last+cab@mail.example.co.uk",
+    "https://example.com/contact",
+    "https://example.com:8443/contact?team=ops",
+  ])
+    assert.equal(vapidSubjectSchema.safeParse(subject).success, true, subject);
+  for (const subject of [
+    "",
+    "ops@example.com",
+    "http://example.com",
+    "mailto:operator@cab.invalid",
+    "https://a.invalid",
+    "mailto:x@localhost",
+    "https://localhost",
+    "https://foo.localhost",
+    "mailto:x@127.0.0.1",
+    "mailto:x@[::1]",
+    "https://[::1]",
+    "https://1.2.3.4",
+    "https://0x7f.0x1",
+    "https://u:p@example.com",
+    "https://u@example.com",
+    "https://example.com/#x",
+    "https://example.com/#",
+    "mailto:a@example.com,b@example.com",
+    "mailto:a@example.com?subject=hi",
+    "mailto:a%40b@example.com",
+    "mailto:a b@example.com",
+    "mailto:ops@example.com\n",
+    "https://example.com/\u0000",
+    " https://example.com",
+  ])
+    assert.equal(vapidSubjectSchema.safeParse(subject).success, false, subject);
+});
+
+test("an invalid attention.vapidSubject stops the service starting, naming the field", async (t) => {
+  const dataDir = await mkdtemp(join(tmpdir(), "cab-vapid-subject-"));
+  t.after(() => rm(dataDir, { recursive: true, force: true }));
+  await writeFile(
+    join(dataDir, "config.json"),
+    JSON.stringify({
+      attention: { vapidSubject: "mailto:operator@cab.invalid" },
+    }),
+  );
+  await assert.rejects(AssistantService.open({ dataDir }), {
+    message:
+      'config.json attention.vapidSubject: "mailto:operator@cab.invalid" is not a mailto: or https: contact URI',
+  });
 });
 
 test("a decision without a deadline never alerts, and one past its deadline stays open", async (t) => {
@@ -989,7 +1144,10 @@ test("Today lists decisions asked in the same millisecond in the order they were
 const london = (checkIns: Record<string, unknown>) =>
   ({
     agent: { runtime: "claude" },
-    attention: { checkIns: { timeZone: "Europe/London", ...checkIns } },
+    attention: {
+      checkIns: { timeZone: "Europe/London", ...checkIns },
+      vapidSubject,
+    },
   }) as Config;
 const weekdays = ["08:30", "13:00", "17:30"];
 const at = (utc: string) => Date.parse(utc);
@@ -1116,7 +1274,7 @@ test("an at-risk decision alerts once as evaluations and check-ins pass, and aga
 test("check-in times default to the system's time zone", async (t) => {
   const s = await setup(t, {
     agent: { runtime: "claude" },
-    attention: { checkIns: { weekdays: ["12:00"] } },
+    attention: { checkIns: { weekdays: ["12:00"] }, vapidSubject },
   });
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const clock = new Intl.DateTimeFormat("en-US", {

@@ -188,7 +188,15 @@ test("a decision is snoozed and woken in Today, and its thread's snooze hides it
  */
 async function alertsPage(t: TestContext, browser: Browser) {
   const push = recordingPush();
-  const f = await createFixture(t, undefined, undefined, push.transport);
+  const f = await createFixture(
+    t,
+    {
+      agent: { runtime: "claude" },
+      attention: { vapidSubject: "mailto:operator@example.com" },
+    },
+    undefined,
+    push.transport,
+  );
   const web = await f.startWeb();
   const minted = Array.from({ length: 4 }, () => push.subscription());
   const context = await browser.newContext();
