@@ -42,10 +42,12 @@ supervisor, or as a `systemd --user` service
    `--model` sets `agent.model`. Just before writing, init reads `config.json` again and
    applies only its own changes, so an edit made while it asked is kept.
 3. **Check-in times.** Asks for the weekday times you check cab, comma-separated `HH:MM`
-   on a 24-hour clock, in this machine's time zone. Enter takes 08:30, 13:00, 17:30, and
+   on a 24-hour clock, in the zone saved in `attention.checkIns.timeZone`, or this machine's
+   zone when none is saved; init never changes a saved zone, so change it on the Settings
+   page. Enter takes 08:30, 13:00, 17:30, and
    `skip` sets none, so cab keeps using `attention.checkIntervalMinutes`. The times go to
-   `attention.checkIns.weekdays` with the zone as `timeZone`; when the machine's zone has no
-   IANA name, `timeZone` is left out and `serve` uses the system zone. An existing `weekends`
+   `attention.checkIns.weekdays` with that zone as `timeZone`; when none is saved and the
+   machine's zone has no IANA name, `timeZone` is left out and `serve` uses the system zone. An existing `weekends`
    list is kept; without one, weekends use the weekday times. Other `attention` keys are
    kept. With check-ins already set, the prompt shows them: Enter keeps them unchanged and
    `none` removes them. An invalid answer is explained and asked again, up to three times,

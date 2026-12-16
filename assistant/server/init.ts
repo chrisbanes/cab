@@ -521,13 +521,15 @@ async function init(
     const attention: Record<string, unknown> = {
       ...(base.attention as object | undefined),
     };
-    if (weekdays)
+    // A saved zone is changed only in Settings; the host zone fills in when none is saved.
+    if (weekdays) {
+      const saved = attention.checkIns as { timeZone?: string } | undefined;
       attention.checkIns = {
-        ...(attention.checkIns as object | undefined),
+        ...saved,
         weekdays,
-        timeZone: zone,
+        timeZone: saved?.timeZone ?? zone,
       };
-    else delete attention.checkIns;
+    } else delete attention.checkIns;
     if (Object.keys(attention).length) next.attention = attention;
     else delete next.attention;
     return next;
@@ -561,7 +563,7 @@ async function init(
       `${fresh.problem}\nFix it, then run init again; it was not changed.`,
     );
   const config = withChanges(fresh.config);
-  configSchema.parse(config);
+  const writtenZone = configSchema.parse(config).attention?.checkIns?.timeZone;
   if (JSON.stringify(config) === JSON.stringify(fresh.config) && fresh.exists)
     out(`config.json already names ${agent.runtime}.`);
   else {
@@ -572,7 +574,7 @@ async function init(
   }
   if (weekdays)
     out(
-      `Check-ins: weekdays ${weekdays.join(", ")} in ${zone ?? "the system time zone (this host's zone has no IANA name)"}.`,
+      `Check-ins: weekdays ${weekdays.join(", ")} in ${writtenZone ?? "the system time zone (this host's zone has no IANA name)"}.`,
     );
   else if (weekdays === null && existingCheckIns)
     out("Removed check-ins; cab uses the check interval.");
