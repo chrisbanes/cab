@@ -1,0 +1,293 @@
+import assert from "node:assert/strict";
+import { readdir, readFile, stat, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { type TestContext, test } from "node:test";
+import { writeAtomic } from "../server/config-file.js";
+import {
+  apiErrorSchema,
+  assistantCheckInSettingsSchema,
+  assistantCredentialIssueResponseSchema,
+  assistantCredentialListResponseSchema,
+  assistantCredentialResponseSchema,
+  assistantTodayResponseSchema,
+} from "../server/contracts.js";
+import { configSchema, readConfig } from "../server/service.js";
+import { createFixture, sessionClient } from "./fixtures.js";
+
+const api = "/api/assistant/v1";
+const secret = "never-shown-secret-value";
+const config = {
+  agent: { runtime: "claude" as const },
+  secrets: { API_KEY: secret },
+  network: { allowedDomains: ["example.com"] },
+  attention: { checkIntervalMinutes: 60 },
+};
+
+async function setup(t: TestContext) {
+  const f = await createFixture(t, config);
+  const web = await f.startWeb();
+  const client = await sessionClient(web);
+  const file = join(f.dataDir, "config.json");
+  return {
+    f,
+    web,
+    client,
+    file,
+    raw: () => readFile(file, "utf8"),
+    async checkIns() {
+      const response = await client.get(`${api}/settings/check-ins`);
+      const text = await response.text();
+      assert.equal(response.status, 200, text);
+      return {
+        text,
+        ...assistantCheckInSettingsSchema.parse(JSON.parse(text)),
+      };
+    },
+    async nextCheckInAt() {
+      const response = await client.get(`${api}/today`);
+      return assistantTodayResponseSchema.parse(await response.json())
+        .nextCheckInAt;
+    },
+  };
+}
+
+const code = async (response: Response) =>
+  apiErrorSchema.parse(await response.json()).error.code;
+
+test("check-ins round-trip through config.json, keeping every other key, and apply without a restart", async (t) => {
+  const s = await setup(t);
+  const empty = await s.checkIns();
+  assert.equal(empty.checkIns, null);
+  assert.ok(empty.systemTimeZone);
+  // Only check-ins are returned: no secret, agent, network or interval.
+  for (const hidden of [secret, "secrets", "agent", "allowedDomains", "60"])
+    assert.ok(!empty.text.includes(hidden), hidden);
+  assert.equal(await s.nextCheckInAt(), null);
+
+  const checkIns = {
+    weekdays: ["09:00", "17:30"],
+    weekends: [],
+    timeZone: "Europe/London",
+  };
+  const saved = await s.client.post(`${api}/settings/check-ins`, { checkIns });
+  assert.equal(saved.status, 200);
+  assert.deepEqual(
+    assistantCheckInSettingsSchema.parse(await saved.json()).checkIns,
+    checkIns,
+  );
+  assert.deepEqual((await s.checkIns()).checkIns, checkIns);
+  // What the CLI and the service read: valid, the same check-ins, every other key kept.
+  const written = JSON.parse(await s.raw());
+  assert.deepEqual(configSchema.parse(written), written);
+  assert.deepEqual(readConfig(s.f.dataDir), {
+    ...config,
+    attention: { checkIntervalMinutes: 60, checkIns },
+  });
+  assert.equal((await stat(s.file)).mode & 0o777, 0o600);
+  // Today measures against the new check-ins at once.
+  assert.notEqual(await s.nextCheckInAt(), null);
+
+  const cleared = await s.client.post(`${api}/settings/check-ins`, {
+    checkIns: null,
+  });
+  assert.equal(cleared.status, 200);
+  assert.deepEqual(readConfig(s.f.dataDir), config);
+  assert.equal(await s.nextCheckInAt(), null);
+  assert.deepEqual(
+    await readdir(s.f.dataDir).then((n) => n.filter((x) => x.endsWith(".tmp"))),
+    [],
+  );
+});
+
+test("clearing check-ins drops an attention left empty", async (t) => {
+  const s = await setup(t);
+  await s.f.configure({ agent: { runtime: "claude" } });
+  await s.client.post(`${api}/settings/check-ins`, {
+    checkIns: { weekdays: ["09:00"] },
+  });
+  await s.client.post(`${api}/settings/check-ins`, { checkIns: null });
+  assert.deepEqual(JSON.parse(await s.raw()), { agent: { runtime: "claude" } });
+});
+
+test("invalid check-ins are refused, naming the field, and config.json is unchanged", async (t) => {
+  const s = await setup(t);
+  const before = await s.raw();
+  for (const checkIns of [
+    { weekdays: ["25:00"] },
+    { weekdays: [] },
+    { weekdays: ["09:00", "09:00"] },
+    { weekdays: ["09:00"], timeZone: "Mars/Base" },
+    { weekdays: ["09:00"], other: true },
+  ]) {
+    const response = await s.client.post(`${api}/settings/check-ins`, {
+      checkIns,
+    });
+    assert.equal(response.status, 400, JSON.stringify(checkIns));
+    const { error } = apiErrorSchema.parse(await response.json());
+    assert.equal(error.code, "invalid-input");
+    assert.ok(
+      error.fieldPaths?.some((p) => p.startsWith("checkIns")),
+      JSON.stringify(error),
+    );
+  }
+  assert.equal(await s.raw(), before);
+});
+
+test("an unreadable or invalid config.json refuses check-in reads and writes and is left as it was", async (t) => {
+  const s = await setup(t);
+  for (const text of ["{not json", JSON.stringify({ unknownKey: 1 })]) {
+    await writeFile(s.file, text);
+    const read = await s.client.get(`${api}/settings/check-ins`);
+    assert.equal(read.status, 409);
+    assert.equal(await code(read), "config-invalid");
+    const write = await s.client.post(`${api}/settings/check-ins`, {
+      checkIns: { weekdays: ["09:00"] },
+    });
+    assert.equal(write.status, 409);
+    assert.equal(await code(write), "config-invalid");
+    assert.equal(await s.raw(), text);
+  }
+});
+
+test("credentials are issued with their token once, listed without it, and revoked", async (t) => {
+  const s = await setup(t);
+  const issue = async (scope: "read" | "read-write", name: string) => {
+    const response = await s.client.post(`${api}/credentials`, {
+      name,
+      scope,
+    });
+    assert.equal(response.status, 201);
+    return assistantCredentialIssueResponseSchema.parse(await response.json());
+  };
+  const writer = await issue("read-write", "Claude Code");
+  const tokenFile = join(
+    s.f.dataDir,
+    "tokens",
+    `${writer.credential.id}.token`,
+  );
+  assert.equal(writer.setup?.tokenFile, tokenFile);
+  assert.ok(writer.setup?.claude.startsWith("claude mcp add"));
+  assert.ok(writer.setup?.claude.includes(`--url ${s.web.origin}`));
+  assert.ok(writer.setup?.codex.includes(JSON.stringify(tokenFile)));
+  // The service saves no token file: the operator does, from the page.
+  await assert.rejects(stat(tokenFile), { code: "ENOENT" });
+  const reader = await issue("read", "Phone");
+  assert.equal(reader.setup, undefined);
+
+  const listed = await s.client.get(`${api}/credentials`);
+  const text = await listed.text();
+  const { credentials } = assistantCredentialListResponseSchema.parse(
+    JSON.parse(text),
+  );
+  assert.deepEqual(
+    credentials.map((c) => [c.name, c.scope, c.state]),
+    [
+      ["Claude Code", "read-write", "active"],
+      ["Phone", "read", "active"],
+    ],
+  );
+  for (const token of [writer.token, reader.token]) {
+    assert.ok(!text.includes(token.split("_").at(-1) ?? token));
+  }
+  assert.ok(!text.includes("verifier"));
+
+  const bearerToday = () =>
+    fetch(`${s.web.origin}${api}/today`, {
+      headers: { authorization: `Bearer ${writer.token}` },
+    });
+  assert.equal((await bearerToday()).status, 200);
+  const revoked = await s.client.post(
+    `${api}/credentials/${writer.credential.id}/revoke`,
+    {},
+  );
+  assert.equal(revoked.status, 200);
+  const { credential } = assistantCredentialResponseSchema.parse(
+    await revoked.json(),
+  );
+  assert.equal(credential.state, "revoked");
+  assert.equal((await bearerToday()).status, 401);
+  const unknown = await s.client.post(
+    `${api}/credentials/00000000-0000-4000-8000-000000000000/revoke`,
+    {},
+  );
+  assert.equal(unknown.status, 404);
+  assert.equal(await code(unknown), "not-found");
+});
+
+test("settings and credentials serve a signed-in browser only, with its Origin and CSRF token", async (t) => {
+  const s = await setup(t);
+  const before = await s.raw();
+  const { credential } = s.f.service.credentials.issue({
+    name: "existing",
+    scope: "read",
+  });
+  const routes: [string, string, unknown?][] = [
+    ["GET", "/settings/check-ins"],
+    ["POST", "/settings/check-ins", { checkIns: { weekdays: ["09:00"] } }],
+    ["GET", "/credentials"],
+    ["POST", "/credentials", { name: "minted", scope: "read-write" }],
+    ["POST", `/credentials/${credential.id}/revoke`, {}],
+  ];
+  const send = (
+    method: string,
+    path: string,
+    body: unknown,
+    headers: Record<string, string>,
+  ) =>
+    fetch(`${s.web.origin}${api}${path}`, {
+      method,
+      headers: {
+        ...(body === undefined ? {} : { "content-type": "application/json" }),
+        ...headers,
+      },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+  for (const scope of ["read", "read-write"] as const) {
+    const { token } = s.f.service.credentials.issue({ name: scope, scope });
+    for (const [method, path, body] of routes) {
+      const response = await send(method, path, body, {
+        authorization: `Bearer ${token}`,
+      });
+      assert.equal(response.status, 403, `${scope} ${method} ${path}`);
+      assert.equal(await code(response), "forbidden");
+    }
+  }
+  for (const [method, path, body] of routes) {
+    const signedOut = await send(method, path, body, {});
+    assert.equal(signedOut.status, 401, `signed out ${method} ${path}`);
+    if (method !== "POST") continue;
+    for (const headers of [
+      { "x-csrf-token": "x".repeat(43) },
+      { origin: "http://evil.example" },
+    ]) {
+      const response = await s.client.post(`${api}${path}`, body, headers);
+      assert.equal(response.status, 403, `${JSON.stringify(headers)} ${path}`);
+    }
+  }
+  // Nothing was minted, revoked or written.
+  assert.deepEqual(
+    s.f.service.credentials.list().map((c) => [c.name, c.state]),
+    [
+      ["existing", "active"],
+      ["read", "active"],
+      ["read-write", "active"],
+    ],
+  );
+  assert.equal(await s.raw(), before);
+});
+
+test("the shared config writer replaces a file atomically as mode 0600", async (t) => {
+  const f = await createFixture(t);
+  const file = join(f.dataDir, "written.json");
+  await writeFile(file, "old", { mode: 0o644 });
+  await writeAtomic(file, "new\n");
+  assert.equal(await readFile(file, "utf8"), "new\n");
+  assert.equal((await stat(file)).mode & 0o777, 0o600);
+  // Without replace, an existing file is kept and the write refused.
+  await assert.rejects(writeAtomic(file, "other", false), { code: "EEXIST" });
+  assert.equal(await readFile(file, "utf8"), "new\n");
+  assert.deepEqual(
+    (await readdir(f.dataDir)).filter((name) => name.endsWith(".tmp")),
+    [],
+  );
+});

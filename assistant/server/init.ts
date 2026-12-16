@@ -1,18 +1,11 @@
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import {
-  link,
-  mkdir,
-  open,
-  readFile,
-  rename,
-  rm,
-  stat,
-} from "node:fs/promises";
+import { mkdir, readFile, rename, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { renderUnicodeCompact } from "uqr";
 import { PasswordAuth } from "./auth.js";
+import { writeAtomic } from "./config-file.js";
 import { CredentialStore } from "./credentials.js";
 import type { Database } from "./db.js";
 import { resolveOnPath } from "./executable.js";
@@ -300,28 +293,6 @@ async function readConfig(file: string): Promise<ConfigRead> {
     config: json as Record<string, unknown> & { agent?: Agent },
     exists: true,
   };
-}
-
-/** Writes `text` to `file` as mode 0600 through a temporary file in the same directory; with `replace` false, an existing `file` is an EEXIST error. */
-async function writeAtomic(
-  file: string,
-  text: string,
-  replace = true,
-): Promise<void> {
-  const temp = `${file}.${randomBytes(6).toString("hex")}.tmp`;
-  try {
-    const handle = await open(temp, "wx", 0o600);
-    try {
-      await handle.writeFile(text);
-      await handle.sync();
-    } finally {
-      await handle.close();
-    }
-    await (replace ? rename : link)(temp, file);
-  } finally {
-    // Best effort: once the file is in place, a leftover temp name must not fail the write.
-    await rm(temp, { force: true }).catch(() => {});
-  }
 }
 
 /** The tailscale DNS name when it is installed and signed in. */
