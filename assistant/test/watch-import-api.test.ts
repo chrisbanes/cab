@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { type TestContext, test } from "node:test";
 import {
   apiErrorSchema,
@@ -83,9 +85,38 @@ test("a preview shows what the parser reads and writes nothing", async (t) => {
         instruction: "Check the release status.",
         requires: ["gh"],
       },
+      missingDomains: [],
     },
   );
   assert.deepEqual(counts(), before);
+});
+
+test("a preview names the file's domains config.json does not allow, and importing leaves config.json alone", async (t) => {
+  const { f, post } = await setup(t);
+  await f.configure({
+    agent: { runtime: "claude" },
+    network: { allowedDomains: ["github.com"] },
+  });
+  const config = await readFile(join(f.dataDir, "config.json"), "utf8");
+  const needing = file.replace(
+    "requires: [gh]",
+    "requires: [gh]\nallowedDomains: [api.github.com, github.com]",
+  );
+  const body = assistantWatchFilePreviewResponseSchema.parse(
+    await (await post("/watch-files/preview", { file: needing })).json(),
+  );
+  assert.ok("watchFile" in body);
+  assert.deepEqual(body.watchFile.allowedDomains, [
+    "api.github.com",
+    "github.com",
+  ]);
+  assert.deepEqual(body.missingDomains, ["api.github.com"]);
+  const imported = await post("/watch-files/import", {
+    commandId: randomUUID(),
+    file: needing,
+  });
+  assert.equal(imported.status, 201);
+  assert.equal(await readFile(join(f.dataDir, "config.json"), "utf8"), config);
 });
 
 test("a preview refusal names the field", async (t) => {

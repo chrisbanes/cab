@@ -617,6 +617,76 @@ test("init imports a real bundled starter paused", async (t) => {
   assert.match(unknown.stderr, /pr-review-nudge/);
 });
 
+test("init adds a starter's domains to config.json only when the operator says yes", async (t) => {
+  const path = await fakes(t, { claude: "in" });
+  const config = `${JSON.stringify(
+    {
+      agent: { runtime: "claude" },
+      secrets: { TOKEN: "x" },
+      network: { allowedDomains: ["github.com"] },
+    },
+    null,
+    2,
+  )}\n`;
+  const start = async () => {
+    const dataDir = join(await temp(t), "data");
+    await mkdir(dataDir, { recursive: true });
+    await writeFile(join(dataDir, "config.json"), config, { mode: 0o600 });
+    return dataDir;
+  };
+  const interactive = async (answer: string) => {
+    const dataDir = await start();
+    const input = terminal();
+    input.write(`pa55word\rpa55word\r${answer}\r`);
+    const run = await inProcess(t, path, {
+      dataDir,
+      interactive: true,
+      input,
+      starter: "pr-review-nudge",
+      platform: "linux",
+    });
+    assert.equal(run.code, 0, run.stderr);
+    assert.match(
+      run.stdout,
+      /Add api\.github\.com to config\.json's network\.allowedDomains/,
+    );
+    return { dataDir, run };
+  };
+
+  const yes = await interactive("y");
+  assert.match(
+    yes.run.stdout,
+    /^Added api\.github\.com to config\.json's network\.allowedDomains\.$/m,
+  );
+  assert.deepEqual(await configOf(yes.dataDir), {
+    agent: { runtime: "claude" },
+    secrets: { TOKEN: "x" },
+    network: { allowedDomains: ["github.com", "api.github.com"] },
+  });
+  assert.equal(
+    (await stat(join(yes.dataDir, "config.json"))).mode & 0o777,
+    0o600,
+  );
+
+  // The default answer is no.
+  const no = await interactive("");
+  assert.match(
+    no.run.stdout,
+    /Runs need api\.github\.com, which config\.json does not allow yet/,
+  );
+  assert.equal(await readFile(join(no.dataDir, "config.json"), "utf8"), config);
+
+  const dataDir = await start();
+  const unattended = await inProcess(t, path, {
+    dataDir,
+    starter: "pr-review-nudge",
+    input: Readable.from([password]),
+  });
+  assert.equal(unattended.code, 0, unattended.stderr);
+  assert.match(unattended.stdout, /"allowedDomains": \["api\.github\.com"\]/);
+  assert.equal(await readFile(join(dataDir, "config.json"), "utf8"), config);
+});
+
 test("a loopback --origin is not called refused", async (t) => {
   const path = await fakes(t, { claude: "in" });
   const run = await init(t, {

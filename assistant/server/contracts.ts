@@ -642,6 +642,25 @@ export function canonicalTimeZone(timeZone: string): string | undefined {
     return undefined;
   }
 }
+/**
+ * An exact lowercase host name: dot-separated letter-digit-hyphen labels, at least two, the last
+ * not all digits. No scheme, path, port, wildcard, IP address, `localhost` or trailing dot.
+ */
+const hostNamePattern =
+  /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?=[a-z0-9-]*[a-z-])[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+/** Hosts a run may reach, as `config.json`'s `network.allowedDomains` and a watch file name them. */
+export const allowedDomainsSchema = z
+  .array(
+    z
+      .string()
+      // The WHATWG check refuses what a URL reads as another host, such as `0x7f.0x1`.
+      .refine(
+        (h) =>
+          hostNamePattern.test(h) && URL.parse(`https://${h}`)?.hostname === h,
+        { error: "is not a host name" },
+      ),
+  )
+  .max(100);
 /** A daily watch's local time of day, as `HH:MM` on a 24-hour clock. */
 export const watchDailyTimePattern = /^([01]\d|2[0-3]):[0-5]\d$/;
 /** A daily watch's schedule: once a day at `time` in the IANA zone `timeZone`. */
@@ -976,15 +995,20 @@ const parsedWatchFile = z
     daily: watchDaily.optional(),
     instruction: watchInstruction,
     requires: z.array(z.string().max(100)).max(20).optional(),
+    allowedDomains: allowedDomainsSchema.optional(),
   })
   .strict();
 
-/** A preview: the parsed watch file, or the parser's refusal, which names the field. */
+/**
+ * A preview: the parsed watch file, or the parser's refusal, which names the field.
+ * `missingDomains` are the file's `allowedDomains` that `config.json` does not allow yet.
+ */
 export const assistantWatchFilePreviewResponseSchema = z.union([
   z
     .object({
       apiVersion: z.literal(assistantApiVersion),
       watchFile: parsedWatchFile,
+      missingDomains: allowedDomainsSchema,
     })
     .strict(),
   z

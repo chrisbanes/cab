@@ -22,8 +22,9 @@ still have the type the setting needs). A file over 64 KiB is refused.
 | ----------------- | ------------------------------------------------------------------------------- |
 | `name`            | Required. One line of at most 120 characters, trimmed. Titles the watch's thread. |
 | `intervalMinutes` | Run every 5 to 10080 minutes.                                                   |
-| `daily`           | Run once a day at `time: "HH:MM"` in the IANA zone `timeZone`.                  |
+| `daily`           | Run once a day at `time: "HH:MM"` in the IANA zone `timeZone`; an omitted zone, or `local`, is the importing host's. |
 | `requires`        | Optional list of what the instruction expects, such as `[gh]`.                  |
+| `allowedDomains`  | Optional list of hosts the runs need, such as `[api.github.com, github.com]`, each as `config.json`'s `network.allowedDomains` takes it. |
 
 Set exactly one of `intervalMinutes` and `daily`, as in the API. A daily schedule looks like:
 
@@ -32,6 +33,15 @@ daily:
   time: "08:30"
   timeZone: Europe/London
 ```
+
+Leave out `timeZone`, or write `timeZone: local`, and the watch runs in the time zone of the
+host that imports it, read when the file is imported or previewed; UTC when the host reports
+no IANA zone. The stored watch always names its zone, so `watch export` writes it out.
+
+`allowedDomains` never grants anything: `config.json`'s `network.allowedDomains` alone decides
+which hosts a run reaches. When it lacks a domain the file names, `watch import` and the
+Automations preview say which domains to add, and `cab-assistant init` offers to add them for
+a starter (see [init](init.md)). Nothing else changes `config.json`.
 
 The instruction follows the API's rule: not blank, at most 16000 characters. It is trimmed on
 import, so leading and trailing whitespace in a watch's instruction does not round-trip.
@@ -55,16 +65,18 @@ removed.
 ## Automations
 
 Automations has an **Import a watch** section: pick a starter, choose a file or paste text,
-then **Preview**. The preview shows the name, schedule, `requires` and instruction, or the
-refusal naming the field. Choose **Start paused** (the default) or **Start active**, then
+then **Preview**. The preview shows the name, schedule, `requires`, any `allowedDomains` that
+`config.json` does not allow yet, and the instruction, or the refusal naming the field. Choose **Start paused** (the default) or **Start active**, then
 **Import watch**; it opens the new watch. It parses with the same code as `watch import`.
 
 The package ships four starters in `assistant/starters/`: a PR and review nudge, a daily
-deadline brief (set its `timeZone` before resuming), a dependency release watch and a price
+deadline brief (at 08:30 in the importing host's time zone), a dependency release watch and a price
 and availability watch. Each stays quiet unless waiting costs you.
 
 ## What does not round-trip
 
 `requires` is printed when you import (`Requires: gh`) and is not stored, so `watch export`
-omits it. Name, schedule and instruction round-trip: exporting an imported watch and importing
+omits it. `allowedDomains` is not stored either: `watch import` prints the ones `config.json`
+lacks, with the JSON to add. A `timeZone` left out or set to `local` is exported as the zone
+it resolved to. Name, schedule and instruction round-trip: exporting an imported watch and importing
 the result gives an equal watch.

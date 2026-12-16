@@ -2,6 +2,7 @@
 name: PR and review nudge
 intervalMinutes: 60
 requires: [gh]
+allowedDomains: [api.github.com, github.com]
 ---
 
 Use the `gh` CLI to check the pull requests I opened and the reviews requested of me.

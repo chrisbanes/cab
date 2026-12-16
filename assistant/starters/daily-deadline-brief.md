@@ -2,8 +2,6 @@
 name: Daily deadline brief
 daily:
   time: "08:30"
-  # Change timeZone to your own IANA zone, such as Europe/London, before you resume this watch.
-  timeZone: UTC
 ---
 
 Each morning, look through what I have told you about in this thread and in the threads linked to it, for commitments with a date: deadlines, appointments, renewals and replies I promised.
