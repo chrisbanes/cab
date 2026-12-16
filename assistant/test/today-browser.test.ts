@@ -1060,7 +1060,9 @@ test("keys 1 to 9 answer a lone single-choice decision with that option after th
     keyed: { optionIds: ["hold"], text: "" },
   });
 
-  // Escape cancels: nothing sent, focus on the card, the chosen option still chosen.
+  // From a focused option too. Escape cancels: nothing sent, focus on the card, the chosen
+  // option still chosen.
+  await two.getByRole("radio", { name: "Merge it" }).focus();
   await page.keyboard.press("2");
   await two.getByText("Answering Hold off…").waitFor();
   await page.keyboard.press("Escape");

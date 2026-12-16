@@ -524,8 +524,11 @@ export function DecisionCard({
         } else if (
           /^[1-9]$/.test(event.key) &&
           keyed &&
-          !typing &&
-          !target.closest(".thread-peek") &&
+          // A digit on one of the card's options chooses; in a text field or the peek it is text.
+          !target.closest(
+            "input:not([type=radio]):not([type=checkbox]), textarea, select, .thread-peek",
+          ) &&
+          !target.isContentEditable &&
           !event.ctrlKey &&
           !event.altKey &&
           !event.metaKey

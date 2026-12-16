@@ -248,8 +248,9 @@ fixed application dimensions.
   card), and P on a focused card or a control in it opens or closes its thread peek;
   Escape closes an open peek and returns focus to the card. All of these keys are ignored
   with Ctrl, Alt or Meta held. J and K are ignored in editable fields (text inputs,
-  textareas, selects, contenteditable), dialogs and open menus; digits and P in any input,
-  an option included, textarea, select or contenteditable, and digits inside the peek. The
+  textareas, selects, contenteditable), dialogs and open menus; digits in the same fields
+  and inside the peek, though not on the card's options; P in any input, an option
+  included, textarea, select or contenteditable. The
   caption under the Decisions heading says so from 761px; phones have no keys.
 
 ## Shared components
