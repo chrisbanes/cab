@@ -278,7 +278,7 @@ CLI01–CLI06 qualify the operator CLI release under
 [epic #893](https://github.com/chrisbanes/cab/issues/893) and
 [ADR-1010](adr/1010-operator-cli.md). They do not add requirements to the
 standalone MVP operational-release or cutover gates above. The
-[operator CLI design](design/operator-cli.md) defines the accepted contract;
+[operator CLI design](https://github.com/chrisbanes/cab/blob/archive/legacy-task-service/docs/design/operator-cli.md) defines the accepted contract;
 implementation and evidence remain unproved until the delivery slices qualify it.
 
 | ID | Scenario | Required outcome |
@@ -317,12 +317,12 @@ The assembled qualification, its limits and the scenario states above are in the
 [CLI8 record](evidence/issue-901-cli8-2026-10-12.md).
 
 The six journeys also require command-by-command coverage of the full
-[first-release command surface](design/operator-cli.md#command-surface).
+[first-release command surface](https://github.com/chrisbanes/cab/blob/archive/legacy-task-service/docs/design/operator-cli.md#command-surface).
 Each operation below needs a packaged-CLI invocation through the authenticated
 service, its observable output/effect and applicable denial, revision and retry
 cases. The evidence inventory must identify each covered operation and any
 missing coverage; a representative journey cannot qualify omitted commands.
-The [CLI8 inventory](design/operator-cli-inventory.json) records
+The [CLI8 inventory](https://github.com/chrisbanes/cab/blob/archive/legacy-task-service/docs/design/operator-cli-inventory.json) records
 each operation's state (the [dated record](https://github.com/chrisbanes/cab/blob/e0979727bf15d8d167e06bb7e345496b23cd7a19/docs/evidence/issue-901-cli8-inventory-2026-10-12.json)
 captures the 2026-10-12 qualification): those the host live journey ran are passed, except
 `assignment apply-current`, which the live journey ran only after a follow-up under
@@ -488,8 +488,8 @@ evidence. Per-scenario dispositions for A01–A30 and R01–R10 are in the
   exercised them.
   Evidence: [domain commands](evidence/s04a-domain-2026-09-28.md),
   [live runtime](evidence/s04b-live-runtime-2026-09-29.md); designs:
-  [command boundary](design/s04a-command-boundary.md),
-  [coordination boundary](design/s04b-coordination-boundary.md).
+  [command boundary](https://github.com/chrisbanes/cab/blob/archive/legacy-task-service/docs/design/s04a-command-boundary.md),
+  [coordination boundary](https://github.com/chrisbanes/cab/blob/archive/legacy-task-service/docs/design/s04b-coordination-boundary.md).
 - **Operator web boundary and private access** (R04, R05) — **Bounded.**
   Authenticated HTTP and Chromium tests cover the web boundary. A bounded real-runtime
   operator journey and a same-host proof over a disposable Tailscale HTTPS route
@@ -499,8 +499,8 @@ evidence. Per-scenario dispositions for A01–A30 and R01–R10 are in the
   change, deployment or cutover. Evidence:
   [operator UI](evidence/s04c-operator-ui-2026-09-29.md),
   [operator integration](evidence/s04d-operator-2026-09-30.md); designs:
-  [operator UI](design/s04c-operator-ui.md),
-  [operator integration](design/s04d-operator-integration.md).
+  [operator UI](https://github.com/chrisbanes/cab/blob/archive/legacy-task-service/docs/design/s04c-operator-ui.md),
+  [operator integration](https://github.com/chrisbanes/cab/blob/archive/legacy-task-service/docs/design/s04d-operator-integration.md).
 - **Assembled local-task journeys** (A01–A18, A25, A27, local A28 and A30, R01–R05,
   R07–R10, R06 fresh-database separation) — **Bounded.** Repository and
   repository-free journeys passed their bounded assertions. A08, A18, A25 and R10 are
@@ -612,9 +612,9 @@ evidence. Per-scenario dispositions for A01–A30 and R01–R10 are in the
   [configuration and recovery](evidence/ui06-configuration.md),
   [shared presentation](evidence/ui08-foundation.md),
   [command lifecycle](evidence/ui-command-lifecycle.md); contracts:
-  [foundation](design/ui02-foundation.md), [task views](design/ui03-tasks.md),
-  [configuration](design/ui06-configuration.md),
-  [presentation](design/ui08-foundation.md).
+  [foundation](https://github.com/chrisbanes/cab/blob/archive/legacy-task-service/docs/design/ui02-foundation.md), [task views](https://github.com/chrisbanes/cab/blob/archive/legacy-task-service/docs/design/ui03-tasks.md),
+  [configuration](https://github.com/chrisbanes/cab/blob/archive/legacy-task-service/docs/design/ui06-configuration.md),
+  [presentation](https://github.com/chrisbanes/cab/blob/archive/legacy-task-service/docs/design/ui08-foundation.md).
 - **Guided project setup** (#841, ADR-1009) — **Passed** for deterministic
   coverage: real SQLite and temporary Git checkouts for the atomic create, origin
   matrix and folder boundaries (`project-setup`, `operator-setup-api`), a fake
@@ -753,7 +753,7 @@ A failure blocks the dependent claim. Only an explicit product decision changes 
 requirement, and a changed contract is not a retroactive pass of an earlier probe.
 Observations from the BB prototype are regression examples, not dependencies on
 future BB releases. Exact transactions and runtime-specific test seams belong to the
-[standalone design](design/standalone.md) and the runtime contracts.
+[standalone design](https://github.com/chrisbanes/cab/blob/archive/legacy-task-service/docs/design/standalone.md) and the runtime contracts.
 
 ### Task overview and evidence
 
