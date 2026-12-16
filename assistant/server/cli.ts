@@ -24,10 +24,12 @@ import {
   waitForDecision,
 } from "./outside-client.js";
 import { type Evidence, evidenceSchema, refusalIssues } from "./questions.js";
-import { acquire, AssistantService } from "./service.js";
+import { acquire, AssistantService, readConfig } from "./service.js";
 import { serviceActions, serviceCommand } from "./service-install.js";
 import {
   formatWatchFile,
+  missingDomains,
+  missingDomainsNote,
   parseWatchFile,
   type WatchFile,
   WatchFileError,
@@ -266,6 +268,12 @@ async function main(argv: string[]): Promise<number> {
         console.log(`Imported watch ${imported.watchId} (${imported.state}).`);
         if (file.requires?.length)
           console.log(`Requires: ${file.requires.join(", ")}`);
+        // An unreadable config allows nothing, so the note errs toward showing.
+        const missing = missingDomains(
+          file,
+          readConfig(dataDir)?.network?.allowedDomains ?? [],
+        );
+        if (missing.length) console.log(missingDomainsNote(missing));
         return 0;
       });
     }

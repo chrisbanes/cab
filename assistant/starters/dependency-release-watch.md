@@ -2,6 +2,7 @@
 name: Dependency release watch
 intervalMinutes: 10080
 requires: [gh]
+allowedDomains: [api.github.com, github.com]
 ---
 
 Use the `gh` CLI to check for new releases of the projects I depend on. Start from the repositories named in this thread; if there are none, ask me which to follow and stop.

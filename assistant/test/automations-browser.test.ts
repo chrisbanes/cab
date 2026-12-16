@@ -962,6 +962,12 @@ test("a bundled starter is previewed, then imported paused and opened", async (t
   const preview = section.getByRole("form", { name: "Preview" });
   await preview.getByText("Every hour").waitFor();
   await preview.getByText("Needs: gh").waitFor();
+  // The fixture's config.json allows no domains, so both GitHub hosts are named.
+  await preview
+    .getByText(
+      "Its runs need api.github.com, github.com. Add them to network.allowedDomains in config.json",
+    )
+    .waitFor();
   await preview.getByText("pull requests I opened").waitFor();
   assert.equal(await preview.getByLabel("Start paused").isChecked(), true);
 

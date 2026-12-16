@@ -47,7 +47,10 @@ without a prompt or an explicit flag.
 6. **Starter watch.** Lists the package's bundled starters (`assistant/starters/`, see
    [watch files](watch-files.md)) and imports the one you choose (`--starter ID`, the file
    name without `.md`) paused, as `watch import` does, printing what it requires. A watch
-   of the same name that already exists is not imported twice.
+   of the same name that already exists is not imported twice. When the starter's
+   `allowedDomains` names hosts `config.json`'s `network.allowedDomains` lacks, an interactive
+   init asks whether to add them (default no) and, on yes, adds them, keeping every other
+   key. Otherwise, and always when not interactive, it prints the domains and the JSON to add.
 7. **Sample decision.** When cab-assistant answers on `http://127.0.0.1:PORT` (its `/api/session` returns JSON), offers to ask
    one decision (`--sample`) so Today has something to show. It uses a read-write
    credential named `cab-assistant init` that exists only for that request: it is revoked
