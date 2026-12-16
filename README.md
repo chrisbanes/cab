@@ -63,7 +63,7 @@ other developers.
   in the thread and in Today's Reading, each with the prompt the agent wrote; one tap
   sends it after a 5-second Undo. With named check-in times (`attention.checkIns` in
   `config.json`), a decision is measured against your next check-in, and an empty Today
-  says when nothing needs you until.
+  shows when your next check-in is.
 - **Time-sensitive alerts.** Opt-in RFC 8291/8292 Web Push sends one content-free alert
   per newly at-risk decision, deep-linking straight to that decision. Qualified on the
   host browser; iPhone delivery is pending qualification
@@ -105,8 +105,9 @@ other developers.
 - **Guided first run.** [`cab-assistant init`](docs/init.md) detects a signed-in Claude or
   Codex, writes `config.json`, sets the sign-in password with a masked prompt, prints
   Tailscale phone-access steps with a QR code, and can install the macOS service and send
-  a sample decision. The macOS LaunchAgent service installs, upgrades and rolls back in
-  stages, snapshotting the database before migrations
+  a sample decision. The macOS LaunchAgent service installs and upgrades from staged
+  copies, never runs two versions at once, leaves the service stopped rather than
+  half-started when an upgrade fails, and snapshots the database before migrations
   ([running as a macOS service](docs/operations/assistant-service-macos.md)).
 
 ### Planned
