@@ -114,7 +114,7 @@ the numeric loopback Host is ambiguous when LAN is enabled; use a distinct proxy
 or disable LAN access. A proxy in front of the operator UI must pass the task change
 stream (`/api/operator/tasks/<id>/stream`, `text/event-stream`) through unbuffered and
 keep it open for at least 30 seconds without traffic; otherwise the task page falls back
-to 15-second polling. See the [operator boundary](../design/s04c-operator-ui.md).
+to 15-second polling. See the [operator boundary](https://github.com/chrisbanes/cab/blob/archive/legacy-task-service/docs/design/s04c-operator-ui.md).
 
 ### Install
 

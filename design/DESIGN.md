@@ -2,7 +2,7 @@
 
 The visual foundations of the cab operator web UI: direction, tokens,
 typography, layout, shared components and interaction guidance. Shipped screens are
-defined by the web app (`web/src/`) and its browser journey tests; this document
+defined by the web app (`assistant/web/src/`) and its browser journey tests; this document
 holds the rules that apply across them. Explore new screens in any tool; those
 artboards are throwaway and are not maintained once a screen ships.
 
@@ -35,7 +35,7 @@ The operator offers three theme choices: System (the default), Light and Dark.
 System follows `prefers-color-scheme` and tracks live OS changes. The active theme
 is the `dark` class on `<html>` (always set for dark, including under System), with
 light values on `:root`; `color-scheme` matches so native controls and scrollbars
-follow. `web/src/main.tsx` resolves the theme before the first render, because the
+follow. [`web/src/main.tsx`](https://github.com/chrisbanes/cab/blob/archive/legacy-task-service/web/src/main.tsx) resolves the theme before the first render, because the
 operator CSP allows no inline script. The choice is a per-browser preference in
 `localStorage` (`cab.theme.v1`; only Light or Dark is stored). It has no server
 or cross-device state, applies only to the app, and other open tabs pick it up on
@@ -45,7 +45,7 @@ the active choice carries a check as well as its checked or pressed state.
 
 ## Tokens
 
-[`web/src/tokens.css`](../web/src/tokens.css) defines the tokens as CSS custom
+[`assistant/web/src/tokens.css`](../assistant/web/src/tokens.css) defines the tokens as CSS custom
 properties and maps the shadcn names onto them. Keep this table in step with it.
 
 | Token | Dark | Light | Purpose |
@@ -113,7 +113,7 @@ changed-files tree uses `--ok` for added, `--risk` for deleted, `--accent-text` 
 modified and renamed, `--fg-3` for ignored and untracked, and `--focus` for the
 selected row's focus border. Diffs
 render with `@pierre/diffs` in Geist Mono 12/20: syntax colouring for the common
-languages in `web/src/shiki-langs.ts` (others render as plain text), word-level
+languages in [`web/src/shiki-langs.ts`](https://github.com/chrisbanes/cab/blob/archive/legacy-task-service/web/src/shiki-langs.ts) (others render as plain text), word-level
 emphasis inside changed lines, wrapped long lines and the library's light or dark
 palette chosen by the active theme. Diff colour always pairs with `+`/`−` markers;
 split view puts Before on the left and After on the right, and the file header names
@@ -260,7 +260,7 @@ fixed application dimensions.
 | --- | --- |
 | Sidebar | Every desktop screen: navigation, projects, capacity and the account menu |
 | Top bar | Every desktop screen: breadcrumb, connection status and New task |
-| Foundations and controls (`web/src/ui/`) | Buttons, fields, selects, badges, cards, dialogs, sheets and alerts |
+| Foundations and controls ([`web/src/ui/`](https://github.com/chrisbanes/cab/tree/archive/legacy-task-service/web/src/ui)) | Buttons, fields, selects, badges, cards, dialogs, sheets and alerts |
 | Domain components | Request row, board card, source identity chip, execution blocker, recorded response, structured answers, phone headers, navigation row, column tabs |
 | Action feedback | Success line, Details toggle and panel, warning and destructive alerts, Copy button (Copy, Copied, Copy unavailable) |
 | Compact progress | Task progress across Inbox, List and Board entry points |

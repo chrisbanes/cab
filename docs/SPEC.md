@@ -84,7 +84,7 @@ qualified on a published package. The existing bundled-Node tarball is an option
 
 ## Operator CLI
 
-The accepted [operator CLI design](design/operator-cli.md) and
+The accepted [operator CLI design](https://github.com/chrisbanes/cab/blob/archive/legacy-task-service/docs/design/operator-cli.md) and
 [ADR-1010](adr/1010-operator-cli.md) specify an additional operator interface for
 external agents and terminal users. Its authentication foundation and read-only
 browsing are implemented. Shared service startup now creates protected,
@@ -1104,7 +1104,7 @@ registered dynamic tools on resumed lead and worker threads after service/App Se
 restart; this qualifies that tested journey only, not universal reattachment. If
 unique live reattachment is unavailable, retain uncertainty and use the operator
 recovery path in the
-[standalone design](design/standalone.md#operator-recovery-of-uncertain-execution).
+[standalone design](https://github.com/chrisbanes/cab/blob/archive/legacy-task-service/docs/design/standalone.md#operator-recovery-of-uncertain-execution).
 
 Persist launch and external-action intent before effects. Reconcile uncertain
 acceptance, surviving executions and external writes after restart before competing
@@ -1251,7 +1251,7 @@ an absent item alone does not veto an otherwise qualified normal completion.
 This accepts incomplete runtime observation and possible unobserved effects or
 detached-child writes overlapping a successor. It does not prove physical writer
 exclusion or the policy of an unobserved action. See the
-[runtime trust boundary](design/standalone.md#runtime-trust-boundary).
+[runtime trust boundary](https://github.com/chrisbanes/cab/blob/archive/legacy-task-service/docs/design/standalone.md#runtime-trust-boundary).
 Crash, Stop, failure/interruption, missing or conflicting terminal identity/status,
 unfinished cab callbacks and known survivors retain holds until independently
 resolved. The exceptions are a task turn that a planned restart interrupted and
@@ -1779,7 +1779,7 @@ a proxy or a host filter, and MCP and app tools, web tools and model transport a
 separate surfaces.
 Reads retain Codex full read access subject to host permissions; outside-read
 denial is not implied. Runtime temporary write roots and protected paths must be
-disclosed with the effective policy. See the [default execution policy](design/standalone.md#default-execution-policy)
+disclosed with the effective policy. See the [default execution policy](https://github.com/chrisbanes/cab/blob/archive/legacy-task-service/docs/design/standalone.md#default-execution-policy)
 for supported controls, qualification and ambient-access limits.
 cab enforces project policy on its own tools and integrations. Runtime and
 OS/deployment controls govern shell, filesystem, network and ambient credentials;
@@ -1851,10 +1851,10 @@ afterwards, and stays with its Retry when the workspace cannot be read; an older
 and any other fragment is dropped. Runtime settings at `/settings/runtime` show capacity, runtime availability and
 effective policy. The separate cross-project admission summary is dropped; List/Board
 per-task waiting reasons and project views replace it. Assignment recovery shows curated task status, the accountable lead, task-wide holds and their available reason, destination and lifecycle with its admission caveat. It links to task-wide Execution and the exact inspector row for a stale started assignment. Advanced identities and uncurated reasons remain available through the existing bounded CLI recovery options where supported; the recovery page offers Release for a generation that never sent a turn and the same Start again as the task page once cab has released a held turn. The former assignment HTML pages and Apply form route are not found. Project Settings edits delivery policy at `/projects/:id/settings?tab=delivery`. The technical
-contracts are the [foundation](design/ui02-foundation.md),
-[tasks](design/ui03-tasks.md), [configuration and recovery](design/ui06-configuration.md),
-[components and tokens](design/ui08-foundation.md) and
-[operator integration](design/s04d-operator-integration.md) designs. The operator listener requires a validated web bundle. The `operator` command checks
+contracts are the [foundation](https://github.com/chrisbanes/cab/blob/archive/legacy-task-service/docs/design/ui02-foundation.md),
+[tasks](https://github.com/chrisbanes/cab/blob/archive/legacy-task-service/docs/design/ui03-tasks.md), [configuration and recovery](https://github.com/chrisbanes/cab/blob/archive/legacy-task-service/docs/design/ui06-configuration.md),
+[components and tokens](https://github.com/chrisbanes/cab/blob/archive/legacy-task-service/docs/design/ui08-foundation.md) and
+[operator integration](https://github.com/chrisbanes/cab/blob/archive/legacy-task-service/docs/design/s04d-operator-integration.md) designs. The operator listener requires a validated web bundle. The `operator` command checks
 it before starting the service; a missing or invalid bundle fails with
 `operator web UI not built; run npm run build:web`. Other service commands retain
 their startup behavior. The application is served at `/`; `/login` serves its public
@@ -1863,17 +1863,17 @@ shell, and login/logout use `/api/operator/login` and `/api/operator/logout`.
 ### Everyday navigation and attention
 
 The daily operator flows each state their entry points, steps and an interaction
-budget the interface must meet: [first run to first task](user-flows/first-run.md),
-[create a task](user-flows/create-task.md),
-[find tasks](user-flows/find-tasks.md),
-[import issues from GitHub](user-flows/import-issues.md),
-[answer a question](user-flows/answer-question.md),
-[approve an exact action](user-flows/approve-action.md),
-[inspect changes and reply](user-flows/inspect-changes.md),
-[review a result](user-flows/review-result.md),
-[unblock waiting work](user-flows/unblock-work.md),
-[remove a finished task's workspace](user-flows/workspace-maintenance.md) and
-[triage an uncertain execution](user-flows/triage-uncertainty.md). A flow's
+budget the interface must meet: [first run to first task](https://github.com/chrisbanes/cab/blob/archive/legacy-task-service/docs/user-flows/first-run.md),
+[create a task](https://github.com/chrisbanes/cab/blob/archive/legacy-task-service/docs/user-flows/create-task.md),
+[find tasks](https://github.com/chrisbanes/cab/blob/archive/legacy-task-service/docs/user-flows/find-tasks.md),
+[import issues from GitHub](https://github.com/chrisbanes/cab/blob/archive/legacy-task-service/docs/user-flows/import-issues.md),
+[answer a question](https://github.com/chrisbanes/cab/blob/archive/legacy-task-service/docs/user-flows/answer-question.md),
+[approve an exact action](https://github.com/chrisbanes/cab/blob/archive/legacy-task-service/docs/user-flows/approve-action.md),
+[inspect changes and reply](https://github.com/chrisbanes/cab/blob/archive/legacy-task-service/docs/user-flows/inspect-changes.md),
+[review a result](https://github.com/chrisbanes/cab/blob/archive/legacy-task-service/docs/user-flows/review-result.md),
+[unblock waiting work](https://github.com/chrisbanes/cab/blob/archive/legacy-task-service/docs/user-flows/unblock-work.md),
+[remove a finished task's workspace](https://github.com/chrisbanes/cab/blob/archive/legacy-task-service/docs/user-flows/workspace-maintenance.md) and
+[triage an uncertain execution](https://github.com/chrisbanes/cab/blob/archive/legacy-task-service/docs/user-flows/triage-uncertainty.md). A flow's
 budget never overrides the rules in this specification; it bounds the path to them.
 
 Open on the Inbox at `/inbox`, the home page. `/` and the former cross-project task list
@@ -2059,7 +2059,7 @@ queue, unless an item already needs the operator. Afterwards Needs you lists the
 only the checklist rows that need attention show above the Inbox tabs. The account menu opens the checklist until the
 operator dismisses it for the installation; Show getting started undoes that. A readiness check,
 shared by Settings and the operator CLI, reports what the running service can use
-and one fix per problem. The [user flows](user-flows/) define these journeys.
+and one fix per problem. The [user flows](https://github.com/chrisbanes/cab/tree/archive/legacy-task-service/docs/user-flows) define these journeys.
 
 Use a short guided project setup: project name, lead agent, task tracker, instructions and
 optional repository access. Choose each repository and ref from lists discovered
@@ -2520,7 +2520,7 @@ service already acted and the item has left its list; a reload, sign-out or sess
 change discards it. The check resends the original key and body, and settles as refused
 only on a definite domain refusal (a conflict or an invalid-input, body-too-large,
 unsupported-media or redaction-limit rejection); an authentication, session, availability
-or transport failure keeps it unconfirmed. See [action feedback](user-flows/feedback.md).
+or transport failure keeps it unconfirmed. See [action feedback](https://github.com/chrisbanes/cab/blob/archive/legacy-task-service/docs/user-flows/feedback.md).
 
 Project, task list, composer, runtime settings and assignment recovery reads
 rebuild once if project or agent instruction revisions or a project's linked
@@ -2686,7 +2686,7 @@ keeps its meaning ([ADR-1013](adr/1013-project-owned-drafting-runs.md)).
     truth; mutation tabs need usable direct-ID project data. A failed refresh retains
     a mounted draft while the last usable lifecycle remains available.
 - **Operator CLI.** The CLI does not offer drafting, Improve with lead or instruction
-  proposals; see [Operator CLI](design/operator-cli.md).
+  proposals; see [Operator CLI](https://github.com/chrisbanes/cab/blob/archive/legacy-task-service/docs/design/operator-cli.md).
 
 Status: implemented, on Codex and Claude with fake-host tests and on Codex in one
 bounded live run ([evidence](evidence/2026-10-18-drafting-live-run.md); [acceptance plan](acceptance.md#drafting-runs)).
@@ -3826,7 +3826,7 @@ on again.
 Delivery is qualified on the host's browser only; phone and other-device delivery is not
 qualified. Credentials must not
 appear in UI payloads or exposed transcripts. The operator login, session and
-request boundary is defined in the [operator UI foundation](design/s04c-operator-ui.md).
+request boundary is defined in the [operator UI foundation](https://github.com/chrisbanes/cab/blob/archive/legacy-task-service/docs/design/s04c-operator-ui.md).
 Same-host private HTTPS access through a disposable Tailscale route has passed,
 proving the private route and browser boundary from the fixture host only; access
 from an independent device is not qualified.

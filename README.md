@@ -144,11 +144,6 @@ other developers.
   [#2164](https://github.com/chrisbanes/cab/issues/2164)).** Optimistic consent with timed
   defaults, a cross-model check before interrupting, a menu-bar Today overlay, and bespoke
   visual decision surfaces.
-- **Background coding projects
-  ([ADR-1043](docs/adr/1043-projects-coordinators-and-agent-tools.md),
-  [#1964](https://github.com/chrisbanes/cab/issues/1964)).** Projects with managed
-  worktrees, change-request tracking, thread trees, project memory, and an optional
-  per-project coordinator, feeding background coding decisions into Today.
 
 ## Supported setup
 
@@ -206,10 +201,9 @@ To run it at login as a macOS LaunchAgent from an npm install, see
 
 ## Legacy reference
 
-The earlier multi-project task service remains in `src/`, `web/`, and `test/` as
-reference only ([ADR-1042](docs/adr/1042-assistant-own-modules-and-database.md)); it is
-no longer built, tested, or released, and will be removed once
-[#1964](https://github.com/chrisbanes/cab/issues/1964) has copied what it needs.
+The earlier multi-project task service is preserved at the
+[`archive/legacy-task-service`](https://github.com/chrisbanes/cab/tree/archive/legacy-task-service)
+tag; it is no longer built, tested, or released.
 
 ## Read further
 
@@ -217,8 +211,7 @@ no longer built, tested, or released, and will be removed once
   decisions, attention rules, context links, and idempotency.
 - [Architecture decisions](docs/adr/): the choices behind the design (start with
   [ADR-1041](docs/adr/1041-subject-threads-and-decisions.md),
-  [ADR-1042](docs/adr/1042-assistant-own-modules-and-database.md), and proposed
-  [ADR-1043](docs/adr/1043-projects-coordinators-and-agent-tools.md)).
+  [ADR-1042](docs/adr/1042-assistant-own-modules-and-database.md)).
 - [Glossary](CONTEXT.md): threads, decisions, watches, context links, and attention terms.
 - [Development reference](docs/development.md): toolchain, checks, and deployment notes.
 - [Agent workflows](docs/agents/): repository contribution conventions.

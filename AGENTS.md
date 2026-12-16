@@ -3,9 +3,9 @@
 cab builds one program, `cab-assistant`, in `assistant/`
 ([ADR-1042](docs/adr/1042-assistant-own-modules-and-database.md)): `assistant/server`
 holds the service, `assistant/web` its web app and `assistant/test` its tests. Nothing
-under `assistant/` imports code outside it. The legacy task service in `src/`, `web/`
-and `test/` is reference only: it is not type-checked, linted, built, tested or
-released. Copy what the assistant needs from it rather than importing or extending it.
+under `assistant/` imports code outside it. The retired legacy task service is
+preserved at the `archive/legacy-task-service` tag; copy what the assistant needs from it
+rather than importing or extending it.
 Read `CONTEXT.md` and `docs/adr/` before making architectural changes. `README.md`
 distinguishes current implementation from the accepted target design.
 Read `docs/SPEC.md` for the reviewed operating behaviour and `docs/acceptance.md`
