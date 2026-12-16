@@ -216,6 +216,32 @@
   gap: var(--space-8);
 }
 
+/* An open decision's one action bar stays at the top of its scroll area while its evidence and options scroll: the page, or the thread's reading pane on wide screens. The mobile nav is static, so top 0 holds at every width. */
+.decision > .decision-actions {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  flex-wrap: wrap;
+  align-items: center;
+  padding-block: var(--space-8);
+  background: inherit;
+}
+
+/* The key that chooses an option; its empty alternative text keeps it out of the option's name. */
+.decision-option label[data-key]::before {
+  content: attr(data-key) / "";
+  display: inline-block;
+  min-width: 18px;
+  height: 18px;
+  margin-right: var(--space-4);
+  padding: 0 var(--space-4);
+  border-radius: 4px;
+  background: var(--bg);
+  color: var(--muted-foreground);
+  font: 11px / 18px var(--font-mono);
+  text-align: center;
+}
+
 /* A decision's thread peek: a side drawer beside Today on wide screens, the card's last part on narrow ones. */
 .thread-peek {
   display: grid;
@@ -648,6 +674,11 @@
 
   .page.thread-workspace {
     display: block;
+  }
+
+  /* The document scrolls, so a decision's action bar sticks to it, not to a pane. */
+  .thread-workspace-reading {
+    overflow: visible;
   }
 
   .thread-workspace-list {

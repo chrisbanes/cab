@@ -12,6 +12,7 @@ import {
   settledElsewhereNote,
   snoozeChoices,
   evidenceStatusLabels,
+  keyedOptions,
   threadEntries,
   watchNote,
   webLink,
@@ -244,6 +245,44 @@ test("only a lone single-choice question with one recommended option has a recom
     } as QuestionForm,
   ])
     assert.equal(recommendedAnswer(ineligible), null);
+});
+
+test("keys 1 to 9 choose the first nine options of a lone single-choice question only", () => {
+  const [choice] = choiceForm.questions;
+  assert.ok(choice && choice.kind === "single-choice");
+  const options = Array.from({ length: 11 }, (_, i) => ({
+    id: `o${i + 1}`,
+    label: `Option ${i + 1}`,
+    description: "Consequence.",
+  }));
+  const form = (question: object, ...more: object[]) =>
+    ({
+      version: 1,
+      questions: [{ ...choice, ...question }, ...more],
+    }) as QuestionForm;
+  assert.deepEqual(keyedOptions(choiceForm), {
+    questionId: "choice",
+    options: [
+      { id: "members", label: "Every new member" },
+      { id: "owners", label: "Team owners" },
+    ],
+  });
+  assert.deepEqual(
+    keyedOptions(form({ options }))?.options.map((o) => o.id),
+    ["o1", "o2", "o3", "o4", "o5", "o6", "o7", "o8", "o9"],
+  );
+  for (const unkeyed of [
+    null,
+    form({ kind: "multiple-choice" }),
+    form({}, { ...choice, id: "other" }),
+    {
+      version: 1,
+      questions: [
+        { id: "note", kind: "free-text", label: "Note", required: true },
+      ],
+    } as QuestionForm,
+  ])
+    assert.equal(keyedOptions(unkeyed), null);
 });
 
 test("a fact's status is worded in text, and only http and https sources link", () => {

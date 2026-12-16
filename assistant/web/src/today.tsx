@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { flushSync } from "react-dom";
 import {
   canSupplyCustomText,
   type Evidence,
@@ -27,6 +28,7 @@ import {
   deadlineNote,
   decisionCount,
   evidenceStatusLabels,
+  keyedOptions,
   lineageNote,
   outsideNote,
   recommendedAnswer,
@@ -77,6 +79,11 @@ function initialAnswers(form: QuestionForm): QuestionAnswers {
 }
 
 type Settled = "answered" | "dismissed";
+
+// By position: an agent's question and option ids never shape DOM ids.
+const questionDomId = (decisionId: string, index: number) =>
+  `decision-${decisionId}-q${index}`;
+const ownWordsId = (questionId: string) => `${questionId}-other-text`;
 
 const shownTime = (at: number) => new Date(at).toLocaleString();
 const shownDay = (at: number) =>
@@ -350,6 +357,18 @@ export function DecisionCard({
   const [answers, setAnswers] = useState<QuestionAnswers>(() =>
     decision.form ? initialAnswers(decision.form) : {},
   );
+  // "Answer in your own words": hides the custom text fields, never their text.
+  const customQuestions = (decision.form?.questions ?? []).flatMap(
+    (q, index) =>
+      q.kind !== "free-text" && canSupplyCustomText(q)
+        ? [{ q, field: ownWordsId(questionDomId(decision.id, index)) }]
+        : [],
+  );
+  const [ownWords, setOwnWords] = useState(() =>
+    customQuestions.some(({ q }) => answers[q.id]?.text),
+  );
+  // The option label the undo window is answering with.
+  const [answering, setAnswering] = useState("");
   const [sending, setSending] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   // The whole request whose outcome is unknown: only its own retry is offered, and it resends
@@ -367,12 +386,12 @@ export function DecisionCard({
   // A settled decision shows what was recorded, never the form's preselection or a draft.
   const shownAnswers = open ? answers : (decision.answers ?? {});
 
-  const send = async (action: Settled) => {
+  const send = async (action: Settled, chosen = answers) => {
     const command = unconfirmed ?? {
       action,
       commandId: randomUUID(),
       expectedRevision: decision.revision,
-      answers,
+      answers: chosen,
     };
     setSending(true);
     setNotice(null);
@@ -432,11 +451,41 @@ export function DecisionCard({
     !retrying &&
     answers[recommended.questionId]?.text === "" &&
     answers[recommended.questionId]?.optionIds.join() === recommended.optionId;
-  const answerRecommended = () => {
-    if (!onRecommended || settling) return;
+  // Keys 1 to 9 answer a lone single-choice question with that option, after the undo window.
+  const keyed = open ? keyedOptions(decision.form) : null;
+  const answerWithin = (label: string, chosen: QuestionAnswers) => {
     // The controls disable for the window; keep focus on the card rather than lose it.
     card.current?.focus();
-    undo.start(() => void send("answered"));
+    setAnswering(label);
+    undo.start(() => void send("answered", chosen));
+  };
+  const answerRecommended = () => {
+    if (!onRecommended || settling) return;
+    answerWithin(recommended.label, answers);
+  };
+  const answerKeyed = (digit: number) => {
+    const option = keyed?.options[digit - 1];
+    // Custom text, even hidden behind the toggle, is never replaced by a key, as with Enter.
+    if (
+      !keyed ||
+      !option ||
+      settling ||
+      frozen ||
+      answers[keyed.questionId]?.text
+    )
+      return;
+    const chosen = {
+      ...answers,
+      [keyed.questionId]: { optionIds: [option.id], text: "" },
+    };
+    setAnswers(chosen);
+    answerWithin(option.label, chosen);
+  };
+  const toggleOwnWords = () => {
+    // Rendered at once, so opening can focus the first field.
+    flushSync(() => setOwnWords(!ownWords));
+    if (!ownWords)
+      document.getElementById(customQuestions[0]?.field ?? "")?.focus();
   };
   const undoAnswer = () => {
     undo.cancel();
@@ -457,7 +506,12 @@ export function DecisionCard({
       tabIndex={-1}
       aria-labelledby={headingId}
       aria-keyshortcuts={
-        [keys && "J K", onPeek && "P", onRecommended && "Enter"]
+        [
+          keys && "J K",
+          onPeek && "P",
+          onRecommended && "Enter",
+          keyed?.options.map((_, i) => i + 1).join(" "),
+        ]
           .filter(Boolean)
           .join(" ") || undefined
       }
@@ -480,6 +534,21 @@ export function DecisionCard({
           event.preventDefault();
           if (peeking) closePeek();
           else onPeek(true);
+        } else if (
+          /^[1-9]$/.test(event.key) &&
+          keyed &&
+          // A digit on one of the card's options chooses; in a text field, an open menu or the
+          // peek it does nothing.
+          !target.closest(
+            "input:not([type=radio]):not([type=checkbox]), textarea, select, details[open], .thread-peek",
+          ) &&
+          !target.isContentEditable &&
+          !event.ctrlKey &&
+          !event.altKey &&
+          !event.metaKey
+        ) {
+          event.preventDefault();
+          answerKeyed(Number(event.key));
         } else if (
           event.key === "Enter" &&
           event.target === event.currentTarget &&
@@ -551,71 +620,6 @@ export function DecisionCard({
           Snoozed until {shownTime(decision.snoozedUntil)}
         </p>
       )}
-      <EvidenceList evidence={decision.evidence} />
-      {decision.form && (
-        <form
-          id={formId}
-          className="decision-form"
-          aria-labelledby={headingId}
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (!open || settling || retrying === "dismissed") return;
-            if (onRecommended) answerRecommended();
-            else void send("answered");
-          }}
-          onKeyDown={(event) => {
-            // Enter on an option must not answer by implicit submission; only a recommended
-            // choice goes on, through its undo window.
-            const target = event.target as HTMLInputElement;
-            if (
-              event.key === "Enter" &&
-              (target.type === "radio" || target.type === "checkbox")
-            ) {
-              event.preventDefault();
-              answerRecommended();
-            }
-          }}
-        >
-          {decision.form.questions.map((q, index) => (
-            <Question
-              key={q.id}
-              // By position: an agent's question and option ids never shape DOM ids.
-              id={`decision-${decision.id}-q${index}`}
-              question={q}
-              // A plain question's only description is the question already shown above.
-              showDescription={
-                decision.kind !== "plain" || q.description !== decision.question
-              }
-              // Own properties only: an id such as `constructor` is not an answer.
-              answer={
-                Object.hasOwn(shownAnswers, q.id)
-                  ? shownAnswers[q.id]!
-                  : { optionIds: [], text: "" }
-              }
-              disabled={!open || frozen}
-              onChange={(answer) =>
-                setAnswers((prior) => ({ ...prior, [q.id]: answer }))
-              }
-            />
-          ))}
-          {recorded.length > 0 && (
-            <p className="body decision-recorded">
-              Recorded answer: {recorded.join("; ")}
-            </p>
-          )}
-        </form>
-      )}
-      {notice && (
-        <Alert variant={unconfirmed ? "warning" : "destructive"} role="alert">
-          {notice}
-        </Alert>
-      )}
-      {recommended && (
-        <UndoNotice
-          text={undo.pending ? `Answering ${recommended.label}…` : null}
-          onUndo={undoAnswer}
-        />
-      )}
       {open && (
         <div className="decision-actions">
           {/* An unconfirmed answer is retried even if its form is now withheld. */}
@@ -671,9 +675,97 @@ export function DecisionCard({
               End snooze
             </Button>
           )}
+          {customQuestions.length > 0 && (
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={frozen}
+              aria-expanded={ownWords}
+              aria-controls={
+                ownWords
+                  ? customQuestions.map(({ field }) => field).join(" ")
+                  : undefined
+              }
+              onClick={toggleOwnWords}
+            >
+              Answer in your own words
+            </Button>
+          )}
+          {keyed && (
+            <UndoNotice
+              text={undo.pending ? `Answering ${answering}…` : null}
+              onUndo={undoAnswer}
+            />
+          )}
         </div>
       )}
+      {notice && (
+        <Alert variant={unconfirmed ? "warning" : "destructive"} role="alert">
+          {notice}
+        </Alert>
+      )}
       {snooze.notice}
+      <EvidenceList evidence={decision.evidence} />
+      {decision.form && (
+        <form
+          id={formId}
+          className="decision-form"
+          aria-labelledby={headingId}
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (!open || settling || retrying === "dismissed") return;
+            if (onRecommended) answerRecommended();
+            else void send("answered");
+          }}
+          onKeyDown={(event) => {
+            // Enter on an option must not answer by implicit submission; only a recommended
+            // choice goes on, through its undo window.
+            const target = event.target as HTMLInputElement;
+            if (
+              event.key === "Enter" &&
+              (target.type === "radio" || target.type === "checkbox")
+            ) {
+              event.preventDefault();
+              answerRecommended();
+            }
+          }}
+        >
+          {decision.form.questions.map((q, index) => {
+            // Own properties only: an id such as `constructor` is not an answer.
+            const answer = Object.hasOwn(shownAnswers, q.id)
+              ? shownAnswers[q.id]!
+              : { optionIds: [], text: "" };
+            return (
+              <Question
+                key={q.id}
+                id={questionDomId(decision.id, index)}
+                question={q}
+                // A plain question's only description is the question already shown above.
+                showDescription={
+                  decision.kind !== "plain" ||
+                  q.description !== decision.question
+                }
+                answer={answer}
+                showKeys={keyed !== null}
+                // A settled card shows the text it recorded, with no toggle.
+                ownWords={
+                  customQuestions.some((custom) => custom.q === q) &&
+                  (open ? ownWords : answer.text !== "")
+                }
+                disabled={!open || frozen}
+                onChange={(answer) =>
+                  setAnswers((prior) => ({ ...prior, [q.id]: answer }))
+                }
+              />
+            );
+          })}
+          {recorded.length > 0 && (
+            <p className="body decision-recorded">
+              Recorded answer: {recorded.join("; ")}
+            </p>
+          )}
+        </form>
+      )}
       {peeking && (
         <ThreadPeek
           id={peekId}
@@ -693,6 +785,8 @@ function Question({
   question: q,
   showDescription,
   answer,
+  showKeys,
+  ownWords,
   disabled,
   onChange,
 }: {
@@ -700,6 +794,10 @@ function Question({
   question: QuestionForm["questions"][number];
   showDescription: boolean;
   answer: QuestionAnswers[string];
+  /** Keys 1 to 9 choose its options, so each shows its key. */
+  showKeys: boolean;
+  /** Whether its custom text field shows. */
+  ownWords: boolean;
   disabled: boolean;
   onChange: (answer: QuestionAnswers[string]) => void;
 }) {
@@ -750,7 +848,7 @@ function Question({
               aria-describedby={
                 option.description ? `${optionId}-consequence` : undefined
               }
-              // One choice: an option and Other text exclude each other, as on the task page.
+              // One choice: an option and custom text exclude each other, as on the task page.
               onChange={(event) =>
                 onChange(
                   multiple
@@ -764,7 +862,12 @@ function Question({
                 )
               }
             />
-            <label htmlFor={optionId} className="body">
+            <label
+              htmlFor={optionId}
+              className="body"
+              // Its key shows as a badge that is never part of the option's name.
+              data-key={showKeys && index < 9 ? index + 1 : undefined}
+            >
               {option.label}
               {q.recommended?.includes(option.id) && (
                 <span className="metadata muted"> · Recommended</span>
@@ -781,11 +884,11 @@ function Question({
           </div>
         );
       })}
-      {canSupplyCustomText(q) && (
-        <label className="field body" htmlFor={`${id}-other-text`}>
-          Other
+      {ownWords && (
+        <label className="field body" htmlFor={ownWordsId(id)}>
+          Your own words
           <Textarea
-            id={`${id}-other-text`}
+            id={ownWordsId(id)}
             autoGrow
             value={answer.text}
             disabled={disabled}
@@ -1027,7 +1130,8 @@ export function Today({
             </p>
             <p className="metadata muted today-keys">
               J and K move between decisions; P peeks at a decision's thread;
-              Enter answers with the recommended option.
+              Enter answers with the recommended option, 1 to 9 with that
+              option.
             </p>
           </>
         )}
