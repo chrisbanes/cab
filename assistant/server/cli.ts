@@ -53,7 +53,8 @@ Commands:
   watch import FILE [--active]      Add the watch FILE describes, paused unless --active
   watch export ID                   Print a watch as a watch file (see docs/watch-files.md)
   service install [--port N] [--origin URL] [--label LABEL]
-                                    Run serve as a macOS LaunchAgent from a staged copy
+                                    Run serve as a macOS LaunchAgent or a Linux systemd user
+                                    unit from a staged copy
   service status|upgrade|uninstall  Report it, move it to this package, or remove it
   ask QUESTION [--context TEXT] [--option "LABEL=WHAT CHOOSING IT CAUSES"]...
       [--fact "LABEL=VALUE"]... [--source "LABEL=URL"]... [--evidence JSON]...
@@ -305,7 +306,7 @@ async function main(argv: string[]): Promise<number> {
         values.origin !== undefined)
     ) {
       console.error(
-        "--label, --port and --origin apply to service install only: upgrade, status and uninstall read them from the installed plist",
+        "--label, --port and --origin apply to service install only: upgrade, status and uninstall read them from the installed service",
       );
       return 2;
     }

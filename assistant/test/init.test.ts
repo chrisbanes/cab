@@ -33,6 +33,7 @@ import {
 import { mcpSetup } from "../server/mcp-setup.js";
 import { configSchema } from "../server/service.js";
 import { launchAgentPlist } from "../server/service-install.js";
+import { systemdUnit } from "../server/service-systemd.js";
 import { createFixture, sessionClient } from "./fixtures.js";
 
 const cli = fileURLToPath(new URL("../server/cli.js", import.meta.url));
@@ -648,7 +649,7 @@ test("init adds a starter's domains to config.json only when the operator says y
       interactive: true,
       input,
       starter: "pr-review-nudge",
-      platform: "linux",
+      platform: "win32",
     });
     assert.equal(run.code, 0, run.stderr);
     assert.match(
@@ -701,18 +702,66 @@ test("a loopback --origin is not called refused", async (t) => {
   assert.equal(run.code, 0, run.stderr);
   assert.match(run.stdout, /^Sign in at http:\/\/127\.0\.0\.1:9002\.$/m);
 });
-test("the service offer is skipped off macOS", async (t) => {
+test("the service offer is skipped on unsupported platforms", async (t) => {
   const path = await fakes(t, { claude: "in" });
   const dataDir = join(await temp(t), "data");
   const run = await inProcess(t, path, {
     dataDir,
     installService: true,
-    platform: "linux",
+    platform: "win32",
     input: Readable.from([password]),
     starters: async () => [],
   });
   assert.equal(run.code, 0, run.stderr);
-  assert.match(run.stdout, /macOS only/);
+  assert.match(run.stdout, /runs on macOS and Linux only/);
+});
+
+test("init on Linux offers the service and reports an installed unit's address", async (t) => {
+  const path = await fakes(t, { claude: "in" });
+  const dataDir = join(await temp(t), "data");
+  const input = terminal();
+  input.write("skip\rpa55word\rpa55word\rn\rn\rn\r");
+  const offered = await inProcess(t, path, {
+    dataDir,
+    interactive: true,
+    input,
+    starters: async () => [],
+    platform: "linux",
+  });
+  assert.equal(offered.code, 0, offered.stderr);
+  assert.match(
+    offered.stdout,
+    /Install cab-assistant as a background service\?/,
+  );
+  assert.match(offered.stdout, /^Not installed as a service\. Run: /m);
+
+  await mkdir(join(dataDir, "service"), { recursive: true });
+  await writeFile(
+    join(dataDir, "service", "cab-assistant.service"),
+    systemdUnit({
+      label: "cab-assistant",
+      node: "/usr/bin/node",
+      cli: "/opt/cab/cli.js",
+      dataDir,
+      port: 9100,
+      origin: "https://other.example.net",
+      path: "/usr/bin",
+      stdout: "/tmp/out.log",
+      stderr: "/tmp/err.log",
+    }),
+  );
+  const installed = await inProcess(t, path, {
+    dataDir,
+    installService: true,
+    platform: "linux",
+    starters: async () => [],
+  });
+  assert.equal(installed.code, 0, installed.stderr);
+  assert.match(installed.stdout, /Service already installed/);
+  assert.match(
+    installed.stdout,
+    /^Phone URL: https:\/\/other\.example\.net, the installed service's address\.$/m,
+  );
 });
 
 test("the masked prompt echoes nothing of the password and backspace edits it", async (t) => {
@@ -745,7 +794,7 @@ test("an interactive init asks for the password twice and keeps it off the scree
     interactive: true,
     input,
     starters: async () => [],
-    platform: "linux",
+    platform: "win32",
   });
   assert.equal(run.code, 0, run.stderr);
   assert.match(run.stdout, /The passwords differ/);
@@ -763,7 +812,7 @@ function hostZone(t: TestContext, zone: string) {
   });
 }
 
-/** An interactive init on Linux with no starters, answering `answers`. */
+/** An interactive init with no starters or service offer, answering `answers`. */
 async function answered(
   t: TestContext,
   path: string,
@@ -777,7 +826,7 @@ async function answered(
     interactive: true,
     input,
     starters: async () => [],
-    platform: "linux",
+    platform: "win32",
   });
 }
 

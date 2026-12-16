@@ -114,20 +114,20 @@ other developers.
   you next check in with `cab_next_check_in`.
 - **Guided first run.** [`cab-assistant init`](docs/init.md) detects a signed-in Claude or
   Codex, writes `config.json` with your check-in times, sets the sign-in password with a masked prompt, prints
-  Tailscale phone-access steps with a QR code, and can install the macOS service and send
-  a sample decision. The macOS LaunchAgent service installs and upgrades from staged
-  copies, never runs two versions at once, leaves the service stopped rather than
-  half-started if an upgrade fails after stopping the old version, and snapshots the
-  database before migrations
-  ([running as a macOS service](docs/operations/assistant-service-macos.md)).
+  Tailscale phone-access steps with a QR code, and can install the background service and
+  send a sample decision. The service, a macOS LaunchAgent or a Linux `systemd --user`
+  unit, installs and upgrades from staged copies, never runs two versions at once, leaves
+  the service stopped rather than half-started if an upgrade fails after stopping the old
+  version, and snapshots the database before migrations
+  ([macOS](docs/operations/assistant-service-macos.md),
+  [Linux](docs/operations/assistant-service-linux.md)).
 
 ### Planned
 
-- **npm release and Linux service
+- **npm release
   ([#1267](https://github.com/chrisbanes/cab/issues/1267),
-  [#1328](https://github.com/chrisbanes/cab/issues/1328),
-  [#2163](https://github.com/chrisbanes/cab/issues/2163)).** A published
-  `npm install -g`, qualified in a VM, and a `systemd --user` service.
+  [#1328](https://github.com/chrisbanes/cab/issues/1328)).** A published
+  `npm install -g`, qualified in a VM.
 - **iPhone qualification and first-release polish
   ([#1150](https://github.com/chrisbanes/cab/issues/1150),
   [#1981](https://github.com/chrisbanes/cab/issues/1981)).** Private iPhone access, Web
@@ -155,7 +155,9 @@ skipped".
 
 `assistant/` is portable Node and SQLite: a spare Mac mini or a Linux host reached over
 Tailscale can run `cab-assistant serve` in the foreground or under your own process
-supervisor. cab ships no Linux service yet (the `systemd --user` unit is [Planned](#planned)).
+supervisor, or as a `systemd --user` service
+([running as a Linux service](docs/operations/assistant-service-linux.md)), which CI
+checks against a real `systemd --user` manager on Ubuntu.
 Windows is not supported. [First run](docs/init.md) covers setup.
 
 ## Development
@@ -196,8 +198,9 @@ and wait for your answer with `cab-assistant ask` ([asking from outside cab](doc
 Share or back up a watch as a file with `watch export` and `watch import`
 ([watch files](docs/watch-files.md)).
 
-To run it at login as a macOS LaunchAgent from an npm install, see
-[running cab-assistant as a macOS service](docs/operations/assistant-service-macos.md).
+To run it at login as a macOS LaunchAgent or a Linux `systemd --user` unit from an npm
+install, see [running cab-assistant as a macOS service](docs/operations/assistant-service-macos.md)
+or [as a Linux service](docs/operations/assistant-service-linux.md).
 
 ## Legacy reference
 

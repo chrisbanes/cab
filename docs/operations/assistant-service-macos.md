@@ -1,9 +1,9 @@
 # Running cab-assistant as a macOS service
 
 `cab-assistant service` runs `cab-assistant serve` as a per-user LaunchAgent, so the
-assistant starts at login and restarts if it crashes. It runs on macOS only and refuses
-to run as root; on other platforms it exits with status 2 (a Linux systemd user unit is
-planned).
+assistant starts at login and restarts if it crashes. It refuses to run as root. On Linux
+it runs a `systemd --user` unit instead ([Linux service](assistant-service-linux.md)); on
+other platforms it exits with status 2.
 
 The service never runs from the global npm package. Install and upgrade copy the
 package and the Node binary running the command into a staged version directory, and
