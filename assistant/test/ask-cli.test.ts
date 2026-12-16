@@ -236,6 +236,48 @@ test("ask --wait --id keeps waiting while the assistant restarts", async (t) => 
   assert.equal(decisionOf(done.stdout).status, "answered");
 });
 
+test("ask forwards --fact, --source and --evidence in command-line order", async (t) => {
+  const { ask } = await started(t);
+  const shipped = await ask([
+    "Ship it?",
+    "--fact",
+    "Checks=All = green",
+    "--evidence",
+    '{"kind":"source","label":"Notes","quote":"Safe to ship"}',
+    "--source",
+    "Run=https://example.com/run/1",
+    "--evidence",
+    '[{"kind":"fact","label":"Tests","value":"412 passed","status":"ok"}]',
+  ]);
+  assert.equal(shipped.code, 0, shipped.stderr);
+  assert.deepEqual(decisionOf(shipped.stdout).evidence, [
+    { kind: "fact", label: "Checks", value: "All = green" },
+    { kind: "source", label: "Notes", quote: "Safe to ship" },
+    { kind: "source", label: "Run", url: "https://example.com/run/1" },
+    { kind: "fact", label: "Tests", value: "412 passed", status: "ok" },
+  ]);
+});
+
+test("ask refuses bad evidence with 2, naming the problem, before any request", async (t) => {
+  const { ask } = await started(t);
+  const cases: [string[], RegExp][] = [
+    [["--evidence", "{nope"], /--evidence is not valid JSON/],
+    [["--fact", "Checks"], /--fact takes "LABEL=VALUE"/],
+    [["--source", "=https://example.com"], /--source takes "LABEL=URL"/],
+    [["--source", "Run=file:///etc/passwd"], /evidence\.0\.url/],
+    [["--evidence", '{"kind":"fact","label":"x"}'], /evidence\.0\.value/],
+  ];
+  for (const [args, problem] of cases) {
+    const result = await ask(["Ship it?", ...args]);
+    assert.equal(result.code, 2, `${args.join(" ")}: ${result.stderr}`);
+    assert.equal(result.stdout, "");
+    assert.match(result.stderr, problem);
+  }
+  const waiting = await ask(["--wait", "--id", randomUUID(), "--fact", "A=b"]);
+  assert.equal(waiting.code, 2, waiting.stderr);
+  assert.match(waiting.stderr, /--fact applies to a new question only/);
+});
+
 test("ask refuses bad usage with 2 and a refused credential with 1", async (t) => {
   const { token, ask } = await started(t);
   const usage = [
