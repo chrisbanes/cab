@@ -988,6 +988,16 @@ test("an open decision's action bar stays in view past tall evidence, and each o
     null,
   );
   assert.deepEqual(sent, []);
+
+  // In the thread view the bar holds too: at the document's top on a phone, where the page
+  // scrolls, and at the reading pane's top on a wide screen.
+  await page.getByRole("link", { name: "Threads" }).click();
+  await page.getByRole("link", { name: "Plan the trip" }).click();
+  const inThread = page.locator(`#decision-${snoozed}`);
+  await inThread.getByRole("button", { name: "End snooze" }).waitFor();
+  await barInViewPastEvidence(page, inThread);
+  await page.setViewportSize({ width: 1366, height: 480 });
+  await barInViewPastEvidence(page, inThread);
 });
 
 test("keys 1 to 9 answer a lone single-choice decision with that option after the undo window", async (t, browser) => {
@@ -1070,6 +1080,23 @@ test("keys 1 to 9 answer a lone single-choice decision with that option after th
   assert.equal(await focusedId(page), `decision-${cancelled}`);
   assert.equal(await two.getByLabel("Hold off").isChecked(), true);
 
+  // Undo after a digit cancels the same way.
+  await page.keyboard.press("1");
+  await two.getByText("Answering Merge it…").waitFor();
+  await two.getByRole("button", { name: "Undo" }).click();
+  await two.getByText("Answering Merge it…").waitFor({ state: "detached" });
+  assert.equal(await focusedId(page), `decision-${cancelled}`);
+
+  // With Ctrl, Alt or Meta held, or inside the open Snooze menu, a digit does nothing.
+  for (const chord of ["Control+2", "Alt+2", "Meta+2"])
+    await page.keyboard.press(chord);
+  const snoozeMenu = two.locator('summary[aria-label="Snooze decision"]');
+  await snoozeMenu.click();
+  await two.getByRole("button", { name: "For 1 hour" }).focus();
+  await page.keyboard.press("2");
+  assert.equal(await page.getByText(/Answering/).count(), 0);
+  await snoozeMenu.click();
+
   // Multiple choice and several questions have no keys.
   for (const id of [multiple, several]) {
     const card = page.locator(`#decision-${id}`);
@@ -1137,8 +1164,18 @@ test("Answer in your own words opens from the keyboard, focuses its field and ke
   assert.equal(await toggle.getAttribute("aria-expanded"), "false");
   assert.equal(await field.count(), 0);
   await card.getByRole("button", { name: "Answer", exact: true }).waitFor();
+  // A digit never replaces the hidden draft, which is still the answer sent.
+  await card.focus();
+  await page.keyboard.press("2");
+  assert.equal(await page.getByText(/Answering/).count(), 0);
   await toggle.press("Enter");
   assert.equal(await field.inputValue(), "Merge after the freeze");
+  await toggle.press("Enter");
+  await card.getByRole("button", { name: "Answer", exact: true }).click();
+  await until(() => recorded(f, id).status === "answered");
+  assert.deepEqual(JSON.parse(recorded(f, id).answers ?? "null"), {
+    draft: { optionIds: [], text: "Merge after the freeze" },
+  });
 });
 
 test("a decision shows what the agent checked above its options, as text, with links only for http and https", async (t, browser) => {

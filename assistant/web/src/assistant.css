@@ -216,7 +216,7 @@
   gap: var(--space-8);
 }
 
-/* An open decision's one action bar stays in view while its evidence and options scroll; the mobile nav is static, so top 0 holds at every width. */
+/* An open decision's one action bar stays at the top of its scroll area while its evidence and options scroll: the page, or the thread's reading pane on wide screens. The mobile nav is static, so top 0 holds at every width. */
 .decision > .decision-actions {
   position: sticky;
   top: 0;
@@ -231,12 +231,14 @@
 .decision-option label[data-key]::before {
   content: attr(data-key) / "";
   display: inline-block;
-  min-width: 1.25em;
+  min-width: 18px;
+  height: 18px;
   margin-right: var(--space-4);
-  border: 1px solid var(--line);
+  padding: 0 var(--space-4);
   border-radius: 4px;
+  background: var(--bg);
   color: var(--muted-foreground);
-  font-size: var(--type-xs);
+  font: 11px / 18px var(--font-mono);
   text-align: center;
 }
 
@@ -672,6 +674,11 @@
 
   .page.thread-workspace {
     display: block;
+  }
+
+  /* The document scrolls, so a decision's action bar sticks to it, not to a pane. */
+  .thread-workspace-reading {
+    overflow: visible;
   }
 
   .thread-workspace-list {

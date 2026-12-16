@@ -231,14 +231,15 @@ fixed application dimensions.
   On a decision that is exactly one single-choice question, keys 1 to 9 choose the
   matching option and start the same window with it ("Answering Hold off…"); each option
   shows its key as a small badge hidden from assistive technology, and the card's
-  `aria-keyshortcuts` lists the digits. A digit past the last option does nothing. During
-  the window the card's controls are disabled and focus stays on it; Enter or a digit again
-  does nothing, and Undo (reachable by Tab) or Escape cancels, returns focus to the card
-  and leaves the chosen option selected. Leaving the page or the card remounting sends
-  nothing. Decisions without exactly one recommendation, with several questions, free text
-  or multiple choice are not answered by Enter, and Enter on their options does not
-  submit; the same holds once the choice on a recommended decision has changed, when only
-  the "Answer" button sends. Digits need one single-choice question, recommended or not.
+  `aria-keyshortcuts` lists the digits. A digit past the last option does nothing, and so
+  does any digit while the question has custom text, shown or not. During the window the
+  card's controls are disabled and focus stays on it; Enter or a digit again does nothing,
+  and Undo (reachable by Tab) or Escape cancels, returns focus to the card and leaves the
+  chosen option selected. Leaving the page or the card remounting sends nothing.
+  Decisions without exactly one recommendation, with several questions, free text or
+  multiple choice are not answered by Enter, and Enter on their options does not submit;
+  the same holds once the choice on a recommended decision has changed, when only the
+  "Answer" button sends. Digits need one single-choice question, recommended or not.
   "Answer in your own words" is a disclosure (`aria-expanded`, `aria-controls`): opening
   it shows each custom text field, labelled "Your own words", and focuses the first;
   closing it hides them and keeps their text, which stays part of the answer. It starts
@@ -246,12 +247,12 @@ fixed application dimensions.
   move focus to the next and previous decision card while focus is in the Decisions
   section (`aria-keyshortcuts` "J K"; K from a control inside a card first returns to that
   card), and P on a focused card or a control in it opens or closes its thread peek;
-  Escape closes an open peek and returns focus to the card. All of these keys are ignored
-  with Ctrl, Alt or Meta held. J and K are ignored in editable fields (text inputs,
-  textareas, selects, contenteditable), dialogs and open menus; digits in the same fields
-  and inside the peek, though not on the card's options; P in any input, an option
-  included, textarea, select or contenteditable. The
-  caption under the Decisions heading says so from 761px; phones have no keys.
+  Escape closes an open peek and returns focus to the card. J, K, P and the digits do
+  nothing with Ctrl, Alt or Meta held or in a text field (text input, textarea, select,
+  contenteditable). J, K and the digits also do nothing in an open menu or inside the
+  peek, and J and K in dialogs. On a focused option the digits, J and K still work, but P
+  does not. The caption under the Decisions heading says so from 761px; phones have no
+  keys.
 
 ## Shared components
 

@@ -80,6 +80,11 @@ function initialAnswers(form: QuestionForm): QuestionAnswers {
 
 type Settled = "answered" | "dismissed";
 
+// By position: an agent's question and option ids never shape DOM ids.
+const questionDomId = (decisionId: string, index: number) =>
+  `decision-${decisionId}-q${index}`;
+const ownWordsId = (questionId: string) => `${questionId}-other-text`;
+
 const shownTime = (at: number) => new Date(at).toLocaleString();
 const shownDay = (at: number) =>
   new Date(at).toLocaleDateString(undefined, {
@@ -356,7 +361,7 @@ export function DecisionCard({
   const customQuestions = (decision.form?.questions ?? []).flatMap(
     (q, index) =>
       q.kind !== "free-text" && canSupplyCustomText(q)
-        ? [{ q, field: `decision-${decision.id}-q${index}-other-text` }]
+        ? [{ q, field: ownWordsId(questionDomId(decision.id, index)) }]
         : [],
   );
   const [ownWords, setOwnWords] = useState(() =>
@@ -460,7 +465,15 @@ export function DecisionCard({
   };
   const answerKeyed = (digit: number) => {
     const option = keyed?.options[digit - 1];
-    if (!keyed || !option || settling || frozen) return;
+    // Custom text, even hidden behind the toggle, is never replaced by a key, as with Enter.
+    if (
+      !keyed ||
+      !option ||
+      settling ||
+      frozen ||
+      answers[keyed.questionId]?.text
+    )
+      return;
     const chosen = {
       ...answers,
       [keyed.questionId]: { optionIds: [option.id], text: "" },
@@ -524,9 +537,10 @@ export function DecisionCard({
         } else if (
           /^[1-9]$/.test(event.key) &&
           keyed &&
-          // A digit on one of the card's options chooses; in a text field or the peek it is text.
+          // A digit on one of the card's options chooses; in a text field, an open menu or the
+          // peek it does nothing.
           !target.closest(
-            "input:not([type=radio]):not([type=checkbox]), textarea, select, .thread-peek",
+            "input:not([type=radio]):not([type=checkbox]), textarea, select, details[open], .thread-peek",
           ) &&
           !target.isContentEditable &&
           !event.ctrlKey &&
@@ -724,8 +738,7 @@ export function DecisionCard({
             return (
               <Question
                 key={q.id}
-                // By position: an agent's question and option ids never shape DOM ids.
-                id={`decision-${decision.id}-q${index}`}
+                id={questionDomId(decision.id, index)}
                 question={q}
                 // A plain question's only description is the question already shown above.
                 showDescription={
@@ -733,9 +746,12 @@ export function DecisionCard({
                   q.description !== decision.question
                 }
                 answer={answer}
-                keyed={keyed !== null}
+                showKeys={keyed !== null}
                 // A settled card shows the text it recorded, with no toggle.
-                ownWords={open ? ownWords : answer.text !== ""}
+                ownWords={
+                  customQuestions.some((custom) => custom.q === q) &&
+                  (open ? ownWords : answer.text !== "")
+                }
                 disabled={!open || frozen}
                 onChange={(answer) =>
                   setAnswers((prior) => ({ ...prior, [q.id]: answer }))
@@ -769,7 +785,7 @@ function Question({
   question: q,
   showDescription,
   answer,
-  keyed,
+  showKeys,
   ownWords,
   disabled,
   onChange,
@@ -779,7 +795,7 @@ function Question({
   showDescription: boolean;
   answer: QuestionAnswers[string];
   /** Keys 1 to 9 choose its options, so each shows its key. */
-  keyed: boolean;
+  showKeys: boolean;
   /** Whether its custom text field shows. */
   ownWords: boolean;
   disabled: boolean;
@@ -832,7 +848,7 @@ function Question({
               aria-describedby={
                 option.description ? `${optionId}-consequence` : undefined
               }
-              // One choice: an option and Other text exclude each other, as on the task page.
+              // One choice: an option and custom text exclude each other, as on the task page.
               onChange={(event) =>
                 onChange(
                   multiple
@@ -850,7 +866,7 @@ function Question({
               htmlFor={optionId}
               className="body"
               // Its key shows as a badge that is never part of the option's name.
-              data-key={keyed && index < 9 ? index + 1 : undefined}
+              data-key={showKeys && index < 9 ? index + 1 : undefined}
             >
               {option.label}
               {q.recommended?.includes(option.id) && (
@@ -868,11 +884,11 @@ function Question({
           </div>
         );
       })}
-      {canSupplyCustomText(q) && ownWords && (
-        <label className="field body" htmlFor={`${id}-other-text`}>
+      {ownWords && (
+        <label className="field body" htmlFor={ownWordsId(id)}>
           Your own words
           <Textarea
-            id={`${id}-other-text`}
+            id={ownWordsId(id)}
             autoGrow
             value={answer.text}
             disabled={disabled}
