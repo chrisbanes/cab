@@ -147,6 +147,19 @@ other developers.
   worktrees, change-request tracking, thread trees, project memory, and an optional
   per-project coordinator, feeding background coding decisions into Today.
 
+## Supported setup
+
+macOS is the first qualified platform. The background service is the macOS LaunchAgent
+([running as a macOS service](docs/operations/assistant-service-macos.md)); it works best
+on a Mac that stays awake, though a laptop works too. After a sleep or downtime, a watch
+skips its missed slots and runs once at the latest one; Automations shows "N missed runs
+skipped".
+
+`assistant/` is portable Node and SQLite: a spare Mac mini or a Linux host reached over
+Tailscale can run `cab-assistant serve` in the foreground or under your own process
+supervisor. cab ships no Linux service yet (the `systemd --user` unit is [Planned](#planned)).
+Windows is not supported. [First run](docs/init.md) covers setup.
+
 ## Development
 
 Use the Node and npm versions pinned in [`.nvmrc`](.nvmrc) and `packageManager` in
