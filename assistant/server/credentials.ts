@@ -96,6 +96,12 @@ export class CredentialStore {
     });
   }
 
+  /** Whether credential `id` is still active; unlike `verify`, it records no use. */
+  active(id: string, now = Date.now()): boolean {
+    const row = this.row(id);
+    return row !== undefined && metadata(row, now).state === "active";
+  }
+
   /** Uniformly returns undefined for malformed, unknown, wrong, expired or revoked tokens. */
   verify(
     token: string,

@@ -401,6 +401,12 @@ export class PasswordAuth {
     return this.view(record, id);
   }
 
+  /** The session, without refreshing its idle clock: for checks no operator action made. */
+  peekSession(id: string, origin = this.origin): Session | undefined {
+    const record = this.lookup(id, origin);
+    return record && this.view(record, id);
+  }
+
   validateCsrf(id: string, token: string, origin = this.origin): boolean {
     const record = this.lookup(id, origin);
     return Boolean(

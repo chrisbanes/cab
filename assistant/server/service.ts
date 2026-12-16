@@ -101,6 +101,8 @@ export class AssistantService {
   readonly authFile: string;
   readonly runner: Runner;
   private readonly runtimes = new Map<Agent["runtime"], Runtime>();
+  /** Saves outside the database that `changeKey` also marks: check-in settings. */
+  private savedOutside = 0;
 
   private constructor(
     readonly db: Database,
@@ -252,6 +254,7 @@ export class AssistantService {
     configSchema.parse(next);
     authorized();
     await writeAtomic(file, `${JSON.stringify(next, null, 2)}\n`);
+    this.savedOutside++;
     void this.attention.evaluate();
     return checkInSettings(checkIns ?? undefined);
   }
@@ -322,6 +325,17 @@ export class AssistantService {
     if (!withinRedactionLimits(values))
       throw new ApiError(503, "redaction-limit");
     return values;
+  }
+
+  /**
+   * A key that changes with every write to the database: this connection's writes, commits by
+   * another connection (such as `cab-assistant watch import`), and every check-in settings save.
+   * Its parts are kept apart, so a change in one can never cancel a change in another.
+   */
+  changeKey(): string {
+    const total = this.db.prepare("SELECT total_changes() AS n").get();
+    const version = this.db.prepare("PRAGMA data_version").get();
+    return `${total?.n}:${version?.data_version}:${this.savedOutside}`;
   }
 
   async close(): Promise<void> {

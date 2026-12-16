@@ -439,6 +439,8 @@ async function todayWithPollsHeld(page: Page) {
   const now = Date.now();
   await page.clock.install({ time: now - 60_000 });
   await page.clock.pauseAt(now);
+  // The change stream would read Today too; held polls mean no read the test did not ask for.
+  await page.route("**/api/assistant/v1/events", (route) => route.abort());
   await page.reload();
   await page.getByRole("link", { name: "Today" }).click();
   await page.locator(".decision-list > li").first().waitFor();
@@ -1363,9 +1365,11 @@ for (const { name, width } of [
     const [hotel, train, day] = await askedThree(f, page);
     assert.ok(hotel && train && day);
     await page.setViewportSize({ width, height: 600 });
-    const reads = threadReads(page, threadOf(f));
     await page.getByRole("link", { name: "Today" }).click();
     const card = page.locator(`#decision-${train}`);
+    await card.getByLabel("Answer").waitFor();
+    // Recorded once Today shows: the thread page just left may still read on a change event.
+    const reads = threadReads(page, threadOf(f));
     await card.getByLabel("Answer").fill("The 9:15");
     await card.scrollIntoViewIfNeeded();
     const scrolled = await page.evaluate(() => window.scrollY);

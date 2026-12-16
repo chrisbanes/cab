@@ -21,6 +21,7 @@ import { Button, ResourceStatus } from "./components.js";
 import { useResource } from "./resource.js";
 import { InboxRow } from "./thread-inbox.js";
 import { Alert } from "./ui/alert.js";
+import { useChanges } from "./changes.js";
 import "./assistant.css";
 
 const pollMs = 5000;
@@ -137,6 +138,7 @@ export function ThreadList({
     const timer = setInterval(reread, pollMs);
     return () => clearInterval(timer);
   }, [reread, signedIn]);
+  useChanges(reread);
   // What an answer that arrives later reads: the scope shown then, never the one it started in.
   const current = {
     reread,

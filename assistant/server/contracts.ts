@@ -1230,6 +1230,16 @@ export const sessionSchema = z
   .strict();
 export type Session = z.infer<typeof sessionSchema>;
 
+/** The change stream: content-free `changed` events telling a client to read again. */
+export const assistantEventsPath = `${assistantApiPrefix}/events`;
+/** One `changed` event. A client treats any scope it does not know as `all`. */
+export const assistantChangedEventSchema = z
+  .object({
+    scope: z.string().min(1).max(64),
+    sequence: z.number().int().positive(),
+  })
+  .strict();
+
 export const credentialScopeSchema = z.enum(["read", "read-write"]);
 export const credentialIssueRequestSchema = z
   .object({

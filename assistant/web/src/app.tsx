@@ -15,6 +15,7 @@ import {
   useState,
 } from "react";
 import { type Session, sessionSchema } from "../../server/contracts.js";
+import { Changes } from "./changes.js";
 import { AssistantClient, lenient } from "./assistant-api.js";
 import { Automations, WatchCreate, WatchDetail } from "./automations.js";
 import { Button } from "./components.js";
@@ -423,7 +424,7 @@ export function App() {
     { href: "/settings", label: "Settings", Icon: SettingsIcon },
   ];
   return (
-    <>
+    <Changes session={session?.authenticated ? session.csrfToken : null}>
       {gate && <div className="signed-out">{gate}</div>}
       <div
         className="shell"
@@ -579,6 +580,6 @@ export function App() {
           </main>
         )}
       </div>
-    </>
+    </Changes>
   );
 }
