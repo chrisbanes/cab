@@ -242,6 +242,37 @@ export function webFetchHook(allowedDomains: readonly string[]): HookCallback {
 }
 
 /**
+ * cab's action policy for MCP tools: cab-assistant has no connector tool lists, so a call goes
+ * ahead only when its name is exactly one of `allowed`. Every MCP name form (cab's own, plugin and
+ * connector servers, any case) and the built-in tools that read MCP resources are refused
+ * otherwise; any other tool is left to the other hooks. The name is the model's: compared, never parsed.
+ */
+export function mcpToolHook(allowed: readonly string[]): HookCallback {
+  const names = new Set(allowed);
+  const resourceTools = new Set([
+    "ListMcpResourcesTool",
+    "ReadMcpResourceTool",
+    "ReadMcpResourceDirTool",
+  ]);
+  return async (input) => {
+    if (input.hook_event_name !== "PreToolUse") return {};
+    const name: unknown = input.tool_name;
+    if (
+      typeof name === "string" &&
+      (names.has(name) || !(/^mcp__/i.test(name) || resourceTools.has(name)))
+    )
+      return {};
+    return {
+      hookSpecificOutput: {
+        hookEventName: "PreToolUse",
+        permissionDecision: "deny",
+        permissionDecisionReason: `\`${String(name)}\` is not in this agent's connector tool list`,
+      },
+    };
+  };
+}
+
+/**
  * Where Claude Code saves a tool output too large to return: `<session_id>/tool-results` beside
  * the session's own transcript. Nothing unless both values fit that shape.
  */
@@ -401,6 +432,44 @@ export class ClaudeRuntime implements Runtime {
     let result: z.infer<typeof resultSchema> | undefined;
     // Whether the Claude Code process exited as asked (`exitedAsAsked`); true until it is spawned.
     let exited: Promise<boolean> = Promise.resolve(true);
+    const cabTools = [
+      tool(
+        askQuestionTool.name,
+        askQuestionTool.description,
+        askQuestionShape(),
+        async (args) => toolResult(hooks.ask(args)),
+      ),
+      tool(
+        setDeadlineTool.name,
+        setDeadlineTool.description,
+        setDeadlineToolArgumentsSchema.shape,
+        async (args) => toolResult(hooks.setDeadline(args)),
+      ),
+      tool(
+        createTaskTool.name,
+        createTaskTool.description,
+        createTaskToolArgumentsSchema.shape,
+        async (args) => toolResult(hooks.createTask(args)),
+      ),
+      tool(
+        offerNextStepsTool.name,
+        offerNextStepsTool.description,
+        offerNextStepsToolArgumentsSchema.shape,
+        async (args) => toolResult(hooks.offerNextSteps(args)),
+      ),
+      tool(
+        fileFindingTool.name,
+        fileFindingTool.description,
+        fileFindingToolArgumentsSchema.shape,
+        async (args) => toolResult(hooks.fileFinding(args)),
+      ),
+      tool(
+        reportCheckFailedTool.name,
+        reportCheckFailedTool.description,
+        reportCheckFailedToolArgumentsSchema.shape,
+        async (args) => toolResult(hooks.reportCheckFailed(args)),
+      ),
+    ];
     try {
       hooks.dispatched();
       const stream = this.start({
@@ -428,6 +497,15 @@ export class ClaudeRuntime implements Runtime {
                   fileAccessHook(input.workspace, base, granted(readOnly)),
                 ],
               },
+              // cab-assistant has no connector tool lists: only cab's own tools may run.
+              {
+                hooks: [
+                  mcpToolHook(
+                    cabTools.map((t) => `mcp__${mcpServerName}__${t.name}`),
+                  ),
+                ],
+                onFailure: "block" as const,
+              },
               // WebFetch is offered only with a host listed; a hook that fails blocks the fetch.
               ...(allowedDomains.length
                 ? [
@@ -443,44 +521,7 @@ export class ClaudeRuntime implements Runtime {
           mcpServers: {
             [mcpServerName]: createSdkMcpServer({
               name: mcpServerName,
-              tools: [
-                tool(
-                  askQuestionTool.name,
-                  askQuestionTool.description,
-                  askQuestionShape(),
-                  async (args) => toolResult(hooks.ask(args)),
-                ),
-                tool(
-                  setDeadlineTool.name,
-                  setDeadlineTool.description,
-                  setDeadlineToolArgumentsSchema.shape,
-                  async (args) => toolResult(hooks.setDeadline(args)),
-                ),
-                tool(
-                  createTaskTool.name,
-                  createTaskTool.description,
-                  createTaskToolArgumentsSchema.shape,
-                  async (args) => toolResult(hooks.createTask(args)),
-                ),
-                tool(
-                  offerNextStepsTool.name,
-                  offerNextStepsTool.description,
-                  offerNextStepsToolArgumentsSchema.shape,
-                  async (args) => toolResult(hooks.offerNextSteps(args)),
-                ),
-                tool(
-                  fileFindingTool.name,
-                  fileFindingTool.description,
-                  fileFindingToolArgumentsSchema.shape,
-                  async (args) => toolResult(hooks.fileFinding(args)),
-                ),
-                tool(
-                  reportCheckFailedTool.name,
-                  reportCheckFailedTool.description,
-                  reportCheckFailedToolArgumentsSchema.shape,
-                  async (args) => toolResult(hooks.reportCheckFailed(args)),
-                ),
-              ],
+              tools: cabTools,
             }),
           },
           systemPrompt: {
