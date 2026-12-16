@@ -1302,7 +1302,9 @@ The web app stores the message and its `commandId` in the tab's session storage 
 sending: New thread under one key, and each thread's follow-up composer under its own, so
 each keeps its draft and kept request across navigation. After an unknown outcome it
 keeps them, makes the message read-only and offers Retry with the same `commandId`,
-including after a reload or a new sign-in, and sends nothing it could not store. Only a refusal given before anything is written
+including after a reload, or a new sign-in once the session ended, and sends nothing it
+could not store. An explicit Sign out forgets every draft and kept request in that tab, so
+after signing in again the operator checks the Inbox before resending. Only a refusal given before anything is written
 (invalid input, a body too large or not JSON, or a conflict) releases the `commandId`
 and keeps the text editable under a fresh one. Any other answer keeps the request,
 including a sign-in refusal: the session is checked again after the thread is written,
