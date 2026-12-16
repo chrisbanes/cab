@@ -34,8 +34,7 @@ const signedOut = (error: unknown) =>
 
 /** `stopped`: subscribed here, but cab sends nothing to it; `unknown`: it couldn't be checked. */
 type Checked = "off" | "on" | "stopped" | "unknown";
-/** `unconfigured`: cab has no contact address to push with, so alerts can't be turned on. */
-type State = "unsupported" | "loading" | "unconfigured" | Checked;
+type State = "unsupported" | "loading" | Checked;
 
 const unconfiguredNotice =
   "Alerts need a contact address: set attention.vapidSubject in config.json to a mailto: or https: URI.";
@@ -61,6 +60,8 @@ export function Notifications({
   const [state, setState] = useState<State>("loading");
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  /** False once cab reports no contact address to push with: alerts can't be turned on. */
+  const [configured, setConfigured] = useState(true);
 
   /** Reads whether alerts are on here, changing nothing. */
   const check = async (): Promise<Checked> => {
@@ -159,9 +160,18 @@ export function Notifications({
       setBusy(false);
       return;
     }
+    // Push unconfigured since load explains a failed turn-on; the page then says so instead.
+    const unconfigured =
+      error !== undefined &&
+      wanted === "on" &&
+      (await client.pushKey().then(
+        ({ publicKey }) => publicKey === null,
+        () => false,
+      ));
+    if (unconfigured) setConfigured(false);
     const checked = await check();
     setState(checked);
-    if (checked !== wanted)
+    if (checked !== wanted && !unconfigured)
       setNotice(
         error instanceof Refused
           ? error.message
@@ -183,7 +193,10 @@ export function Notifications({
     void client
       .pushKey()
       .then(
-        ({ publicKey }) => (publicKey === null ? "unconfigured" : check()),
+        ({ publicKey }) => {
+          if (publicKey === null) setConfigured(false);
+          return check();
+        },
         () => "unknown" as const,
       )
       .then((loaded) => {
@@ -195,12 +208,27 @@ export function Notifications({
   }, []);
 
   if (state === "unsupported" || state === "loading") return null;
-  if (state === "unconfigured")
+  // Unconfigured: never an opt-in, but an endpoint cab still holds active can be turned off.
+  if (!configured)
     return (
       <div className="notifications">
         <p className="metadata" role="status">
           {unconfiguredNotice}
         </p>
+        {state === "on" && (
+          <Button
+            variant="secondary"
+            disabled={busy}
+            onClick={() => void run(turnOff, "off", "Couldn't turn alerts off")}
+          >
+            Turn off alerts
+          </Button>
+        )}
+        {notice && (
+          <p className="metadata" role="alert">
+            {notice}
+          </p>
+        )}
       </div>
     );
   if (state === "unknown")

@@ -1448,15 +1448,17 @@ between Decisions and Snoozed keeps Retry and Discard with it.
 
 Push requests carry no `commandId`: each sets or reads the state of one endpoint, and
 revocation is permanent for it, so repeating one is safe and a late one cannot undo a later
-opt-in. The web app remembers nothing about alerts. On load it first reads the push key: while
-push is unconfigured it offers no way to turn alerts on, never asks for notification permission,
-and says alerts need `attention.vapidSubject` set in `config.json` to a `mailto:` or `https:`
-URI. Otherwise it reads their state, on load and after each action, from the browser's
-subscription and cab's status for its endpoint, and loading changes nothing. Alerts show on only when cab reports that endpoint active; a subscription cab
+opt-in. The web app remembers nothing about alerts. It reads their state, on load and after
+each action, from the browser's subscription and cab's status for its endpoint, and loading
+changes nothing. Alerts show on only when cab reports that endpoint active; a subscription cab
 sends nothing to shows off, saying alerts stopped; and when either read fails the page says it
-couldn't check. Turning alerts off revokes the endpoint and only then unsubscribes the browser,
-and only if it still holds that endpoint. A subscription not confirmed active, including one
-whose answer was lost, is revoked and dropped the same way.
+couldn't check. On load it first reads the push key, and again after an action fails: while push
+is unconfigured it says alerts need `attention.vapidSubject` set in `config.json` to a `mailto:`
+or `https:` URI, offers no way to turn alerts on and never asks for notification permission,
+but still offers to turn them off while cab reports this browser's endpoint active. Turning
+alerts off revokes the endpoint and only then unsubscribes the browser, and only if it still
+holds that endpoint. A subscription not confirmed active, including one whose answer was lost,
+is revoked and dropped the same way.
 
 The web app stores the message and its `commandId` in the tab's session storage before
 sending: New thread under one key, and each thread's follow-up composer under its own, so

@@ -655,6 +655,9 @@ test("attention.vapidSubject is a mailto: address or https: URL on a public host
     "mailto:first.last+cab@mail.example.co.uk",
     "https://example.com/contact",
     "https://example.com:8443/contact?team=ops",
+    "https://example.com/team/@ops",
+    "HTTPS://example.com/contact",
+    "MAILTO:ops@example.com",
   ])
     assert.equal(vapidSubjectSchema.safeParse(subject).success, true, subject);
   for (const subject of [
@@ -682,6 +685,17 @@ test("attention.vapidSubject is a mailto: address or https: URL on a public host
     "mailto:ops@example.com\n",
     "https://example.com/\u0000",
     " https://example.com",
+    "mailto:ops#team@example.com",
+    "mailto:ops/team@example.com",
+    "https://@example.com",
+    "https://:@example.com",
+    "https:///example.com",
+    "https://\\example.com",
+    "https://example.com\\@a.invalid",
+    "https://example.com/a\\b",
+    "https://ex\u200Bample.com",
+    "mailto:o\u00ADps@example.com",
+    "https://example.com/\u202Eexe",
   ])
     assert.equal(vapidSubjectSchema.safeParse(subject).success, false, subject);
 });

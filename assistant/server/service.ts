@@ -399,8 +399,9 @@ export function readConfig(dataDir: string): Config | undefined {
 }
 
 /**
- * Throws, naming the entry, when config.json parses but its `network`, `readOnlyDirectories` or
- * `attention.checkIns` is invalid: the service does not start on a list it would not apply. A read-only directory is
+ * Throws, naming the entry, when config.json parses but its `network`, `readOnlyDirectories`,
+ * `attention.checkIns` or `attention.vapidSubject` is invalid: the service does not start on a
+ * setting it would not apply. A read-only directory is
  * refused when its real path is missing, not a directory, one a permission rule would read as a
  * pattern, overlapping the data directory, or unreadable. Other invalid config only holds runs.
  */

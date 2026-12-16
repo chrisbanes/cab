@@ -717,25 +717,26 @@ const contactHost = (host: string) =>
   hostNamePattern.test(host) &&
   URL.parse(`https://${host}`)?.hostname === host &&
   !/\.(localhost|invalid)$/.test(host);
-/** A `mailto:` address: one dot-atom local part, no `?`, `%`, `,` or hfields. */
+/** A `mailto:` address: one dot-atom local part, nothing it would need percent-encoded, no hfields. */
 const mailtoPattern =
-  /^mailto:[A-Za-z0-9!#$&'*+/=^_`{|}~-]+(?:\.[A-Za-z0-9!#$&'*+/=^_`{|}~-]+)*@([^@]+)$/;
+  /^mailto:[A-Za-z0-9!$&'*+=^_`{|}~-]+(?:\.[A-Za-z0-9!$&'*+=^_`{|}~-]+)*@([^@]+)$/i;
+/** An `https:` URL whose authority is a host and optional port: no userinfo, `\` or fragment. */
+const httpsPattern = /^https:\/\/([^/?#@\\:]+)(?::\d*)?(?:[/?][^#\\]*)?$/i;
 /**
  * `config.json`'s `attention.vapidSubject`, the RFC 8292 contact push services see: a `mailto:`
  * address or an `https:` URL without userinfo or fragment, on a host name (not an IP literal).
+ * It is signed as written, so the raw text is checked, not only what a URL parser makes of it.
  */
 export const vapidSubjectSchema = z.string().refine(
   (subject) => {
-    if (/[\s\p{Cc}]/u.test(subject)) return false;
+    if (/[\s\p{Cc}\p{Cf}]/u.test(subject)) return false;
     const mail = mailtoPattern.exec(subject);
     if (mail) return contactHost(mail[1] ?? "");
-    const url = subject.startsWith("https://") ? URL.parse(subject) : null;
+    const host = httpsPattern.exec(subject)?.[1];
     return (
-      !!url &&
-      !url.username &&
-      !url.password &&
-      !subject.includes("#") &&
-      contactHost(url.hostname)
+      host !== undefined &&
+      URL.parse(subject)?.hostname === host.toLowerCase() &&
+      contactHost(host.toLowerCase())
     );
   },
   { error: "is not a mailto: or https: contact URI" },
