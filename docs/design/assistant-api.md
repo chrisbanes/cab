@@ -1331,8 +1331,9 @@ watch it created. What follows a committed cancel, pause, removal or dismissal, 
 native questions waiting in the closed tasks and settling the dismissed decision's watch
 run, is read from stored state and done again on every replay, so retrying after a failure
 past the commit completes it. The web app keeps a new watch's fields and, once sent, its
-request in the browser session, so an unknown outcome or a sign-in keeps Retry, which
-resends the same `commandId` and body. The web app keeps an unconfirmed
+request in the browser session, so an unknown outcome, or a new sign-in once the session
+ended, keeps Retry, which resends the same `commandId` and body; an explicit Sign out
+forgets them. The web app keeps an unconfirmed
 context change, archive, restore or snooze in memory and offers Retry, which resends the same
 `commandId` and body (a snooze keeps the wake time chosen when it was first sent), or Discard.
 Today keeps a decision's unconfirmed snooze above its lists, so a poll that moves the decision
@@ -1352,7 +1353,10 @@ The web app stores the message and its `commandId` in the tab's session storage 
 sending: New thread under one key, and each thread's follow-up composer under its own, so
 each keeps its draft and kept request across navigation. After an unknown outcome it
 keeps them, makes the message read-only and offers Retry with the same `commandId`,
-including after a reload or a new sign-in, and sends nothing it could not store. Only a refusal given before anything is written
+including after a reload, or a new sign-in once the session ended, and sends nothing it
+could not store. An explicit Sign out forgets every draft and kept request in that tab, so
+after signing in again the operator checks the Inbox (for a follow-up, the thread) before
+resending. Only a refusal given before anything is written
 (invalid input, a body too large or not JSON, or a conflict) releases the `commandId`
 and keeps the text editable under a fresh one. Any other answer keeps the request,
 including a sign-in refusal: the session is checked again after the thread is written,
