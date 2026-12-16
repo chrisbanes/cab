@@ -88,3 +88,18 @@ export function settingsRefusal(
         : "Couldn't issue a credential. Try again.";
   }
 }
+
+/** Why alerts can't be turned on here; on an iPhone or iPad in Safari the fix is the Home Screen. */
+export function alertsUnavailableMessage({
+  secureContext,
+  ios,
+  standalone,
+}: {
+  secureContext: boolean;
+  ios: boolean;
+  standalone: boolean;
+}): string {
+  return secureContext && ios && !standalone
+    ? "Alerts need cab on your Home Screen. In Safari, tap Share, then Add to Home Screen, and open cab from there to turn on alerts."
+    : "Alerts aren't available in this browser. They need an HTTPS address and a browser that supports push.";
+}

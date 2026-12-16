@@ -3823,6 +3823,9 @@ subscribes it at the root, and only after the service records that subscription 
 old row, unsubscribes and removes the old registration. Until that move succeeds, the old
 registration keeps receiving pushes and Settings → Notifications says to turn notifications
 on again.
+On an iPhone or iPad, alerts need cab added to the Home Screen and opened from there;
+Settings → Notifications says so in Safari. cab serves a web app manifest and Home Screen
+icons for that.
 Delivery is qualified on the host's browser only; phone and other-device delivery is not
 qualified. Credentials must not
 appear in UI payloads or exposed transcripts. The operator login, session and

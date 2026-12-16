@@ -95,7 +95,7 @@ use the flat 20 × 20px symbol beside a readable cab label; the symbol is decora
 The desktop top bar adds the compact lockup before its breadcrumb, separated by
 a hairline. The navigation drawer carries the same identity. The illuminated
 full-word sign belongs to the README hero; the dedicated favicon uses the roof
-silhouette and c without illumination. Amber retains its attention meaning in
+silhouette and c without illumination. The Home Screen icons are that roof sign on white, rendered by `scripts/render-icons.mjs`. Amber retains its attention meaning in
 state badges: identity uses silhouette and label, while states use a bordered
 badge with a symbol and a word.
 
