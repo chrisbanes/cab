@@ -99,6 +99,14 @@ function CheckInSettings({
         When you look at cab. A decision that can't wait until the next check-in
         alerts you.
       </p>
+      {state.data && state.error && (
+        // A failed refresh keeps the last data: say so, and offer another read.
+        <ResourceStatus
+          state={state}
+          retry={() => void refresh()}
+          label="Check-ins"
+        />
+      )}
       {state.data ? (
         <CheckInForm
           // A saved change starts the form again from what was saved.
@@ -106,7 +114,7 @@ function CheckInSettings({
           settings={state.data}
           client={client}
           session={session}
-          onSaved={() => void refresh()}
+          onSaved={refresh}
         />
       ) : state.error === "config-invalid" ? (
         <Alert variant="destructive" role="alert">
@@ -134,7 +142,7 @@ function CheckInForm({
   settings: AssistantCheckInSettings;
   client: AssistantClient;
   session: Session;
-  onSaved: () => void;
+  onSaved: () => Promise<void>;
 }) {
   const saved = settings.checkIns;
   const [weekdays, setWeekdays] = useState(saved?.weekdays.join(", ") ?? "");
@@ -150,7 +158,8 @@ function CheckInForm({
     setNotice(null);
     try {
       await client.setCheckIns({ checkIns }, session.csrfToken);
-      onSaved();
+      // Held disabled until the saved values are read back, so no edit is lost to it.
+      await onSaved();
     } catch (error) {
       const code = codeOf(error);
       // The inputs stay as typed, to correct and save again.
@@ -322,6 +331,13 @@ function ConnectedAgents({
           <p className="body">{notice}</p>
         </Alert>
       )}
+      {listed && state.error && (
+        <ResourceStatus
+          state={state}
+          retry={() => void refresh()}
+          label="Credentials"
+        />
+      )}
       {!listed ? (
         <ResourceStatus
           state={state}
@@ -376,7 +392,9 @@ function ConnectedAgents({
           opener.current?.focus();
         }}
       >
-        <h2 id="revoke-title">Revoke {revoking?.name ?? "this credential"}?</h2>
+        <h2 id="revoke-title" className="settings-revoke-title">
+          Revoke {revoking?.name ?? "this credential"}?
+        </h2>
         <p id="revoke-body" className="body">
           Agents using it lose access at once. This can't be undone: to
           reconnect them, issue a new credential.

@@ -809,6 +809,12 @@
   gap: var(--space-8);
   padding-top: var(--space-12);
   border-top: 1px solid var(--line);
+  /* A credential name can be 64 characters with no break of its own. */
+  overflow-wrap: anywhere;
+}
+
+.settings-revoke-title {
+  overflow-wrap: anywhere;
 }
 
 .settings-credential > p {
