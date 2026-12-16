@@ -24,6 +24,7 @@ import { StartedTasks } from "./thread-view.js";
 import { useCommand } from "./today.js";
 import { Alert } from "./ui/alert.js";
 import { Textarea } from "./ui/textarea.js";
+import { useChanges } from "./changes.js";
 import "./assistant.css";
 
 const pollMs = 5000;
@@ -661,6 +662,7 @@ function WatchList({
     const timer = setInterval(() => void poll(), pollMs);
     return () => clearInterval(timer);
   }, [poll]);
+  useChanges(poll);
   if (!state.data)
     return (
       <ResourceStatus
@@ -1115,6 +1117,7 @@ export function WatchDetail({
     const timer = setInterval(() => void poll(), pollMs);
     return () => clearInterval(timer);
   }, [poll]);
+  useChanges(poll);
   const command = useCommand(refresh);
   // Bumped only when the operator's own save succeeds, so the form keeps typed text otherwise.
   const [saves, setSaves] = useState(0);

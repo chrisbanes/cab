@@ -46,6 +46,7 @@ import { ThreadPeek } from "./thread-peek.js";
 import { Alert } from "./ui/alert.js";
 import { Textarea } from "./ui/textarea.js";
 import { UndoNotice, useUndoWindow } from "./undo-window.js";
+import { useChanges } from "./changes.js";
 import "./assistant.css";
 
 const pollMs = 5000;
@@ -1064,6 +1065,7 @@ export function Today({
     const timer = setInterval(() => void poll(), pollMs);
     return () => clearInterval(timer);
   }, [poll]);
+  useChanges(poll);
   useEffect(() => {
     const track = (event: FocusEvent) => {
       const card = (event.target as Element | null)?.closest?.(".decision");

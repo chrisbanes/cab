@@ -5,6 +5,7 @@ import type { AssistantClient } from "./assistant-api.js";
 import { ResourceStatus, StatusBadge } from "./components.js";
 import { decisionCount } from "./decision-presentation.js";
 import { useResource } from "./resource.js";
+import { useChanges } from "./changes.js";
 import "./assistant.css";
 
 const pollMs = 5000;
@@ -34,6 +35,7 @@ export function ThreadInbox({
     const timer = setInterval(() => void poll(), pollMs);
     return () => clearInterval(timer);
   }, [poll]);
+  useChanges(poll);
   const other = (
     <p className="body thread-views">
       {view !== "inbox" && <a href="/threads">Back to threads</a>}

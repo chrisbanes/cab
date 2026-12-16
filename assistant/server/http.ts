@@ -14,12 +14,14 @@ import {
   assistantApiPrefix,
   assistantApiVersion,
   assistantCredentialListResponseSchema,
+  assistantEventsPath,
   assistantPushKeyResponseSchema,
   assistantSearchQueryLimit,
   sessionSchema,
   watchFileLimit,
 } from "./contracts.js";
 import { PasswordAuth, type Session } from "./auth.js";
+import { ChangeStreams } from "./events.js";
 import { readLooks, recordLook } from "./looks.js";
 import { questionPayloadLimit } from "./questions.js";
 import type { AssistantService } from "./service.js";
@@ -306,6 +308,7 @@ export class AssistantHttp {
   private constructor(
     private readonly server: Server,
     private readonly auth: PasswordAuth,
+    private readonly streams: ChangeStreams,
     readonly origin: string,
   ) {}
 
@@ -339,7 +342,12 @@ export class AssistantHttp {
         authFile: service.authFile,
         origin,
       });
-      http = new AssistantHttp(server, auth, origin);
+      http = new AssistantHttp(
+        server,
+        auth,
+        new ChangeStreams(() => service.changeCount()),
+        origin,
+      );
       return http;
     } catch (error) {
       await new Promise((resolve) => server.close(resolve));
@@ -348,6 +356,7 @@ export class AssistantHttp {
   }
 
   async close(): Promise<void> {
+    this.streams.closeAll();
     this.auth.close();
     this.server.closeAllConnections();
     await new Promise<void>((resolve, reject) =>
@@ -423,7 +432,14 @@ export class AssistantHttp {
   ):
     | {
         method: "GET" | "POST";
-        kind: "session" | "login" | "logout" | "start" | "read" | "command";
+        kind:
+          | "session"
+          | "login"
+          | "logout"
+          | "start"
+          | "read"
+          | "command"
+          | "events";
         path: string;
         sessionOnly?: true;
         /** Records the asking credential, so a browser session cannot use it. */
@@ -454,6 +470,8 @@ export class AssistantHttp {
       return { method: "GET", kind: "read", path, bearerOnly: true };
     if (path === "/api/session")
       return { method: "GET", kind: "session", path };
+    if (path === assistantEventsPath)
+      return { method: "GET", kind: "events", path };
     if (path === "/api/login") return { method: "POST", kind: "login", path };
     if (path === "/api/logout") return { method: "POST", kind: "logout", path };
     if (path === THREADS || MESSAGES.test(path))
@@ -842,6 +860,13 @@ export class AssistantHttp {
       route.sessionOnly
     )
       return deny(403, "forbidden");
+    if (route.kind === "events")
+      return this.events(
+        `credential:${credential.id}`,
+        request,
+        response,
+        () => !!verify(),
+      );
     if (route.kind === "read") {
       // The read can outlast the credential; check it again whether the read returns or fails.
       const body = await this.read(
@@ -935,6 +960,8 @@ export class AssistantHttp {
     if (route.kind !== "login" && !session?.authenticated)
       return deny(401, "unauthenticated");
     if (route.bearerOnly) return deny(403, "forbidden");
+    if (route.kind === "events" && session)
+      return this.events(session.id, request, response, () => current(session));
     if (route.kind === "read") {
       // The read can outlast the session; check it again whether the read returns or fails.
       const body = await this.read(
@@ -980,6 +1007,7 @@ export class AssistantHttp {
     if (route.kind === "logout") {
       z.object({}).strict().parse(body);
       this.auth.logout(session.id);
+      this.streams.closeOwner(session.id);
       // The cookie stays: clearing it would also clear one a sign-in set while this request
       // was in flight. A cookie naming the ended session authenticates nothing.
       writeJson(response, 200, { authenticated: false });
@@ -999,6 +1027,19 @@ export class AssistantHttp {
     });
     if (!current(session)) return deny(401, "unauthenticated");
     writeJson(response, settled.status, settled.body);
+  }
+
+  /** Opens a change stream for the session or credential `owner`, within the stream limits. */
+  private events(
+    owner: string,
+    request: IncomingMessage,
+    response: ServerResponse,
+    current: () => boolean,
+  ): void {
+    request.resume();
+    if (this.streams.admits(owner))
+      this.streams.open(owner, response, RESPONSE_HEADERS, current);
+    else writeJson(response, 503, apiError("unavailable"));
   }
 
   /** The web app: built assets, and the app's page for every other GET. */

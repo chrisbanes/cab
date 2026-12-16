@@ -324,6 +324,15 @@ export class AssistantService {
     return values;
   }
 
+  /**
+   * A count that changes with every write to the database: this service is its only writer, and
+   * every write goes through this connection.
+   */
+  changeCount(): number {
+    const row = this.db.prepare("SELECT total_changes() AS n").get();
+    return Number(row?.n);
+  }
+
   async close(): Promise<void> {
     // No watch starts an occurrence once closing begins; the runner stops starting turns next;
     // then alert sends settle and the runtimes end the turns in flight, all before the database

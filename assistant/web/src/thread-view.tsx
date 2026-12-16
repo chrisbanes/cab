@@ -22,6 +22,7 @@ import { TaskMove } from "./task-move.js";
 import { ThreadContext } from "./thread-context.js";
 import { ChosenStep, NextSteps } from "./next-steps.js";
 import { DecisionCard, SnoozeMenu, useCommand, useCommands } from "./today.js";
+import { useChanges } from "./changes.js";
 import "./assistant.css";
 
 const pollMs = 2000;
@@ -306,6 +307,7 @@ export function ThreadView({
       document.removeEventListener("visibilitychange", wake);
     };
   }, [poll, signedIn]);
+  useChanges(poll);
   useEffect(() => {
     onTitle(thread?.title ?? null);
   }, [onTitle, thread?.title]);

@@ -22,7 +22,7 @@ answering, dismissing or snoozing decisions, archiving and snoozing threads, dec
 deadlines with push alerts, the wiki and context links, watches, thread search and pins,
 moving a task to another thread or a new one, filing watch findings by subject, and
 outside decisions: an agent cab does not run asking one with a bearer credential and reading
-it back by id.
+it back by id, and a content-free [change stream](#events) that tells open pages to read again.
 **Planned:** paged listing, agent-created watches
 ([#1964](https://github.com/chrisbanes/cab/issues/1964)), and approvals as decisions.
 
@@ -40,6 +40,7 @@ and `/api/logout`.
 | `GET /search` | `q` only | `200` with the threads whose shown title or text holds `q`, newest activity first |
 | `POST /threads/{threadId}/pin` | `{pinned}` | `200` with `{apiVersion: 1, threadId, pinnedAt}` |
 | `GET /today` | no query | `200` with the open decisions and the reading list |
+| `GET /events` | no query | `200` with a `text/event-stream` of content-free `changed` events; see [Events](#events) |
 | `POST /decisions/{decisionId}/answer` | `{commandId, expectedRevision, answers}` | `200` with the decision |
 | `POST /decisions/{decisionId}/dismiss` | `{commandId, expectedRevision}` | `200` with the decision |
 | `POST /decisions/{decisionId}/snooze` | `{commandId, until}` | `200` with the decision |
@@ -1339,6 +1340,40 @@ the run queued or running at the stop (`runId`, null when none was), the only ru
 It never changes, so a stopped task's thread keeps counting it in its revision after the task
 moves.
 
+## Events
+
+`GET /events` is a server-sent event stream that tells a client saved state changed, so it
+reads again through the ordinary reads, which stay authoritative. It accepts a browser session
+or a bearer credential of either scope; without one it answers `401 unauthenticated`, and with
+an invalid credential `401 credential-invalid`. A session or credential holds at most 3 open
+streams and the service 32; one more answers `503 unavailable`.
+
+The response is `200` with `content-type: text/event-stream; charset=utf-8` and
+`cache-control: no-store`. It opens with a `: connected` comment, then sends only:
+
+```
+event: changed
+data: {"scope":"all","sequence":7}
+```
+
+An event carries no ids, titles or text. `sequence` rises with each event, across all of the
+service's streams, until it restarts. `scope` is `all`: read everything shown again. A client
+treats a scope it does not know as `all`. The service reads its database's change count every
+250 ms and sends at most one event per check, however many writes it covers, so an event can
+arrive for a write that changed nothing a client shows. Reads write nothing, so reading after an
+event sends no further event; recording a credential's last use, at most once a minute, does.
+A change outside the database, such as the [Settings](#settings) check-in times, sends none.
+
+A `: keep-alive` comment follows every 15 seconds. The stream ends when its session signs out,
+when the session or credential is no longer valid (ended, revoked or expired; checked every
+250 ms), when the client disconnects, when the client stops reading for two keep-alives, and when
+the service stops, without delaying it.
+
+The web app holds one stream while signed in. Each event, and each time the stream opens or
+reopens, makes every view shown poll once, as its timer would. The views keep polling on their
+timers, so without a stream (blocked, refused or closed) every change still shows at the next
+poll.
+
 ## Authentication
 
 Every operation accepts one of two:
@@ -1349,7 +1384,8 @@ Every operation accepts one of two:
 - **Bearer credential.** `Authorization: Bearer` with a credential from
   `cab-assistant credential issue`: `GET` needs `read` scope and `POST` needs
   `read-write`. A `POST` checks the credential again after reading the body, just
-  before writing anything, and again before responding. The push routes,
+  before writing anything, and again before responding. `GET /events` accepts either
+  scope. The push routes,
   `POST /looks`, and the [Settings](#settings) routes refuse a credential with
   `403 forbidden`.
 
