@@ -164,6 +164,8 @@ export interface AssistantOptions {
   checkIntervalMs?: () => number;
   /** The next configured check-in after `now`, or null when none is configured. */
   nextCheckIn?: (now: number) => number | null;
+  /** `config.json`'s `attention.vapidSubject`; browsers cannot subscribe while undefined. */
+  vapidSubject?: () => string | undefined;
   /** A snooze or push subscription changed: attention needs evaluating. */
   attentionChanged?: () => void;
   /** A decision was dismissed, or its dismissal replayed: its task may have no work left to settle. */
@@ -652,13 +654,16 @@ export class Assistant {
    * Makes this browser's push endpoint active with the keys given, or renews its keys. An
    * endpoint once revoked stays revoked: a browser subscribing afresh gets a new endpoint, so a
    * delayed subscribe for a revoked one changes nothing and answers inactive. At most 20 are
-   * active at once; only a new endpoint counts against that. Safe to repeat.
+   * active at once; only a new endpoint counts against that. Safe to repeat. Refused `conflict`,
+   * writing nothing, while `config.json` sets no `attention.vapidSubject`.
    */
   subscribe(
     input: unknown,
     authorized: () => void,
   ): AssistantPushSubscriptionResponse {
     const request = assistantPushSubscribeSchema.parse(input);
+    if (this.options.vapidSubject?.() === undefined)
+      throw new ApiError(409, "conflict");
     let subscription: ReturnType<typeof validateSubscription>;
     try {
       subscription = validateSubscription({

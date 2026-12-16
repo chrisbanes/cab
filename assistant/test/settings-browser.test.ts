@@ -5,6 +5,11 @@ import { browserTest as test, signedInPage } from "./fixtures.js";
 
 test("a credential issued in Settings shows its token and setup once, then is listed without it and revoked", async (t, browser) => {
   const { f, page } = await signedInPage(t, browser);
+  await f.configure({
+    agent: { runtime: "claude" },
+    attention: { vapidSubject: "mailto:operator@example.com" },
+  });
+  await page.reload();
   await page.getByRole("link", { name: "Settings" }).click();
   await page.getByRole("heading", { name: "Settings", level: 1 }).waitFor();
   const agents = page.getByRole("region", { name: "Connected agents" });
@@ -115,5 +120,31 @@ test("check-ins saved in Settings reach config.json, a refused save keeps the in
     JSON.parse(await readFile(join(f.dataDir, "config.json"), "utf8"))
       .attention,
     undefined,
+  );
+});
+
+test("without attention.vapidSubject Settings explains how to enable alerts, and no page offers them or asks for permission", async (t, browser) => {
+  const { page } = await signedInPage(t, browser);
+  await page.addInitScript(() => {
+    const ask = Notification.requestPermission.bind(Notification);
+    Notification.requestPermission = () => {
+      sessionStorage.setItem("permission-requested", "1");
+      return ask();
+    };
+  });
+  await page.reload();
+  const notice =
+    "Alerts need a contact address: set attention.vapidSubject in config.json to a mailto: or https: URI.";
+  await page.getByRole("status").filter({ hasText: notice }).waitFor();
+  await page.getByRole("link", { name: "Settings" }).click();
+  await page
+    .getByRole("region", { name: "Notifications" })
+    .getByRole("status")
+    .filter({ hasText: notice })
+    .waitFor();
+  assert.equal(await page.getByRole("button", { name: /alerts/ }).count(), 0);
+  assert.equal(
+    await page.evaluate(() => sessionStorage.getItem("permission-requested")),
+    null,
   );
 });

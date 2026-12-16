@@ -122,6 +122,8 @@ export interface AttentionOptions {
   checkIntervalMs: () => number;
   /** The next configured check-in after `now`, or null when none is configured. */
   nextCheckIn?: (now: number) => number | null;
+  /** `config.json`'s `attention.vapidSubject`; push is unconfigured while undefined. */
+  vapidSubject: () => string | undefined;
   /** The VAPID key file, created on first use. */
   keyFile: string;
   transport: PushTransport;
@@ -138,6 +140,8 @@ interface Risk extends Attended {
  * risk (decision, deadline, preparation time) is recorded in `alerts` before anything is sent,
  * so an unchanged risk alerts at most once, across restarts too; a changed deadline or
  * preparation time is a new risk. Evaluations run one at a time, against the clock each time.
+ * While push is unconfigured nothing is sent or recorded, so a risk still open once it is
+ * configured alerts then.
  */
 export class Attention {
   private queue: Promise<void> = Promise.resolve();
@@ -147,8 +151,9 @@ export class Attention {
 
   constructor(private readonly options: AttentionOptions) {}
 
-  /** The VAPID public key browsers subscribe with. */
-  async publicKey(): Promise<string> {
+  /** The VAPID public key browsers subscribe with; null, touching no key file, while unconfigured. */
+  async publicKey(): Promise<string | null> {
+    if (this.options.vapidSubject() === undefined) return null;
     return (await this.vapid()).publicKey;
   }
 
@@ -188,6 +193,9 @@ export class Attention {
 
   private async alert(): Promise<void> {
     const { db } = this.options;
+    // Read once, so every send of this evaluation signs with the same subject.
+    const subject = this.options.vapidSubject();
+    if (subject === undefined) return;
     const active = () =>
       db
         .prepare(
@@ -249,6 +257,7 @@ export class Attention {
               }),
               keys,
               now,
+              subject,
             ),
             AbortSignal.timeout(sendTimeoutMs),
           );

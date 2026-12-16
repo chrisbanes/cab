@@ -188,7 +188,15 @@ test("a decision is snoozed and woken in Today, and its thread's snooze hides it
  */
 async function alertsPage(t: TestContext, browser: Browser) {
   const push = recordingPush();
-  const f = await createFixture(t, undefined, undefined, push.transport);
+  const f = await createFixture(
+    t,
+    {
+      agent: { runtime: "claude" },
+      attention: { vapidSubject: "mailto:operator@example.com" },
+    },
+    undefined,
+    push.transport,
+  );
   const web = await f.startWeb();
   const minted = Array.from({ length: 4 }, () => push.subscription());
   const context = await browser.newContext();
@@ -527,4 +535,39 @@ test("while a decision's snooze is in flight it can't be answered or dismissed, 
   release();
   await snoozed(page).first().waitFor();
   assert.deepEqual(answers, []);
+});
+
+const unconfiguredNotice =
+  "Alerts need a contact address: set attention.vapidSubject in config.json to a mailto: or https: URI.";
+
+test("a browser with alerts on keeps Turn off, and only that, once attention.vapidSubject is removed", async (t, browser) => {
+  const a = await alertsPage(t, browser);
+  await a.page.getByRole("button", { name: "Turn on alerts" }).click();
+  await a.page.getByText("Alerts on").waitFor();
+  await a.f.configure({ agent: { runtime: "claude" } });
+  await a.page.reload();
+  await a.page.getByText(unconfiguredNotice).waitFor();
+  assert.equal(
+    await a.page.getByRole("button", { name: "Turn on alerts" }).count(),
+    0,
+  );
+  await a.page.getByRole("button", { name: "Turn off alerts" }).click();
+  await until(() => active(a.rows()) === 0);
+  await until(
+    async () =>
+      (await a.page.getByRole("button", { name: /alerts/ }).count()) === 0,
+  );
+  await a.page.getByText(unconfiguredNotice).waitFor();
+  assert.equal(await a.subscribed(), null);
+});
+
+test("Turn on pressed after attention.vapidSubject is removed shows why, not a failure, and stops offering it", async (t, browser) => {
+  const a = await alertsPage(t, browser);
+  await a.page.getByText("Alerts off").waitFor();
+  await a.f.configure({ agent: { runtime: "claude" } });
+  await a.page.getByRole("button", { name: "Turn on alerts" }).click();
+  await a.page.getByText(unconfiguredNotice).waitFor();
+  assert.equal(await a.page.getByRole("button", { name: /alerts/ }).count(), 0);
+  assert.equal(await a.page.getByText(/^Couldn't turn alerts on/).count(), 0);
+  assert.deepEqual(a.rows(), []);
 });

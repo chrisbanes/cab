@@ -22,6 +22,7 @@ import {
   assistantCheckInUpdateSchema,
   checkInsSchema,
   type CheckIns,
+  vapidSubjectSchema,
 } from "./contracts.js";
 import { mcpSetup } from "./mcp-setup.js";
 import { type Database, openDatabase, transaction } from "./db.js";
@@ -45,6 +46,9 @@ import { Watches } from "./watches.js";
  * Friday, `weekends` on Saturday and Sunday (the weekday times when omitted, none when `[]`), in
  * `timeZone` (the system's when omitted). When set, it replaces `checkIntervalMinutes`, and a
  * decision is measured against the next check-in. An invalid `checkIns` stops the service starting.
+ * `attention.vapidSubject` is the contact push services see (RFC 8292): a `mailto:` address or an
+ * `https:` URL on a public host name. Without it no alert is sent or recorded and browsers cannot
+ * subscribe; an invalid one stops the service starting.
  * `network.allowedDomains` are the hosts a run may reach; none when empty or missing.
  * `readOnlyDirectories` are further directories every run may read in place, never change.
  */
@@ -55,6 +59,7 @@ export const configSchema = z
       .object({
         checkIntervalMinutes: z.number().int().min(15).max(1440).optional(),
         checkIns: checkInsSchema.optional(),
+        vapidSubject: vapidSubjectSchema.optional(),
       })
       .strict()
       .optional(),
@@ -119,9 +124,11 @@ export class AssistantService {
       const checkIns = this.config()?.attention?.checkIns;
       return checkIns ? nextCheckIn(at, checkIns) : null;
     };
+    const vapidSubject = () => this.config()?.attention?.vapidSubject;
     this.attention = new Attention({
       db,
       now,
+      vapidSubject,
       checkIntervalMs,
       nextCheckIn: configuredCheckIn,
       keyFile: join(options.dataDir, "push-vapid.json"),
@@ -162,6 +169,7 @@ export class AssistantService {
       checkIntervalMs,
       nextCheckIn: configuredCheckIn,
       attentionChanged,
+      vapidSubject,
       dismissed: (taskId) => this.watches.finished(taskId),
       watchGaps: () => this.watches.gaps(),
     });
@@ -391,8 +399,9 @@ export function readConfig(dataDir: string): Config | undefined {
 }
 
 /**
- * Throws, naming the entry, when config.json parses but its `network`, `readOnlyDirectories` or
- * `attention.checkIns` is invalid: the service does not start on a list it would not apply. A read-only directory is
+ * Throws, naming the entry, when config.json parses but its `network`, `readOnlyDirectories`,
+ * `attention.checkIns` or `attention.vapidSubject` is invalid: the service does not start on a
+ * setting it would not apply. A read-only directory is
  * refused when its real path is missing, not a directory, one a permission rule would read as a
  * pattern, overlapping the data directory, or unreadable. Other invalid config only holds runs.
  */
@@ -408,7 +417,8 @@ function refuseInvalidConfig(dataDir: string): void {
     (i) =>
       i.path[0] === "network" ||
       i.path[0] === "readOnlyDirectories" ||
-      (i.path[0] === "attention" && i.path[1] === "checkIns"),
+      (i.path[0] === "attention" &&
+        (i.path[1] === "checkIns" || i.path[1] === "vapidSubject")),
   );
   if (!issue) {
     // Checked even when another key is invalid, so startup still names a bad entry.

@@ -24,7 +24,6 @@ const PUSH_PLAINTEXT_LIMIT = 4096 - HEADER_LENGTH - 1 - TAG_LENGTH;
 const MAX_ENDPOINT_LENGTH = 2048;
 const KEY_FILE_FORMAT = "cab-assistant-push-vapid";
 const MAX_KEY_FILE_BYTES = 4_096;
-const VAPID_SUBJECT = "mailto:operator@cab.invalid";
 const VAPID_LIFETIME_MS = 12 * 60 * 60 * 1000;
 
 /** Exact hosts of the browser vendors' push services, and the domains whose subdomains qualify. */
@@ -285,13 +284,14 @@ function vapidAuthorization(
   endpoint: string,
   keys: VapidKeys,
   now: number,
+  subject: string,
 ): string {
   const encode = (value: object) =>
     b64(Buffer.from(JSON.stringify(value), "utf8"));
   const input = `${encode({ typ: "JWT", alg: "ES256" })}.${encode({
     aud: new URL(endpoint).origin,
     exp: Math.floor((now + VAPID_LIFETIME_MS) / 1000),
-    sub: VAPID_SUBJECT,
+    sub: subject,
   })}`;
   return `vapid t=${input}.${b64(keys.sign(Buffer.from(input)))}, k=${keys.publicKey}`;
 }
@@ -327,17 +327,26 @@ export const fetchPushTransport: PushTransport = async (request, signal) => {
   }
 };
 
-/** One encrypted, VAPID-signed push request carrying `payload` to a subscription. */
+/**
+ * One encrypted, VAPID-signed push request carrying `payload` to a subscription; `subject` is the
+ * operator's contact URI, the JWT's `sub`.
+ */
 export function pushRequest(
   subscription: Subscription,
   payload: string,
   keys: VapidKeys,
   now: number,
+  subject: string,
 ): PushRequest {
   return {
     endpoint: subscription.endpoint,
     headers: {
-      authorization: vapidAuthorization(subscription.endpoint, keys, now),
+      authorization: vapidAuthorization(
+        subscription.endpoint,
+        keys,
+        now,
+        subject,
+      ),
       "content-encoding": "aes128gcm",
       "content-type": "application/octet-stream",
       ttl: "86400",

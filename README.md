@@ -68,7 +68,9 @@ other developers.
   `config.json`), a decision is measured against your next check-in, and an empty Today
   shows when your next check-in is.
 - **Time-sensitive alerts.** Opt-in RFC 8291/8292 Web Push sends one content-free alert
-  per newly at-risk decision, deep-linking straight to that decision. Qualified on the
+  per newly at-risk decision, deep-linking straight to that decision, once
+  `attention.vapidSubject` in `config.json` names a `mailto:` or `https:` contact for push
+  services; until then nothing alerts and Settings says what to set. Qualified on the
   host browser; iPhone delivery is pending qualification
   ([#1150](https://github.com/chrisbanes/cab/issues/1150)).
 - **Threads workspace.** Pinned threads first, full-text search over shown messages,
@@ -183,8 +185,8 @@ npm run assistant -- serve             # http://127.0.0.1:8788
 
 The data directory defaults to `~/.cab-assistant`. Its `config.json` names the agent, for
 example `{"agent": {"runtime": "claude"}}`, optional `secrets` passed to it (redacted on
-every read), an optional `wiki` directory and optional `readOnlyDirectories` agents may
-read
+every read), an optional `wiki` directory, optional `readOnlyDirectories` agents may
+read, and `attention.vapidSubject`, the `mailto:` or `https:` contact alerts need
 ([deployment requirements](docs/development.md)). Issue a bearer credential for another
 client with:
 

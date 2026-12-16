@@ -42,7 +42,10 @@ async function setup(t: TestContext) {
   const push = recordingPush();
   const f = await createFixture(
     t,
-    { agent: { runtime: "claude" } },
+    {
+      agent: { runtime: "claude" },
+      attention: { vapidSubject: "mailto:operator@example.com" },
+    },
     () => now,
     push.transport,
   );

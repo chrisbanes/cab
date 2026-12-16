@@ -84,9 +84,15 @@ directory; `password`, `credential` and `watch` can run alongside it, except tha
 {
   "agent": { "runtime": "claude", "model": "optional", "instructions": "optional" },
   "secrets": { "NAME": "value" },
-  "wiki": "/absolute/path/to/wiki"
+  "wiki": "/absolute/path/to/wiki",
+  "attention": { "vapidSubject": "mailto:you@example.com" }
 }
 ```
+
+`attention.vapidSubject` is the RFC 8292 contact push services see, a `mailto:` address or
+an `https:` URL on a public host name (not `localhost`, `*.invalid` or an IP address). Push
+alerts need it: without it nothing alerts and browsers cannot turn alerts on. An invalid one
+stops `serve` starting.
 
 `runtime` is `claude` or `codex`; each runs with the service user's own login, from
 `claude` or `codex` on the `PATH`. Secrets are passed to the agent's environment and

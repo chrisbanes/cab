@@ -588,11 +588,17 @@ export const assistantSnoozeSchema = z
   .strict();
 export type AssistantSnooze = z.infer<typeof assistantSnoozeSchema>;
 
-/** The service's VAPID public key, base64url, for `PushManager.subscribe`. */
+/**
+ * The service's VAPID public key, base64url, for `PushManager.subscribe`; null while push is
+ * unconfigured (`config.json` sets no `attention.vapidSubject`).
+ */
 export const assistantPushKeyResponseSchema = z
   .object({
     apiVersion: z.literal(assistantApiVersion),
-    publicKey: z.string().regex(/^[A-Za-z0-9_-]{87}$/),
+    publicKey: z
+      .string()
+      .regex(/^[A-Za-z0-9_-]{87}$/)
+      .nullable(),
   })
   .strict();
 
@@ -706,6 +712,35 @@ export const allowedDomainsSchema = z
       ),
   )
   .max(100);
+/** A contact host a push service would accept: a host name, not a reserved `.localhost` or `.invalid` one. */
+const contactHost = (host: string) =>
+  hostNamePattern.test(host) &&
+  URL.parse(`https://${host}`)?.hostname === host &&
+  !/\.(localhost|invalid)$/.test(host);
+/** A `mailto:` address: one dot-atom local part, nothing it would need percent-encoded, no hfields. */
+const mailtoPattern =
+  /^mailto:[A-Za-z0-9!$&'*+=^_`{|}~-]+(?:\.[A-Za-z0-9!$&'*+=^_`{|}~-]+)*@([^@]+)$/i;
+/** An `https:` URL whose authority is a host and optional port: no userinfo, `\` or fragment. */
+const httpsPattern = /^https:\/\/([^/?#@\\:]+)(?::\d*)?(?:[/?][^#\\]*)?$/i;
+/**
+ * `config.json`'s `attention.vapidSubject`, the RFC 8292 contact push services see: a `mailto:`
+ * address or an `https:` URL without userinfo or fragment, on a host name (not an IP literal).
+ * It is signed as written, so the raw text is checked, not only what a URL parser makes of it.
+ */
+export const vapidSubjectSchema = z.string().refine(
+  (subject) => {
+    if (/[\s\p{Cc}\p{Cf}]/u.test(subject)) return false;
+    const mail = mailtoPattern.exec(subject);
+    if (mail) return contactHost(mail[1] ?? "");
+    const host = httpsPattern.exec(subject)?.[1];
+    return (
+      host !== undefined &&
+      URL.parse(subject)?.hostname === host.toLowerCase() &&
+      contactHost(host.toLowerCase())
+    );
+  },
+  { error: "is not a mailto: or https: contact URI" },
+);
 /** A daily watch's local time of day, as `HH:MM` on a 24-hour clock. */
 export const watchDailyTimePattern = /^([01]\d|2[0-3]):[0-5]\d$/;
 const checkInTimes = (min: number) =>

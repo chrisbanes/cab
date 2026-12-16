@@ -36,6 +36,9 @@ const signedOut = (error: unknown) =>
 type Checked = "off" | "on" | "stopped" | "unknown";
 type State = "unsupported" | "loading" | Checked;
 
+const unconfiguredNotice =
+  "Alerts need a contact address: set attention.vapidSubject in config.json to a mailto: or https: URI.";
+
 /** A refusal whose message says why, shown in place of the generic failure. */
 class Refused extends Error {}
 
@@ -57,6 +60,8 @@ export function Notifications({
   const [state, setState] = useState<State>("loading");
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  /** False once cab reports no contact address to push with: alerts can't be turned on. */
+  const [configured, setConfigured] = useState(true);
 
   /** Reads whether alerts are on here, changing nothing. */
   const check = async (): Promise<Checked> => {
@@ -91,6 +96,7 @@ export function Notifications({
     });
     const registration = await navigator.serviceWorker.ready;
     const { publicKey } = await client.pushKey();
+    if (publicKey === null) throw new Refused(unconfiguredNotice);
     const key = base64UrlToBytes(publicKey);
     // An existing subscription bound to cab's key that cab still sends to, perhaps from another
     // tab, is kept as is; any other (stopped, or under another key) is retired and replaced.
@@ -154,9 +160,18 @@ export function Notifications({
       setBusy(false);
       return;
     }
+    // Push unconfigured since load explains a failed turn-on; the page then says so instead.
+    const unconfigured =
+      error !== undefined &&
+      wanted === "on" &&
+      (await client.pushKey().then(
+        ({ publicKey }) => publicKey === null,
+        () => false,
+      ));
+    if (unconfigured) setConfigured(false);
     const checked = await check();
     setState(checked);
-    if (checked !== wanted)
+    if (checked !== wanted && !unconfigured)
       setNotice(
         error instanceof Refused
           ? error.message
@@ -174,15 +189,48 @@ export function Notifications({
       return;
     }
     let live = true;
-    void check().then((checked) => {
-      if (live) setState(checked);
-    });
+    // Whether cab can push at all is read first, before anything could ask for permission.
+    void client
+      .pushKey()
+      .then(
+        ({ publicKey }) => {
+          if (publicKey === null) setConfigured(false);
+          return check();
+        },
+        () => "unknown" as const,
+      )
+      .then((loaded) => {
+        if (live) setState(loaded);
+      });
     return () => {
       live = false;
     };
   }, []);
 
   if (state === "unsupported" || state === "loading") return null;
+  // Unconfigured: never an opt-in, but an endpoint cab still holds active can be turned off.
+  if (!configured)
+    return (
+      <div className="notifications">
+        <p className="metadata" role="status">
+          {unconfiguredNotice}
+        </p>
+        {state === "on" && (
+          <Button
+            variant="secondary"
+            disabled={busy}
+            onClick={() => void run(turnOff, "off", "Couldn't turn alerts off")}
+          >
+            Turn off alerts
+          </Button>
+        )}
+        {notice && (
+          <p className="metadata" role="alert">
+            {notice}
+          </p>
+        )}
+      </div>
+    );
   if (state === "unknown")
     return (
       <div className="notifications">
