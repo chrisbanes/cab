@@ -661,16 +661,16 @@ files, are refused by Read, Glob and Grep: a skill's `SKILL.md` still reaches th
 through the Skill tool, and Bash can still read its other files. The hook checks
 Read, Glob, Grep, Write and Edit calls and enforces the
 [connector tool list](../SPEC.md#connector-tool-list) by refusing every MCP tool but cab's
-own. Neither `dontAsk` nor `allowedTools` bounds native extensions. A turn does not pass
-`settingSources`, so Claude Code loads the service user's settings and any project or
-local settings for the workspace, and the service user's MCP servers, plugins and hooks
-start in every turn. `dontAsk` denies a call instead of prompting, but tools pre-approved
+own. Neither `dontAsk` nor `allowedTools` bounds native extensions. A turn passes
+`settingSources: ["user"]`, so Claude Code loads only the service user's settings (user
+settings, plugins, hooks, MCP servers, `CLAUDE.md` and skills). Project and local settings,
+project skills and a workspace `CLAUDE.md` never load, and the service user's MCP servers,
+plugins and hooks start in every turn. `dontAsk` denies a call instead of prompting, but tools pre-approved
 by `allowedTools`, `settings.json` allow rules or a hook run as normal
 ([Agent SDK permissions](https://code.claude.com/docs/en/agent-sdk/permissions)), so an
 allow rule in the service user's settings, or a hook that returns `allow`, cannot approve
-an MCP tool the hook refuses, though a mod can. Whether a workspace allow rule applies follows
-Claude Code's
-[workspace trust](https://code.claude.com/docs/en/permissions#project-allow-rules-and-workspace-trust).
+an MCP tool the hook refuses, though a mod can. Workspace trust does not decide any of this, since no workspace
+setting loads.
 The file limit does not cover Bash, which can read anywhere (the sandbox limits only its
 writes and network); hard links, which share a file's identity wherever they are; or a
 path changed between the check and the tool's use of it. A wiki that is `unavailable` or
