@@ -14,6 +14,7 @@ import { type Database, openDatabase, schemaVersion } from "./db.js";
 import { AssistantHttp } from "./http.js";
 import { InitAbort, Prompter, readText, runInit } from "./init.js";
 import { serveMcp } from "./mcp.js";
+import { type McpClient, mcpClients } from "./mcp-setup.js";
 import {
   askDecision,
   OutsideClientError,
@@ -42,8 +43,9 @@ const usage = `Usage: cab-assistant <command> [--data-dir DIR]
 
 Commands:
   init [--runtime claude|codex] [--model M] [--install-service] [--starter NAME] [--sample]
-       [--check-ins HH:MM,...|none] [--port N] [--origin URL]
-                                    Set up the runtime, password and phone access (see docs/init.md)
+       [--check-ins HH:MM,...|none] [--connect claude,codex] [--port N] [--origin URL]
+                                    Set up the runtime, password, phone access and MCP clients
+                                    (see docs/init.md)
   serve [--port N] [--origin URL]   Serve the assistant on 127.0.0.1 (default port 8788)
   password                          Set the sign-in password: a masked prompt, or stdin when piped
   credential issue --name NAME --scope read|read-write
@@ -144,6 +146,7 @@ const parse = (argv: string[]) =>
       starter: { type: "string" },
       sample: { type: "boolean" },
       "check-ins": { type: "string" },
+      connect: { type: "string" },
     },
   });
 
@@ -198,6 +201,9 @@ async function main(argv: string[]): Promise<number> {
     const port = Number(values.port ?? 8788);
     if (!Number.isInteger(port) || port < 1 || port > 65535)
       return usageError("--port takes a port number");
+    const connect = values.connect?.split(",").map((c) => c.trim());
+    if (connect?.some((c) => !Object.hasOwn(mcpClients, c)))
+      return usageError("--connect takes claude, codex or both: claude,codex");
     if (values.origin !== undefined) {
       try {
         if (!canonicalLoopbackOrigin(values.origin)) throw new Error();
@@ -217,6 +223,7 @@ async function main(argv: string[]): Promise<number> {
       starter: values.starter,
       sample: values.sample === true,
       checkIns: values["check-ins"],
+      connect: connect as McpClient[] | undefined,
       interactive: process.stdin.isTTY === true,
       input: process.stdin,
       output: process.stdout,

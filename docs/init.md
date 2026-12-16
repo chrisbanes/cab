@@ -7,11 +7,24 @@ carries the sign-in password.
 ```
 cab-assistant init [--runtime claude|codex] [--model MODEL] [--install-service]
                    [--starter NAME] [--sample] [--check-ins HH:MM,...|none]
-                   [--port N] [--origin URL] [--data-dir DIR]
+                   [--connect claude,codex] [--port N] [--origin URL] [--data-dir DIR]
 ```
 
 Run it again at any time: each step reports what it did or skipped, and nothing is replaced
 without a prompt or an explicit flag.
+
+## Supported setup
+
+macOS is the first qualified platform, and the background service is its LaunchAgent. It
+works best on a Mac that stays awake; a laptop works too. A watch that was due while the
+machine slept or cab was stopped does not catch up: on the next check it skips the missed
+slots, for daily and interval schedules alike, and runs once for the latest one.
+Automations shows "N missed runs skipped" on that run.
+
+`assistant/` is portable Node and SQLite, so a spare Mac mini or a Linux host reached over
+Tailscale can run `cab-assistant serve` in the foreground or under your own process
+supervisor. cab ships no Linux service yet; a `systemd --user` unit is planned in
+[#2163](https://github.com/chrisbanes/cab/issues/2163). Windows is not supported.
 
 ## What it does
 
@@ -54,18 +67,35 @@ without a prompt or an explicit flag.
    Open the URL on your phone, add Today to the Home Screen, and enable notifications there.
 6. **Service.** On macOS, offers to install the background service
    ([service guide](operations/assistant-service-macos.md)); `--install-service` does it
-   without asking. Elsewhere, or if declined, it prints the `cab-assistant serve` command.
+   without asking. Elsewhere (Linux; Windows is not supported), even with
+   `--install-service`, it says the background service is macOS only, prints the
+   `cab-assistant serve` command and does not count it as a failure; run that command in
+   the foreground or under your own process supervisor. If declined, it prints the same
+   command.
    An already installed service is reported and left alone, and the sign-in address init
    prints is the one that service was installed with. An install failure is reported,
    the rest of init continues, and the exit code is 1.
-7. **Starter watch.** Lists the package's bundled starters (`assistant/starters/`, see
+7. **MCP clients.** Offers to connect Claude Code and Codex to
+   [`cab-assistant mcp`](mcp.md), one at a time, defaulting to yes for a runtime found on
+   `PATH`. `--connect claude,codex` (or one of them) connects those without asking; without
+   it a non-interactive run connects none. Each client gets a `read-write` credential named
+   `Claude Code` or `Codex` in `<data dir>/tokens/<client>.token` (mode 0600, directory 0700),
+   and init prints the `claude mcp add` command or the Codex `[mcp_servers.cab]` table that
+   uses it, at `http://127.0.0.1:PORT` (an installed service's port, else `--port`). It never prints the
+   token and never edits `~/.claude.json` or `~/.codex/config.toml`. The credential expires
+   after 90 days, like any `credential issue`. A re-run keeps an existing token file and
+   issues no credential: to replace it, revoke its credential with
+   `cab-assistant credential revoke --id ID --data-dir DIR`, delete the file and run init again. If the
+   file cannot be written, its new credential is revoked, the rest of init continues and the
+   exit code is 1.
+8. **Starter watch.** Lists the package's bundled starters (`assistant/starters/`, see
    [watch files](watch-files.md)) and imports the one you choose (`--starter ID`, the file
    name without `.md`) paused, as `watch import` does, printing what it requires. A watch
    of the same name that already exists is not imported twice. When the starter's
    `allowedDomains` names hosts `config.json`'s `network.allowedDomains` lacks, an interactive
    init asks whether to add them (default no) and, on yes, adds them, keeping every other
    key. Otherwise, and always when not interactive, it prints the domains and the JSON to add.
-8. **Sample decision.** When cab-assistant answers on `http://127.0.0.1:PORT` (its `/api/session` returns JSON), offers to ask
+9. **Sample decision.** When cab-assistant answers on `http://127.0.0.1:PORT` (its `/api/session` returns JSON), offers to ask
    one decision (`--sample`) so Today has something to show. It uses a read-write
    credential named `cab-assistant init` that exists only for that request: it is revoked
    afterwards and its token is never printed. If the service is not running, init prints how

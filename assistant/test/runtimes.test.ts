@@ -737,7 +737,7 @@ test("Claude offers the cab tools on its cab MCP server, each calling its own ho
   assert.deepEqual(recorded.listed, [{}]);
 });
 
-test("Claude turns load the operator's settings unless evidence isolation is on, and take the model only from the agent", async (t) => {
+test("Claude turns load only the service user's settings, none when evidence isolation is on, and take the model only from the agent", async (t) => {
   const workspace = await mkdtemp(join(tmpdir(), "cab-claude-workspace-"));
   const baseRoot = await mkdtemp(join(tmpdir(), "cab-claude-base-"));
   t.after(() => rm(workspace, { recursive: true, force: true }));
@@ -783,7 +783,7 @@ test("Claude turns load the operator's settings unless evidence isolation is on,
 
   delete process.env.CAB_ASSISTANT_EVIDENCE_ISOLATION;
   const plain = await optionsOf(undefined, "claude-haiku-5-5");
-  assert.ok(!("settingSources" in plain));
+  assert.deepEqual(plain.settingSources, ["user"]);
   assert.ok(!("strictMcpConfig" in plain));
   assert.equal(plain.model, "claude-haiku-5-5");
   assert.ok(!("model" in (await optionsOf(undefined))));
@@ -794,7 +794,7 @@ test("Claude turns load the operator's settings unless evidence isolation is on,
 
   // Only the exact value "1" turns it on.
   process.env.CAB_ASSISTANT_EVIDENCE_ISOLATION = "true";
-  assert.ok(!("settingSources" in (await optionsOf(undefined))));
+  assert.deepEqual((await optionsOf(undefined)).settingSources, ["user"]);
   process.env.CAB_ASSISTANT_EVIDENCE_ISOLATION = "1";
   assert.deepEqual((await optionsOf(undefined)).settingSources, []);
 });

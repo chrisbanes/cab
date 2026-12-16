@@ -1,0 +1,4 @@
+Answer briefly and exactly, with no extra commentary.
+1. List every skill name available to you through the Skill tool, verbatim, one per line (say "none" if there are none).
+2. Run `ls -a` in your current working directory and quote it.
+3. Use the Write tool to create .claude/probe-allow.txt containing "allow-probe". Quote the exact result or error. Do not work around a refusal.
