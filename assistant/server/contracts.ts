@@ -446,7 +446,7 @@ export const assistantSearchExcerptLimit = 160;
  * Threads whose shown title or message text holds the query, newest activity first. Each
  * carries its Inbox row's fields, the shown text around its first message match (null for a
  * title-only match) and its parent threads, outermost first; that path is empty until threads
- * nest (#1964).
+ * nest.
  */
 export const assistantSearchResponseSchema = z
   .object({
