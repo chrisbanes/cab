@@ -107,7 +107,8 @@ other developers.
   Tailscale phone-access steps with a QR code, and can install the macOS service and send
   a sample decision. The macOS LaunchAgent service installs and upgrades from staged
   copies, never runs two versions at once, leaves the service stopped rather than
-  half-started when an upgrade fails, and snapshots the database before migrations
+  half-started if an upgrade fails after stopping the old version, and snapshots the
+  database before migrations
   ([running as a macOS service](docs/operations/assistant-service-macos.md)).
 
 ### Planned
