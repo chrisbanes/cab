@@ -13,7 +13,11 @@ import { literalPath, resolveReal, wikiOverlaps } from "./context.js";
 import { ClaudeRuntime } from "./claude.js";
 import { CodexRuntime } from "./codex.js";
 import { CredentialStore } from "./credentials.js";
-import { canonicalTimeZone, watchDailyTimePattern } from "./contracts.js";
+import {
+  allowedDomainsSchema,
+  canonicalTimeZone,
+  watchDailyTimePattern,
+} from "./contracts.js";
 import { type Database, openDatabase } from "./db.js";
 import {
   redactionExclusionLimits,
@@ -37,13 +41,6 @@ import { Watches } from "./watches.js";
  * `network.allowedDomains` are the hosts a run may reach; none when empty or missing.
  * `readOnlyDirectories` are further directories every run may read in place, never change.
  */
-/**
- * An exact lowercase host name: dot-separated letter-digit-hyphen labels, at least two, the last
- * not all digits. No scheme, path, port, wildcard, IP address, `localhost` or trailing dot.
- */
-const hostName =
-  /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?=[a-z0-9-]*[a-z-])[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
-
 const checkInTimes = (min: number) =>
   z
     .array(
@@ -95,19 +92,7 @@ export const configSchema = z
       .optional(),
     network: z
       .object({
-        allowedDomains: z
-          .array(
-            z
-              .string()
-              // The WHATWG check refuses what a URL reads as another host, such as `0x7f.0x1`.
-              .refine(
-                (h) =>
-                  hostName.test(h) && URL.parse(`https://${h}`)?.hostname === h,
-                { error: "is not a host name" },
-              ),
-          )
-          .max(100)
-          .optional(),
+        allowedDomains: allowedDomainsSchema.optional(),
       })
       .strict()
       .optional(),
@@ -236,19 +221,7 @@ export class AssistantService {
 
   /** The current configuration, or undefined when `config.json` is unreadable or invalid. */
   config(): Config | undefined {
-    let text: string;
-    try {
-      text = readFileSync(join(this.options.dataDir, "config.json"), "utf8");
-    } catch (error) {
-      return (error as NodeJS.ErrnoException).code === "ENOENT"
-        ? {}
-        : undefined;
-    }
-    try {
-      return configSchema.parse(JSON.parse(text));
-    } catch {
-      return undefined;
-    }
+    return readConfig(this.options.dataDir);
   }
 
   /** What every operation reads exclusions through: the configured secret values. */
@@ -298,6 +271,21 @@ export class AssistantService {
       this.runtimes.set(name, runtime);
     }
     return runtime;
+  }
+}
+
+/** `dataDir`'s configuration: empty when there is no `config.json`, undefined when it is unreadable or invalid. */
+export function readConfig(dataDir: string): Config | undefined {
+  let text: string;
+  try {
+    text = readFileSync(join(dataDir, "config.json"), "utf8");
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT" ? {} : undefined;
+  }
+  try {
+    return configSchema.parse(JSON.parse(text));
+  } catch {
+    return undefined;
   }
 }
 

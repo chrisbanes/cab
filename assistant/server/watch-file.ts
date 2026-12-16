@@ -4,11 +4,13 @@ import { z } from "zod";
 import {
   type AssistantWatchFilePreviewResponse,
   type AssistantWatchStartersResponse,
+  allowedDomainsSchema,
   assistantApiVersion,
   assistantWatchCreateSchema,
   assistantWatchFilePreviewResponseSchema,
   assistantWatchFilePreviewSchema,
   assistantWatchStartersResponseSchema,
+  canonicalTimeZone,
   watchFileLimit,
 } from "./contracts.js";
 
@@ -22,6 +24,8 @@ export interface WatchFile {
   instruction: string;
   /** Import-time notes only: printed by the CLI, never stored. */
   requires?: string[];
+  /** Hosts its runs need in `config.json`'s `network.allowedDomains`; import-time only, never stored. */
+  allowedDomains?: string[];
 }
 
 /** A file the format refuses; the message names the field. */
@@ -30,6 +34,14 @@ export class WatchFileError extends Error {}
 // The schedule and instruction rules are the API's own, so a file and a request agree.
 const { instruction, intervalMinutes, daily } =
   assistantWatchCreateSchema.shape;
+const { time } = daily.unwrap().shape;
+
+/** The host's IANA time zone, or UTC when the host reports none `Intl` knows. */
+export function hostTimeZone(
+  reported: string = Intl.DateTimeFormat().resolvedOptions().timeZone,
+): string {
+  return canonicalTimeZone(reported) ?? "UTC";
+}
 
 const frontmatterSchema = z
   .object({
@@ -41,8 +53,23 @@ const frontmatterSchema = z
       .refine((name) => name === name.trim(), "Remove surrounding spaces")
       .refine((name) => [...name].length <= 120, "Use at most 120 characters"),
     intervalMinutes,
-    daily,
+    // An omitted zone, or `local`, is the host's zone when the file is read.
+    daily: z
+      .object({
+        time,
+        timeZone: z
+          .string()
+          .max(100)
+          .refine(
+            (zone) => zone === "local" || canonicalTimeZone(zone) !== undefined,
+            "Enter an IANA time zone",
+          )
+          .optional(),
+      })
+      .strict()
+      .optional(),
     requires: z.array(z.string().min(1).max(100)).max(20).optional(),
+    allowedDomains: allowedDomainsSchema.optional(),
   })
   .strict()
   .superRefine((front, ctx) => {
@@ -109,15 +136,34 @@ export function parseWatchFile(text: string): WatchFile {
         )
         .join("\n"),
     );
-  const { name, requires, intervalMinutes, daily } = front.data;
+  const { name, requires, allowedDomains, intervalMinutes, daily } = front.data;
   return {
     name,
     ...(intervalMinutes !== undefined
       ? { intervalMinutes }
-      : { daily: daily! }),
+      : {
+          daily: {
+            time: daily!.time,
+            timeZone:
+              daily!.timeZone === undefined || daily!.timeZone === "local"
+                ? hostTimeZone()
+                : daily!.timeZone,
+          },
+        }),
     instruction: body,
     ...(requires ? { requires } : {}),
+    ...(allowedDomains ? { allowedDomains } : {}),
   };
+}
+
+/** The file's `allowedDomains` that `allowed` lacks. */
+export function missingDomains(file: WatchFile, allowed: string[]): string[] {
+  return (file.allowedDomains ?? []).filter((d) => !allowed.includes(d));
+}
+
+/** What to add to `config.json` so runs reach `missing`, for an operator to do by hand. */
+export function missingDomainsNote(missing: string[]): string {
+  return `Runs need ${missing.join(", ")}, which config.json does not allow yet. Add them to its network.allowedDomains: "network": { "allowedDomains": ${JSON.stringify(missing)} }`;
 }
 
 /** A watch file's text: the settings as frontmatter, then the instruction. */
@@ -172,12 +218,15 @@ export async function readStarters(): Promise<AssistantWatchStartersResponse> {
 /** What a request's file would import, or the parser's refusal; nothing is written. */
 export function previewWatchFile(
   input: unknown,
+  allowed: string[],
 ): AssistantWatchFilePreviewResponse {
   const { file } = assistantWatchFilePreviewSchema.parse(input);
   try {
+    const watchFile = parseWatchFile(file);
     return assistantWatchFilePreviewResponseSchema.parse({
       apiVersion: assistantApiVersion,
-      watchFile: parseWatchFile(file),
+      watchFile,
+      missingDomains: missingDomains(watchFile, allowed),
     });
   } catch (error) {
     if (!(error instanceof WatchFileError)) throw error;

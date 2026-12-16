@@ -337,6 +337,8 @@ function WatchImport({
   };
   const shown =
     preview && "watchFile" in preview ? preview.watchFile : undefined;
+  const missing =
+    preview && "watchFile" in preview ? preview.missingDomains : [];
   return (
     <section className="watch-form" aria-labelledby="import-heading">
       <h2 id="import-heading">Import a watch</h2>
@@ -422,6 +424,14 @@ function WatchImport({
           </p>
           {shown.requires && shown.requires.length > 0 && (
             <p className="metadata muted">Needs: {shown.requires.join(", ")}</p>
+          )}
+          {missing.length > 0 && (
+            <Alert variant="warning">
+              Its runs need {missing.join(", ")}. Add{" "}
+              {missing.length === 1 ? "it" : "them"} to network.allowedDomains
+              in config.json, or they can't reach{" "}
+              {missing.length === 1 ? "it" : "them"}.
+            </Alert>
           )}
           <p className="body watch-instruction">{shown.instruction}</p>
           <fieldset

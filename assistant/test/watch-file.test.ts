@@ -9,6 +9,8 @@ import { promisify } from "node:util";
 import { openDatabase } from "../server/db.js";
 import {
   formatWatchFile,
+  hostTimeZone,
+  missingDomains,
   parseWatchFile,
   watchFileLimit,
 } from "../server/watch-file.js";
@@ -96,6 +98,28 @@ test("a watch file naming anything the format does not allow is refused, naming 
       withFront("intervalMinutes: 30\nrequires: gh"),
       /requires/,
     ],
+    [
+      "zone not text",
+      withFront("daily: {time: '08:30', timeZone: 1}"),
+      /daily\.timeZone/,
+    ],
+    [
+      "domain with a scheme",
+      withFront("intervalMinutes: 30\nallowedDomains: [https://github.com]"),
+      /allowedDomains\.0: is not a host name/,
+    ],
+    [
+      "wildcard domain",
+      withFront(
+        "intervalMinutes: 30\nallowedDomains: [github.com, '*.github.com']",
+      ),
+      /allowedDomains\.1: is not a host name/,
+    ],
+    [
+      "domains not a list",
+      withFront("intervalMinutes: 30\nallowedDomains: github.com"),
+      /allowedDomains/,
+    ],
     ["empty body", withFront("intervalMinutes: 30", "  "), /instruction/],
     [
       "duplicate key",
@@ -127,6 +151,45 @@ test("a watch file naming anything the format does not allow is refused, naming 
       /name/,
       name,
     );
+});
+
+test("a daily watch file without a zone, or with local, runs in the host's zone", () => {
+  const withZone = (zone: string) =>
+    `---\nname: A\ndaily:\n  time: "08:30"\n${zone}---\nDo it.\n`;
+  const host = hostTimeZone();
+  assert.equal(
+    host,
+    hostTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone),
+  );
+  for (const zone of ["", "  timeZone: local\n"])
+    assert.deepEqual(parseWatchFile(withZone(zone)).daily, {
+      time: "08:30",
+      timeZone: host,
+    });
+  for (const explicit of ["UTC", "Europe/London", "America/Los_Angeles"])
+    assert.equal(
+      parseWatchFile(withZone(`  timeZone: ${explicit}\n`)).daily?.timeZone,
+      explicit,
+    );
+  // A host that reports no zone Intl knows, or only an offset, runs in UTC.
+  for (const reported of ["Mars/Base", "+01:00", ""])
+    assert.equal(hostTimeZone(reported), "UTC", reported);
+  assert.equal(hostTimeZone("Asia/Tokyo"), "Asia/Tokyo");
+  // An export always names the zone it resolved to.
+  assert.match(
+    formatWatchFile(parseWatchFile(withZone(""))),
+    new RegExp(`timeZone: ${host.replace("/", "\\/")}`),
+  );
+});
+
+test("a watch file's allowedDomains are read and compared with config.json's", () => {
+  const file = parseWatchFile(
+    "---\nname: A\nintervalMinutes: 30\nallowedDomains: [api.github.com, github.com]\n---\nDo it.\n",
+  );
+  assert.deepEqual(file.allowedDomains, ["api.github.com", "github.com"]);
+  assert.deepEqual(missingDomains(file, ["github.com"]), ["api.github.com"]);
+  assert.deepEqual(missingDomains(file, ["github.com", "api.github.com"]), []);
+  assert.deepEqual(missingDomains(parseWatchFile(interval), []), []);
 });
 
 test("a file without frontmatter or over the size limit is refused", () => {
@@ -178,11 +241,15 @@ test("an imported watch is paused by default, with its thread titled by the file
 test("an exported watch reads back as the file it came from", async (t) => {
   const db = await database(t);
   const now = Date.now();
-  for (const text of [interval, daily]) {
+  const withDomains = interval.replace(
+    "requires: [gh]",
+    "requires: [gh]\nallowedDomains: [github.com]",
+  );
+  for (const text of [interval, daily, withDomains]) {
     const original = parseWatchFile(text);
     const first = importWatch(db, original, { active: false, now });
     const exported = exportWatch(db, first.watchId)!;
-    const { requires: _, ...expected } = original;
+    const { requires: _, allowedDomains: __, ...expected } = original;
     assert.deepEqual(exported, expected);
     const again = parseWatchFile(formatWatchFile(exported));
     assert.deepEqual(again, expected);
@@ -231,6 +298,38 @@ test("the CLI imports a watch file and exports it again, refusing a bad one", as
   });
 });
 
+test("the CLI names the domains a watch file needs and never changes config.json", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "cab-watch-cli-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const data = join(dir, "data");
+  const file = join(dir, "starter.md");
+  await writeFile(
+    file,
+    interval.replace(
+      "requires: [gh]",
+      "requires: [gh]\nallowedDomains: [api.github.com, github.com]",
+    ),
+  );
+  const cab = (...args: string[]) =>
+    run(process.execPath, [cli, ...args, "--data-dir", data]);
+  await cab("watch", "export", "missing").catch(() => undefined);
+  const config = `{"network":{"allowedDomains":["github.com"]}}`;
+  await writeFile(join(data, "config.json"), config);
+  const imported = await cab("watch", "import", file);
+  assert.match(
+    imported.stdout,
+    /Runs need api\.github\.com, which config\.json does not allow yet/,
+  );
+  assert.match(imported.stdout, /"allowedDomains": \["api\.github\.com"\]/);
+  assert.equal(await readFile(join(data, "config.json"), "utf8"), config);
+  // Nothing missing, nothing said.
+  await writeFile(
+    join(data, "config.json"),
+    `{"network":{"allowedDomains":["github.com","api.github.com"]}}`,
+  );
+  assert.doesNotMatch((await cab("watch", "import", file)).stdout, /Runs need/);
+});
+
 test("the four bundled starters parse, are listed once each and say what they need", async () => {
   const { starters } = await readStarters();
   assert.equal(starters.length, 4);
@@ -246,6 +345,18 @@ test("the four bundled starters parse, are listed once each and say what they ne
         : [],
       starter.id,
     );
+    assert.deepEqual(
+      parsed.allowedDomains ?? [],
+      ["pr-review-nudge", "dependency-release-watch"].includes(starter.id)
+        ? ["api.github.com", "github.com"]
+        : [],
+      starter.id,
+    );
+    if (starter.id === "daily-deadline-brief") {
+      // No zone: it runs at 08:30 where the operator is.
+      assert.doesNotMatch(starter.file, /timeZone/);
+      assert.equal(parsed.daily?.timeZone, hostTimeZone());
+    }
   }
   const pack = JSON.parse(
     await readFile(new URL("../../../package.json", import.meta.url), "utf8"),

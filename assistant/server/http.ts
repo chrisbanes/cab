@@ -572,7 +572,13 @@ export class AssistantHttp {
     }
     const watches = service.watches;
     if (path === WATCH_FILE_PREVIEW)
-      return { status: 200, body: previewWatchFile(body) };
+      return {
+        status: 200,
+        body: previewWatchFile(
+          body,
+          service.config()?.network?.allowedDomains ?? [],
+        ),
+      };
     if (path === WATCH_FILE_IMPORT) {
       const imported = await watches.import(body, access, authorized);
       return { status: imported.created ? 201 : 200, body: imported.response };

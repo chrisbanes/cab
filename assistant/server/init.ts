@@ -16,7 +16,12 @@ import {
 import type { Agent } from "./runtime.js";
 import { configSchema } from "./service.js";
 import { parseLaunchAgentPlist, serviceCommand } from "./service-install.js";
-import { parseWatchFile, readStarters } from "./watch-file.js";
+import {
+  missingDomains,
+  missingDomainsNote,
+  parseWatchFile,
+  readStarters,
+} from "./watch-file.js";
 import { importWatch } from "./watches.js";
 
 type RuntimeName = Agent["runtime"];
@@ -612,6 +617,30 @@ async function init(
         );
         if (result && watch.requires?.length)
           out(`Requires: ${watch.requires.join(", ")}`);
+        const { network } = configSchema.parse(config);
+        const allowed = network?.allowedDomains ?? [];
+        const missing = missingDomains(watch, allowed);
+        if (
+          missing.length &&
+          prompter &&
+          (await prompter.confirm(
+            `Add ${missing.join(", ")} to config.json's network.allowedDomains so runs can reach them?`,
+            false,
+          ))
+        ) {
+          const widened = {
+            ...config,
+            network: { ...network, allowedDomains: [...allowed, ...missing] },
+          };
+          configSchema.parse(widened);
+          await writeAtomic(
+            configFile,
+            `${JSON.stringify(widened, null, 2)}\n`,
+          );
+          out(
+            `Added ${missing.join(", ")} to config.json's network.allowedDomains.`,
+          );
+        } else if (missing.length) out(missingDomainsNote(missing));
       } catch (error) {
         failed = true;
         out(
