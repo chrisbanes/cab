@@ -22,7 +22,11 @@ import {
   type StructuredQuestionAnswers,
   structuredQuestionSetSchema,
 } from "./questions.js";
-import { reportCheckFailedToolArgumentsSchema } from "./contracts.js";
+import {
+  askStandingInstructionToolArgumentsSchema,
+  listStandingInstructionsToolArgumentsSchema,
+  reportCheckFailedToolArgumentsSchema,
+} from "./contracts.js";
 import { fileFinding } from "./findings.js";
 import { chosenStepPrompt, offerNextSteps, owedSteps } from "./next-steps.js";
 import {
@@ -48,6 +52,10 @@ import {
   type TurnItem,
   type TurnOutcome,
 } from "./runtime.js";
+import {
+  StandingInstructions,
+  standingInstructionForm,
+} from "./standing-instructions.js";
 
 const sweepEveryMs = 30_000;
 
@@ -866,6 +874,66 @@ export class Runner {
           };
         }
       },
+      askStandingInstruction: (input) => {
+        if (this.operatorStopped(taskId)) return stoppedRefusal;
+        const parsed =
+          askStandingInstructionToolArgumentsSchema.safeParse(input);
+        if (!parsed.success)
+          return {
+            success: false,
+            text: `Request refused. ${refusalIssues(parsed.error.issues)
+              .map((i) => `${i.path.join(".") || "arguments"}: ${i.message}`)
+              .join("; ")}`,
+          };
+        const text = parsed.data.text.trim();
+        const form = standingInstructionForm(text);
+        let id: string;
+        try {
+          id = this.insertQuestion(taskId, runId, {
+            kind: "form",
+            prompt: null,
+            form: JSON.stringify(form),
+            request: null,
+            // Fail closed, as any question: a request holding a secret can only be dismissed.
+            withheld: !intact(formStrings(form), capturing()),
+            standingInstruction: text,
+          });
+        } catch {
+          console.warn(
+            "cab-assistant: a standing instruction request could not be recorded",
+          );
+          return {
+            success: false,
+            text: "Request refused. The request couldn't be recorded; try again later.",
+          };
+        }
+        return {
+          success: true,
+          text: `Request recorded as decision ${id}. Only the operator can give it; their answer arrives in a later message. End your turn when you have nothing else to do.`,
+        };
+      },
+      listStandingInstructions: (input) => {
+        if (
+          !listStandingInstructionsToolArgumentsSchema.safeParse(input).success
+        )
+          return {
+            success: false,
+            text: "Request refused. arguments: takes no arguments",
+          };
+        try {
+          return new StandingInstructions(this.db, this.now).active(
+            capturing(),
+          );
+        } catch {
+          console.warn(
+            "cab-assistant: standing instructions could not be listed",
+          );
+          return {
+            success: false,
+            text: "Request refused. Standing instructions couldn't be read; try again later.",
+          };
+        }
+      },
       native: ({ itemId, questions }) => {
         const prior = this.db
           .prepare(
@@ -959,12 +1027,14 @@ export class Runner {
       evidence?: string | null;
       deadline?: number;
       preparationMs?: number;
+      /** Marks the question as a request for this standing instruction. */
+      standingInstruction?: string;
     },
   ): string {
     const id = randomUUID();
     this.db
       .prepare(
-        "INSERT INTO questions (id, taskId, runId, kind, prompt, form, request, requestItemId, withheld, status, answers, revision, deliveredRunId, createdAt, deadline, preparationMs, evidence) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', NULL, 1, NULL, ?, ?, ?, ?)",
+        "INSERT INTO questions (id, taskId, runId, kind, prompt, form, request, requestItemId, withheld, status, answers, revision, deliveredRunId, createdAt, deadline, preparationMs, evidence, standingInstruction) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', NULL, 1, NULL, ?, ?, ?, ?, ?)",
       )
       .run(
         id,
@@ -980,6 +1050,7 @@ export class Runner {
         question.deadline ?? null,
         question.preparationMs ?? 0,
         question.evidence ?? null,
+        question.standingInstruction ?? null,
       );
     return id;
   }

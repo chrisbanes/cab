@@ -23,6 +23,29 @@ export const reportCheckFailedToolArgumentsSchema = z
   })
   .strict();
 
+/** The longest standing instruction an agent may ask for, after trimming. */
+export const standingInstructionLimit = 2000;
+
+/** `cab_ask_standing_instruction`: the instruction the agent asks the operator to give. */
+export const askStandingInstructionToolArgumentsSchema = z
+  .object({
+    text: wellFormed
+      .min(1)
+      // Checked again after trimming; surrounding space is never stored.
+      .max(16000)
+      .refine((s) => s.trim().length > 0, "must not be blank")
+      .refine(
+        (s) => s.trim().length <= standingInstructionLimit,
+        `must be at most ${standingInstructionLimit} characters`,
+      ),
+  })
+  .strict();
+
+/** `cab_list_standing_instructions` takes no arguments. */
+export const listStandingInstructionsToolArgumentsSchema = z
+  .object({})
+  .strict();
+
 /** A run's created task's title and brief, as `cab_create_task` and `cab_file_finding` take them. */
 export const titleSchema = wellFormed.min(1).max(512);
 export const briefSchema = wellFormed.min(1).max(16000);
@@ -1052,6 +1075,63 @@ export const assistantWatchRemoveSchema = z
   })
   .strict();
 export type AssistantWatchRemove = z.infer<typeof assistantWatchRemoveSchema>;
+
+/**
+ * A standing instruction the operator gave by accepting an agent's request. cab records it; it
+ * neither interprets nor enforces it.
+ */
+export const assistantStandingInstructionSchema = z
+  .object({
+    id: uuid,
+    scope: z.literal("assistant"),
+    /** Redacted at read time; null when it cannot be shown safely. */
+    text: z.string().min(1).max(standingInstructionLimit).nullable(),
+    status: z.enum(["active", "withdrawn"]),
+    /** `operator` for a browser session, `credential:<id>` for a bearer credential. */
+    grantedBy: z.string().min(1).max(128),
+    grantedAt: timestamp,
+    withdrawnBy: z.string().min(1).max(128).nullable(),
+    withdrawnAt: timestamp.nullable(),
+    /** Changes when it is withdrawn. */
+    revision: z.number().int().positive().safe(),
+    /** The thread of the task that asked for it. */
+    threadId: uuid,
+  })
+  .strict();
+export type AssistantStandingInstruction = z.infer<
+  typeof assistantStandingInstructionSchema
+>;
+
+/** Active first, then withdrawn; newest first within each. */
+export const assistantStandingInstructionListResponseSchema = z
+  .object({
+    apiVersion: z.literal(assistantApiVersion),
+    standingInstructions: z.array(assistantStandingInstructionSchema),
+  })
+  .strict();
+export type AssistantStandingInstructionListResponse = z.infer<
+  typeof assistantStandingInstructionListResponseSchema
+>;
+
+export const assistantStandingInstructionResponseSchema = z
+  .object({
+    apiVersion: z.literal(assistantApiVersion),
+    standingInstruction: assistantStandingInstructionSchema,
+  })
+  .strict();
+export type AssistantStandingInstructionResponse = z.infer<
+  typeof assistantStandingInstructionResponseSchema
+>;
+
+export const assistantStandingInstructionWithdrawSchema = z
+  .object({
+    commandId: uuid,
+    revision: z.number().int().positive().safe(),
+  })
+  .strict();
+export type AssistantStandingInstructionWithdraw = z.infer<
+  typeof assistantStandingInstructionWithdrawSchema
+>;
 
 /** Links a thread to one watch's runs; revoking and cancelling take only a `commandId`. */
 export const assistantWatchLinkSchema = z

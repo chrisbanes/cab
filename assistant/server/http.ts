@@ -94,6 +94,10 @@ const WATCH_REVOKE = new RegExp(
 const WATCH_THREAD_LINK = new RegExp(
   `^${assistantApiPrefix}/watches/([^/]+)/thread-links/([^/]+)/(revoke|restore)$`,
 );
+const STANDING_INSTRUCTIONS = `${assistantApiPrefix}/standing-instructions`;
+const STANDING_INSTRUCTION_WITHDRAW = new RegExp(
+  `^${assistantApiPrefix}/standing-instructions/([^/]+)/withdraw$`,
+);
 /** Push routes serve a signed-in browser only. */
 const PUSH_KEY = `${assistantApiPrefix}/push/key`;
 const PUSH_SUBSCRIPTIONS = `${assistantApiPrefix}/push/subscriptions`;
@@ -464,6 +468,10 @@ export class AssistantHttp {
       WATCH_THREAD_LINK.test(path)
     )
       return { method: "POST", kind: "command", path };
+    if (path === STANDING_INSTRUCTIONS)
+      return { method: "GET", kind: "read", path };
+    if (STANDING_INSTRUCTION_WITHDRAW.test(path))
+      return { method: "POST", kind: "command", path };
     if (THREAD.test(path) || READS.has(path))
       return { method: "GET", kind: "read", path };
     return undefined;
@@ -516,6 +524,8 @@ export class AssistantHttp {
     const thread = THREAD.exec(path);
     if (thread)
       return assistant.read(decodeSegment(thread[1] ?? "") ?? "", access);
+    if (path === STANDING_INSTRUCTIONS)
+      return service.standingInstructions.list(access);
     if (path === WATCHES) return service.watches.list(access);
     if (path === WATCH_STARTERS) return readStarters();
     const watch = WATCH.exec(path);
@@ -559,7 +569,11 @@ export class AssistantHttp {
     credentialId?: string,
   ): Promise<{ status: number; body: unknown }> {
     const assistant = service.assistant,
-      access = service.access(),
+      // A standing instruction records who gave or withdrew it: this credential, or the operator.
+      access = {
+        ...service.access(),
+        ...(credentialId === undefined ? {} : { credentialId }),
+      },
       segment = (part: string | undefined) => decodeSegment(part ?? "") ?? "";
     if (path === DECISIONS) {
       const asked = await assistant.askFromOutside(
@@ -570,6 +584,17 @@ export class AssistantHttp {
       );
       return { status: asked.created ? 201 : 200, body: asked.response };
     }
+    const withdraw = STANDING_INSTRUCTION_WITHDRAW.exec(path);
+    if (withdraw)
+      return {
+        status: 200,
+        body: await service.standingInstructions.withdraw(
+          segment(withdraw[1]),
+          body,
+          access,
+          authorized,
+        ),
+      };
     const watches = service.watches;
     if (path === WATCH_FILE_PREVIEW)
       return {

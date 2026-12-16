@@ -319,6 +319,23 @@ export const migrations: readonly string[] = [
     createdAt INTEGER NOT NULL,
     UNIQUE (runId, position)
   );`,
+  // Standing instructions: a question with standingInstruction set is an agent's request for one;
+  // the operator answering it "give" records the instruction. cab never enforces them.
+  `ALTER TABLE questions ADD COLUMN standingInstruction TEXT;
+  CREATE TABLE standing_instructions (
+    id TEXT PRIMARY KEY,
+    scope TEXT NOT NULL DEFAULT 'assistant' CHECK (scope = 'assistant'),
+    text TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('active', 'withdrawn')),
+    questionId TEXT NOT NULL UNIQUE REFERENCES questions(id),
+    -- 'operator' (browser session) or 'credential:<id>' (bearer credential).
+    grantedBy TEXT NOT NULL,
+    grantedAt INTEGER NOT NULL,
+    withdrawnBy TEXT,
+    withdrawnAt INTEGER,
+    revision INTEGER NOT NULL CHECK (revision > 0),
+    CHECK ((status = 'withdrawn') = (withdrawnAt IS NOT NULL))
+  );`,
 ];
 
 /** The newest schema this build writes. */

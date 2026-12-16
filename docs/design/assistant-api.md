@@ -72,6 +72,8 @@ and `/api/logout`.
 | `POST /watches/{watchId}/context-links/{linkId}/revoke` | `{commandId}` | `200` with the watch |
 | `POST /watches/{watchId}/thread-links/{linkId}/revoke` | `{commandId}` | `200` with the watch; the home thread's kept link no longer reaches this watch's runs |
 | `POST /watches/{watchId}/thread-links/{linkId}/restore` | `{commandId}` | `200` with the watch; it reaches them again |
+| `GET /standing-instructions` | no query | `200` with every standing instruction, active first (see [Standing instructions](#standing-instructions)) |
+| `POST /standing-instructions/{id}/withdraw` | `{commandId, revision}` | `200` with the standing instruction, the same on a replay |
 
 `commandId` is a client-chosen UUID. `text` is 1 to 16,000 characters with at least
 one non-space character, carried unchanged as the task's outcome. `context` is up to
@@ -891,7 +893,7 @@ restart it is absent. A run stopped before its prompt was handed over never star
 The run in flight at the stop reads `failed` with `stoppedAt`; a run that had already failed on
 its own keeps plain `failed`. A stopped run is never shown as a failure; it records no reply,
 even if its turn completes afterwards, and is never a watch failure. Once stopped, the turn's
-`cab_ask_question`, `cab_offer_next_steps` and `cab_create_task` calls are refused and write nothing. A stop and a
+`cab_ask_question`, `cab_ask_standing_instruction`, `cab_offer_next_steps` and `cab_create_task` calls are refused and write nothing. A stop and a
 run's completion race: whichever commits first wins, so a run that completed first keeps its
 reply and the stop changes nothing. A task with nothing in flight, closed or waiting on a
 decision, is left as it is, and the stop returns the thread as it stands. A task that is not in
@@ -1128,6 +1130,54 @@ a row open the watch's gap. `checkFailure` is agent text, redacted at read time 
 `instruction` and absent when it cannot be shown safely; the web app shows it as plain text
 beside the `Failed` badge. An operator stop keeps precedence: a stopped run is never a failure.
 
+## Standing instructions
+
+A standing instruction is a rule the operator gave for later tasks. cab records it and lists
+it to agents; it neither interprets nor enforces it.
+
+**Asking.** Every turn offers `cab_ask_standing_instruction {text}`. `text` is the instruction
+as the operator would give it, 1 to 2,000 characters after trimming surrounding space, refused
+naming the field otherwise, as is any other argument or a call after the operator stopped the
+task. cab records it as an ordinary `form` decision it builds itself: one `single-choice`
+question with id `standing-instruction`, label `Give a standing instruction?`, the trimmed
+text as its description, and options `give` ("Give it") and `decline` ("Don't give it"),
+with no custom answer. It appears in Today and its thread as any decision does, with the same
+size limits and redaction; a request holding a secret is withheld, so it can only be
+dismissed. The tool's result names the decision. A second request is a new decision.
+
+**Giving.** Only an answer through `POST /decisions/{id}/answer` choosing `give` records the
+instruction, as `active`, in the transaction that records the answer. `decline`, a
+dismissal, a withdrawal of the decision and a withheld request record nothing. No cab tool
+answers a decision, so an agent cannot give its own request; the answer reaches the asking
+agent as any answer does.
+
+**Reading.** `GET /standing-instructions` returns `{apiVersion: 1, standingInstructions}`,
+active ones first, then withdrawn ones, newest first within each:
+
+```ts
+standingInstruction = {
+  id, scope: "assistant",
+  text,                              // redacted at read time, or null when it cannot be shown
+  status: "active" | "withdrawn",
+  grantedBy, grantedAt,              // "operator" (browser session) or "credential:<id>" (bearer)
+  withdrawnBy, withdrawnAt,          // as grantedBy; null while active
+  revision,                          // changes when it is withdrawn
+  threadId,                          // the thread of the task that asked for it
+}
+```
+
+Every turn also offers `cab_list_standing_instructions {}`: the active ones as JSON
+(`{standingInstructions: [{id, text, grantedBy, grantedAt}]}`, `grantedAt` in ISO 8601),
+redacted with the turn's exclusions, then one line saying cab doesn't enforce them.
+
+**Withdrawing.** `POST /standing-instructions/{id}/withdraw {commandId, revision}` withdraws an
+active instruction at `revision` and returns `{apiVersion: 1, standingInstruction}`. The same
+`commandId` replays the result, also after a restart; a changed request under it, a stale
+revision, or an instruction already withdrawn conflicts (409), and an unknown id is
+`not-found`. A browser session and a `read-write` bearer credential may withdraw; any reader
+may list. Automations lists every standing instruction with its grant record and offers
+Withdraw on each active one.
+
 ## Tool-call replay
 
 Codex can send a cab tool call again. For the length of a turn, cab keeps each cab tool
@@ -1160,7 +1210,7 @@ configured and `waiting` otherwise; a latest `failed` run stays `failed`. Each t
 threads, messages, tasks, runs with the usage their runtime reported (`runs.usage`, JSON
 read back through the attempt `usage` schema; a value that does not parse reads as absent)
 and their agent items, questions, context links, watches
-with their occurrences, links and per-watch link exclusions, agents' next steps, created tasks' origins, task moves, findings with their subjects, command receipts, bearer credentials, push subscriptions,
+with their occurrences, links and per-watch link exclusions, agents' next steps, created tasks' origins, task moves, findings with their subjects, standing instructions, command receipts, bearer credentials, push subscriptions,
 recorded alerts and looks. `outside_tasks` records each outside task's credential and subject. The VAPID key pair is
 `push-vapid.json` in the data directory, owner-only, created on first use. Its migrations start at 1, and a service refuses a
 database newer than it understands. Sign-in sessions are held in memory, so a restart

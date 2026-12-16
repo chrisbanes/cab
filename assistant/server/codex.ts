@@ -3,7 +3,11 @@ import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
 import { resolveOnPath } from "./executable.js";
-import { reportCheckFailedToolArgumentsSchema } from "./contracts.js";
+import {
+  askStandingInstructionToolArgumentsSchema,
+  listStandingInstructionsToolArgumentsSchema,
+  reportCheckFailedToolArgumentsSchema,
+} from "./contracts.js";
 import { fileFindingToolArgumentsSchema } from "./findings.js";
 import { offerNextStepsToolArgumentsSchema } from "./next-steps.js";
 import { createTaskToolArgumentsSchema } from "./origins.js";
@@ -15,8 +19,10 @@ import {
 } from "./questions.js";
 import {
   askQuestionTool,
+  askStandingInstructionTool,
   createTaskTool,
   fileFindingTool,
+  listStandingInstructionsTool,
   offerNextStepsTool,
   reportCheckFailedTool,
   setDeadlineTool,
@@ -204,6 +210,22 @@ export class CodexRuntime implements Runtime {
           name: reportCheckFailedTool.name,
           description: reportCheckFailedTool.description,
           inputSchema: z.toJSONSchema(reportCheckFailedToolArgumentsSchema),
+        },
+        {
+          type: "function",
+          name: askStandingInstructionTool.name,
+          description: askStandingInstructionTool.description,
+          inputSchema: z.toJSONSchema(
+            askStandingInstructionToolArgumentsSchema,
+          ),
+        },
+        {
+          type: "function",
+          name: listStandingInstructionsTool.name,
+          description: listStandingInstructionsTool.description,
+          inputSchema: z.toJSONSchema(
+            listStandingInstructionsToolArgumentsSchema,
+          ),
         },
       ],
     };
@@ -827,6 +849,14 @@ export class CodexRuntime implements Runtime {
               [offerNextStepsTool.name, active.hooks.offerNextSteps],
               [fileFindingTool.name, active.hooks.fileFinding],
               [reportCheckFailedTool.name, active.hooks.reportCheckFailed],
+              [
+                askStandingInstructionTool.name,
+                active.hooks.askStandingInstruction,
+              ],
+              [
+                listStandingInstructionsTool.name,
+                active.hooks.listStandingInstructions,
+              ],
             ]).get(call.data.tool)
           : undefined;
       if (!call.success || !handler) {

@@ -315,6 +315,8 @@ on("turn/start", (m) => {
   call(17, "cab_offer_next_steps", { steps: [{ label: "Open a pull request", prompt: "Open a pull request for this branch." }] });
   call(15, "cab_file_finding", { subjects: ["policy-1"], event: "renewal", change: "v1", title: "Renew the policy", brief: "Due soon." });
   call(16, "cab_report_check_failed", { reason: "The mail API returned 503." });
+  call(18, "cab_ask_standing_instruction", { text: "Always book aisle seats." });
+  call(19, "cab_list_standing_instructions", {});
   call(13, "constructor", {});
 });
 on("response:13", () => send({ method: "turn/completed", params: { threadId: "thread-1", turn: { id: "turn-1", status: "completed" } } }));`,
@@ -333,6 +335,8 @@ on("response:13", () => send({ method: "turn/completed", params: { threadId: "th
     "cab_offer_next_steps",
     "cab_file_finding",
     "cab_report_check_failed",
+    "cab_ask_standing_instruction",
+    "cab_list_standing_instructions",
   ]);
   assert.deepEqual(recorded.asked, [
     {
@@ -357,6 +361,14 @@ on("response:13", () => send({ method: "turn/completed", params: { threadId: "th
   });
   assert.deepEqual(replies.get(14), {
     contentItems: [{ type: "inputText", text: "Task started." }],
+    success: true,
+  });
+  assert.deepEqual(recorded.requested, [{ text: "Always book aisle seats." }]);
+  assert.deepEqual(recorded.listed, [{}]);
+  assert.deepEqual(replies.get(19), {
+    contentItems: [
+      { type: "inputText", text: "Standing instructions listed." },
+    ],
     success: true,
   });
   assert.deepEqual(recorded.offered, [
@@ -677,6 +689,8 @@ test("Claude offers the cab tools on its cab MCP server, each calling its own ho
     "cab_offer_next_steps",
     "cab_file_finding",
     "cab_report_check_failed",
+    "cab_ask_standing_instruction",
+    "cab_list_standing_instructions",
   ]);
   const args = {
     key: "visa",
@@ -710,6 +724,17 @@ test("Claude offers the cab tools on its cab MCP server, each calling its own ho
     { content: [{ type: "text", text: "Check failure recorded." }] },
   );
   assert.deepEqual(recorded.reported, [{ reason: "Source down." }]);
+  assert.deepEqual(
+    await tools.cab_ask_standing_instruction!.handler({
+      text: "Always book aisle seats.",
+    }),
+    { content: [{ type: "text", text: "Request recorded." }] },
+  );
+  assert.deepEqual(recorded.requested, [{ text: "Always book aisle seats." }]);
+  assert.deepEqual(await tools.cab_list_standing_instructions!.handler({}), {
+    content: [{ type: "text", text: "Standing instructions listed." }],
+  });
+  assert.deepEqual(recorded.listed, [{}]);
 });
 
 test("Claude turns load the operator's settings unless evidence isolation is on, and take the model only from the agent", async (t) => {
