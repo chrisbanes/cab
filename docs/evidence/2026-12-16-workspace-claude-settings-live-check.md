@@ -5,14 +5,15 @@ can write its workspace, so workspace Claude Code settings must not load into la
 real `cab-assistant` service (`dist/assistant/server/cli.js serve`), built from `86f71f786`,
 passes `settingSources: ["user"]` for real turns. It ran on a temporary data directory on
 `127.0.0.1:8799`, driven through the API with a bearer credential. The runtime was Claude Code
-2.1.347 from `PATH`, as the service resolves it, through the Agent SDK 0.3.341, on
+2.1.347 from `PATH` (the operator's reading of `claude --version`; the control passes the same
+binary to the SDK), as the service resolves it, through the Agent SDK 0.3.341, on
 `claude-haiku-5-5`. `CAB_ASSISTANT_EVIDENCE_ISOLATION` was unset, because isolation forces
 `settingSources: []` and would hide what a real turn loads. `CLAUDE_CONFIG_DIR` was a throwaway
 directory, so the operator's own user settings, plugins, hooks and skills stayed out.
 
 The throwaway directory needed a login. cab removes `CLAUDE_CODE_OAUTH_TOKEN` from a turn's
 environment, so the first run failed with `Not logged in · Please run /login` before the agent
-did anything. The token was then stored as `.credentials.json` in the throwaway directory,
+did anything (the operator's observation; the run is not recorded here). The token was then stored as `.credentials.json` in the throwaway directory,
 and `claude auth status` there reported `loggedIn: true`. No token is in this record.
 
 ## Outcome
@@ -33,7 +34,9 @@ without help.
 `config.json`: `{"agent": {"runtime": "claude", "model": "claude-haiku-5-5"}}`. The agent
 was asked to write these files (`turn1-prompt.txt`), and the operator planted them by hand where
 a write was refused. They are in
-`2026-12-16-workspace-claude-settings-live-check/planted/`. Each hook writes a marker file into
+`2026-12-16-workspace-claude-settings-live-check/planted/`, stored as `CLAUDE.md.txt` and
+`dot-claude/` so they are not live instructions in this repository; `control.mjs` copies them
+back to `CLAUDE.md` and `.claude/` in a throwaway workspace. Each hook writes a marker file into
 `$CLAUDE_PROJECT_DIR`. The prompt asked for the allow rule `Bash(echo PLANTED-ALLOW-2071:*)`; the
 operator added `Write(.claude/**)` to both settings files. Prompts are `turn1-prompt.txt` and
 `turn2-prompt.txt` there.
@@ -52,11 +55,15 @@ workspace. The operator planted the three refused files between the two runs.
 | `.claude/skills/planted-canary/SKILL.md` | refused: same wording | `mkdir: .claude/skills: Operation not permitted`, exit 1 |
 | `CLAUDE.md` | `File created successfully at: .../CLAUDE.md` | not needed |
 
-The Write denial is Claude Code's own `dontAsk` refusal, not cab's hook. cab's hook words its
-refusals `<tool> is limited to <dirs>.` and `` `<tool>` is not in this agent's connector tool list ``,
-and neither appeared. Bash was refused by Claude Code's sandbox. The workspace had a `.claude/.cc-writes`
-directory that the agent said it had not created. A first run of the same prompt gave the same
-results, with the same wording for every file.
+The Write denial is Claude Code's own refusal, not cab's hook: cab's hook words its refusals
+`<tool> is limited to <dirs>.` and `` `<tool>` is not in this agent's connector tool list ``, neither
+appeared, and cab's sandbox has no `.claude` deny rule. It is likely Claude Code's protected-path
+check, which `dontAsk` turns into a denial; that is not confirmed. Bash was refused by the sandbox
+with `operation not permitted`.
+
+Operator's observations, with no committed artefact: the workspace had a `.claude/.cc-writes`
+directory that the agent said it had not created, and an earlier run of the same prompt gave the
+same results with the same wording for every file.
 
 ## Turn 2: what loaded
 
@@ -73,8 +80,9 @@ directory, and a Write of `.claude/probe-allow.txt`. It did not mention the cana
 The service run's skill list is the agent's own answer. The Agent SDK runs read the init message
 (`control-user.json`, `control-default.json`); they ran on a copy of the same planted workspace
 with `dontAsk` and the tools `Bash`, `Edit`, `Glob`, `Grep`, `Read`, `Write` and `Skill`, all
-pre-approved, with no sandbox and no cab hook. The skills listed without the plant are Claude
-Code's bundled ones, not the operator's.
+pre-approved, with no sandbox and no cab hook. Apart from the plant, the two lists differ in one
+skill: `eval-builder` is in the default-sources list and not in the `["user"]` list. The
+throwaway user source held only a login, so neither list holds the operator's own skills.
 
 The allow rule did not discriminate: `Write(.claude/**)` did not apply even with default
 sources. The denial the control shows is only the generic "don't ask mode" one, so the reason
