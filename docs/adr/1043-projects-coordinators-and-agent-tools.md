@@ -4,12 +4,13 @@ status: rejected
 
 # Give the assistant projects, a coordinator per project and method-neutral agent tools
 
-> Rejected: [#1964](https://github.com/chrisbanes/cab/issues/1964) was closed as not
-> planned. Outside coding agents integrate through
-> [#1994](https://github.com/chrisbanes/cab/issues/1994),
-> [#2164](https://github.com/chrisbanes/cab/issues/2164) and
-> [#2110](https://github.com/chrisbanes/cab/issues/2110); standing instructions are
-> [#2101](https://github.com/chrisbanes/cab/issues/2101).
+Rejected: [#1964](https://github.com/chrisbanes/cab/issues/1964) was closed as not
+planned. Outside coding agents integrate through
+[#1994](https://github.com/chrisbanes/cab/issues/1994),
+[#2164](https://github.com/chrisbanes/cab/issues/2164) and
+[#2110](https://github.com/chrisbanes/cab/issues/2110); standing instructions are
+[#2101](https://github.com/chrisbanes/cab/issues/2101).
+The text below is the rejected proposal.
 
 `cab-assistant` runs personal work from subject threads
 ([ADR-1041](1041-subject-threads-and-decisions.md)), with one configured agent and no

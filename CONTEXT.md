@@ -1,7 +1,8 @@
 # cab
 
-cab coordinates agents working on tasks within projects. Agents decide
-how work proceeds; cab owns durable coordination.
+cab-assistant organises a person's work into subject threads. Each task has one agent,
+and one Inbox and Today gather what those agents need from the person. Agents decide how
+work proceeds; cab owns durable coordination.
 
 ## Language
 
@@ -20,6 +21,20 @@ _Avoid_: Task, project, agent conversation
 **Message**:
 A contribution to a **Thread** from the operator, an agent or an external source.
 One message can raise several **Decisions** or none.
+
+**Task**:
+One piece of work in a **Thread**, started by an operator message, a **Watch** occurrence
+or an agent. It has one **Agent**, which holds its conversation and is accountable for its
+outcome, and it can span several **Agent runs** on the same session. A task that is moved
+keeps its **Messages**, runs and **Decisions**.
+_Avoid_: Decision, project, assignment
+
+**Agent**:
+The Claude Code or Codex setup that works a **Task**: the runtime configured in the
+service's `config.json`, with an optional model and instructions. A started task continues
+on the agent it started on. Its authentication, skills, plugins and MCP servers come from
+the service user's native harness setup, which cab's action tools do not confine.
+_Avoid_: Assistant, delegate, lead
 
 **Agent run**:
 One execution of an **Agent** working on a **Task**. A task can span several runs

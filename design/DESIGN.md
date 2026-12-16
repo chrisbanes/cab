@@ -35,7 +35,7 @@ The operator offers three theme choices: System (the default), Light and Dark.
 System follows `prefers-color-scheme` and tracks live OS changes. The active theme
 is the `dark` class on `<html>` (always set for dark, including under System), with
 light values on `:root`; `color-scheme` matches so native controls and scrollbars
-follow. `assistant/web/src/main.tsx` resolves the theme before the first render, because the
+follow. [`web/src/main.tsx`](https://github.com/chrisbanes/cab/blob/archive/legacy-task-service/web/src/main.tsx) resolves the theme before the first render, because the
 operator CSP allows no inline script. The choice is a per-browser preference in
 `localStorage` (`cab.theme.v1`; only Light or Dark is stored). It has no server
 or cross-device state, applies only to the app, and other open tabs pick it up on
@@ -242,7 +242,7 @@ fixed application dimensions.
 | --- | --- |
 | Sidebar | Every desktop screen: navigation, projects, capacity and the account menu |
 | Top bar | Every desktop screen: breadcrumb, connection status and New task |
-| Foundations and controls (`assistant/web/src/ui/`) | Buttons, fields, selects, badges, cards, dialogs, sheets and alerts |
+| Foundations and controls ([`web/src/ui/`](https://github.com/chrisbanes/cab/tree/archive/legacy-task-service/web/src/ui)) | Buttons, fields, selects, badges, cards, dialogs, sheets and alerts |
 | Domain components | Request row, board card, source identity chip, execution blocker, recorded response, structured answers, phone headers, navigation row, column tabs |
 | Action feedback | Success line, Details toggle and panel, warning and destructive alerts, Copy button (Copy, Copied, Copy unavailable) |
 | Compact progress | Task progress across Inbox, List and Board entry points |
