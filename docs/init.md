@@ -85,7 +85,7 @@ supervisor. cab ships no Linux service yet; a `systemd --user` unit is planned i
    token and never edits `~/.claude.json` or `~/.codex/config.toml`. The credential expires
    after 90 days, like any `credential issue`. A re-run keeps an existing token file and
    issues no credential: to replace it, revoke its credential with
-   `cab-assistant credential revoke --id ID`, delete the file and run init again. If the
+   `cab-assistant credential revoke --id ID --data-dir DIR`, delete the file and run init again. If the
    file cannot be written, its new credential is revoked, the rest of init continues and the
    exit code is 1.
 8. **Starter watch.** Lists the package's bundled starters (`assistant/starters/`, see
