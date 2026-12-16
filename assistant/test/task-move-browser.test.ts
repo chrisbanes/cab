@@ -182,3 +182,87 @@ test("moved-to entries before the same message show in their tasks' order, and a
     "thread-message",
   );
 });
+
+test("an alert link from before its decision's task moved, twice, opens the decision in its current thread; an unknown decision stays put", async (t, browser) => {
+  const { f, web, page } = await signedInPage(t, browser);
+  const turn = f.runtime.turns + 1;
+  const { response } = await f.service.assistant.start(
+    { commandId: randomUUID(), text: "Plan the trip" },
+    f.service.access(),
+  );
+  const source = response.thread.id;
+  await until(() => f.runtime.turns === turn);
+  const asked = f.runtime.ask(turn, { question: "Which train?" });
+  assert.equal(asked.success, true);
+  const decisionId = /decision ([0-9a-f-]{36})/.exec(asked.text)?.[1] ?? "";
+  f.runtime.reply(turn, "One choice first.");
+  const taskId = response.thread.tasks[0]!.id;
+  await until(
+    () =>
+      !f.db
+        .prepare("SELECT 1 FROM runs WHERE state IN ('queued','running')")
+        .get(),
+  );
+  const via = await settled(f, "Travel");
+  const home = await settled(f, "Holidays");
+  for (const [from, to] of [
+    [source, via.id],
+    [via.id, home.id],
+  ] as const)
+    await f.service.assistant.moveTask(
+      from,
+      taskId,
+      {
+        commandId: randomUUID(),
+        revision: (await f.service.assistant.read(from, f.service.access()))
+          .thread.context.revision,
+        to: { threadId: to },
+      },
+      f.service.access(),
+      () => {},
+    );
+  // Looks merge in the database, so the alert looks are counted as the page sends them.
+  let alertLooks = 0;
+  page.on("request", (request) => {
+    if (
+      request.method() === "POST" &&
+      request.url().endsWith("/looks") &&
+      request.postDataJSON()?.alert === true
+    )
+      alertLooks++;
+  });
+
+  await page.goto(
+    `${web.origin}/threads/${source}?decision=${decisionId}&from=alert`,
+  );
+  await until(
+    () =>
+      page.url() === `${web.origin}/threads/${home.id}?decision=${decisionId}`,
+  );
+  const card = page.locator(`#decision-${decisionId}`);
+  await card.waitFor();
+  assert.equal(await card.getAttribute("data-highlighted"), "true");
+  await until(
+    async () => (await focused(page)).id === `decision-${decisionId}`,
+  );
+  // The redirect's look would be sent as it remounts, before the read that lets focus land.
+  assert.equal(alertLooks, 1);
+
+  // A decision no thread along the moves has leaves the source thread shown, with no error.
+  const unknown = randomUUID();
+  await page.goto("about:blank");
+  // The search reads the thread its task moved to, then the next, and finds it in neither.
+  const searched = page.waitForResponse((response) =>
+    response.url().endsWith(`/threads/${home.id}`),
+  );
+  await page.goto(`${web.origin}/threads/${source}?decision=${unknown}`);
+  await searched;
+  await page
+    .getByRole("link", { name: "Moved “Plan the trip” to Travel" })
+    .waitFor();
+  assert.equal(
+    page.url(),
+    `${web.origin}/threads/${source}?decision=${unknown}`,
+  );
+  assert.equal(await page.getByRole("alert").count(), 0);
+});

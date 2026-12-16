@@ -327,6 +327,43 @@ export function ThreadView({
     card.focus({ preventScroll: true });
     setFocusTarget(null);
   }, [focusTarget, thread]);
+  // A linked decision whose task moved away (an alert sent before the move) is followed along
+  // the thread's moves out, once, to the thread that has it now; otherwise this thread stays.
+  const followed = useRef(false);
+  const [unmounted] = useState(() => new AbortController());
+  useEffect(() => () => unmounted.abort(), [unmounted]);
+  useEffect(() => {
+    if (!decision || !read || followed.current) return;
+    followed.current = true;
+    if (read.decisions.some((d) => d.id === decision)) return;
+    const { signal } = unmounted;
+    void (async () => {
+      const visited = new Set([threadId]);
+      const queue = [read];
+      for (let next = queue.shift(); next; next = queue.shift())
+        for (const move of next.moves) {
+          if (move.direction !== "out" || visited.has(move.threadId)) continue;
+          visited.add(move.threadId);
+          const { thread: there } = await client.readThread(
+            move.threadId,
+            signal,
+          );
+          if (signal.aborted) return;
+          if (!there.decisions.some((d) => d.id === decision)) {
+            queue.push(there);
+            continue;
+          }
+          // The live query keeps `from=alert` if it is not yet recorded, so it is recorded once.
+          window.history.replaceState(
+            window.history.state,
+            "",
+            `/threads/${move.threadId}${window.location.search}`,
+          );
+          window.dispatchEvent(new PopStateEvent("popstate"));
+          return;
+        }
+    })().catch(() => {});
+  }, [client, decision, read, threadId, unmounted]);
   // The linked task, focused once the thread is shown, again on each visit to its link.
   const [taskTarget, setTaskTarget] = useState<{
     id: string;

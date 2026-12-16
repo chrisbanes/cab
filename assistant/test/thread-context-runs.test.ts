@@ -797,6 +797,40 @@ test("a newest message that fits exactly with its real omitted count is quoted, 
   assert.equal(link?.usable, true);
 });
 
+test("a linked thread whose every task moved away is usable and quoted with no messages", async (t) => {
+  const f = await createFixture(t);
+  const notes = await thread(f, "Notes", { reply: "Noted." });
+  const elsewhere = await thread(f, "Elsewhere", { reply: "Here." });
+  await f.service.assistant.moveTask(
+    notes.threadId,
+    notes.taskId,
+    {
+      commandId: randomUUID(),
+      revision: (
+        await f.service.assistant.read(notes.threadId, f.service.access())
+      ).thread.context.revision,
+      to: { threadId: elsewhere.threadId },
+    },
+    f.service.access(),
+    () => {},
+  );
+  const trip = await thread(f, "Plan the holiday", {
+    context: [{ threadId: notes.threadId, lifetime: "request" }],
+  });
+  const [link] = (
+    await f.service.assistant.read(trip.threadId, f.service.access())
+  ).thread.context.links;
+  assert.deepEqual([link?.usable, link?.reason], [true, undefined]);
+  assert.deepEqual(parsed(latest(f, trip.taskId).prompt).quoted, [
+    {
+      threadId: notes.threadId,
+      lifetime: "request",
+      messagesNewestFirst: [],
+      omittedOlderMessages: 0,
+    },
+  ]);
+});
+
 test("links to one thread both ways report usability by the lifetime runs quote it under", async (t) => {
   const f = await createFixture(t);
   const notes = await thread(f, "Notes");
