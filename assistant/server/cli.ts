@@ -42,7 +42,8 @@ const usage = `Usage: cab-assistant <command> [--data-dir DIR]
 
 Commands:
   init [--runtime claude|codex] [--model M] [--install-service] [--starter NAME] [--sample]
-       [--port N] [--origin URL]    Set up the runtime, password and phone access (see docs/init.md)
+       [--check-ins HH:MM,...|none] [--port N] [--origin URL]
+                                    Set up the runtime, password and phone access (see docs/init.md)
   serve [--port N] [--origin URL]   Serve the assistant on 127.0.0.1 (default port 8788)
   password                          Set the sign-in password: a masked prompt, or stdin when piped
   credential issue --name NAME --scope read|read-write
@@ -142,6 +143,7 @@ const parse = (argv: string[]) =>
       "install-service": { type: "boolean" },
       starter: { type: "string" },
       sample: { type: "boolean" },
+      "check-ins": { type: "string" },
     },
   });
 
@@ -214,6 +216,7 @@ async function main(argv: string[]): Promise<number> {
       installService: values["install-service"] === true,
       starter: values.starter,
       sample: values.sample === true,
+      checkIns: values["check-ins"],
       interactive: process.stdin.isTTY === true,
       input: process.stdin,
       output: process.stdout,

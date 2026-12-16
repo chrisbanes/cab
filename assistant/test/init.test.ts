@@ -637,7 +637,7 @@ test("init adds a starter's domains to config.json only when the operator says y
   const interactive = async (answer: string) => {
     const dataDir = await start();
     const input = terminal();
-    input.write(`pa55word\rpa55word\r${answer}\r`);
+    input.write(`skip\rpa55word\rpa55word\r${answer}\r`);
     const run = await inProcess(t, path, {
       dataDir,
       interactive: true,
@@ -734,7 +734,7 @@ test("an interactive init asks for the password twice and keeps it off the scree
   const dataDir = join(await temp(t), "data");
   const input = terminal();
   // Mismatch first, then a match; answers wait in the buffer for their prompts.
-  input.write("one\rtwo\rpa55word\rpa55word\r");
+  input.write("skip\rone\rtwo\rpa55word\rpa55word\r");
   const run = await inProcess(t, path, {
     dataDir,
     interactive: true,
@@ -746,4 +746,190 @@ test("an interactive init asks for the password twice and keeps it off the scree
   assert.match(run.stdout, /The passwords differ/);
   assert.ok(!run.stdout.includes("pa55word"));
   assert.ok(await accepts(dataDir, "pa55word"));
+});
+
+/** Sets the host time zone for the rest of the test. */
+function hostZone(t: TestContext, zone: string) {
+  const previous = process.env.TZ;
+  process.env.TZ = zone;
+  t.after(() => {
+    if (previous === undefined) delete process.env.TZ;
+    else process.env.TZ = previous;
+  });
+}
+
+/** An interactive init on Linux with no starters, answering `answers`. */
+async function answered(
+  t: TestContext,
+  path: string,
+  dataDir: string,
+  answers: string,
+) {
+  const input = terminal();
+  input.write(answers);
+  return inProcess(t, path, {
+    dataDir,
+    interactive: true,
+    input,
+    starters: async () => [],
+    platform: "linux",
+  });
+}
+
+const london = ["08:30", "13:00", "17:30"];
+
+test("accepting the default check-in times writes them in the host zone and Today shows the next one", async (t) => {
+  hostZone(t, "Europe/London");
+  const path = await fakes(t, { claude: "in" });
+  const dataDir = join(await temp(t), "data");
+  const run = await answered(t, path, dataDir, "\rpa55word\rpa55word\r");
+  assert.equal(run.code, 0, run.stderr);
+  assert.match(
+    run.stdout,
+    /^Check-ins: weekdays 08:30, 13:00, 17:30 in Europe\/London\.$/m,
+  );
+  const config = await configOf(dataDir);
+  configSchema.parse(config);
+  assert.deepEqual(config, {
+    agent: { runtime: "claude" },
+    attention: { checkIns: { weekdays: london, timeZone: "Europe/London" } },
+  });
+  assert.equal((await stat(join(dataDir, "config.json"))).mode & 0o777, 0o600);
+
+  const fixture = await createFixture(t);
+  const web = await fixture.startWeb();
+  const today = async () =>
+    assistantTodayResponseSchema.parse(
+      await (
+        await (await sessionClient(web)).get("/api/assistant/v1/today")
+      ).json(),
+    ).nextCheckInAt;
+  assert.equal(await today(), null);
+  // Defaults, then keep the password.
+  const accepted = await answered(t, path, fixture.dataDir, "\r\r");
+  assert.equal(accepted.code, 0, accepted.stderr);
+  assert.notEqual(await today(), null);
+});
+
+test("an interactive init takes custom check-in times, re-asks after an invalid one, and skip sets none", async (t) => {
+  hostZone(t, "Europe/London");
+  const path = await fakes(t, { claude: "in" });
+  const custom = join(await temp(t), "data");
+  const run = await answered(
+    t,
+    path,
+    custom,
+    "25:00\r 09:00 , 17:00\rpa55word\rpa55word\r",
+  );
+  assert.equal(run.code, 0, run.stderr);
+  assert.match(run.stdout, /^Check-ins: "25:00" is not an HH:MM time\.$/m);
+  assert.deepEqual((await configOf(custom)).attention, {
+    checkIns: { weekdays: ["09:00", "17:00"], timeZone: "Europe/London" },
+  });
+  // Removing the only attention key drops `attention`.
+  const removed = await inProcess(t, path, {
+    dataDir: custom,
+    checkIns: "none",
+  });
+  assert.equal(removed.code, 0, removed.stderr);
+  assert.match(removed.stdout, /Removed check-ins/);
+  assert.deepEqual(await configOf(custom), { agent: { runtime: "claude" } });
+
+  const skipped = join(await temp(t), "data");
+  const none = await answered(t, path, skipped, "skip\rpa55word\rpa55word\r");
+  assert.equal(none.code, 0, none.stderr);
+  assert.deepEqual(await configOf(skipped), { agent: { runtime: "claude" } });
+});
+
+test("--check-ins sets weekday times and keeps the rest; re-runs keep them; none removes them", async (t) => {
+  hostZone(t, "Europe/London");
+  const path = await fakes(t, { claude: "in" });
+  const dataDir = join(await temp(t), "data");
+  await mkdir(dataDir);
+  await writeFile(
+    join(dataDir, "config.json"),
+    JSON.stringify({
+      agent: { runtime: "claude" },
+      secrets: { TOKEN: "x" },
+      attention: {
+        checkIntervalMinutes: 60,
+        checkIns: { weekdays: ["10:00"], weekends: [] },
+      },
+    }),
+  );
+  const set = await inProcess(t, path, {
+    dataDir,
+    checkIns: "09:00,17:00",
+    input: Readable.from([password]),
+  });
+  assert.equal(set.code, 0, set.stderr);
+  assert.deepEqual(await configOf(dataDir), {
+    agent: { runtime: "claude" },
+    secrets: { TOKEN: "x" },
+    attention: {
+      checkIntervalMinutes: 60,
+      checkIns: {
+        weekdays: ["09:00", "17:00"],
+        weekends: [],
+        timeZone: "Europe/London",
+      },
+    },
+  });
+
+  const written = await readFile(join(dataDir, "config.json"), "utf8");
+  const unattended = await inProcess(t, path, { dataDir });
+  assert.equal(unattended.code, 0, unattended.stderr);
+  // Keep the check-ins, keep the password.
+  const kept = await answered(t, path, dataDir, "\r\r");
+  assert.equal(kept.code, 0, kept.stderr);
+  assert.match(
+    kept.stdout,
+    /Check-ins: weekdays 09:00, 17:00 in Europe\/London\./,
+  );
+  assert.equal(await readFile(join(dataDir, "config.json"), "utf8"), written);
+
+  const removed = await inProcess(t, path, { dataDir, checkIns: "none" });
+  assert.equal(removed.code, 0, removed.stderr);
+  assert.deepEqual((await configOf(dataDir)).attention, {
+    checkIntervalMinutes: 60,
+  });
+});
+
+test("an invalid --check-ins names the problem and writes nothing", async (t) => {
+  const path = await fakes(t, { claude: "in" });
+  const dataDir = join(await temp(t), "data");
+  await mkdir(dataDir);
+  const text = JSON.stringify({ agent: { runtime: "claude" } });
+  await writeFile(join(dataDir, "config.json"), text);
+  for (const [checkIns, reason] of [
+    ["25:00", /"25:00" is not an HH:MM time/],
+    ["9:00", /"9:00" is not an HH:MM time/],
+    ["09:00, 09:00", /lists a time twice/],
+  ] as const) {
+    const run = await inProcess(t, path, {
+      dataDir,
+      checkIns,
+      input: Readable.from([password]),
+    });
+    assert.equal(run.code, 1);
+    assert.match(run.stderr, reason);
+    assert.equal(await readFile(join(dataDir, "config.json"), "utf8"), text);
+    assert.ok(!(await exists(join(dataDir, "auth.json"))));
+  }
+});
+
+test("a host zone with no IANA name leaves timeZone out", async (t) => {
+  hostZone(t, "Nowhere/Fake");
+  const path = await fakes(t, { claude: "in" });
+  const dataDir = join(await temp(t), "data");
+  const run = await inProcess(t, path, {
+    dataDir,
+    checkIns: "09:00",
+    input: Readable.from([password]),
+  });
+  assert.equal(run.code, 0, run.stderr);
+  assert.match(run.stdout, /in the system time zone/);
+  assert.deepEqual((await configOf(dataDir)).attention, {
+    checkIns: { weekdays: ["09:00"] },
+  });
 });

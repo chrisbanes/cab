@@ -13,6 +13,7 @@ import {
   OutsideClientError,
   outsideAsk,
 } from "./outside-client.js";
+import { canonicalTimeZone } from "./contracts.js";
 import type { Agent } from "./runtime.js";
 import { configSchema } from "./service.js";
 import { parseLaunchAgentPlist, serviceCommand } from "./service-install.js";
@@ -41,6 +42,8 @@ export interface InitOptions {
   installService: boolean;
   starter?: string | undefined;
   sample: boolean;
+  /** Weekday check-in times as `HH:MM,HH:MM`, or `none` to remove them; asked for when interactive and absent. */
+  checkIns?: string | undefined;
   /** Prompts only when true; otherwise every choice comes from the flags and `input` is the password. */
   interactive: boolean;
   input: TtyInput;
@@ -336,6 +339,48 @@ async function reachable(url: string): Promise<boolean> {
   }
 }
 
+const defaultCheckIns = ["08:30", "13:00", "17:30"];
+
+/** Comma-separated weekday check-in times, or the reason `config.json`'s schema refuses them. */
+function parseCheckIns(text: string): string[] | { problem: string } {
+  const weekdays = text.split(",").map((time) => time.trim());
+  const parsed = configSchema.safeParse({
+    attention: { checkIns: { weekdays } },
+  });
+  if (parsed.success) return weekdays;
+  const issue = parsed.error.issues[0]!;
+  const at = issue.path[3];
+  return {
+    problem: `Check-ins: ${typeof at === "number" ? `${JSON.stringify(weekdays[at])} ` : ""}${issue.message}.`,
+  };
+}
+
+/** Asks for weekday check-in times: new times, null to remove them, undefined to leave them. */
+async function askCheckIns(
+  prompter: Prompter,
+  existing: { weekdays: string[]; timeZone?: string | undefined } | undefined,
+  zone: string,
+  out: (line?: string) => void,
+): Promise<string[] | null | undefined> {
+  const question = existing
+    ? `Check-ins: weekdays ${existing.weekdays.join(", ")} in ${existing.timeZone ?? zone}. New times, Enter to keep, or "none" for the interval:`
+    : `Weekday check-in times in ${zone} (HH:MM, comma-separated; Enter for ${defaultCheckIns.join(", ")}; "skip" for none):`;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const answer = (await prompter.line(question)).trim();
+    if (!answer) return existing ? undefined : defaultCheckIns;
+    if (/^(none|skip)$/i.test(answer)) return existing ? null : undefined;
+    const times = parseCheckIns(answer);
+    if (Array.isArray(times)) return times;
+    out(times.problem);
+  }
+  out(
+    existing
+      ? "Kept the check-ins."
+      : "No check-ins set; cab uses the check interval.",
+  );
+  return undefined;
+}
+
 /** `cab-assistant init`: returns the exit code. */
 export async function runInit(options: InitOptions): Promise<number> {
   const out = (line = "") => options.output.write(`${line}\n`);
@@ -390,6 +435,22 @@ async function init(
         ? `No bundled starter ${options.starter}; available: ${starterIds.join(", ")}`
         : `No bundled starter ${options.starter}: there are no bundled starters`,
     );
+  // New weekday times, null to remove them, undefined to leave `attention.checkIns` alone.
+  let weekdays: string[] | null | undefined;
+  if (options.checkIns !== undefined) {
+    if (options.checkIns.trim() === "none") weekdays = null;
+    else {
+      const times = parseCheckIns(options.checkIns);
+      if (!Array.isArray(times)) return fail(times.problem);
+      weekdays = times;
+    }
+  }
+  const existingCheckIns = configSchema.parse(current.config).attention
+    ?.checkIns;
+  // A host zone without an IANA name is left out, so serve uses the system zone.
+  const zone = canonicalTimeZone(
+    Intl.DateTimeFormat().resolvedOptions().timeZone,
+  );
 
   const state = {} as Record<
     RuntimeName,
@@ -451,8 +512,32 @@ async function init(
     agent = replace ? { runtime: choice } : existing;
   }
   if (options.model) agent = { ...agent, model: options.model };
-  const config = { ...current.config, agent };
-  configSchema.parse(config);
+  if (weekdays === undefined && prompter)
+    weekdays = await askCheckIns(
+      prompter,
+      existingCheckIns,
+      zone ?? "the system time zone",
+      out,
+    );
+  /** `base` with init's own changes: the agent and the check-in times. */
+  const withChanges = (base: Record<string, unknown>) => {
+    const next: Record<string, unknown> = { ...base, agent };
+    if (weekdays === undefined) return next;
+    const attention: Record<string, unknown> = {
+      ...(base.attention as object | undefined),
+    };
+    if (weekdays)
+      attention.checkIns = {
+        ...(attention.checkIns as object | undefined),
+        weekdays,
+        timeZone: zone,
+      };
+    else delete attention.checkIns;
+    if (Object.keys(attention).length) next.attention = attention;
+    else delete next.attention;
+    return next;
+  };
+  configSchema.parse(withChanges(current.config));
 
   const hasAuth = await stat(authFile).then(
     () => true,
@@ -474,10 +559,15 @@ async function init(
   }
 
   await mkdir(dataDir, { recursive: true, mode: 0o700 });
-  if (
-    JSON.stringify(config) === JSON.stringify(current.config) &&
-    current.exists
-  )
+  // Re-read, so edits made while init asked survive: only init's own changes are applied.
+  const fresh = await readConfig(configFile);
+  if ("problem" in fresh)
+    return fail(
+      `${fresh.problem}\nFix it, then run init again; it was not changed.`,
+    );
+  const config = withChanges(fresh.config);
+  configSchema.parse(config);
+  if (JSON.stringify(config) === JSON.stringify(fresh.config) && fresh.exists)
     out(`config.json already names ${agent.runtime}.`);
   else {
     await writeAtomic(configFile, `${JSON.stringify(config, null, 2)}\n`);
@@ -485,6 +575,12 @@ async function init(
       `Wrote config.json: agent ${agent.runtime}${agent.model ? ` (${agent.model})` : ""}.`,
     );
   }
+  if (weekdays)
+    out(
+      `Check-ins: weekdays ${weekdays.join(", ")} in ${zone ?? "the system time zone (this host's zone has no IANA name)"}.`,
+    );
+  else if (weekdays === null && existingCheckIns)
+    out("Removed check-ins; cab uses the check interval.");
   if (password) {
     // initialize() never replaces a file, so stage the record and rename it into place.
     const staged = `${authFile}.${randomBytes(6).toString("hex")}.new`;
