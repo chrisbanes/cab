@@ -19,6 +19,7 @@ import { type TestContext, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { PasswordAuth } from "../server/auth.js";
 import { assistantTodayResponseSchema } from "../server/contracts.js";
+import { CredentialStore } from "../server/credentials.js";
 import { openDatabase } from "../server/db.js";
 import {
   type InitOptions,
@@ -26,6 +27,7 @@ import {
   runInit,
   type TtyInput,
 } from "../server/init.js";
+import { mcpSetup } from "../server/mcp-setup.js";
 import { configSchema } from "../server/service.js";
 import { launchAgentPlist } from "../server/service-install.js";
 import { createFixture, sessionClient } from "./fixtures.js";
@@ -637,7 +639,7 @@ test("init adds a starter's domains to config.json only when the operator says y
   const interactive = async (answer: string) => {
     const dataDir = await start();
     const input = terminal();
-    input.write(`skip\rpa55word\rpa55word\r${answer}\r`);
+    input.write(`skip\rpa55word\rpa55word\rn\rn\r${answer}\r`);
     const run = await inProcess(t, path, {
       dataDir,
       interactive: true,
@@ -734,7 +736,7 @@ test("an interactive init asks for the password twice and keeps it off the scree
   const dataDir = join(await temp(t), "data");
   const input = terminal();
   // Mismatch first, then a match; answers wait in the buffer for their prompts.
-  input.write("skip\rone\rtwo\rpa55word\rpa55word\r");
+  input.write("skip\rone\rtwo\rpa55word\rpa55word\rn\rn\r");
   const run = await inProcess(t, path, {
     dataDir,
     interactive: true,
@@ -782,7 +784,7 @@ test("accepting the default check-in times writes them in the host zone and Toda
   hostZone(t, "Europe/London");
   const path = await fakes(t, { claude: "in" });
   const dataDir = join(await temp(t), "data");
-  const run = await answered(t, path, dataDir, "\rpa55word\rpa55word\r");
+  const run = await answered(t, path, dataDir, "\rpa55word\rpa55word\rn\rn\r");
   assert.equal(run.code, 0, run.stderr);
   assert.match(
     run.stdout,
@@ -806,7 +808,7 @@ test("accepting the default check-in times writes them in the host zone and Toda
     ).nextCheckInAt;
   assert.equal(await today(), null);
   // Defaults, then keep the password.
-  const accepted = await answered(t, path, fixture.dataDir, "\r\r");
+  const accepted = await answered(t, path, fixture.dataDir, "\r\rn\rn\r");
   assert.equal(accepted.code, 0, accepted.stderr);
   assert.notEqual(await today(), null);
 });
@@ -819,7 +821,7 @@ test("an interactive init takes custom check-in times, re-asks after an invalid 
     t,
     path,
     custom,
-    "25:00\r 09:00 , 17:00\rpa55word\rpa55word\r",
+    "25:00\r 09:00 , 17:00\rpa55word\rpa55word\rn\rn\r",
   );
   assert.equal(run.code, 0, run.stderr);
   assert.match(run.stdout, /^Check-ins: "25:00" is not an HH:MM time\.$/m);
@@ -836,7 +838,12 @@ test("an interactive init takes custom check-in times, re-asks after an invalid 
   assert.deepEqual(await configOf(custom), { agent: { runtime: "claude" } });
 
   const skipped = join(await temp(t), "data");
-  const none = await answered(t, path, skipped, "skip\rpa55word\rpa55word\r");
+  const none = await answered(
+    t,
+    path,
+    skipped,
+    "skip\rpa55word\rpa55word\rn\rn\r",
+  );
   assert.equal(none.code, 0, none.stderr);
   assert.deepEqual(await configOf(skipped), { agent: { runtime: "claude" } });
 });
@@ -880,7 +887,7 @@ test("--check-ins sets weekday times and keeps the rest; re-runs keep them; none
   const unattended = await inProcess(t, path, { dataDir });
   assert.equal(unattended.code, 0, unattended.stderr);
   // Keep the check-ins, keep the password.
-  const kept = await answered(t, path, dataDir, "\r\r");
+  const kept = await answered(t, path, dataDir, "\r\rn\rn\r");
   assert.equal(kept.code, 0, kept.stderr);
   assert.match(
     kept.stdout,
@@ -932,4 +939,197 @@ test("a host zone with no IANA name leaves timeZone out", async (t) => {
   assert.deepEqual((await configOf(dataDir)).attention, {
     checkIns: { weekdays: ["09:00"] },
   });
+});
+
+const tokenFile = (dataDir: string, client: string) =>
+  join(dataDir, "tokens", `${client}.token`);
+
+/** The data directory's credentials. */
+function credentialsOf(t: TestContext, dataDir: string) {
+  const db = openDatabase(join(dataDir, "assistant.sqlite"));
+  t.after(() => db.close());
+  return new CredentialStore(db);
+}
+
+test("an interactive init connects each accepted client with its own read-write credential in an owner-only file", async (t) => {
+  const path = await fakes(t, { claude: "in", codex: "out" });
+  const dataDir = join(await temp(t), "data");
+  // Both runtimes are on PATH, so both offers default to yes.
+  const run = await answered(
+    t,
+    path,
+    dataDir,
+    "skip\rpa55word\rpa55word\r\r\r",
+  );
+  assert.equal(run.code, 0, run.stderr);
+  assert.match(
+    run.stdout,
+    /Connect Claude Code to cab \(cab-assistant mcp\)\? \[Y\/n\]/,
+  );
+  assert.equal((await stat(join(dataDir, "tokens"))).mode & 0o777, 0o700);
+  const store = credentialsOf(t, dataDir);
+  for (const [client, name] of [
+    ["claude", "Claude Code"],
+    ["codex", "Codex"],
+  ] as const) {
+    const file = tokenFile(dataDir, client);
+    assert.equal((await stat(file)).mode & 0o777, 0o600);
+    const text = await readFile(file, "utf8");
+    assert.match(text, /^ens_\S+\n$/);
+    const token = text.trim();
+    assert.ok(!run.stdout.includes(token), "the token is in stdout");
+    assert.ok(!run.stderr.includes(token), "the token is in stderr");
+    const verified = store.verify(token);
+    assert.equal(verified?.scope, "read-write");
+    assert.equal(store.list().find((c) => c.id === verified.id)?.name, name);
+    assert.ok(
+      run.stdout.includes(mcpSetup(client, file, "http://127.0.0.1:1")),
+    );
+  }
+  assert.equal(store.list().length, 2);
+});
+
+test("declining the offers, or a non-interactive init without --connect, connects nothing", async (t) => {
+  const path = await fakes(t, { claude: "in" });
+  const declined = join(await temp(t), "data");
+  // Codex is not on PATH, so Enter declines it.
+  const run = await answered(
+    t,
+    path,
+    declined,
+    "skip\rpa55word\rpa55word\rn\r\r",
+  );
+  assert.equal(run.code, 0, run.stderr);
+  assert.match(
+    run.stdout,
+    /Connect Codex to cab \(cab-assistant mcp\)\? \[y\/N\]/,
+  );
+  const unattended = join(await temp(t), "data");
+  const quiet = await inProcess(t, path, {
+    dataDir: unattended,
+    input: Readable.from([password]),
+    starters: async () => [],
+  });
+  assert.equal(quiet.code, 0, quiet.stderr);
+  for (const [dataDir, output] of [
+    [declined, run.stdout],
+    [unattended, quiet.stdout],
+  ] as const) {
+    assert.ok(!(await exists(join(dataDir, "tokens"))));
+    assert.deepEqual(credentialsOf(t, dataDir).list(), []);
+    assert.ok(!/mcp add|mcp_servers/.test(output));
+  }
+});
+
+test("init --connect codex connects only Codex, at --port's address", async (t) => {
+  const path = await fakes(t, { claude: "in", codex: "in" });
+  const run = await init(t, {
+    path,
+    args: ["--connect", "codex", "--port", "9003"],
+  });
+  assert.equal(run.code, 0, run.stderr);
+  const file = tokenFile(run.dir, "codex");
+  const token = (await readFile(file, "utf8")).trim();
+  assert.ok(!run.stdout.includes(token) && !run.stderr.includes(token));
+  assert.ok(
+    run.stdout.includes(mcpSetup("codex", file, "http://127.0.0.1:9003")),
+  );
+  assert.ok(!run.stdout.includes("claude mcp add"));
+  assert.ok(!(await exists(tokenFile(run.dir, "claude"))));
+});
+
+test("an unknown --connect client is a usage error that writes nothing", async (t) => {
+  const path = await fakes(t, { claude: "in" });
+  const run = await init(t, { path, args: ["--connect", "claude,cursor"] });
+  assert.equal(run.code, 2);
+  assert.match(run.stderr, /--connect takes claude, codex or both/);
+  assert.ok(!(await exists(run.dir)));
+});
+
+test("a re-run keeps an existing token file and issues no new credential", async (t) => {
+  const path = await fakes(t, { claude: "in" });
+  const dataDir = join(await temp(t), "data");
+  const first = await inProcess(t, path, {
+    dataDir,
+    connect: ["codex"],
+    input: Readable.from([password]),
+    starters: async () => [],
+  });
+  assert.equal(first.code, 0, first.stderr);
+  const file = tokenFile(dataDir, "codex");
+  const written = await readFile(file);
+  const again = await inProcess(t, path, {
+    dataDir,
+    connect: ["codex"],
+    starters: async () => [],
+  });
+  assert.equal(again.code, 0, again.stderr);
+  assert.deepEqual(await readFile(file), written);
+  const [credential, ...rest] = credentialsOf(t, dataDir).list();
+  assert.deepEqual(rest, []);
+  assert.ok(
+    again.stdout.includes(
+      `cab-assistant credential revoke --id ${credential!.id}`,
+    ),
+  );
+  assert.ok(
+    again.stdout.includes(mcpSetup("codex", file, "http://127.0.0.1:1")),
+  );
+  assert.ok(!again.stdout.includes(written.toString().trim()));
+});
+
+test("the client setup names an installed service's port", async (t) => {
+  const path = await fakes(t, { claude: "in" });
+  const dataDir = join(await temp(t), "data");
+  await mkdir(join(dataDir, "service"), { recursive: true });
+  await writeFile(
+    join(dataDir, "service", "launchagent.plist"),
+    launchAgentPlist({
+      label: "local.cab.assistant",
+      node: "/usr/bin/node",
+      cli: "/opt/cab/cli.js",
+      dataDir,
+      port: 9100,
+      origin: "https://other.example.net",
+      path: "/usr/bin",
+      stdout: "/tmp/out.log",
+      stderr: "/tmp/err.log",
+    }),
+  );
+  const run = await inProcess(t, path, {
+    dataDir,
+    connect: ["claude"],
+    platform: "darwin",
+    input: Readable.from([password]),
+    starters: async () => [],
+  });
+  assert.equal(run.code, 0, run.stderr);
+  assert.ok(
+    run.stdout.includes(
+      mcpSetup("claude", tokenFile(dataDir, "claude"), "http://127.0.0.1:9100"),
+    ),
+  );
+});
+
+test("a token file that cannot be written revokes its new credential and fails init", async (t) => {
+  const path = await fakes(t, { claude: "in" });
+  const dataDir = join(await temp(t), "data");
+  await mkdir(dataDir);
+  // A file where the tokens directory belongs.
+  await writeFile(join(dataDir, "tokens"), "");
+  const run = await inProcess(t, path, {
+    dataDir,
+    connect: ["claude"],
+    input: Readable.from([password]),
+    starters: async () => [],
+  });
+  assert.equal(run.code, 1);
+  assert.match(run.stdout, /Could not connect Claude Code/);
+  assert.match(run.stdout, /^Sign in at /m);
+  assert.deepEqual(
+    credentialsOf(t, dataDir)
+      .list()
+      .map((c) => [c.name, c.state]),
+    [["Claude Code", "revoked"]],
+  );
 });

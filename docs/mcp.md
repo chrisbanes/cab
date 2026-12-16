@@ -13,7 +13,9 @@ cab-assistant mcp [--url URL] [--token-file FILE]
 
 ## Credential and address
 
-Issue a `read-write` credential for the agent:
+`cab-assistant init --connect claude,codex` (or one of them) sets up a credential for each
+client in a token file and prints the setup below with its path; see
+[init](init.md#what-it-does). To do it by hand, issue a `read-write` credential for the agent:
 
 ```sh
 cab-assistant credential issue --name "Claude Code" --scope read-write
@@ -30,10 +32,10 @@ The assistant's address is `--url`, else `CAB_ASSISTANT_URL`, else `http://127.0
 
 ## Claude Code
 
-Add the server for your user, with the credential in its environment:
+Add the server for your user, naming the token file:
 
 ```sh
-claude mcp add --scope user cab -e CAB_ASSISTANT_TOKEN=ens_… -- cab-assistant mcp
+claude mcp add --scope user cab -- cab-assistant mcp --token-file ~/.cab-assistant/tokens/claude.token --url http://127.0.0.1:8788
 ```
 
 Or check a `.mcp.json` into a project that names a token file, so the credential stays out
