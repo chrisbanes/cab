@@ -23,8 +23,8 @@ Automations shows "N missed runs skipped" on that run.
 
 `assistant/` is portable Node and SQLite, so a spare Mac mini or a Linux host reached over
 Tailscale can run `cab-assistant serve` in the foreground or under your own process
-supervisor. cab ships no Linux service yet; a `systemd --user` unit is planned in
-[#2163](https://github.com/chrisbanes/cab/issues/2163). Windows is not supported.
+supervisor, or as a `systemd --user` service
+([Linux service guide](operations/assistant-service-linux.md)). Windows is not supported.
 
 ## What it does
 
@@ -65,10 +65,11 @@ supervisor. cab ships no Linux service yet; a `systemd --user` unit is planned i
    With a service already installed for the data directory, init prints that service's
    address instead of Tailscale or proxy guidance.
    Open the URL on your phone, add Today to the Home Screen, and enable notifications there.
-6. **Service.** On macOS, offers to install the background service
-   ([service guide](operations/assistant-service-macos.md)); `--install-service` does it
-   without asking. Elsewhere (Linux; Windows is not supported), even with
-   `--install-service`, it says the background service is macOS only, prints the
+6. **Service.** On macOS and Linux, offers to install the background service
+   ([macOS](operations/assistant-service-macos.md) and
+   [Linux](operations/assistant-service-linux.md) guides); `--install-service` does it
+   without asking. Elsewhere (Windows is not supported), even with
+   `--install-service`, it says the background service runs on macOS and Linux only, prints the
    `cab-assistant serve` command and does not count it as a failure; run that command in
    the foreground or under your own process supervisor. If declined, it prints the same
    command.
