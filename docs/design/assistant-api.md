@@ -1358,9 +1358,10 @@ data: {"scope":"all","sequence":7}
 
 An event carries no ids, titles or text. `sequence` rises with each event, across all of the
 service's streams, until it restarts. `scope` is `all`: read everything shown again. A client
-treats a scope it does not know as `all`. The service reads its database's change count every
-250 ms and sends at most one event per check, however many writes it covers, so an event can
-arrive for a write that changed nothing a client shows. Saving the [Settings](#settings)
+treats a scope it does not know as `all`. The service checks every 250 ms for writes to its
+database, including commits by another connection such as `cab-assistant watch import`, and
+sends at most one event per check, however many writes it covers, so an event can arrive for a
+write that changed nothing a client shows. Saving the [Settings](#settings)
 check-in times, kept in `config.json`, counts as a change too; an edit to `config.json` by hand
 does not. Reads write nothing, so reading after an event sends no further event; recording a
 credential's last use, at most once a minute, does.

@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { setTimeout as sleep } from "node:timers/promises";
+import { join } from "node:path";
 import { test } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
 import { assistantDecisionResponseSchema } from "../server/contracts.js";
+import { openDatabase } from "../server/db.js";
 import { createFixture, sessionClient, until } from "./fixtures.js";
 
 const api = "/api/assistant/v1";
@@ -22,7 +24,8 @@ async function stream(origin: string, headers: Record<string, string>) {
     ended: false,
     /** The data of each `changed` event received. */
     get changes(): unknown[] {
-      return [...opened.text.matchAll(/^event: changed\ndata: (.*)$/gm)].map(
+      // Only complete frames, ended by a blank line: a chunk can end mid-frame.
+      return [...opened.text.matchAll(/^event: changed\ndata: (.*)\n\n/gm)].map(
         (match) => JSON.parse(match[1] ?? ""),
       );
     },
@@ -231,6 +234,22 @@ test("closing the HTTP server ends open streams without waiting for them", async
   await web.close();
   assert.ok(Date.now() - started_ < 1000);
   await until(() => session.ended);
+});
+
+test("a write committed by another connection, as a maintenance command makes, sends a change", async (t) => {
+  const { fixture, web, operator, reader } = await started(t);
+  const session = await stream(web.origin, { cookie: operator.cookie });
+  await quiet(session);
+  const before = session.changes.length;
+  const other = openDatabase(join(fixture.dataDir, "assistant.sqlite"));
+  try {
+    other
+      .prepare("UPDATE credentials SET name = ? WHERE id = ?")
+      .run("renamed bot", reader.id);
+  } finally {
+    other.close();
+  }
+  await until(() => session.changes.length > before);
 });
 
 test("saving check-in settings, kept outside the database, sends a change", async (t) => {

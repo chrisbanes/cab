@@ -101,7 +101,7 @@ export class AssistantService {
   readonly authFile: string;
   readonly runner: Runner;
   private readonly runtimes = new Map<Agent["runtime"], Runtime>();
-  /** Saves outside the database that `changeCount` also counts: check-in settings. */
+  /** Saves outside the database that `changeKey` also marks: check-in settings. */
   private savedOutside = 0;
 
   private constructor(
@@ -328,12 +328,14 @@ export class AssistantService {
   }
 
   /**
-   * A count that changes with every write to the database (this service is its only writer, and
-   * every write goes through this connection) and every check-in settings save.
+   * A key that changes with every write to the database: this connection's writes, commits by
+   * another connection (such as `cab-assistant watch import`), and every check-in settings save.
+   * Its parts are kept apart, so a change in one can never cancel a change in another.
    */
-  changeCount(): number {
-    const row = this.db.prepare("SELECT total_changes() AS n").get();
-    return Number(row?.n) + this.savedOutside;
+  changeKey(): string {
+    const total = this.db.prepare("SELECT total_changes() AS n").get();
+    const version = this.db.prepare("PRAGMA data_version").get();
+    return `${total?.n}:${version?.data_version}:${this.savedOutside}`;
   }
 
   async close(): Promise<void> {

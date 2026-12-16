@@ -26,12 +26,12 @@ export class ChangeStreams {
   private readonly streams = new Set<ChangeStream>();
   private timer: NodeJS.Timeout | undefined;
   private ticks = 0;
-  private seen = 0;
+  private seen = "";
   private sequence = 0;
 
   constructor(
-    /** A count that changes whenever saved state changes. */
-    private readonly changes: () => number,
+    /** A key that changes whenever saved state changes. */
+    private readonly changes: () => string,
   ) {}
 
   /** Whether one more stream fits within `changeStreamLimits`. */
@@ -79,7 +79,7 @@ export class ChangeStreams {
   }
 
   private tick(): void {
-    let count: number;
+    let count: string;
     try {
       count = this.changes();
     } catch {
@@ -107,7 +107,6 @@ export class ChangeStreams {
         if (!stream.response.writableNeedDrain) stream.stalledBeats = 0;
         else if (++stream.stalledBeats >= 2) {
           this.end(stream);
-          stream.response.destroy();
           continue;
         }
         stream.response.write(": keep-alive\n\n");
@@ -118,7 +117,9 @@ export class ChangeStreams {
 
   private end(stream: ChangeStream): void {
     if (!this.streams.delete(stream)) return;
-    if (!stream.response.writableEnded) stream.response.end();
+    // A reader not reading would hold a socket that waits to flush, outside the limits.
+    if (stream.response.writableNeedDrain) stream.response.destroy();
+    else if (!stream.response.writableEnded) stream.response.end();
     if (this.streams.size === 0) {
       clearInterval(this.timer);
       this.timer = undefined;

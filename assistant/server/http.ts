@@ -345,7 +345,7 @@ export class AssistantHttp {
       http = new AssistantHttp(
         server,
         auth,
-        new ChangeStreams(() => service.changeCount()),
+        new ChangeStreams(() => service.changeKey()),
         origin,
       );
       return http;
