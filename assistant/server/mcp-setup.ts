@@ -3,7 +3,7 @@ export const mcpClients = { claude: "Claude Code", codex: "Codex" } as const;
 export type McpClient = keyof typeof mcpClients;
 
 /** One POSIX shell word: single-quoted unless it is plainly safe. */
-const shellWord = (word: string) =>
+export const shellWord = (word: string) =>
   /^[\w@%+:,./-]+$/.test(word) ? word : `'${word.replaceAll("'", `'\\''`)}'`;
 
 /** A TOML basic string. */

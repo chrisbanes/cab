@@ -17,10 +17,13 @@ cab-assistant mcp [--url URL] [--token-file FILE]
 client in a token file and prints the setup below with its path; see
 [init](init.md#what-it-does). The credential expires after 90 days, like any
 `credential issue`, and a re-run keeps the token file: to replace it, revoke the credential,
-delete the file and run init again. To do it by hand, issue a `read-write` credential for the agent:
+delete the file and run init again. To do it by hand, issue a `read-write` credential for the
+agent straight into a file only you can read, so the token is never shown:
 
 ```sh
-cab-assistant credential issue --name "Claude Code" --scope read-write
+mkdir -m 700 -p ~/.cab-assistant/tokens
+(umask 077; cab-assistant credential issue --name "Claude Code" --scope read-write \
+  > ~/.cab-assistant/tokens/claude.token)
 ```
 
 The name is what Today shows as the decision's source. `mcp` reads the credential from

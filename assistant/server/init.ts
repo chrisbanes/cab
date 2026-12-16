@@ -16,7 +16,12 @@ import { PasswordAuth } from "./auth.js";
 import { CredentialStore } from "./credentials.js";
 import type { Database } from "./db.js";
 import { resolveOnPath } from "./executable.js";
-import { type McpClient, mcpClients, mcpSetup } from "./mcp-setup.js";
+import {
+  type McpClient,
+  mcpClients,
+  mcpSetup,
+  shellWord,
+} from "./mcp-setup.js";
 import {
   askDecision,
   OutsideClientError,
@@ -310,7 +315,8 @@ async function writeAtomic(
     }
     await (replace ? rename : link)(temp, file);
   } finally {
-    await rm(temp, { force: true });
+    // Best effort: once the file is in place, a leftover temp name must not fail the write.
+    await rm(temp, { force: true }).catch(() => {});
   }
 }
 
@@ -858,7 +864,7 @@ async function connect(
   } else {
     const id = CREDENTIAL_TOKEN_PATTERN.exec(held.split(/\r?\n/)[0]!)?.[1];
     out(
-      `Kept ${name}'s token file ${file}. To replace it, revoke its credential with cab-assistant credential revoke --id ${id ?? "ID"}, delete the file, then run init again.`,
+      `Kept ${name}'s token file ${file}. To replace it, revoke its credential with cab-assistant credential revoke --id ${id ?? "ID"} --data-dir ${shellWord(options.dataDir)}, delete the file, then run init again.`,
     );
   }
   out(

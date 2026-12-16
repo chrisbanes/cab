@@ -1072,7 +1072,7 @@ test("a re-run keeps an existing token file and issues no new credential", async
   assert.deepEqual(rest, []);
   assert.ok(
     again.stdout.includes(
-      `cab-assistant credential revoke --id ${credential!.id}`,
+      `cab-assistant credential revoke --id ${credential!.id} --data-dir ${dataDir}, delete`,
     ),
   );
   assert.ok(
