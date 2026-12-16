@@ -24,14 +24,24 @@ import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import { canonicalLoopbackOrigin } from "./auth.js";
 import { acquire } from "./service.js";
+import {
+  defaultUnitDir,
+  parseSystemdUnit,
+  systemd,
+} from "./service-systemd.js";
 
-export interface LaunchctlResult {
+export interface CommandResult {
   status: number;
   stdout: string;
   stderr: string;
 }
 /** Runs `launchctl` with these arguments; tests pass a fake. */
-export type Launchctl = (args: string[]) => Promise<LaunchctlResult>;
+export type Launchctl = (args: string[]) => Promise<CommandResult>;
+/** Runs `systemctl` or `loginctl` with these arguments; tests pass a fake. */
+export type Systemd = (
+  command: "systemctl" | "loginctl",
+  args: string[],
+) => Promise<CommandResult>;
 
 export interface ServiceCommandOptions {
   dataDir: string;
@@ -42,21 +52,24 @@ export interface ServiceCommandOptions {
   launchctl?: Launchctl;
   /** Where the activation plist goes; `~/Library/LaunchAgents` by default. */
   agentsDir?: string;
+  systemd?: Systemd;
+  /** Where the activation unit goes; `${XDG_CONFIG_HOME:-~/.config}/systemd/user` by default. */
+  unitDir?: string;
   uid?: number;
   platform?: NodeJS.Platform;
   /** The package to stage; by default the one this file was loaded from. */
   packageRoot?: string;
   node?: string;
-  /** The PATH the job runs with, so `claude` and `codex` resolve under launchd. */
+  /** The PATH the job runs with, so `claude` and `codex` resolve under the service manager. */
   path?: string;
   readyTimeoutMs?: number;
   stopTimeoutMs?: number;
-  /** The longest any one launchctl call may take; a slower one counts as unknown. */
+  /** The longest any one launchctl or systemctl call may take; a slower one counts as unknown. */
   launchctlTimeoutMs?: number;
   print?: (line: string) => void;
 }
 
-/** What the data directory's plist says the job runs. */
+/** What the data directory's plist or unit says the job runs. */
 export interface LaunchJob {
   label: string;
   node: string;
@@ -76,15 +89,16 @@ const LABEL =
 const launchctlTimeoutMs = 15_000;
 const heldMessage = "service.lock is held";
 
-const runLaunchctl: Launchctl = (args) =>
-  new Promise((done) =>
+/** Runs a service manager's tool, found on PATH unless `file` is absolute. */
+export function execTool(file: string, args: string[]): Promise<CommandResult> {
+  return new Promise((done) =>
     execFile(
-      "/bin/launchctl",
+      file,
       args,
       { timeout: launchctlTimeoutMs },
       (error, stdout, stderr) =>
         done({
-          // A killed or unstartable launchctl (no numeric exit code) is an unknown result.
+          // A killed or unstartable tool (no numeric exit code) is an unknown result.
           status: error
             ? typeof error.code === "number"
               ? error.code
@@ -95,15 +109,106 @@ const runLaunchctl: Launchctl = (args) =>
         }),
     ),
   );
+}
 
 /**
- * What launchd says about a label: `loaded` is undefined when launchctl gave no answer,
- * which never counts as stopped or as running.
+ * What the service manager says about a label: `loaded` and `active` are undefined when it
+ * gave no answer, which never counts as stopped or as running.
  */
-interface JobState {
+export interface JobState {
+  /** Whether the manager knows the job. */
   loaded: boolean | undefined;
+  /** Whether the manager runs, or will restart, the job; false once it is stopped. */
+  active: boolean | undefined;
   pid?: number;
   program?: string;
+  /** Why the manager gave no answer, when that is known. */
+  unknown?: string;
+}
+
+/** Runs one manager tool call, giving up as unknown (status -1) at the timeout or the deadline. */
+export type Call = (
+  tool: string,
+  run: () => Promise<CommandResult>,
+  deadline?: number,
+) => Promise<CommandResult>;
+
+/** One platform's service manager, as the lifecycle in `ServiceCommand` uses it. */
+export interface ServiceManager {
+  /** What messages call the manager, its tool and the job file. */
+  name: string;
+  tool: string;
+  noun: string;
+  /** The data directory's copy of the job file, in `service/`. */
+  file: string;
+  defaultLabel: string;
+  validLabel(label: string): boolean;
+  render(job: LaunchJob): string;
+  parse(text: string): LaunchJob;
+  /** The copy the manager starts at login. */
+  activationFile(label: string): string;
+  inspect(label: string, deadline?: number): Promise<JobState>;
+  /** Asks the manager to start the activation file's job; returns why it refused. */
+  launch(label: string, deadline: number): Promise<string | undefined>;
+  /** Asks the manager to stop the job; the caller confirms that it stopped. */
+  halt(label: string, deadline: number): Promise<void>;
+  /** Removes the activation file, once the caller checked it is this data directory's. */
+  deactivate(label: string): Promise<void>;
+  /** Whether the job starts at boot without a login, or undefined when unknown. */
+  linger?(): Promise<boolean | undefined>;
+}
+
+function launchd(options: ServiceCommandOptions, call: Call): ServiceManager {
+  const launchctl =
+    options.launchctl ?? ((args) => execTool("/bin/launchctl", args));
+  const run = (args: string[], deadline?: number) =>
+    call("launchctl", () => launchctl(args), deadline);
+  const uid = options.uid ?? process.getuid!();
+  const target = (label: string) => `gui/${uid}/${label}`;
+  const activationFile = (label: string) =>
+    join(
+      options.agentsDir ?? join(homedir(), "Library", "LaunchAgents"),
+      `${label}.plist`,
+    );
+  return {
+    name: "launchd",
+    tool: "launchctl",
+    noun: "plist",
+    file: "launchagent.plist",
+    defaultLabel,
+    validLabel: (label) => LABEL.test(label),
+    render: launchAgentPlist,
+    parse: parseLaunchAgentPlist,
+    activationFile,
+    async inspect(label, deadline) {
+      const result = await run(["print", target(label)], deadline);
+      // 113: launchd has no such service.
+      if (result.status === 113) return { loaded: false, active: false };
+      if (result.status !== 0) return { loaded: undefined, active: undefined };
+      const pid = /^\s*pid = (\d+)$/m.exec(result.stdout)?.[1];
+      const program = /^\s*program = (.+)$/m.exec(result.stdout)?.[1];
+      // A loaded job counts as active: launchd restarts it until bootout unloads it.
+      return {
+        loaded: true,
+        active: true,
+        ...(pid ? { pid: Number(pid) } : {}),
+        ...(program ? { program } : {}),
+      };
+    },
+    async launch(label, deadline) {
+      const boot = await run(
+        ["bootstrap", `gui/${uid}`, activationFile(label)],
+        deadline,
+      );
+      return boot.status === 0
+        ? undefined
+        : `launchctl bootstrap exited ${boot.status}: ${boot.stderr.trim()}`;
+    },
+    async halt(label, deadline) {
+      await run(["bootout", target(label)], deadline);
+    },
+    deactivate: (label) => rm(activationFile(label)),
+  };
 }
 
 function xml(value: string): string {
@@ -200,78 +305,61 @@ export function parseLaunchAgentPlist(text: string): LaunchJob {
 }
 
 class ServiceCommand {
-  readonly launchctl: Launchctl;
-  readonly uid: number;
+  readonly manager: ServiceManager;
   readonly serviceDir: string;
   readonly versionsDir: string;
-  readonly plistFile: string;
+  readonly jobFile: string;
   readonly failureFile: string;
   readonly print: (line: string) => void;
 
   constructor(readonly options: ServiceCommandOptions) {
-    this.launchctl = options.launchctl ?? runLaunchctl;
-    this.uid = options.uid ?? process.getuid!();
+    const call: Call = async (tool, run, deadline = Infinity) => {
+      const ms = Math.min(
+        options.launchctlTimeoutMs ?? launchctlTimeoutMs,
+        deadline - Date.now(),
+      );
+      const unknown = { status: -1, stdout: "", stderr: `${tool} timed out` };
+      if (ms <= 0) return unknown;
+      const timer = new AbortController();
+      try {
+        return await Promise.race([
+          run(),
+          delay(ms, unknown, { signal: timer.signal, ref: false }),
+        ]);
+      } finally {
+        timer.abort();
+      }
+    };
+    this.manager =
+      (options.platform ?? process.platform) === "linux"
+        ? systemd({
+            systemd:
+              options.systemd ?? ((command, args) => execTool(command, args)),
+            unitDir: options.unitDir ?? defaultUnitDir(),
+            uid: options.uid ?? process.getuid!(),
+            call,
+          })
+        : launchd(options, call);
     this.serviceDir = join(options.dataDir, "service");
     this.versionsDir = join(this.serviceDir, "versions");
-    this.plistFile = join(this.serviceDir, "launchagent.plist");
+    this.jobFile = join(this.serviceDir, this.manager.file);
     this.failureFile = join(this.serviceDir, "last-failure.txt");
     this.print = options.print ?? console.log;
   }
 
   activationFile(label: string): string {
-    return join(
-      this.options.agentsDir ?? join(homedir(), "Library", "LaunchAgents"),
-      `${label}.plist`,
-    );
-  }
-
-  target(label: string): string {
-    return `gui/${this.uid}/${label}`;
-  }
-
-  /** Runs launchctl, giving up as unknown (status -1) at the timeout or the deadline. */
-  async call(args: string[], deadline = Infinity): Promise<LaunchctlResult> {
-    const ms = Math.min(
-      this.options.launchctlTimeoutMs ?? launchctlTimeoutMs,
-      deadline - Date.now(),
-    );
-    const unknown = { status: -1, stdout: "", stderr: "launchctl timed out" };
-    if (ms <= 0) return unknown;
-    const timer = new AbortController();
-    try {
-      return await Promise.race([
-        this.launchctl(args),
-        delay(ms, unknown, { signal: timer.signal, ref: false }),
-      ]);
-    } finally {
-      timer.abort();
-    }
-  }
-
-  /** Whether launchd has the label loaded, with its pid when running and its program. */
-  async inspect(label: string, deadline?: number): Promise<JobState> {
-    const result = await this.call(["print", this.target(label)], deadline);
-    // 113: launchd has no such service.
-    if (result.status === 113) return { loaded: false };
-    if (result.status !== 0) return { loaded: undefined };
-    const pid = /^\s*pid = (\d+)$/m.exec(result.stdout)?.[1];
-    const program = /^\s*program = (.+)$/m.exec(result.stdout)?.[1];
-    return {
-      loaded: true,
-      ...(pid ? { pid: Number(pid) } : {}),
-      ...(program ? { program } : {}),
-    };
+    return this.manager.activationFile(label);
   }
 
   async installed(): Promise<LaunchJob | undefined> {
     let text: string;
     try {
-      text = await readFile(this.plistFile, "utf8");
+      text = await readFile(this.jobFile, "utf8");
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
       throw error;
     }
-    const job = parseLaunchAgentPlist(text);
+    const job = this.manager.parse(text);
     // Act only on this data directory's own job, never on another holding the same label.
     const activation = await readFile(
       this.activationFile(job.label),
@@ -279,7 +367,7 @@ class ServiceCommand {
     ).catch(() => undefined);
     if (activation !== undefined && activation !== text)
       throw new Error(
-        `${this.activationFile(job.label)} is not the plist this data directory installed; remove or rename one of the two jobs first`,
+        `${this.activationFile(job.label)} is not the ${this.manager.noun} this data directory installed; remove or rename one of the two jobs first`,
       );
     return job;
   }
@@ -368,12 +456,12 @@ class ServiceCommand {
   }
 
   /**
-   * Writes the data directory's plist by rename, then creates the activation copy without
+   * Writes the data directory's job file by rename, then creates the activation copy without
    * replacing any file there, so a job that claimed the label meanwhile is never overwritten.
    */
-  async writePlists(job: LaunchJob): Promise<void> {
-    const text = launchAgentPlist(job);
-    await writeAtomic(this.plistFile, text);
+  async writeJob(job: LaunchJob): Promise<void> {
+    const text = this.manager.render(job);
+    await writeAtomic(this.jobFile, text);
     const activation = this.activationFile(job.label);
     await mkdir(dirname(activation), { recursive: true });
     const temp = `${activation}.${randomUUID()}.tmp`;
@@ -389,7 +477,7 @@ class ServiceCommand {
     }
   }
 
-  /** Removes the activation plist only while it is this data directory's own. */
+  /** Removes the activation file only while it is this data directory's own. */
   async removeActivation(label: string): Promise<void> {
     const activation = this.activationFile(label);
     const current = await readFile(activation, "utf8").catch(
@@ -399,11 +487,11 @@ class ServiceCommand {
       },
     );
     if (current === undefined) return;
-    if (current !== (await readFile(this.plistFile, "utf8")))
+    if (current !== (await readFile(this.jobFile, "utf8")))
       throw new Error(
         `${activation} now belongs to another job, so it was kept`,
       );
-    await rm(activation);
+    await this.manager.deactivate(label);
   }
 
   /** Whether something holds the data directory's service lock, or why that is unknown. */
@@ -441,16 +529,10 @@ class ServiceCommand {
       `${reason}${await tail(job.stderr, offset)}`;
     const timeout = this.options.readyTimeoutMs ?? 60_000;
     const deadline = Date.now() + timeout;
-    const boot = await this.call(
-      ["bootstrap", `gui/${this.uid}`, this.activationFile(job.label)],
-      deadline,
-    );
-    if (boot.status !== 0)
-      return failed(
-        `launchctl bootstrap exited ${boot.status}: ${boot.stderr.trim()}`,
-      );
+    const refused = await this.manager.launch(job.label, deadline);
+    if (refused !== undefined) return failed(refused);
     while (Date.now() < deadline) {
-      const { pid } = await this.inspect(job.label, deadline);
+      const { pid } = await this.manager.inspect(job.label, deadline);
       const remaining = deadline - Date.now();
       if (pid !== undefined && remaining > 0) {
         const response = await fetch(
@@ -462,7 +544,7 @@ class ServiceCommand {
         if (
           response?.status === 200 &&
           response.headers.get("content-type")?.includes("application/json") &&
-          (await this.inspect(job.label, deadline)).pid === pid &&
+          (await this.manager.inspect(job.label, deadline)).pid === pid &&
           this.lockState() === "held"
         )
           return undefined;
@@ -475,21 +557,25 @@ class ServiceCommand {
   }
 
   /**
-   * Unloads the job and confirms it stopped: launchd says it no longer has the label, its
-   * last pid is gone, and the data directory's service lock is free. Refuses, changing
-   * nothing, when launchd runs the label from outside this data directory.
+   * Stops the job and confirms it stopped: the manager says it is no longer active (launchd:
+   * no longer has the label), its last pid is gone, and the data directory's service lock is
+   * free. Refuses, changing nothing, when the manager runs the label from outside this data
+   * directory.
    */
   async stop(label: string): Promise<boolean> {
     const deadline = Date.now() + (this.options.stopTimeoutMs ?? 30_000);
-    const { loaded, pid, program } = await this.inspect(label, deadline);
+    const { loaded, pid, program } = await this.manager.inspect(
+      label,
+      deadline,
+    );
     if (loaded && !program?.startsWith(`${this.versionsDir}${sep}`))
       throw new Error(
-        `launchd runs ${label} from ${program ?? "an unknown program"}, not from ${this.versionsDir}: it is another job, so it was left alone`,
+        `${this.manager.name} runs ${label} from ${program ?? "an unknown program"}, not from ${this.versionsDir}: it is another job, so it was left alone`,
       );
-    await this.call(["bootout", this.target(label)], deadline);
+    await this.manager.halt(label, deadline);
     for (;;) {
       if (
-        (await this.inspect(label, deadline)).loaded === false &&
+        (await this.manager.inspect(label, deadline)).active === false &&
         !(pid && alive(pid)) &&
         this.lockState() === "free"
       )
@@ -509,8 +595,9 @@ class ServiceCommand {
   }
 
   async install(): Promise<void> {
-    const label = this.options.label ?? defaultLabel;
-    if (!LABEL.test(label)) throw new Error(`Invalid label ${label}`);
+    const label = this.options.label ?? this.manager.defaultLabel;
+    if (!this.manager.validLabel(label))
+      throw new Error(`Invalid label ${label}`);
     const port = this.options.port ?? 8788;
     if (!Number.isInteger(port) || port < 1 || port > 65_535)
       throw new Error(`Invalid port ${this.options.port}`);
@@ -529,12 +616,12 @@ class ServiceCommand {
       );
     if (await stat(this.activationFile(label)).catch(() => undefined))
       throw new Error(`${this.activationFile(label)} already exists`);
-    const state = await this.inspect(label);
+    const state = await this.manager.inspect(label);
     if (state.loaded !== false)
       throw new Error(
         state.loaded
-          ? `launchd already has ${label} loaded`
-          : `launchctl could not say whether ${label} is loaded`,
+          ? `${this.manager.name} already has ${label} loaded`
+          : `${this.manager.tool} could not say whether ${label} is loaded${state.unknown ? `: ${state.unknown}` : ""}`,
       );
     await this.assertFree(port);
     // serve cannot start without a password, so a missing one would only fail readiness.
@@ -550,7 +637,7 @@ class ServiceCommand {
     const job = this.job(version, { label, port, origin });
     let failure: string | undefined;
     try {
-      await this.writePlists(job);
+      await this.writeJob(job);
       failure = await this.start(job);
     } catch (error) {
       failure = (error as Error).message;
@@ -558,6 +645,7 @@ class ServiceCommand {
     if (failure === undefined) {
       await rm(this.failureFile, { force: true });
       this.print(`Installed ${label} serving ${origin}`);
+      await this.lingerHint();
       return;
     }
     if (!(await this.stop(label))) {
@@ -566,10 +654,10 @@ class ServiceCommand {
         `Install failed and the service could not be confirmed stopped; run cab-assistant service uninstall: ${failure}`,
       );
     }
-    // The plist goes last, so a crash part-way leaves it for uninstall to find.
+    // The job file goes last, so a crash part-way leaves it for uninstall to find.
     await this.removeActivation(label);
     await rm(join(this.versionsDir, version), { recursive: true, force: true });
-    await rm(this.plistFile, { force: true });
+    await rm(this.jobFile, { force: true });
     throw new Error(`Install failed and was undone: ${failure}`);
   }
 
@@ -578,7 +666,7 @@ class ServiceCommand {
     const failure = await readFile(this.failureFile, "utf8").catch(() => "");
     if (!job) this.print("Installed: no");
     else {
-      const state = await this.inspect(job.label);
+      const state = await this.manager.inspect(job.label);
       const version = await readFile(
         join(dirname(job.cli), "../../../package.json"),
         "utf8",
@@ -589,8 +677,14 @@ class ServiceCommand {
       this.print(
         `Starts at login: ${(await stat(this.activationFile(job.label)).catch(() => undefined)) ? "yes" : "no"}`,
       );
+      if (this.manager.linger) {
+        const linger = await this.manager.linger();
+        this.print(
+          `Starts at boot without login: ${linger === undefined ? "unknown" : linger ? "yes" : "no"}`,
+        );
+      }
       this.print(
-        `Running: ${state.pid !== undefined ? `yes, pid ${state.pid}` : state.loaded ? "loaded, not running" : state.loaded === false ? "no" : "unknown (launchctl gave no answer)"}`,
+        `Running: ${state.pid !== undefined ? `yes, pid ${state.pid}` : state.loaded ? "loaded, not running" : state.loaded === false ? "no" : `unknown (${state.unknown ?? `${this.manager.tool} gave no answer`})`}`,
       );
       this.print(`Version: ${version} (${basename(dirname(job.node))})`);
       this.print(`URL: ${job.origin}`);
@@ -619,13 +713,13 @@ class ServiceCommand {
     };
     if (!(await this.stop(old.label)))
       await failed("stopping the running version", false);
-    // From here every state has no activation or one matching the data directory's plist,
+    // From here every state has no activation or one matching the data directory's job file,
     // whose version is fully staged; any failure leaves the job stopped.
     let failure: string | undefined;
     try {
       await this.removeActivation(old.label);
       await this.assertFree(job.port);
-      await this.writePlists(job);
+      await this.writeJob(job);
       failure = await this.start(job);
     } catch (error) {
       failure = (error as Error).message;
@@ -650,12 +744,21 @@ class ServiceCommand {
       this.print(
         `Could not remove the old staged ${kept.join(", ")}; the next upgrade or uninstall removes it`,
       );
+    await this.lingerHint();
+  }
+
+  /** Says how to keep a systemd user service running without a login, when it would not. */
+  async lingerHint(): Promise<void> {
+    if ((await this.manager.linger?.()) === false)
+      this.print(
+        "It runs only while you are logged in: run loginctl enable-linger (it may need sudo) to start it at boot and keep it running after you log out",
+      );
   }
 
   async uninstall(): Promise<void> {
     const found = await this.installed();
     if (!found) {
-      // Sweep staged copies an interrupted install left without a plist.
+      // Sweep staged copies an interrupted install left without a job file.
       await rm(this.versionsDir, { recursive: true, force: true });
       this.print(`No service is installed for ${this.options.dataDir}`);
       return;
@@ -668,7 +771,7 @@ class ServiceCommand {
     await this.removeActivation(label);
     await rm(this.failureFile, { force: true });
     await rm(this.versionsDir, { recursive: true, force: true });
-    await rm(this.plistFile, { force: true });
+    await rm(this.jobFile, { force: true });
     this.print(
       `Uninstalled ${label}; the data directory, password, snapshots and logs are kept`,
     );
@@ -724,16 +827,41 @@ async function tail(file: string, offset: number): Promise<string> {
 }
 
 export const serviceActions = ["install", "status", "upgrade", "uninstall"];
+export const servicePlatforms: NodeJS.Platform[] = ["darwin", "linux"];
+
+/**
+ * The job `cab-assistant service install` wrote for this data directory: undefined when
+ * there is none, and `job` undefined when its file cannot be read back.
+ */
+export async function installedJob(
+  dataDir: string,
+  platform: NodeJS.Platform,
+): Promise<{ job: LaunchJob | undefined } | undefined> {
+  if (!servicePlatforms.includes(platform)) return undefined;
+  const linux = platform === "linux";
+  const text = await readFile(
+    join(
+      dataDir,
+      "service",
+      linux ? "cab-assistant.service" : "launchagent.plist",
+    ),
+    "utf8",
+  ).catch(() => undefined);
+  if (text === undefined) return undefined;
+  try {
+    return { job: (linux ? parseSystemdUnit : parseLaunchAgentPlist)(text) };
+  } catch {
+    return { job: undefined };
+  }
+}
 
 /** Runs `cab-assistant service <action>`; returns the exit code. */
 export async function serviceCommand(
   action: string,
   options: ServiceCommandOptions,
 ): Promise<number> {
-  if ((options.platform ?? process.platform) !== "darwin") {
-    console.error(
-      "cab-assistant service runs on macOS only; a Linux systemd user unit is planned",
-    );
+  if (!servicePlatforms.includes(options.platform ?? process.platform)) {
+    console.error("cab-assistant service runs on macOS and Linux only");
     return 2;
   }
   if ((options.uid ?? process.getuid!()) === 0) {
