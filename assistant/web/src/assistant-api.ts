@@ -9,6 +9,8 @@ import {
   assistantPushKeyResponseSchema,
   assistantPushSubscriptionResponseSchema,
   assistantSearchResponseSchema,
+  assistantStandingInstructionListResponseSchema,
+  assistantStandingInstructionResponseSchema,
   assistantThreadResponseSchema,
   assistantTodayResponseSchema,
   assistantWatchListResponseSchema,
@@ -21,6 +23,7 @@ import {
   type AssistantDecisionDismiss,
   type AssistantPushSubscribe,
   type AssistantSnooze,
+  type AssistantStandingInstructionWithdraw,
   type AssistantTaskMove,
   type AssistantThreadCommand,
   type AssistantThreadStart,
@@ -326,6 +329,26 @@ export class AssistantClient {
       assistantLooksSchema,
       `${assistantApiPrefix}/looks`,
       signal ? { signal } : {},
+    );
+  }
+
+  readStandingInstructions(signal?: AbortSignal) {
+    return this.request(
+      assistantStandingInstructionListResponseSchema,
+      `${assistantApiPrefix}/standing-instructions`,
+      signal ? { signal } : {},
+    );
+  }
+
+  withdrawStandingInstruction(
+    id: string,
+    input: AssistantStandingInstructionWithdraw,
+    csrfToken: string,
+  ) {
+    return this.request(
+      assistantStandingInstructionResponseSchema,
+      `${assistantApiPrefix}/standing-instructions/${encodeURIComponent(id)}/withdraw`,
+      post(input, csrfToken),
     );
   }
 
