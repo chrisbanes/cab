@@ -83,6 +83,12 @@ other developers.
   were settled, run time, and reported token usage and cost. Watches export and import as
   portable files, and four starter watches are included
   ([watch files](docs/watch-files.md)).
+- **Standing instructions
+  ([#2101](https://github.com/chrisbanes/cab/issues/2101)).** An agent asks you to give a
+  standing instruction, such as "Always book aisle seats", as a decision in Today; only
+  your answer records it. Agents on Claude and Codex read the active ones before acting,
+  and Automations lists them with who gave them, and lets you withdraw one. cab records
+  standing instructions but neither interprets nor enforces them.
 - **Wiki, read-only directories and context links.** Agents read a configured local wiki
   directory in place (never copied, never granted writable) plus explicit per-request or
   per-thread context links. Further `readOnlyDirectories` you list are readable in place
@@ -124,10 +130,10 @@ other developers.
   [#1981](https://github.com/chrisbanes/cab/issues/1981)).** Private iPhone access, Web
   Push and decision deep links qualified on a phone.
 - **Watch replay ([#1993](https://github.com/chrisbanes/cab/issues/1993)), proposed
-  standing instructions ([#1991](https://github.com/chrisbanes/cab/issues/1991),
-  [#2101](https://github.com/chrisbanes/cab/issues/2101)), and a local precedent engine
-  ([#2110](https://github.com/chrisbanes/cab/issues/2110)).** Test watch changes against
-  past runs, and shorten Today over time.
+  standing instructions ([#1991](https://github.com/chrisbanes/cab/issues/1991)), and a
+  local precedent engine ([#2110](https://github.com/chrisbanes/cab/issues/2110)).** Test
+  watch changes against past runs, suggest standing instructions from repeated answers, and
+  shorten Today over time.
 - **Frontier
   ([#2109](https://github.com/chrisbanes/cab/issues/2109),
   [#2111](https://github.com/chrisbanes/cab/issues/2111),

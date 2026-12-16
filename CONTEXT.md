@@ -58,6 +58,13 @@ Its **Action outcome** is separate from the operator's answer.
 What cab can establish about the effect of an **Action**. The outcome can remain
 unknown after the operator has authorised the action.
 
+**Standing instruction**:
+A rule the operator gave an agent for later tasks, by accepting the agent's request for it
+as a **Decision**. cab records it, with who gave or withdrew it and when, and lists the
+active ones to agents; it neither interprets nor enforces them. The operator withdraws one
+from Automations.
+_Avoid_: Policy, rule engine
+
 **Watch**:
 A recurring automation with one home **Thread** that holds its instructions and run
 history. Its **Findings** can belong to other threads.

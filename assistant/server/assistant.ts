@@ -85,6 +85,7 @@ import {
   sanitizeText,
 } from "./redaction.js";
 import { owedAnswers, plainForm, type Runner } from "./runner.js";
+import { actor, grantStandingInstruction } from "./standing-instructions.js";
 
 /** At most this many browsers receive alerts at once. */
 const maxPushSubscriptions = 20;
@@ -107,6 +108,8 @@ export type TaskExclusions = (
 /** What a caller lends the assistant for one operation. */
 export interface AssistantAccess {
   exclusions: TaskExclusions;
+  /** The bearer credential a command came with; absent for the operator's browser session. */
+  credentialId?: string;
 }
 
 type RunStatus = "queued" | "running" | "waiting" | "done" | "failed";
@@ -1411,17 +1414,23 @@ export class Assistant {
         if (shown.source === "plain" && !request.answers.answer?.text.trim())
           throw new ApiError(400, "invalid-input");
         // The recorded answers carry the revision; the native turn gets them once committed.
-        return (revision) =>
-          this.db
+        return (revision) => {
+          const now = this.now();
+          const result = this.db
             .prepare(
               "UPDATE questions SET status = 'answered', answers = ?, answeredAt = ?, revision = revision + 1 WHERE id = ? AND status = 'open' AND dismissedAt IS NULL AND revision = ?",
             )
-            .run(
-              JSON.stringify(request.answers),
-              this.now(),
+            .run(JSON.stringify(request.answers), now, decisionId, revision);
+          // Only the operator's answer gives a standing instruction, in this same commit.
+          if (Number(result.changes) === 1)
+            grantStandingInstruction(this.db, {
               decisionId,
-              revision,
-            );
+              answers: request.answers,
+              grantedBy: actor(access),
+              now,
+            });
+          return result;
+        };
       },
     );
     if (applied)

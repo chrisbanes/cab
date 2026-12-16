@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { z } from "zod";
 import {
+  type AssistantStandingInstruction,
   type AssistantWatch,
   type AssistantWatchDetail,
   type AssistantWatchFilePreviewResponse,
@@ -228,6 +229,7 @@ export function Automations({
     <>
       <WatchImport client={client} session={session} onImported={onImported} />
       <WatchList client={client} session={session} />
+      <StandingInstructionList client={client} session={session} />
       <LookCounts client={client} session={session} />
     </>
   );
@@ -488,6 +490,111 @@ function WatchImport({
 }
 
 /** How often the operator looked at Today each day, and how many of those looks an alert began. */
+/** Who gave or withdrew a standing instruction, as its record names them. */
+function byLabel(by: string): string {
+  return by === "operator" ? "you" : "a credential";
+}
+
+function standingRecord(instruction: AssistantStandingInstruction): string {
+  const given = `Given by ${byLabel(instruction.grantedBy)} ${when(instruction.grantedAt)}`;
+  return instruction.withdrawnAt === null || instruction.withdrawnBy === null
+    ? given
+    : `${given}; withdrawn by ${byLabel(instruction.withdrawnBy)} ${when(instruction.withdrawnAt)}`;
+}
+
+/**
+ * Standing instructions the operator gave by accepting an agent's request, active first. cab
+ * records them and lists them to agents; it neither interprets nor enforces them. An active one
+ * can be withdrawn; asking again is the only way back.
+ */
+function StandingInstructionList({
+  client,
+  session,
+}: {
+  client: AssistantClient;
+  session: Session;
+}) {
+  const loader = useCallback(
+    (signal: AbortSignal) => client.readStandingInstructions(signal),
+    [client],
+  );
+  const { state, refresh } = useResource(
+    `${session.csrfToken}:standing-instructions`,
+    loader,
+  );
+  const command = useCommand(refresh);
+  const listed = state.data?.standingInstructions;
+  return (
+    <section className="watch-runs" aria-labelledby="standing-heading">
+      <h2 id="standing-heading">Standing instructions</h2>
+      <p className="body muted">
+        cab records these; it doesn't enforce them. Agents check them before
+        acting.
+      </p>
+      {command.notice}
+      {!listed ? (
+        <ResourceStatus
+          state={state}
+          retry={() => void refresh()}
+          label="Standing instructions"
+        />
+      ) : listed.length === 0 ? (
+        <p className="body muted">
+          None yet. When an agent asks you to give one, it's a decision in
+          Today.
+        </p>
+      ) : (
+        <ul
+          className="thread-rows watch-rows"
+          aria-label="Standing instructions"
+        >
+          {listed.map((instruction) => {
+            const active = instruction.status === "active";
+            return (
+              <li key={instruction.id} className="watch-row">
+                <p className="body">
+                  {instruction.text ??
+                    "Withheld: cab can't show this instruction safely."}
+                </p>
+                <p className="metadata watch-meta">
+                  <StatusBadge tone={active ? "success" : "neutral"}>
+                    {active ? "Active" : "Withdrawn"}
+                  </StatusBadge>
+                  <span className="muted">{standingRecord(instruction)}</span>
+                  <a href={`/threads/${instruction.threadId}`}>Asked in</a>
+                </p>
+                {active && (
+                  <div className="decision-actions">
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      disabled={command.busy}
+                      aria-label={`Withdraw ${instruction.text ?? "this standing instruction"}`}
+                      onClick={() =>
+                        command.run(
+                          (commandId) =>
+                            client.withdrawStandingInstruction(
+                              instruction.id,
+                              { commandId, revision: instruction.revision },
+                              session.csrfToken,
+                            ),
+                          "Couldn't withdraw.",
+                        )
+                      }
+                    >
+                      Withdraw
+                    </Button>
+                  </div>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </section>
+  );
+}
+
 function LookCounts({
   client,
   session,

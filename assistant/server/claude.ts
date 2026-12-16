@@ -11,7 +11,11 @@ import {
 import { z } from "zod";
 import { literalPath, within } from "./context.js";
 import { resolveOnPath } from "./executable.js";
-import { reportCheckFailedToolArgumentsSchema } from "./contracts.js";
+import {
+  askStandingInstructionToolArgumentsSchema,
+  listStandingInstructionsToolArgumentsSchema,
+  reportCheckFailedToolArgumentsSchema,
+} from "./contracts.js";
 import { fileFindingToolArgumentsSchema } from "./findings.js";
 import { offerNextStepsToolArgumentsSchema } from "./next-steps.js";
 import { createTaskToolArgumentsSchema } from "./origins.js";
@@ -21,8 +25,10 @@ import {
 } from "./questions.js";
 import {
   askQuestionTool,
+  askStandingInstructionTool,
   createTaskTool,
   fileFindingTool,
+  listStandingInstructionsTool,
   offerNextStepsTool,
   reportCheckFailedTool,
   setDeadlineTool,
@@ -468,6 +474,18 @@ export class ClaudeRuntime implements Runtime {
         reportCheckFailedTool.description,
         reportCheckFailedToolArgumentsSchema.shape,
         async (args) => toolResult(hooks.reportCheckFailed(args)),
+      ),
+      tool(
+        askStandingInstructionTool.name,
+        askStandingInstructionTool.description,
+        askStandingInstructionToolArgumentsSchema.shape,
+        async (args) => toolResult(hooks.askStandingInstruction(args)),
+      ),
+      tool(
+        listStandingInstructionsTool.name,
+        listStandingInstructionsTool.description,
+        listStandingInstructionsToolArgumentsSchema.shape,
+        async (args) => toolResult(hooks.listStandingInstructions(args)),
       ),
     ];
     try {

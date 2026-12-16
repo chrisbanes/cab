@@ -163,6 +163,16 @@ export class FakeRuntime implements Runtime {
     return this.turn(turn).hooks.reportCheckFailed(args);
   }
 
+  /** The agent calls `cab_ask_standing_instruction` during the turn. */
+  askStandingInstruction(turn: number, args: unknown) {
+    return this.turn(turn).hooks.askStandingInstruction(args);
+  }
+
+  /** The agent calls `cab_list_standing_instructions` during the turn. */
+  listStandingInstructions(turn: number) {
+    return this.turn(turn).hooks.listStandingInstructions({});
+  }
+
   /**
    * The runtime asks a native question during the turn; resolves with the delivered answer, or
    * the error that released the turn without one. Reusing `itemId` retransmits the request.
@@ -466,6 +476,8 @@ export function recordingHooks() {
     offered: [] as unknown[],
     filed: [] as unknown[],
     reported: [] as unknown[],
+    requested: [] as unknown[],
+    listed: [] as unknown[],
     natives: [] as {
       itemId: string;
       answer: (a: StructuredQuestionAnswers) => void;
@@ -503,6 +515,14 @@ export function recordingHooks() {
     reportCheckFailed: (args) => {
       recorded.reported.push(args);
       return { text: "Check failure recorded.", success: true };
+    },
+    askStandingInstruction: (args) => {
+      recorded.requested.push(args);
+      return { text: "Request recorded.", success: true };
+    },
+    listStandingInstructions: (args) => {
+      recorded.listed.push(args);
+      return { text: "Standing instructions listed.", success: true };
     },
     native: ({ itemId }) =>
       new Promise((resolve, reject) =>

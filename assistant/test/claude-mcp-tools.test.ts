@@ -14,6 +14,8 @@ const cabTools = [
   "mcp__cab__cab_create_task",
   "mcp__cab__cab_file_finding",
   "mcp__cab__cab_report_check_failed",
+  "mcp__cab__cab_ask_standing_instruction",
+  "mcp__cab__cab_list_standing_instructions",
 ];
 
 /**

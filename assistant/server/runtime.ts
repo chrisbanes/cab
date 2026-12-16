@@ -81,6 +81,10 @@ export interface TurnHooks {
   fileFinding(args: unknown): { text: string; success: boolean };
   /** `cab_report_check_failed`: records that a watch run's check failed and returns the tool's result text. */
   reportCheckFailed(args: unknown): { text: string; success: boolean };
+  /** `cab_ask_standing_instruction`: asks the operator to give one and returns the tool's result text. */
+  askStandingInstruction(args: unknown): { text: string; success: boolean };
+  /** `cab_list_standing_instructions`: the active standing instructions as the tool's result text. */
+  listStandingInstructions(args: unknown): { text: string; success: boolean };
   /**
    * A native runtime question (Codex `request_user_input`), identified by its item: a
    * retransmitted request is the same question. Resolves with the operator's answer; rejects,
@@ -148,4 +152,18 @@ export const reportCheckFailedTool = {
   name: "cab_report_check_failed",
   description:
     "From a watch's run only: the check could not be made (a source errored or returned something unexpected). Pass `reason`, one plain line of at most 200 characters. This occurrence settles failed, not quiet; cab summarises repeated failures. Then end your turn; don't ask a decision about it. Secrets are refused.",
+} as const;
+
+/** The cab tool that asks the operator to give a standing instruction. */
+export const askStandingInstructionTool = {
+  name: "cab_ask_standing_instruction",
+  description:
+    'Ask the operator to give a standing instruction: a rule you would follow on every later task, such as "Always book aisle seats". Pass `text`, the instruction as the operator would give it (at most 2000 characters). cab shows it to the operator as a decision; only the operator can give it, and nothing is recorded unless they do. Their answer arrives in a later message. cab records standing instructions but doesn\'t enforce them: read them with `cab_list_standing_instructions` before acting. Secrets are withheld.',
+} as const;
+
+/** The cab tool that lists the active standing instructions. */
+export const listStandingInstructionsTool = {
+  name: "cab_list_standing_instructions",
+  description:
+    "List the operator's active standing instructions, each with who gave it and when. Read them before acting and follow them yourself: cab records them but doesn't enforce them. Takes no arguments.",
 } as const;

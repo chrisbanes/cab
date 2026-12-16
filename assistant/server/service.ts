@@ -26,6 +26,7 @@ import {
 import { fetchPushTransport, type PushTransport } from "./push.js";
 import { Runner } from "./runner.js";
 import { type Agent, agentSchema, type Runtime } from "./runtime.js";
+import { StandingInstructions } from "./standing-instructions.js";
 import { Watches } from "./watches.js";
 
 /**
@@ -114,6 +115,7 @@ export class AssistantService {
   readonly assistant: Assistant;
   readonly attention: Attention;
   readonly watches: Watches;
+  readonly standingInstructions: StandingInstructions;
   readonly credentials: CredentialStore;
   readonly authFile: string;
   readonly runner: Runner;
@@ -186,6 +188,7 @@ export class AssistantService {
       assistant: this.assistant,
       now,
     });
+    this.standingInstructions = new StandingInstructions(db, now);
   }
 
   /**
