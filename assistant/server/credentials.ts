@@ -78,7 +78,7 @@ export class CredentialStore {
 
   list(now = Date.now()): Credential[] {
     return this.db
-      .prepare("SELECT * FROM credentials ORDER BY createdAt, id")
+      .prepare("SELECT * FROM credentials ORDER BY createdAt, rowid")
       .all()
       .map((row) => metadata(rowSchema.parse({ ...row }), now));
   }
