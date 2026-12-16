@@ -157,7 +157,7 @@ skipped".
 
 `assistant/` is portable Node and SQLite: a spare Mac mini or a Linux host reached over
 Tailscale can run `cab-assistant serve` in the foreground or under your own process
-supervisor. cab ships no Linux service yet (the `systemd --user` unit is Planned below).
+supervisor. cab ships no Linux service yet (the `systemd --user` unit is [Planned](#planned)).
 Windows is not supported. [First run](docs/init.md) covers setup.
 
 ## Development

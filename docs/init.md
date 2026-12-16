@@ -23,7 +23,8 @@ Automations shows "N missed runs skipped" on that run.
 
 `assistant/` is portable Node and SQLite, so a spare Mac mini or a Linux host reached over
 Tailscale can run `cab-assistant serve` in the foreground or under your own process
-supervisor. cab ships no Linux service yet. Windows is not supported.
+supervisor. cab ships no Linux service yet; a `systemd --user` unit is planned in
+[#2163](https://github.com/chrisbanes/cab/issues/2163). Windows is not supported.
 
 ## What it does
 
