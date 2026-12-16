@@ -101,7 +101,8 @@ other developers.
   answer. The decision shows in Today named by its credential. Scripts use
   [`cab-assistant ask`](docs/ask.md); Claude Code, Codex and other MCP clients use the
   [`cab-assistant mcp`](docs/mcp.md) server's `cab_ask` and `cab_wait` tools; both call the
-  `/api/assistant/v1/decisions` routes.
+  `/api/assistant/v1/decisions` routes and can attach evidence. MCP clients also read when
+  you next check in with `cab_next_check_in`.
 - **Guided first run.** [`cab-assistant init`](docs/init.md) detects a signed-in Claude or
   Codex, writes `config.json`, sets the sign-in password with a masked prompt, prints
   Tailscale phone-access steps with a QR code, and can install the macOS service and send
