@@ -32,7 +32,7 @@ Claude retains `dontAsk`, its explicit built-in tool policy, sandbox self-test,
 command network denial, no unsandboxed retry and file-edit checks. Native Skill and
 MCP tools are admitted alongside cab's SDK server. Before releasing a prompt, verify
 native subscription metadata and that the connected reserved `cab` MCP server has
-SDK provenance. A project/user server named `cab` that replaces it refuses the turn;
+SDK provenance. A user server named `cab` that replaces it refuses the turn;
 cab tool hooks also require SDK provenance. Do not rebuild user configuration to
 resolve a collision. Native configuration is loaded anew by each Claude query.
 

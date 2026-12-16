@@ -75,9 +75,12 @@ Match the Codex default policy and disclose where enforcement differs:
   not OS confinement, and must be disclosed with the effective policy.
 - Reads keep full access subject to host permissions, as with Codex.
 
-User, project and local configuration loads through Claude Code's native mechanisms
-([ADR-1021](1021-profile-skill-plugins-and-subagents.md)). This includes trusted
-hooks and MCP servers, whose effects are outside cab's command confinement.
+Only the service user's configuration loads, through Claude Code's native mechanisms
+and the Agent SDK `settingSources: ["user"]`
+([ADR-1021](1021-profile-skill-plugins-and-subagents.md)). Project and local settings,
+project skills and a workspace `CLAUDE.md` do not load, because a turn can write its
+workspace and would otherwise plant what later turns load. The user's trusted hooks and
+MCP servers act outside cab's command confinement.
 The SDK-supplied reserved `cab` server must be connected with SDK provenance before
 prompt release; a collision refuses dispatch. cab validates its own tool calls and
 keeps explicit built-in file-edit and unsandboxed-command checks.
