@@ -217,6 +217,21 @@ test("cab_ask passes its source through to the decision", async (t) => {
   });
 });
 
+test("cab_ask forwards its source as given, so a secret its canonical form would hide is refused and nothing is stored", async (t) => {
+  const { fixture, connect } = await started(t);
+  await fixture.secret("Private-Host");
+  const { call } = await connect();
+  const refused = await call("cab_ask", {
+    question: "Approve the PR?",
+    source: { app: "github", url: "https://Private-Host.example.com/pull/1" },
+  });
+  assert.equal(refused.isError, true, refused.text);
+  assert.equal(
+    fixture.db.prepare("SELECT COUNT(*) AS n FROM questions").get()!.n,
+    0,
+  );
+});
+
 test("cab_next_check_in returns only the time, null without check-in windows", async (t) => {
   const none = await started(t);
   const { call } = await none.connect();

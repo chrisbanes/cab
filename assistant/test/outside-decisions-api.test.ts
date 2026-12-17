@@ -834,7 +834,7 @@ test("a source URL longer than 2048 characters once canonical is refused and sto
   );
 });
 
-test("a secret in a source URL as sent is refused, even when its canonical form hides it", async (t) => {
+test("a secret in a source URL as sent is refused and stores nothing, even when its canonical form hides it", async (t) => {
   const { fixture, web } = await started(t);
   const bot = agent(fixture, web.origin, "Bot", "read-write", ["web"]);
   await fixture.secret("Private-Host", "my secret");

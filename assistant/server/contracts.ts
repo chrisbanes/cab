@@ -121,24 +121,26 @@ export function loopback(url: URL): boolean {
  * `href`: a form such as `https:host/path` would otherwise resolve against cab's own origin.
  */
 export const secureUrl = (loopbackHttp: boolean) =>
-  wellFormed
-    .max(2048)
-    .refine(
-      (value) => {
-        if (!URL.canParse(value)) return false;
-        const url = new URL(value);
-        return (
-          url.protocol === "https:" ||
-          (loopbackHttp && url.protocol === "http:" && loopback(url))
-        );
-      },
-      loopbackHttp
-        ? "must be an https: URL, or http: on loopback"
-        : "must be an https: URL",
-    )
+  acceptedUrl(loopbackHttp)
     .transform((value) => new URL(value).href)
     // Again once canonical: percent-encoding can make it longer than what was sent.
     .pipe(z.string().max(2048));
+
+/** What `secureUrl` accepts, left as given. */
+const acceptedUrl = (loopbackHttp: boolean) =>
+  wellFormed.max(2048).refine(
+    (value) => {
+      if (!URL.canParse(value)) return false;
+      const url = new URL(value);
+      return (
+        url.protocol === "https:" ||
+        (loopbackHttp && url.protocol === "http:" && loopback(url))
+      );
+    },
+    loopbackHttp
+      ? "must be an https: URL, or http: on loopback"
+      : "must be an https: URL",
+  );
 
 /** The apps an outside ask can name as its source; each credential lists those it may name. */
 export const outsideAppSchema = z.enum(["t3", "github", "web"]);
@@ -150,21 +152,28 @@ const t3Id = z
   .regex(/^[A-Za-z0-9._:%-]{1,256}$/)
   .refine((id) => !/^(?:\.|%2e){1,2}$/i.test(id), "must name a thread");
 /** Where an outside ask came from: the app and what cab needs to open it (and later reply). */
-export const outsideSourceSchema = z.discriminatedUnion("app", [
-  z
-    .object({ app: z.literal("t3"), environmentId: t3Id, threadId: t3Id })
-    .strict(),
-  z.object({ app: z.literal("github"), url: secureUrl(false) }).strict(),
-  z
-    .object({
-      app: z.literal("web"),
-      url: secureUrl(true),
-      /** Stored for reply delivery; never returned. */
-      replyWebhook: secureUrl(true).optional(),
-    })
-    .strict(),
-]);
+const sourceSchema = (url: typeof secureUrl | typeof acceptedUrl) =>
+  z.discriminatedUnion("app", [
+    z
+      .object({ app: z.literal("t3"), environmentId: t3Id, threadId: t3Id })
+      .strict(),
+    z.object({ app: z.literal("github"), url: url(false) }).strict(),
+    z
+      .object({
+        app: z.literal("web"),
+        url: url(true),
+        /** Stored for reply delivery; never returned. */
+        replyWebhook: url(true).optional(),
+      })
+      .strict(),
+  ]);
+export const outsideSourceSchema = sourceSchema(secureUrl);
 export type OutsideSource = z.infer<typeof outsideSourceSchema>;
+/**
+ * The same rules, leaving the source as given: a client forwards it so, and the service's secret
+ * check sees what the agent sent before canonicalising it.
+ */
+export const outsideSourceAsSentSchema = sourceSchema(acceptedUrl);
 
 /** Where a decision stands: open in Today, or disposed and kept as history. */
 export const assistantDecisionStatusSchema = z.enum([
@@ -289,6 +298,10 @@ export const assistantOutsideDecisionCreateSchema = z.union([
   askedForm.extend(outsideFields).strict(),
 ]);
 export type AssistantOutsideDecisionCreate = z.infer<
+  typeof assistantOutsideDecisionCreateSchema
+>;
+/** An outside ask as sent, before its source URLs are canonicalised. */
+export type AssistantOutsideDecisionCreateInput = z.input<
   typeof assistantOutsideDecisionCreateSchema
 >;
 

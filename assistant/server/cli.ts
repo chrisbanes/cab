@@ -13,7 +13,7 @@ import {
   type AssistantDecision,
   assistantApiVersion,
   type OutsideSource,
-  outsideSourceSchema,
+  outsideSourceAsSentSchema,
 } from "./contracts.js";
 import { CredentialStore } from "./credentials.js";
 import { type Database, openDatabase, schemaVersion } from "./db.js";
@@ -712,7 +712,7 @@ function sourceFrom(values: AskValues): OutsideSource | undefined | string {
   if (webhook !== undefined && app !== "web")
     return "--reply-webhook needs --from web:URL";
   const slash = rest.indexOf("/");
-  const parsed = outsideSourceSchema.safeParse(
+  const parsed = outsideSourceAsSentSchema.safeParse(
     app === "t3"
       ? {
           app,

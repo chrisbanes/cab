@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
-import { assistantApiVersion, outsideSourceSchema } from "./contracts.js";
+import { assistantApiVersion, outsideSourceAsSentSchema } from "./contracts.js";
 import {
   askDecision,
   OutsideClientError,
@@ -116,7 +116,7 @@ export async function serveMcp(
               '{kind:"fact",label,value,status?:ok|warn|fail,checkedAt?} or {kind:"source",label,url?,quote?}. ' +
               "Display text only; cab fetches nothing. Never put secrets in it.",
           ),
-        source: outsideSourceSchema
+        source: outsideSourceAsSentSchema
           .optional()
           .describe(
             'Where you are asking from, so the operator can open it: {app:"t3",environmentId,threadId}, ' +

@@ -38,6 +38,7 @@ import {
   assistantThreadResponseSchema,
   assistantThreadStartSchema,
   assistantTodayResponseSchema,
+  type AssistantOutsideDecisionCreateInput,
   type OutsideSource,
   outsideSourceSchema,
 } from "./contracts.js";
@@ -1746,7 +1747,7 @@ export class Assistant {
               ...sourceStrings(request.source),
               // As sent too: the canonical form can lowercase or encode a secret away.
               ...sourceStrings(
-                (input as { source?: OutsideSource } | null)?.source,
+                (input as AssistantOutsideDecisionCreateInput | null)?.source,
               ),
             ],
             excluded,

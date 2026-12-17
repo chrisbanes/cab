@@ -300,6 +300,21 @@ test("ask --from names the source, refusing a malformed one with 2 and one its c
   assert.match(github.stderr, /may not name github as a source/);
 });
 
+test("ask --from forwards the source as given, so a secret its canonical form would hide is refused and nothing is stored", async (t) => {
+  const { fixture, ask } = await started(t);
+  await fixture.secret("Private-Host");
+  const result = await ask([
+    "Pick one?",
+    "--from",
+    "web:https://Private-Host.example.com/",
+  ]);
+  assert.equal(result.code, 1, result.stderr);
+  assert.equal(
+    fixture.db.prepare("SELECT COUNT(*) AS n FROM questions").get()!.n,
+    0,
+  );
+});
+
 test("ask refuses bad evidence with 2, naming the problem, before any request", async (t) => {
   const { ask } = await started(t);
   const cases: [string[], RegExp][] = [
