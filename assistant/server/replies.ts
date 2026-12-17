@@ -274,6 +274,9 @@ export class Replies {
     // An expired credential can no longer read the answer, so it is not sent one either.
     if (row.expiresAt <= this.options.now())
       return failed("credential expired");
+    // Past its day, as after a long outage, a reply fails rather than arriving late.
+    if (this.options.now() - row.createdAt >= replyWindowMs)
+      return failed("not delivered within a day");
     let excluded: readonly string[] | undefined;
     try {
       excluded = this.options.exclusions();
@@ -341,7 +344,11 @@ export class Replies {
     else
       update(
         "nextAttemptAt = ?",
-        now + Math.min(firstRetryMs * 2 ** row.attempts, maxRetryMs),
+        // The last attempt falls due at the end of the day, which fails it on time.
+        Math.min(
+          now + Math.min(firstRetryMs * 2 ** row.attempts, maxRetryMs),
+          row.createdAt + replyWindowMs,
+        ),
       );
   }
 }

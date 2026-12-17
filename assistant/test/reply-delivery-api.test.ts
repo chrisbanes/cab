@@ -630,12 +630,22 @@ test("a transient failure retries with doubling backoff, then fails after a day 
   assert.equal(s.reply(decision.id)?.nextAttemptAt, s.now + 60 * minute);
   assert.equal((await s.today()).undelivered.length, 0);
 
-  s.advance(answeredAt + replyWindowMs - s.now);
-  await s.deliver();
+  // Hourly retries until the last one falls due exactly at the end of the day, which fails it
+  // without another send.
+  let sends = await s.t3.count();
+  while (s.reply(decision.id)?.status === "pending") {
+    const due = s.reply(decision.id)!.nextAttemptAt;
+    assert.ok(due <= answeredAt + replyWindowMs);
+    s.advance(due - s.now);
+    await s.deliver();
+    if (s.reply(decision.id)?.status === "pending") sends++;
+  }
+  assert.equal(s.now, answeredAt + replyWindowMs);
+  assert.equal(await s.t3.count(), sends);
   const reply = s.reply(decision.id)!;
   assert.deepEqual(
     [reply.status, reply.failure],
-    ["failed", "not delivered within a day: T3 did not take the reply"],
+    ["failed", "not delivered within a day"],
   );
   const today = await s.today();
   assert.deepEqual(
@@ -733,6 +743,23 @@ test("a failed reply too long to show leaves out its text, and every read still 
   });
   const thread = await s.operator.get(`${api}/threads/${decision.threadId}`);
   assert.equal(thread.status, 200);
+});
+
+test("a reply still pending after a day, as after a long outage, fails rather than arriving late", async (t) => {
+  const s = await setup(t);
+  await s.t3.mode("down");
+  const decision = await s.ask({ question: "Ship it?", source: t3Source });
+  await s.dismiss(decision);
+  await s.deliver();
+  await s.f.reopen();
+  await s.t3.mode("ok");
+  s.advance(25 * 60 * minute);
+  await s.deliver();
+  assert.equal(await s.t3.count(), 1);
+  assert.deepEqual(
+    [s.reply(decision.id)?.status, s.reply(decision.id)?.failure],
+    ["failed", "not delivered within a day"],
+  );
 });
 
 test("a reply for a revoked credential fails at once", async (t) => {

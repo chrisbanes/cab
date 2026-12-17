@@ -1194,14 +1194,14 @@ function UndeliveredReply({
         aria-disabled={command.busy}
         onClick={(event) => {
           if (command.busy) return;
-          // Where focus goes once the card leaves depends on whether Done held it when pressed.
-          const focused = event.currentTarget === document.activeElement;
+          const button = event.currentTarget;
           command.run(async () => {
             const done = await client.acknowledgeReply(
               decision.id,
               session.csrfToken,
             );
-            onDone(focused);
+            // Focus moves on only if Done still holds it: the user may have moved on meanwhile.
+            onDone(button === document.activeElement);
             return done;
           }, "Couldn't mark it done.");
         }}
