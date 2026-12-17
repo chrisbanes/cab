@@ -51,6 +51,19 @@ const requestTimeoutMs = 30_000;
  */
 export const usableToken = (token: string) => /^[\x21-\x7e]+$/.test(token);
 
+/**
+ * Why `url` cannot carry the credential, or undefined when it can: a plain `http:` origin is
+ * readable on the way, so it is refused unless it is loopback.
+ */
+export function insecureOriginError(url: URL): string | undefined {
+  if (
+    url.protocol !== "http:" ||
+    ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname)
+  )
+    return undefined;
+  return `${url.origin} is plain http, which would send the credential unencrypted: use an https:// address, such as one from tailscale serve`;
+}
+
 async function request<T>(
   connection: OutsideConnection,
   path: string,
@@ -76,6 +89,8 @@ async function request<T>(
   try {
     response = await fetch(url, {
       method: body === undefined ? "GET" : "POST",
+      // A redirect fails as a non-ok reply: following it could resend the credential elsewhere.
+      redirect: "manual",
       headers: {
         authorization: `Bearer ${connection.token}`,
         ...(body === undefined ? {} : { "content-type": "application/json" }),

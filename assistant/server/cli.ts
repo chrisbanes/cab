@@ -4,9 +4,9 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as sleep } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { canonicalLoopbackOrigin, PasswordAuth } from "./auth.js";
 import { type AssistantDecision, assistantApiVersion } from "./contracts.js";
@@ -18,6 +18,7 @@ import { serveMcp } from "./mcp.js";
 import { type McpClient, mcpClients } from "./mcp-setup.js";
 import {
   askDecision,
+  insecureOriginError,
   listDecisions,
   OutsideClientError,
   type OutsideConnection,
@@ -28,7 +29,7 @@ import {
   withdrawDecision,
 } from "./outside-client.js";
 import { type Evidence, evidenceSchema, refusalIssues } from "./questions.js";
-import { acquire, AssistantService, readConfig } from "./service.js";
+import { AssistantService, acquire, readConfig } from "./service.js";
 import { serviceActions, serviceCommand } from "./service-install.js";
 import {
   formatWatchFile,
@@ -436,11 +437,14 @@ function outsideConnection(
   if ("usage" in credential) return usageError(credential.usage);
   const url =
     values.url ?? process.env.CAB_ASSISTANT_URL ?? "http://127.0.0.1:8788";
+  let parsed: URL;
   try {
-    new URL(url);
+    parsed = new URL(url);
   } catch {
     return usageError(`--url is not a URL: ${url}`);
   }
+  const insecure = insecureOriginError(parsed);
+  if (insecure) return usageError(insecure);
   return { url, token: credential.token };
 }
 
