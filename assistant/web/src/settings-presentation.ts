@@ -1,4 +1,5 @@
 import type { AssistantCredential, CheckIns } from "../../server/contracts.js";
+import { sourceAppLabels } from "./decision-presentation.js";
 
 export const credentialStateLabels = {
   active: { label: "Active", tone: "success" },
@@ -10,6 +11,20 @@ export const scopeLabels = {
   read: "Read only",
   "read-write": "Read and write",
 } as const;
+
+/** The sources a credential's asks may name, as its row lists them. */
+export function credentialApps(credential: Pick<AssistantCredential, "apps">) {
+  return credential.apps.length
+    ? `Sources: ${credential.apps.map((app) => sourceAppLabels[app]).join(", ")}`
+    : "No sources";
+}
+
+/** Why a credential's sources weren't saved. */
+export function credentialAppsRefusal(code: string): string {
+  return code === "conflict"
+    ? "It's no longer active, so its sources can't change."
+    : "Couldn't save its sources. Try again.";
+}
 
 /** How the weekend times relate to the weekday ones: the same, none, or their own. */
 export type WeekendMode = "same" | "none" | "custom";

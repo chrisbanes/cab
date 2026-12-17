@@ -9,6 +9,7 @@ import {
   outsideNote,
   recommendedAnswer,
   settledAnnouncement,
+  sourceLink,
   settledElsewhereNote,
   snoozeChoices,
   evidenceStatusLabels,
@@ -213,6 +214,55 @@ test("a decision asked from outside cab names the credential it was asked with",
     "Asked from outside cab by Build bot",
   );
   assert.equal(outsideNote(decision({})), null);
+});
+
+test("a source opens by its app link off iOS and its web address on iOS, or says no link reaches it", () => {
+  const t3 = (web: string | null) =>
+    ({
+      source: {
+        app: "t3",
+        links: { app: "t3-thread://v2/env/thread", web },
+      },
+    }) as const;
+  assert.deepEqual(sourceLink(t3(null), false), {
+    name: "T3 Code",
+    href: "t3-thread://v2/env/thread",
+    newTab: false,
+    note: null,
+  });
+  assert.deepEqual(sourceLink(t3(null), true), {
+    name: "T3 Code",
+    href: null,
+    newTab: false,
+    note: "No link back to T3 Code on this device",
+  });
+  assert.equal(
+    sourceLink(t3("https://t3.example.ts.net/env/thread"), true)?.href,
+    "https://t3.example.ts.net/env/thread",
+  );
+  const github = {
+    source: {
+      app: "github",
+      links: { app: null, web: "https://github.com/o/r/pull/1" },
+    },
+  } as const;
+  for (const ios of [false, true])
+    assert.equal(
+      sourceLink(github, ios)?.href,
+      "https://github.com/o/r/pull/1",
+    );
+  assert.equal(sourceLink({}, false), null);
+  // A web address opens beside cab whatever its scheme's case.
+  for (const web of [
+    "https://example.com/a",
+    "HTTPS://example.com/a",
+    "http://127.0.0.1/a",
+  ])
+    assert.equal(
+      sourceLink({ source: { app: "web", links: { app: null, web } } }, false)
+        ?.newTab,
+      true,
+    );
 });
 
 test("only a lone single-choice question with one recommended option has a recommended answer", () => {

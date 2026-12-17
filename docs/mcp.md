@@ -100,6 +100,7 @@ its turn after asking.
 | `subject`            | Groups the decision with this credential's earlier one with the same subject; never shown. |
 | `threadId`           | Puts the decision in that thread.                                          |
 | `commandId`          | A UUID keying the request. Without it, the server makes one.               |
+| `source`             | Where the agent asks from, so Today can open it: `{app: "t3", environmentId, threadId}`, `{app: "github", url}` or `{app: "web", url, replyWebhook?}`. URLs are `https:`; a `web` one may be loopback `http:`. The server's credential must list the app, or the ask is refused with `source-not-allowed`; see [the source](ask.md#the-source). |
 | `evidence`           | What the agent checked, at most 8 items shown with the decision: `{kind: "fact", label, value, status?: "ok"\|"warn"\|"fail", checkedAt?}` or `{kind: "source", label, url?, quote?}`. An invalid item is an error result and nothing is asked; a secret in it is refused by the assistant. |
 
 The result is the decision as the API returns it, as JSON text:

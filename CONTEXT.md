@@ -3,8 +3,7 @@
 cab is a Notification Centre for agents
 ([ADR-1045](docs/adr/1045-notification-centre-for-agents.md)). Agents that run elsewhere ask
 the person through cab; cab decides when to interrupt, offers quick actions, clears an ask
-handled elsewhere and, once typed sources land
-([#2226](https://github.com/chrisbanes/cab/issues/2226)), links back to the source. Conversation, review and rich artifacts stay
+handled elsewhere and links back to the source. Conversation, review and rich artifacts stay
 in the source tool.
 
 cab-assistant can also run agents itself: tasks, agent runs, watches, findings, created
@@ -76,8 +75,9 @@ deliver the outcome back through the **Source**'s reply route
 
 **Source**:
 The app an **Outside decision** came from, such as a T3 thread, a GitHub URL or a web URL,
-which cab can open and, where the app has a reply route, answer. Planned
-([#2226](https://github.com/chrisbanes/cab/issues/2226)).
+which its card opens. Each credential lists the apps its asks may name. Answering through
+the app's reply route is planned
+([#2227](https://github.com/chrisbanes/cab/issues/2227)).
 
 **Delivery policy**:
 How a credential's **Outside decisions** may interrupt: Scheduled Summary (wait for the

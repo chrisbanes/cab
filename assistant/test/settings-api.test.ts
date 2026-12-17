@@ -1,6 +1,16 @@
 import assert from "node:assert/strict";
-import { readdir, readFile, stat, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import {
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { type TestContext, test } from "node:test";
 import { writeAtomic } from "../server/config-file.js";
 import {
@@ -11,6 +21,8 @@ import {
   assistantCredentialResponseSchema,
   assistantTodayResponseSchema,
 } from "../server/contracts.js";
+import { CredentialStore } from "../server/credentials.js";
+import { migrations, openDatabase, schemaVersion } from "../server/db.js";
 import { configSchema, readConfig } from "../server/service.js";
 import { createFixture, sessionClient } from "./fixtures.js";
 
@@ -149,17 +161,22 @@ test("an unreadable or invalid config.json refuses check-in reads and writes and
   }
 });
 
-test("credentials are issued with their token once, listed without it, and revoked", async (t) => {
+test("credentials are issued with their token once and the apps they may name, listed without it, and revoked", async (t) => {
   const s = await setup(t);
-  const issue = async (scope: "read" | "read-write", name: string) => {
+  const issue = async (
+    scope: "read" | "read-write",
+    name: string,
+    apps?: string[],
+  ) => {
     const response = await s.client.post(`${api}/credentials`, {
       name,
       scope,
+      ...(apps ? { apps } : {}),
     });
     assert.equal(response.status, 201);
     return assistantCredentialIssueResponseSchema.parse(await response.json());
   };
-  const writer = await issue("read-write", "Claude Code");
+  const writer = await issue("read-write", "Claude Code", ["t3", "web"]);
   const tokenFile = join(
     s.f.dataDir,
     "tokens",
@@ -180,12 +197,18 @@ test("credentials are issued with their token once, listed without it, and revok
     JSON.parse(text),
   );
   assert.deepEqual(
-    credentials.map((c) => [c.name, c.scope, c.state]),
+    credentials.map((c) => [c.name, c.scope, c.apps, c.state]),
     [
-      ["Claude Code", "read-write", "active"],
-      ["Phone", "read", "active"],
+      ["Claude Code", "read-write", ["t3", "web"], "active"],
+      ["Phone", "read", [], "active"],
     ],
   );
+  const unknownApp = await s.client.post(`${api}/credentials`, {
+    name: "Bot",
+    scope: "read-write",
+    apps: ["slack"],
+  });
+  assert.equal(unknownApp.status, 400);
   for (const token of [writer.token, reader.token]) {
     const tokenSecret = token.replace(/^ens_[^_]+_/, "");
     assert.ok(tokenSecret);
@@ -278,6 +301,29 @@ test("settings and credentials serve a signed-in browser only, with its Origin a
   assert.equal(await s.raw(), before);
 });
 
+test("sources.t3.webUrl must be an https origin, kept without a trailing slash", () => {
+  const webUrl = (value: string) =>
+    configSchema.safeParse({ sources: { t3: { webUrl: value } } }).data?.sources
+      ?.t3?.webUrl;
+  assert.equal(
+    webUrl("https://t3.example.ts.net"),
+    "https://t3.example.ts.net",
+  );
+  assert.equal(
+    webUrl("https://t3.example.ts.net/"),
+    "https://t3.example.ts.net",
+  );
+  for (const value of [
+    "http://t3.example.ts.net",
+    "https://t3.example.ts.net/app",
+    "https://t3.example.ts.net/?x=1",
+    "https://t3.example.ts.net/?",
+    "https://t3.example.ts.net/#top",
+    "https://user:pass@t3.example.ts.net",
+  ])
+    assert.equal(webUrl(value), undefined, value);
+});
+
 test("the shared config writer replaces a file atomically as mode 0600", async (t) => {
   const f = await createFixture(t);
   const file = join(f.dataDir, "written.json");
@@ -303,5 +349,79 @@ test("credentials issued in the same millisecond list in issue order", async (t)
   assert.deepEqual(
     s.f.service.credentials.list(now).map((c) => c.name),
     names,
+  );
+});
+
+test("a credential issued before typed sources lists no apps after the migration", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "cab-assistant-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = join(dir, "assistant.sqlite");
+  const old = new DatabaseSync(file);
+  for (const migration of migrations.slice(0, schemaVersion - 1))
+    old.exec(migration);
+  old.exec(`INSERT INTO credentials (id, name, scope, verifier, createdAt, expiresAt, lastUsedAt, revokedAt)
+    VALUES ('${randomUUID()}', 'Old bot', 'read-write', '${"0".repeat(64)}', 1, ${Date.now() + 60_000}, NULL, NULL);
+    PRAGMA user_version = ${schemaVersion - 1};`);
+  old.close();
+  const db = openDatabase(file);
+  t.after(() => db.close());
+  assert.deepEqual(
+    new CredentialStore(db).list().map((c) => [c.name, c.apps]),
+    [["Old bot", []]],
+  );
+});
+
+test("the operator changes an active credential's apps in place: the next ask follows them, its token unchanged", async (t) => {
+  const s = await setup(t);
+  const { credential, token } = s.f.service.credentials.issue({
+    name: "T3",
+    scope: "read-write",
+  });
+  const bearer = { authorization: `Bearer ${token}` };
+  const ask = () =>
+    fetch(`${s.web.origin}${api}/decisions`, {
+      method: "POST",
+      headers: { ...bearer, "content-type": "application/json" },
+      body: JSON.stringify({
+        commandId: randomUUID(),
+        question: "Merge it?",
+        source: { app: "t3", environmentId: "env", threadId: "thread" },
+      }),
+    });
+  const setApps = (apps: string[], id = credential.id) =>
+    s.client.post(`${api}/credentials/${id}/apps`, { apps });
+  assert.equal((await ask()).status, 403);
+
+  const widened = await setApps(["t3"]);
+  assert.equal(widened.status, 200);
+  assert.deepEqual(
+    assistantCredentialResponseSchema.parse(await widened.json()).credential
+      .apps,
+    ["t3"],
+  );
+  assert.equal((await ask()).status, 201);
+  assert.equal((await setApps([])).status, 200);
+  assert.equal((await ask()).status, 403);
+
+  // Only a browser session sets them: a credential, even this one, is refused.
+  const byBearer = await fetch(
+    `${s.web.origin}${api}/credentials/${credential.id}/apps`,
+    {
+      method: "POST",
+      headers: { ...bearer, "content-type": "application/json" },
+      body: JSON.stringify({ apps: ["t3"] }),
+    },
+  );
+  assert.equal(byBearer.status, 403);
+  assert.deepEqual(s.f.service.credentials.list()[0]?.apps, []);
+
+  s.f.service.credentials.revoke(credential.id);
+  const revoked = await setApps(["t3"]);
+  assert.equal(revoked.status, 409);
+  assert.equal(await code(revoked), "conflict");
+  assert.deepEqual(s.f.service.credentials.list()[0]?.apps, []);
+  assert.equal(
+    (await setApps(["t3"], "00000000-0000-4000-8000-000000000000")).status,
+    404,
   );
 });

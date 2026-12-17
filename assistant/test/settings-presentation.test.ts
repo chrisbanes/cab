@@ -4,6 +4,8 @@ import type { AssistantCredential } from "../server/contracts.js";
 import {
   alertsUnavailableMessage,
   checkInSummary,
+  credentialApps,
+  credentialAppsRefusal,
   credentialDates,
   parseTimes,
   settingsRefusal,
@@ -54,6 +56,7 @@ test("a credential's dates say when it was issued, used, and expires or was revo
     id: "00000000-0000-4000-8000-000000000001",
     name: "Claude Code",
     scope: "read-write",
+    apps: [],
     createdAt: day("2026-12-01"),
     expiresAt: day("2027-03-01"),
     lastUsedAt: null,
@@ -72,6 +75,22 @@ test("a credential's dates say when it was issued, used, and expires or was revo
   assert.equal(
     dates({ ...credential, revokedAt: day("2026-12-16"), state: "revoked" }),
     "Issued 1 Dec 2026; never used; revoked 16 Dec 2026.",
+  );
+});
+
+test("a credential lists the sources its asks may name, or says it has none", () => {
+  assert.equal(credentialApps({ apps: [] }), "No sources");
+  assert.equal(
+    credentialApps({ apps: ["t3", "github", "web"] }),
+    "Sources: T3 Code, GitHub, Web",
+  );
+  assert.equal(
+    credentialAppsRefusal("conflict"),
+    "It's no longer active, so its sources can't change.",
+  );
+  assert.equal(
+    credentialAppsRefusal("unavailable"),
+    "Couldn't save its sources. Try again.",
   );
 });
 

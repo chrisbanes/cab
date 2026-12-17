@@ -35,6 +35,7 @@ async function started(t: TestContext, config?: Config) {
   const issued = fixture.service.credentials.issue({
     name: "Build bot",
     scope: "read-write",
+    apps: ["github"],
   });
   /**
    * Connects an MCP client to `cab-assistant mcp` run with `token`. Every tool result and
@@ -199,6 +200,35 @@ test("cab_ask shows the evidence it is given, and refuses an invalid item withou
   assert.deepEqual(
     today.decisions.map((d) => d.question),
     ["Ship it?"],
+  );
+});
+
+test("cab_ask passes its source through to the decision", async (t) => {
+  const { connect } = await started(t);
+  const { call } = await connect();
+  const asked = await call("cab_ask", {
+    question: "Approve the PR?",
+    source: { app: "github", url: "https://github.com/o/r/pull/1" },
+  });
+  assert.equal(asked.isError, false, asked.text);
+  assert.deepEqual(resultOf(asked.text).decision?.source, {
+    app: "github",
+    links: { app: null, web: "https://github.com/o/r/pull/1" },
+  });
+});
+
+test("cab_ask forwards its source as given, so a secret its canonical form would hide is refused and nothing is stored", async (t) => {
+  const { fixture, connect } = await started(t);
+  await fixture.secret("Private-Host");
+  const { call } = await connect();
+  const refused = await call("cab_ask", {
+    question: "Approve the PR?",
+    source: { app: "github", url: "https://Private-Host.example.com/pull/1" },
+  });
+  assert.equal(refused.isError, true, refused.text);
+  assert.equal(
+    fixture.db.prepare("SELECT COUNT(*) AS n FROM questions").get()!.n,
+    0,
   );
 });
 

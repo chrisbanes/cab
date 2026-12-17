@@ -9,7 +9,12 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { canonicalLoopbackOrigin, PasswordAuth } from "./auth.js";
-import { type AssistantDecision, assistantApiVersion } from "./contracts.js";
+import {
+  type AssistantDecision,
+  assistantApiVersion,
+  type OutsideSource,
+  outsideSourceAsSentSchema,
+} from "./contracts.js";
 import { CredentialStore } from "./credentials.js";
 import { type Database, openDatabase, schemaVersion } from "./db.js";
 import { AssistantHttp } from "./http.js";
@@ -52,7 +57,8 @@ Commands:
                                     (see docs/init.md)
   serve [--port N] [--origin URL]   Serve the assistant on 127.0.0.1 (default port 8788)
   password                          Set the sign-in password: a masked prompt, or stdin when piped
-  credential issue --name NAME --scope read|read-write
+  credential issue --name NAME --scope read|read-write [--app t3|github|web]...
+                                    --app: an app its asks may name with ask --from
   credential revoke --id ID
   watch import FILE [--active]      Add the watch FILE describes, paused unless --active
   watch export ID                   Print a watch as a watch file (see docs/watch-files.md)
@@ -63,7 +69,8 @@ Commands:
   ask QUESTION [--context TEXT] [--option "LABEL=WHAT CHOOSING IT CAUSES"]...
       [--fact "LABEL=VALUE"]... [--source "LABEL=URL"]... [--evidence JSON]...
       [--recommended LABEL] [--deadline ISO] [--preparation-minutes N] [--expires ISO]
-      [--subject TEXT] [--thread ID] [--command-id UUID] [--wait [--timeout SECONDS]]
+      [--subject TEXT] [--thread ID] [--from t3:ENV/THREAD|github:URL|web:URL
+      [--reply-webhook URL]] [--command-id UUID] [--wait [--timeout SECONDS]]
                                     Ask the operator a decision in Today (see docs/ask.md)
   ask --wait --id ID [--timeout SECONDS]
                                     Wait for a decision asked earlier
@@ -132,6 +139,7 @@ const parse = (argv: string[]) =>
       origin: { type: "string" },
       name: { type: "string" },
       scope: { type: "string" },
+      app: { type: "string", multiple: true },
       id: { type: "string" },
       label: { type: "string" },
       version: { type: "boolean" },
@@ -149,6 +157,8 @@ const parse = (argv: string[]) =>
       reason: { type: "string" },
       subject: { type: "string" },
       thread: { type: "string" },
+      from: { type: "string" },
+      "reply-webhook": { type: "string" },
       "command-id": { type: "string" },
       list: { type: "boolean" },
       all: { type: "boolean" },
@@ -255,6 +265,7 @@ async function main(argv: string[]): Promise<number> {
         const issued = credentials.issue({
           name: values.name,
           scope: values.scope,
+          apps: values.app ?? [],
         });
         console.log(issued.token);
       } else if (!credentials.revoke(values.id ?? "")) {
@@ -394,6 +405,8 @@ type AskValues = Partial<
     | "reason"
     | "subject"
     | "thread"
+    | "from"
+    | "reply-webhook"
     | "command-id"
     | "timeout"
     | "url"
@@ -474,6 +487,8 @@ async function ask(
     "expires",
     "subject",
     "thread",
+    "from",
+    "reply-webhook",
     "command-id",
   ] as const;
   if (values.list) {
@@ -665,6 +680,8 @@ function askRequest(question: string, values: AskValues, tokens: ArgTokens) {
   }
   const evidence = evidenceFrom(tokens);
   if (typeof evidence === "string") return evidence;
+  const source = sourceFrom(values);
+  if (typeof source === "string") return source;
   return outsideAsk({
     question,
     context: values.context,
@@ -677,7 +694,39 @@ function askRequest(question: string, values: AskValues, tokens: ArgTokens) {
     threadId: values.thread,
     commandId: values["command-id"],
     evidence,
+    source,
   });
+}
+
+/** The source --from and --reply-webhook name, or a problem; the server checks its app is allowed. */
+function sourceFrom(values: AskValues): OutsideSource | undefined | string {
+  const from = values.from;
+  const webhook = values["reply-webhook"];
+  if (from === undefined)
+    return webhook === undefined
+      ? undefined
+      : "--reply-webhook needs --from web:URL";
+  const split = from.indexOf(":");
+  const app = from.slice(0, split);
+  const rest = from.slice(split + 1);
+  if (webhook !== undefined && app !== "web")
+    return "--reply-webhook needs --from web:URL";
+  const slash = rest.indexOf("/");
+  const parsed = outsideSourceAsSentSchema.safeParse(
+    app === "t3"
+      ? {
+          app,
+          environmentId: rest.slice(0, slash),
+          threadId: slash < 0 ? "" : rest.slice(slash + 1),
+        }
+      : {
+          app,
+          url: rest,
+          ...(webhook === undefined ? {} : { replyWebhook: webhook }),
+        },
+  );
+  if (parsed.success) return parsed.data;
+  return `--from takes t3:ENVIRONMENT/THREAD, github:https://... or web:URL (https:, or http: on loopback), and --reply-webhook such a URL: ${from}`;
 }
 
 /**

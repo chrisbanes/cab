@@ -22,10 +22,12 @@ function agent(
   origin: string,
   name: string,
   scope: "read" | "read-write" = "read-write",
+  apps: string[] = [],
 ) {
   const { credential, token } = fixture.service.credentials.issue({
     name,
     scope,
+    apps,
   });
   const headers = { authorization: `Bearer ${token}` };
   return {
@@ -658,6 +660,254 @@ test("a secret in outside evidence is a 400 and stores nothing, and one excluded
     assistantDecisionResponseSchema.parse(JSON.parse(bodies[0]!)).decision
       .evidence,
     [],
+  );
+});
+
+test("a source its credential allows is stored and reads back with the links that open it, never its webhook", async (t) => {
+  const { fixture, web, operator } = await started(t);
+  const bot = agent(fixture, web.origin, "T3", "read-write", [
+    "t3",
+    "github",
+    "web",
+  ]);
+  const t3 = await asked(bot, {
+    question: "Merge the branch?",
+    source: { app: "t3", environmentId: "env-1", threadId: "mcp:launch:ab12" },
+  });
+  assert.deepEqual(t3.source, {
+    app: "t3",
+    links: { app: "t3-thread://v2/env-1/mcp:launch:ab12", web: null },
+  });
+  await fixture.configure({
+    agent: { runtime: "claude" },
+    sources: { t3: { webUrl: "https://t3.example.ts.net/" } },
+  });
+  const read = assistantDecisionResponseSchema.parse(
+    await (await bot.get(`${api}/decisions/${t3.id}`)).json(),
+  ).decision;
+  // T3's router decodes each path segment, so an id's own `:` or `%` is encoded.
+  assert.equal(
+    read.source?.links.web,
+    "https://t3.example.ts.net/env-1/mcp%3Alaunch%3Aab12",
+  );
+
+  const github = await asked(bot, {
+    question: "Approve the PR?",
+    source: { app: "github", url: "https://github.com/o/r/pull/1" },
+  });
+  assert.deepEqual(github.source, {
+    app: "github",
+    links: { app: null, web: "https://github.com/o/r/pull/1" },
+  });
+  const site = await asked(bot, {
+    question: "Pick a captain?",
+    source: {
+      app: "web",
+      url: "http://127.0.0.1:3000/team",
+      replyWebhook: "https://hooks.example.com/never-shown-hook",
+    },
+  });
+  assert.deepEqual(site.source?.links, {
+    app: null,
+    web: "http://127.0.0.1:3000/team",
+  });
+  const bodies = [
+    await (await bot.get(`${api}/decisions/${site.id}`)).text(),
+    await (await operator.get(`${api}/today`)).text(),
+    await (await operator.get(`${api}/threads/${site.threadId}`)).text(),
+  ];
+  for (const body of bodies) assert.ok(!body.includes("never-shown-hook"));
+  assert.ok(bodies[1]!.includes("t3-thread://v2/env-1/mcp:launch:ab12"));
+});
+
+test("an ask naming an app its credential does not list is refused, saying why, and stores nothing", async (t) => {
+  const { fixture, outside } = await started(t);
+  const refused = await outside.post(`${api}/decisions`, {
+    commandId: randomUUID(),
+    question: "Merge the branch?",
+    source: { app: "t3", environmentId: "env", threadId: "thread" },
+  });
+  assert.deepEqual(await errorOf(refused), {
+    status: 403,
+    body: {
+      error: {
+        code: "source-not-allowed",
+        message:
+          "This credential may not name t3 as a source. Let it name t3 in cab's Settings › Connected agents.",
+      },
+    },
+  });
+  assert.equal(
+    fixture.db.prepare("SELECT COUNT(*) AS n FROM questions").get()!.n,
+    0,
+  );
+  // A credential that lists no apps still asks without a source.
+  assert.equal(
+    (await asked(outside, { question: "Merge?" })).source,
+    undefined,
+  );
+});
+
+test("a source URL must be https, or loopback http for a web source, and hold no secret", async (t) => {
+  const { fixture, web } = await started(t);
+  const bot = agent(fixture, web.origin, "Bot", "read-write", [
+    "t3",
+    "github",
+    "web",
+  ]);
+  await fixture.secret("hunter2-private");
+  for (const source of [
+    { app: "github", url: "http://127.0.0.1/pull/1" },
+    { app: "web", url: "http://example.com/page" },
+    {
+      app: "web",
+      url: "https://example.com",
+      replyWebhook: "http://example.com/hook",
+    },
+    { app: "web", url: "javascript:alert(1)" },
+    { app: "t3", environmentId: "env/../x", threadId: "t" },
+    { app: "web", url: "https://example.com/?k=hunter2-private" },
+  ]) {
+    const response = await bot.post(`${api}/decisions`, {
+      commandId: randomUUID(),
+      question: "Go?",
+      source,
+    });
+    assert.equal(response.status, 400, JSON.stringify(source));
+  }
+  assert.equal(
+    fixture.db.prepare("SELECT COUNT(*) AS n FROM questions").get()!.n,
+    0,
+  );
+  for (const url of ["http://localhost:8080/x", "http://[::1]/x"])
+    assert.equal(
+      (await asked(bot, { question: "Go?", source: { app: "web", url } }))
+        .source?.links.web,
+      url,
+    );
+});
+
+test("a source URL is stored and linked as its absolute address", async (t) => {
+  const { fixture, web } = await started(t);
+  const bot = agent(fixture, web.origin, "Bot", "read-write", [
+    "github",
+    "web",
+  ]);
+  // Taken as is, `https:github.com/...` would resolve against cab's own origin.
+  const github = await asked(bot, {
+    question: "Approve the PR?",
+    source: { app: "github", url: "https:github.com/o/r/pull/1" },
+  });
+  assert.equal(github.source?.links.web, "https://github.com/o/r/pull/1");
+  await asked(bot, {
+    question: "Pick one?",
+    source: {
+      app: "web",
+      url: "HTTPS://Example.com/page",
+      replyWebhook: "https:hooks.example.com/reply",
+    },
+  });
+  const stored = fixture.db
+    .prepare("SELECT source FROM outside_tasks WHERE source LIKE '%web%'")
+    .get() as { source: string };
+  assert.deepEqual(JSON.parse(stored.source), {
+    app: "web",
+    url: "https://example.com/page",
+    replyWebhook: "https://hooks.example.com/reply",
+  });
+});
+
+test("a source URL longer than 2048 characters once canonical is refused and stores nothing", async (t) => {
+  const { fixture, web } = await started(t);
+  const bot = agent(fixture, web.origin, "Bot", "read-write", ["web"]);
+  // 1020 characters as sent; 6020 once its non-ASCII path is percent-encoded.
+  const url = `https://example.com/${"é".repeat(1000)}`;
+  const response = await bot.post(`${api}/decisions`, {
+    commandId: randomUUID(),
+    question: "Pick one?",
+    source: { app: "web", url },
+  });
+  assert.equal(response.status, 400);
+  assert.equal(
+    fixture.db.prepare("SELECT COUNT(*) AS n FROM questions").get()!.n,
+    0,
+  );
+});
+
+test("a secret in a source URL as sent is refused and stores nothing, even when its canonical form hides it", async (t) => {
+  const { fixture, web } = await started(t);
+  const bot = agent(fixture, web.origin, "Bot", "read-write", ["web"]);
+  await fixture.secret("Private-Host", "my secret");
+  for (const url of [
+    "https://Private-Host.example.com/page",
+    "https://example.com/?q=my secret",
+  ]) {
+    const response = await bot.post(`${api}/decisions`, {
+      commandId: randomUUID(),
+      question: "Pick one?",
+      source: { app: "web", url },
+    });
+    assert.equal(response.status, 400, url);
+  }
+  assert.equal(
+    fixture.db.prepare("SELECT COUNT(*) AS n FROM questions").get()!.n,
+    0,
+  );
+});
+
+test("a T3 source is left out of reads once its web link holds a secret", async (t) => {
+  const { fixture, web } = await started(t);
+  const bot = agent(fixture, web.origin, "T3", "read-write", ["t3"]);
+  await fixture.configure({
+    agent: { runtime: "claude" },
+    sources: { t3: { webUrl: "https://t3-private.example.ts.net" } },
+  });
+  const decision = await asked(bot, {
+    question: "Merge it?",
+    source: { app: "t3", environmentId: "env", threadId: "thread" },
+  });
+  const read = async () =>
+    assistantDecisionResponseSchema.parse(
+      await (await bot.get(`${api}/decisions/${decision.id}`)).json(),
+    ).decision.source;
+  assert.equal(
+    (await read())?.links.web,
+    "https://t3-private.example.ts.net/env/thread",
+  );
+  await fixture.secret("t3-private.example.ts.net");
+  assert.equal(await read(), undefined);
+});
+
+test("a T3 source naming . or .. as an id, even percent-encoded, is refused and stores nothing", async (t) => {
+  const { fixture, web } = await started(t);
+  const bot = agent(fixture, web.origin, "T3", "read-write", ["t3"]);
+  for (const [environmentId, threadId] of [
+    [".", "thread"],
+    ["env", ".."],
+    ["%2e", "thread"],
+    ["env", "%2e%2e"],
+    ["env", "%2E."],
+    ["env", ".%2e"],
+  ]) {
+    const response = await bot.post(`${api}/decisions`, {
+      commandId: randomUUID(),
+      question: "Merge it?",
+      source: { app: "t3", environmentId, threadId },
+    });
+    assert.equal(response.status, 400, `${environmentId}/${threadId}`);
+  }
+  assert.equal(
+    fixture.db.prepare("SELECT COUNT(*) AS n FROM questions").get()!.n,
+    0,
+  );
+  assert.equal(
+    (
+      await asked(bot, {
+        question: "Merge it?",
+        source: { app: "t3", environmentId: "env", threadId: "..thread" },
+      })
+    ).source?.links.app,
+    "t3-thread://v2/env/..thread",
   );
 });
 

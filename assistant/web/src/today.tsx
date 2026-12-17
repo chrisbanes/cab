@@ -8,6 +8,7 @@ import {
   useState,
 } from "react";
 import { flushSync } from "react-dom";
+import { GitBranch, Globe, MessagesSquare } from "lucide-react";
 import {
   canSupplyCustomText,
   type Evidence,
@@ -33,6 +34,7 @@ import {
   lineageNote,
   outsideNote,
   recommendedAnswer,
+  sourceLink,
   settledAnnouncement,
   settledElsewhereNote,
   snoozeChoices,
@@ -42,6 +44,7 @@ import {
   webLink,
 } from "./decision-presentation.js";
 import { NextSteps } from "./next-steps.js";
+import { onIos } from "./platform.js";
 import { answerSummary } from "./question-response-state.js";
 import { useResource } from "./resource.js";
 import { ThreadComposer } from "./thread-composer.js";
@@ -639,7 +642,10 @@ export function DecisionCard({
         )}
       </p>
       {decision.outside && (
-        <p className="metadata muted">{outsideNote(decision)}</p>
+        <p className="metadata muted decision-lineage">
+          <span>{outsideNote(decision)}</span>
+          {decision.source && <SourceOpen decision={decision} />}
+        </p>
       )}
       {(decision.follows || decision.watch) && (
         <p className="metadata decision-lineage">
@@ -1422,5 +1428,35 @@ export function Today({
           ))}
       </section>
     </div>
+  );
+}
+
+const sourceIcons = { t3: MessagesSquare, github: GitBranch, web: Globe };
+
+/** The app an outside decision was asked from, and a link that opens it on this device. */
+function SourceOpen({ decision }: { decision: AssistantDecision }) {
+  const link = sourceLink(decision, onIos());
+  if (!decision.source || !link) return null;
+  const Icon = sourceIcons[decision.source.app];
+  return (
+    <>
+      <span className="decision-source">
+        <Icon aria-hidden="true" size={14} />
+        {link.name}
+      </span>
+      {link.href ? (
+        <a
+          href={link.href}
+          aria-label={`Open in ${link.name}`}
+          {...(link.newTab
+            ? { target: "_blank", rel: "noopener noreferrer" }
+            : {})}
+        >
+          Open
+        </a>
+      ) : (
+        <span>{link.note}</span>
+      )}
+    </>
   );
 }

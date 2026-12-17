@@ -6,12 +6,14 @@ import {
   useRef,
   useState,
 } from "react";
-import type {
-  AssistantCheckInSettings,
-  AssistantCredential,
-  AssistantCredentialIssued,
-  CheckIns,
-  Session,
+import {
+  type AssistantCheckInSettings,
+  type AssistantCredential,
+  type AssistantCredentialIssued,
+  type CheckIns,
+  type OutsideApp,
+  outsideAppSchema,
+  type Session,
 } from "../../server/contracts.js";
 import { ClientError } from "./api.js";
 import type { AssistantClient } from "./assistant-api.js";
@@ -21,6 +23,8 @@ import { useResource } from "./resource.js";
 import {
   alertsUnavailableMessage,
   checkInSummary,
+  credentialApps,
+  credentialAppsRefusal,
   credentialDates,
   credentialStateLabels,
   parseTimes,
@@ -29,6 +33,10 @@ import {
   type WeekendMode,
   weekendMode,
 } from "./settings-presentation.js";
+import { onIos } from "./platform.js";
+import { sourceAppLabels } from "./decision-presentation.js";
+
+const outsideApps = outsideAppSchema.options;
 import { Alert } from "./ui/alert.js";
 
 /** Whether this browser can take alerts: the same check Notifications makes. */
@@ -37,11 +45,6 @@ const pushSupported = () =>
   "serviceWorker" in navigator &&
   "PushManager" in window &&
   "Notification" in window;
-
-/** The page runs on an iPhone or iPad, which reports itself as a Mac when asked for desktop sites. */
-const onIos = () =>
-  /iPad|iPhone|iPod/.test(navigator.userAgent) ||
-  (navigator.userAgent.includes("Macintosh") && navigator.maxTouchPoints > 1);
 
 /** The page was opened from the Home Screen rather than in a browser tab. */
 const standalone = () =>
@@ -373,8 +376,19 @@ function ConnectedAgents({
                 <p className="metadata watch-meta">
                   <StatusBadge tone={status.tone}>{status.label}</StatusBadge>
                   <span>{scopeLabels[credential.scope]}</span>
+                  <span>{credentialApps(credential)}</span>
                   <span className="muted">{credentialDates(credential)}</span>
                 </p>
+                {credential.state === "active" && (
+                  <CredentialSources
+                    // A saved change re-keys it, so its boxes start from what was saved.
+                    key={credential.apps.join()}
+                    client={client}
+                    session={session}
+                    credential={credential}
+                    onSaved={refresh}
+                  />
+                )}
                 {credential.state === "active" && (
                   <div className="decision-actions">
                     <Button
@@ -440,6 +454,97 @@ function ConnectedAgents({
   );
 }
 
+/** The apps an active credential's asks may name: checked as saved, changed in place. */
+function CredentialSources({
+  client,
+  session,
+  credential,
+  onSaved,
+}: {
+  client: AssistantClient;
+  session: Session;
+  credential: AssistantCredential;
+  onSaved: () => Promise<void>;
+}) {
+  const [apps, setApps] = useState<OutsideApp[]>(credential.apps);
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const changed = apps.join() !== credential.apps.join();
+  const save = async (event: FormEvent) => {
+    event.preventDefault();
+    setBusy(true);
+    setNotice(null);
+    try {
+      await client.setCredentialApps(credential.id, apps, session.csrfToken);
+      // Held disabled until the saved apps are read back, so no edit is lost to it.
+      await onSaved();
+    } catch (error) {
+      const code = codeOf(error);
+      // The boxes stay as checked, to correct and save again.
+      if (code !== "unauthenticated") setNotice(credentialAppsRefusal(code));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <form className="settings-form" onSubmit={save}>
+      <AppChoices
+        legend={`Sources ${credential.name} may name`}
+        apps={apps}
+        onChange={setApps}
+        disabled={busy}
+      />
+      {notice && (
+        <Alert variant="destructive" role="alert">
+          <p className="body">{notice}</p>
+        </Alert>
+      )}
+      {changed && (
+        <div className="decision-actions">
+          <Button type="submit" variant="secondary" disabled={busy}>
+            Save sources
+          </Button>
+        </div>
+      )}
+    </form>
+  );
+}
+
+/** A checkbox per source app, in the order cab lists them. */
+function AppChoices({
+  legend,
+  apps,
+  onChange,
+  disabled = false,
+}: {
+  legend: string;
+  apps: OutsideApp[];
+  onChange: (apps: OutsideApp[]) => void;
+  disabled?: boolean;
+}) {
+  return (
+    <fieldset className="settings-fields" disabled={disabled}>
+      <legend className="body">{legend}</legend>
+      {outsideApps.map((app) => (
+        <label key={app} className="body">
+          <input
+            type="checkbox"
+            checked={apps.includes(app)}
+            onChange={(event) =>
+              onChange(
+                outsideApps.filter((a) =>
+                  a === app ? event.target.checked : apps.includes(a),
+                ),
+              )
+            }
+          />{" "}
+          {sourceAppLabels[app]}
+        </label>
+      ))}
+    </fieldset>
+  );
+}
+
 function IssueForm({
   client,
   session,
@@ -453,6 +558,7 @@ function IssueForm({
 }) {
   const [name, setName] = useState("");
   const [scope, setScope] = useState<"read" | "read-write">("read-write");
+  const [apps, setApps] = useState<OutsideApp[]>([]);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const submit = async (event: FormEvent) => {
@@ -462,7 +568,7 @@ function IssueForm({
     try {
       onIssued(
         await client.issueCredential(
-          { name: name.trim(), scope },
+          { name: name.trim(), scope, apps },
           session.csrfToken,
         ),
       );
@@ -504,6 +610,11 @@ function IssueForm({
             <option value="read">{scopeLabels.read}</option>
           </select>
         </label>
+        <AppChoices
+          legend="Sources its decisions may name, to open them from Today"
+          apps={apps}
+          onChange={setApps}
+        />
       </fieldset>
       {notice && (
         <Alert variant="destructive" role="alert">

@@ -115,6 +115,9 @@ const CREDENTIALS = `${assistantApiPrefix}/credentials`;
 const CREDENTIAL_REVOKE = new RegExp(
   `^${assistantApiPrefix}/credentials/([^/]+)/revoke$`,
 );
+const CREDENTIAL_APPS = new RegExp(
+  `^${assistantApiPrefix}/credentials/([^/]+)/apps$`,
+);
 /** Looks at Today: a signed-in browser records them; any reader may read the daily counts. */
 const LOOKS = `${assistantApiPrefix}/looks`;
 const READS = new Set([
@@ -176,6 +179,8 @@ const messages: Record<ApiErrorCode, string> = {
     "Command outcome is unknown. Reconcile the same key and input.",
   "credential-invalid": "Credential is invalid.",
   "insufficient-scope": "Credential scope does not allow this request.",
+  "source-not-allowed":
+    "This credential may not name that source. Let it name that app in cab's Settings › Connected agents.",
   "config-invalid":
     "config.json is unreadable or invalid. Fix it, or run cab-assistant init.",
 };
@@ -194,11 +199,11 @@ function writeJson(
   response.end(JSON.stringify(value));
 }
 
-function apiError(code: ApiErrorCode, fieldPaths?: string[]) {
+function apiError(code: ApiErrorCode, fieldPaths?: string[], detail?: string) {
   return apiErrorSchema.parse({
     error: {
       code,
-      message: messages[code],
+      message: detail ?? messages[code],
       ...(fieldPaths ? { fieldPaths } : {}),
     },
   });
@@ -207,7 +212,10 @@ function apiError(code: ApiErrorCode, fieldPaths?: string[]) {
 /** Maps a handler failure to its public JSON error. */
 function failure(error: unknown, method: string | undefined) {
   if (error instanceof ApiError)
-    return { status: error.status, body: apiError(error.code) };
+    return {
+      status: error.status,
+      body: apiError(error.code, undefined, error.detail),
+    };
   if (error instanceof HttpError)
     return {
       status: error.status,
@@ -470,7 +478,7 @@ export class AssistantHttp {
       return method === "POST"
         ? { method: "POST", kind: "command", path, sessionOnly: true }
         : { method: "GET", kind: "read", path, sessionOnly: true };
-    if (CREDENTIAL_REVOKE.test(path))
+    if (CREDENTIAL_REVOKE.test(path) || CREDENTIAL_APPS.test(path))
       return { method: "POST", kind: "command", path, sessionOnly: true };
     if (path === LOOKS)
       return method === "POST"
@@ -648,6 +656,16 @@ export class AssistantHttp {
       return {
         status: 201,
         body: service.issueCredential(body, this.origin, authorized),
+      };
+    const credentialApps = CREDENTIAL_APPS.exec(path);
+    if (credentialApps)
+      return {
+        status: 200,
+        body: service.setCredentialApps(
+          segment(credentialApps[1]),
+          body,
+          authorized,
+        ),
       };
     const credentialRevoke = CREDENTIAL_REVOKE.exec(path);
     if (credentialRevoke)

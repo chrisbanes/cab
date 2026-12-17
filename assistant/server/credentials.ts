@@ -8,6 +8,8 @@ import { z } from "zod";
 import {
   CREDENTIAL_TOKEN_PATTERN,
   credentialIssueRequestSchema,
+  type OutsideApp,
+  outsideAppSchema,
 } from "./contracts.js";
 import { type Database, transaction } from "./db.js";
 
@@ -19,6 +21,11 @@ const rowSchema = z
     id: z.uuid(),
     name: z.string(),
     scope: z.enum(["read", "read-write"]),
+    /** The apps its asks may name as their source, as stored JSON. */
+    apps: z
+      .string()
+      .transform((text) => JSON.parse(text) as unknown)
+      .pipe(z.array(outsideAppSchema)),
     verifier: z.string().regex(/^[a-f0-9]{64}$/),
     createdAt: z.number().int(),
     expiresAt: z.number().int(),
@@ -26,7 +33,7 @@ const rowSchema = z
     revokedAt: z.number().int().nullable(),
   })
   .strict();
-type Row = z.infer<typeof rowSchema>;
+type Row = z.output<typeof rowSchema>;
 
 export type CredentialScope = Row["scope"];
 export interface Credential extends Omit<Row, "verifier"> {
@@ -60,12 +67,13 @@ export class CredentialStore {
     const secret = randomBytes(32).toString("base64url");
     this.db
       .prepare(
-        "INSERT INTO credentials (id, name, scope, verifier, createdAt, expiresAt, lastUsedAt, revokedAt) VALUES (?, ?, ?, ?, ?, ?, NULL, NULL)",
+        "INSERT INTO credentials (id, name, scope, apps, verifier, createdAt, expiresAt, lastUsedAt, revokedAt) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL)",
       )
       .run(
         id,
         request.name,
         request.scope,
+        JSON.stringify(request.apps),
         digest(secret).toString("hex"),
         now,
         now + (request.expiresInDays ?? 90) * DAY_MS,
@@ -92,6 +100,26 @@ export class CredentialStore {
         this.db
           .prepare("UPDATE credentials SET revokedAt = ? WHERE id = ?")
           .run(now, id);
+      return metadata(this.row(id) as Row, now);
+    });
+  }
+
+  /**
+   * Sets the apps credential `id`'s asks may name, keeping its token. Undefined for an unknown
+   * credential; a revoked or expired one is returned unchanged with its state.
+   */
+  setApps(
+    id: string,
+    apps: readonly OutsideApp[],
+    now = Date.now(),
+  ): Credential | undefined {
+    return transaction(this.db, () => {
+      const row = this.row(id);
+      if (!row) return undefined;
+      if (metadata(row, now).state === "active")
+        this.db
+          .prepare("UPDATE credentials SET apps = ? WHERE id = ?")
+          .run(JSON.stringify(apps), id);
       return metadata(this.row(id) as Row, now);
     });
   }
@@ -123,6 +151,11 @@ export class CredentialStore {
         .prepare("UPDATE credentials SET lastUsedAt = ? WHERE id = ?")
         .run(now, row.id);
     return { id: row.id, scope: row.scope };
+  }
+
+  /** The apps credential `id`'s asks may name as their source; none for an unknown one. */
+  apps(id: string): readonly OutsideApp[] {
+    return this.row(id)?.apps ?? [];
   }
 
   private row(id: string): Row | undefined {

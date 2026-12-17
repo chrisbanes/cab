@@ -111,6 +111,70 @@ export const assistantMessageSchema = z
   .strict();
 export type AssistantMessage = z.infer<typeof assistantMessageSchema>;
 
+/** A plain-http origin carries its traffic readable on the way, so only loopback may use one. */
+export function loopback(url: URL): boolean {
+  return ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname);
+}
+
+/**
+ * An `https:` URL, or a loopback `http:` one when `loopbackHttp` allows it, as its absolute
+ * `href`: a form such as `https:host/path` would otherwise resolve against cab's own origin.
+ */
+export const secureUrl = (loopbackHttp: boolean) =>
+  acceptedUrl(loopbackHttp)
+    .transform((value) => new URL(value).href)
+    // Again once canonical: percent-encoding can make it longer than what was sent.
+    .pipe(z.string().max(2048));
+
+/** What `secureUrl` accepts, left as given. */
+const acceptedUrl = (loopbackHttp: boolean) =>
+  wellFormed.max(2048).refine(
+    (value) => {
+      if (!URL.canParse(value)) return false;
+      const url = new URL(value);
+      return (
+        url.protocol === "https:" ||
+        (loopbackHttp && url.protocol === "http:" && loopback(url))
+      );
+    },
+    loopbackHttp
+      ? "must be an https: URL, or http: on loopback"
+      : "must be an https: URL",
+  );
+
+/** The apps an outside ask can name as its source; each credential lists those it may name. */
+export const outsideAppSchema = z.enum(["t3", "github", "web"]);
+export type OutsideApp = z.infer<typeof outsideAppSchema>;
+// T3 ids are UUIDs or prefixed keys such as `mcp:launch:<hex>`, some holding `%3A` themselves.
+// `.` and `..`, also percent-encoded, would walk a link's path instead of naming a thread.
+const t3Id = z
+  .string()
+  .regex(/^[A-Za-z0-9._:%-]{1,256}$/)
+  .refine((id) => !/^(?:\.|%2e){1,2}$/i.test(id), "must name a thread");
+/** Where an outside ask came from: the app and what cab needs to open it (and later reply). */
+const sourceSchema = (url: typeof secureUrl | typeof acceptedUrl) =>
+  z.discriminatedUnion("app", [
+    z
+      .object({ app: z.literal("t3"), environmentId: t3Id, threadId: t3Id })
+      .strict(),
+    z.object({ app: z.literal("github"), url: url(false) }).strict(),
+    z
+      .object({
+        app: z.literal("web"),
+        url: url(true),
+        /** Stored for reply delivery; never returned. */
+        replyWebhook: url(true).optional(),
+      })
+      .strict(),
+  ]);
+export const outsideSourceSchema = sourceSchema(secureUrl);
+export type OutsideSource = z.infer<typeof outsideSourceSchema>;
+/**
+ * The same rules, leaving the source as given: a client forwards it so, and the service's secret
+ * check sees what the agent sent before canonicalising it.
+ */
+export const outsideSourceAsSentSchema = sourceSchema(acceptedUrl);
+
 /** Where a decision stands: open in Today, or disposed and kept as history. */
 export const assistantDecisionStatusSchema = z.enum([
   "open",
@@ -193,12 +257,31 @@ export const assistantDecisionSchema = z
       .object({ credentialId: uuid, name: z.string().min(1).max(64) })
       .strict()
       .optional(),
+    /**
+     * The app an outside decision was asked from and its links back: `app` opens the native app,
+     * `web` an https address; null where there is none. Absent when it named no source.
+     */
+    source: z
+      .object({
+        app: outsideAppSchema,
+        links: z
+          .object({
+            // Built by cab from bounded parts.
+            app: z.string().nullable(),
+            web: z.string().nullable(),
+          })
+          .strict(),
+      })
+      .strict()
+      .optional(),
   })
   .strict();
 export type AssistantDecision = z.infer<typeof assistantDecisionSchema>;
 
 const outsideFields = {
   commandId: uuid,
+  /** The app and place it was asked from, which its credential must allow; none when omitted. */
+  source: outsideSourceSchema.optional(),
   /** The thread to put it in; otherwise the subject's thread, or a new one. */
   threadId: uuid.optional(),
   /** What the agent groups its decisions under, per credential; never returned. */
@@ -215,6 +298,10 @@ export const assistantOutsideDecisionCreateSchema = z.union([
   askedForm.extend(outsideFields).strict(),
 ]);
 export type AssistantOutsideDecisionCreate = z.infer<
+  typeof assistantOutsideDecisionCreateSchema
+>;
+/** An outside ask as sent, before its source URLs are canonicalised. */
+export type AssistantOutsideDecisionCreateInput = z.input<
   typeof assistantOutsideDecisionCreateSchema
 >;
 
@@ -1305,6 +1392,7 @@ export const apiErrorCodeSchema = z.enum([
   "command-outcome-unknown",
   "credential-invalid",
   "insufficient-scope",
+  "source-not-allowed",
   "config-invalid",
 ]);
 export type ApiErrorCode = z.infer<typeof apiErrorCodeSchema>;
@@ -1340,6 +1428,10 @@ export const assistantChangedEventSchema = z
   .strict();
 
 export const credentialScopeSchema = z.enum(["read", "read-write"]);
+const credentialAppsSchema = z
+  .array(outsideAppSchema)
+  .max(outsideAppSchema.options.length)
+  .refine((apps) => new Set(apps).size === apps.length, "lists an app twice");
 export const credentialIssueRequestSchema = z
   .object({
     name: z
@@ -1354,7 +1446,13 @@ export const credentialIssueRequestSchema = z
       ),
     scope: credentialScopeSchema,
     expiresInDays: z.number().int().min(1).max(90).optional(),
+    /** The apps its asks may name as their source; none by default. */
+    apps: credentialAppsSchema.default([]),
   })
+  .strict();
+/** Sets the apps an active credential's asks may name; its token is unchanged. */
+export const credentialAppsUpdateSchema = z
+  .object({ apps: credentialAppsSchema })
   .strict();
 /** Capture groups: credential id, secret. */
 export const CREDENTIAL_TOKEN_PATTERN =
@@ -1386,6 +1484,7 @@ export const assistantCredentialSchema = z
     id: uuid,
     name: z.string(),
     scope: credentialScopeSchema,
+    apps: z.array(outsideAppSchema),
     createdAt: timestamp,
     expiresAt: timestamp,
     lastUsedAt: timestamp.nullable(),
@@ -1406,7 +1505,7 @@ export const assistantCredentialResponseSchema = z
     credential: assistantCredentialSchema,
   })
   .strict();
-export type AssistantCredentialIssue = z.infer<
+export type AssistantCredentialIssue = z.input<
   typeof credentialIssueRequestSchema
 >;
 /**

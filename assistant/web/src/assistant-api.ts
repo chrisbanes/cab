@@ -23,6 +23,7 @@ import {
   assistantWatchStartersResponseSchema,
   type AssistantCheckInUpdate,
   type AssistantContextLinkCreate,
+  type AssistantCredential,
   type AssistantCredentialIssue,
   type AssistantContextLinkRevoke,
   type AssistantDecisionAnswer,
@@ -546,6 +547,19 @@ export class AssistantClient {
       assistantCredentialIssueResponseSchema,
       `${assistantApiPrefix}/credentials`,
       post(input, csrfToken),
+    );
+  }
+
+  /** Sets the apps an active credential's asks may name; its token is unchanged. */
+  setCredentialApps(
+    credentialId: string,
+    apps: AssistantCredential["apps"],
+    csrfToken: string,
+  ) {
+    return this.request(
+      assistantCredentialResponseSchema,
+      `${assistantApiPrefix}/credentials/${encodeURIComponent(credentialId)}/apps`,
+      post({ apps }, csrfToken),
     );
   }
 
