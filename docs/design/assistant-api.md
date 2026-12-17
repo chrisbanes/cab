@@ -317,8 +317,8 @@ shows it, all read against one clock. The query takes each parameter at most onc
 - `status`: `open` (the default) lists only decisions that read `open` now, so answered,
   dismissed, withdrawn and expired ones are left out; `all` lists every one.
 - `subject`: only decisions asked with this exact `subject`, under its creation rules.
-- `threadId`: only decisions now in this thread; any other thread, including one another
-  credential or cab uses, lists none.
+- `threadId`: only this credential's decisions now in this thread, whoever else uses it; a
+  thread holding none of them lists none.
 - `limit`: 1 to 100, default 50.
 
 Decisions are newest first by `createdAt`, the later-asked first within the same millisecond.

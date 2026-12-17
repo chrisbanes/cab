@@ -122,8 +122,8 @@ question, `--wait` or other question flags.
 `ask --list [--subject TEXT] [--thread ID] [--limit N] [--all]` prints the decisions this
 credential asked, newest first, as `{"apiVersion":1,"decisions":[…],"hasMore":B}`; `hasMore`
 is true when more match than `--limit` (1 to 100, default 50). Without `--all`, only
-decisions still open in Today are listed. `--subject` and `--thread` keep only those asked
-with that subject or now in that thread. Decisions other credentials or cab tasks asked are
+decisions still open (snoozed ones included) are listed. `--subject` and `--thread` keep
+only those asked with that subject or now in that thread. Decisions other credentials or cab tasks asked are
 never listed, and a `read` credential may list too. It takes no question, `--id`, `--wait`,
 `--withdraw` or other question flags, and `--all` and `--limit` need `--list`.
 

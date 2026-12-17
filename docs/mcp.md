@@ -156,9 +156,9 @@ result. When the outcome is unknown, the error ends `retry with commandId ID`, a
 
 It lists the decisions this credential asked, newest first, and returns
 `{"apiVersion":1,"decisions":[…],"hasMore":B}` as JSON text; `hasMore` is true when more
-match than `limit`. Without `includeSettled`, only decisions still open in Today are listed,
-so after a restart or a lost context an agent can find what it is still waiting on, and wait
-on or withdraw each. Decisions other credentials or cab tasks asked are never listed. A
+match than `limit`. Without `includeSettled`, only decisions still open (snoozed ones
+included) are listed, so after a restart or a lost context an agent can find what it is
+still waiting on, and wait on or withdraw each. Decisions other credentials or cab tasks asked are never listed. A
 `read` credential may list too. A bad field, such as a `threadId` that is not a UUID, is an
 `invalid-input` error result.
 

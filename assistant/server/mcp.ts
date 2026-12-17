@@ -231,7 +231,7 @@ export async function serveMcp(
     "cab_list_open",
     {
       description:
-        "List the decisions this server's credential asked that are still open in the operator's Today, " +
+        "List the decisions this server's credential asked that are still open (snoozed ones included), " +
         "newest first, for example after a restart to find ones to wait on or withdraw. Returns " +
         "{apiVersion, decisions, hasMore} as JSON; hasMore is true when more matched than limit.",
       inputSchema: {
