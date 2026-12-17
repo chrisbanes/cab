@@ -1744,6 +1744,10 @@ export class Assistant {
               ...question.strings,
               ...(request.subject ? [request.subject] : []),
               ...sourceStrings(request.source),
+              // As sent too: the canonical form can lowercase or encode a secret away.
+              ...sourceStrings(
+                (input as { source?: OutsideSource } | null)?.source,
+              ),
             ],
             excluded,
           )

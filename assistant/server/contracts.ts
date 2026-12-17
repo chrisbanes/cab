@@ -136,17 +136,19 @@ export const secureUrl = (loopbackHttp: boolean) =>
         ? "must be an https: URL, or http: on loopback"
         : "must be an https: URL",
     )
-    .transform((value) => new URL(value).href);
+    .transform((value) => new URL(value).href)
+    // Again once canonical: percent-encoding can make it longer than what was sent.
+    .pipe(z.string().max(2048));
 
 /** The apps an outside ask can name as its source; each credential lists those it may name. */
 export const outsideAppSchema = z.enum(["t3", "github", "web"]);
 export type OutsideApp = z.infer<typeof outsideAppSchema>;
 // T3 ids are UUIDs or prefixed keys such as `mcp:launch:<hex>`, some holding `%3A` themselves.
-// `.` and `..` would walk the web link's path instead of naming a thread.
+// `.` and `..`, also percent-encoded, would walk a link's path instead of naming a thread.
 const t3Id = z
   .string()
   .regex(/^[A-Za-z0-9._:%-]{1,256}$/)
-  .refine((id) => id !== "." && id !== "..", "must name a thread");
+  .refine((id) => !/^(?:\.|%2e){1,2}$/i.test(id), "must name a thread");
 /** Where an outside ask came from: the app and what cab needs to open it (and later reply). */
 export const outsideSourceSchema = z.discriminatedUnion("app", [
   z

@@ -817,6 +817,44 @@ test("a source URL is stored and linked as its absolute address", async (t) => {
   });
 });
 
+test("a source URL longer than 2048 characters once canonical is refused and stores nothing", async (t) => {
+  const { fixture, web } = await started(t);
+  const bot = agent(fixture, web.origin, "Bot", "read-write", ["web"]);
+  // 1020 characters as sent; 6020 once its non-ASCII path is percent-encoded.
+  const url = `https://example.com/${"é".repeat(1000)}`;
+  const response = await bot.post(`${api}/decisions`, {
+    commandId: randomUUID(),
+    question: "Pick one?",
+    source: { app: "web", url },
+  });
+  assert.equal(response.status, 400);
+  assert.equal(
+    fixture.db.prepare("SELECT COUNT(*) AS n FROM questions").get()!.n,
+    0,
+  );
+});
+
+test("a secret in a source URL as sent is refused, even when its canonical form hides it", async (t) => {
+  const { fixture, web } = await started(t);
+  const bot = agent(fixture, web.origin, "Bot", "read-write", ["web"]);
+  await fixture.secret("Private-Host", "my secret");
+  for (const url of [
+    "https://Private-Host.example.com/page",
+    "https://example.com/?q=my secret",
+  ]) {
+    const response = await bot.post(`${api}/decisions`, {
+      commandId: randomUUID(),
+      question: "Pick one?",
+      source: { app: "web", url },
+    });
+    assert.equal(response.status, 400, url);
+  }
+  assert.equal(
+    fixture.db.prepare("SELECT COUNT(*) AS n FROM questions").get()!.n,
+    0,
+  );
+});
+
 test("a T3 source is left out of reads once its web link holds a secret", async (t) => {
   const { fixture, web } = await started(t);
   const bot = agent(fixture, web.origin, "T3", "read-write", ["t3"]);
@@ -840,12 +878,16 @@ test("a T3 source is left out of reads once its web link holds a secret", async 
   assert.equal(await read(), undefined);
 });
 
-test("a T3 source naming . or .. as an id is refused and stores nothing", async (t) => {
+test("a T3 source naming . or .. as an id, even percent-encoded, is refused and stores nothing", async (t) => {
   const { fixture, web } = await started(t);
   const bot = agent(fixture, web.origin, "T3", "read-write", ["t3"]);
   for (const [environmentId, threadId] of [
     [".", "thread"],
     ["env", ".."],
+    ["%2e", "thread"],
+    ["env", "%2e%2e"],
+    ["env", "%2E."],
+    ["env", ".%2e"],
   ]) {
     const response = await bot.post(`${api}/decisions`, {
       commandId: randomUUID(),
