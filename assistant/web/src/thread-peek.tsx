@@ -21,6 +21,7 @@ export function ThreadPeek({
   client,
   scope,
   onClose,
+  onDiscuss,
 }: {
   id: string;
   threadId: string;
@@ -30,6 +31,8 @@ export function ThreadPeek({
   /** The session's token: a new session reads again. */
   scope: string;
   onClose: () => void;
+  /** Opens the decision's own "Discuss in thread" composer. */
+  onDiscuss?: (() => void) | undefined;
 }) {
   const loader = useCallback(
     (signal: AbortSignal) => client.readThread(threadId, signal),
@@ -109,9 +112,19 @@ export function ThreadPeek({
           </ol>
         </>
       )}
-      <a className="body" href={`/threads/${threadId}?decision=${decisionId}`}>
-        Open full thread
-      </a>
+      <div className="thread-peek-actions">
+        {onDiscuss && (
+          <Button type="button" variant="secondary" onClick={onDiscuss}>
+            Discuss in thread
+          </Button>
+        )}
+        <a
+          className="body"
+          href={`/threads/${threadId}?decision=${decisionId}`}
+        >
+          Open full thread
+        </a>
+      </div>
     </section>
   );
 }
