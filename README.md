@@ -22,7 +22,8 @@ look ([ADR-1045](docs/adr/1045-notification-centre-for-agents.md)).
 - **Check-in windows.** A routine ask waits in **Today** for the next time you said you
   would check in.
 - **Time-sensitive background push.** An ask whose deadline, less the time you need to
-  prepare, falls before your next check-in sends one content-free alert.
+  prepare, falls before you would next see it (your next check-in, or the end of a snooze
+  if later) sends one content-free alert.
 - **Quick actions.** Answer, snooze or dismiss each ask on its own; a one-tap answer gives
   you a few seconds to undo.
 - **Auto-clear.** An ask handled elsewhere leaves Today: the agent withdraws it, or it
@@ -135,7 +136,7 @@ evidence of something only a cab-run agent can do.
 - **Reply delivery ([#2227](https://github.com/chrisbanes/cab/issues/2227)).** cab sends
   the outcome back through the source's reply route from a durable queue, and shows a
   failed reply on the card.
-- **Delivery policy per source
+- **Delivery policy per credential
   ([#2228](https://github.com/chrisbanes/cab/issues/2228)).** Each credential is Scheduled
   Summary, Time-Sensitive allowed or Muted, with interruptions counted per source.
 - **End the turn after asking

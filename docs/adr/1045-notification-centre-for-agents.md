@@ -25,7 +25,7 @@ itself.
 - **What cab holds.** Check-in windows, when routine asks wait to be seen; time-sensitive
   background push, driven by an ask's deadline and preparation time; quick actions with
   snooze and undo; auto-clear when an ask is handled elsewhere (the asker withdraws it, or it
-  expires); a tap-out link back to the source; and a delivery policy per source.
+  expires); a tap-out link back to the source; and a delivery policy per credential.
   Conversation, review and rich artifacts stay in the source tool.
 - **Broker first.** Agents reach cab through `cab_ask`, `cab-assistant ask` or the API.
   Developers bring their own agents; cab's runtime is not the headline.
@@ -40,7 +40,7 @@ itself.
   passed through as instructions. Polling stays for scripts and quick answers, and agents
   end their turn after asking. ([#2227](https://github.com/chrisbanes/cab/issues/2227),
   [#2229](https://github.com/chrisbanes/cab/issues/2229))
-- **Delivery policy per source.** Each credential is Scheduled Summary, Time-Sensitive
+- **Delivery policy per credential.** Each credential is Scheduled Summary, Time-Sensitive
   allowed or Muted, so coding asks with no real deadline wait for a check-in.
   ([#2228](https://github.com/chrisbanes/cab/issues/2228))
 - **Execution is frozen.** The runtime, watches, findings, created tasks, next steps,
@@ -59,7 +59,7 @@ itself.
 
 ## Consequences
 
-- Typed sources, the reply queue and per-source delivery policy are pilot blockers; until
+- Typed sources, the reply queue and per-credential delivery policy are pilot blockers; until
   they land, an outside agent reads its answer back by polling, as ADR-1044 describes.
 - ADR-1044's other rules stand: asking with a bearer credential, the asker-only read,
   subject threads, idempotence, the outside task and revocation.

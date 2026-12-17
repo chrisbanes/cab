@@ -3,7 +3,8 @@
 cab is a Notification Centre for agents
 ([ADR-1045](docs/adr/1045-notification-centre-for-agents.md)). Agents that run elsewhere ask
 the person through cab; cab decides when to interrupt, offers quick actions, clears an ask
-handled elsewhere and links back to the source. Conversation, review and rich artifacts stay
+handled elsewhere and, once typed sources land
+([#2226](https://github.com/chrisbanes/cab/issues/2226)), links back to the source. Conversation, review and rich artifacts stay
 in the source tool.
 
 cab-assistant can also run agents itself: tasks, agent runs, watches, findings, created
