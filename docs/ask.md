@@ -103,6 +103,13 @@ An MCP agent calls [`cab_next_check_in`](mcp.md#cab_next_check_in) instead.
 
 ## Waiting
 
+An agent should end its turn after asking, not wait. You answer in cab Today, and an agent
+that holds its session open polling `--wait` keeps it running for nothing. cab does not yet
+deliver your answer back to the agent; where the asking app can be replied to, cab is planned
+to resume the agent with the answer. When it is resumed, the agent runs
+`ask --wait --id DECISION_ID` once to read the answer. `--wait` is for scripts and for
+answers expected within the call.
+
 With `--wait`, `ask` reads the decision every 2 seconds until it is no longer open, then
 prints it. A snoozed decision stays open, so waiting continues. `--timeout SECONDS` limits
 the wait; there is no limit by default. While waiting, `ask` retries when the assistant
