@@ -25,10 +25,11 @@ GitHub issues are authoritative for delivery scope, sequencing, native dependenc
 status and slice completion criteria; start from [epic #1799](https://github.com/chrisbanes/cab/issues/1799).
 Keep product contracts, ADRs and evidence in the repo, without a parallel delivery plan.
 
-[ADR-1039](docs/adr/1039-one-agent-per-task-behind-one-inbox.md) changes that scope: one
-agent per task, the Inbox as the home page for any kind of work, and no delegation, routing
-or guarded delivery. Until its slices land, the code, specification and design documents
-describe the version it changes. Where they differ, ADR-1039 is the target.
+[ADR-1045](docs/adr/1045-notification-centre-for-agents.md) changes that scope: cab is a
+Notification Centre for agents that run elsewhere, and its own agent execution is frozen
+pending the pilot and removed by default after it. Until its slices land, the code,
+specification and design documents describe the version it changes. Where they differ,
+ADR-1045 is the target.
 
 Delivery includes automated service/runtime/UI integration and bounded live validation
 run by the implementation agent; do not hand incremental testing to the user. Preserve
