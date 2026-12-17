@@ -976,10 +976,23 @@ test("an open decision's action bar stays in view past tall evidence, and each o
       ).snoozedUntil !== null,
   );
 
-  // On a phone the nav scrolls away with the page, so the bar holds at the top there too.
+  // On a phone the bar sticks to the viewport's bottom, in thumb reach.
   await page.setViewportSize({ width: 390, height: 600 });
   const other = page.locator(`#decision-${dismissed}`);
   await barInViewPastEvidence(page, other);
+  await other.getByRole("heading").scrollIntoViewIfNeeded();
+  const phoneBar = await other.locator(".decision-actions").boundingBox();
+  assert.ok(phoneBar);
+  assert.ok(
+    Math.abs(phoneBar.y + phoneBar.height - 600) < 1,
+    "bar at the bottom",
+  );
+  // Scrolled to the card's end, its last option clears the bar.
+  await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+  const last = await other.getByLabel("Drop it").boundingBox();
+  const endBar = await other.locator(".decision-actions").boundingBox();
+  assert.ok(last && endBar);
+  assert.ok(last.y + last.height <= endBar.y, "last option above the bar");
   await other.getByRole("button", { name: "Dismiss" }).click();
   await other.waitFor({ state: "detached" });
   assert.notEqual(
@@ -992,7 +1005,7 @@ test("an open decision's action bar stays in view past tall evidence, and each o
   );
   assert.deepEqual(sent, []);
 
-  // In the thread view the bar holds too: at the document's top on a phone, where the page
+  // In the thread view the bar holds too: at the viewport's bottom on a phone, where the page
   // scrolls, and at the reading pane's top on a wide screen.
   await page.getByRole("link", { name: "Threads" }).click();
   await page.getByRole("link", { name: "Plan the trip" }).click();
@@ -1001,6 +1014,8 @@ test("an open decision's action bar stays in view past tall evidence, and each o
   await barInViewPastEvidence(page, inThread);
   await page.setViewportSize({ width: 1366, height: 480 });
   await barInViewPastEvidence(page, inThread);
+  const wideBar = await inThread.locator(".decision-actions").boundingBox();
+  assert.ok(wideBar && wideBar.y < 100, "wide bar stays at the top");
 });
 
 test("keys 1 to 9 answer a lone single-choice decision with that option after the undo window", async (t, browser) => {
@@ -1359,7 +1374,7 @@ function threadReads(page: Page, threadId: string) {
 
 for (const { name, width } of [
   { name: "a side drawer", width: 1366 },
-  { name: "the card's own disclosure on a narrow screen", width: 700 },
+  { name: "a bottom sheet on a narrow screen", width: 700 },
 ])
   test(`Peek thread shows the thread in ${name}, read only when opened, and closing it returns focus to its card with the draft and scroll kept`, async (t, browser) => {
     const { f, page } = await signedInPage(t, browser);
@@ -1387,7 +1402,19 @@ for (const { name, width } of [
     assert.match(page.url(), /\/today$/);
     assert.equal(
       await peek.evaluate((e) => getComputedStyle(e).position),
-      width > 720 ? "fixed" : "static",
+      "fixed",
+    );
+    if (width <= 720) {
+      const sheet = await peek.boundingBox();
+      assert.ok(sheet);
+      assert.ok(
+        Math.abs(sheet.y + sheet.height - 600) < 1,
+        "sheet at the bottom",
+      );
+    }
+    assert.equal(
+      await page.locator(".thread-peek-backdrop").isVisible(),
+      width <= 720,
     );
     assert.equal(
       await peek
@@ -1431,6 +1458,49 @@ for (const { name, width } of [
     await peek.waitFor({ state: "detached" });
     assert.equal(await focusedId(page), `decision-${train}`);
   });
+
+test("on a phone the peek is a bottom sheet that Close, a backdrop tap and Escape dismiss, and Discuss in thread hands over to the composer", async (t, browser) => {
+  const { f, page } = await signedInPage(t, browser);
+  const [, train] = await askedThree(f, page);
+  assert.ok(train);
+  await page.setViewportSize({ width: 390, height: 700 });
+  await page.getByRole("link", { name: "Today" }).click();
+  const card = page.locator(`#decision-${train}`);
+  await card.getByLabel("Answer").waitFor();
+  const peek = card.getByRole("region", { name: "Plan the trip" });
+  const open = async () => {
+    await card.getByRole("button", { name: "Peek thread" }).click();
+    await peek.getByText("Three choices before I book.").waitFor();
+  };
+  const closed = async () => {
+    await peek.waitFor({ state: "detached" });
+    assert.equal(await focusedId(page), `decision-${train}`);
+  };
+
+  await open();
+  await peek.getByRole("button", { name: "Close" }).click();
+  await closed();
+
+  await open();
+  await page.mouse.click(195, 5);
+  await closed();
+
+  await open();
+  await page.keyboard.press("Escape");
+  await closed();
+
+  await open();
+  await peek.getByRole("button", { name: "Discuss in thread" }).click();
+  await peek.waitFor({ state: "detached" });
+  await until(
+    async () => (await focusedId(page)) === `decision-${train}-discuss-message`,
+  );
+
+  await page.setViewportSize({ width: 1366, height: 700 });
+  await card.getByRole("button", { name: "Peek thread" }).click();
+  await peek.waitFor();
+  assert.equal(await page.locator(".thread-peek-backdrop").isVisible(), false);
+});
 
 test("Escape during an answer's undo window cancels the answer before it closes the peek", async (t, browser) => {
   const { f, page } = await signedInPage(t, browser);
