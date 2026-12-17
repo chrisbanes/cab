@@ -37,8 +37,8 @@ Summary** never push-alerts: its asks wait in Today for your next check-in. **Mu
 alerts either. Under every setting the asks still show in Today. Switching a credential back
 to Time-Sensitive allowed alerts an ask of it that is still open and at risk. Each row also
 counts that credential's interruptions: the decisions it asked that sent an alert, how many
-of those were answered, dismissed or snoozed, and a signal-to-noise figure of answered to
-alerted.
+of those were answered, dismissed or snoozed (these overlap: an ask snoozed and then
+answered counts in both), and a signal-to-noise figure of answered to alerted.
 
 `ask` reads it from `CAB_ASSISTANT_TOKEN`, or from the first line of `--token-file FILE`,
 which wins when both are set. There is no option that takes the credential itself, because

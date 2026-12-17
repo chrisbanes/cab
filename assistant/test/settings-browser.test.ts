@@ -160,8 +160,17 @@ test("a credential's delivery changes from its row in Settings and stays chosen 
   await row.getByText("No interruptions yet.", { exact: true }).waitFor();
   const delivery = row.getByLabel("Delivery for T3");
   assert.equal(await delivery.inputValue(), "time-sensitive");
+  await delivery.focus();
   await delivery.selectOption({ label: "Muted" });
   await until(() => f.service.credentials.list()[0]?.delivery === "muted");
+  // Saved and read back, the select keeps focus for the next change.
+  await until(
+    async () => (await delivery.getAttribute("aria-busy")) === "false",
+  );
+  assert.equal(
+    await delivery.evaluate((el) => el === document.activeElement),
+    true,
+  );
   await page.reload();
   assert.equal(await row.getByLabel("Delivery for T3").inputValue(), "muted");
 });

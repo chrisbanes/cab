@@ -362,6 +362,8 @@ export class AssistantService {
     });
     if (!credential) throw new ApiError(404, "not-found");
     if (credential.state !== "active") throw new ApiError(409, "conflict");
+    // Switching back to Time-Sensitive alerts a still-open risk now, not at the next tick.
+    void this.attention.evaluate();
     return { apiVersion: assistantApiVersion, credential };
   }
 

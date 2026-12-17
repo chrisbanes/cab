@@ -399,7 +399,6 @@ function ConnectedAgents({
                 )}
                 {credential.state === "active" && (
                   <CredentialDelivery
-                    key={credential.delivery}
                     client={client}
                     session={session}
                     credential={credential}
@@ -540,12 +539,14 @@ function CredentialDelivery({
   onSaved: () => Promise<void>;
 }) {
   const id = useId();
-  const [delivery, setDelivery] = useState(credential.delivery);
-  const [busy, setBusy] = useState(false);
+  // The choice being saved; otherwise the select shows what was last read back.
+  const [pending, setPending] = useState<
+    AssistantCredential["delivery"] | null
+  >(null);
   const [notice, setNotice] = useState<string | null>(null);
   const save = async (next: AssistantCredential["delivery"]) => {
-    setDelivery(next);
-    setBusy(true);
+    if (pending !== null) return;
+    setPending(next);
     setNotice(null);
     try {
       await client.setCredentialDelivery(
@@ -553,15 +554,14 @@ function CredentialDelivery({
         next,
         session.csrfToken,
       );
-      await onSaved();
     } catch (error) {
       const code = codeOf(error);
-      // Back to what is saved, so the control never shows an unsaved choice.
-      setDelivery(credential.delivery);
       if (code !== "unauthenticated")
         setNotice(credentialDeliveryRefusal(code));
     } finally {
-      setBusy(false);
+      // Read back either way: a lost response may have saved, and a refusal may mean it's revoked.
+      await onSaved();
+      setPending(null);
     }
   };
   return (
@@ -571,8 +571,9 @@ function CredentialDelivery({
         <select
           id={id}
           data-slot="native-select"
-          value={delivery}
-          disabled={busy}
+          value={pending ?? credential.delivery}
+          // Not disabled, so the select keeps focus while it saves.
+          aria-busy={pending !== null}
           onChange={(event) =>
             void save(event.target.value as AssistantCredential["delivery"])
           }
