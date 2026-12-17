@@ -301,6 +301,29 @@ test("settings and credentials serve a signed-in browser only, with its Origin a
   assert.equal(await s.raw(), before);
 });
 
+test("sources.t3.webUrl must be an https origin, kept without a trailing slash", () => {
+  const webUrl = (value: string) =>
+    configSchema.safeParse({ sources: { t3: { webUrl: value } } }).data?.sources
+      ?.t3?.webUrl;
+  assert.equal(
+    webUrl("https://t3.example.ts.net"),
+    "https://t3.example.ts.net",
+  );
+  assert.equal(
+    webUrl("https://t3.example.ts.net/"),
+    "https://t3.example.ts.net",
+  );
+  for (const value of [
+    "http://t3.example.ts.net",
+    "https://t3.example.ts.net/app",
+    "https://t3.example.ts.net/?x=1",
+    "https://t3.example.ts.net/?",
+    "https://t3.example.ts.net/#top",
+    "https://user:pass@t3.example.ts.net",
+  ])
+    assert.equal(webUrl(value), undefined, value);
+});
+
 test("the shared config writer replaces a file atomically as mode 0600", async (t) => {
   const f = await createFixture(t);
   const file = join(f.dataDir, "written.json");

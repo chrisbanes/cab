@@ -1448,8 +1448,7 @@ function SourceOpen({ decision }: { decision: AssistantDecision }) {
         <a
           href={link.href}
           aria-label={`Open in ${link.name}`}
-          // An app link opens the app; a web address opens beside cab.
-          {...(/^https?:/.test(link.href)
+          {...(link.newTab
             ? { target: "_blank", rel: "noopener noreferrer" }
             : {})}
         >

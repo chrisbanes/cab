@@ -116,27 +116,37 @@ export function loopback(url: URL): boolean {
   return ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname);
 }
 
-/** An `https:` URL, or a loopback `http:` one when `loopbackHttp` allows it. */
-const secureUrl = (loopbackHttp: boolean) =>
-  wellFormed.max(2048).refine(
-    (value) => {
-      if (!URL.canParse(value)) return false;
-      const url = new URL(value);
-      return (
-        url.protocol === "https:" ||
-        (loopbackHttp && url.protocol === "http:" && loopback(url))
-      );
-    },
-    loopbackHttp
-      ? "must be an https: URL, or http: on loopback"
-      : "must be an https: URL",
-  );
+/**
+ * An `https:` URL, or a loopback `http:` one when `loopbackHttp` allows it, as its absolute
+ * `href`: a form such as `https:host/path` would otherwise resolve against cab's own origin.
+ */
+export const secureUrl = (loopbackHttp: boolean) =>
+  wellFormed
+    .max(2048)
+    .refine(
+      (value) => {
+        if (!URL.canParse(value)) return false;
+        const url = new URL(value);
+        return (
+          url.protocol === "https:" ||
+          (loopbackHttp && url.protocol === "http:" && loopback(url))
+        );
+      },
+      loopbackHttp
+        ? "must be an https: URL, or http: on loopback"
+        : "must be an https: URL",
+    )
+    .transform((value) => new URL(value).href);
 
 /** The apps an outside ask can name as its source; each credential lists those it may name. */
 export const outsideAppSchema = z.enum(["t3", "github", "web"]);
 export type OutsideApp = z.infer<typeof outsideAppSchema>;
 // T3 ids are UUIDs or prefixed keys such as `mcp:launch:<hex>`, some holding `%3A` themselves.
-const t3Id = z.string().regex(/^[A-Za-z0-9._:%-]{1,256}$/);
+// `.` and `..` would walk the web link's path instead of naming a thread.
+const t3Id = z
+  .string()
+  .regex(/^[A-Za-z0-9._:%-]{1,256}$/)
+  .refine((id) => id !== "." && id !== "..", "must name a thread");
 /** Where an outside ask came from: the app and what cab needs to open it (and later reply). */
 export const outsideSourceSchema = z.discriminatedUnion("app", [
   z

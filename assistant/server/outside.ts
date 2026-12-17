@@ -190,8 +190,9 @@ export function shownSource(
     links: {
       // The app link carries the ids as T3 writes them; its web router decodes each path segment.
       app: `t3-thread://v2/${env}/${thread}`,
+      // `t3WebUrl` is an origin, as config.json's schema leaves it.
       web: t3WebUrl
-        ? `${t3WebUrl.replace(/\/+$/, "")}/${encodeURIComponent(env)}/${encodeURIComponent(thread)}`
+        ? `${t3WebUrl}/${encodeURIComponent(env)}/${encodeURIComponent(thread)}`
         : null,
     },
   };

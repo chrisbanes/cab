@@ -2226,8 +2226,16 @@ export class Assistant {
     } catch {
       return undefined;
     }
-    return intact(sourceStrings(source), excluded)
-      ? shownSource(source, this.options.t3WebUrl?.())
+    const shown = shownSource(source, this.options.t3WebUrl?.());
+    // The links too: the T3 one holds the configured origin.
+    return intact(
+      [
+        ...sourceStrings(source),
+        ...[shown.links.app, shown.links.web].filter((link) => link !== null),
+      ],
+      excluded,
+    )
+      ? shown
       : undefined;
   }
 }

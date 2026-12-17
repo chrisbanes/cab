@@ -386,7 +386,7 @@ function ConnectedAgents({
                     client={client}
                     session={session}
                     credential={credential}
-                    onSaved={() => void refresh()}
+                    onSaved={refresh}
                   />
                 )}
                 {credential.state === "active" && (
@@ -464,7 +464,7 @@ function CredentialSources({
   client: AssistantClient;
   session: Session;
   credential: AssistantCredential;
-  onSaved: () => void;
+  onSaved: () => Promise<void>;
 }) {
   const [apps, setApps] = useState<OutsideApp[]>(credential.apps);
   const [busy, setBusy] = useState(false);
@@ -476,12 +476,14 @@ function CredentialSources({
     setNotice(null);
     try {
       await client.setCredentialApps(credential.id, apps, session.csrfToken);
+      // Held disabled until the saved apps are read back, so no edit is lost to it.
+      await onSaved();
     } catch (error) {
       const code = codeOf(error);
+      // The boxes stay as checked, to correct and save again.
       if (code !== "unauthenticated") setNotice(credentialAppsRefusal(code));
     } finally {
       setBusy(false);
-      onSaved();
     }
   };
   return (

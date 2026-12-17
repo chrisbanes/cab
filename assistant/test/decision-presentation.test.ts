@@ -227,11 +227,13 @@ test("a source opens by its app link off iOS and its web address on iOS, or says
   assert.deepEqual(sourceLink(t3(null), false), {
     name: "T3 Code",
     href: "t3-thread://v2/env/thread",
+    newTab: false,
     note: null,
   });
   assert.deepEqual(sourceLink(t3(null), true), {
     name: "T3 Code",
     href: null,
+    newTab: false,
     note: "No link back to T3 Code on this device",
   });
   assert.equal(
@@ -250,6 +252,17 @@ test("a source opens by its app link off iOS and its web address on iOS, or says
       "https://github.com/o/r/pull/1",
     );
   assert.equal(sourceLink({}, false), null);
+  // A web address opens beside cab whatever its scheme's case.
+  for (const web of [
+    "https://example.com/a",
+    "HTTPS://example.com/a",
+    "http://127.0.0.1/a",
+  ])
+    assert.equal(
+      sourceLink({ source: { app: "web", links: { app: null, web } } }, false)
+        ?.newTab,
+      true,
+    );
 });
 
 test("only a lone single-choice question with one recommended option has a recommended answer", () => {

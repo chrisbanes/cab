@@ -787,6 +787,88 @@ test("a source URL must be https, or loopback http for a web source, and hold no
     );
 });
 
+test("a source URL is stored and linked as its absolute address", async (t) => {
+  const { fixture, web } = await started(t);
+  const bot = agent(fixture, web.origin, "Bot", "read-write", [
+    "github",
+    "web",
+  ]);
+  // Taken as is, `https:github.com/...` would resolve against cab's own origin.
+  const github = await asked(bot, {
+    question: "Approve the PR?",
+    source: { app: "github", url: "https:github.com/o/r/pull/1" },
+  });
+  assert.equal(github.source?.links.web, "https://github.com/o/r/pull/1");
+  await asked(bot, {
+    question: "Pick one?",
+    source: {
+      app: "web",
+      url: "HTTPS://Example.com/page",
+      replyWebhook: "https:hooks.example.com/reply",
+    },
+  });
+  const stored = fixture.db
+    .prepare("SELECT source FROM outside_tasks WHERE source LIKE '%web%'")
+    .get() as { source: string };
+  assert.deepEqual(JSON.parse(stored.source), {
+    app: "web",
+    url: "https://example.com/page",
+    replyWebhook: "https://hooks.example.com/reply",
+  });
+});
+
+test("a T3 source is left out of reads once its web link holds a secret", async (t) => {
+  const { fixture, web } = await started(t);
+  const bot = agent(fixture, web.origin, "T3", "read-write", ["t3"]);
+  await fixture.configure({
+    agent: { runtime: "claude" },
+    sources: { t3: { webUrl: "https://t3-private.example.ts.net" } },
+  });
+  const decision = await asked(bot, {
+    question: "Merge it?",
+    source: { app: "t3", environmentId: "env", threadId: "thread" },
+  });
+  const read = async () =>
+    assistantDecisionResponseSchema.parse(
+      await (await bot.get(`${api}/decisions/${decision.id}`)).json(),
+    ).decision.source;
+  assert.equal(
+    (await read())?.links.web,
+    "https://t3-private.example.ts.net/env/thread",
+  );
+  await fixture.secret("t3-private.example.ts.net");
+  assert.equal(await read(), undefined);
+});
+
+test("a T3 source naming . or .. as an id is refused and stores nothing", async (t) => {
+  const { fixture, web } = await started(t);
+  const bot = agent(fixture, web.origin, "T3", "read-write", ["t3"]);
+  for (const [environmentId, threadId] of [
+    [".", "thread"],
+    ["env", ".."],
+  ]) {
+    const response = await bot.post(`${api}/decisions`, {
+      commandId: randomUUID(),
+      question: "Merge it?",
+      source: { app: "t3", environmentId, threadId },
+    });
+    assert.equal(response.status, 400, `${environmentId}/${threadId}`);
+  }
+  assert.equal(
+    fixture.db.prepare("SELECT COUNT(*) AS n FROM questions").get()!.n,
+    0,
+  );
+  assert.equal(
+    (
+      await asked(bot, {
+        question: "Merge it?",
+        source: { app: "t3", environmentId: "env", threadId: "..thread" },
+      })
+    ).source?.links.app,
+    "t3-thread://v2/env/..thread",
+  );
+});
+
 const hour = 60 * 60_000;
 const iso = (at: number) => new Date(at).toISOString();
 

@@ -23,6 +23,7 @@ import {
   checkInsSchema,
   type CheckIns,
   credentialAppsUpdateSchema,
+  secureUrl,
   vapidSubjectSchema,
 } from "./contracts.js";
 import { mcpSetup } from "./mcp-setup.js";
@@ -90,9 +91,12 @@ export const configSchema = z
       .object({
         t3: z
           .object({
-            webUrl: z
-              .url({ protocol: /^https$/ })
-              .max(2048)
+            webUrl: secureUrl(false)
+              .refine((href) => {
+                const url = new URL(href);
+                return href === `${url.origin}/`;
+              }, "must be an https: origin, with no path, query, fragment or credentials")
+              .transform((href) => new URL(href).origin)
               .optional(),
           })
           .strict()
