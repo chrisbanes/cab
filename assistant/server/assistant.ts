@@ -153,6 +153,8 @@ interface QuestionRow {
   preparationMs: number;
   /** From when it reads withdrawn, unless settled first; null when it never expires. */
   expiresAt: number | null;
+  /** When the operator stopped its task; null when it was never stopped. */
+  stoppedAt: number | null;
   /** Why its outside asker withdrew it, as given. */
   withdrawReason: string | null;
   /** What the agent checked, as stored JSON; null when it gave none. */
@@ -171,11 +173,11 @@ interface QuestionRow {
 const questionSelect = `SELECT q.id, t.threadId, q.taskId, t.state AS taskState, q.kind, q.prompt,
     q.form, q.request, q.withheld, q.status, q.answers, q.revision, q.createdAt, q.answeredAt,
     q.dismissedAt, q.cancelledAt, q.snoozedUntil, th.snoozedUntil AS threadSnoozedUntil,
-    q.deadline, q.preparationMs, q.expiresAt, q.withdrawReason, q.evidence, ot.credentialId AS outsideCredentialId, cr.name AS outsideName, ot.source AS outsideSource,
+    q.deadline, q.preparationMs, q.expiresAt, ts.stoppedAt, q.withdrawReason, q.evidence, ot.credentialId AS outsideCredentialId, cr.name AS outsideName, ot.source AS outsideSource,
     rp.outcome AS replyOutcome, rp.status AS replyStatus, rp.failure AS replyFailure
   FROM questions q JOIN tasks t ON t.id = q.taskId JOIN threads th ON th.id = t.threadId
   LEFT JOIN outside_tasks ot ON ot.taskId = q.taskId LEFT JOIN credentials cr ON cr.id = ot.credentialId
-  LEFT JOIN replies rp ON rp.decisionId = q.id`;
+  LEFT JOIN replies rp ON rp.decisionId = q.id LEFT JOIN task_stops ts ON ts.taskId = q.taskId`;
 
 /** The clock and check interval decisions are read against. */
 interface Clock {
@@ -2333,8 +2335,8 @@ function decision(
         : status === "dismissed"
           ? row.dismissedAt
           : status === "withdrawn"
-            ? // An explicit withdrawal, else its expiry once passed.
-              (row.cancelledAt ?? (expired(row, now) ? row.expiresAt : null))
+            ? // An explicit withdrawal, else its expiry once it lapsed.
+              (row.cancelledAt ?? (lapsed(row, now) ? row.expiresAt : null))
             : null,
     snoozedUntil: snoozing(row.snoozedUntil, now) ? row.snoozedUntil : null,
     deadline: row.deadline,
@@ -2486,6 +2488,14 @@ function decisionStatus(
 /** Whether an open question's expiry has passed at `now`; nothing is written when it does. */
 const expired = (row: Pick<QuestionRow, "expiresAt">, now: number) =>
   row.expiresAt !== null && row.expiresAt <= now;
+
+/** Whether an open question expired at `now` before its task was stopped, which withdrew it first. */
+const lapsed = (
+  row: Pick<QuestionRow, "expiresAt" | "stoppedAt">,
+  now: number,
+) =>
+  expired(row, now) &&
+  (row.stoppedAt === null || row.stoppedAt >= row.expiresAt!);
 
 /** SQL true while an open question has not expired at the bound `now`. */
 const unexpired = "(expiresAt IS NULL OR expiresAt > ?)";
