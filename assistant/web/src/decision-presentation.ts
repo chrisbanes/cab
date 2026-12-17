@@ -94,6 +94,33 @@ export function outsideNote(
     : null;
 }
 
+/** Each source app as a card names it. */
+export const sourceAppLabels = {
+  t3: "T3 Code",
+  github: "GitHub",
+  web: "Web",
+} as const;
+
+/**
+ * Where a decision's Open link goes on this device: an iPhone or iPad opens the https address,
+ * anything else the app link first. Null with the plain reason when nothing opens here, and
+ * null outright for a decision with no source.
+ */
+export function sourceLink(
+  decision: Pick<AssistantDecision, "source">,
+  ios: boolean,
+): { name: string; href: string | null; note: string | null } | null {
+  const source = decision.source;
+  if (!source) return null;
+  const name = sourceAppLabels[source.app];
+  const href = ios ? source.links.web : (source.links.app ?? source.links.web);
+  return {
+    name,
+    href,
+    note: href ? null : `No link back to ${name} on this device`,
+  };
+}
+
 /**
  * What a finding's decision says about the decision it replaces: the earlier answer with the day
  * it was recorded, when that answer can be shown; otherwise only that it replaces one. Null when

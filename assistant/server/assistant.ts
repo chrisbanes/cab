@@ -38,7 +38,10 @@ import {
   assistantThreadResponseSchema,
   assistantThreadStartSchema,
   assistantTodayResponseSchema,
+  type OutsideSource,
+  outsideSourceSchema,
 } from "./contracts.js";
+import { CredentialStore } from "./credentials.js";
 import {
   atRisk,
   defaultCheckIntervalMinutes,
@@ -62,6 +65,8 @@ import {
   insertOutsideDecision,
   outsideQuestion,
   outsideThread,
+  shownSource,
+  sourceStrings,
 } from "./outside.js";
 import {
   type Evidence,
@@ -100,6 +105,8 @@ export class ApiError extends Error {
   constructor(
     readonly status: number,
     readonly code: ApiErrorCode,
+    /** Says why, in place of the code's standard message; never holds a secret. */
+    readonly detail?: string,
   ) {
     super(code);
   }
@@ -151,12 +158,14 @@ interface QuestionRow {
   /** The credential an agent outside cab asked it with, and that credential's name. */
   outsideCredentialId: string | null;
   outsideName: string | null;
+  /** The source an outside asker named, as stored JSON; null when none. */
+  outsideSource: string | null;
 }
 
 const questionSelect = `SELECT q.id, t.threadId, q.taskId, t.state AS taskState, q.kind, q.prompt,
     q.form, q.request, q.withheld, q.status, q.answers, q.revision, q.createdAt, q.answeredAt,
     q.dismissedAt, q.cancelledAt, q.snoozedUntil, th.snoozedUntil AS threadSnoozedUntil,
-    q.deadline, q.preparationMs, q.expiresAt, q.withdrawReason, q.evidence, ot.credentialId AS outsideCredentialId, cr.name AS outsideName
+    q.deadline, q.preparationMs, q.expiresAt, q.withdrawReason, q.evidence, ot.credentialId AS outsideCredentialId, cr.name AS outsideName, ot.source AS outsideSource
   FROM questions q JOIN tasks t ON t.id = q.taskId JOIN threads th ON th.id = t.threadId
   LEFT JOIN outside_tasks ot ON ot.taskId = q.taskId LEFT JOIN credentials cr ON cr.id = ot.credentialId`;
 
@@ -175,6 +184,8 @@ export interface AssistantOptions {
   nextCheckIn?: (now: number) => number | null;
   /** `config.json`'s `attention.vapidSubject`; browsers cannot subscribe while undefined. */
   vapidSubject?: () => string | undefined;
+  /** `config.json`'s `sources.t3.webUrl`: the https origin T3 serves its threads at, if any. */
+  t3WebUrl?: () => string | undefined;
   /** A snooze or push subscription changed: attention needs evaluating. */
   attentionChanged?: () => void;
   /** A decision was dismissed, or its dismissal replayed: its task may have no work left to settle. */
@@ -197,6 +208,8 @@ interface Shown {
   evidence: Evidence;
   /** Its outside asker's withdrawal reason when it can be shown safely, else null. */
   withdrawReason: string | null;
+  /** The source its outside asker named, when it can be shown safely. */
+  outsideSource?: AssistantDecision["source"];
 }
 
 /** What a decision command's receipt records: its decision and the question revision it applied to. */
@@ -1714,11 +1727,23 @@ export class Assistant {
       authorized,
       () => {
         if (!excluded) throw new ApiError(503, "unavailable");
+        // Read after a replay returns, so apps narrowed since never refuse a recorded ask's replay.
+        const app = request.source?.app;
+        if (
+          app &&
+          !new CredentialStore(this.db).apps(credentialId).includes(app)
+        )
+          throw new ApiError(
+            403,
+            "source-not-allowed",
+            `This credential may not name ${app} as a source. Let it name ${app} in cab's Settings › Connected agents.`,
+          );
         if (
           !intact(
             [
               ...question.strings,
               ...(request.subject ? [request.subject] : []),
+              ...sourceStrings(request.source),
             ],
             excluded,
           )
@@ -1752,6 +1777,7 @@ export class Assistant {
             threadId,
             credentialId,
             subject: request.subject,
+            source: request.source,
             title: taskTitle(question.headline),
             question,
             deadline: request.deadline,
@@ -2133,12 +2159,14 @@ export class Assistant {
       row.withdrawReason !== null && intact([row.withdrawReason], excluded)
         ? row.withdrawReason
         : null;
+    const source = this.shownSource(row, excluded);
     const withheld = {
       source: row.kind,
       form: null,
       answers: null,
       evidence: [],
       withdrawReason,
+      ...(source ? { outsideSource: source } : {}),
     };
     // It held a secret when it was captured, whatever the exclusions are now.
     if (row.withheld) return withheld;
@@ -2175,8 +2203,32 @@ export class Assistant {
       [...asked, ...evidenceStrings(evidence), ...answerStrings(answers)],
       excluded,
     )
-      ? { source: row.kind, form, answers, evidence, withdrawReason }
+      ? {
+          source: row.kind,
+          form,
+          answers,
+          evidence,
+          withdrawReason,
+          ...(source ? { outsideSource: source } : {}),
+        }
       : withheld;
+  }
+
+  /** The source an outside asker named, when it is readable and can be shown safely. */
+  private shownSource(
+    row: QuestionRow,
+    excluded: readonly string[] | undefined,
+  ): AssistantDecision["source"] {
+    if (row.outsideSource === null) return undefined;
+    let source: OutsideSource;
+    try {
+      source = outsideSourceSchema.parse(JSON.parse(row.outsideSource));
+    } catch {
+      return undefined;
+    }
+    return intact(sourceStrings(source), excluded)
+      ? shownSource(source, this.options.t3WebUrl?.())
+      : undefined;
   }
 }
 
@@ -2229,6 +2281,7 @@ function decision(
           },
         }
       : {}),
+    ...(shown.outsideSource ? { source: shown.outsideSource } : {}),
   };
 }
 

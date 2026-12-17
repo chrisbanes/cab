@@ -25,6 +25,7 @@ async function started(t: TestContext) {
   const { token } = fixture.service.credentials.issue({
     name: "Build bot",
     scope: "read-write",
+    apps: ["t3", "web"],
   });
   /**
    * Runs `cab-assistant ask` against the web server. Every run's output is checked for the
@@ -257,6 +258,46 @@ test("ask forwards --fact, --source and --evidence in command-line order", async
     { kind: "source", label: "Run", url: "https://example.com/run/1" },
     { kind: "fact", label: "Tests", value: "412 passed", status: "ok" },
   ]);
+});
+
+test("ask --from names the source, refusing a malformed one with 2 and one its credential does not list with 1", async (t) => {
+  const { ask } = await started(t);
+  const t3 = await ask(["Merge it?", "--from", "t3:env-1/thread_2"]);
+  assert.equal(t3.code, 0, t3.stderr);
+  assert.deepEqual(decisionOf(t3.stdout).source, {
+    app: "t3",
+    links: { app: "t3-thread://v2/env-1/thread_2", web: null },
+  });
+  const site = await ask([
+    "Pick one?",
+    "--from",
+    "web:https://example.com/page",
+    "--reply-webhook",
+    "https://example.com/hook",
+  ]);
+  assert.equal(site.code, 0, site.stderr);
+  assert.equal(
+    decisionOf(site.stdout).source?.links.web,
+    "https://example.com/page",
+  );
+  for (const args of [
+    ["--from", "t3:env-only"],
+    ["--from", "slack:https://example.com"],
+    ["--from", "web:http://example.com/page"],
+    ["--from", "t3:env/thread", "--reply-webhook", "https://example.com/hook"],
+    ["--reply-webhook", "https://example.com/hook"],
+  ]) {
+    const result = await ask(["Merge it?", ...args]);
+    assert.equal(result.code, 2, `${args.join(" ")}: ${result.stderr}`);
+    assert.equal(result.stdout, "");
+  }
+  const github = await ask([
+    "Approve it?",
+    "--from",
+    "github:https://github.com/o/r/pull/1",
+  ]);
+  assert.equal(github.code, 1);
+  assert.match(github.stderr, /may not name github as a source/);
 });
 
 test("ask refuses bad evidence with 2, naming the problem, before any request", async (t) => {

@@ -10,6 +10,8 @@ import {
   assistantApiPrefix,
   assistantDecisionListResponseSchema,
   assistantDecisionResponseSchema,
+  loopback,
+  type OutsideSource,
 } from "./contracts.js";
 import type { Evidence } from "./questions.js";
 
@@ -56,11 +58,7 @@ export const usableToken = (token: string) => /^[\x21-\x7e]+$/.test(token);
  * readable on the way, so it is refused unless it is loopback.
  */
 export function insecureOriginError(url: URL): string | undefined {
-  if (
-    url.protocol !== "http:" ||
-    ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname)
-  )
-    return undefined;
+  if (url.protocol !== "http:" || loopback(url)) return undefined;
   return `${url.origin} is plain http, which would send the credential unencrypted: use an https:// address, such as one from tailscale serve`;
 }
 
@@ -314,6 +312,8 @@ export interface OutsideAsk {
   commandId?: string | undefined;
   /** What the agent checked: facts and sources, shown with the decision. */
   evidence?: Evidence | undefined;
+  /** The app and place it was asked from; its credential must allow the app. */
+  source?: OutsideSource | undefined;
 }
 
 /**
@@ -333,6 +333,7 @@ export function outsideAsk(
     ...(ask.threadId === undefined ? {} : { threadId: ask.threadId }),
     ...(ask.subject === undefined ? {} : { subject: ask.subject }),
     ...(ask.evidence === undefined ? {} : { evidence: ask.evidence }),
+    ...(ask.source === undefined ? {} : { source: ask.source }),
   };
   if (!ask.options?.length) {
     if (ask.recommended !== undefined) return "recommended needs options";

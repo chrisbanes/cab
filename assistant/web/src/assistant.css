@@ -220,6 +220,12 @@
   margin: 0;
 }
 
+.decision-source {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-4);
+}
+
 .decision-form,
 .decision-field {
   display: grid;

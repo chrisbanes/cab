@@ -11,6 +11,7 @@ cab-assistant ask QUESTION [--context TEXT] [--option "LABEL=WHAT CHOOSING IT CA
                   [--fact "LABEL=VALUE"]... [--source "LABEL=URL"]... [--evidence JSON]...
                   [--recommended LABEL] [--deadline ISO] [--preparation-minutes N]
                   [--subject TEXT] [--thread ID] [--command-id UUID]
+                  [--from t3:ENV/THREAD|github:URL|web:URL [--reply-webhook URL]]
                   [--wait [--timeout SECONDS]] [--url URL] [--token-file FILE]
 cab-assistant ask --wait --id DECISION_ID [--timeout SECONDS] [--url URL] [--token-file FILE]
 ```
@@ -22,6 +23,12 @@ Issue a `read-write` credential for the asker:
 ```sh
 cab-assistant credential issue --name "Build bot" --scope read-write
 ```
+
+To let its asks name a [source](#the-source), list each app it may name with `--app`
+(repeatable: `t3`, `github`, `web`), such as `--app t3`. A credential lists none by default,
+including every credential issued before sources existed. Settings › Connected agents shows
+each credential's apps and changes an active one's in place, widening or narrowing them
+without a new token.
 
 `ask` reads it from `CAB_ASSISTANT_TOKEN`, or from the first line of `--token-file FILE`,
 which wins when both are set. There is no option that takes the credential itself, because
@@ -73,6 +80,26 @@ the request.
 The assistant checks everything else. A refusal prints `invalid-input: Review the request
 fields.`, followed by the names of the fields when the request's shape is wrong, such as
 `(deadline)`. A question its headline rules refuse names no field.
+
+## The source
+
+`--from` names where the question was asked, so Today can open it. The credential must list
+its app, or the ask is refused with `source-not-allowed`, naming the app and the fix:
+`This credential may not name t3 as a source. Let it name t3 in cab's Settings › Connected agents.` Without
+`--from` the decision has no source.
+
+- `--from t3:ENVIRONMENT/THREAD`: a T3 Code thread, by its environment and thread ids as T3 writes
+  them (letters, digits, `.`, `_`, `:`, `%` and `-`). The card opens it in the T3 app (`t3-thread://v2/ENV/THREAD`) on a Mac.
+  On an iPhone or iPad it opens T3's web address for the thread when `config.json` sets
+  `sources.t3.webUrl` (the `https://` origin T3 serves, such as its `tailscale serve`
+  address); otherwise the card says there is no link back to T3 Code on that device.
+- `--from github:URL`: an `https://` GitHub address, opened as is on every device.
+- `--from web:URL`: any `https://` page, or `http://` on loopback (`127.0.0.1`, `localhost`,
+  `[::1]`). `--reply-webhook URL` (same rule) is stored with it for reply delivery, which is
+  not built yet; it is never shown or returned.
+
+A malformed `--from` or `--reply-webhook` is a usage error before any request. The assistant
+refuses a secret in a source as it does in the question.
 
 ## Output
 

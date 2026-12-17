@@ -22,6 +22,7 @@ import {
   assistantCheckInUpdateSchema,
   checkInsSchema,
   type CheckIns,
+  credentialAppsUpdateSchema,
   vapidSubjectSchema,
 } from "./contracts.js";
 import { mcpSetup } from "./mcp-setup.js";
@@ -51,6 +52,8 @@ import { Watches } from "./watches.js";
  * subscribe; an invalid one stops the service starting.
  * `network.allowedDomains` are the hosts a run may reach; none when empty or missing.
  * `readOnlyDirectories` are further directories every run may read in place, never change.
+ * `sources.t3.webUrl` is the https origin T3 serves its threads at, such as its `tailscale serve`
+ * address: a T3-sourced decision links there on an iPhone. Without it, only the T3 app link.
  */
 export const configSchema = z
   .object({
@@ -80,6 +83,20 @@ export const configSchema = z
     network: z
       .object({
         allowedDomains: allowedDomainsSchema.optional(),
+      })
+      .strict()
+      .optional(),
+    sources: z
+      .object({
+        t3: z
+          .object({
+            webUrl: z
+              .url({ protocol: /^https$/ })
+              .max(2048)
+              .optional(),
+          })
+          .strict()
+          .optional(),
       })
       .strict()
       .optional(),
@@ -170,6 +187,7 @@ export class AssistantService {
       nextCheckIn: configuredCheckIn,
       attentionChanged,
       vapidSubject,
+      t3WebUrl: () => this.config()?.sources?.t3?.webUrl,
       dismissed: (taskId) => this.watches.finished(taskId),
       watchGaps: () => this.watches.gaps(),
     });
@@ -309,6 +327,21 @@ export class AssistantService {
       return this.credentials.revoke(id);
     });
     if (!credential) throw new ApiError(404, "not-found");
+    return { apiVersion: assistantApiVersion, credential };
+  }
+
+  /**
+   * Sets the apps an active credential's asks may name; its token is unchanged, and setting
+   * them again reverses it. A revoked or expired credential is `409 conflict`.
+   */
+  setCredentialApps(id: string, input: unknown, authorized: () => void) {
+    const { apps } = credentialAppsUpdateSchema.parse(input);
+    const credential = transaction(this.db, () => {
+      authorized();
+      return this.credentials.setApps(id, apps);
+    });
+    if (!credential) throw new ApiError(404, "not-found");
+    if (credential.state !== "active") throw new ApiError(409, "conflict");
     return { apiVersion: assistantApiVersion, credential };
   }
 

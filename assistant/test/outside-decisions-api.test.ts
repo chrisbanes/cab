@@ -22,10 +22,12 @@ function agent(
   origin: string,
   name: string,
   scope: "read" | "read-write" = "read-write",
+  apps: string[] = [],
 ) {
   const { credential, token } = fixture.service.credentials.issue({
     name,
     scope,
+    apps,
   });
   const headers = { authorization: `Bearer ${token}` };
   return {
@@ -659,6 +661,130 @@ test("a secret in outside evidence is a 400 and stores nothing, and one excluded
       .evidence,
     [],
   );
+});
+
+test("a source its credential allows is stored and reads back with the links that open it, never its webhook", async (t) => {
+  const { fixture, web, operator } = await started(t);
+  const bot = agent(fixture, web.origin, "T3", "read-write", [
+    "t3",
+    "github",
+    "web",
+  ]);
+  const t3 = await asked(bot, {
+    question: "Merge the branch?",
+    source: { app: "t3", environmentId: "env-1", threadId: "mcp:launch:ab12" },
+  });
+  assert.deepEqual(t3.source, {
+    app: "t3",
+    links: { app: "t3-thread://v2/env-1/mcp:launch:ab12", web: null },
+  });
+  await fixture.configure({
+    agent: { runtime: "claude" },
+    sources: { t3: { webUrl: "https://t3.example.ts.net/" } },
+  });
+  const read = assistantDecisionResponseSchema.parse(
+    await (await bot.get(`${api}/decisions/${t3.id}`)).json(),
+  ).decision;
+  // T3's router decodes each path segment, so an id's own `:` or `%` is encoded.
+  assert.equal(
+    read.source?.links.web,
+    "https://t3.example.ts.net/env-1/mcp%3Alaunch%3Aab12",
+  );
+
+  const github = await asked(bot, {
+    question: "Approve the PR?",
+    source: { app: "github", url: "https://github.com/o/r/pull/1" },
+  });
+  assert.deepEqual(github.source, {
+    app: "github",
+    links: { app: null, web: "https://github.com/o/r/pull/1" },
+  });
+  const site = await asked(bot, {
+    question: "Pick a captain?",
+    source: {
+      app: "web",
+      url: "http://127.0.0.1:3000/team",
+      replyWebhook: "https://hooks.example.com/never-shown-hook",
+    },
+  });
+  assert.deepEqual(site.source?.links, {
+    app: null,
+    web: "http://127.0.0.1:3000/team",
+  });
+  const bodies = [
+    await (await bot.get(`${api}/decisions/${site.id}`)).text(),
+    await (await operator.get(`${api}/today`)).text(),
+    await (await operator.get(`${api}/threads/${site.threadId}`)).text(),
+  ];
+  for (const body of bodies) assert.ok(!body.includes("never-shown-hook"));
+  assert.ok(bodies[1]!.includes("t3-thread://v2/env-1/mcp:launch:ab12"));
+});
+
+test("an ask naming an app its credential does not list is refused, saying why, and stores nothing", async (t) => {
+  const { fixture, outside } = await started(t);
+  const refused = await outside.post(`${api}/decisions`, {
+    commandId: randomUUID(),
+    question: "Merge the branch?",
+    source: { app: "t3", environmentId: "env", threadId: "thread" },
+  });
+  assert.deepEqual(await errorOf(refused), {
+    status: 403,
+    body: {
+      error: {
+        code: "source-not-allowed",
+        message:
+          "This credential may not name t3 as a source. Let it name t3 in cab's Settings › Connected agents.",
+      },
+    },
+  });
+  assert.equal(
+    fixture.db.prepare("SELECT COUNT(*) AS n FROM questions").get()!.n,
+    0,
+  );
+  // A credential that lists no apps still asks without a source.
+  assert.equal(
+    (await asked(outside, { question: "Merge?" })).source,
+    undefined,
+  );
+});
+
+test("a source URL must be https, or loopback http for a web source, and hold no secret", async (t) => {
+  const { fixture, web } = await started(t);
+  const bot = agent(fixture, web.origin, "Bot", "read-write", [
+    "t3",
+    "github",
+    "web",
+  ]);
+  await fixture.secret("hunter2-private");
+  for (const source of [
+    { app: "github", url: "http://127.0.0.1/pull/1" },
+    { app: "web", url: "http://example.com/page" },
+    {
+      app: "web",
+      url: "https://example.com",
+      replyWebhook: "http://example.com/hook",
+    },
+    { app: "web", url: "javascript:alert(1)" },
+    { app: "t3", environmentId: "env/../x", threadId: "t" },
+    { app: "web", url: "https://example.com/?k=hunter2-private" },
+  ]) {
+    const response = await bot.post(`${api}/decisions`, {
+      commandId: randomUUID(),
+      question: "Go?",
+      source,
+    });
+    assert.equal(response.status, 400, JSON.stringify(source));
+  }
+  assert.equal(
+    fixture.db.prepare("SELECT COUNT(*) AS n FROM questions").get()!.n,
+    0,
+  );
+  for (const url of ["http://localhost:8080/x", "http://[::1]/x"])
+    assert.equal(
+      (await asked(bot, { question: "Go?", source: { app: "web", url } }))
+        .source?.links.web,
+      url,
+    );
 });
 
 const hour = 60 * 60_000;

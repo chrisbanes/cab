@@ -1,5 +1,9 @@
 import { randomUUID } from "node:crypto";
-import type { AssistantOutsideDecisionCreate } from "./contracts.js";
+import type {
+  AssistantDecision,
+  AssistantOutsideDecisionCreate,
+  OutsideSource,
+} from "./contracts.js";
 import type { Database } from "./db.js";
 import {
   type Evidence,
@@ -28,7 +32,13 @@ export interface OutsideQuestion {
 export function outsideQuestion(
   request: AssistantOutsideDecisionCreate,
 ): OutsideQuestion | null {
-  const { commandId: _c, threadId: _t, subject: _s, ...asked } = request;
+  const {
+    commandId: _c,
+    threadId: _t,
+    subject: _s,
+    source: _source,
+    ...asked
+  } = request;
   if (questionToolRefusal(asked)) return null;
   if (asked.preparationMinutes !== undefined && !asked.deadline) return null;
   const evidence = asked.evidence ?? [];
@@ -108,6 +118,7 @@ export function insertOutsideDecision(
     threadId: string;
     credentialId: string;
     subject: string | undefined;
+    source: OutsideSource | undefined;
     title: string;
     question: OutsideQuestion;
     deadline: string | undefined;
@@ -124,8 +135,14 @@ export function insertOutsideDecision(
     "INSERT INTO tasks (id, threadId, title, state, runtime, sessionId, createdAt) VALUES (?, ?, ?, 'open', NULL, NULL, ?)",
   ).run(taskId, input.threadId, input.title, now);
   db.prepare(
-    "INSERT INTO outside_tasks (taskId, credentialId, subject, createdAt) VALUES (?, ?, ?, ?)",
-  ).run(taskId, input.credentialId, input.subject ?? null, now);
+    "INSERT INTO outside_tasks (taskId, credentialId, subject, source, createdAt) VALUES (?, ?, ?, ?, ?)",
+  ).run(
+    taskId,
+    input.credentialId,
+    input.subject ?? null,
+    input.source ? JSON.stringify(input.source) : null,
+    now,
+  );
   db.prepare(
     "INSERT INTO runs (id, taskId, state, prompt, turnId, dispatchedAt, createdAt, finishedAt) VALUES (?, ?, 'done', '', NULL, NULL, ?, ?)",
   ).run(runId, taskId, now, now);
@@ -147,4 +164,35 @@ export function insertOutsideDecision(
     input.expiresAt === undefined ? null : Date.parse(input.expiresAt),
   );
   return decisionId;
+}
+
+/** A source's own strings, which the secret check covers like the question's. */
+export function sourceStrings(source: OutsideSource | undefined): string[] {
+  if (!source) return [];
+  if (source.app === "t3") return [source.environmentId, source.threadId];
+  if (source.app === "github") return [source.url];
+  return [source.url, ...(source.replyWebhook ? [source.replyWebhook] : [])];
+}
+
+/**
+ * A source as a decision read shows it: its app and the links that open it. T3's web link needs
+ * `t3WebUrl`, the https origin T3 serves its threads at; its webhook is never shown.
+ */
+export function shownSource(
+  source: OutsideSource,
+  t3WebUrl: string | undefined,
+): NonNullable<AssistantDecision["source"]> {
+  if (source.app !== "t3")
+    return { app: source.app, links: { app: null, web: source.url } };
+  const { environmentId: env, threadId: thread } = source;
+  return {
+    app: "t3",
+    links: {
+      // The app link carries the ids as T3 writes them; its web router decodes each path segment.
+      app: `t3-thread://v2/${env}/${thread}`,
+      web: t3WebUrl
+        ? `${t3WebUrl.replace(/\/+$/, "")}/${encodeURIComponent(env)}/${encodeURIComponent(thread)}`
+        : null,
+    },
+  };
 }

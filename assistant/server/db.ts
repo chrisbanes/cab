@@ -341,6 +341,10 @@ export const migrations: readonly string[] = [
   `ALTER TABLE questions ADD COLUMN expiresAt INTEGER;
   ALTER TABLE questions ADD COLUMN withdrawReason TEXT;
   CREATE INDEX questions_expiry ON questions(expiresAt) WHERE status = 'open';`,
+  // Typed sources: the apps (JSON array) a credential's asks may name, none for one issued before;
+  // and the source (JSON, validated on read) an outside task was asked from, null when none.
+  `ALTER TABLE credentials ADD COLUMN apps TEXT NOT NULL DEFAULT '[]';
+  ALTER TABLE outside_tasks ADD COLUMN source TEXT;`,
 ];
 
 /** The newest schema this build writes. */
