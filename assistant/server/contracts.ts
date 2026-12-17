@@ -539,6 +539,11 @@ export const assistantTodayResponseSchema = z
     ),
     /** The next configured check-in, or null when `config.json` sets none. */
     nextCheckInAt: timestamp.nullable(),
+    /**
+     * Each thread a listed or snoozed decision belongs to, by id: its title as the thread's own
+     * read shows it, or null when it cannot be shown.
+     */
+    threadTitles: z.record(uuid, z.string().min(1).max(512).nullable()),
   })
   .strict();
 export type AssistantTodayResponse = z.infer<

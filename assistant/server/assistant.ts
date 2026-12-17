@@ -1398,6 +1398,13 @@ export class Assistant {
       snoozed,
       reading,
       nextCheckInAt: this.options.nextCheckIn?.(clock.now) ?? null,
+      threadTitles: Object.fromEntries(
+        threads
+          .filter((thread) =>
+            open.some(({ decision }) => decision.threadId === thread.id),
+          )
+          .map((thread) => [thread.id, thread.title]),
+      ),
     });
   }
 

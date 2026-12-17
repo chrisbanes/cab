@@ -191,6 +191,10 @@ test("two questions from one message are decided independently, keep their answe
     today.reading.map((r) => [r.threadId, r.text]),
     [[threadId, "Two choices before I book."]],
   );
+  // Today names the thread its decisions belong to, as the thread read does.
+  assert.deepEqual(today.threadTitles, {
+    [threadId]: (await read.thread(client, threadId)).title,
+  });
   assert.deepEqual(
     (await read.thread(client, threadId)).decisions.map((d) => d.id),
     [hotelDecision.id, trainDecision.id],
@@ -371,6 +375,33 @@ test("two questions from one message are decided independently, keep their answe
   );
 });
 
+test("Today names the thread of every snoozed decision too, and no thread without one", async (t) => {
+  const setup = await started(t);
+  const { fixture, client } = setup;
+  const { threadId } = await askedTwice(setup);
+  // A thread with a reply but no decision is reading only.
+  await client.post(`${api}/threads`, {
+    commandId: randomUUID(),
+    text: "Check the weather",
+  });
+  await until(() => fixture.runtime.turns === 2);
+  fixture.runtime.reply(2, "Sunny.");
+  await until(async () => (await read.today(client)).reading.length === 2);
+  for (const decision of (await read.today(client)).decisions)
+    assert.equal(
+      (
+        await client.post(`${api}/decisions/${decision.id}/snooze`, {
+          commandId: randomUUID(),
+          until: Date.now() + 3_600_000,
+        })
+      ).status,
+      200,
+    );
+  const today = await read.today(client);
+  assert.deepEqual([today.decisions.length, today.snoozed.length], [0, 2]);
+  assert.deepEqual(today.threadTitles, { [threadId]: "Plan the trip" });
+});
+
 test("decision writes refuse unauthenticated, cross-site, read-only and invalid requests, and record nothing", async (t) => {
   const setup = await started(t);
   const { fixture, web, client } = setup;
@@ -505,6 +536,10 @@ test("decision reads withhold questions that became private and never show them 
   for (const body of bodies) assert.ok(!body.includes(secret));
   // Reads never write.
   assert.deepEqual(lifecycle(), before);
+  // Today's thread title is redacted as the thread read shows it.
+  assert.deepEqual((await read.today(client)).threadTitles, {
+    [threadId]: (await read.thread(client, threadId)).title,
+  });
   const train = (await read.today(client)).decisions.find(
     (d) => d.kind === "plain",
   );
