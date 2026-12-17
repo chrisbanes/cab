@@ -48,7 +48,7 @@ export async function serveMcp(
         "Returns at once with the open decision as JSON. After asking, end your turn: do not poll cab_wait. " +
         "The operator answers in cab Today. cab does not yet deliver the answer back to you; where the asking app " +
         "can be replied to, cab is planned to resume you with it. When resumed, call cab_wait once with " +
-        "decision.id, or cab_list_open, to read the answer. " +
+        "decision.id to read the answer. " +
         "The question is the headline: one line of at most 120 characters, with no identifiers " +
         "such as UUIDs or SHAs. Put the detail in context.",
       inputSchema: {
@@ -148,7 +148,7 @@ export async function serveMcp(
         "an agent should end its turn after cab_ask instead of looping here. " +
         "Returns {apiVersion, decision, timedOut} as JSON. " +
         "decision.status is answered, dismissed or withdrawn once settled; the answer is in " +
-        "decision.answers.answer. When timedOut is true it is still open: call cab_wait again.",
+        "decision.answers.answer. When timedOut is true it is still open; a script calls cab_wait again.",
       inputSchema: {
         id: z.string().describe("decision.id from cab_ask"),
         timeoutSeconds: z

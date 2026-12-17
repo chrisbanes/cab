@@ -179,8 +179,7 @@ After `cab_ask`, the agent should end its turn. You answer in cab Today, which m
 minutes or hours, and an agent that holds its session open polling `cab_wait` keeps it
 running for nothing. cab does not yet deliver your answer back to the agent; where the asking
 app can be replied to, cab is planned to resume the agent with the answer. When it is
-resumed, the agent calls `cab_wait` once with the `decision.id`, or `cab_list_open`, to read
-the answer.
+resumed, the agent calls `cab_wait` once with the `decision.id` to read the answer.
 
 `cab_wait` is for scripts and for answers expected within the call. A script waits in steps:
 call `cab_wait` with a timeout below the client's tool-call timeout, and call it again while
