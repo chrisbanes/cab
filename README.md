@@ -29,7 +29,7 @@ look ([ADR-1045](docs/adr/1045-notification-centre-for-agents.md)).
 - **Auto-clear.** An ask handled elsewhere leaves Today: the agent withdraws it, or it
   expires.
 - **Back to the source.** Conversation, review and rich artifacts stay in the tool that
-  asked. Planned: a card links back to it, and cab sends your answer there.
+  asked, and a card links back to it. Planned: cab sends your answer there.
 - **Local and yours.** One SQLite database on your own machine, and a versioned HTTP API
   ([assistant API v1](docs/design/assistant-api.md)) shared by the web app and outside
   clients.
@@ -56,6 +56,12 @@ other developers, after a two-week own-use pilot
   [waiting guidance](docs/mcp.md#waiting) tell an agent to end its turn after asking and,
   when it is resumed, to call `cab_wait` once to read the answer. `cab_wait` and
   `cab-assistant ask --wait` are for scripts and answers expected within the call.
+- **Typed sources and tap-out links
+  ([#2226](https://github.com/chrisbanes/cab/issues/2226)).** Each ask can name the app it
+  came from: a T3 thread, a GitHub URL or a web URL. Each credential lists the apps its asks
+  may name, set at issue and changed in Settings. The card opens the source: the T3 app
+  link in the Mac browser, and on an iPhone T3's https address when `sources.t3.webUrl` is
+  set, or the GitHub or web URL.
 - **Auto-clear.** The asking credential can withdraw an open decision, and a decision
   with `expiresAt` is withdrawn unanswered at that time. Either way it leaves Today, and
   open pages update from the service's change stream.
@@ -134,9 +140,6 @@ evidence of something only a cab-run agent can do.
 
 ### Planned
 
-- **Typed sources and tap-out links
-  ([#2226](https://github.com/chrisbanes/cab/issues/2226)).** Each ask names the app it
-  came from, such as a T3 thread, a GitHub URL or a web URL, and its card opens it.
 - **Reply delivery ([#2227](https://github.com/chrisbanes/cab/issues/2227)).** cab sends
   the outcome back through the source's reply route from a durable queue, and shows a
   failed reply on the card.
