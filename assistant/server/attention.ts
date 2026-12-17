@@ -193,9 +193,8 @@ export class Attention {
 
   private async alert(): Promise<void> {
     const { db } = this.options;
-    // Read once, so every send of this evaluation signs with the same subject.
-    const subject = this.options.vapidSubject();
-    if (subject === undefined) return;
+    // Unconfigured: return before touching the key file.
+    if (this.options.vapidSubject() === undefined) return;
     const active = () =>
       db
         .prepare(
@@ -209,6 +208,10 @@ export class Attention {
     // With no one to alert, nothing is recorded: a later subscription still gets the alert.
     if (!active().length) return;
     const keys = await this.vapid();
+    // Read once after the last await, so a subject removed while the keys loaded records
+    // and sends nothing, and every send of this evaluation signs with the same subject.
+    const subject = this.options.vapidSubject();
+    if (subject === undefined) return;
     const now = this.options.now(),
       next = nextCheck(
         now,
