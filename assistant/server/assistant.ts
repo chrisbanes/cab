@@ -2370,7 +2370,7 @@ function replyState(
     try {
       text =
         sanitizeText(
-          storedReply({ ...row, outcome: row.replyOutcome }),
+          storedReply({ ...row, outcome: row.replyOutcome }, excluded),
           excluded,
         ) ?? null;
     } catch {

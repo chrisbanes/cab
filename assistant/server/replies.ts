@@ -60,8 +60,16 @@ function enqueueExpired(db: Database, now: number): void {
   ).run(now, now, now);
 }
 
-/** Up to `max` characters of `value`, as one JSON string literal that no line break can leave. */
-function quoted(value: string, max: number): string {
+/** A value that cannot be redacted safely, so no reply holding it may be sent or shown. */
+export class Unredactable extends Error {}
+
+/**
+ * Up to `max` characters of `value` with `excluded` redacted, as one JSON string literal that no
+ * line break can leave. Redacted first, so neither escaping nor truncation can hide a secret.
+ */
+function quoted(raw: string, max: number, excluded: readonly string[]): string {
+  const value = sanitizeText(raw, excluded);
+  if (value === undefined) throw new Unredactable();
   const characters = [...value];
   const bounded =
     characters.length > max
@@ -84,12 +92,15 @@ export function replyText(reply: {
   headline: string;
   form: QuestionForm | null;
   answers: QuestionAnswers | null;
+  /** The configured secret values, redacted from every quoted value. */
+  excluded: readonly string[];
 }): string {
+  const { excluded } = reply;
   const lines = [
     reply.outcome === "answered"
       ? "cab: the operator answered your ask."
       : `cab: no answer: ${reply.outcome}.`,
-    `Ask: ${quoted(reply.headline, 300)}`,
+    `Ask: ${quoted(reply.headline, 300, excluded)}`,
   ];
   if (reply.outcome === "answered" && reply.form && reply.answers) {
     const answers = new Map(Object.entries(reply.answers));
@@ -106,13 +117,13 @@ export function replyText(reply: {
         );
         lines.push(
           `${prefix ? `${prefix}chosen` : "Chosen"}: ${answer.optionIds
-            .map((id) => quoted(labels.get(id) ?? id, 200))
+            .map((id) => quoted(labels.get(id) ?? id, 200, excluded))
             .join(", ")}`,
         );
       }
       if (answer.text.trim())
         lines.push(
-          `${prefix ? `${prefix}typed` : "Typed"}: ${quoted(answer.text, 2000)}`,
+          `${prefix ? `${prefix}typed` : "Typed"}: ${quoted(answer.text, 2000, excluded)}`,
         );
     });
   }
@@ -122,14 +133,20 @@ export function replyText(reply: {
   return lines.join("\n");
 }
 
-/** A reply's stored question, as `replyText` takes it; throws when the stored data is unreadable. */
-export function storedReply(row: {
-  outcome: ReplyOutcome;
-  kind: string;
-  prompt: string | null;
-  form: string | null;
-  answers: string | null;
-}): string {
+/**
+ * The reply for a stored question, redacted with `excluded`; throws when the stored data is
+ * unreadable, or `Unredactable`.
+ */
+export function storedReply(
+  row: {
+    outcome: ReplyOutcome;
+    kind: string;
+    prompt: string | null;
+    form: string | null;
+    answers: string | null;
+  },
+  excluded: readonly string[],
+): string {
   const form =
     row.kind === "plain"
       ? plainForm(row.prompt ?? "")
@@ -143,6 +160,7 @@ export function storedReply(row: {
       row.answers === null
         ? null
         : questionAnswersSchema.parse(JSON.parse(row.answers)),
+    excluded,
   });
 }
 
@@ -184,6 +202,8 @@ interface Due {
   source: string;
   revokedAt: number | null;
   verifier: string;
+  /** The apps the credential may name now, as stored JSON. */
+  apps: string;
 }
 
 /**
@@ -238,7 +258,7 @@ export class Replies {
       const row = db
         .prepare(
           `SELECT r.decisionId, r.outcome, r.attempts, r.createdAt, q.kind, q.prompt, q.form,
-            q.answers, o.source, c.revokedAt, c.verifier
+            q.answers, o.source, c.revokedAt, c.verifier, c.apps
           FROM replies r JOIN questions q ON q.id = r.decisionId
           JOIN outside_tasks o ON o.taskId = q.taskId JOIN credentials c ON c.id = o.credentialId
           WHERE r.decisionId = ? AND r.status = 'pending'`,
@@ -250,13 +270,6 @@ export class Replies {
 
   private async attempt(row: Due): Promise<Attempt> {
     if (row.revokedAt !== null) return failed("credential revoked");
-    let source: OutsideSource, text: string;
-    try {
-      source = outsideSourceSchema.parse(JSON.parse(row.source));
-      text = storedReply(row);
-    } catch {
-      return failed("ask unreadable");
-    }
     let excluded: readonly string[] | undefined;
     try {
       excluded = this.options.exclusions();
@@ -264,6 +277,21 @@ export class Replies {
       excluded = undefined;
     }
     if (!excluded) return retry("secrets unreadable");
+    let source: OutsideSource, text: string, apps: unknown;
+    try {
+      source = outsideSourceSchema.parse(JSON.parse(row.source));
+      apps = JSON.parse(row.apps);
+      text = storedReply(row, excluded);
+    } catch (error) {
+      return failed(
+        error instanceof Unredactable
+          ? "reply could not be redacted"
+          : "ask unreadable",
+      );
+    }
+    if (!Array.isArray(apps) || !apps.includes(source.app))
+      return failed(`credential no longer allows ${source.app}`);
+    // A last pass over the whole frame, for a pattern that spans values.
     const reply = sanitizeText(text, excluded);
     if (reply === undefined) return failed("reply could not be redacted");
     const signal = this.stopping.signal;

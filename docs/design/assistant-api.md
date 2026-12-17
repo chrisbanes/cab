@@ -357,7 +357,7 @@ under the same key is `409 conflict`.
 
 Each outside decision is held by its own outside task, which never runs and has no message.
 Its one run is a placeholder, done and never dispatched, which counts as having carried the
-answer, so no answer is ever sent to an agent; thread reads list the outside task with
+answer, so no answer is sent to an agent run (its asker may be sent a reply, below); thread reads list the outside task with
 `runs: []`, and a thread it started takes its stored title. Answering or dismissing the
 decision closes the task in the same transaction, as withdrawing does; once it expires the task
 reads `done`; a snooze leaves it open, so the decision
@@ -372,8 +372,8 @@ webhook records none. Reads show it as `reply: {status, failure, text}`: `status
 (never the provider's text) and `text` the reply as cab would send it, redacted at read time
 (null unless failed, or when it cannot be shown safely). The service delivers one reply at a
 time, every 30 seconds, retrying a transient failure after 30 seconds and then at doubling
-intervals up to an hour, for a day; a revoked credential, another machine's T3 thread, a
-thread T3 does not know or a webhook's 4xx (other than 408 and 429) fails it at once. The
+intervals up to an hour, for a day; a revoked credential, one no longer allowed the source's
+app, another machine's T3 thread, a thread T3 does not know or a webhook's 4xx (other than 408 and 429) fails it at once. The
 reply's frame, the T3 command and the webhook signature are in [ask](../ask.md#replies).
 Delivery is at least once. `POST /decisions/{decisionId}/reply/acknowledge` marks a failed
 reply done, which takes the decision out of Today's `undelivered`; acknowledging again
