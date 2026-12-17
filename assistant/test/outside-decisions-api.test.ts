@@ -855,12 +855,13 @@ test("a secret in a source URL as sent is refused and stores nothing, even when 
   );
 });
 
-test("a secret percent-encoded in a source URL is refused and stores nothing, despite a malformed escape", async (t) => {
+test("a non-ASCII secret percent-encoded in a source URL is refused and stores nothing, despite malformed escapes", async (t) => {
   const { fixture, web } = await started(t);
   const bot = agent(fixture, web.origin, "Bot", "read-write", ["web"]);
-  await fixture.secret("my secret");
-  const encoded = [..."my secret"]
-    .map((c) => `%${c.charCodeAt(0).toString(16).padStart(2, "0")}`)
+  await fixture.secret("grüße secret");
+  // Every UTF-8 byte encoded, after a stray %E9 in the same run of escapes.
+  const encoded = [...new TextEncoder().encode("grüße secret")]
+    .map((byte) => `%${byte.toString(16).padStart(2, "0")}`)
     .join("");
   const response = await bot.post(`${api}/decisions`, {
     commandId: randomUUID(),

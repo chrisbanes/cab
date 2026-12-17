@@ -181,8 +181,9 @@ export function sourceStrings(source: OutsideSource | undefined): string[] {
   });
 }
 
-// Non-fatal: invalid bytes become U+FFFD rather than hiding the valid bytes around them.
-const utf8 = new TextDecoder();
+// Non-fatal, so invalid bytes become U+FFFD rather than hiding the valid bytes around them;
+// ignoreBOM keeps a leading U+FEFF that a secret may start with.
+const utf8 = new TextDecoder("utf-8", { ignoreBOM: true });
 
 /** One decoding pass that never throws, so a secret sent percent-encoded is still found. */
 function percentDecoded(value: string): string {
