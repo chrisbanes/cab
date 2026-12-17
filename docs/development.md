@@ -85,9 +85,15 @@ directory; `password`, `credential` and `watch` can run alongside it, except tha
   "agent": { "runtime": "claude", "model": "optional", "instructions": "optional" },
   "secrets": { "NAME": "value" },
   "wiki": "/absolute/path/to/wiki",
-  "attention": { "vapidSubject": "mailto:you@example.com" }
+  "attention": { "vapidSubject": "mailto:you@example.com" },
+  "sources": { "t3": { "webUrl": "https://t3.example.ts.net" } }
 }
 ```
+
+`sources.t3.webUrl` is optional: the `https:` origin T3 Code serves its threads at, such as
+its `tailscale serve` address. A decision asked from a T3 thread then links to
+`<webUrl>/<environmentId>/<threadId>` on an iPhone or iPad; without it, only the T3 app link
+opens it, and those devices say there is no link back (see [ask](ask.md#the-source)).
 
 `attention.vapidSubject` is the RFC 8292 contact push services see, a `mailto:` address or
 an `https:` URL on a public host name (not `localhost`, `*.invalid` or an IP address). Push

@@ -25,8 +25,8 @@ cab-assistant credential issue --name "Build bot" --scope read-write
 ```
 
 To let its asks name a [source](#the-source), list each app it may name with `--app`
-(repeatable: `t3`, `github`, `web`), such as `--app t3`. A credential lists none by default,
-including every credential issued before sources existed. Settings › Connected agents shows
+(repeatable: `t3`, `github`, `web`), such as `--app t3`. A credential lists none by default, and
+one whose apps list is empty asks without a source. Settings › Connected agents shows
 each credential's apps and changes an active one's in place, widening or narrowing them
 without a new token.
 

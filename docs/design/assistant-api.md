@@ -1258,7 +1258,7 @@ createdAt, expiresAt, lastUsedAt, revokedAt, state}`, `state` being `active`, `e
 `revoked`. No response but the issue carries a token, and none carries its verifier.
 `POST /credentials` issues one as `cab-assistant credential issue` does (`expiresInDays` 1 to
 90, default 90; `apps` the source apps its asks may name, any of `t3`, `github`, `web`, default
-none, as a credential issued before sources existed has), answering `201` with its `token` once. A `read-write` one also carries
+none; a credential whose apps list is empty asks without a source), answering `201` with its `token` once. A `read-write` one also carries
 `setup: {tokenFile, claude, codex}`: a suggested token file
 `<data directory>/tokens/<credential id>.token`, the Claude Code command
 (`claude mcp add --scope user cab -- cab-assistant mcp --token-file <tokenFile> --url <origin>`)
@@ -1566,10 +1566,11 @@ Errors use the body `{error: {code, message, fieldPaths?}}`.
 | 403 | `forbidden` | A wrong `Origin` or CSRF token |
 | 403 | `forbidden` | Answering a decision whose question cannot be shown safely; choosing a next step whose label or prompt cannot be shown safely |
 | 403 | `insufficient-scope` | A `read` credential sending any `POST` |
+| 403 | `source-not-allowed` | An outside decision whose `source` names an app its credential does not list; the message names the app and where to allow it |
 | 403 | `forbidden` | A bearer credential on a push or Settings route; a browser session on `POST /decisions` or `GET /decisions/{decisionId}` |
 | 404 | `not-found` | An unknown thread, decision, watch, occurrence, link or credential, a next step not in the thread it is chosen in, a task not in the thread it is moved from, or a context link or watch to an unknown thread; a watch thread-link command naming no kept link of its home thread |
 | 405 | `method-not-allowed` | Another method on a known path |
-| 409 | `conflict` | A `commandId` reused with a different request; a decision that changed since `expectedRevision` or is no longer open; a `request` link with no open task, or meant for a task it would no longer bind to; snoozing a decision that is not open; a 21st active push subscription, or any subscribe while `attention.vapidSubject` is unset; a watch edit or removal at a stale `revision` or on a removed watch; cancelling an occurrence no longer pending; linking a removed watch, or revoking or restoring a thread link for one; revoking for a watch a kept link the thread already revoked; choosing a next step that is no longer live; moving a task at a stale `revision`, with a run queued or running, or that is a watch occurrence's or an outside task; an outside decision's `commandId` already used by another credential |
+| 409 | `conflict` | A `commandId` reused with a different request; a decision that changed since `expectedRevision` or is no longer open; a `request` link with no open task, or meant for a task it would no longer bind to; snoozing a decision that is not open; a 21st active push subscription, or any subscribe while `attention.vapidSubject` is unset; a watch edit or removal at a stale `revision` or on a removed watch; cancelling an occurrence no longer pending; linking a removed watch, or revoking or restoring a thread link for one; revoking for a watch a kept link the thread already revoked; choosing a next step that is no longer live; moving a task at a stale `revision`, with a run queued or running, or that is a watch occurrence's or an outside task; an outside decision's `commandId` already used by another credential; setting the apps of a revoked or expired credential |
 | 409 | `config-invalid` | A Settings check-in read or write while `config.json` is unreadable or invalid |
 | 413 | `body-too-large` | A body over 64 KiB; for `POST /decisions/{decisionId}/answer`, over the structured-answer allowance (256 KiB of answers plus the command fields); for `POST /decisions`, over 320 KiB (the 256 KiB question payload plus 64 KiB); for `POST /watch-files/preview` and `POST /watch-files/import`, over 6 × 64 KiB plus 64 KiB, so a 64 KiB file fits with every character JSON-escaped (a file over 64 KiB is refused by the parser, naming the limit) |
 | 415 | `unsupported-media` | A body that is not JSON |
