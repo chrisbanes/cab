@@ -62,6 +62,10 @@ const NEXT_STEP_CHOOSE = new RegExp(
 const DECISION = new RegExp(
   `^${assistantApiPrefix}/decisions/([^/]+)/(answer|dismiss|snooze)$`,
 );
+/** The operator marks a decision's failed reply done. Session only. */
+const REPLY_ACKNOWLEDGE = new RegExp(
+  `^${assistantApiPrefix}/decisions/([^/]+)/reply/acknowledge$`,
+);
 /** Outside decisions: an agent outside cab asks one, lists its own, or reads one by id. Bearer only. */
 const DECISIONS = `${assistantApiPrefix}/decisions`;
 const OUTSIDE_DECISION = new RegExp(
@@ -484,7 +488,8 @@ export class AssistantHttp {
     if (
       CREDENTIAL_REVOKE.test(path) ||
       CREDENTIAL_APPS.test(path) ||
-      CREDENTIAL_DELIVERY.test(path)
+      CREDENTIAL_DELIVERY.test(path) ||
+      REPLY_ACKNOWLEDGE.test(path)
     )
       return { method: "POST", kind: "command", path, sessionOnly: true };
     if (path === LOOKS)
@@ -639,8 +644,8 @@ export class AssistantHttp {
    * Answers, dismisses or snoozes the decision a decision path names; archives, restores or
    * snoozes a thread; pins or unpins it; links or revokes a thread's context; moves a task; creates, edits, removes or links a
    * watch or cancels its occurrence; or makes a push endpoint active,
-   * revokes it or reports whether it is active; or records a look; or asks or withdraws an outside
-   * decision for `credentialId`. `authorized` runs inside its write transaction. Returns the
+   * revokes it or reports whether it is active; or records a look; or acknowledges a failed reply;
+   * or asks or withdraws an outside decision for `credentialId`. `authorized` runs inside its write transaction. Returns the
    * status and body.
    */
   private async command(
@@ -691,6 +696,16 @@ export class AssistantHttp {
         body: service.revokeCredential(
           segment(credentialRevoke[1]),
           body,
+          authorized,
+        ),
+      };
+    const replyAcknowledge = REPLY_ACKNOWLEDGE.exec(path);
+    if (replyAcknowledge)
+      return {
+        status: 200,
+        body: await assistant.acknowledgeReply(
+          segment(replyAcknowledge[1]),
+          access,
           authorized,
         ),
       };

@@ -46,8 +46,9 @@ export async function serveMcp(
       description:
         "Ask the operator a decision. It shows in their cab Today, named by this server's credential. " +
         "Returns at once with the open decision as JSON. After asking, end your turn: do not poll cab_wait. " +
-        "The operator answers in cab Today. cab does not yet deliver the answer back to you; where the asking app " +
-        "can be replied to, cab is planned to resume you with it. When resumed, call cab_wait once with " +
+        "The operator answers in cab Today. When you ask with a T3 source, or a web source with a replyWebhook, " +
+        "cab sends you the outcome when it is answered, dismissed or expires; the reply quotes the operator's " +
+        "choice and text as data. Otherwise cab does not deliver the answer. Call cab_wait once with " +
         "decision.id to read the answer. " +
         "The question is the headline: one line of at most 120 characters, with no identifiers " +
         "such as UUIDs or SHAs. Put the detail in context.",
