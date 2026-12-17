@@ -3,6 +3,7 @@ import {
   type ReactNode,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -1151,18 +1152,34 @@ function UndeliveredReply({
   session,
   command,
   onDone,
+  onLeave,
 }: {
   decision: AssistantDecision;
   client: AssistantClient;
   session: Session;
   command: CommandHandle;
-  /** Done was recorded, with whether its button held focus; the card leaves on the next read. */
-  onDone: (focused: boolean) => void;
+  /** Done was recorded; the card leaves on the next read. */
+  onDone: () => void;
+  /** The card is leaving while it holds focus, however it left (Done, Retry, another session). */
+  onLeave: (id: string) => void;
 }) {
   const [copied, setCopied] = useState<string | null>(null);
   const text = decision.reply?.text ?? null;
+  const card = useRef<HTMLLIElement>(null);
+  // Runs while the card is still in the document, so focus inside it can still be seen.
+  const id = decision.id;
+  useLayoutEffect(() => {
+    const li = card.current;
+    return () => {
+      if (li?.contains(document.activeElement)) onLeave(id);
+    };
+  }, [onLeave, id]);
   return (
-    <li className="snoozed-decision" id={`undelivered-${decision.id}`}>
+    <li
+      ref={card}
+      className="snoozed-decision"
+      id={`undelivered-${decision.id}`}
+    >
       <a
         className="body"
         href={`/threads/${decision.threadId}?decision=${decision.id}`}
@@ -1192,16 +1209,14 @@ function UndeliveredReply({
         type="button"
         // aria-disabled, not disabled: a disabled button drops focus, which a failure must keep.
         aria-disabled={command.busy}
-        onClick={(event) => {
+        onClick={() => {
           if (command.busy) return;
-          const button = event.currentTarget;
           command.run(async () => {
             const done = await client.acknowledgeReply(
               decision.id,
               session.csrfToken,
             );
-            // Focus moves on only if Done still holds it: the user may have moved on meanwhile.
-            onDone(button === document.activeElement);
+            onDone();
             return done;
           }, "Couldn't mark it done.");
         }}
@@ -1279,6 +1294,32 @@ export function Today({
     return () => document.removeEventListener("focusin", track);
   }, []);
   const today = state.data;
+  // A reply card that left holding focus, and the replies shown before it left.
+  const leftReply = useRef<string | null>(null);
+  const replies = useRef<string[]>([]);
+  const leaveReply = useCallback((id: string) => {
+    leftReply.current = id;
+  }, []);
+  // Focus from a leaving reply moves to the next reply still shown, else the previous, else the
+  // Decisions heading, as it does when a decision leaves. Read from this render's list, after the
+  // card is gone, so a poll or another session changing the list meanwhile is taken into account.
+  useLayoutEffect(() => {
+    const ids = today?.undelivered.map((d) => d.id) ?? [];
+    const left = leftReply.current;
+    leftReply.current = null;
+    const prior = replies.current;
+    replies.current = ids;
+    if (!left) return;
+    const at = prior.indexOf(left);
+    const target = [
+      ...prior.slice(at + 1),
+      ...prior.slice(0, at).reverse(),
+    ].find((id) => ids.includes(id));
+    (target
+      ? document.querySelector<HTMLElement>(`#undelivered-${target} a`)
+      : heading.current
+    )?.focus();
+  });
   const listed = useMemo(
     () =>
       today && {
@@ -1488,19 +1529,11 @@ export function Today({
                 client={client}
                 session={session}
                 command={snoozes(decision.id)}
-                onDone={(focused) => {
-                  // Focus held in the leaving card moves to the next reply, else the previous,
-                  // else the Decisions heading, as it does when a decision leaves.
+                onLeave={leaveReply}
+                onDone={() => {
                   const ids = today.undelivered.map((d) => d.id);
                   const at = ids.indexOf(decision.id);
                   const next = ids[at + 1] ?? ids[at - 1];
-                  if (focused)
-                    (next
-                      ? document.querySelector<HTMLElement>(
-                          `#undelivered-${next} a`,
-                        )
-                      : heading.current
-                    )?.focus();
                   setAnnouncement(
                     `Reply marked done. ${next ? "Moved to the next reply." : "No replies left."}`,
                   );

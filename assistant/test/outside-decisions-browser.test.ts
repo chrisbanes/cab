@@ -159,3 +159,70 @@ test("a failed reply comes back to Today with Copy reply, Open and Done", async 
     .filter({ hasText: "Reply marked done. No replies left." })
     .waitFor({ state: "attached" });
 });
+
+test("a reply card that leaves holding focus, however it left, hands focus to the next reply", async (t, browser) => {
+  const { f, page } = await signedInPage(t, browser);
+  const { credential } = f.service.credentials.issue({
+    name: "Fantasy bot",
+    scope: "read-write",
+    apps: ["web"],
+  });
+  const ids: string[] = [];
+  for (const question of ["First?", "Second?"]) {
+    const { response } = await f.service.assistant.askFromOutside(
+      credential.id,
+      {
+        commandId: randomUUID(),
+        question,
+        source: {
+          app: "web",
+          url: "https://example.com/",
+          replyWebhook: "https://example.com/hook",
+        },
+      },
+      f.service.access(),
+      () => {},
+    );
+    await f.service.assistant.dismiss(
+      response.decision.id,
+      {
+        commandId: randomUUID(),
+        expectedRevision: response.decision.revision,
+      },
+      f.service.access(),
+      () => {},
+    );
+    ids.push(response.decision.id);
+  }
+  f.service.credentials.revoke(credential.id);
+  await f.service.replies.deliver();
+  await page.reload();
+  const [first, second] = ids.map((id) => page.locator(`#undelivered-${id}`));
+
+  // With focus elsewhere, a reply leaving moves nothing.
+  await page.locator("#today-decisions").focus();
+  await f.service.assistant.acknowledgeReply(
+    ids[0]!,
+    f.service.access(),
+    () => {},
+  );
+  await first!.waitFor({ state: "detached" });
+  assert.equal(
+    await page.evaluate(() => document.activeElement?.id),
+    "today-decisions",
+  );
+
+  // Another session marks the focused reply done; the next poll removes it and focus follows,
+  // to the Decisions heading when no reply is left.
+  await second!.getByRole("button", { name: "Copy reply" }).focus();
+  await f.service.assistant.acknowledgeReply(
+    ids[1]!,
+    f.service.access(),
+    () => {},
+  );
+  await second!.waitFor({ state: "detached" });
+  assert.equal(
+    await page.evaluate(() => document.activeElement?.id),
+    "today-decisions",
+  );
+});
