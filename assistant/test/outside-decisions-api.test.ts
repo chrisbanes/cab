@@ -865,7 +865,7 @@ test("a secret percent-encoded in a source URL is refused and stores nothing, de
   const response = await bot.post(`${api}/decisions`, {
     commandId: randomUUID(),
     question: "Pick one?",
-    source: { app: "web", url: `https://example.com/%zz/%E9?q=${encoded}` },
+    source: { app: "web", url: `https://example.com/%zz/?q=%E9${encoded}` },
   });
   assert.equal(response.status, 400);
   assert.equal(

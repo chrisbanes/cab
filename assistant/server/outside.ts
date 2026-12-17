@@ -181,18 +181,16 @@ export function sourceStrings(source: OutsideSource | undefined): string[] {
   });
 }
 
+// Non-fatal: invalid bytes become U+FFFD rather than hiding the valid bytes around them.
+const utf8 = new TextDecoder();
+
 /** One decoding pass that never throws, so a secret sent percent-encoded is still found. */
 function percentDecoded(value: string): string {
-  return value.replace(/(?:%[0-9A-Fa-f]{2})+/g, (run) => {
-    try {
-      return decodeURIComponent(run);
-    } catch {
-      // Invalid UTF-8: decode the run's ASCII escapes alone and leave the rest raw.
-      return run.replace(/%[0-7][0-9A-Fa-f]/g, (hex) =>
-        String.fromCharCode(parseInt(hex.slice(1), 16)),
-      );
-    }
-  });
+  return value.replace(/(?:%[0-9A-Fa-f]{2})+/g, (run) =>
+    utf8.decode(
+      Uint8Array.from(run.slice(1).split("%"), (hex) => parseInt(hex, 16)),
+    ),
+  );
 }
 
 /**
