@@ -169,9 +169,30 @@ export function insertOutsideDecision(
 /** A source's own strings, which the secret check covers like the question's. */
 export function sourceStrings(source: OutsideSource | undefined): string[] {
   if (!source) return [];
-  if (source.app === "t3") return [source.environmentId, source.threadId];
-  if (source.app === "github") return [source.url];
-  return [source.url, ...(source.replyWebhook ? [source.replyWebhook] : [])];
+  const strings =
+    source.app === "t3"
+      ? [source.environmentId, source.threadId]
+      : source.app === "github"
+        ? [source.url]
+        : [source.url, ...(source.replyWebhook ? [source.replyWebhook] : [])];
+  return strings.flatMap((value) => {
+    const decoded = percentDecoded(value);
+    return decoded === value ? [value] : [value, decoded];
+  });
+}
+
+/** One decoding pass that never throws, so a secret sent percent-encoded is still found. */
+function percentDecoded(value: string): string {
+  return value.replace(/(?:%[0-9A-Fa-f]{2})+/g, (run) => {
+    try {
+      return decodeURIComponent(run);
+    } catch {
+      // Invalid UTF-8: decode the run's ASCII escapes alone and leave the rest raw.
+      return run.replace(/%[0-7][0-9A-Fa-f]/g, (hex) =>
+        String.fromCharCode(parseInt(hex.slice(1), 16)),
+      );
+    }
+  });
 }
 
 /**
