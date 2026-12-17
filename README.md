@@ -50,8 +50,12 @@ other developers, after a two-week own-use pilot
   credential. Scripts use [`cab-assistant ask`](docs/ask.md); Claude Code, Codex and other
   MCP clients use the [`cab-assistant mcp`](docs/mcp.md) server's `cab_ask`, `cab_wait`,
   `cab_withdraw`, `cab_list_open` and `cab_next_check_in` tools; both call the
-  `/api/assistant/v1/decisions` routes and can attach evidence. The agent reads the
-  answer back by waiting or polling.
+  `/api/assistant/v1/decisions` routes and can attach evidence.
+- **End the turn after asking
+  ([#2229](https://github.com/chrisbanes/cab/issues/2229)).** `cab_ask` and the
+  [waiting guidance](docs/mcp.md#waiting) tell an agent to end its turn after asking and,
+  when it is resumed, to call `cab_wait` once to read the answer. `cab_wait` and
+  `cab-assistant ask --wait` are for scripts and answers expected within the call.
 - **Auto-clear.** The asking credential can withdraw an open decision, and a decision
   with `expiresAt` is withdrawn unanswered at that time. Either way it leaves Today, and
   open pages update from the service's change stream.
@@ -139,9 +143,6 @@ evidence of something only a cab-run agent can do.
 - **Delivery policy per credential
   ([#2228](https://github.com/chrisbanes/cab/issues/2228)).** Each credential is Scheduled
   Summary, Time-Sensitive allowed or Muted, with interruptions counted per source.
-- **End the turn after asking
-  ([#2229](https://github.com/chrisbanes/cab/issues/2229)).** Guidance so agents stop
-  after `cab_ask` instead of waiting.
 - **iPhone qualification and first-release polish
   ([#1150](https://github.com/chrisbanes/cab/issues/1150),
   [#1981](https://github.com/chrisbanes/cab/issues/1981)).** Private iPhone access, Web
