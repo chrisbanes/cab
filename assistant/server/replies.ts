@@ -291,9 +291,9 @@ export class Replies {
     }
     if (!Array.isArray(apps) || !apps.includes(source.app))
       return failed(`credential no longer allows ${source.app}`);
-    // A last pass over the whole frame, for a pattern that spans values.
-    const reply = sanitizeText(text, excluded);
-    if (reply === undefined) return failed("reply could not be redacted");
+    // Each value was redacted on its own; a pass over the whole frame would let a credential
+    // pattern at a value's end swallow the closing quote and the frame lines after it.
+    const reply = text;
     const signal = this.stopping.signal;
     if (source.app === "t3")
       return sendT3(source, reply, this.options.t3(), signal);

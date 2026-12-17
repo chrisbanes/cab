@@ -2368,11 +2368,8 @@ function replyState(
   let text: string | null = null;
   if (row.replyStatus === "failed" && excluded)
     try {
-      text =
-        sanitizeText(
-          storedReply({ ...row, outcome: row.replyOutcome }, excluded),
-          excluded,
-        ) ?? null;
+      // Redacted value by value, as it is sent.
+      text = storedReply({ ...row, outcome: row.replyOutcome }, excluded);
     } catch {
       text = null;
     }
