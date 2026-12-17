@@ -374,9 +374,25 @@ export function DecisionCard({
         ? [{ q, field: ownWordsId(questionDomId(decision.id, index)) }]
         : [],
   );
-  const [ownWords, setOwnWords] = useState(() =>
-    customQuestions.some(({ q }) => answers[q.id]?.text),
-  );
+  const heldDraft = customQuestions.some(({ q }) => answers[q.id]?.text);
+  const [ownWords, setOwnWords] = useState(() => heldDraft);
+  // Own words a chosen option cleared while the field was hidden, until restored.
+  const [cleared, setCleared] = useState<{
+    questionId: string;
+    text: string;
+  } | null>(null);
+  const toggleId = `decision-${decision.id}-own-words`;
+  const restoreOwnWords = () => {
+    if (!cleared) return;
+    flushSync(() => {
+      setAnswers((prior) => ({
+        ...prior,
+        [cleared.questionId]: { optionIds: [], text: cleared.text },
+      }));
+      setCleared(null);
+    });
+    document.getElementById(toggleId)?.focus();
+  };
   // The option label the undo window is answering with.
   const [answering, setAnswering] = useState("");
   const [sending, setSending] = useState(false);
@@ -713,6 +729,7 @@ export function DecisionCard({
             <Button
               type="button"
               variant="secondary"
+              id={toggleId}
               disabled={frozen}
               aria-expanded={ownWords}
               aria-controls={
@@ -723,6 +740,9 @@ export function DecisionCard({
               onClick={toggleOwnWords}
             >
               Answer in your own words
+              {!ownWords && heldDraft && (
+                <span className="metadata muted"> · draft kept</span>
+              )}
             </Button>
           )}
           {keyed && (
@@ -826,12 +846,38 @@ export function DecisionCard({
                   (open ? ownWords : answer.text !== "")
                 }
                 disabled={!open || frozen}
-                onChange={(answer) =>
-                  setAnswers((prior) => ({ ...prior, [q.id]: answer }))
-                }
+                onChange={(next) => {
+                  // A chosen option replaces text the hidden field still held: say so, and offer it back.
+                  const draft = answers[q.id]?.text ?? "";
+                  if (
+                    !ownWords &&
+                    next.optionIds.length > 0 &&
+                    draft !== "" &&
+                    next.text === ""
+                  )
+                    setCleared({ questionId: q.id, text: draft });
+                  else if (next.text !== "" && cleared?.questionId === q.id)
+                    setCleared(null);
+                  setAnswers((prior) => ({ ...prior, [q.id]: next }));
+                }}
               />
             );
           })}
+          <div className="body decision-cleared" role="status">
+            {open && cleared && (
+              <>
+                Your own words were cleared.{" "}
+                <Button
+                  type="button"
+                  variant="secondary"
+                  disabled={frozen}
+                  onClick={restoreOwnWords}
+                >
+                  Restore
+                </Button>
+              </>
+            )}
+          </div>
           {recorded.length > 0 && (
             <p className="body decision-recorded">
               Recorded answer: {recorded.join("; ")}
