@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { browserTest as test, signedInPage } from "./fixtures.js";
+import { browserTest as test, signedInPage, until } from "./fixtures.js";
 
 test("a credential issued in Settings shows its token and setup once, then is listed without it and revoked", async (t, browser) => {
   const { f, page } = await signedInPage(t, browser);
@@ -147,4 +147,21 @@ test("without attention.vapidSubject Settings explains how to enable alerts, and
     await page.evaluate(() => sessionStorage.getItem("permission-requested")),
     null,
   );
+});
+
+test("a credential's delivery changes from its row in Settings and stays chosen after a reload", async (t, browser) => {
+  const { f, page } = await signedInPage(t, browser);
+  f.service.credentials.issue({ name: "T3", scope: "read-write" });
+  await page.getByRole("link", { name: "Settings" }).click();
+  const row = page
+    .getByRole("region", { name: "Connected agents" })
+    .getByRole("list", { name: "Credentials" })
+    .getByRole("listitem");
+  await row.getByText("No interruptions yet.", { exact: true }).waitFor();
+  const delivery = row.getByLabel("Delivery for T3");
+  assert.equal(await delivery.inputValue(), "time-sensitive");
+  await delivery.selectOption({ label: "Muted" });
+  await until(() => f.service.credentials.list()[0]?.delivery === "muted");
+  await page.reload();
+  assert.equal(await row.getByLabel("Delivery for T3").inputValue(), "muted");
 });

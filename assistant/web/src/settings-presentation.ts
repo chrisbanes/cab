@@ -26,6 +26,31 @@ export function credentialAppsRefusal(code: string): string {
     : "Couldn't save its sources. Try again.";
 }
 
+/** Each delivery setting as Settings names it. */
+export const deliveryLabels = {
+  "scheduled-summary": "Scheduled Summary",
+  "time-sensitive": "Time-Sensitive allowed",
+  muted: "Muted",
+} as const;
+
+/** Why a credential's delivery wasn't saved. */
+export function credentialDeliveryRefusal(code: string): string {
+  return code === "conflict"
+    ? "It's no longer active, so its delivery can't change."
+    : "Couldn't save its delivery. Try again.";
+}
+
+/** How often a credential's asks interrupted, what came of them, and the answered share. */
+export function credentialInterruptions({
+  alerted,
+  answered,
+  dismissed,
+  snoozed,
+}: AssistantCredential["interruptions"]): string {
+  if (!alerted) return "No interruptions yet.";
+  return `${alerted} ${alerted === 1 ? "interruption" : "interruptions"}: ${answered} answered, ${dismissed} dismissed, ${snoozed} snoozed. Signal-to-noise ${answered}/${alerted}.`;
+}
+
 /** How the weekend times relate to the weekday ones: the same, none, or their own. */
 export type WeekendMode = "same" | "none" | "custom";
 

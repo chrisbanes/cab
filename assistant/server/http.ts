@@ -118,6 +118,9 @@ const CREDENTIAL_REVOKE = new RegExp(
 const CREDENTIAL_APPS = new RegExp(
   `^${assistantApiPrefix}/credentials/([^/]+)/apps$`,
 );
+const CREDENTIAL_DELIVERY = new RegExp(
+  `^${assistantApiPrefix}/credentials/([^/]+)/delivery$`,
+);
 /** Looks at Today: a signed-in browser records them; any reader may read the daily counts. */
 const LOOKS = `${assistantApiPrefix}/looks`;
 const READS = new Set([
@@ -478,7 +481,11 @@ export class AssistantHttp {
       return method === "POST"
         ? { method: "POST", kind: "command", path, sessionOnly: true }
         : { method: "GET", kind: "read", path, sessionOnly: true };
-    if (CREDENTIAL_REVOKE.test(path) || CREDENTIAL_APPS.test(path))
+    if (
+      CREDENTIAL_REVOKE.test(path) ||
+      CREDENTIAL_APPS.test(path) ||
+      CREDENTIAL_DELIVERY.test(path)
+    )
       return { method: "POST", kind: "command", path, sessionOnly: true };
     if (path === LOOKS)
       return method === "POST"
@@ -663,6 +670,16 @@ export class AssistantHttp {
         status: 200,
         body: service.setCredentialApps(
           segment(credentialApps[1]),
+          body,
+          authorized,
+        ),
+      };
+    const credentialDelivery = CREDENTIAL_DELIVERY.exec(path);
+    if (credentialDelivery)
+      return {
+        status: 200,
+        body: service.setCredentialDelivery(
+          segment(credentialDelivery[1]),
           body,
           authorized,
         ),

@@ -11,6 +11,7 @@ import {
   type AssistantCredential,
   type AssistantCredentialIssued,
   type CheckIns,
+  credentialDeliverySchema,
   type OutsideApp,
   outsideAppSchema,
   type Session,
@@ -26,7 +27,10 @@ import {
   credentialApps,
   credentialAppsRefusal,
   credentialDates,
+  credentialDeliveryRefusal,
+  credentialInterruptions,
   credentialStateLabels,
+  deliveryLabels,
   parseTimes,
   scopeLabels,
   settingsRefusal,
@@ -37,6 +41,7 @@ import { onIos } from "./platform.js";
 import { sourceAppLabels } from "./decision-presentation.js";
 
 const outsideApps = outsideAppSchema.options;
+const credentialDeliveryOptions = credentialDeliverySchema.options;
 import { Alert } from "./ui/alert.js";
 
 /** Whether this browser can take alerts: the same check Notifications makes. */
@@ -379,10 +384,22 @@ function ConnectedAgents({
                   <span>{credentialApps(credential)}</span>
                   <span className="muted">{credentialDates(credential)}</span>
                 </p>
+                <p className="metadata muted">
+                  {credentialInterruptions(credential.interruptions)}
+                </p>
                 {credential.state === "active" && (
                   <CredentialSources
                     // A saved change re-keys it, so its boxes start from what was saved.
                     key={credential.apps.join()}
+                    client={client}
+                    session={session}
+                    credential={credential}
+                    onSaved={refresh}
+                  />
+                )}
+                {credential.state === "active" && (
+                  <CredentialDelivery
+                    key={credential.delivery}
                     client={client}
                     session={session}
                     credential={credential}
@@ -507,6 +524,72 @@ function CredentialSources({
         </div>
       )}
     </form>
+  );
+}
+
+/** How an active credential's at-risk asks reach the operator: saved as soon as it changes. */
+function CredentialDelivery({
+  client,
+  session,
+  credential,
+  onSaved,
+}: {
+  client: AssistantClient;
+  session: Session;
+  credential: AssistantCredential;
+  onSaved: () => Promise<void>;
+}) {
+  const id = useId();
+  const [delivery, setDelivery] = useState(credential.delivery);
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const save = async (next: AssistantCredential["delivery"]) => {
+    setDelivery(next);
+    setBusy(true);
+    setNotice(null);
+    try {
+      await client.setCredentialDelivery(
+        credential.id,
+        next,
+        session.csrfToken,
+      );
+      await onSaved();
+    } catch (error) {
+      const code = codeOf(error);
+      // Back to what is saved, so the control never shows an unsaved choice.
+      setDelivery(credential.delivery);
+      if (code !== "unauthenticated")
+        setNotice(credentialDeliveryRefusal(code));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="settings-form">
+      <label className="field body" htmlFor={id}>
+        Delivery for {credential.name}
+        <select
+          id={id}
+          data-slot="native-select"
+          value={delivery}
+          disabled={busy}
+          onChange={(event) =>
+            void save(event.target.value as AssistantCredential["delivery"])
+          }
+        >
+          {credentialDeliveryOptions.map((option) => (
+            <option key={option} value={option}>
+              {deliveryLabels[option]}
+            </option>
+          ))}
+        </select>
+      </label>
+      {notice && (
+        <Alert variant="destructive" role="alert">
+          <p className="body">{notice}</p>
+        </Alert>
+      )}
+    </div>
   );
 }
 

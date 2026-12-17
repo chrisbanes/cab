@@ -41,9 +41,11 @@ async function setup(
   let now = start;
   const push = recordingPush();
   const f = await createFixture(t, config, () => now, push.transport);
-  const client = await sessionClient(await f.startWeb());
+  const web = await f.startWeb();
+  const client = await sessionClient(web);
   const s = {
     f,
+    web,
     push,
     client,
     get now() {
@@ -1436,4 +1438,65 @@ test("an expired decision never alerts or reads at risk, even with a deadline", 
     (d) => d.id === id,
   );
   assert.deepEqual([decision?.status, decision?.atRisk], ["withdrawn", false]);
+});
+
+test("only a Time-Sensitive credential's at-risk asks alert; switching one back alerts its still-open ask, and every ask stays in Today", async (t) => {
+  const s = await setup(t);
+  const outside = async (name: string, delivery?: string) => {
+    const { credential, token } = s.f.service.credentials.issue({
+      name,
+      scope: "read-write",
+    });
+    if (delivery)
+      assert.equal(
+        (
+          await s.client.post(`${api}/credentials/${credential.id}/delivery`, {
+            delivery,
+          })
+        ).status,
+        200,
+      );
+    const response = await fetch(`${s.web.origin}${api}/decisions`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${token}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        commandId: randomUUID(),
+        question: `Ship it, ${name}?`,
+        deadline: iso(start + hour),
+      }),
+    });
+    assert.equal(response.status, 201);
+    return {
+      credentialId: credential.id,
+      decisionId: assistantDecisionResponseSchema.parse(await response.json())
+        .decision.id,
+    };
+  };
+  const summary = await outside("Summary", "scheduled-summary");
+  const muted = await outside("Muted", "muted");
+  const urgent = await outside("Urgent");
+  await s.subscribe();
+  await s.evaluate();
+  assert.deepEqual(s.alerted(), [urgent.decisionId]);
+  // Suppressed asks record no alert, so a later switch can still alert them.
+  assert.equal(s.f.db.prepare("SELECT COUNT(*) AS n FROM alerts").get()!.n, 1);
+  assert.deepEqual(
+    (await s.today()).decisions.map((d) => [d.id, d.atRisk]),
+    [
+      [summary.decisionId, true],
+      [muted.decisionId, true],
+      [urgent.decisionId, true],
+    ],
+  );
+
+  const back = await s.client.post(
+    `${api}/credentials/${summary.credentialId}/delivery`,
+    { delivery: "time-sensitive" },
+  );
+  assert.equal(back.status, 200);
+  await s.evaluate();
+  assert.deepEqual(s.alerted(), [urgent.decisionId, summary.decisionId]);
 });

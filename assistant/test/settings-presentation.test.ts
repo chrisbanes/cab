@@ -7,6 +7,9 @@ import {
   credentialApps,
   credentialAppsRefusal,
   credentialDates,
+  credentialDeliveryRefusal,
+  credentialInterruptions,
+  deliveryLabels,
   parseTimes,
   settingsRefusal,
   weekendMode,
@@ -57,6 +60,8 @@ test("a credential's dates say when it was issued, used, and expires or was revo
     name: "Claude Code",
     scope: "read-write",
     apps: [],
+    delivery: "time-sensitive",
+    interruptions: { alerted: 0, answered: 0, dismissed: 0, snoozed: 0 },
     createdAt: day("2026-12-01"),
     expiresAt: day("2027-03-01"),
     lastUsedAt: null,
@@ -127,5 +132,36 @@ test("alerts name the Home Screen only on an iPhone or iPad in a secure browser 
   assert.equal(
     alertsUnavailableMessage({ ...open, standalone: true }),
     generic,
+  );
+});
+
+test("a credential's delivery and interruptions read as Settings shows them", () => {
+  assert.deepEqual(deliveryLabels, {
+    "scheduled-summary": "Scheduled Summary",
+    "time-sensitive": "Time-Sensitive allowed",
+    muted: "Muted",
+  });
+  const counts = { alerted: 0, answered: 0, dismissed: 0, snoozed: 0 };
+  assert.equal(credentialInterruptions(counts), "No interruptions yet.");
+  assert.equal(
+    credentialInterruptions({ ...counts, alerted: 1, answered: 1 }),
+    "1 interruption: 1 answered, 0 dismissed, 0 snoozed. Signal-to-noise 1/1.",
+  );
+  assert.equal(
+    credentialInterruptions({
+      alerted: 4,
+      answered: 1,
+      dismissed: 2,
+      snoozed: 1,
+    }),
+    "4 interruptions: 1 answered, 2 dismissed, 1 snoozed. Signal-to-noise 1/4.",
+  );
+  assert.equal(
+    credentialDeliveryRefusal("conflict"),
+    "It's no longer active, so its delivery can't change.",
+  );
+  assert.equal(
+    credentialDeliveryRefusal("unavailable"),
+    "Couldn't save its delivery. Try again.",
   );
 });

@@ -563,6 +563,19 @@ export class AssistantClient {
     );
   }
 
+  /** Sets how a credential's at-risk asks reach the operator; setting it again reverses it. */
+  setCredentialDelivery(
+    credentialId: string,
+    delivery: AssistantCredential["delivery"],
+    csrfToken: string,
+  ) {
+    return this.request(
+      assistantCredentialResponseSchema,
+      `${assistantApiPrefix}/credentials/${encodeURIComponent(credentialId)}/delivery`,
+      post({ delivery }, csrfToken),
+    );
+  }
+
   /** Revokes a credential: irreversible. */
   revokeCredential(credentialId: string, csrfToken: string) {
     return this.request(
