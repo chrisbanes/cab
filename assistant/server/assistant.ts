@@ -2358,7 +2358,8 @@ function decision(
 
 /**
  * The reply a decision owes its outside asker, if any: where delivery stands, and for a failed one
- * the reply as cab would send it, redacted as reads are (null when it cannot be shown safely).
+ * the reply as cab would send it, each value redacted with the read's exclusions as it is when
+ * sent (null when it cannot be shown safely).
  */
 function replyState(
   row: QuestionRow,
@@ -2368,7 +2369,6 @@ function replyState(
   let text: string | null = null;
   if (row.replyStatus === "failed" && excluded)
     try {
-      // Redacted value by value, as it is sent.
       text = storedReply({ ...row, outcome: row.replyOutcome }, excluded);
     } catch {
       text = null;

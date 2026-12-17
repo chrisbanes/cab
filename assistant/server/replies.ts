@@ -277,11 +277,13 @@ export class Replies {
       excluded = undefined;
     }
     if (!excluded) return retry("secrets unreadable");
-    let source: OutsideSource, text: string, apps: unknown;
+    let source: OutsideSource, reply: string, apps: unknown;
     try {
       source = outsideSourceSchema.parse(JSON.parse(row.source));
       apps = JSON.parse(row.apps);
-      text = storedReply(row, excluded);
+      // Redacted value by value, never over the whole frame: there a credential pattern at a
+      // value's end would swallow its closing quote and the frame lines after it.
+      reply = storedReply(row, excluded);
     } catch (error) {
       return failed(
         error instanceof Unredactable
@@ -291,9 +293,6 @@ export class Replies {
     }
     if (!Array.isArray(apps) || !apps.includes(source.app))
       return failed(`credential no longer allows ${source.app}`);
-    // Each value was redacted on its own; a pass over the whole frame would let a credential
-    // pattern at a value's end swallow the closing quote and the frame lines after it.
-    const reply = text;
     const signal = this.stopping.signal;
     if (source.app === "t3")
       return sendT3(source, reply, this.options.t3(), signal);
