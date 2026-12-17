@@ -61,7 +61,9 @@ other developers.
   its evidence. A decision with one recommended option is answered with it by one key
   (Enter, or its labelled button), and a single-choice decision by key 1 to 9 for that
   option, each after a 5-second Undo; custom text sits behind "Answer in your own words".
-  In Today, J and K move between decisions and P peeks at a decision's thread. An
+  In Today, decisions from one thread group under its title, threads with a decision at
+  risk first; J and K move between decisions and P peeks at a decision's thread. Discuss in
+  thread sends a follow-up from a decision's card or peek and leaves the decision open. An
   agent's reply can offer up to three next steps, shown under it
   in the thread and in Today's Reading, each with the prompt the agent wrote; one tap
   sends it after a 5-second Undo. With named check-in times (`attention.checkIns` in

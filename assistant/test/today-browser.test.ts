@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import type { Locator, Page, Route } from "playwright";
 import {
   browserTest as test,
@@ -120,7 +121,7 @@ test("when a decision leaves Today, focus moves to the next, then the previous, 
   const { f, page } = await signedInPage(t, browser);
   const [hotel, train, day] = await askedThree(f, page);
   await page.getByRole("link", { name: "Today" }).click();
-  const decisions = page.locator(".decision-list > li");
+  const decisions = page.locator(".decision-list .decision");
   await until(async () => (await decisions.count()) === 3);
   // The reply is reading, kept apart from the decisions.
   await page
@@ -139,9 +140,9 @@ test("when a decision leaves Today, focus moves to the next, then the previous, 
     .waitFor();
   assert.equal(await decisions.count(), 2);
 
-  // Dismiss the last: no next, so focus moves to the previous. Its link, Peek thread and the
-  // action bar's Answer come first.
-  for (let i = 0; i < 4; i++) await page.keyboard.press("Tab");
+  // Dismiss the last: no next, so focus moves to the previous. Its link, Peek thread, Discuss in
+  // thread and the action bar's Answer come first.
+  for (let i = 0; i < 5; i++) await page.keyboard.press("Tab");
   assert.equal(
     await page.evaluate(() => document.activeElement?.textContent),
     "Dismiss",
@@ -847,7 +848,7 @@ test("Undo or Escape in the window sends nothing and leaves the decision open on
     await card.getByText("Answering Merge it…").waitFor();
     if (cancel === "Undo") {
       // Undo is on the tab order past the card's disabled controls.
-      for (let i = 0; i < 4 && !(await isUndoFocused(page)); i++)
+      for (let i = 0; i < 5 && !(await isUndoFocused(page)); i++)
         await page.keyboard.press("Tab");
       assert.equal(await isUndoFocused(page), true);
       await page.keyboard.press("Enter");
@@ -1456,4 +1457,210 @@ test("Escape during an answer's undo window cancels the answer before it closes 
   await page.waitForTimeout(5500);
   assert.deepEqual(sent, []);
   assert.equal(recorded(f, id).status, "open");
+});
+
+/** Starts a thread titled `text` whose agent asks each of `asks` in one turn, then replies. */
+async function askedIn(
+  f: Fixture,
+  text: string,
+  asks: readonly Record<string, unknown>[],
+) {
+  const turn = f.runtime.turns + 1;
+  const { response } = await f.service.assistant.start(
+    { commandId: randomUUID(), text },
+    f.service.access(),
+  );
+  await until(() => f.runtime.turns === turn);
+  const ids = asks.map((args) => {
+    const asked = f.runtime.ask(turn, args);
+    assert.equal(asked.success, true, asked.text);
+    return /decision ([0-9a-f-]{36})/.exec(asked.text)?.[1] ?? "";
+  });
+  f.runtime.reply(turn, `Done with ${text}.`);
+  await untilTaskWorkSettles(f, response.thread.tasks[0]?.id ?? "");
+  return { threadId: response.thread.id, ids };
+}
+
+const shownOrder = (page: Page) =>
+  page
+    .locator(".decision-list .decision")
+    .evaluateAll((cards) => cards.map((card) => card.id.slice(9)));
+
+test("a thread's decisions group under its title, at-risk threads first, each settled on its own, and J and K walk every card", async (t, browser) => {
+  const { f, page } = await signedInPage(t, browser);
+  const trip = await askedIn(f, "Plan the trip", [
+    { question: "Which train should I take?" },
+    { question: "Which day should I return?" },
+    { question: "Which seat should I book?" },
+  ]);
+  const [boiler] = (
+    await askedIn(f, "Fix the boiler", [
+      {
+        question: "Which engineer should come?",
+        deadline: new Date(Date.now() + 60_000).toISOString(),
+      },
+    ])
+  ).ids;
+  const [dinner] = (
+    await askedIn(f, "Book dinner", [{ question: "Which restaurant?" }])
+  ).ids;
+  const [train, day, seat] = trip.ids;
+  assert.ok(boiler && dinner && train && day && seat);
+  await page.reload();
+  const group = page.getByRole("group", { name: "Plan the trip" });
+  await group.getByText("3 decisions").waitFor();
+  assert.equal(
+    await group.getByRole("link", { name: "Open thread" }).getAttribute("href"),
+    `/threads/${trip.threadId}`,
+  );
+  // One decision in a thread shows no group chrome; the at-risk thread comes first.
+  assert.equal(await page.locator(".decision-thread[role=group]").count(), 1);
+  assert.deepEqual(await shownOrder(page), [boiler, train, day, seat, dinner]);
+  await page
+    .locator(`#decision-${boiler}`)
+    .getByText(/^At risk: due /)
+    .waitFor();
+
+  // J and K move between cards inside and across groups, in the order shown.
+  await page.locator(`#decision-${boiler}`).focus();
+  for (const id of [train, day, seat, dinner]) {
+    await page.keyboard.press("j");
+    assert.equal(await focusedId(page), `decision-${id}`);
+  }
+  for (const id of [seat, day]) {
+    await page.keyboard.press("k");
+    assert.equal(await focusedId(page), `decision-${id}`);
+  }
+
+  // Each grouped decision is answered, snoozed or dismissed on its own; focus moves to the next.
+  const trainCard = page.locator(`#decision-${train}`);
+  await trainCard.getByLabel("Answer").fill("The 9:15");
+  await trainCard.getByRole("button", { name: "Answer", exact: true }).click();
+  await until(async () => (await focusedId(page)) === `decision-${day}`);
+  await group.getByText("2 decisions").waitFor();
+  // The card left alone keeps its element, and its draft, when its group unwraps.
+  const seatCard = page.locator(`#decision-${seat}`);
+  await seatCard.getByLabel("Answer").fill("Aisle");
+  await seatCard.evaluate((card) => {
+    (card as HTMLElement & { kept?: boolean }).kept = true;
+  });
+  await snoozeForAnHour(page.locator(`#decision-${day}`));
+  await until(async () => (await focusedId(page)) === `decision-${seat}`);
+  await page
+    .getByText("Decision snoozed. Moved to the next decision.")
+    .waitFor();
+  assert.equal(await page.locator(".decision-thread[role=group]").count(), 0);
+  assert.equal(
+    await seatCard.evaluate(
+      (card) => (card as HTMLElement & { kept?: boolean }).kept,
+    ),
+    true,
+  );
+  assert.equal(await seatCard.getByLabel("Answer").inputValue(), "Aisle");
+  assert.equal(await focusedId(page), `decision-${seat}`);
+  await seatCard.getByRole("button", { name: "Dismiss" }).click();
+  await until(async () => (await focusedId(page)) === `decision-${dinner}`);
+  assert.deepEqual(await shownOrder(page), [boiler, dinner]);
+  const { thread } = await f.service.assistant.read(
+    trip.threadId,
+    f.service.access(),
+  );
+  assert.deepEqual(
+    thread.decisions.map((d) => [d.id, d.status, d.snoozedUntil !== null]),
+    [
+      [train, "answered", false],
+      [day, "open", true],
+      [seat, "dismissed", false],
+    ],
+  );
+});
+
+test("Discuss in thread sends a follow-up from the decision's card or peek, leaves the decision open, and carries its draft to the full thread", async (t, browser) => {
+  const { f, page } = await signedInPage(t, browser);
+  const {
+    threadId,
+    ids: [merge],
+  } = await askedIn(f, "Plan the trip", [
+    recommended("only", "Merge the release branch?", "merge"),
+  ]);
+  assert.ok(merge);
+  const sent = answersSent(page);
+  await page.reload();
+  const card = page.locator(`#decision-${merge}`);
+  const field = card.getByLabel("Message");
+  const fieldId = `decision-${merge}-discuss-message`;
+  const composer = card.getByRole("region", { name: "Discuss in thread" });
+
+  // Opened from the card, its field takes focus; J, K, P, digits and Enter are only text there.
+  await card.getByRole("button", { name: "Discuss in thread" }).click();
+  await until(async () => (await focusedId(page)) === fieldId);
+  await page.keyboard.type("Why 1 not 2? jkp");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("Thanks");
+  assert.equal(await field.inputValue(), "Why 1 not 2? jkp\nThanks");
+  assert.equal(await focusedId(page), fieldId);
+  await card.getByRole("button", { name: "Send" }).click();
+  await until(() => f.runtime.turns === 2);
+  await card.getByRole("status").getByText("Sent to the thread.").waitFor();
+  assert.equal(
+    await card
+      .getByRole("status")
+      .getByRole("link", { name: "Open thread" })
+      .getAttribute("href"),
+    `/threads/${threadId}`,
+  );
+  await page.waitForTimeout(5500);
+  assert.deepEqual(sent, []);
+  assert.equal(recorded(f, merge).status, "open");
+  assert.equal(await card.getAttribute("data-status"), "open");
+  const { thread } = await f.service.assistant.read(
+    threadId,
+    f.service.access(),
+  );
+  assert.deepEqual(
+    thread.messages.filter((m) => m.author === "operator").map((m) => m.text),
+    ["Plan the trip", "Why 1 not 2? jkp\nThanks"],
+  );
+
+  // From the peek it opens the same composer; a draft survives closing it.
+  await card.focus();
+  await page.keyboard.press("p");
+  await card
+    .getByRole("region", { name: "Plan the trip" })
+    .getByRole("button", { name: "Discuss in thread" })
+    .click();
+  await until(async () => (await focusedId(page)) === fieldId);
+  await page.keyboard.type("And the hotel?");
+  // Asked again from the peek while open, its field takes focus again.
+  const peekDiscuss = card
+    .getByRole("region", { name: "Plan the trip" })
+    .getByRole("button", { name: "Discuss in thread" });
+  await card.focus();
+  await peekDiscuss.click();
+  await until(async () => (await focusedId(page)) === fieldId);
+  await composer.getByRole("button", { name: "Close" }).click();
+  await field.waitFor({ state: "detached" });
+  await card.getByRole("button", { name: "Discuss in thread" }).first().click();
+  assert.equal(await field.inputValue(), "And the hotel?");
+
+  // Open full thread keeps the draft and focuses the thread's composer, with a quiet cue.
+  const full = composer.getByRole("link", { name: "Open full thread" });
+  assert.equal(
+    await full.getAttribute("href"),
+    `/threads/${threadId}?discuss=${merge}`,
+  );
+  await full.click();
+  const followUp = page.getByRole("region", { name: "Follow up" });
+  await followUp
+    .getByText(
+      "Discussing: Merge the release branch? Sending starts a follow-up; the decision stays open.",
+    )
+    .waitFor();
+  await until(async () => (await focusedId(page)) === "thread-message");
+  assert.equal(
+    await followUp.getByLabel("Message").inputValue(),
+    "And the hotel?",
+  );
+  assert.equal(recorded(f, merge).status, "open");
+  assert.equal(new URL(page.url()).search, `?discuss=${merge}`);
 });

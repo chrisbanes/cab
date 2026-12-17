@@ -82,6 +82,12 @@ export function lenient<S extends z.ZodType>(schema: S): S {
     case "array":
       derived = schema.clone({ ...def, element: inner("element") } as never);
       break;
+    case "record": // keys stay as validated; values may carry unknown fields
+      derived = schema.clone({
+        ...def,
+        valueType: inner("valueType"),
+      } as never);
+      break;
     case "union": // the question form's discriminated union
       derived = schema.clone({
         ...def,

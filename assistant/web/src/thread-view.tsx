@@ -154,6 +154,7 @@ export function ThreadView({
   signedIn,
   decision,
   task: linkedTask,
+  discuss,
   visit,
   onTitle,
   onShown,
@@ -167,6 +168,8 @@ export function ThreadView({
   signedIn: boolean;
   decision: string | null;
   task: string | null;
+  /** The open decision Today's "Discuss in thread" came from: the follow-up composer takes focus. */
+  discuss: string | null;
   /** Changes with each navigation, so following the same task link again refocuses it. */
   visit: number;
   onTitle: (title: string | null) => void;
@@ -385,6 +388,9 @@ export function ThreadView({
   // there keeps its caret through a new sign-in.
   const everShown = useRef(false);
   if (shown) everShown.current = true;
+  const discussed = thread?.decisions.find(
+    (d) => d.id === discuss && d.status === "open",
+  );
   const followUp = everShown.current && (
     <section
       key="follow-up"
@@ -392,11 +398,20 @@ export function ThreadView({
       aria-labelledby="thread-follow-up"
     >
       <h2 id="thread-follow-up">Follow up</h2>
+      {discuss && (
+        <p id="thread-discuss-cue" className="metadata muted">
+          {discussed?.question
+            ? `Discussing: ${discussed.question} Sending starts a follow-up; the decision stays open.`
+            : "Sending starts a follow-up; no decision is answered."}
+        </p>
+      )}
       <ThreadComposer
         client={client}
         session={session}
         threadId={threadId}
         onStarted={reread}
+        autoFocus={!!discuss}
+        describedBy={discuss ? "thread-discuss-cue" : undefined}
       />
     </section>
   );

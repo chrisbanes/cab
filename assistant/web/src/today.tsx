@@ -28,6 +28,7 @@ import {
   deadlineNote,
   decisionCount,
   evidenceStatusLabels,
+  groupDecisions,
   keyedOptions,
   lineageNote,
   outsideNote,
@@ -43,6 +44,7 @@ import {
 import { NextSteps } from "./next-steps.js";
 import { answerSummary } from "./question-response-state.js";
 import { useResource } from "./resource.js";
+import { ThreadComposer } from "./thread-composer.js";
 import { ThreadPeek } from "./thread-peek.js";
 import { Alert } from "./ui/alert.js";
 import { Textarea } from "./ui/textarea.js";
@@ -317,6 +319,8 @@ export function DecisionCard({
   keys,
   peeking,
   onPeek,
+  discussing,
+  onDiscuss,
 }: {
   decision: AssistantDecision;
   client: AssistantClient;
@@ -340,6 +344,10 @@ export function DecisionCard({
   peeking?: boolean;
   /** Opens or closes the peek; without it the card offers none. */
   onPeek?: (open: boolean) => void;
+  /** Whether the card shows its "Discuss in thread" composer. */
+  discussing?: boolean;
+  /** Opens or closes that composer; without it the card offers none. */
+  onDiscuss?: (open: boolean) => void;
 }) {
   const own = useCommand(onSnoozed);
   const undo = useUndoWindow();
@@ -373,6 +381,8 @@ export function DecisionCard({
   const [answering, setAnswering] = useState("");
   const [sending, setSending] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  // A follow-up sent from this card; the decision stays open.
+  const [discussed, setDiscussed] = useState(false);
   // The whole request whose outcome is unknown: only its own retry is offered, and it resends
   // exactly this, whatever the decision now shows.
   const [unconfirmed, setUnconfirmed] = useState<{
@@ -500,6 +510,17 @@ export function DecisionCard({
     card.current?.focus({ preventScroll: true });
   };
   const peekId = `decision-${decision.id}-peek`;
+  const discussId = `decision-${decision.id}-discuss`;
+  const closeDiscuss = () => {
+    onDiscuss?.(false);
+    card.current?.focus({ preventScroll: true });
+  };
+  const discuss = () => {
+    // Already open (asked again from the peek): its field takes focus again.
+    if (discussing) document.getElementById(`${discussId}-message`)?.focus();
+    setDiscussed(false);
+    onDiscuss?.(true);
+  };
   return (
     <article
       ref={card}
@@ -587,6 +608,17 @@ export function DecisionCard({
             onClick={() => (peeking ? closePeek() : onPeek(true))}
           >
             Peek thread
+          </Button>
+        )}
+        {open && onDiscuss && (
+          <Button
+            type="button"
+            variant="secondary"
+            aria-expanded={!!discussing}
+            aria-controls={discussing ? discussId : undefined}
+            onClick={() => (discussing ? closeDiscuss() : discuss())}
+          >
+            Discuss in thread
           </Button>
         )}
       </p>
@@ -707,6 +739,45 @@ export function DecisionCard({
         </Alert>
       )}
       {snooze.notice}
+      {open && discussing && (
+        <section
+          id={discussId}
+          className="decision-discuss"
+          aria-label="Discuss in thread"
+        >
+          <p id={`${discussId}-cue`} className="metadata muted">
+            Sending starts a follow-up in the thread; this decision stays open.
+          </p>
+          <ThreadComposer
+            client={client}
+            session={session}
+            threadId={decision.threadId}
+            id={`${discussId}-message`}
+            autoFocus
+            describedBy={`${discussId}-cue`}
+            onStarted={() => {
+              setDiscussed(true);
+              closeDiscuss();
+            }}
+          />
+          <p className="decision-discuss-actions metadata">
+            <a href={`/threads/${decision.threadId}?discuss=${decision.id}`}>
+              Open full thread
+            </a>
+            <Button type="button" variant="secondary" onClick={closeDiscuss}>
+              Close
+            </Button>
+          </p>
+        </section>
+      )}
+      <p className="metadata decision-discussed" role="status">
+        {open && discussed && (
+          <>
+            Sent to the thread.{" "}
+            <a href={`/threads/${decision.threadId}`}>Open thread</a>
+          </>
+        )}
+      </p>
       <EvidenceList evidence={decision.evidence} />
       {decision.form && (
         <form
@@ -776,6 +847,7 @@ export function DecisionCard({
           client={client}
           scope={session.csrfToken}
           onClose={closePeek}
+          onDiscuss={onDiscuss && discuss}
         />
       )}
     </article>
@@ -1062,6 +1134,8 @@ export function Today({
   const [closed, setClosed] = useState<ReadonlySet<string>>(new Set());
   // The decision whose thread is peeked at; one at a time.
   const [peek, setPeek] = useState<string | null>(null);
+  // The decision whose "Discuss in thread" composer is open; one at a time.
+  const [discussing, setDiscussing] = useState<string | null>(null);
   useEffect(() => {
     const timer = setInterval(() => void poll(), pollMs);
     return () => clearInterval(timer);
@@ -1086,10 +1160,14 @@ export function Today({
       },
     [today, closed],
   );
+  const groups = useMemo(
+    () => listed && groupDecisions(listed.decisions),
+    [listed],
+  );
   useEffect(() => {
-    if (!listed) return;
+    if (!listed || !groups) return;
     const before = shown.current,
-      after = listed.decisions.map((d) => d.id);
+      after = groups.flatMap((g) => g.decisions.map((d) => d.id));
     shown.current = after;
     const left = focused.current;
     if (!left || after.includes(left) || !before.includes(left)) return;
@@ -1107,7 +1185,7 @@ export function Today({
     setAnnouncement(
       `${why} ${next ? "Moved to the next decision." : "No decisions left."}`,
     );
-  }, [listed]);
+  }, [listed, groups]);
 
   return (
     <div className="today">
@@ -1164,48 +1242,88 @@ export function Today({
             {closureNote(today.nextCheckInAt, Date.now())}
           </p>
         )}
-        {listed && listed.decisions.length > 0 && (
+        {today && groups && groups.length > 0 && (
           <ul className="decision-list">
-            {listed.decisions.map((decision) => (
-              <li key={`${decision.id}:${decision.revision}`}>
-                <DecisionCard
-                  decision={decision}
-                  client={client}
-                  session={session}
-                  threadLink
-                  keys
-                  peeking={peek === decision.id}
-                  onPeek={(open) => setPeek(open ? decision.id : null)}
-                  onSnoozed={() => void refresh()}
-                  snoozing={snoozes(decision.id)}
-                  onSettled={async (settled, action) => {
-                    settledNote.current =
-                      action === "conflict"
-                        ? null
-                        : {
-                            id: settled.id,
-                            text: settledAnnouncement(settled.status),
-                          };
-                    if (action === "conflict") {
-                      const current = (
-                        await client
-                          .readThread(settled.threadId)
-                          .catch(() => null)
-                      )?.thread.decisions.find((d) => d.id === settled.id);
-                      if (current && current.status !== "open") {
-                        settledNote.current = {
-                          id: current.id,
-                          text: settledElsewhereNote(current),
-                        };
-                        setElsewhere(current);
-                        setClosed((ids) => new Set(ids).add(current.id));
-                      }
-                    }
-                    void refresh();
-                  }}
-                />
-              </li>
-            ))}
+            {groups.map(({ threadId, decisions }) => {
+              // Every thread keeps one wrapper, so a group forming or unwrapping never remounts
+              // its cards; only two or more decisions earn the header.
+              const grouped = decisions.length > 1;
+              const headerId = `decision-thread-${threadId}`;
+              return (
+                <li
+                  key={threadId}
+                  className="decision-thread"
+                  role={grouped ? "group" : undefined}
+                  aria-labelledby={grouped ? headerId : undefined}
+                  data-grouped={grouped || undefined}
+                >
+                  {grouped && (
+                    <p className="decision-thread-header metadata">
+                      <span
+                        id={headerId}
+                        className="body decision-thread-title"
+                      >
+                        {today.threadTitles[threadId] ?? "Untitled thread"}
+                      </span>
+                      <span className="muted">
+                        {decisionCount(decisions.length)}
+                      </span>
+                      <a href={`/threads/${threadId}`}>Open thread</a>
+                    </p>
+                  )}
+                  <ul className="decision-thread-list">
+                    {decisions.map((decision) => (
+                      <li key={`${decision.id}:${decision.revision}`}>
+                        <DecisionCard
+                          decision={decision}
+                          client={client}
+                          session={session}
+                          threadLink
+                          keys
+                          peeking={peek === decision.id}
+                          onPeek={(open) => setPeek(open ? decision.id : null)}
+                          discussing={discussing === decision.id}
+                          onDiscuss={(open) =>
+                            setDiscussing(open ? decision.id : null)
+                          }
+                          onSnoozed={() => void refresh()}
+                          snoozing={snoozes(decision.id)}
+                          onSettled={async (settled, action) => {
+                            settledNote.current =
+                              action === "conflict"
+                                ? null
+                                : {
+                                    id: settled.id,
+                                    text: settledAnnouncement(settled.status),
+                                  };
+                            if (action === "conflict") {
+                              const current = (
+                                await client
+                                  .readThread(settled.threadId)
+                                  .catch(() => null)
+                              )?.thread.decisions.find(
+                                (d) => d.id === settled.id,
+                              );
+                              if (current && current.status !== "open") {
+                                settledNote.current = {
+                                  id: current.id,
+                                  text: settledElsewhereNote(current),
+                                };
+                                setElsewhere(current);
+                                setClosed((ids) =>
+                                  new Set(ids).add(current.id),
+                                );
+                              }
+                            }
+                            void refresh();
+                          }}
+                        />
+                      </li>
+                    ))}
+                  </ul>
+                </li>
+              );
+            })}
           </ul>
         )}
       </section>

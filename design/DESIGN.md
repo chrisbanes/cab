@@ -252,7 +252,12 @@ fixed application dimensions.
   contenteditable). J, K and the digits also do nothing in an open menu or inside the
   peek, and J and K in dialogs. On a focused option the digits, J and K still work, but P
   does not. The caption under the Decisions heading says so from 761px; phones have no
-  keys.
+  keys. J and K follow the cards in the order shown, across thread groups. The "Discuss in
+  thread" composer sits inside its card, so J, K, P, Enter and the digits are text there.
+- **Today thread groups:** two or more decisions from one thread sit under one header (the
+  thread's title in semibold, a muted decision count and an Open thread link), set off by a
+  2px line at the inline start. A thread with one decision shows its card alone. A group
+  that drops to one decision unwraps without moving focus or remounting the card.
 
 ## Shared components
 

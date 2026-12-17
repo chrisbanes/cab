@@ -186,14 +186,16 @@ and brought back by a watch gap, see [Watches](#watches), or by a finding's deci
 [Findings](#findings)), newest activity first,
 counting its open decisions; `view=archived` lists the archived threads and `view=snoozed` the
 threads whose snooze is in force instead. `GET /today`
-returns `{apiVersion: 1, decisions, snoozed, reading, nextCheckInAt}`: every open decision across threads,
+returns `{apiVersion: 1, decisions, snoozed, reading, nextCheckInAt, threadTitles}`: every open decision across threads,
 archived ones included, oldest first (by when it was asked, and questions asked in the same
 millisecond in the order they were recorded), that no snooze hides or that is at risk despite one;
 then `snoozed: [{decision, until}]`, the open decisions a snooze hides, each with when it
 wakes; and a separate reading list of each thread's latest shown agent reply that no watch
 run gave, newest first, each entry carrying that reply's live `nextSteps` when it has any (see
 [Next steps](#next-steps)); `nextCheckInAt` is the next configured check-in (see
-[Attention](#attention)), or null when none is configured.
+[Attention](#attention)), or null when none is configured; `threadTitles` maps the id of
+every thread a listed or snoozed decision belongs to onto its title as that thread's own read
+shows it, redacted the same way, or null when it cannot be shown.
 Reading creates no decision. All derive from the same stored threads and questions as
 `GET /threads/{threadId}`. The web app's Today offers Peek thread on each decision card, and
 `P` on a focused card (never while typing in a field): it reads that thread with
@@ -201,6 +203,16 @@ Reading creates no decision. All derive from the same stored threads and questio
 read only, with a link to the full thread, in a side drawer on screens wider than 720px and
 under the card on narrower ones. Escape first cancels an answer's undo window, then closes the
 peek and returns focus to its card; Today's scroll and unsent answers stay as they were.
+Today groups two or more decisions from one thread under that thread's title, its decision
+count and a link to the thread; a thread with one decision shows no group. A thread with a
+decision at risk comes first, by its earliest deadline, with its at-risk decisions first;
+the rest keep the service's order. Grouping is presentation only: each decision is still
+answered, dismissed or snoozed on its own. Discuss in thread, on an open decision's card and
+in its peek, opens the thread's follow-up composer on the card (the same draft as the thread
+page's) and sends with `POST /threads/{threadId}/messages`, which starts a follow-up and
+leaves the decision open. Its Open full thread link goes to
+`/threads/{threadId}?discuss={decisionId}`, where the thread's follow-up composer takes focus
+with its draft unchanged and a note naming the decision.
 
 `GET /search?q=` finds threads by what a read shows. `q` is required and is the only
 query key; it is trimmed and must then be 1 to 200 characters, otherwise `400

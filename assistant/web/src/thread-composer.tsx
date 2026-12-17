@@ -34,18 +34,28 @@ const refusalCopy = (followUp: boolean): Record<string, string> => ({
 
 /**
  * Starts a subject thread: no project or agent to choose; the built-in project takes the work.
- * Given `threadId`, it adds a message to that thread instead, kept under the thread's own key.
+ * Given `threadId`, it adds a message to that thread instead, kept under the thread's own key,
+ * so every composer for one thread shares its draft.
  */
 export function ThreadComposer({
   client,
   session,
   threadId,
   onStarted,
+  id = "thread-message",
+  autoFocus,
+  describedBy,
 }: {
   client: AssistantClient;
   session: Session;
   threadId?: string;
   onStarted: (thread: AssistantThreadResponse["thread"]) => void;
+  /** The message field's id, unique on the page. */
+  id?: string;
+  /** Focuses the message field once shown, leaving its draft as it is. */
+  autoFocus?: boolean;
+  /** The id of a note that describes what sending does here. */
+  describedBy?: string | undefined;
 }) {
   const followUp = threadId !== undefined;
   const key = followUp
@@ -63,6 +73,10 @@ export function ThreadComposer({
     },
     [],
   );
+  // Focus only: the draft stays exactly as saved.
+  useEffect(() => {
+    if (autoFocus) document.getElementById(id)?.focus();
+  }, [autoFocus, id]);
   const update = (next: ThreadDraft) => {
     saveDraft(storage, next, key);
     setDraft(next);
@@ -131,20 +145,24 @@ export function ThreadComposer({
         if (!sending && (unknown || draft.text.trim())) void send();
       }}
     >
-      <label className="field body" htmlFor="thread-message">
+      <label className="field body" htmlFor={id}>
         Message
         <Textarea
-          id="thread-message"
+          id={id}
           autoGrow
           value={unknown ? draft.sent?.text : draft.text}
           readOnly={unknown || sending}
           maxLength={assistantMessageLimit}
-          aria-describedby={unknown ? "thread-unknown" : undefined}
+          aria-describedby={
+            [describedBy, unknown && `${id}-unknown`]
+              .filter(Boolean)
+              .join(" ") || undefined
+          }
           onChange={(event) => update({ version: 1, text: event.target.value })}
         />
       </label>
       {unknown && !sending && (
-        <Alert variant="warning" id="thread-unknown">
+        <Alert variant="warning" id={`${id}-unknown`}>
           {followUp
             ? "We couldn't confirm the message was received. Retry sends the same message and never adds it twice. Discard lets you edit it, but it may already have been sent: check this thread before sending it again."
             : "We couldn't confirm the message was received. Retry sends the same message and never starts a second thread. Discard lets you edit it, but it may already have been sent: check the Inbox before sending it again."}

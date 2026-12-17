@@ -12,6 +12,7 @@ import {
   settledElsewhereNote,
   snoozeChoices,
   evidenceStatusLabels,
+  groupDecisions,
   keyedOptions,
   threadEntries,
   watchNote,
@@ -342,4 +343,38 @@ test("a withdrawn decision says why: its reason, that it expired, or plainly wit
   // Withdrawn before its expiry, or with none.
   assert.equal(withdrawn({ expiresAt: 3_000, disposedAt: 2_000 }), "Withdrawn");
   assert.equal(withdrawn({ expiresAt: null, disposedAt: null }), "Withdrawn");
+});
+
+test("Today groups decisions by thread, puts at-risk threads first by their most urgent decision, and keeps the rest oldest first", () => {
+  const d = (id: string, threadId: string, deadline: number | null = null) =>
+    ({ id, threadId, atRisk: deadline !== null, deadline }) as const;
+  const decisions = [
+    d("a1", "a"),
+    d("b1", "b"),
+    d("a2", "a"),
+    d("c1", "c", 900),
+    d("b2", "b", 500),
+    d("d1", "d"),
+    d("b3", "b", 400),
+  ];
+  const grouped = (input: typeof decisions) =>
+    groupDecisions(input).map((g) => [
+      g.threadId,
+      g.decisions.map((x) => x.id),
+    ]);
+  assert.deepEqual(grouped(decisions), [
+    // At risk first by earliest deadline; its at-risk decisions by urgency, then the rest oldest first.
+    ["b", ["b3", "b2", "b1"]],
+    ["c", ["c1"]],
+    // Single-decision threads are groups of one; the rest keep their earliest decision's order.
+    ["a", ["a1", "a2"]],
+    ["d", ["d1"]],
+  ]);
+  // The same decisions in the same order group the same way on every update.
+  assert.deepEqual(grouped([...decisions]), grouped(decisions));
+  // Equal deadlines keep the service's order.
+  assert.deepEqual(grouped([d("x", "x", 100), d("y", "y", 100)]), [
+    ["x", ["x"]],
+    ["y", ["y"]],
+  ]);
 });
