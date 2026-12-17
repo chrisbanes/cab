@@ -218,6 +218,42 @@ export type AssistantOutsideDecisionCreate = z.infer<
   typeof assistantOutsideDecisionCreateSchema
 >;
 
+/** Default and largest page of an outside agent's decision list. */
+export const assistantDecisionListLimits = { default: 50, max: 100 };
+
+/**
+ * An outside agent lists the decisions its credential asked, as query parameters: `open` ones by
+ * default or `all`, optionally under one `subject` or in one thread, newest first, at most `limit`.
+ */
+export const assistantDecisionListQuerySchema = z
+  .object({
+    status: z.enum(["open", "all"]).default("open"),
+    subject: outsideFields.subject,
+    threadId: uuid.optional(),
+    limit: z
+      .string()
+      .regex(/^[1-9]\d{0,2}$/)
+      .transform(Number)
+      .pipe(z.number().max(assistantDecisionListLimits.max))
+      .default(assistantDecisionListLimits.default),
+  })
+  .strict();
+export type AssistantDecisionListQuery = z.infer<
+  typeof assistantDecisionListQuerySchema
+>;
+
+/** An outside agent's decisions, newest first; `hasMore` when more matched than `limit`. */
+export const assistantDecisionListResponseSchema = z
+  .object({
+    apiVersion: z.literal(assistantApiVersion),
+    decisions: z.array(assistantDecisionSchema),
+    hasMore: z.boolean(),
+  })
+  .strict();
+export type AssistantDecisionListResponse = z.infer<
+  typeof assistantDecisionListResponseSchema
+>;
+
 /** An agent outside cab withdraws a decision it asked, optionally saying why in one line. */
 export const assistantOutsideDecisionWithdrawSchema = z
   .object({

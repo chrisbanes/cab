@@ -10,6 +10,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import {
   type AssistantDecision,
+  assistantDecisionListResponseSchema,
   assistantDecisionResponseSchema,
   assistantTodayResponseSchema,
 } from "../server/contracts.js";
@@ -392,4 +393,53 @@ test("ask --expires sets an expiry, and ask --withdraw takes the decision back w
   const unknown = await ask(["--withdraw", "--id", randomUUID()]);
   assert.equal(unknown.code, 1);
   assert.match(unknown.stderr, /not-found/);
+});
+
+test("ask --list prints this credential's decisions, refusing other modes' flags with 2", async (t) => {
+  const { ask } = await started(t);
+  const asked = decisionOf(
+    (await ask(["Ship 4.2?", "--subject", "Release 4.2"])).stdout,
+  );
+  const withdrawn = decisionOf((await ask(["Book the venue?"])).stdout);
+  assert.equal((await ask(["--withdraw", "--id", withdrawn.id])).code, 0);
+  const list = async (args: string[]) => {
+    const result = await ask(["--list", ...args]);
+    assert.equal(result.code, 0, result.stderr);
+    const parsed = assistantDecisionListResponseSchema.parse(
+      JSON.parse(result.stdout),
+    );
+    return [parsed.decisions.map((d) => d.id), parsed.hasMore];
+  };
+  assert.deepEqual(await list([]), [[asked.id], false]);
+  assert.deepEqual(await list(["--all", "--limit", "1"]), [
+    [withdrawn.id],
+    true,
+  ]);
+  assert.deepEqual(
+    await list(["--subject", "Release 4.2", "--thread", asked.threadId]),
+    [[asked.id], false],
+  );
+
+  for (const args of [
+    ["--list", "Ship it?"],
+    ["--list", "--id", asked.id],
+    ["--list", "--wait"],
+    ["--list", "--timeout", "5"],
+    ["--list", "--withdraw"],
+    ["--list", "--reason", "Done"],
+    ["--list", "--command-id", randomUUID()],
+    ["--list", "--deadline", new Date().toISOString()],
+    ["--list", "--limit", "0"],
+    ["--list", "--limit", "101"],
+    ["--list", "--limit", "1.5"],
+    ["--all"],
+    ["Ship it?", "--limit", "5"],
+  ]) {
+    const result = await ask(args);
+    assert.equal(result.code, 2, `${args.join(" ")}: ${result.stderr}`);
+    assert.equal(result.stdout, "");
+  }
+  const refused = await ask(["--list", "--thread", "not-a-uuid"]);
+  assert.equal(refused.code, 1);
+  assert.match(refused.stderr, /invalid-input/);
 });
