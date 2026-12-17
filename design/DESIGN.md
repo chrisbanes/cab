@@ -167,7 +167,9 @@ fixed application dimensions.
   800px. Tablet widths show the drawer behind a 44px Open navigation button in the
   top bar. This shell breakpoint does not qualify task-row, Inbox or reading
   layouts by itself. Phone controls accommodate touch, keyboard and safe-area space
-  without covering content.
+  without covering content: the viewport is `viewport-fit=cover`, and the shell nav, the
+  shell's sides, the page's end, the action bar and the peek sheet honour
+  `env(safe-area-inset-*)`.
 - **Settings navigation:** global Settings uses a stable nine-link section
   navigation. Desktop content keeps the 176px local column within the existing
   232px/48px shell. Through 759px a house Button exposes the same ordinary links
@@ -218,8 +220,11 @@ fixed application dimensions.
   view. A click keeps focus where it was, except that a request with an unfinished
   answer returns focus to the field last used in it. Phones have no keys.
 - **Today keys:** in Today and the thread view, an open decision has one action bar,
-  under its heading and above its evidence and options, that stays pinned to the top of
-  its scroll area (`position: sticky`) while the card is in view, at every width: the
+  under its heading and above its evidence and options on wide screens, that stays pinned to
+  the top of its scroll area (`position: sticky`) while the card is in view. At 720px and
+  below it sits at the card's end (CSS `order`; the DOM and tab order stay) and sticks to
+  the viewport's bottom in thumb reach, with a hairline above it and safe-area padding
+  below, and the page scrolls fields clear of it. The bar holds the
   primary button, Dismiss, Snooze (or End snooze), "Answer in your own words" when a
   choice question allows custom text, and the Undo notice. A single-choice decision with
   exactly one recommended option starts on it (not an answer until sent) and its primary
@@ -247,7 +252,10 @@ fixed application dimensions.
   move focus to the next and previous decision card while focus is in the Decisions
   section (`aria-keyshortcuts` "J K"; K from a control inside a card first returns to that
   card), and P on a focused card or a control in it opens or closes its thread peek;
-  Escape closes an open peek and returns focus to the card. J, K, P and the digits do
+  Escape closes an open peek and returns focus to the card. The peek is a side drawer on
+  wide screens and, at 720px and below, a bottom sheet over a dimmed backdrop: Close, a
+  backdrop tap and Escape dismiss it, and "Discuss in thread" from the sheet closes it
+  first so the composer in the card takes focus. J, K, P and the digits do
   nothing with Ctrl, Alt or Meta held or in a text field (text input, textarea, select,
   contenteditable). J, K and the digits also do nothing in an open menu or inside the
   peek, and J and K in dialogs. On a focused option the digits, J and K still work, but P

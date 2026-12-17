@@ -252,7 +252,7 @@
   gap: var(--space-8);
 }
 
-/* An open decision's one action bar stays at the top of its scroll area while its evidence and options scroll: the page, or the thread's reading pane on wide screens. The mobile nav is static, so top 0 holds at every width. */
+/* An open decision's one action bar stays at the top of its scroll area while its evidence and options scroll: the page, or the thread's reading pane on wide screens. On a phone it moves to the card's end and sticks to the viewport bottom, in thumb reach (the DOM and tab order stay put). */
 .decision > .decision-actions {
   position: sticky;
   top: 0;
@@ -261,6 +261,22 @@
   align-items: center;
   padding-block: var(--space-8);
   background: inherit;
+}
+
+@media (max-width: 720px) {
+  .decision > .decision-actions {
+    top: auto;
+    bottom: 0;
+    order: 1;
+    border-top: 1px solid var(--line);
+    padding-bottom: max(var(--space-8), env(safe-area-inset-bottom));
+  }
+
+  /* A focused field scrolls clear of the bar, even wrapped to two rows; the page or the thread's reading pane scrolls. */
+  html,
+  .thread-workspace-reading {
+    scroll-padding-bottom: calc(6.5rem + env(safe-area-inset-bottom));
+  }
 }
 
 /* The key that chooses an option; its empty alternative text keeps it out of the option's name. */
@@ -278,7 +294,7 @@
   text-align: center;
 }
 
-/* A decision's thread peek: a side drawer beside Today on wide screens, the card's last part on narrow ones. */
+/* A decision's thread peek: a side drawer beside Today on wide screens, a bottom sheet over a dimmed page on narrow ones. */
 .thread-peek {
   display: grid;
   align-content: start;
@@ -289,13 +305,39 @@
   background: var(--raised);
 }
 
+@media (max-width: 720px) {
+  .thread-peek {
+    position: fixed;
+    inset: auto 0 0 0;
+    z-index: 11;
+    max-height: 80dvh;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    border-width: 1px 0 0;
+    border-radius: 8px 8px 0 0;
+    padding-bottom: max(var(--space-16), env(safe-area-inset-bottom));
+  }
+
+  .thread-peek-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 10;
+    background: rgb(0 0 0 / 0.4);
+  }
+}
+
 @media (min-width: 721px) {
+  .thread-peek-backdrop {
+    display: none;
+  }
+
   .thread-peek {
     position: fixed;
     inset: 0 0 0 auto;
     z-index: 10;
     width: min(400px, 40vw);
     overflow-y: auto;
+    padding-right: max(var(--space-16), env(safe-area-inset-right));
     border-width: 0 0 0 1px;
     border-radius: 0;
   }
