@@ -6,6 +6,7 @@ import type { AddressInfo } from "node:net";
 import { type TestContext, test } from "node:test";
 import type { AssistantDecision } from "../server/contracts.js";
 import {
+  insecureOriginError,
   listDecisions,
   OutsideClientError,
   readDecision,
@@ -47,6 +48,41 @@ async function stub(t: TestContext, handle: RequestListener) {
   const { port } = server.address() as AddressInfo;
   return { url: `http://127.0.0.1:${port}`, token: `cab_${randomUUID()}` };
 }
+
+test("only https or loopback origins may carry the credential", () => {
+  for (const url of [
+    "http://192.168.1.20:8788",
+    "http://laptop.tail1234.ts.net",
+    "http://example.com",
+  ])
+    assert.match(insecureOriginError(new URL(url)) ?? "", /https:\/\//);
+  for (const url of [
+    "http://127.0.0.1:8788",
+    "http://localhost:8788",
+    "http://[::1]:8788",
+    "https://laptop.tail1234.ts.net",
+  ])
+    assert.equal(insecureOriginError(new URL(url)), undefined);
+});
+
+test("a redirect fails instead of being followed with the credential", async (t) => {
+  let followed = false;
+  const target = await stub(t, (_request, response) => {
+    followed = true;
+    response.end();
+  });
+  const connection = await stub(t, (_request, response) => {
+    response.writeHead(302, { location: target.url }).end();
+  });
+  await assert.rejects(
+    readDecision(connection, randomUUID()),
+    (error) =>
+      error instanceof OutsideClientError &&
+      error.status === 302 &&
+      !error.retryable,
+  );
+  assert.equal(followed, false);
+});
 
 test("waiting retries a reply cut off after its headers", async (t) => {
   let reads = 0;

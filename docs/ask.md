@@ -30,6 +30,11 @@ Without one, or with one that holds anything but visible ASCII characters (such 
 line break), `ask` exits 2 before sending any request.
 
 The assistant's address is `--url`, else `CAB_ASSISTANT_URL`, else `http://127.0.0.1:8788`.
+A plain `http://` address is accepted only on loopback (`127.0.0.1`, `localhost`, `[::1]`),
+because the credential would otherwise cross the network unencrypted: `ask` and `mcp` refuse
+any other one with a usage error before sending a request. Reach a remote assistant over
+`https://`, such as the address `tailscale serve` gives. A redirect is not followed; it fails
+the request.
 
 ## The question
 
