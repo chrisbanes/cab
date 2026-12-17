@@ -81,8 +81,8 @@ the app's reply route is planned
 
 **Delivery policy**:
 How a credential's **Outside decisions** may interrupt: Scheduled Summary (wait for the
-next check-in), Time-Sensitive allowed, or Muted. Planned
-([#2228](https://github.com/chrisbanes/cab/issues/2228)).
+next check-in, never push-alerted), Time-Sensitive allowed (the default), or Muted (never
+alerted). Set on the credential in Settings, which also counts its interruptions.
 
 **Outside task**:
 The **Task** holding one **Outside decision**. It records the credential and never runs;

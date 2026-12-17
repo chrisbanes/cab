@@ -82,6 +82,11 @@ other developers, after a two-week own-use pilot
   services; until then nothing alerts and Settings says what to set. Qualified on the
   host browser; iPhone delivery is pending qualification
   ([#1150](https://github.com/chrisbanes/cab/issues/1150)).
+- **Delivery policy per credential.** Each credential is Time-Sensitive allowed (the
+  default), Scheduled Summary (its asks wait in Today for the check-in and never alert) or
+  Muted, changed in Settings without a new token. Settings counts each credential's
+  interruptions, with how many were answered, dismissed or snoozed and a signal-to-noise
+  figure ([docs/ask.md](docs/ask.md)).
 - **Threads workspace.** Pinned threads first, full-text search over shown messages,
   keyboard navigation, preserved scroll positions, archive/restore, thread snooze, and a
   responsive layout for desktop and narrow screens.
@@ -143,9 +148,6 @@ evidence of something only a cab-run agent can do.
 - **Reply delivery ([#2227](https://github.com/chrisbanes/cab/issues/2227)).** cab sends
   the outcome back through the source's reply route from a durable queue, and shows a
   failed reply on the card.
-- **Delivery policy per credential
-  ([#2228](https://github.com/chrisbanes/cab/issues/2228)).** Each credential is Scheduled
-  Summary, Time-Sensitive allowed or Muted, with interruptions counted per source.
 - **iPhone qualification and first-release polish
   ([#1150](https://github.com/chrisbanes/cab/issues/1150),
   [#1981](https://github.com/chrisbanes/cab/issues/1981)).** Private iPhone access, Web

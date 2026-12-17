@@ -23,6 +23,7 @@ import {
   checkInsSchema,
   type CheckIns,
   credentialAppsUpdateSchema,
+  credentialDeliveryUpdateSchema,
   secureUrl,
   vapidSubjectSchema,
 } from "./contracts.js";
@@ -346,6 +347,23 @@ export class AssistantService {
     });
     if (!credential) throw new ApiError(404, "not-found");
     if (credential.state !== "active") throw new ApiError(409, "conflict");
+    return { apiVersion: assistantApiVersion, credential };
+  }
+
+  /**
+   * Sets how an active credential's at-risk asks reach the operator; its token is unchanged, and
+   * setting it again reverses it. A revoked or expired credential is `409 conflict`.
+   */
+  setCredentialDelivery(id: string, input: unknown, authorized: () => void) {
+    const { delivery } = credentialDeliveryUpdateSchema.parse(input);
+    const credential = transaction(this.db, () => {
+      authorized();
+      return this.credentials.setDelivery(id, delivery);
+    });
+    if (!credential) throw new ApiError(404, "not-found");
+    if (credential.state !== "active") throw new ApiError(409, "conflict");
+    // Switching back to Time-Sensitive alerts a still-open risk now, not at the next tick.
+    void this.attention.evaluate();
     return { apiVersion: assistantApiVersion, credential };
   }
 

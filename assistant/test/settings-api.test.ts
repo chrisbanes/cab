@@ -19,10 +19,11 @@ import {
   assistantCredentialIssueResponseSchema,
   assistantCredentialListResponseSchema,
   assistantCredentialResponseSchema,
+  assistantDecisionResponseSchema,
   assistantTodayResponseSchema,
 } from "../server/contracts.js";
 import { CredentialStore } from "../server/credentials.js";
-import { migrations, openDatabase, schemaVersion } from "../server/db.js";
+import { migrations, openDatabase } from "../server/db.js";
 import { configSchema, readConfig } from "../server/service.js";
 import { createFixture, sessionClient } from "./fixtures.js";
 
@@ -252,6 +253,7 @@ test("settings and credentials serve a signed-in browser only, with its Origin a
     ["GET", "/credentials"],
     ["POST", "/credentials", { name: "minted", scope: "read-write" }],
     ["POST", `/credentials/${credential.id}/revoke`, {}],
+    ["POST", `/credentials/${credential.id}/delivery`, { delivery: "muted" }],
   ];
   const send = (
     method: string,
@@ -289,13 +291,13 @@ test("settings and credentials serve a signed-in browser only, with its Origin a
       assert.equal(response.status, 403, `${JSON.stringify(headers)} ${path}`);
     }
   }
-  // Nothing was minted, revoked or written.
+  // Nothing was minted, revoked, changed or written.
   assert.deepEqual(
-    s.f.service.credentials.list().map((c) => [c.name, c.state]),
+    s.f.service.credentials.list().map((c) => [c.name, c.state, c.delivery]),
     [
-      ["existing", "active"],
-      ["read", "active"],
-      ["read-write", "active"],
+      ["existing", "active", "time-sensitive"],
+      ["read", "active", "time-sensitive"],
+      ["read-write", "active", "time-sensitive"],
     ],
   );
   assert.equal(await s.raw(), before);
@@ -352,22 +354,122 @@ test("credentials issued in the same millisecond list in issue order", async (t)
   );
 });
 
-test("a credential issued before typed sources lists no apps after the migration", async (t) => {
+test("a credential issued before typed sources and delivery lists no apps and Time-Sensitive delivery after the migrations", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "cab-assistant-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const file = join(dir, "assistant.sqlite");
   const old = new DatabaseSync(file);
-  for (const migration of migrations.slice(0, schemaVersion - 1))
-    old.exec(migration);
+  const before = migrations.findIndex((m) =>
+    m.includes("ALTER TABLE credentials ADD COLUMN apps"),
+  );
+  for (const migration of migrations.slice(0, before)) old.exec(migration);
   old.exec(`INSERT INTO credentials (id, name, scope, verifier, createdAt, expiresAt, lastUsedAt, revokedAt)
     VALUES ('${randomUUID()}', 'Old bot', 'read-write', '${"0".repeat(64)}', 1, ${Date.now() + 60_000}, NULL, NULL);
-    PRAGMA user_version = ${schemaVersion - 1};`);
+    PRAGMA user_version = ${before};`);
   old.close();
   const db = openDatabase(file);
   t.after(() => db.close());
   assert.deepEqual(
-    new CredentialStore(db).list().map((c) => [c.name, c.apps]),
-    [["Old bot", []]],
+    new CredentialStore(db).list().map((c) => [c.name, c.apps, c.delivery]),
+    [["Old bot", [], "time-sensitive"]],
+  );
+});
+
+test("the operator sets a credential's delivery in place, its token unchanged; a revoked one is a conflict and an unknown one not found", async (t) => {
+  const s = await setup(t);
+  const { credential, token } = s.f.service.credentials.issue({
+    name: "T3",
+    scope: "read-write",
+  });
+  assert.equal(credential.delivery, "time-sensitive");
+  const setDelivery = (delivery: string, id = credential.id) =>
+    s.client.post(`${api}/credentials/${id}/delivery`, { delivery });
+  for (const delivery of ["scheduled-summary", "muted", "time-sensitive"]) {
+    const set = await setDelivery(delivery);
+    assert.equal(set.status, 200);
+    assert.equal(
+      assistantCredentialResponseSchema.parse(await set.json()).credential
+        .delivery,
+      delivery,
+    );
+    assert.equal(s.f.service.credentials.list()[0]?.delivery, delivery);
+  }
+  assert.equal((await setDelivery("loud")).status, 400);
+  assert.equal(
+    (
+      await fetch(`${s.web.origin}${api}/today`, {
+        headers: { authorization: `Bearer ${token}` },
+      })
+    ).status,
+    200,
+  );
+
+  s.f.service.credentials.revoke(credential.id);
+  const revoked = await setDelivery("muted");
+  assert.equal(revoked.status, 409);
+  assert.equal(await code(revoked), "conflict");
+  assert.equal(s.f.service.credentials.list()[0]?.delivery, "time-sensitive");
+  const unknown = await setDelivery(
+    "muted",
+    "00000000-0000-4000-8000-000000000000",
+  );
+  assert.equal(unknown.status, 404);
+  assert.equal(await code(unknown), "not-found");
+});
+
+test("Settings counts each credential's alerted decisions once, and how many were answered, dismissed or snoozed", async (t) => {
+  const s = await setup(t);
+  const issue = (name: string) =>
+    s.f.service.credentials.issue({ name, scope: "read-write" });
+  const busy = issue("Busy");
+  issue("Quiet");
+  const ask = async (question: string) => {
+    const response = await fetch(`${s.web.origin}${api}/decisions`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${busy.token}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ commandId: randomUUID(), question }),
+    });
+    assert.equal(response.status, 201);
+    return assistantDecisionResponseSchema.parse(await response.json()).decision
+      .id;
+  };
+  const [answered, dismissed, snoozed, pending, unalerted] = [
+    await ask("One?"),
+    await ask("Two?"),
+    await ask("Three?"),
+    await ask("Four?"),
+    await ask("Five?"),
+  ];
+  const alert = s.f.db.prepare(
+    "INSERT INTO alerts (decisionId, deadline, preparationMs, createdAt) VALUES (?, ?, 0, 0)",
+  );
+  for (const id of [answered, dismissed, snoozed, pending]) alert.run(id, 1);
+  // A moved deadline alerts again, but the decision counts once.
+  alert.run(answered, 2);
+  s.f.db
+    .prepare(
+      "UPDATE questions SET status = 'answered', answers = '{}', answeredAt = 1 WHERE id = ?",
+    )
+    .run(answered);
+  s.f.db
+    .prepare("UPDATE questions SET dismissedAt = 1 WHERE id IN (?, ?)")
+    .run(dismissed, unalerted);
+  s.f.db
+    .prepare("UPDATE questions SET snoozedUntil = 1 WHERE id = ?")
+    .run(snoozed);
+
+  const listed = await s.client.get(`${api}/credentials`);
+  assert.deepEqual(
+    assistantCredentialListResponseSchema
+      .parse(await listed.json())
+      .credentials.map((c) => [c.name, c.interruptions]),
+    [
+      ["Busy", { alerted: 4, answered: 1, dismissed: 1, snoozed: 1 }],
+      ["Quiet", { alerted: 0, answered: 0, dismissed: 0, snoozed: 0 }],
+    ],
   );
 });
 

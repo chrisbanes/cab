@@ -141,7 +141,9 @@ interface Risk extends Attended {
  * so an unchanged risk alerts at most once, across restarts too; a changed deadline or
  * preparation time is a new risk. Evaluations run one at a time, against the clock each time.
  * While push is unconfigured nothing is sent or recorded, so a risk still open once it is
- * configured alerts then.
+ * configured alerts then. A decision asked through a credential whose delivery is not
+ * Time-Sensitive is neither sent nor recorded, so it waits in Today for the check-in, and alerts
+ * once the credential is set back to Time-Sensitive while it is still at risk.
  */
 export class Attention {
   private queue: Promise<void> = Promise.resolve();
@@ -226,7 +228,9 @@ export class Attention {
           `SELECT q.id, t.threadId, q.deadline, q.preparationMs, q.snoozedUntil,
             th.snoozedUntil AS threadSnoozedUntil
           FROM questions q JOIN tasks t ON t.id = q.taskId JOIN threads th ON th.id = t.threadId
-          WHERE q.deadline IS NOT NULL AND q.status = 'open' AND q.dismissedAt IS NULL
+            LEFT JOIN outside_tasks o ON o.taskId = q.taskId
+            LEFT JOIN credentials c ON c.id = o.credentialId
+          WHERE (c.delivery IS NULL OR c.delivery = 'time-sensitive') AND q.deadline IS NOT NULL AND q.status = 'open' AND q.dismissedAt IS NULL
             AND (q.expiresAt IS NULL OR q.expiresAt > ?)
             AND t.state = 'open' AND q.kind != 'native'
             AND NOT EXISTS (SELECT 1 FROM alerts a WHERE a.decisionId = q.id

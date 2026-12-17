@@ -1454,6 +1454,20 @@ export const credentialIssueRequestSchema = z
 export const credentialAppsUpdateSchema = z
   .object({ apps: credentialAppsSchema })
   .strict();
+/**
+ * How a credential's at-risk asks reach the operator: `time-sensitive` may push-alert;
+ * `scheduled-summary` and `muted` never do, and their asks wait in Today for the check-in.
+ */
+export const credentialDeliverySchema = z.enum([
+  "scheduled-summary",
+  "time-sensitive",
+  "muted",
+]);
+export type CredentialDelivery = z.infer<typeof credentialDeliverySchema>;
+/** Sets an active credential's delivery; its token is unchanged. */
+export const credentialDeliveryUpdateSchema = z
+  .object({ delivery: credentialDeliverySchema })
+  .strict();
 /** Capture groups: credential id, secret. */
 export const CREDENTIAL_TOKEN_PATTERN =
   /^ens_([0-9a-f-]{36})_([A-Za-z0-9_-]{43})$/;
@@ -1485,6 +1499,19 @@ export const assistantCredentialSchema = z
     name: z.string(),
     scope: credentialScopeSchema,
     apps: z.array(outsideAppSchema),
+    delivery: credentialDeliverySchema,
+    /**
+     * Its asks' decisions that push-alerted, and of those how many were answered, dismissed
+     * or snoozed.
+     */
+    interruptions: z
+      .object({
+        alerted: z.number().int().nonnegative(),
+        answered: z.number().int().nonnegative(),
+        dismissed: z.number().int().nonnegative(),
+        snoozed: z.number().int().nonnegative(),
+      })
+      .strict(),
     createdAt: timestamp,
     expiresAt: timestamp,
     lastUsedAt: timestamp.nullable(),

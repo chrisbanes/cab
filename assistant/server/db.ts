@@ -345,6 +345,9 @@ export const migrations: readonly string[] = [
   // and the source (JSON, validated on read) an outside task was asked from, null when none.
   `ALTER TABLE credentials ADD COLUMN apps TEXT NOT NULL DEFAULT '[]';
   ALTER TABLE outside_tasks ADD COLUMN source TEXT;`,
+  // Delivery policy: whether a credential's at-risk asks may push-alert; Time-Sensitive by default.
+  `ALTER TABLE credentials ADD COLUMN delivery TEXT NOT NULL DEFAULT 'time-sensitive'
+    CHECK (delivery IN ('scheduled-summary','time-sensitive','muted'));`,
 ];
 
 /** The newest schema this build writes. */

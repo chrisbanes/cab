@@ -30,6 +30,16 @@ one whose apps list is empty asks without a source. Settings › Connected agent
 each credential's apps and changes an active one's in place, widening or narrowing them
 without a new token.
 
+Each credential also has a delivery setting, changed in place on its row in Settings ›
+Connected agents without a new token. **Time-Sensitive allowed**, the default for every
+credential, lets an ask at risk of missing its deadline send a push alert. **Scheduled
+Summary** never push-alerts: its asks wait in Today for your next check-in. **Muted** never
+alerts either. Under every setting the asks still show in Today. Switching a credential back
+to Time-Sensitive allowed alerts an ask of it that is still open and at risk. Each row also
+counts that credential's interruptions: the decisions it asked that sent an alert, how many
+of those were answered, dismissed or snoozed (these overlap: an ask snoozed and then
+answered counts in both), and a signal-to-noise figure of answered to alerted.
+
 `ask` reads it from `CAB_ASSISTANT_TOKEN`, or from the first line of `--token-file FILE`,
 which wins when both are set. There is no option that takes the credential itself, because
 it would show in the process list and shell history. `ask` never prints the credential.
