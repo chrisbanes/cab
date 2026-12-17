@@ -1,15 +1,23 @@
 # cab
 
-cab-assistant organises a person's work into subject threads. Each task has one agent,
-and one Inbox and Today gather what those agents need from the person. Agents decide how
-work proceeds; cab owns durable coordination.
+cab is a Notification Centre for agents
+([ADR-1045](docs/adr/1045-notification-centre-for-agents.md)). Agents that run elsewhere ask
+the person through cab; cab decides when to interrupt, offers quick actions, clears an ask
+handled elsewhere and links back to the source. Conversation, review and rich artifacts stay
+in the source tool.
+
+cab-assistant can also run agents itself: tasks, agent runs, watches, findings, created
+tasks, next steps and context links. That execution is frozen, taking only fixes that block
+the pilot ([#1982](https://github.com/chrisbanes/cab/issues/1982)), and is removed by default
+after it ([#2232](https://github.com/chrisbanes/cab/issues/2232)). Terms marked _Frozen_
+below describe that code.
 
 ## Language
 
 ### Personal assistant
 
-[ADR-1041](docs/adr/1041-subject-threads-and-decisions.md) defines the accepted
-target. `cab-assistant` ([ADR-1042](docs/adr/1042-assistant-own-modules-and-database.md))
+[ADR-1041](docs/adr/1041-subject-threads-and-decisions.md) defines subject threads
+and decisions. `cab-assistant` ([ADR-1042](docs/adr/1042-assistant-own-modules-and-database.md))
 starts a **Thread** from one message and shows each question its task asks as a
 **Decision** in **Today** and the **Inbox** of threads, with its own database.
 
@@ -28,16 +36,20 @@ or an agent. It has one **Agent**, which holds its conversation and is accountab
 outcome, and it can span several **Agent runs** on the same agent session. A task that is moved
 keeps its **Messages**, runs and **Decisions**.
 _Avoid_: Decision, project, assignment
+_Frozen_: tasks an **Agent** works are removed by default after
+[#1982](https://github.com/chrisbanes/cab/issues/1982); an **Outside task** is not.
 
 **Agent**:
 The Claude Code or Codex setup that works a **Task**: the runtime configured in the
 data directory's `config.json`, with an optional model and instructions. A started task
 continues on the agent it started on.
 _Avoid_: Assistant, delegate, lead
+_Frozen_: removed by default after [#1982](https://github.com/chrisbanes/cab/issues/1982).
 
 **Agent run**:
 One execution of an **Agent** working on a **Task**. A task can span several runs
 while the **Thread** continues across tasks.
+_Frozen_: removed by default after [#1982](https://github.com/chrisbanes/cab/issues/1982).
 
 **Decision**:
 A question the operator can answer, snooze or dismiss independently in a **Thread**.
@@ -52,11 +64,25 @@ It is the agent's text, never the operator's own words, and is shown with the re
 while that reply is the newest message in its **Thread**. It is no **Decision**: it never
 alerts and is never owed. A **Watch run** offers none.
 _Avoid_: Suggestion, action, quick reply
+_Frozen_: removed by default after [#1982](https://github.com/chrisbanes/cab/issues/1982).
 
 **Outside decision**:
 A **Decision** an agent cab does not run asked with a bearer credential
-([ADR-1044](docs/adr/1044-outside-decisions.md)). The agent reads it back by id until it
-is settled; cab never delivers the answer to it.
+([ADR-1044](docs/adr/1044-outside-decisions.md)). cab delivers the outcome back through the
+**Source**'s reply route; that is planned
+([#2227](https://github.com/chrisbanes/cab/issues/2227)), and until it is built the agent
+reads the decision back by id until it is settled. The asker can withdraw it, and it
+leaves **Today** when it expires.
+
+**Source**:
+The app an **Outside decision** came from, such as a T3 thread, a GitHub URL or a web URL,
+which cab can open and, where the app has a reply route, answer. Planned
+([#2226](https://github.com/chrisbanes/cab/issues/2226)).
+
+**Delivery policy**:
+How a credential's **Outside decisions** may interrupt: Scheduled Summary (wait for the
+next check-in), Time-Sensitive allowed, or Muted. Planned
+([#2228](https://github.com/chrisbanes/cab/issues/2228)).
 
 **Outside task**:
 The **Task** holding one **Outside decision**. It records the credential and never runs;
@@ -81,9 +107,11 @@ _Avoid_: Policy, rule engine
 A recurring automation with one home **Thread** that holds its instructions and run
 history. Its **Findings** can belong to other threads.
 _Avoid_: Schedule when referring to the whole automation
+_Frozen_: removed by default after [#1982](https://github.com/chrisbanes/cab/issues/1982).
 
 **Watch run**:
 One check made by a **Watch**. It can produce several **Findings**, finish quietly, or report that the check could not be made, which settles it failed.
+_Frozen_: removed by default after [#1982](https://github.com/chrisbanes/cab/issues/1982).
 
 **Finding**:
 A result worth filing in a **Thread**, with a link back to the **Watch** and the
@@ -93,12 +121,14 @@ holding that watch's earlier findings on a shared subject, else a new one; its e
 notice or sign-in) keeps two occurrences on one subject independent; its change (the
 event's version) makes a repeat a no-op and a new version replace the earlier one.
 _Avoid_: Run status
+_Frozen_: removed by default after [#1982](https://github.com/chrisbanes/cab/issues/1982).
 
 **Context link**:
 The operator's permission to consult another **Thread** for one request, or for
 longer when explicitly retained for a thread or **Watch**. Only a link grants
 access: a thread id or instruction quoted in any text grants nothing.
 _Avoid_: A finding's source link
+_Frozen_: removed by default after [#1982](https://github.com/chrisbanes/cab/issues/1982).
 
 **Created task**:
 A **Task** an **Agent run** started in a new top-level **Thread**, from a title and
@@ -106,6 +136,7 @@ brief. It runs on its own: nothing from either thread reaches the other. A task 
 created is the root of every task created beneath it, through any number of generations,
 and at most 20 are created under one root.
 _Avoid_: Child task, delegated task; the assistant keeps no parent or child threads
+_Frozen_: removed by default after [#1982](https://github.com/chrisbanes/cab/issues/1982).
 
 **Move**:
 Re-homing a misfiled **Task**, with its **Messages**, runs, **Decisions** and request-only
@@ -113,15 +144,18 @@ Re-homing a misfiled **Task**, with its **Messages**, runs, **Decisions** and re
 moved-to link where the task was and the destination a moved-from link on the task; moving
 it back is another move, and both stay as history. A **Watch run**'s own task never moves.
 _Avoid_: Re-parenting, which moves a thread
+_Frozen_: removed by default after [#1982](https://github.com/chrisbanes/cab/issues/1982).
 
 **Origin**:
 Where a **Created task** came from: the **Agent run**, its task and thread, and the
 **Watch** when that run was a **Watch run**. It is shown to the operator only and grants
 no access either way, unlike a **Context link**.
+_Frozen_: removed by default after [#1982](https://github.com/chrisbanes/cab/issues/1982).
 
 **Wiki**:
 The operator's own notes directory. Every **Agent run** may read it in place as an
 authoritative reference; cab never copies it and the agent never changes it.
+_Frozen_: removed by default after [#1982](https://github.com/chrisbanes/cab/issues/1982).
 
 **Today**:
 The view of individual **Decisions** that need the operator's attention, including

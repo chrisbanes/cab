@@ -1,8 +1,12 @@
 ---
 status: accepted
+partially_superseded_by: [ADR-1045]
 ---
 
 # Take decisions from agents cab does not run
+
+Superseded in part: [ADR-1045](1045-notification-centre-for-agents.md) has cab deliver the
+answer back through the asker's reply route, so cab no longer only waits to be polled.
 
 [ADR-1039](1039-one-agent-per-task-behind-one-inbox.md) makes Today the one place for
 everything Chris's agents need from him, and has cab run every agent itself. Some agents
