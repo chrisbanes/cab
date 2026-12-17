@@ -4,7 +4,8 @@
 as Claude Code or Codex, five tools: `cab_ask` asks you a decision, which shows in Today
 named by the credential that asked it, `cab_wait` waits for your answer, `cab_withdraw`
 takes back a decision that no longer matters, `cab_list_open` lists the decisions it has
-asked, and `cab_next_check_in` says when you next check in. It is a client
+asked, and `cab_next_check_in` says when you next check in. An agent ends its turn after
+`cab_ask` rather than waiting; see [Waiting](#waiting). It is a client
 of the [outside decision routes](design/assistant-api.md#outside-decisions), like
 [`cab-assistant ask`](ask.md), and follows the same rules.
 
@@ -84,7 +85,8 @@ non-interactive runs also set `default_tools_approval_mode = "approve"` on the s
 
 ### `cab_ask`
 
-Asks a decision and returns at once; it does not wait for the answer.
+Asks a decision and returns at once; it does not wait for the answer. The agent should end
+its turn after asking.
 
 | Field                | Meaning                                                                    |
 | -------------------- | -------------------------------------------------------------------------- |
@@ -173,7 +175,15 @@ its questions without seeing your decisions or threads.
 
 ## Waiting
 
-You may answer in minutes or hours, so the agent waits in steps: call `cab_wait` with a
-timeout below the client's tool-call timeout, and call it again while `timedOut` is true.
-Tell the agent so in its instructions when an answer is needed before it goes on, for
-example: "Ask with cab_ask, then call cab_wait until the decision is no longer open."
+After `cab_ask`, the agent should end its turn. You answer in cab Today, which may take
+minutes or hours, and an agent that holds its session open polling `cab_wait` keeps it
+running for nothing. cab does not yet deliver your answer back to the agent; where the asking
+app can be replied to, cab is planned to resume the agent with the answer. When it is
+resumed, the agent calls `cab_wait` once with the `decision.id` to read the answer.
+
+`cab_wait` is for scripts and for answers expected within the call. A script waits in steps:
+call `cab_wait` with a timeout below the client's tool-call timeout, and call it again while
+`timedOut` is true. Tell an agent how to ask in its instructions, for example: "Ask with
+cab_ask, then end your turn. When you are resumed, call cab_wait once with the decision id to
+read the answer." For a script that must have the answer first: "Ask with cab_ask, then call
+cab_wait until the decision is no longer open."
