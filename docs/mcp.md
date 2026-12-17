@@ -40,6 +40,8 @@ before serving. A revoked or expired credential is found on the first tool call,
 fails with `credential-invalid`. Neither the tools nor stderr ever show the credential.
 
 The assistant's address is `--url`, else `CAB_ASSISTANT_URL`, else `http://127.0.0.1:8788`.
+A plain `http://` address other than loopback makes `mcp` exit 2 before serving; see the rule
+in [ask](ask.md).
 
 ## Claude Code
 
