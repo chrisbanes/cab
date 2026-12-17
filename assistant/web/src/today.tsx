@@ -34,6 +34,7 @@ import {
   lineageNote,
   outsideNote,
   recommendedAnswer,
+  replyNote,
   sourceLink,
   settledAnnouncement,
   settledElsewhereNote,
@@ -645,6 +646,7 @@ export function DecisionCard({
         <p className="metadata muted decision-lineage">
           <span>{outsideNote(decision)}</span>
           {decision.source && <SourceOpen decision={decision} />}
+          {decision.reply && <span>{replyNote(decision)}</span>}
         </p>
       )}
       {(decision.follows || decision.watch) && (
@@ -1140,9 +1142,73 @@ function SnoozedDecision({
 }
 
 /**
+ * A settled decision whose reply failed, in Today until marked done: why, with Copy reply to send it
+ * by hand, Open to go to the source, and Done.
+ */
+function UndeliveredReply({
+  decision,
+  client,
+  session,
+  command,
+}: {
+  decision: AssistantDecision;
+  client: AssistantClient;
+  session: Session;
+  command: CommandHandle;
+}) {
+  const [copied, setCopied] = useState<string | null>(null);
+  const text = decision.reply?.text ?? null;
+  return (
+    <li className="snoozed-decision" id={`undelivered-${decision.id}`}>
+      <a
+        className="body"
+        href={`/threads/${decision.threadId}?decision=${decision.id}`}
+      >
+        {decision.question ?? "Question withheld: cab can't show it safely."}
+      </a>
+      <p className="metadata muted">{replyNote(decision)}</p>
+      {decision.source && <SourceOpen decision={decision} />}
+      {text && (
+        <Button
+          type="button"
+          variant="secondary"
+          onClick={() =>
+            // Clipboard is missing outside a secure context: that rejects too.
+            Promise.resolve()
+              .then(() => navigator.clipboard.writeText(text))
+              .then(
+                () => setCopied("Reply copied."),
+                () => setCopied("Couldn't copy the reply."),
+              )
+          }
+        >
+          Copy reply
+        </Button>
+      )}
+      <Button
+        type="button"
+        disabled={command.busy}
+        onClick={() =>
+          command.run(
+            () => client.acknowledgeReply(decision.id, session.csrfToken),
+            "Couldn't mark it done.",
+          )
+        }
+      >
+        Done
+      </Button>
+      <p className="metadata" role="status">
+        {copied}
+      </p>
+      {command.notice}
+    </li>
+  );
+}
+
+/**
  * Today: every open decision across threads no snooze hides (and any at risk despite one),
  * each answered, dismissed or snoozed on its own; the snoozed ones, each with when it wakes;
- * and a separate reading list of each thread's latest reply. When a decision leaves, focus
+ * the settled ones whose reply to their asker failed; and a separate reading list of each thread's latest reply. When a decision leaves, focus
  * moves to the next one, else the previous, else the Decisions heading, and a status line says
  * why.
  */
@@ -1172,7 +1238,7 @@ export function Today({
   const shown = useRef<string[]>([]);
   // What this page recorded for one decision, announced only if that decision leaves.
   const settledNote = useRef<{ id: string; text: string | null } | null>(null);
-  // Snoozes by decision id, above both lists: a poll that moves a decision keeps its Retry.
+  // Snoozes and reply acknowledgements by decision id, above the lists: a poll that moves a decision keeps its Retry.
   const snoozes = useCommands(async () => {
     void refresh();
     for (let seen: Promise<void> | undefined; seen !== latest.current; ) {
@@ -1390,6 +1456,24 @@ export function Today({
                 key={`${decision.id}:${decision.snoozedUntil}`}
                 decision={decision}
                 until={until}
+                client={client}
+                session={session}
+                command={snoozes(decision.id)}
+              />
+            ))}
+          </ul>
+        </section>
+      )}
+      {today && today.undelivered.length > 0 && (
+        <section aria-labelledby="today-undelivered">
+          <h2 id="today-undelivered" className="today-heading">
+            Replies not delivered
+          </h2>
+          <ul className="snoozed-list">
+            {today.undelivered.map((decision) => (
+              <UndeliveredReply
+                key={decision.id}
+                decision={decision}
                 client={client}
                 session={session}
                 command={snoozes(decision.id)}

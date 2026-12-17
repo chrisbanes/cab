@@ -29,7 +29,7 @@ look ([ADR-1045](docs/adr/1045-notification-centre-for-agents.md)).
 - **Auto-clear.** An ask handled elsewhere leaves Today: the agent withdraws it, or it
   expires.
 - **Back to the source.** Conversation, review and rich artifacts stay in the tool that
-  asked, and a card links back to it. Planned: cab sends your answer there.
+  asked, and a card links back to it; cab sends your answer there.
 - **Local and yours.** One SQLite database on your own machine, and a versioned HTTP API
   ([assistant API v1](docs/design/assistant-api.md)) shared by the web app and outside
   clients.
@@ -62,6 +62,13 @@ other developers, after a two-week own-use pilot
   may name, set at issue and changed in Settings. The card opens the source: the T3 app
   link in the Mac browser, and on an iPhone T3's https address when `sources.t3.webUrl` is
   set, or the GitHub or web URL.
+- **Reply delivery ([#2227](https://github.com/chrisbanes/cab/issues/2227)).** When you
+  answer or dismiss an ask from a T3 thread or a web source with a webhook, or it expires,
+  cab sends the outcome back from a durable queue that survives a restart: to the T3 thread
+  on this machine with `t3 thread send`, or as a signed webhook POST. The reply is cab's
+  fixed frame quoting the headline, your choice and your text. A reply still failing after a
+  day of retries, or refused outright, returns to Today with *Copy reply*
+  ([replies](docs/ask.md#replies)).
 - **Auto-clear.** The asking credential can withdraw an open decision, and a decision
   with `expiresAt` is withdrawn unanswered at that time. Either way it leaves Today, and
   open pages update from the service's change stream.
@@ -145,9 +152,6 @@ evidence of something only a cab-run agent can do.
 
 ### Planned
 
-- **Reply delivery ([#2227](https://github.com/chrisbanes/cab/issues/2227)).** cab sends
-  the outcome back through the source's reply route from a durable queue, and shows a
-  failed reply on the card.
 - **iPhone qualification and first-release polish
   ([#1150](https://github.com/chrisbanes/cab/issues/1150),
   [#1981](https://github.com/chrisbanes/cab/issues/1981)).** Private iPhone access, Web
