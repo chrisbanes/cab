@@ -145,6 +145,7 @@
 }
 
 .decision-list,
+.decision-thread-list,
 .reading-list,
 .thread-rows {
   display: grid;
@@ -155,14 +156,6 @@
 }
 
 /* Every Today thread has a wrapper; only a thread with two or more decisions shows it, as a group under its subject header. */
-.decision-thread-list {
-  display: grid;
-  gap: var(--space-16);
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-
 .decision-thread[data-grouped] {
   display: grid;
   gap: var(--space-8);
@@ -183,16 +176,6 @@
   gap: var(--space-8);
   padding-block-start: var(--space-8);
   border-block-start: 1px solid var(--line);
-}
-
-.decision-discuss > p,
-.decision-discuss-actions,
-.thread-peek-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-8);
-  margin: 0;
 }
 
 .decision-discussed:empty {
@@ -225,6 +208,9 @@
 
 .decision-meta,
 .decision-lineage,
+.decision-discuss > p,
+.decision-discuss-actions,
+.thread-peek-actions,
 .thread-row {
   display: flex;
   flex-wrap: wrap;

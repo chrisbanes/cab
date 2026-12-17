@@ -516,6 +516,8 @@ export function DecisionCard({
     card.current?.focus({ preventScroll: true });
   };
   const discuss = () => {
+    // Already open (asked again from the peek): its field takes focus again.
+    if (discussing) document.getElementById(`${discussId}-message`)?.focus();
     setDiscussed(false);
     onDiscuss?.(true);
   };

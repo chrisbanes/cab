@@ -1392,19 +1392,21 @@ export class Assistant {
           : [];
       })
       .sort((a, b) => b.createdAt - a.createdAt);
+    // Each listed or snoozed decision's thread, titled as its own read shows it; null when withheld.
+    const threadTitles = Object.fromEntries(
+      await Promise.all(
+        [...new Set(open.map(({ decision }) => decision.threadId))].map(
+          async (id) => [id, await this.shownTitle(id, access)] as const,
+        ),
+      ),
+    );
     return validated(assistantTodayResponseSchema, {
       apiVersion: assistantApiVersion,
       decisions,
       snoozed,
       reading,
       nextCheckInAt: this.options.nextCheckIn?.(clock.now) ?? null,
-      threadTitles: Object.fromEntries(
-        threads
-          .filter((thread) =>
-            open.some(({ decision }) => decision.threadId === thread.id),
-          )
-          .map((thread) => [thread.id, thread.title]),
-      ),
+      threadTitles,
     });
   }
 

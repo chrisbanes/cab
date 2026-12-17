@@ -540,6 +540,12 @@ test("decision reads withhold questions that became private and never show them 
   assert.deepEqual((await read.today(client)).threadTitles, {
     [threadId]: (await read.thread(client, threadId)).title,
   });
+  // A title that can't be shown safely is null.
+  await fixture.secret(secret, "x".repeat(64 * 1024 + 1));
+  assert.deepEqual((await read.today(client)).threadTitles, {
+    [threadId]: null,
+  });
+  await fixture.secret(secret);
   const train = (await read.today(client)).decisions.find(
     (d) => d.kind === "plain",
   );

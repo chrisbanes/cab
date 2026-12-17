@@ -1631,6 +1631,13 @@ test("Discuss in thread sends a follow-up from the decision's card or peek, leav
     .click();
   await until(async () => (await focusedId(page)) === fieldId);
   await page.keyboard.type("And the hotel?");
+  // Asked again from the peek while open, its field takes focus again.
+  const peekDiscuss = card
+    .getByRole("region", { name: "Plan the trip" })
+    .getByRole("button", { name: "Discuss in thread" });
+  await card.focus();
+  await peekDiscuss.click();
+  await until(async () => (await focusedId(page)) === fieldId);
   await composer.getByRole("button", { name: "Close" }).click();
   await field.waitFor({ state: "detached" });
   await card.getByRole("button", { name: "Discuss in thread" }).first().click();
