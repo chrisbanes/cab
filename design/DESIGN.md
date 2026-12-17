@@ -247,7 +247,11 @@ fixed application dimensions.
   "Answer" button sends. Digits need one single-choice question, recommended or not.
   "Answer in your own words" is a disclosure (`aria-expanded`, `aria-controls`): opening
   it shows each custom text field, labelled "Your own words", and focuses the first;
-  closing it hides them and keeps their text, which stays part of the answer. It starts
+  closing it hides them and keeps their text, which stays part of the answer. While closed with
+  text held, the toggle reads "Answer in your own words · draft kept". Choosing a single-choice
+  option while the field is closed still clears that text, as on the task page, but a "Your own
+  words were cleared." notice offers Restore, which puts the text back as the answer, deselects
+  the option and returns focus to the toggle. It starts
   open when any custom text is already filled in. In Today only, at every width, J and K
   move focus to the next and previous decision card while focus is in the Decisions
   section (`aria-keyshortcuts` "J K"; K from a control inside a card first returns to that

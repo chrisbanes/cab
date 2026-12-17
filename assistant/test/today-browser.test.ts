@@ -1196,6 +1196,46 @@ test("Answer in your own words opens from the keyboard, focuses its field and ke
   });
 });
 
+test("a hidden own-words draft shows a cue, and choosing an option offers it back", async (t, browser) => {
+  const { f, page } = await signedInPage(t, browser);
+  const [id] = await askedThree(f, page, [tall("draft")]);
+  assert.ok(id);
+  await page.getByRole("link", { name: "Today" }).click();
+  const card = page.locator(`#decision-${id}`);
+  const toggle = card.getByRole("button", { name: "Answer in your own words" });
+  assert.equal(
+    await card.getByRole("button", { name: "draft kept" }).count(),
+    0,
+  );
+  await toggle.click();
+  await toggle.click();
+  assert.equal(
+    await card.getByRole("button", { name: "draft kept" }).count(),
+    0,
+  );
+  await toggle.click();
+  await card.getByLabel("Your own words").fill("Merge after the freeze");
+  await toggle.click();
+  await card.getByRole("button", { name: "draft kept" }).waitFor();
+
+  const option = card.getByRole("radio").first();
+  await option.check();
+  await card.getByText("Your own words were cleared.").waitFor();
+  await card.getByRole("button", { name: "Restore" }).click();
+  assert.equal(await card.getByText("Your own words were cleared.").count(), 0);
+  assert.equal(await option.isChecked(), false);
+  assert.equal(
+    await toggle.evaluate((element) => element === document.activeElement),
+    true,
+  );
+  await card.getByRole("button", { name: "draft kept" }).waitFor();
+  await card.getByRole("button", { name: "Answer", exact: true }).click();
+  await until(() => recorded(f, id).status === "answered");
+  assert.deepEqual(JSON.parse(recorded(f, id).answers ?? "null"), {
+    draft: { optionIds: [], text: "Merge after the freeze" },
+  });
+});
+
 test("a decision shows what the agent checked above its options, as text, with links only for http and https", async (t, browser) => {
   const { f, page } = await signedInPage(t, browser);
   const hotel = {
