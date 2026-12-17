@@ -92,6 +92,7 @@ test("mcp lists its tools", async (t) => {
   const { tools } = await client.listTools();
   assert.deepEqual(tools.map((tool) => tool.name).sort(), [
     "cab_ask",
+    "cab_list_open",
     "cab_next_check_in",
     "cab_wait",
     "cab_withdraw",
@@ -345,4 +346,44 @@ test("cab_ask takes an expiry and cab_withdraw takes the decision back, which ca
   const unknown = await call("cab_withdraw", { decisionId: decision.taskId });
   assert.equal(unknown.isError, true);
   assert.match(unknown.text, /not-found/);
+});
+
+test("cab_list_open lists this credential's open decisions, or all of them with includeSettled", async (t) => {
+  const { connect } = await started(t);
+  const { call } = await connect();
+  const ask = async (args: Record<string, unknown>) =>
+    resultOf((await call("cab_ask", args)).text).decision!;
+  const release = await ask({ question: "Ship 4.2?", subject: "Release 4.2" });
+  const venue = await ask({ question: "Book the venue?" });
+  assert.equal(
+    (await call("cab_withdraw", { decisionId: venue.id })).isError,
+    false,
+  );
+  const list = async (args: Record<string, unknown>) => {
+    const result = await call("cab_list_open", args);
+    assert.equal(result.isError, false, result.text);
+    const parsed = JSON.parse(result.text) as {
+      apiVersion: number;
+      decisions: AssistantDecision[];
+      hasMore: boolean;
+    };
+    return [
+      parsed.apiVersion,
+      parsed.decisions.map((d) => [d.id, d.status]),
+      parsed.hasMore,
+    ];
+  };
+  assert.deepEqual(await list({}), [1, [[release.id, "open"]], false]);
+  assert.deepEqual(await list({ includeSettled: true, limit: 1 }), [
+    1,
+    [[venue.id, "withdrawn"]],
+    true,
+  ]);
+  assert.deepEqual(
+    await list({ subject: "Release 4.2", threadId: release.threadId }),
+    [1, [[release.id, "open"]], false],
+  );
+  const refused = await call("cab_list_open", { threadId: "not-a-uuid" });
+  assert.equal(refused.isError, true);
+  assert.match(refused.text, /invalid-input/);
 });

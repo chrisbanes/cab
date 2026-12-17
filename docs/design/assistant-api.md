@@ -45,6 +45,7 @@ and `/api/logout`.
 | `POST /decisions/{decisionId}/dismiss` | `{commandId, expectedRevision}` | `200` with the decision |
 | `POST /decisions/{decisionId}/snooze` | `{commandId, until}` | `200` with the decision |
 | `POST /decisions` | `{commandId, question, context?}` or `{commandId, form}`, with `evidence?`, `deadline?`, `preparationMinutes?`, `expiresAt?`, `threadId?`, `subject?`; bearer only | `201` with the outside decision; `200` with it on the same credential's replay |
+| `GET /decisions` | `status?`, `subject?`, `threadId?`, `limit?`; bearer only | `200` with `{apiVersion: 1, decisions, hasMore}`: the credential's own outside decisions, newest first |
 | `GET /decisions/{decisionId}` | no query; bearer only | `200` with the decision, for the credential that asked it |
 | `POST /decisions/{decisionId}/withdraw` | `{commandId, reason?}`; bearer only | `200` with the decision, withdrawn or as it already stood |
 | `POST /threads/{threadId}/archive` | `{commandId}` | `200` with the thread |
@@ -272,7 +273,7 @@ evidence, or a native one, reads `evidence: []`.
 ## Outside decisions
 
 An agent cab does not run can ask the operator a decision
-([ADR-1044](../adr/1044-outside-decisions.md)). Both routes take a bearer credential only;
+([ADR-1044](../adr/1044-outside-decisions.md)). Its routes take a bearer credential only;
 a browser session gets `403 forbidden`.
 
 `POST /decisions` asks one, with `read-write` scope. The body is strict:
@@ -308,6 +309,21 @@ milliseconds, or `null` without check-in windows. `cab_next_check_in` exposes on
 `GET /decisions/{decisionId}` reads it, as `{apiVersion: 1, decision}`, only for the
 credential that asked it. Any other id (unknown, asked by a cab task, or by another
 credential) is the same `404 not-found`. The subject is never returned.
+
+`GET /decisions` lists the decisions the credential asked, for either scope, as
+`{apiVersion: 1, decisions, hasMore}`. Each decision is shown and redacted as its own read
+shows it, all read against one clock. The query takes each parameter at most once:
+
+- `status`: `open` (the default) lists only decisions that read `open` now, so answered,
+  dismissed, withdrawn and expired ones are left out; `all` lists every one.
+- `subject`: only decisions asked with this exact `subject`, under its creation rules.
+- `threadId`: only this credential's decisions now in this thread, whoever else uses it; a
+  thread holding none of them lists none.
+- `limit`: 1 to 100, default 50.
+
+Decisions are newest first by `createdAt`, the later-asked first within the same millisecond.
+`hasMore` is `true` when more decisions match than `limit`. An unknown, repeated or malformed
+parameter is `400 invalid-input`. Decisions cab tasks or other credentials asked are never listed.
 
 `POST /decisions/{decisionId}/withdraw` withdraws one it asked, with `read-write` scope. The
 body is strict: `{commandId, reason?}`, `reason` one line of 1 to 200 characters once trimmed,

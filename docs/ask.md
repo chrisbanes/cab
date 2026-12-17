@@ -117,11 +117,21 @@ check `decision.status`. `--command-id` keys the request as it does for an ask; 
 `ask` makes one, and an unclear outcome prints `retry with --command-id ID`. It takes no
 question, `--wait` or other question flags.
 
+## Listing
+
+`ask --list [--subject TEXT] [--thread ID] [--limit N] [--all]` prints the decisions this
+credential asked, newest first, as `{"apiVersion":1,"decisions":[…],"hasMore":B}`; `hasMore`
+is true when more match than `--limit` (1 to 100, default 50). Without `--all`, only
+decisions still open (snoozed ones included) are listed. `--subject` and `--thread` keep
+only those asked with that subject or now in that thread. Decisions other credentials or cab tasks asked are
+never listed, and a `read` credential may list too. It takes no question, `--id`, `--wait`,
+`--withdraw` or other question flags, and `--all` and `--limit` need `--list`.
+
 ## Exit codes
 
 | Code | Meaning                                                                       |
 | ---- | ----------------------------------------------------------------------------- |
-| 0    | Asked (without `--wait`), answered, or withdrawn with `--withdraw`.           |
+| 0    | Asked (without `--wait`), answered, withdrawn with `--withdraw`, or listed with `--list`. |
 | 1    | Error: unreachable, refused by the assistant, or a bad reply. An ask still unrecorded when `--timeout` passes is an error too. |
 | 2    | Usage: a missing or malformed credential, or a wrong option.                  |
 | 3    | Dismissed or withdrawn.                                                       |

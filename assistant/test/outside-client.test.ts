@@ -6,6 +6,7 @@ import type { AddressInfo } from "node:net";
 import { type TestContext, test } from "node:test";
 import type { AssistantDecision } from "../server/contracts.js";
 import {
+  listDecisions,
   OutsideClientError,
   readDecision,
   waitForDecision,
@@ -134,4 +135,53 @@ test("withdrawing posts the command id and reason to the decision's withdraw rou
     url: `/api/assistant/v1/decisions/${answered.id}/withdraw`,
     body: JSON.stringify({ commandId, reason: "Done" }),
   });
+});
+
+test("listing sends only the filters given and reports a refusal without the credential", async (t) => {
+  const urls: (string | undefined)[] = [];
+  const connection = await stub(t, (request, response) => {
+    urls.push(request.url);
+    if (request.url?.includes("limit=0")) {
+      response.writeHead(400, { "content-type": "application/json" });
+      response.end(
+        JSON.stringify({
+          error: {
+            code: "invalid-input",
+            message: "Invalid input.",
+            fieldPaths: ["limit"],
+          },
+        }),
+      );
+      return;
+    }
+    response.writeHead(200, { "content-type": "application/json" });
+    response.end(
+      JSON.stringify({ apiVersion: 1, decisions: [answered], hasMore: true }),
+    );
+  });
+  assert.deepEqual(await listDecisions(connection), {
+    apiVersion: 1,
+    decisions: [answered],
+    hasMore: true,
+  });
+  const threadId = randomUUID();
+  await listDecisions(connection, {
+    status: "all",
+    subject: "Release 4.2",
+    threadId,
+    limit: 5,
+  });
+  const failed = await listDecisions(connection, { limit: 0 }).then(
+    () => assert.fail("a refusal was accepted"),
+    (error: unknown) => error,
+  );
+  assert.ok(failed instanceof OutsideClientError);
+  assert.equal(failed.status, 400);
+  assert.equal(failed.message, "invalid-input: Invalid input. (limit)");
+  assert.ok(!failed.message.includes(connection.token));
+  assert.deepEqual(urls, [
+    "/api/assistant/v1/decisions",
+    `/api/assistant/v1/decisions?status=all&subject=Release+4.2&threadId=${threadId}&limit=5`,
+    "/api/assistant/v1/decisions?limit=0",
+  ]);
 });
