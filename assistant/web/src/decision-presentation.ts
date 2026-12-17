@@ -249,3 +249,33 @@ export function webLink(url: string | undefined): string | null {
     return null;
   }
 }
+
+/**
+ * Today's decisions by thread, in the order Today shows them. A thread with a decision at risk
+ * comes first, by its most urgent one (earliest deadline, then the service's order), with its
+ * at-risk decisions first; every other thread and decision keeps the service's oldest-first order.
+ */
+export function groupDecisions<
+  D extends Pick<AssistantDecision, "threadId" | "atRisk" | "deadline">,
+>(decisions: readonly D[]): { threadId: string; decisions: D[] }[] {
+  const position = new Map(decisions.map((d, i) => [d, i]));
+  const urgency = (a: D, b: D) =>
+    (a.deadline ?? Infinity) - (b.deadline ?? Infinity) ||
+    position.get(a)! - position.get(b)!;
+  const threads = new Map<string, D[]>();
+  for (const d of decisions)
+    threads.set(d.threadId, [...(threads.get(d.threadId) ?? []), d]);
+  return [...threads]
+    .map(([threadId, all]) => ({
+      threadId,
+      decisions: [
+        ...all.filter((d) => d.atRisk).sort(urgency),
+        ...all.filter((d) => !d.atRisk),
+      ],
+    }))
+    .sort((a, b) => {
+      const [x, y] = [a.decisions[0]!, b.decisions[0]!];
+      if (x.atRisk !== y.atRisk) return x.atRisk ? -1 : 1;
+      return x.atRisk ? urgency(x, y) : position.get(x)! - position.get(y)!;
+    });
+}
