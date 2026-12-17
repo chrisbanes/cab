@@ -44,7 +44,7 @@ itself.
   allowed or Muted, so coding asks with no real deadline wait for a check-in.
   ([#2228](https://github.com/chrisbanes/cab/issues/2228))
 - **Execution is frozen.** The runtime, watches, findings, created tasks, next steps,
-  context links and the thread composer take only fixes that block the pilot
+  context links, standing instructions and the thread composer take only fixes that block the pilot
   ([#1982](https://github.com/chrisbanes/cab/issues/1982)). No new cab watches are added,
   test ones included: every routine stays on OpenBot. Work that assumes cab runs agents
   waits.

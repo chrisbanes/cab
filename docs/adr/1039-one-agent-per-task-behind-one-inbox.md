@@ -6,7 +6,8 @@ partially_superseded_by: [ADR-1040, ADR-1041, ADR-1045]
 # Run each task with one agent, behind one Inbox
 
 Superseded in part: [ADR-1045](1045-notification-centre-for-agents.md) makes cab a
-Notification Centre for agents, so cab no longer runs agent turns itself.
+Notification Centre for agents. The agent execution this ADR describes is frozen and
+removed by default after [#1982](https://github.com/chrisbanes/cab/issues/1982).
 
 cab was built for coding work. A project lead owns each task and delegates assignments, and
 cab pushes the result through a guarded delivery path. Two things have changed what Chris

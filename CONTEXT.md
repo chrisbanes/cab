@@ -7,7 +7,7 @@ handled elsewhere and links back to the source. Conversation, review and rich ar
 in the source tool.
 
 cab-assistant can also run agents itself: tasks, agent runs, watches, findings, created
-tasks, next steps and context links. That execution is frozen, taking only fixes that block
+tasks, next steps, context links, standing instructions and the thread composer. That execution is frozen, taking only fixes that block
 the pilot ([#1982](https://github.com/chrisbanes/cab/issues/1982)), and is removed by default
 after it ([#2232](https://github.com/chrisbanes/cab/issues/2232)). Terms marked _Frozen_
 below describe that code.
@@ -68,11 +68,10 @@ _Frozen_: removed by default after [#1982](https://github.com/chrisbanes/cab/iss
 
 **Outside decision**:
 A **Decision** an agent cab does not run asked with a bearer credential
-([ADR-1044](docs/adr/1044-outside-decisions.md)). cab delivers the outcome back through the
-**Source**'s reply route; that is planned
-([#2227](https://github.com/chrisbanes/cab/issues/2227)), and until it is built the agent
-reads the decision back by id until it is settled. The asker can withdraw it, and it
-leaves **Today** when it expires.
+([ADR-1044](docs/adr/1044-outside-decisions.md)). The agent reads it back by id until it
+is settled. The asker can withdraw it, and it leaves **Today** when it expires. cab will
+deliver the outcome back through the **Source**'s reply route
+([#2227](https://github.com/chrisbanes/cab/issues/2227), planned).
 
 **Source**:
 The app an **Outside decision** came from, such as a T3 thread, a GitHub URL or a web URL,
@@ -102,6 +101,7 @@ as a **Decision**. cab records it, with who gave or withdrew it and when, and li
 active ones to agents; it neither interprets nor enforces them. The operator withdraws one
 from Automations.
 _Avoid_: Policy, rule engine
+_Frozen_: removed by default after [#1982](https://github.com/chrisbanes/cab/issues/1982).
 
 **Watch**:
 A recurring automation with one home **Thread** that holds its instructions and run

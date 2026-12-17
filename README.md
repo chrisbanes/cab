@@ -28,7 +28,7 @@ look ([ADR-1045](docs/adr/1045-notification-centre-for-agents.md)).
 - **Auto-clear.** An ask handled elsewhere leaves Today: the agent withdraws it, or it
   expires.
 - **Back to the source.** Conversation, review and rich artifacts stay in the tool that
-  asked. A card links back to it, and cab sends your answer there (planned).
+  asked. Planned: a card links back to it, and cab sends your answer there.
 - **Local and yours.** One SQLite database on your own machine, and a versioned HTTP API
   ([assistant API v1](docs/design/assistant-api.md)) shared by the web app and outside
   clients.
@@ -72,8 +72,8 @@ other developers, after a two-week own-use pilot
   host browser; iPhone delivery is pending qualification
   ([#1150](https://github.com/chrisbanes/cab/issues/1150)).
 - **Threads workspace.** Pinned threads first, full-text search over shown messages,
-  keyboard navigation, preserved drafts and scroll positions, archive/restore, thread
-  snooze, and a responsive layout for desktop and narrow screens.
+  keyboard navigation, preserved scroll positions, archive/restore, thread snooze, and a
+  responsive layout for desktop and narrow screens.
 - **Versioned API and bearer credentials.** Clients authenticate with a browser session
   or revocable `read` / `read-write` bearer credentials issued via the CLI, with
   idempotent `commandId` receipts and revision checks.
@@ -100,7 +100,8 @@ evidence of something only a cab-run agent can do.
   root task) and misfiled tasks can be moved to another thread with links left behind. A
   running task shows how long it has run, and you can stop it from its thread. Agents ask
   through `cab_ask_question` (or native runtime questions) and set or move deadlines with
-  `cab_set_deadline`. Discuss in thread sends a follow-up from a decision's card or peek.
+  `cab_set_deadline`. The thread composer, with its preserved drafts, sends follow-ups;
+  Discuss in thread sends one from a decision's card or peek.
   An agent's reply can offer up to three next steps, each with the prompt the agent wrote;
   one tap sends it after a 5-second Undo.
 - **Watches and Automations.** Recurring watches run from their home thread on a fixed
