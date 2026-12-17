@@ -2373,7 +2373,12 @@ function replyState(
     } catch {
       text = null;
     }
-  return { status: row.replyStatus, failure: row.replyFailure, text };
+  return {
+    status: row.replyStatus,
+    failure: row.replyFailure,
+    // A frame past the read limit is left out, as other long text is, so the decision still reads.
+    text: text !== null && text.length <= assistantTextLimit ? text : null,
+  };
 }
 
 function newestFirst(

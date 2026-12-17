@@ -688,6 +688,53 @@ test("a pending reply survives a restart and is delivered after it", async (t) =
   assert.match((await s.t3.call(2)).stdin, /^cab: no answer: dismissed\./);
 });
 
+test("a reply for an expired credential fails at once", async (t) => {
+  const s = await setup(t);
+  const decision = await s.ask({ question: "Ship it?", source: t3Source });
+  await s.dismiss(decision);
+  // Past the credential's default 90 days: it can no longer read the answer either.
+  s.advance(91 * 24 * 60 * minute);
+  await s.deliver();
+  assert.equal(await s.t3.count(), 0);
+  assert.equal(s.reply(decision.id)?.failure, "credential expired");
+});
+
+test("a failed reply too long to show leaves out its text, and every read still works", async (t) => {
+  const s = await setup(t);
+  await s.t3.mode("gone");
+  // Each control character quotes to six, so six full answers pass the 65,536-character limit.
+  const questions = Array.from({ length: 6 }, (_, i) => ({
+    id: `q${i}`,
+    kind: "free-text" as const,
+    label: `Note number ${i + 1}?`,
+    required: true,
+  }));
+  const decision = await s.ask({
+    form: { version: 1, questions },
+    source: t3Source,
+  });
+  await s.answer(
+    decision,
+    Object.fromEntries(
+      questions.map((q) => [
+        q.id,
+        { optionIds: [], text: "\u0001".repeat(2000) },
+      ]),
+    ),
+  );
+  await s.deliver();
+  assert.ok((await s.t3.call(1)).stdin.length > 65_536);
+  assert.equal(s.reply(decision.id)?.status, "failed");
+  const [card] = (await s.today()).undelivered;
+  assert.deepEqual(card?.reply, {
+    status: "failed",
+    failure: "T3 thread not found",
+    text: null,
+  });
+  const thread = await s.operator.get(`${api}/threads/${decision.threadId}`);
+  assert.equal(thread.status, 200);
+});
+
 test("a reply for a revoked credential fails at once", async (t) => {
   const s = await setup(t);
   const decision = await s.ask({ question: "Ship it?", source: t3Source });

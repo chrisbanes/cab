@@ -201,6 +201,7 @@ interface Due {
   answers: string | null;
   source: string;
   revokedAt: number | null;
+  expiresAt: number;
   verifier: string;
   /** The apps the credential may name now, as stored JSON. */
   apps: string;
@@ -258,7 +259,7 @@ export class Replies {
       const row = db
         .prepare(
           `SELECT r.decisionId, r.outcome, r.attempts, r.createdAt, q.kind, q.prompt, q.form,
-            q.answers, o.source, c.revokedAt, c.verifier, c.apps
+            q.answers, o.source, c.revokedAt, c.expiresAt, c.verifier, c.apps
           FROM replies r JOIN questions q ON q.id = r.decisionId
           JOIN outside_tasks o ON o.taskId = q.taskId JOIN credentials c ON c.id = o.credentialId
           WHERE r.decisionId = ? AND r.status = 'pending'`,
@@ -270,6 +271,9 @@ export class Replies {
 
   private async attempt(row: Due): Promise<Attempt> {
     if (row.revokedAt !== null) return failed("credential revoked");
+    // An expired credential can no longer read the answer, so it is not sent one either.
+    if (row.expiresAt <= this.options.now())
+      return failed("credential expired");
     let excluded: readonly string[] | undefined;
     try {
       excluded = this.options.exclusions();

@@ -1150,11 +1150,14 @@ function UndeliveredReply({
   client,
   session,
   command,
+  onDone,
 }: {
   decision: AssistantDecision;
   client: AssistantClient;
   session: Session;
   command: CommandHandle;
+  /** Done was recorded, with whether its button held focus; the card leaves on the next read. */
+  onDone: (focused: boolean) => void;
 }) {
   const [copied, setCopied] = useState<string | null>(null);
   const text = decision.reply?.text ?? null;
@@ -1188,12 +1191,18 @@ function UndeliveredReply({
       <Button
         type="button"
         disabled={command.busy}
-        onClick={() =>
-          command.run(
-            () => client.acknowledgeReply(decision.id, session.csrfToken),
-            "Couldn't mark it done.",
-          )
-        }
+        onClick={(event) => {
+          // Read now: the button is disabled while the request runs, which drops its focus.
+          const focused = event.currentTarget === document.activeElement;
+          command.run(async () => {
+            const done = await client.acknowledgeReply(
+              decision.id,
+              session.csrfToken,
+            );
+            onDone(focused);
+            return done;
+          }, "Couldn't mark it done.");
+        }}
       >
         Done
       </Button>
@@ -1477,6 +1486,23 @@ export function Today({
                 client={client}
                 session={session}
                 command={snoozes(decision.id)}
+                onDone={(focused) => {
+                  // Focus held in the leaving card moves to the next reply, else the previous,
+                  // else the Decisions heading, as it does when a decision leaves.
+                  const ids = today.undelivered.map((d) => d.id);
+                  const at = ids.indexOf(decision.id);
+                  const next = ids[at + 1] ?? ids[at - 1];
+                  if (focused)
+                    (next
+                      ? document.querySelector<HTMLElement>(
+                          `#undelivered-${next} a`,
+                        )
+                      : heading.current
+                    )?.focus();
+                  setAnnouncement(
+                    `Reply marked done. ${next ? "Moved to the next reply." : "No replies left."}`,
+                  );
+                }}
               />
             ))}
           </ul>

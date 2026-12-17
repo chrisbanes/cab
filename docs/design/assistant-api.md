@@ -372,7 +372,7 @@ webhook records none. Reads show it as `reply: {status, failure, text}`: `status
 (never the provider's text) and `text` the reply as cab would send it, redacted at read time
 (null unless failed, or when it cannot be shown safely). The service delivers one reply at a
 time, every 30 seconds, retrying a transient failure after 30 seconds and then at doubling
-intervals up to an hour, for a day; a revoked credential, one no longer allowed the source's
+intervals up to an hour, for a day; a revoked or expired credential, one no longer allowed the source's
 app, another machine's T3 thread, a thread T3 does not know or a webhook's 4xx (other than 408 and 429) fails it at once. The
 reply's frame, the T3 command and the webhook signature are in [ask](../ask.md#replies).
 Delivery is at least once. `POST /decisions/{decisionId}/reply/acknowledge` marks a failed

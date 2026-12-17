@@ -214,7 +214,7 @@ redacted from each value before it is quoted or shortened, when the reply is sen
   other answer retries.
 
 A reply that cannot be sent is retried 30 seconds later, then at doubling intervals up to an
-hour, for a day. A revoked credential, a credential no longer allowed the source's app,
+hour, for a day. A revoked or expired credential, a credential no longer allowed the source's app,
 another machine's T3, a thread T3 does not know, or a webhook's 4xx fails it at once. A failed reply brings the decision back to Today, without an
 alert, under *Replies not delivered*, with *Copy reply* to send it yourself, *Open* to go to
 the source and *Done* to put it away. Delivery is at least once: a restart during a send sends

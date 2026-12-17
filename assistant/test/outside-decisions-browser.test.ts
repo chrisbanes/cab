@@ -124,9 +124,19 @@ test("a failed reply comes back to Today with Copy reply, Open and Done", async 
   assert.equal(opened.url(), url);
   await opened.close();
 
-  await card.getByRole("button", { name: "Done" }).click();
+  // Done from the keyboard: focus leaves the card for the Decisions heading, with a status line.
+  await card.getByRole("button", { name: "Done" }).focus();
+  await page.keyboard.press("Enter");
   await card.waitFor({ state: "detached" });
   await page.getByRole("heading", { name: "Replies not delivered" }).waitFor({
     state: "detached",
   });
+  assert.equal(
+    await page.evaluate(() => document.activeElement?.id),
+    "today-decisions",
+  );
+  await page
+    .getByRole("status")
+    .filter({ hasText: "Reply marked done. No replies left." })
+    .waitFor({ state: "attached" });
 });
