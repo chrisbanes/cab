@@ -1190,9 +1190,11 @@ function UndeliveredReply({
       )}
       <Button
         type="button"
-        disabled={command.busy}
+        // aria-disabled, not disabled: a disabled button drops focus, which a failure must keep.
+        aria-disabled={command.busy}
         onClick={(event) => {
-          // Read now: the button is disabled while the request runs, which drops its focus.
+          if (command.busy) return;
+          // Where focus goes once the card leaves depends on whether Done held it when pressed.
           const focused = event.currentTarget === document.activeElement;
           command.run(async () => {
             const done = await client.acknowledgeReply(

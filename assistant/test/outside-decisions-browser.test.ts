@@ -124,8 +124,27 @@ test("a failed reply comes back to Today with Copy reply, Open and Done", async 
   assert.equal(opened.url(), url);
   await opened.close();
 
+  // A failed Done keeps focus on the button and says so; the card stays.
+  const done = card.getByRole("button", { name: "Done" });
+  await page.route("**/reply/acknowledge", (route) =>
+    route.fulfill({
+      status: 400,
+      contentType: "application/json",
+      body: JSON.stringify({
+        error: { code: "invalid-input", message: "Refused." },
+      }),
+    }),
+  );
+  await done.focus();
+  await page.keyboard.press("Enter");
+  await card.getByText("Couldn't mark it done.", { exact: false }).waitFor();
+  assert.equal(
+    await page.evaluate(() => document.activeElement?.textContent),
+    "Done",
+  );
+  await page.unroute("**/reply/acknowledge");
+
   // Done from the keyboard: focus leaves the card for the Decisions heading, with a status line.
-  await card.getByRole("button", { name: "Done" }).focus();
   await page.keyboard.press("Enter");
   await card.waitFor({ state: "detached" });
   await page.getByRole("heading", { name: "Replies not delivered" }).waitFor({
