@@ -263,3 +263,37 @@ test("saving check-in settings, kept outside the database, sends a change", asyn
   assert.equal(saved.status, 200);
   await until(() => session.changes.length > before);
 });
+
+test("a decision expiring, which writes nothing, is a change", async (t) => {
+  let now = Date.parse("2026-12-14T09:00:00Z");
+  const fixture = await createFixture(t, undefined, () => now);
+  const web = await fixture.startWeb();
+  const { token } = fixture.service.credentials.issue({
+    name: "Build bot",
+    scope: "read-write",
+  });
+  const asked = await fetch(`${web.origin}${api}/decisions`, {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${token}`,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({
+      commandId: randomUUID(),
+      question: "Hold the meeting room?",
+      expiresAt: new Date(now + 60_000).toISOString(),
+    }),
+  });
+  assert.equal(asked.status, 201);
+  const operator = await sessionClient(web);
+  const opened = await stream(web.origin, { cookie: operator.cookie });
+  await quiet(opened);
+  const seen = opened.changes.length;
+  const written = fixture.db.prepare("SELECT total_changes() AS n").get()!.n;
+  now += 60_000;
+  await until(() => opened.changes.length > seen);
+  assert.equal(
+    fixture.db.prepare("SELECT total_changes() AS n").get()!.n,
+    written,
+  );
+});

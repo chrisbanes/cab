@@ -67,6 +67,9 @@ const DECISIONS = `${assistantApiPrefix}/decisions`;
 const OUTSIDE_DECISION = new RegExp(
   `^${assistantApiPrefix}/decisions/([^/]+)$`,
 );
+const OUTSIDE_WITHDRAW = new RegExp(
+  `^${assistantApiPrefix}/decisions/([^/]+)/withdraw$`,
+);
 const THREAD_COMMAND = new RegExp(
   `^${assistantApiPrefix}/threads/([^/]+)/(archive|restore|snooze)$`,
 );
@@ -477,6 +480,8 @@ export class AssistantHttp {
       return { method: "POST", kind: "command", path, bearerOnly: true };
     if (OUTSIDE_DECISION.test(path))
       return { method: "GET", kind: "read", path, bearerOnly: true };
+    if (OUTSIDE_WITHDRAW.test(path))
+      return { method: "POST", kind: "command", path, bearerOnly: true };
     if (path === "/api/session")
       return { method: "GET", kind: "session", path };
     if (path === assistantEventsPath)
@@ -606,8 +611,9 @@ export class AssistantHttp {
    * Answers, dismisses or snoozes the decision a decision path names; archives, restores or
    * snoozes a thread; pins or unpins it; links or revokes a thread's context; moves a task; creates, edits, removes or links a
    * watch or cancels its occurrence; or makes a push endpoint active,
-   * revokes it or reports whether it is active; or records a look; or asks an outside decision for
-   * `credentialId`. `authorized` runs inside its write transaction. Returns the status and body.
+   * revokes it or reports whether it is active; or records a look; or asks or withdraws an outside
+   * decision for `credentialId`. `authorized` runs inside its write transaction. Returns the
+   * status and body.
    */
   private async command(
     service: AssistantService,
@@ -649,6 +655,18 @@ export class AssistantHttp {
       );
       return { status: asked.created ? 201 : 200, body: asked.response };
     }
+    const outsideWithdraw = OUTSIDE_WITHDRAW.exec(path);
+    if (outsideWithdraw)
+      return {
+        status: 200,
+        body: await assistant.withdrawFromOutside(
+          segment(outsideWithdraw[1]),
+          bearerId(credentialId),
+          body,
+          access,
+          authorized,
+        ),
+      };
     const withdraw = STANDING_INSTRUCTION_WITHDRAW.exec(path);
     if (withdraw)
       return {

@@ -16,6 +16,7 @@ import {
   threadEntries,
   watchNote,
   webLink,
+  withdrawalNote,
 } from "../web/src/decision-presentation.js";
 import type { QuestionForm } from "../server/questions.js";
 import { choiceForm } from "./fixtures.js";
@@ -39,6 +40,8 @@ const decision = (
   deadline: null,
   preparationMinutes: 0,
   atRisk: false,
+  expiresAt: null,
+  withdrawReason: null,
   ...overrides,
 });
 
@@ -326,4 +329,17 @@ test("the closure note names the next check-in, with its weekday when it is not 
     closureNote(next(15, 8, 30), now, "en-GB"),
     "Nothing needs you until Tue 08:30.",
   );
+});
+
+test("a withdrawn decision says why: its reason, that it expired, or plainly withdrawn", () => {
+  const withdrawn = (overrides: Partial<AssistantDecision>) =>
+    withdrawalNote(decision({ status: "withdrawn", ...overrides }));
+  assert.equal(
+    withdrawn({ withdrawReason: "The build passed on retry." }),
+    "Withdrawn: The build passed on retry.",
+  );
+  assert.equal(withdrawn({ expiresAt: 2_000, disposedAt: 2_000 }), "Expired");
+  // Withdrawn before its expiry, or with none.
+  assert.equal(withdrawn({ expiresAt: 3_000, disposedAt: 2_000 }), "Withdrawn");
+  assert.equal(withdrawn({ expiresAt: null, disposedAt: null }), "Withdrawn");
 });

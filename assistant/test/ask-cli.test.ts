@@ -348,3 +348,48 @@ test("a failed ask names the command id to retry with", async (t) => {
     new RegExp(`retry with --command-id ${commandId}`),
   );
 });
+
+test("ask --expires sets an expiry, and ask --withdraw takes the decision back with a reason", async (t) => {
+  const { ask } = await started(t);
+  const expiresAt = new Date(Date.now() + 60 * 60_000).toISOString();
+  const asked = await ask(["Hold the meeting room?", "--expires", expiresAt]);
+  assert.equal(asked.code, 0, asked.stderr);
+  const decision = decisionOf(asked.stdout);
+  assert.equal(decision.expiresAt, Date.parse(expiresAt));
+
+  const commandId = randomUUID();
+  const withdraw = [
+    "--withdraw",
+    "--id",
+    decision.id,
+    "--reason",
+    "The meeting moved online.",
+    "--command-id",
+    commandId,
+  ];
+  const withdrawn = await ask(withdraw);
+  assert.equal(withdrawn.code, 0, withdrawn.stderr);
+  const shown = decisionOf(withdrawn.stdout);
+  assert.deepEqual(
+    [shown.id, shown.status, shown.withdrawReason],
+    [decision.id, "withdrawn", "The meeting moved online."],
+  );
+  // A replay prints it as it stands.
+  const replay = await ask(withdraw);
+  assert.equal(replay.code, 0, replay.stderr);
+  assert.deepEqual(decisionOf(replay.stdout), shown);
+
+  for (const args of [
+    ["--withdraw"],
+    ["Ship it?", "--withdraw", "--id", decision.id],
+    ["--withdraw", "--id", decision.id, "--wait"],
+    ["--withdraw", "--id", decision.id, "--deadline", expiresAt],
+    ["Ship it?", "--reason", "Not needed"],
+  ]) {
+    const result = await ask(args);
+    assert.equal(result.code, 2, `${args.join(" ")}: ${result.stderr}`);
+  }
+  const unknown = await ask(["--withdraw", "--id", randomUUID()]);
+  assert.equal(unknown.code, 1);
+  assert.match(unknown.stderr, /not-found/);
+});

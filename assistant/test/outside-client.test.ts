@@ -9,6 +9,7 @@ import {
   OutsideClientError,
   readDecision,
   waitForDecision,
+  withdrawDecision,
 } from "../server/outside-client.js";
 
 const answered: AssistantDecision = {
@@ -28,6 +29,8 @@ const answered: AssistantDecision = {
   deadline: null,
   preparationMinutes: 0,
   atRisk: false,
+  expiresAt: null,
+  withdrawReason: null,
   outside: { credentialId: randomUUID(), name: "Build bot" },
 };
 
@@ -96,4 +99,39 @@ test("a reply that is not JSON is not retried", async (t) => {
   assert.ok(failed instanceof OutsideClientError);
   assert.match(failed.message, /not a decision/);
   assert.equal(failed.retryable, false);
+});
+
+test("withdrawing posts the command id and reason to the decision's withdraw route", async (t) => {
+  const withdrawn = {
+    ...answered,
+    status: "withdrawn",
+    withdrawReason: "Done",
+  };
+  let seen: {
+    method?: string | undefined;
+    url?: string | undefined;
+    body: string;
+  } = {
+    body: "",
+  };
+  const connection = await stub(t, (request, response) => {
+    let body = "";
+    request.on("data", (chunk) => (body += chunk));
+    request.on("end", () => {
+      seen = { method: request.method, url: request.url, body };
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(JSON.stringify({ apiVersion: 1, decision: withdrawn }));
+    });
+  });
+  const commandId = randomUUID();
+  const decision = await withdrawDecision(connection, answered.id, {
+    commandId,
+    reason: "Done",
+  });
+  assert.deepEqual(decision, withdrawn);
+  assert.deepEqual(seen, {
+    method: "POST",
+    url: `/api/assistant/v1/decisions/${answered.id}/withdraw`,
+    body: JSON.stringify({ commandId, reason: "Done" }),
+  });
 });

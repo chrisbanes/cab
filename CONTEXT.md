@@ -60,7 +60,7 @@ is settled; cab never delivers the answer to it.
 
 **Outside task**:
 The **Task** holding one **Outside decision**. It records the credential and never runs;
-answering or dismissing its decision closes it.
+answering, dismissing or withdrawing its decision closes it.
 
 **Action**:
 An operation that carries out a choice, such as saving a draft or sending a reply.

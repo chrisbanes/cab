@@ -224,12 +224,13 @@ export class Attention {
             th.snoozedUntil AS threadSnoozedUntil
           FROM questions q JOIN tasks t ON t.id = q.taskId JOIN threads th ON th.id = t.threadId
           WHERE q.deadline IS NOT NULL AND q.status = 'open' AND q.dismissedAt IS NULL
+            AND (q.expiresAt IS NULL OR q.expiresAt > ?)
             AND t.state = 'open' AND q.kind != 'native'
             AND NOT EXISTS (SELECT 1 FROM alerts a WHERE a.decisionId = q.id
               AND a.deadline = q.deadline AND a.preparationMs = q.preparationMs)
           ORDER BY q.createdAt, q.rowid`,
         )
-        .all() as unknown as Risk[];
+        .all(now) as unknown as Risk[];
       const record = db.prepare(
         "INSERT INTO alerts (decisionId, deadline, preparationMs, createdAt) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING",
       );

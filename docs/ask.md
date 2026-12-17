@@ -53,6 +53,9 @@ The assistant's address is `--url`, else `CAB_ASSISTANT_URL`, else `http://127.0
 - `--deadline` is an ISO 8601 time with a UTC offset, such as `2026-12-16T17:00:00Z`.
   `--preparation-minutes` (0 to 10080, needs `--deadline`) is how long before the deadline
   you need to act.
+- `--expires` is an ISO 8601 time with a UTC offset, later than now and no earlier than
+  `--deadline`: from then the decision is withdrawn unanswered and leaves Today, and a wait
+  ends with exit code 3.
 - `--thread ID` puts the decision in that thread. Otherwise `--subject TEXT` groups it with
   this credential's earlier decision with the same subject; else it starts a new thread
   titled from the question. The subject is never shown.
@@ -104,11 +107,21 @@ survives a restart. Any other failure, such as a revoked credential, stops it.
 `ask --wait --id DECISION_ID` resumes waiting on a decision this credential asked, such as
 after a timeout.
 
+## Withdrawing
+
+`ask --withdraw --id DECISION_ID [--reason TEXT] [--command-id UUID]` withdraws a decision
+this credential asked that no longer matters, so it leaves Today, and prints it. `--reason`
+is one line of at most 200 characters, shown with the decision; a secret in it is refused.
+A decision already answered, dismissed, withdrawn or expired is printed as it stands, so
+check `decision.status`. `--command-id` keys the request as it does for an ask; without it
+`ask` makes one, and an unclear outcome prints `retry with --command-id ID`. It takes no
+question, `--wait` or other question flags.
+
 ## Exit codes
 
 | Code | Meaning                                                                       |
 | ---- | ----------------------------------------------------------------------------- |
-| 0    | Asked (without `--wait`), or answered.                                        |
+| 0    | Asked (without `--wait`), answered, or withdrawn with `--withdraw`.           |
 | 1    | Error: unreachable, refused by the assistant, or a bad reply. An ask still unrecorded when `--timeout` passes is an error too. |
 | 2    | Usage: a missing or malformed credential, or a wrong option.                  |
 | 3    | Dismissed or withdrawn.                                                       |

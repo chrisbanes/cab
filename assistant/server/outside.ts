@@ -112,6 +112,7 @@ export function insertOutsideDecision(
     question: OutsideQuestion;
     deadline: string | undefined;
     preparationMinutes: number | undefined;
+    expiresAt: string | undefined;
     now: number;
   },
 ): string {
@@ -130,7 +131,7 @@ export function insertOutsideDecision(
   ).run(runId, taskId, now, now);
   db.prepare(
     `INSERT INTO questions (id, taskId, runId, kind, prompt, form, request, requestItemId, withheld, status, answers, revision,
-      deliveredRunId, createdAt, deadline, preparationMs, evidence) VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, 0, 'open', NULL, 1, ?, ?, ?, ?, ?)`,
+      deliveredRunId, createdAt, deadline, preparationMs, evidence, expiresAt) VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, 0, 'open', NULL, 1, ?, ?, ?, ?, ?, ?)`,
   ).run(
     decisionId,
     taskId,
@@ -143,6 +144,7 @@ export function insertOutsideDecision(
     input.deadline === undefined ? null : Date.parse(input.deadline),
     (input.preparationMinutes ?? 0) * 60_000,
     question.evidence.length ? JSON.stringify(question.evidence) : null,
+    input.expiresAt === undefined ? null : Date.parse(input.expiresAt),
   );
   return decisionId;
 }

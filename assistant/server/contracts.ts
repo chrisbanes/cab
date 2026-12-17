@@ -151,6 +151,13 @@ export const assistantDecisionSchema = z
     preparationMinutes: z.number().int().min(0).max(10080),
     /** Open, with a deadline the operator would miss before their next check. */
     atRisk: z.boolean(),
+    /** When it stops being actionable and reads withdrawn; null when it never expires. */
+    expiresAt: timestamp.nullable(),
+    /**
+     * Why its outside asker withdrew it, redacted at read time; null when none was given, it
+     * cannot be shown safely, or it was not withdrawn that way.
+     */
+    withdrawReason: z.string().min(1).max(200).nullable(),
     /**
      * The decision this one replaces: the latest one an earlier version of the same finding
      * event asked, where its task is now, with where it stands and its form and answers redacted
@@ -209,6 +216,22 @@ export const assistantOutsideDecisionCreateSchema = z.union([
 ]);
 export type AssistantOutsideDecisionCreate = z.infer<
   typeof assistantOutsideDecisionCreateSchema
+>;
+
+/** An agent outside cab withdraws a decision it asked, optionally saying why in one line. */
+export const assistantOutsideDecisionWithdrawSchema = z
+  .object({
+    commandId: uuid,
+    reason: wellFormed
+      .max(200)
+      .refine((s) => !/[\r\n\u2028\u2029]/u.test(s), "Keep it to one line")
+      .transform((s) => s.trim())
+      .refine((s) => s.length > 0, "must not be blank")
+      .optional(),
+  })
+  .strict();
+export type AssistantOutsideDecisionWithdraw = z.infer<
+  typeof assistantOutsideDecisionWithdrawSchema
 >;
 
 /** A context link lives for one request (its task) or for the thread until revoked. */

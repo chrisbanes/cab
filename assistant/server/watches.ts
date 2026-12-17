@@ -255,7 +255,8 @@ export class Watches {
    * Closes an occurrence's task once its work is over, with no run in flight: at once when its
    * latest run failed, so a failed occurrence is final and its open decisions are withdrawn;
    * otherwise once a run finished with no plain or form decision open and no answer owed. A
-   * question keeps a run that succeeded open, as Today shows it. Closing quiet fixes whether
+   * question keeps a run that succeeded open, as Today shows it, until it expires: the next tick
+   * after its expiry closes the task. Closing quiet fixes whether
    * it was a recovery; either way the watch's gap is checked. Repeating it changes nothing,
    * so a replayed dismissal or the next tick can call it again.
    */
@@ -273,9 +274,10 @@ export class Watches {
             AND NOT EXISTS (SELECT 1 FROM runs WHERE taskId = tasks.id AND state IN ('queued','running'))
             AND ((SELECT state FROM runs WHERE taskId = tasks.id ORDER BY rowid DESC LIMIT 1) = 'failed'
               OR NOT EXISTS (SELECT 1 FROM questions WHERE taskId = tasks.id
-                AND ((kind != 'native' AND status = 'open' AND dismissedAt IS NULL) OR (${owedAnswers}))))`,
+                AND ((kind != 'native' AND status = 'open' AND dismissedAt IS NULL
+                  AND (expiresAt IS NULL OR expiresAt > ?)) OR (${owedAnswers}))))`,
         )
-        .run(taskId);
+        .run(taskId, now);
       if (closed.changes) {
         if (recovers(this.newestOccurrences(occurrence.watchId), taskId, now))
           this.db

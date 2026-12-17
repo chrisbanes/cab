@@ -1,9 +1,10 @@
 # Asking from an MCP client
 
 `cab-assistant mcp` is an MCP server on stdio. It gives an agent that cab does not run, such
-as Claude Code or Codex, three tools: `cab_ask` asks you a decision, which shows in Today
-named by the credential that asked it, `cab_wait` waits for your answer, and
-`cab_next_check_in` says when you next check in. It is a client
+as Claude Code or Codex, four tools: `cab_ask` asks you a decision, which shows in Today
+named by the credential that asked it, `cab_wait` waits for your answer, `cab_withdraw`
+takes back a decision that no longer matters, and `cab_next_check_in` says when you next
+check in. It is a client
 of the [outside decision routes](design/assistant-api.md#outside-decisions), like
 [`cab-assistant ask`](ask.md), and follows the same rules.
 
@@ -91,6 +92,7 @@ Asks a decision and returns at once; it does not wait for the answer.
 | `recommended`        | The label of the option the agent recommends.                              |
 | `deadline`           | ISO 8601 time with a UTC offset, such as `2026-12-16T17:00:00Z`.           |
 | `preparationMinutes` | 0 to 10080, needs `deadline`: how long before it you need to act.          |
+| `expiresAt`          | ISO 8601 time with a UTC offset, later than now and no earlier than `deadline`: from then the decision is withdrawn unanswered and leaves Today. |
 | `subject`            | Groups the decision with this credential's earlier one with the same subject; never shown. |
 | `threadId`           | Puts the decision in that thread.                                          |
 | `commandId`          | A UUID keying the request. Without it, the server makes one.               |
@@ -127,6 +129,21 @@ passes, and returns `{"apiVersion":1,"decision":{…},"timedOut":false|true}` as
 - While waiting it retries when the assistant cannot be reached, answers 502, 503 or 504,
   or its reply is cut off mid-read, so a wait survives a restart. Any other failure, such as
   a revoked credential, is an error result.
+
+### `cab_withdraw`
+
+| Field        | Meaning                                                                    |
+| ------------ | -------------------------------------------------------------------------- |
+| `decisionId` | `decision.id` from `cab_ask`.                                              |
+| `reason`     | Optional: why, one line of at most 200 characters, shown to you with the decision. A secret in it is refused. |
+| `commandId`  | A UUID keying the request. Without it, the server makes one.               |
+
+It withdraws an open decision this credential asked, so it leaves Today, and returns
+`{"apiVersion":1,"decision":{…}}` as JSON text. A decision you already answered or dismissed,
+or one already withdrawn or expired, comes back as it stands: check `decision.status`, since
+you may have answered first. A decision this credential did not ask is a `not-found` error
+result. When the outcome is unknown, the error ends `retry with commandId ID`, as for
+`cab_ask`.
 
 ### `cab_next_check_in`
 

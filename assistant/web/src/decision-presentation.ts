@@ -12,6 +12,30 @@ export const statusLabels = {
   withdrawn: { label: "Withdrawn", tone: "idle" },
 } as const;
 
+/**
+ * How a withdrawn decision reads: with its asker's reason when shown, "Expired" when its expiry
+ * withdrew it, else plainly withdrawn.
+ */
+export function withdrawalNote(
+  decision: Pick<
+    AssistantDecision,
+    "withdrawReason" | "expiresAt" | "disposedAt"
+  >,
+): string {
+  if (decision.withdrawReason) return `Withdrawn: ${decision.withdrawReason}`;
+  return decision.expiresAt !== null &&
+    decision.disposedAt === decision.expiresAt
+    ? "Expired"
+    : "Withdrawn";
+}
+
+/** The label a decision's status shows: a withdrawn one says why, as `withdrawalNote` words it. */
+export function statusLabel(decision: AssistantDecision): string {
+  return decision.status === "withdrawn"
+    ? withdrawalNote(decision)
+    : statusLabels[decision.status].label;
+}
+
 /** What Today announces for the status the service returned, which a replay can make differ from the action sent. */
 export function settledAnnouncement(
   status: AssistantDecision["status"],
