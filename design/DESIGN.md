@@ -224,7 +224,7 @@ fixed application dimensions.
   the top of its scroll area (`position: sticky`) while the card is in view. At 720px and
   below it sits at the card's end (CSS `order`; the DOM and tab order stay) and sticks to
   the viewport's bottom in thumb reach, with a hairline above it and safe-area padding
-  below, and the page scrolls fields clear of it: the
+  below, and the page scrolls fields clear of it. The bar holds the
   primary button, Dismiss, Snooze (or End snooze), "Answer in your own words" when a
   choice question allows custom text, and the Undo notice. A single-choice decision with
   exactly one recommended option starts on it (not an answer until sent) and its primary

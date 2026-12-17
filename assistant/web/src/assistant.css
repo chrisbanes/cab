@@ -272,9 +272,10 @@
     padding-bottom: max(var(--space-8), env(safe-area-inset-bottom));
   }
 
-  /* A focused field scrolls clear of the bar. */
-  html {
-    scroll-padding-bottom: calc(4.5rem + env(safe-area-inset-bottom));
+  /* A focused field scrolls clear of the bar, even wrapped to two rows; the page or the thread's reading pane scrolls. */
+  html,
+  .thread-workspace-reading {
+    scroll-padding-bottom: calc(6.5rem + env(safe-area-inset-bottom));
   }
 }
 
@@ -336,6 +337,7 @@
     z-index: 10;
     width: min(400px, 40vw);
     overflow-y: auto;
+    padding-right: max(var(--space-16), env(safe-area-inset-right));
     border-width: 0 0 0 1px;
     border-radius: 0;
   }

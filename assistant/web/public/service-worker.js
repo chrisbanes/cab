@@ -1,7 +1,7 @@
 // cab assistant push worker, served at /service-worker.js (scope /). Copied and trimmed from the
 // legacy operator worker. It has no fetch handler and keeps no cache, so it never serves a stale
-// app. A push shows a notification; a click focuses an open app window on the decision it names, or opens one, marked as from an alert.
-// Nothing else.
+// app. A push shows a notification; a click focuses an open app window on the decision it names,
+// or opens one, marked as from an alert. Nothing else.
 const TITLE = "A decision needs you soon";
 const FALLBACK_URL = "/today";
 const BODY = "Open cab to see it.";
@@ -57,9 +57,10 @@ async function openTarget(target) {
       windows.find((c) => c.visibilityState === "visible") ??
       windows[0];
     if (client && typeof client.navigate === "function") {
-      // Focus first: it needs the click's user activation, which navigating can spend.
-      await client.focus();
-      await client.navigate(target);
+      // Navigate first: focus() can spend the click's one window-interaction allowance, which a
+      // later openWindow fallback needs if navigate rejects (an uncontrolled client).
+      const navigated = await client.navigate(target);
+      await (navigated ?? client).focus();
       return;
     }
   } catch {

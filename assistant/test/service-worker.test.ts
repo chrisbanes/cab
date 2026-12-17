@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import vm from "node:vm";
-import { createFixture } from "./fixtures.js";
+import { readFileSync } from "node:fs";
 
 const origin = "https://cab.example";
 const decision =
@@ -50,16 +50,17 @@ function client(url: string, extra: Partial<FakeClient> = {}) {
   return { c, calls };
 }
 
-test("tapping an alert focuses and navigates an open app window, else opens one", async (t) => {
-  const f = await createFixture(t);
-  const web = await f.startWeb();
-  const source = await (await fetch(`${web.origin}/service-worker.js`)).text();
+test("tapping an alert navigates and focuses an open app window, else opens one", async () => {
+  const source = readFileSync(
+    new URL("../public/service-worker.js", import.meta.url),
+    "utf8",
+  );
   const target = `${link}&from=alert`;
 
-  // An open same-origin window is focused, then navigated; no second window opens.
+  // An open same-origin window is navigated, then focused; no second window opens.
   const only = client(`${origin}/today`);
   assert.deepEqual(await click(source, [only.c], { url: link }), []);
-  assert.deepEqual(only.calls, ["focus", `navigate ${target}`]);
+  assert.deepEqual(only.calls, [`navigate ${target}`, "focus"]);
 
   // The focused window wins over others; another origin's window is never touched.
   const foreign = client("https://other.example/today", { focused: true });
@@ -71,7 +72,7 @@ test("tapping an alert focuses and navigates an open app window, else opens one"
   );
   assert.deepEqual(foreign.calls, []);
   assert.deepEqual(hidden.calls, []);
-  assert.deepEqual(focused.calls, ["focus", `navigate ${target}`]);
+  assert.deepEqual(focused.calls, [`navigate ${target}`, "focus"]);
 
   // With no window of ours, or one that can't navigate or fails to, a window opens.
   assert.deepEqual(
@@ -94,6 +95,6 @@ test("tapping an alert focuses and navigates an open app window, else opens one"
     await click(source, [other.c], { url: "https://evil.example/" }),
     [],
   );
-  assert.deepEqual(other.calls, ["focus", "navigate /today"]);
+  assert.deepEqual(other.calls, ["navigate /today", "focus"]);
   assert.deepEqual(await click(source, [], {}), ["/today"]);
 });

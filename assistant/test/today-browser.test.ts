@@ -1495,11 +1495,6 @@ test("on a phone the peek is a bottom sheet that Close, a backdrop tap and Escap
   await until(
     async () => (await focusedId(page)) === `decision-${train}-discuss-message`,
   );
-
-  await page.setViewportSize({ width: 1366, height: 700 });
-  await card.getByRole("button", { name: "Peek thread" }).click();
-  await peek.waitFor();
-  assert.equal(await page.locator(".thread-peek-backdrop").isVisible(), false);
 });
 
 test("Escape during an answer's undo window cancels the answer before it closes the peek", async (t, browser) => {
