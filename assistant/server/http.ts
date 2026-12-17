@@ -62,7 +62,7 @@ const NEXT_STEP_CHOOSE = new RegExp(
 const DECISION = new RegExp(
   `^${assistantApiPrefix}/decisions/([^/]+)/(answer|dismiss|snooze)$`,
 );
-/** Outside decisions: an agent outside cab asks one, then reads it by id. Bearer only. */
+/** Outside decisions: an agent outside cab asks one, lists its own, or reads one by id. Bearer only. */
 const DECISIONS = `${assistantApiPrefix}/decisions`;
 const OUTSIDE_DECISION = new RegExp(
   `^${assistantApiPrefix}/decisions/([^/]+)$`,
@@ -477,7 +477,9 @@ export class AssistantHttp {
         ? { method: "POST", kind: "command", path, sessionOnly: true }
         : { method: "GET", kind: "read", path };
     if (path === DECISIONS)
-      return { method: "POST", kind: "command", path, bearerOnly: true };
+      return method === "POST"
+        ? { method: "POST", kind: "command", path, bearerOnly: true }
+        : { method: "GET", kind: "read", path, bearerOnly: true };
     if (OUTSIDE_DECISION.test(path))
       return { method: "GET", kind: "read", path, bearerOnly: true };
     if (OUTSIDE_WITHDRAW.test(path))
@@ -526,8 +528,9 @@ export class AssistantHttp {
 
   /**
    * A GET read: one thread, the Inbox (or with `view=archived` or `view=snoozed`, those threads),
-   * Today, a search (`q` only), the watches or one watch, the push key, the daily looks, or one
-   * of `credentialId`'s outside decisions. No other query is accepted.
+   * Today, a search (`q` only), the watches or one watch, the push key, the daily looks, or
+   * `credentialId`'s outside decisions (its list's filters) or one of them. No other query is
+   * accepted.
    */
   private async read(
     service: AssistantService,
@@ -544,6 +547,16 @@ export class AssistantHttp {
       )
         throw new ApiError(400, "invalid-input");
       return service.assistant.search(q, service.access());
+    }
+    if (path === DECISIONS) {
+      const keys = [...query.keys()];
+      if (new Set(keys).size !== keys.length)
+        throw new ApiError(400, "invalid-input");
+      return service.assistant.outsideDecisions(
+        bearerId(credentialId),
+        Object.fromEntries(query),
+        service.access(),
+      );
     }
     const view = query.get("view");
     const listed =

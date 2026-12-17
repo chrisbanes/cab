@@ -4,9 +4,11 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { z } from "zod";
 import {
   type AssistantDecision,
+  type AssistantDecisionListResponse,
   type AssistantOutsideDecisionCreate,
   apiErrorSchema,
   assistantApiPrefix,
+  assistantDecisionListResponseSchema,
   assistantDecisionResponseSchema,
 } from "./contracts.js";
 import type { Evidence } from "./questions.js";
@@ -186,6 +188,34 @@ export async function readDecision(
       `/decisions/${encodeURIComponent(id)}`,
       assistantDecisionResponseSchema,
     ),
+  );
+}
+
+/** Which of this credential's decisions `listDecisions` reads; the server applies its defaults. */
+export interface DecisionListFilter {
+  /** `all` includes settled decisions; open only by default. */
+  status?: "open" | "all" | undefined;
+  subject?: string | undefined;
+  threadId?: string | undefined;
+  /** 1 to 100. */
+  limit?: number | undefined;
+}
+
+/** Lists the decisions this credential asked, newest first. */
+export async function listDecisions(
+  connection: OutsideConnection,
+  filter: DecisionListFilter = {},
+): Promise<AssistantDecisionListResponse> {
+  const query = new URLSearchParams();
+  for (const [key, value] of Object.entries(filter))
+    if (value !== undefined) query.set(key, String(value));
+  return request(
+    connection,
+    `/decisions${query.size ? `?${query}` : ""}`,
+    assistantDecisionListResponseSchema,
+    undefined,
+    undefined,
+    "a decision list",
   );
 }
 

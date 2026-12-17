@@ -18,6 +18,7 @@ import { serveMcp } from "./mcp.js";
 import { type McpClient, mcpClients } from "./mcp-setup.js";
 import {
   askDecision,
+  listDecisions,
   OutsideClientError,
   type OutsideConnection,
   outsideAsk,
@@ -67,13 +68,16 @@ Commands:
                                     Wait for a decision asked earlier
   ask --withdraw --id ID [--reason TEXT] [--command-id UUID]
                                     Withdraw a decision asked earlier that no longer matters
+  ask --list [--subject TEXT] [--thread ID] [--limit N] [--all]
+                                    List decisions asked earlier: open ones, newest first,
+                                    at most N (default 50); --all includes settled ones
       ask takes --url URL (default $CAB_ASSISTANT_URL, else http://127.0.0.1:8788) and a
-      read-write credential from $CAB_ASSISTANT_TOKEN or --token-file FILE. It prints the
-      decision as JSON and exits 0 asked, answered or withdraw sent, 1 error, 2 usage,
-      3 dismissed or withdrawn, 4 timed out
+      read-write credential from $CAB_ASSISTANT_TOKEN or --token-file FILE (--list also takes
+      a read one). It prints the decision, or --list's decisions, as JSON and exits 0 asked,
+      answered, withdraw sent or listed, 1 error, 2 usage, 3 dismissed or withdrawn, 4 timed out
   mcp [--url URL] [--token-file FILE]
-                                    Serve cab_ask, cab_wait, cab_withdraw and cab_next_check_in
-                                    as an MCP server
+                                    Serve cab_ask, cab_wait, cab_withdraw, cab_list_open and
+                                    cab_next_check_in as an MCP server
                                     on stdio, with ask's address and credential (see docs/mcp.md)
 
 The data directory defaults to ~/.cab-assistant. Its config.json names the agent:
@@ -145,6 +149,9 @@ const parse = (argv: string[]) =>
       subject: { type: "string" },
       thread: { type: "string" },
       "command-id": { type: "string" },
+      list: { type: "boolean" },
+      all: { type: "boolean" },
+      limit: { type: "string" },
       wait: { type: "boolean" },
       timeout: { type: "string" },
       url: { type: "string" },
@@ -390,7 +397,8 @@ type AskValues = Partial<
     | "timeout"
     | "url"
     | "token-file"
-    | "id",
+    | "id"
+    | "limit",
     string
   > & {
     option: string[];
@@ -399,6 +407,8 @@ type AskValues = Partial<
     evidence: string[];
     wait: boolean;
     withdraw: boolean;
+    list: boolean;
+    all: boolean;
   }
 >;
 
@@ -462,6 +472,23 @@ async function ask(
     "thread",
     "command-id",
   ] as const;
+  if (values.list) {
+    if (words.length) return usageError("--list takes no QUESTION");
+    const extra = (
+      [
+        "id",
+        "wait",
+        "timeout",
+        "withdraw",
+        "reason",
+        ...askOnly.filter((key) => key !== "subject" && key !== "thread"),
+      ] as const
+    ).find((key) => values[key] !== undefined);
+    if (extra) return usageError(`--list takes no --${extra}`);
+    return list(values);
+  }
+  if (values.all || values.limit !== undefined)
+    return usageError("--all and --limit need --list");
   if (values.reason !== undefined && !values.withdraw)
     return usageError("--reason needs --withdraw");
   if (values.withdraw) {
@@ -573,6 +600,35 @@ async function withdraw(id: string, values: AskValues): Promise<number> {
         ? `${error.message}; retry with --command-id ${commandId}`
         : error.message,
     );
+    return askExit.error;
+  }
+}
+
+/** `cab-assistant ask --list`: lists the decisions this credential asked, newest first. */
+async function list(values: AskValues): Promise<number> {
+  const limit = values.limit === undefined ? undefined : Number(values.limit);
+  if (
+    limit !== undefined &&
+    !(/^[1-9]\d*$/.test(values.limit ?? "") && limit <= 100)
+  )
+    return usageError("--limit takes a whole number from 1 to 100");
+  const connection = outsideConnection("ask", values);
+  if (typeof connection === "number") return connection;
+  try {
+    console.log(
+      JSON.stringify(
+        await listDecisions(connection, {
+          status: values.all ? "all" : undefined,
+          subject: values.subject,
+          threadId: values.thread,
+          limit,
+        }),
+      ),
+    );
+    return askExit.done;
+  } catch (error) {
+    if (!(error instanceof OutsideClientError)) throw error;
+    console.error(error.message);
     return askExit.error;
   }
 }

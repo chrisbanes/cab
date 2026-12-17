@@ -1,10 +1,10 @@
 # Asking from an MCP client
 
 `cab-assistant mcp` is an MCP server on stdio. It gives an agent that cab does not run, such
-as Claude Code or Codex, four tools: `cab_ask` asks you a decision, which shows in Today
+as Claude Code or Codex, five tools: `cab_ask` asks you a decision, which shows in Today
 named by the credential that asked it, `cab_wait` waits for your answer, `cab_withdraw`
-takes back a decision that no longer matters, and `cab_next_check_in` says when you next
-check in. It is a client
+takes back a decision that no longer matters, `cab_list_open` lists the decisions it has
+asked, and `cab_next_check_in` says when you next check in. It is a client
 of the [outside decision routes](design/assistant-api.md#outside-decisions), like
 [`cab-assistant ask`](ask.md), and follows the same rules.
 
@@ -144,6 +144,23 @@ or one already withdrawn or expired, comes back as it stands: check `decision.st
 you may have answered first. A decision this credential did not ask is a `not-found` error
 result. When the outcome is unknown, the error ends `retry with commandId ID`, as for
 `cab_ask`.
+
+### `cab_list_open`
+
+| Field            | Meaning                                                                |
+| ---------------- | ---------------------------------------------------------------------- |
+| `subject`        | Optional: only decisions asked with this `subject`.                    |
+| `threadId`       | Optional: only decisions in this thread.                               |
+| `limit`          | Optional: at most this many, 1 to 100; default 50.                     |
+| `includeSettled` | Optional: also list answered, dismissed and withdrawn decisions; default false. |
+
+It lists the decisions this credential asked, newest first, and returns
+`{"apiVersion":1,"decisions":[…],"hasMore":B}` as JSON text; `hasMore` is true when more
+match than `limit`. Without `includeSettled`, only decisions still open in Today are listed,
+so after a restart or a lost context an agent can find what it is still waiting on, and wait
+on or withdraw each. Decisions other credentials or cab tasks asked are never listed. A
+`read` credential may list too. A bad field, such as a `threadId` that is not a UUID, is an
+`invalid-input` error result.
 
 ### `cab_next_check_in`
 

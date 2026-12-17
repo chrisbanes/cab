@@ -3,6 +3,7 @@ import { z } from "zod";
 import {
   type ApiErrorCode,
   type AssistantDecision,
+  type AssistantDecisionListResponse,
   type AssistantDecisionResponse,
   type AssistantInboxResponse,
   type AssistantNextStep,
@@ -16,6 +17,8 @@ import {
   assistantContextLinkRevokeSchema,
   assistantDecisionAnswerSchema,
   assistantDecisionDismissSchema,
+  assistantDecisionListQuerySchema,
+  assistantDecisionListResponseSchema,
   assistantDecisionResponseSchema,
   assistantInboxResponseSchema,
   assistantOutsideDecisionCreateSchema,
@@ -1784,6 +1787,56 @@ export class Assistant {
     )
       throw new ApiError(404, "not-found");
     return this.shownDecision(decisionId, access);
+  }
+
+  /**
+   * The decisions the credential `credentialId` asked from outside cab, as reads show them, newest
+   * first: open ones, or all with `status=all`, under `subject` or in `threadId` when given.
+   * `hasMore` when more matched than `limit`. No other decision is ever listed.
+   */
+  async outsideDecisions(
+    credentialId: string,
+    input: unknown,
+    access: AssistantAccess,
+  ): Promise<AssistantDecisionListResponse> {
+    const query = assistantDecisionListQuerySchema.parse(input);
+    const filters = [
+      ["ot.credentialId = ?", credentialId],
+      ["ot.subject = ?", query.subject],
+      ["t.threadId = ?", query.threadId],
+    ].filter((f): f is [string, string] => f[1] !== undefined);
+    // Status is derived below; the stored one only narrows what can still be open.
+    if (query.status === "open") filters.push(["q.status = ?", "open"]);
+    const clock = this.clock();
+    const matched: QuestionRow[] = [];
+    // Insertion order breaks ties: the clock can go back.
+    for (const row of this.db
+      .prepare(
+        `${questionSelect} WHERE ${filters.map(([where]) => where).join(" AND ")}
+          ORDER BY q.createdAt DESC, q.rowid DESC`,
+      )
+      .iterate(...filters.map(([, value]) => value)) as Iterable<QuestionRow>) {
+      if (query.status === "open" && this.status(row, clock.now) !== "open")
+        continue;
+      matched.push(row);
+      if (matched.length > query.limit) break;
+    }
+    const decisions: AssistantDecision[] = [];
+    for (const row of matched.slice(0, query.limit))
+      decisions.push(
+        decision(
+          row,
+          this.shownQuestion(row, await access.exclusions(row.taskId)),
+          this.status(row, clock.now),
+          clock,
+          await this.lineage(row.taskId, access, clock),
+        ),
+      );
+    return validated(assistantDecisionListResponseSchema, {
+      apiVersion: assistantApiVersion,
+      decisions,
+      hasMore: matched.length > query.limit,
+    });
   }
 
   /**

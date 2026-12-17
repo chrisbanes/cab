@@ -6,6 +6,7 @@ import { assistantApiVersion } from "./contracts.js";
 import {
   askDecision,
   OutsideClientError,
+  listDecisions,
   type OutsideConnection,
   outsideAsk,
   readNextCheckIn,
@@ -23,7 +24,7 @@ const text = (value: string, isError = false) => ({
 });
 
 /**
- * `cab-assistant mcp`: serves `cab_ask`, `cab_wait`, `cab_withdraw` and `cab_next_check_in` over stdio until stdin closes. Only
+ * `cab-assistant mcp`: serves `cab_ask`, `cab_wait`, `cab_withdraw`, `cab_list_open` and `cab_next_check_in` over stdio until stdin closes. Only
  * the protocol goes to stdout. Tool results carry `OutsideClientError` messages, which never
  * quote the credential.
  */
@@ -222,6 +223,55 @@ export async function serveMcp(
             : error.message,
           true,
         );
+      }
+    },
+  );
+
+  server.registerTool(
+    "cab_list_open",
+    {
+      description:
+        "List the decisions this server's credential asked that are still open in the operator's Today, " +
+        "newest first, for example after a restart to find ones to wait on or withdraw. Returns " +
+        "{apiVersion, decisions, hasMore} as JSON; hasMore is true when more matched than limit.",
+      inputSchema: {
+        subject: z
+          .string()
+          .optional()
+          .describe("Only decisions asked with this subject"),
+        threadId: z
+          .string()
+          .optional()
+          .describe("Only decisions in this thread"),
+        limit: z
+          .number()
+          .int()
+          .min(1)
+          .max(100)
+          .optional()
+          .describe("At most this many, 1 to 100; default 50"),
+        includeSettled: z
+          .boolean()
+          .optional()
+          .describe(
+            "Also list answered, dismissed and withdrawn decisions; default false",
+          ),
+      },
+      annotations: { readOnlyHint: true },
+    },
+    async ({ includeSettled, ...filter }, { signal }) => {
+      try {
+        return text(
+          JSON.stringify(
+            await listDecisions(outside(signal), {
+              ...filter,
+              ...(includeSettled ? { status: "all" } : {}),
+            }),
+          ),
+        );
+      } catch (error) {
+        if (!(error instanceof OutsideClientError)) throw error;
+        return text(error.message, true);
       }
     },
   );

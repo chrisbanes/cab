@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 import {
+  assistantDecisionListResponseSchema,
   assistantDecisionResponseSchema,
   assistantThreadResponseSchema,
   assistantTodayResponseSchema,
@@ -1036,4 +1037,207 @@ test("only the asking read-write credential withdraws; every other decision is t
     await outside.get(`${api}/decisions/${decision.id}`),
   );
   assert.equal(read.status, "open");
+});
+
+async function listed(client: Agent, query = "") {
+  const response = await client.get(`${api}/decisions${query}`);
+  assert.equal(response.status, 200);
+  const list = assistantDecisionListResponseSchema.parse(await response.json());
+  return { ids: list.decisions.map((d) => d.id), list };
+}
+
+test("an outside agent lists only its own decisions, open ones newest first unless it asks for all", async (t) => {
+  const { fixture, clock, web, operator, outside } = await clocked(t);
+  assert.equal(
+    (
+      await operator.post(`${api}/threads`, {
+        commandId: randomUUID(),
+        text: "Plan the trip",
+      })
+    ).status,
+    201,
+  );
+  await until(() => fixture.runtime.turns === 1);
+  // A decision a cab task asked is never listed.
+  assert.equal(
+    fixture.runtime.ask(1, { question: "Which train should I take?" }).success,
+    true,
+  );
+  const other = agent(fixture, web.origin, "Other bot");
+  const others = await asked(other, { question: "Restart the runner?" });
+  const [answered, dismissed, withdrawn, expiring] = [
+    await asked(outside, { question: "Approve the invoice?" }),
+    await asked(outside, { question: "Renew the domain?" }),
+    await asked(outside, { question: "Book the venue?" }),
+    await asked(outside, {
+      question: "Hold the meeting room?",
+      expiresAt: iso(clock.now + hour),
+    }),
+  ];
+  clock.now += 1;
+  // Asked in the same millisecond: insertion order breaks the tie.
+  const open = await asked(outside, { question: "Ship it?" });
+  const sameTime = await asked(outside, { question: "Tag it?" });
+  for (const [path, body] of [
+    [
+      `${answered!.id}/answer`,
+      {
+        expectedRevision: answered!.revision,
+        answers: { answer: { optionIds: [], text: "Approved" } },
+      },
+    ],
+    [`${dismissed!.id}/dismiss`, { expectedRevision: dismissed!.revision }],
+  ] as const)
+    assert.equal(
+      (
+        await operator.post(`${api}/decisions/${path}`, {
+          commandId: randomUUID(),
+          ...body,
+        })
+      ).status,
+      200,
+    );
+  assert.equal(
+    (
+      await outside.post(`${api}/decisions/${withdrawn!.id}/withdraw`, {
+        commandId: randomUUID(),
+      })
+    ).status,
+    200,
+  );
+  clock.now += hour;
+
+  const stillOpen = await listed(outside);
+  assert.deepEqual(stillOpen.ids, [sameTime.id, open.id]);
+  assert.equal(stillOpen.list.hasMore, false);
+  assert.deepEqual((await listed(outside, "?status=open")).ids, stillOpen.ids);
+  const all = await listed(outside, "?status=all");
+  assert.deepEqual(
+    all.list.decisions.map((d) => [d.id, d.status]),
+    [
+      [sameTime.id, "open"],
+      [open.id, "open"],
+      [expiring!.id, "withdrawn"],
+      [withdrawn!.id, "withdrawn"],
+      [dismissed!.id, "dismissed"],
+      [answered!.id, "answered"],
+    ],
+  );
+  assert.deepEqual((await listed(other, "?status=all")).ids, [others.id]);
+  // A read credential lists too, and sees only its own: none.
+  const reader = agent(fixture, web.origin, "Reader", "read");
+  assert.deepEqual((await listed(reader, "?status=all")).ids, []);
+  // A browser session has no credential to list by.
+  assert.deepEqual(await errorOf(await operator.get(`${api}/decisions`)), {
+    status: 403,
+    body: { error: { code: "forbidden", message: "Request denied." } },
+  });
+});
+
+test("an outside agent's decision list filters by subject and thread and stops at its limit", async (t) => {
+  const { web, fixture, operator, outside } = await started(t);
+  const first = await asked(outside, {
+    question: "Ship 4.2?",
+    subject: "Release 4.2",
+  });
+  const second = await asked(outside, {
+    question: "Tag 4.2?",
+    subject: "Release 4.2",
+  });
+  const named = await asked(outside, {
+    question: "Write the notes?",
+    threadId: first.threadId,
+  });
+  const elsewhere = await asked(outside, { question: "Rotate the keys?" });
+  assert.equal(second.threadId, first.threadId);
+
+  assert.deepEqual((await listed(outside, "?subject=Release+4.2")).ids, [
+    second.id,
+    first.id,
+  ]);
+  assert.deepEqual((await listed(outside, `?threadId=${first.threadId}`)).ids, [
+    named.id,
+    second.id,
+    first.id,
+  ]);
+  assert.deepEqual(
+    (
+      await listed(
+        outside,
+        `?subject=Release+4.2&threadId=${elsewhere.threadId}`,
+      )
+    ).ids,
+    [],
+  );
+  // Another credential's thread, or one cab started, lists nothing.
+  const others = await asked(agent(fixture, web.origin, "Other bot"), {
+    question: "Restart the runner?",
+  });
+  const internal = assistantThreadResponseSchema.parse(
+    await (
+      await operator.post(`${api}/threads`, {
+        commandId: randomUUID(),
+        text: "Plan the trip",
+      })
+    ).json(),
+  ).thread;
+  for (const threadId of [others.threadId, internal.id])
+    assert.deepEqual((await listed(outside, `?threadId=${threadId}`)).ids, []);
+
+  for (const [limit, ids, hasMore] of [
+    ["1", [elsewhere.id], true],
+    ["3", [elsewhere.id, named.id, second.id], true],
+    ["4", [elsewhere.id, named.id, second.id, first.id], false],
+    ["100", [elsewhere.id, named.id, second.id, first.id], false],
+  ] as const) {
+    const { list } = await listed(outside, `?limit=${limit}`);
+    assert.deepEqual(
+      [list.decisions.map((d) => d.id), list.hasMore],
+      [ids, hasMore],
+    );
+  }
+
+  for (const query of [
+    "?status=closed",
+    "?status=",
+    "?limit=0",
+    "?limit=101",
+    "?limit=1.5",
+    "?limit=01",
+    "?limit=",
+    "?threadId=not-a-uuid",
+    "?subject=",
+    `?subject=${"x".repeat(201)}`,
+    "?subject=line%0Abreak",
+    "?limit=2&limit=3",
+    "?status=open&status=all",
+    "?sort=newest",
+  ]) {
+    const { status, body } = await errorOf(
+      await outside.get(`${api}/decisions${query}`),
+    );
+    assert.equal(status, 400, query);
+    assert.equal(
+      (body as { error: { code: string } }).error.code,
+      "invalid-input",
+      query,
+    );
+  }
+});
+
+test("a listed decision is redacted exactly as its single read is", async (t) => {
+  const { fixture, outside } = await started(t);
+  const decision = await asked(outside, {
+    question: "Ship it?",
+    evidence: [
+      { kind: "fact", label: "Key", value: "rotated to hunter2-private" },
+    ],
+  });
+  await fixture.secret("hunter2-private");
+  const single = assistantDecisionResponseSchema.parse(
+    await (await outside.get(`${api}/decisions/${decision.id}`)).json(),
+  ).decision;
+  assert.deepEqual(single.evidence, []);
+  const { list } = await listed(outside);
+  assert.deepEqual(list.decisions, [single]);
 });
