@@ -61,6 +61,7 @@ import {
 } from "./context.js";
 import { type Database, lastSequence, transaction } from "./db.js";
 import { liveSteps, owedSteps } from "./next-steps.js";
+import { enqueueReply, storedReply } from "./replies.js";
 import { createdByRun } from "./origins.js";
 import {
   insertOutsideDecision,
@@ -161,14 +162,20 @@ interface QuestionRow {
   outsideName: string | null;
   /** The source an outside asker named, as stored JSON; null when none. */
   outsideSource: string | null;
+  /** The reply its settlement owes its outside asker; null when none is owed. */
+  replyOutcome: "answered" | "dismissed" | "expired" | null;
+  replyStatus: "pending" | "delivered" | "failed" | null;
+  replyFailure: string | null;
 }
 
 const questionSelect = `SELECT q.id, t.threadId, q.taskId, t.state AS taskState, q.kind, q.prompt,
     q.form, q.request, q.withheld, q.status, q.answers, q.revision, q.createdAt, q.answeredAt,
     q.dismissedAt, q.cancelledAt, q.snoozedUntil, th.snoozedUntil AS threadSnoozedUntil,
-    q.deadline, q.preparationMs, q.expiresAt, q.withdrawReason, q.evidence, ot.credentialId AS outsideCredentialId, cr.name AS outsideName, ot.source AS outsideSource
+    q.deadline, q.preparationMs, q.expiresAt, q.withdrawReason, q.evidence, ot.credentialId AS outsideCredentialId, cr.name AS outsideName, ot.source AS outsideSource,
+    rp.outcome AS replyOutcome, rp.status AS replyStatus, rp.failure AS replyFailure
   FROM questions q JOIN tasks t ON t.id = q.taskId JOIN threads th ON th.id = t.threadId
-  LEFT JOIN outside_tasks ot ON ot.taskId = q.taskId LEFT JOIN credentials cr ON cr.id = ot.credentialId`;
+  LEFT JOIN outside_tasks ot ON ot.taskId = q.taskId LEFT JOIN credentials cr ON cr.id = ot.credentialId
+  LEFT JOIN replies rp ON rp.decisionId = q.id`;
 
 /** The clock and check interval decisions are read against. */
 interface Clock {
@@ -211,6 +218,8 @@ interface Shown {
   withdrawReason: string | null;
   /** The source its outside asker named, when it can be shown safely. */
   outsideSource?: AssistantDecision["source"];
+  /** The reply its outside asker is owed, when one is. */
+  reply?: AssistantDecision["reply"];
 }
 
 /** What a decision command's receipt records: its decision and the question revision it applied to. */
@@ -1363,6 +1372,21 @@ export class Assistant {
     const snoozed = open.flatMap(({ decision, until }) =>
       until !== null && !decision.atRisk ? [{ decision, until }] : [],
     );
+    // A failed reply brings its settled decision back until the operator marks it done.
+    const failedReplies = (
+      this.db
+        .prepare(
+          "SELECT decisionId FROM replies WHERE status = 'failed' AND acknowledgedAt IS NULL ORDER BY failedAt, rowid",
+        )
+        .all() as { decisionId: string }[]
+    ).map((row) => row.decisionId);
+    const settled = new Map(
+      threads.flatMap((thread) => thread.decisions.map((d) => [d.id, d])),
+    );
+    const undelivered = failedReplies.flatMap((id) => {
+      const decision = settled.get(id);
+      return decision ? [decision] : [];
+    });
     const routine = this.occurrenceTasks();
     // A finding version a newer one replaced: its late reply is obsolete advice. One the operator
     // stopped keeps its earlier reply until a newer version of its event is filed.
@@ -1421,6 +1445,7 @@ export class Assistant {
       apiVersion: assistantApiVersion,
       decisions,
       snoozed,
+      undelivered,
       reading,
       nextCheckInAt: this.options.nextCheckIn?.(clock.now) ?? null,
       threadTitles,
@@ -1601,6 +1626,28 @@ export class Assistant {
   }
 
   /**
+   * Marks a decision's failed reply done: it leaves Today and keeps its failed reply in history.
+   * A state, not a command: acknowledging again succeeds. A decision with no failed reply conflicts.
+   */
+  async acknowledgeReply(
+    decisionId: string,
+    access: AssistantAccess,
+    authorized: () => void,
+  ): Promise<AssistantDecisionResponse> {
+    transaction(this.db, () => {
+      authorized();
+      this.located(decisionId);
+      const result = this.db
+        .prepare(
+          "UPDATE replies SET acknowledgedAt = coalesce(acknowledgedAt, ?) WHERE decisionId = ? AND status = 'failed'",
+        )
+        .run(this.now(), decisionId);
+      if (Number(result.changes) !== 1) throw new ApiError(409, "conflict");
+    });
+    return this.shownDecision(decisionId, access);
+  }
+
+  /**
    * Binds `commandId` to the whole request and applies its effect in one transaction, so a replay
    * repeats nothing. A changed request under the key, a key another command used, or a decision
    * not open at `expectedRevision` conflicts. `prepare` runs only for a fresh command: it checks
@@ -1645,12 +1692,19 @@ export class Assistant {
       const effect = prepare();
       if (Number(effect(row.revision, now).changes) !== 1)
         throw new ApiError(409, "conflict");
-      // An outside task holds only this decision: settling it closes the task.
+      // An outside task holds only this decision: settling it closes the task, and owes its asker
+      // a reply in the same commit.
       this.db
         .prepare(
           "UPDATE tasks SET state = 'done' WHERE id = ? AND state = 'open' AND id IN (SELECT taskId FROM outside_tasks)",
         )
         .run(row.taskId);
+      enqueueReply(
+        this.db,
+        decisionId,
+        action === "answer" ? "answered" : "dismissed",
+        now,
+      );
       this.db
         .prepare(
           "INSERT INTO receipts (commandId, payloadHash, result, createdAt) VALUES (?, ?, ?, ?)",
@@ -2165,6 +2219,7 @@ export class Assistant {
         ? row.withdrawReason
         : null;
     const source = this.shownSource(row, excluded);
+    const reply = replyState(row, excluded);
     const withheld = {
       source: row.kind,
       form: null,
@@ -2172,6 +2227,7 @@ export class Assistant {
       evidence: [],
       withdrawReason,
       ...(source ? { outsideSource: source } : {}),
+      ...(reply ? { reply: { ...reply, text: null } } : {}),
     };
     // It held a secret when it was captured, whatever the exclusions are now.
     if (row.withheld) return withheld;
@@ -2215,6 +2271,7 @@ export class Assistant {
           evidence,
           withdrawReason,
           ...(source ? { outsideSource: source } : {}),
+          ...(reply ? { reply } : {}),
         }
       : withheld;
   }
@@ -2295,6 +2352,32 @@ function decision(
         }
       : {}),
     ...(shown.outsideSource ? { source: shown.outsideSource } : {}),
+    ...(shown.reply ? { reply: shown.reply } : {}),
+  };
+}
+
+/**
+ * The reply a decision owes its outside asker, if any: where delivery stands, and for a failed one
+ * the reply as cab would send it, each value redacted with the read's exclusions as it is when
+ * sent (null when it cannot be shown safely).
+ */
+function replyState(
+  row: QuestionRow,
+  excluded: readonly string[] | undefined,
+): AssistantDecision["reply"] {
+  if (row.replyStatus === null || row.replyOutcome === null) return undefined;
+  let text: string | null = null;
+  if (row.replyStatus === "failed" && excluded)
+    try {
+      text = storedReply({ ...row, outcome: row.replyOutcome }, excluded);
+    } catch {
+      text = null;
+    }
+  return {
+    status: row.replyStatus,
+    failure: row.replyFailure,
+    // A frame past the read limit is left out, as other long text is, so the decision still reads.
+    text: text !== null && text.length <= assistantTextLimit ? text : null,
   };
 }
 

@@ -397,6 +397,15 @@ export class AssistantClient {
     );
   }
 
+  /** Marks a decision's failed reply done, so it leaves Today; acknowledging again succeeds. */
+  acknowledgeReply(decisionId: string, csrfToken: string) {
+    return this.request(
+      assistantDecisionResponseSchema,
+      `${assistantApiPrefix}/decisions/${encodeURIComponent(decisionId)}/reply/acknowledge`,
+      post({}, csrfToken),
+    );
+  }
+
   readWatches(signal?: AbortSignal) {
     return this.request(
       assistantWatchListResponseSchema,

@@ -34,6 +34,7 @@ import {
   withinRedactionLimits,
 } from "./redaction.js";
 import { fetchPushTransport, type PushTransport } from "./push.js";
+import { Replies } from "./replies.js";
 import { Runner } from "./runner.js";
 import { type Agent, agentSchema, type Runtime } from "./runtime.js";
 import { StandingInstructions } from "./standing-instructions.js";
@@ -56,6 +57,9 @@ import { Watches } from "./watches.js";
  * `readOnlyDirectories` are further directories every run may read in place, never change.
  * `sources.t3.webUrl` is the https origin T3 serves its threads at, such as its `tailscale serve`
  * address: a T3-sourced decision links there on an iPhone. Without it, only the T3 app link.
+ * `sources.t3.executable` is the absolute path of the `t3` command replies are sent with (`t3` on
+ * the service's PATH when omitted); `sources.t3.baseDir` is the T3 base directory it is passed as
+ * `--base-dir` (T3's own default, `T3CODE_HOME` or `~/.t3`, when omitted).
  */
 export const configSchema = z
   .object({
@@ -99,6 +103,18 @@ export const configSchema = z
               }, "must be an https: origin, with no path, query, fragment or credentials")
               .transform((href) => new URL(href).origin)
               .optional(),
+            executable: z
+              .string()
+              .min(1)
+              .max(4096)
+              .refine(isAbsolute, { error: "is not an absolute path" })
+              .optional(),
+            baseDir: z
+              .string()
+              .min(1)
+              .max(4096)
+              .refine(isAbsolute, { error: "is not an absolute path" })
+              .optional(),
           })
           .strict()
           .optional(),
@@ -122,6 +138,7 @@ export interface ServiceOptions {
 export class AssistantService {
   readonly assistant: Assistant;
   readonly attention: Attention;
+  readonly replies: Replies;
   readonly watches: Watches;
   readonly standingInstructions: StandingInstructions;
   readonly credentials: CredentialStore;
@@ -157,6 +174,12 @@ export class AssistantService {
       transport: options.pushTransport ?? fetchPushTransport,
     });
     const attentionChanged = () => void this.attention.evaluate();
+    this.replies = new Replies({
+      db,
+      now,
+      exclusions: () => this.exclusions(),
+      t3: () => this.config()?.sources?.t3 ?? {},
+    });
     this.runner = new Runner({
       db,
       dataDir: options.dataDir,
@@ -228,12 +251,13 @@ export class AssistantService {
   /**
    * Recovers and starts runs (in-flight runs failed, finished replies recorded, owed runs
    * started, then waiting ones every 30 seconds), then starts due watches and evaluates
-   * attention, now and every 30 seconds.
+   * attention and delivers owed replies, now and every 30 seconds.
    */
   start(): void {
     this.runner.recover();
     this.watches.start();
     this.attention.start();
+    this.replies.start();
   }
 
   /** The current configuration, or undefined when `config.json` is unreadable or invalid. */
@@ -410,12 +434,13 @@ export class AssistantService {
 
   async close(): Promise<void> {
     // No watch starts an occurrence once closing begins; the runner stops starting turns next;
-    // then alert sends settle and the runtimes end the turns in flight, all before the database
+    // then alert and reply sends settle and the runtimes end the turns in flight, all before the database
     // closes.
     this.watches.stop();
     const stopping = this.runner.stop();
     await Promise.allSettled([
       this.attention.stop(),
+      this.replies.stop(),
       ...[...this.runtimes.values()].map((runtime) => runtime.stop()),
     ]);
     await stopping;

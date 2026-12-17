@@ -8,6 +8,7 @@ import {
   lineageNote,
   outsideNote,
   recommendedAnswer,
+  replyNote,
   settledAnnouncement,
   sourceLink,
   settledElsewhereNote,
@@ -214,6 +215,27 @@ test("a decision asked from outside cab names the credential it was asked with",
     "Asked from outside cab by Build bot",
   );
   assert.equal(outsideNote(decision({})), null);
+});
+
+test("a decision's reply says where delivery to its source stands, with why it failed", () => {
+  const t3 = { app: "t3" as const, links: { app: null, web: null } };
+  const reply = (
+    status: "pending" | "delivered" | "failed",
+    failure: string | null = null,
+  ) => ({ status, failure, text: null });
+  assert.equal(
+    replyNote({ source: t3, reply: reply("pending") }),
+    "Sending reply to T3 Code",
+  );
+  assert.equal(
+    replyNote({ source: t3, reply: reply("delivered") }),
+    "Reply delivered to T3 Code",
+  );
+  assert.equal(
+    replyNote({ source: t3, reply: reply("failed", "T3 thread not found") }),
+    "Reply not delivered to T3 Code: T3 thread not found",
+  );
+  assert.equal(replyNote({ source: t3 }), null);
 });
 
 test("a source opens by its app link off iOS and its web address on iOS, or says no link reaches it", () => {

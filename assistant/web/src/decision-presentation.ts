@@ -94,6 +94,22 @@ export function outsideNote(
     : null;
 }
 
+/**
+ * Where a decision's reply to its outside asker stands, as its card says it; null when none is owed.
+ */
+export function replyNote(
+  decision: Pick<AssistantDecision, "reply" | "source">,
+): string | null {
+  const reply = decision.reply;
+  if (!reply) return null;
+  const to = decision.source
+    ? ` to ${sourceAppLabels[decision.source.app]}`
+    : "";
+  if (reply.status === "delivered") return `Reply delivered${to}`;
+  if (reply.status === "pending") return `Sending reply${to}`;
+  return `Reply not delivered${to}: ${reply.failure ?? "unknown failure"}`;
+}
+
 /** Each source app as a card names it. */
 export const sourceAppLabels = {
   t3: "T3 Code",

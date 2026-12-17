@@ -348,6 +348,23 @@ export const migrations: readonly string[] = [
   // Delivery policy: whether a credential's at-risk asks may push-alert; Time-Sensitive by default.
   `ALTER TABLE credentials ADD COLUMN delivery TEXT NOT NULL DEFAULT 'time-sensitive'
     CHECK (delivery IN ('scheduled-summary','time-sensitive','muted'));`,
+  // Replies owed to outside askers: one per settled decision with a replyable source, kept as
+  // history once delivered or failed. failure: cab's own short reason, never provider text.
+  `CREATE TABLE replies (
+    decisionId TEXT PRIMARY KEY REFERENCES questions(id),
+    outcome TEXT NOT NULL CHECK(outcome IN ('answered','dismissed','expired')),
+    status TEXT NOT NULL CHECK(status IN ('pending','delivered','failed')),
+    attempts INTEGER NOT NULL DEFAULT 0,
+    nextAttemptAt INTEGER NOT NULL,
+    createdAt INTEGER NOT NULL,
+    deliveredAt INTEGER,
+    failedAt INTEGER,
+    failure TEXT,
+    acknowledgedAt INTEGER,
+    CHECK ((status = 'delivered') = (deliveredAt IS NOT NULL)),
+    CHECK ((status = 'failed') = (failedAt IS NOT NULL AND failure IS NOT NULL))
+  );
+  CREATE INDEX replies_due ON replies(nextAttemptAt) WHERE status = 'pending';`,
 ];
 
 /** The newest schema this build writes. */

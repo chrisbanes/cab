@@ -3,6 +3,7 @@ import {
   type ReactNode,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -34,6 +35,7 @@ import {
   lineageNote,
   outsideNote,
   recommendedAnswer,
+  replyNote,
   sourceLink,
   settledAnnouncement,
   settledElsewhereNote,
@@ -645,6 +647,7 @@ export function DecisionCard({
         <p className="metadata muted decision-lineage">
           <span>{outsideNote(decision)}</span>
           {decision.source && <SourceOpen decision={decision} />}
+          {decision.reply && <span>{replyNote(decision)}</span>}
         </p>
       )}
       {(decision.follows || decision.watch) && (
@@ -1140,9 +1143,98 @@ function SnoozedDecision({
 }
 
 /**
+ * A settled decision whose reply failed, in Today until marked done: why, with Copy reply to send it
+ * by hand, Open to go to the source, and Done.
+ */
+function UndeliveredReply({
+  decision,
+  client,
+  session,
+  command,
+  onDone,
+  onLeave,
+}: {
+  decision: AssistantDecision;
+  client: AssistantClient;
+  session: Session;
+  command: CommandHandle;
+  /** Done was recorded; the card leaves on the next read. */
+  onDone: () => void;
+  /** The card is leaving while it holds focus, however it left (Done, Retry, another session). */
+  onLeave: (id: string) => void;
+}) {
+  const [copied, setCopied] = useState<string | null>(null);
+  const text = decision.reply?.text ?? null;
+  const card = useRef<HTMLLIElement>(null);
+  // Runs while the card is still in the document, so focus inside it can still be seen.
+  const id = decision.id;
+  useLayoutEffect(() => {
+    const li = card.current;
+    return () => {
+      if (li?.contains(document.activeElement)) onLeave(id);
+    };
+  }, [onLeave, id]);
+  return (
+    <li
+      ref={card}
+      className="snoozed-decision"
+      id={`undelivered-${decision.id}`}
+    >
+      <a
+        className="body"
+        href={`/threads/${decision.threadId}?decision=${decision.id}`}
+      >
+        {decision.question ?? "Question withheld: cab can't show it safely."}
+      </a>
+      <p className="metadata muted">{replyNote(decision)}</p>
+      {decision.source && <SourceOpen decision={decision} />}
+      {text && (
+        <Button
+          type="button"
+          variant="secondary"
+          onClick={() =>
+            // Clipboard is missing outside a secure context: that rejects too.
+            Promise.resolve()
+              .then(() => navigator.clipboard.writeText(text))
+              .then(
+                () => setCopied("Reply copied."),
+                () => setCopied("Couldn't copy the reply."),
+              )
+          }
+        >
+          Copy reply
+        </Button>
+      )}
+      <Button
+        type="button"
+        // aria-disabled, not disabled: a disabled button drops focus, which a failure must keep.
+        aria-disabled={command.busy}
+        onClick={() => {
+          if (command.busy) return;
+          command.run(async () => {
+            const done = await client.acknowledgeReply(
+              decision.id,
+              session.csrfToken,
+            );
+            onDone();
+            return done;
+          }, "Couldn't mark it done.");
+        }}
+      >
+        Done
+      </Button>
+      <p className="metadata" role="status">
+        {copied}
+      </p>
+      {command.notice}
+    </li>
+  );
+}
+
+/**
  * Today: every open decision across threads no snooze hides (and any at risk despite one),
  * each answered, dismissed or snoozed on its own; the snoozed ones, each with when it wakes;
- * and a separate reading list of each thread's latest reply. When a decision leaves, focus
+ * the settled ones whose reply to their asker failed; and a separate reading list of each thread's latest reply. When a decision leaves, focus
  * moves to the next one, else the previous, else the Decisions heading, and a status line says
  * why.
  */
@@ -1172,7 +1264,7 @@ export function Today({
   const shown = useRef<string[]>([]);
   // What this page recorded for one decision, announced only if that decision leaves.
   const settledNote = useRef<{ id: string; text: string | null } | null>(null);
-  // Snoozes by decision id, above both lists: a poll that moves a decision keeps its Retry.
+  // Snoozes and reply acknowledgements by decision id, above the lists: a poll that moves a decision keeps its Retry.
   const snoozes = useCommands(async () => {
     void refresh();
     for (let seen: Promise<void> | undefined; seen !== latest.current; ) {
@@ -1202,6 +1294,32 @@ export function Today({
     return () => document.removeEventListener("focusin", track);
   }, []);
   const today = state.data;
+  // A reply card that left holding focus, and the replies shown before it left.
+  const leftReply = useRef<string | null>(null);
+  const replies = useRef<string[]>([]);
+  const leaveReply = useCallback((id: string) => {
+    leftReply.current = id;
+  }, []);
+  // Focus from a leaving reply moves to the next reply still shown, else the previous, else the
+  // Decisions heading, as it does when a decision leaves. Read from this render's list, after the
+  // card is gone, so a poll or another session changing the list meanwhile is taken into account.
+  useLayoutEffect(() => {
+    const ids = today?.undelivered.map((d) => d.id) ?? [];
+    const left = leftReply.current;
+    leftReply.current = null;
+    const prior = replies.current;
+    replies.current = ids;
+    if (!left) return;
+    const at = prior.indexOf(left);
+    const target = [
+      ...prior.slice(at + 1),
+      ...prior.slice(0, at).reverse(),
+    ].find((id) => ids.includes(id));
+    (target
+      ? document.querySelector<HTMLElement>(`#undelivered-${target} a`)
+      : heading.current
+    )?.focus();
+  });
   const listed = useMemo(
     () =>
       today && {
@@ -1393,6 +1511,33 @@ export function Today({
                 client={client}
                 session={session}
                 command={snoozes(decision.id)}
+              />
+            ))}
+          </ul>
+        </section>
+      )}
+      {today && today.undelivered.length > 0 && (
+        <section aria-labelledby="today-undelivered">
+          <h2 id="today-undelivered" className="today-heading">
+            Replies not delivered
+          </h2>
+          <ul className="snoozed-list">
+            {today.undelivered.map((decision) => (
+              <UndeliveredReply
+                key={decision.id}
+                decision={decision}
+                client={client}
+                session={session}
+                command={snoozes(decision.id)}
+                onLeave={leaveReply}
+                onDone={() => {
+                  const ids = today.undelivered.map((d) => d.id);
+                  const at = ids.indexOf(decision.id);
+                  const next = ids[at + 1] ?? ids[at - 1];
+                  setAnnouncement(
+                    `Reply marked done. ${next ? "Moved to the next reply." : "No replies left."}`,
+                  );
+                }}
               />
             ))}
           </ul>

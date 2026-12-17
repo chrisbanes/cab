@@ -178,9 +178,10 @@ its questions without seeing your decisions or threads.
 
 After `cab_ask`, the agent should end its turn. You answer in cab Today, which may take
 minutes or hours, and an agent that holds its session open polling `cab_wait` keeps it
-running for nothing. cab does not yet deliver your answer back to the agent; where the asking
-app can be replied to, cab is planned to resume the agent with the answer. When it is
-resumed, the agent calls `cab_wait` once with the `decision.id` to read the answer.
+running for nothing. When the ask names a T3 source, or a web source with a `replyWebhook`,
+cab sends the outcome back to it and so resumes the agent ([replies](ask.md#replies));
+otherwise cab does not deliver it. A resumed agent may call `cab_wait` once with the
+`decision.id` to read the full answer.
 
 `cab_wait` is for scripts and for answers expected within the call. A script waits in steps:
 call `cab_wait` with a timeout below the client's tool-call timeout, and call it again while

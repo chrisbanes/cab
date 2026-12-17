@@ -86,7 +86,13 @@ directory; `password`, `credential` and `watch` can run alongside it, except tha
   "secrets": { "NAME": "value" },
   "wiki": "/absolute/path/to/wiki",
   "attention": { "vapidSubject": "mailto:you@example.com" },
-  "sources": { "t3": { "webUrl": "https://t3.example.ts.net" } }
+  "sources": {
+    "t3": {
+      "webUrl": "https://t3.example.ts.net",
+      "executable": "/opt/homebrew/bin/t3",
+      "baseDir": "/Users/you/.t3"
+    }
+  }
 }
 ```
 
@@ -94,6 +100,12 @@ directory; `password`, `credential` and `watch` can run alongside it, except tha
 its `tailscale serve` address. A decision asked from a T3 thread then links to
 `<webUrl>/<environmentId>/<threadId>` on an iPhone or iPad; without it, only the T3 app link
 opens it, and those devices say there is no link back (see [ask](ask.md#the-source)).
+
+`sources.t3.executable` and `sources.t3.baseDir` are optional absolute paths for sending
+replies to T3 threads (see [ask](ask.md#replies)): the `t3` command (`t3` on the service's
+`PATH` otherwise; the macOS LaunchAgent keeps the installer's `PATH`) and the T3 base directory
+passed as `--base-dir` (`T3CODE_HOME` or `~/.t3` otherwise), whose `userdata/environment-id`
+names this machine's T3 environment.
 
 `attention.vapidSubject` is the RFC 8292 contact push services see, a `mailto:` address or
 an `https:` URL on a public host name (not `localhost`, `*.invalid` or an IP address). Push

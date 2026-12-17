@@ -39,11 +39,12 @@ and `/api/logout`.
 | `GET /inbox` | no query, `view=archived` or `view=snoozed` | `200` with one row per Inbox thread, or per archived or snoozed thread |
 | `GET /search` | `q` only | `200` with the threads whose shown title or text holds `q`, newest activity first |
 | `POST /threads/{threadId}/pin` | `{pinned}` | `200` with `{apiVersion: 1, threadId, pinnedAt}` |
-| `GET /today` | no query | `200` with the open decisions and the reading list |
+| `GET /today` | no query | `200` with the open decisions, the undelivered replies and the reading list |
 | `GET /events` | no query | `200` with a `text/event-stream` of content-free `changed` events; see [Events](#events) |
 | `POST /decisions/{decisionId}/answer` | `{commandId, expectedRevision, answers}` | `200` with the decision |
 | `POST /decisions/{decisionId}/dismiss` | `{commandId, expectedRevision}` | `200` with the decision |
 | `POST /decisions/{decisionId}/snooze` | `{commandId, until}` | `200` with the decision |
+| `POST /decisions/{decisionId}/reply/acknowledge` | `{}`; session only | `200` with the decision once its failed reply is marked done; `409 conflict` when its reply has not failed |
 | `POST /decisions` | `{commandId, question, context?}` or `{commandId, form}`, with `evidence?`, `deadline?`, `preparationMinutes?`, `expiresAt?`, `threadId?`, `subject?`, `source?`; bearer only | `201` with the outside decision; `200` with it on the same credential's replay |
 | `GET /decisions` | `status?`, `subject?`, `threadId?`, `limit?`; bearer only | `200` with `{apiVersion: 1, decisions, hasMore}`: the credential's own outside decisions, newest first |
 | `GET /decisions/{decisionId}` | no query; bearer only | `200` with the decision, for the credential that asked it |
@@ -158,6 +159,7 @@ decision = {
   watch?,                             // {id, instruction}: the watch whose run or finding started its task, see Watches
   outside?,                           // {credentialId, name}: the credential an outside agent asked it with, see Outside decisions
   source?,                            // {app, links: {app, web}}: where an outside agent asked from, see Outside decisions
+  reply?,                             // {status, failure, text}: the reply owed its outside asker, see Outside decisions
 }
 ```
 
@@ -189,11 +191,12 @@ and brought back by a watch gap, see [Watches](#watches), or by a finding's deci
 [Findings](#findings)), newest activity first,
 counting its open decisions; `view=archived` lists the archived threads and `view=snoozed` the
 threads whose snooze is in force instead. `GET /today`
-returns `{apiVersion: 1, decisions, snoozed, reading, nextCheckInAt, threadTitles}`: every open decision across threads,
+returns `{apiVersion: 1, decisions, snoozed, undelivered, reading, nextCheckInAt, threadTitles}`: every open decision across threads,
 archived ones included, oldest first (by when it was asked, and questions asked in the same
 millisecond in the order they were recorded), that no snooze hides or that is at risk despite one;
 then `snoozed: [{decision, until}]`, the open decisions a snooze hides, each with when it
-wakes; and a separate reading list of each thread's latest shown agent reply that no watch
+wakes; `undelivered`, the settled outside decisions whose reply failed and has not been
+acknowledged, oldest failure first, which raise no alert; and a separate reading list of each thread's latest shown agent reply that no watch
 run gave, newest first, each entry carrying that reply's live `nextSteps` when it has any (see
 [Next steps](#next-steps)); `nextCheckInAt` is the next configured check-in (see
 [Attention](#attention)), or null when none is configured; `threadTitles` maps the id of
@@ -354,12 +357,27 @@ under the same key is `409 conflict`.
 
 Each outside decision is held by its own outside task, which never runs and has no message.
 Its one run is a placeholder, done and never dispatched, which counts as having carried the
-answer, so no answer is ever sent to an agent; thread reads list the outside task with
+answer, so no answer is sent to an agent run (its asker may be sent a reply, below); thread reads list the outside task with
 `runs: []`, and a thread it started takes its stored title. Answering or dismissing the
 decision closes the task in the same transaction, as withdrawing does; once it expires the task
 reads `done`; a snooze leaves it open, so the decision
 stays in Today. An outside task cannot be moved (`409 conflict`), and no request link binds
-to it. A credential revoked or expired after asking can no longer ask or read; what it asked
+to it.
+
+Answering or dismissing an outside decision whose `source` is `t3`, or `web` with a
+`replyWebhook`, records the reply its asker is owed in the same transaction; one that expires
+unsettled is recorded within 30 seconds. A snooze, a withdrawal, a `github` source or no
+webhook records none. Reads show it as `reply: {status, failure, text}`: `status` is
+`pending` while cab retries it, `delivered`, or `failed`, with `failure` cab's short reason
+(never the provider's text) and `text` the reply as cab would send it, redacted at read time
+(null unless failed, or when it cannot be shown safely). The service delivers one reply at a
+time, every 30 seconds, retrying a transient failure after 30 seconds and then at doubling
+intervals up to an hour, for a day; a revoked or expired credential, one no longer allowed the source's
+app, another machine's T3 thread, a thread T3 does not know or a webhook's 4xx (other than 408 and 429) fails it at once. The
+reply's frame, the T3 command and the webhook signature are in [ask](../ask.md#replies).
+Delivery is at least once. `POST /decisions/{decisionId}/reply/acknowledge` marks a failed
+reply done, which takes the decision out of Today's `undelivered`; acknowledging again
+succeeds. A credential revoked or expired after asking can no longer ask or read; what it asked
 stays in Today.
 
 ## Watches
