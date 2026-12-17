@@ -374,9 +374,8 @@ export function DecisionCard({
         ? [{ q, field: ownWordsId(questionDomId(decision.id, index)) }]
         : [],
   );
-  const [ownWords, setOwnWords] = useState(() =>
-    customQuestions.some(({ q }) => answers[q.id]?.text),
-  );
+  const heldDraft = customQuestions.some(({ q }) => answers[q.id]?.text);
+  const [ownWords, setOwnWords] = useState(() => heldDraft);
   // Own words a chosen option cleared while the field was hidden, until restored.
   const [cleared, setCleared] = useState<{
     questionId: string;
@@ -741,10 +740,9 @@ export function DecisionCard({
               onClick={toggleOwnWords}
             >
               Answer in your own words
-              {!ownWords &&
-                customQuestions.some(({ q }) => answers[q.id]?.text) && (
-                  <span className="metadata muted"> · draft kept</span>
-                )}
+              {!ownWords && heldDraft && (
+                <span className="metadata muted"> · draft kept</span>
+              )}
             </Button>
           )}
           {keyed && (
@@ -865,7 +863,7 @@ export function DecisionCard({
               />
             );
           })}
-          <div className="body" role="status">
+          <div className="body decision-cleared" role="status">
             {open && cleared && (
               <>
                 Your own words were cleared.{" "}

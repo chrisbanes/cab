@@ -178,7 +178,8 @@
   border-block-start: 1px solid var(--line);
 }
 
-.decision-discussed:empty {
+.decision-discussed:empty,
+.decision-cleared:empty {
   display: none;
 }
 
