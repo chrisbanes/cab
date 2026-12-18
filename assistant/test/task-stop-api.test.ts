@@ -648,3 +648,32 @@ test("a stop whose agent the runtime can't confirm ended reads unconfirmed, a la
   assert.equal(read.agentStop, undefined);
   assert.equal(read.status, "cancelled");
 });
+
+test("a decision withdrawn by stopping its task stays withdrawn, not expired, once its expiry passes", async (t) => {
+  const s = await setup(t);
+  const task = await s.thread("Book the meeting room");
+  assert.equal(
+    s.f.runtime.ask(task.turn, {
+      question: "Hold the room?",
+      expiresAt: new Date(start + 60 * minute).toISOString(),
+    }).success,
+    true,
+  );
+  s.advance(minute);
+  assert.equal((await s.stop(task.threadId, task.taskId)).status, 200);
+  await untilTaskWorkSettles(s.f, task.taskId);
+  const read = async () => ({
+    decision: (await s.readThread(task.threadId)).decisions[0],
+    updatedAt: (
+      await s.f.service.assistant.inbox(s.f.service.access())
+    ).rows.find((r) => r.threadId === task.threadId)?.updatedAt,
+  });
+  const stopped = await read();
+  assert.deepEqual(
+    [stopped.decision?.status, stopped.decision?.disposedAt],
+    ["withdrawn", null],
+  );
+
+  s.advance(2 * 60 * minute);
+  assert.deepEqual(await read(), stopped);
+});
