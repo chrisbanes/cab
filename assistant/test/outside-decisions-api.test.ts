@@ -855,6 +855,42 @@ test("a secret in a source URL as sent is refused and stores nothing, even when 
   );
 });
 
+test("a non-ASCII secret percent-encoded in a source URL is refused and stores nothing, despite malformed escapes", async (t) => {
+  const { fixture, web } = await started(t);
+  const bot = agent(fixture, web.origin, "Bot", "read-write", ["web"]);
+  await fixture.secret("grüße secret");
+  // Every UTF-8 byte encoded, after a stray %E9 in the same run of escapes.
+  const encoded = [...new TextEncoder().encode("grüße secret")]
+    .map((byte) => `%${byte.toString(16).padStart(2, "0")}`)
+    .join("");
+  const response = await bot.post(`${api}/decisions`, {
+    commandId: randomUUID(),
+    question: "Pick one?",
+    source: { app: "web", url: `https://example.com/%zz/?q=%E9${encoded}` },
+  });
+  assert.equal(response.status, 400);
+  assert.equal(
+    fixture.db.prepare("SELECT COUNT(*) AS n FROM questions").get()!.n,
+    0,
+  );
+});
+
+test("a web source is left out of reads once its percent-decoded URL holds a secret", async (t) => {
+  const { fixture, web } = await started(t);
+  const bot = agent(fixture, web.origin, "Bot", "read-write", ["web"]);
+  const decision = await asked(bot, {
+    question: "Merge it?",
+    source: { app: "web", url: "https://example.com/?q=%6D%79%20secret" },
+  });
+  const read = async () =>
+    assistantDecisionResponseSchema.parse(
+      await (await bot.get(`${api}/decisions/${decision.id}`)).json(),
+    ).decision.source;
+  assert.ok(await read());
+  await fixture.secret("my secret");
+  assert.equal(await read(), undefined);
+});
+
 test("a T3 source is left out of reads once its web link holds a secret", async (t) => {
   const { fixture, web } = await started(t);
   const bot = agent(fixture, web.origin, "T3", "read-write", ["t3"]);
