@@ -233,28 +233,39 @@ test("the plist runs serve with explicit absolute paths and PATH as its only env
 });
 
 /** A plist as the one-origin version wrote it: nine arguments, `--origin` last. */
-const oneOriginPlist = `<?xml version="1.0" encoding="UTF-8"?>
+function oneOriginPlist(job: {
+  label: string;
+  node: string;
+  cli: string;
+  dataDir: string;
+  port: number;
+  origin: string;
+  path: string;
+  stdout: string;
+  stderr: string;
+}) {
+  return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
   <key>Label</key>
-  <string>local.cab.assistant</string>
+  <string>${job.label}</string>
   <key>ProgramArguments</key>
   <array>
-    <string>/Users/a/data/service/versions/1.0.0-x/node</string>
-    <string>/Users/a/data/service/versions/1.0.0-x/package/dist/assistant/server/cli.js</string>
+    <string>${job.node}</string>
+    <string>${job.cli}</string>
     <string>serve</string>
     <string>--data-dir</string>
-    <string>/Users/a/data</string>
+    <string>${job.dataDir}</string>
     <string>--port</string>
-    <string>8788</string>
+    <string>${job.port}</string>
     <string>--origin</string>
-    <string>https://box.example.net</string>
+    <string>${job.origin}</string>
   </array>
   <key>EnvironmentVariables</key>
   <dict>
     <key>PATH</key>
-    <string>/usr/bin:/bin</string>
+    <string>${job.path}</string>
   </dict>
   <key>RunAtLoad</key>
   <true/>
@@ -266,17 +277,30 @@ const oneOriginPlist = `<?xml version="1.0" encoding="UTF-8"?>
   <key>ProcessType</key>
   <string>Background</string>
   <key>StandardOutPath</key>
-  <string>/Users/a/data/logs/service.out.log</string>
+  <string>${job.stdout}</string>
   <key>StandardErrorPath</key>
-  <string>/Users/a/data/logs/service.err.log</string>
+  <string>${job.stderr}</string>
 </dict>
 </plist>
 `;
+}
+
+const oldPlist = oneOriginPlist({
+  label: "local.cab.assistant",
+  node: "/Users/a/data/service/versions/1.0.0-x/node",
+  cli: "/Users/a/data/service/versions/1.0.0-x/package/dist/assistant/server/cli.js",
+  dataDir: "/Users/a/data",
+  port: 8788,
+  origin: "https://box.example.net",
+  path: "/usr/bin:/bin",
+  stdout: "/Users/a/data/logs/service.out.log",
+  stderr: "/Users/a/data/logs/service.err.log",
+});
 
 test("a one-origin plist reads back and renders unchanged, and only --origin pairs may follow the port", () => {
-  const job = parseLaunchAgentPlist(oneOriginPlist);
+  const job = parseLaunchAgentPlist(oldPlist);
   assert.deepEqual(job.origins, ["https://box.example.net"]);
-  assert.equal(launchAgentPlist(job), oneOriginPlist);
+  assert.equal(launchAgentPlist(job), oldPlist);
   const two = launchAgentPlist({
     ...job,
     origins: ["https://a.example.net", "https://b.example.net"],
@@ -288,6 +312,7 @@ test("a one-origin plist reads back and renders unchanged, and only --origin pai
   for (const odd of [
     two.replace("<string>--origin</string>", "<string>--port</string>"),
     two.replace("<string>https://b.example.net</string>\n", ""),
+    two.replace("https://b.example.net", "http://b.example.net"),
   ])
     assert.throws(() => parseLaunchAgentPlist(odd), /does not run/);
 });
@@ -321,6 +346,43 @@ test("a service keeps every origin through upgrade, and a one-origin service upg
     assert.match(await s.status(), new RegExp(`^URL: ${shown}$`, "m"));
     assert.equal(await s.run("uninstall"), 0);
   }
+});
+
+test("upgrade keeps a one-origin plist an earlier version wrote, and install refuses origins sharing a host", async (t) => {
+  const s = await setup(t);
+  assert.equal(await s.install(), 0);
+  const installed = parseLaunchAgentPlist(await readFile(s.plistFile, "utf8"));
+  const earlier = { ...installed, origin: "https://box.example.net" };
+  for (const file of [s.plistFile, s.activation])
+    await writeFile(file, oneOriginPlist(earlier));
+  const [oldVersion] = await readdir(s.versionsDir);
+  await writeBuild(s.packageRoot, "2.0.0");
+  assert.equal(await s.run("upgrade"), 0);
+  const [newVersion] = await readdir(s.versionsDir);
+  assert.equal(
+    await readFile(s.plistFile, "utf8"),
+    oneOriginPlist(earlier).replaceAll(oldVersion!, newVersion!),
+  );
+  assert.match(await s.status(), /^URL: https:\/\/box\.example\.net$/m);
+  assert.equal(await s.run("uninstall"), 0);
+
+  for (const origins of [
+    [`https://localhost:${s.port}`],
+    ["http://localhost:9000", "https://localhost:9000"],
+  ])
+    await assert.rejects(
+      s.run("install", { label, port: s.port, origins }),
+      /share the host/,
+    );
+  await assert.rejects(
+    s.run("install", {
+      label,
+      port: s.port,
+      origins: ["http://a.example.net"],
+    }),
+    /Invalid origin http:\/\/a\.example\.net/,
+  );
+  assert.ok(!(await exists(s.plistFile)));
 });
 
 test("staging refuses a checkout or a missing dependency, and the staged copy outlives its source", async (t) => {

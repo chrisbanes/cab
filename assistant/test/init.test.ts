@@ -717,6 +717,8 @@ test("init passes every --origin to serve and signs in at the https one, without
       "http://localhost:9003",
       "--origin",
       "https://a.example.net",
+      "--origin",
+      "https://a.example.net",
     ],
   });
   assert.equal(run.code, 0, run.stderr);
@@ -728,6 +730,22 @@ test("init passes every --origin to serve and signs in at the https one, without
   assert.match(run.stdout, /^Sign in at https:\/\/a\.example\.net\.$/m);
   assert.ok(!run.stdout.includes("box.tail1234"));
 });
+test("init refuses an --origin serve would refuse, before changing anything", async (t) => {
+  const path = await fakes(t, { claude: "in" });
+  for (const [origin, message] of [
+    ["https://localhost:9004", /share the host localhost:9004/],
+    ["http://box.example.net", /Invalid origin http:\/\/box\.example\.net/],
+  ] as const) {
+    const run = await init(t, {
+      path,
+      args: ["--port", "9004", "--origin", origin],
+    });
+    assert.equal(run.code, 2, origin);
+    assert.match(run.stderr, message);
+    assert.ok(!(await exists(join(run.dir, "auth.json"))));
+  }
+});
+
 test("the service offer is skipped on unsupported platforms", async (t) => {
   const path = await fakes(t, { claude: "in" });
   const dataDir = join(await temp(t), "data");

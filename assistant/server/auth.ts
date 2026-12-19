@@ -102,6 +102,39 @@ export function canonicalLoopbackOrigin(value: string): URL | undefined {
     : url;
 }
 
+/**
+ * The origins `serve` accepts on `port`: `listed`, then `http://127.0.0.1:PORT` and
+ * `http://localhost:PORT`, without repeats. Throws, naming the problem, when one is not an
+ * origin cab accepts or two share a host, since a request's Host picks exactly one.
+ */
+export function servedOrigins(
+  listed: readonly string[],
+  port: number,
+): string[] {
+  const origins = new Map<string, string>();
+  for (const value of [
+    ...listed,
+    new URL(`http://127.0.0.1:${port}`).origin,
+    new URL(`http://localhost:${port}`).origin,
+  ]) {
+    let url: URL | undefined;
+    try {
+      url = canonicalLoopbackOrigin(value);
+    } catch {}
+    if (!url)
+      throw new Error(
+        `Invalid origin ${value}: use http://127.0.0.1:<port>, http://localhost:<port> or an https:// origin with no path`,
+      );
+    const held = origins.get(url.host);
+    if (held === undefined) origins.set(url.host, url.origin);
+    else if (held !== url.origin)
+      throw new Error(
+        `Origins ${held} and ${url.origin} share the host ${url.host}: give only one`,
+      );
+  }
+  return [...origins.values()];
+}
+
 function canonicalOrigin(value: string): URL {
   try {
     const url = canonicalLoopbackOrigin(value);
@@ -301,6 +334,9 @@ export class PasswordAuth {
       if (!Array.isArray(options.origins) || options.origins.length === 0)
         throw invalidAuthConfiguration();
       options.origins.forEach(canonicalOrigin);
+      const hosts = options.origins.map((origin) => new URL(origin).host);
+      if (new Set(hosts).size !== new Set(options.origins).size)
+        throw invalidAuthConfiguration();
       if (!isAbsolute(options.authFile)) throw invalidAuthConfiguration();
       const owner = process.getuid?.();
       if (owner === undefined) throw invalidAuthConfiguration();

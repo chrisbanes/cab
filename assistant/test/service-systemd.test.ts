@@ -274,33 +274,57 @@ test("the unit quotes every argument, escapes specifiers and variables, and read
 });
 
 /** A unit as the one-origin version wrote it: nine arguments, `--origin` last. */
-const oneOriginUnit = `[Unit]
-Description=cab-assistant (/home/a/data)
+function oneOriginUnit(job: {
+  label: string;
+  node: string;
+  cli: string;
+  dataDir: string;
+  port: number;
+  origin: string;
+  path: string;
+  stdout: string;
+  stderr: string;
+}) {
+  return `[Unit]
+Description=cab-assistant (${job.dataDir})
 
 [Service]
 Type=simple
-SyslogIdentifier=cab-assistant
-ExecStart="/home/a/data/service/versions/1.0.0-x/node" "/home/a/data/service/versions/1.0.0-x/package/dist/assistant/server/cli.js" "serve" "--data-dir" "/home/a/data" "--port" "8788" "--origin" "https://box.example.net"
-Environment="PATH=/usr/bin:/bin"
+SyslogIdentifier=${job.label}
+ExecStart="${job.node}" "${job.cli}" "serve" "--data-dir" "${job.dataDir}" "--port" "${job.port}" "--origin" "${job.origin}"
+Environment="PATH=${job.path}"
 Restart=on-failure
-StandardOutput=append:/home/a/data/logs/service.out.log
-StandardError=append:/home/a/data/logs/service.err.log
+StandardOutput=append:${job.stdout}
+StandardError=append:${job.stderr}
 
 [Install]
 WantedBy=default.target
 `;
+}
+
+const oldUnit = oneOriginUnit({
+  label: "cab-assistant",
+  node: "/home/a/data/service/versions/1.0.0-x/node",
+  cli: "/home/a/data/service/versions/1.0.0-x/package/dist/assistant/server/cli.js",
+  dataDir: "/home/a/data",
+  port: 8788,
+  origin: "https://box.example.net",
+  path: "/usr/bin:/bin",
+  stdout: "/home/a/data/logs/service.out.log",
+  stderr: "/home/a/data/logs/service.err.log",
+});
 
 test("a one-origin unit reads back and renders unchanged, and several origins round-trip", () => {
-  const read = parseSystemdUnit(oneOriginUnit);
+  const read = parseSystemdUnit(oldUnit);
   assert.deepEqual(read.origins, ["https://box.example.net"]);
-  assert.equal(systemdUnit(read), oneOriginUnit);
+  assert.equal(systemdUnit(read), oldUnit);
   const two = {
     ...job,
     origins: ["https://a.example.net", "https://b.example.net"],
   };
   assert.deepEqual(parseSystemdUnit(systemdUnit(two)), two);
   assert.throws(
-    () => parseSystemdUnit(oneOriginUnit.replace('"--origin"', '"--port"')),
+    () => parseSystemdUnit(oldUnit.replace('"--origin"', '"--port"')),
     /does not run/,
   );
 });
@@ -334,6 +358,25 @@ test("a Linux service keeps every origin through upgrade, and a one-origin servi
     assert.match(await s.status(), new RegExp(`^URL: ${shown}$`, "m"));
     assert.equal(await s.run("uninstall"), 0);
   }
+});
+
+test("a Linux upgrade keeps a one-origin unit an earlier version wrote", async (t) => {
+  const s = await setup(t);
+  assert.equal(await s.install(), 0);
+  const installed = parseSystemdUnit(await readFile(s.unitFile, "utf8"));
+  const earlier = { ...installed, origin: "https://box.example.net" };
+  for (const file of [s.unitFile, s.activation])
+    await writeFile(file, oneOriginUnit(earlier));
+  const [oldVersion] = await readdir(s.versionsDir);
+  await writeBuild(s.packageRoot, "2.0.0");
+  assert.equal(await s.run("upgrade"), 0);
+  const [newVersion] = await readdir(s.versionsDir);
+  assert.equal(
+    await readFile(s.unitFile, "utf8"),
+    oneOriginUnit(earlier).replaceAll(oldVersion!, newVersion!),
+  );
+  assert.match(await s.status(), /^URL: https:\/\/box\.example\.net$/m);
+  assert.equal(await s.run("uninstall"), 0);
 });
 
 test("systemd-analyze accepts the generated unit", async (t) => {

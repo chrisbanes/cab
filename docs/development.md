@@ -148,8 +148,9 @@ cab checks those paths but does not lock them. cab adds no other enforcement. Th
 listens on 127.0.0.1 only. It always accepts `http://127.0.0.1:PORT` and
 `http://localhost:PORT`; `--origin`, given once per address, adds an address browsers use
 when it is reached through a proxy, as an `https:` origin with no path. A request's `Host`
-picks its origin, and each origin has its own sign-in session: a session cookie from one
-works through no other. A `Host` or `Origin` that is neither loopback nor listed is
+picks its origin, so two origins with the same host, such as `https://localhost:8788`
+beside the loopback one, are refused at start. Each origin has its own sign-in session: a
+session cookie from one works through no other. A `Host` or `Origin` that is neither loopback nor listed is
 refused.
 
 Live evidence runs, and only those, set `agent.model` to `claude-haiku-5-5` unless the

@@ -636,7 +636,7 @@ async function init(
   }
 
   // Service.
-  const serve = `cab-assistant serve${port === 8788 ? "" : ` --port ${port}`}${origins.map((value) => ` --origin ${value}`).join("")}`;
+  const serve = `cab-assistant serve${port === 8788 ? "" : ` --port ${port}`}${[...new Set(origins)].map((value) => ` --origin ${value}`).join("")}`;
   let installed = false;
   if (!servicePlatforms.includes(platform)) {
     out(`Background service runs on macOS and Linux only. Run: ${serve}`);

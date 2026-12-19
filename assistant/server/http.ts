@@ -20,7 +20,7 @@ import {
   sessionSchema,
   watchFileLimit,
 } from "./contracts.js";
-import { PasswordAuth, type Session } from "./auth.js";
+import { PasswordAuth, type Session, servedOrigins } from "./auth.js";
 import { ChangeStreams } from "./events.js";
 import { readLooks, recordLook } from "./looks.js";
 import { questionPayloadLimit } from "./questions.js";
@@ -332,13 +332,20 @@ export interface HttpOptions {
 
 /** The assistant's HTTP surface on 127.0.0.1: the web app, sign-in and assistant API v1. */
 export class AssistantHttp {
+  /** Each origin by its host: a request's Host picks one. */
+  private readonly originByHost: ReadonlyMap<string, string>;
+
   private constructor(
     private readonly server: Server,
     private readonly auth: PasswordAuth,
     private readonly streams: ChangeStreams,
     /** Every origin served: the listed ones, then `http://127.0.0.1:PORT` and `http://localhost:PORT`. */
     readonly origins: readonly string[],
-  ) {}
+  ) {
+    this.originByHost = new Map(
+      origins.map((origin) => [new URL(origin).host, origin]),
+    );
+  }
 
   /** The first origin served: the first listed one, or `http://127.0.0.1:PORT`. */
   get origin(): string {
@@ -370,13 +377,7 @@ export class AssistantHttp {
       const address = server.address();
       if (!address || typeof address === "string")
         throw new Error("No listening address");
-      const origins = [
-        ...new Set([
-          ...(options.origins ?? []),
-          `http://127.0.0.1:${address.port}`,
-          `http://localhost:${address.port}`,
-        ]),
-      ];
+      const origins = servedOrigins(options.origins ?? [], address.port);
       const auth = await PasswordAuth.open({
         authFile: service.authFile,
         origins,
@@ -411,7 +412,7 @@ export class AssistantHttp {
   ): Promise<void> {
     // The Host selects the origin: its session, CSRF scope, cookie and Origin check.
     const host = request.headers.host;
-    const origin = this.origins.find((value) => new URL(value).host === host);
+    const origin = host === undefined ? undefined : this.originByHost.get(host);
     if (!origin) {
       request.resume();
       response.writeHead(403, RESPONSE_HEADERS).end("Request denied");

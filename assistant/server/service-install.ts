@@ -22,7 +22,7 @@ import { homedir } from "node:os";
 import { basename, dirname, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
-import { canonicalLoopbackOrigin } from "./auth.js";
+import { canonicalLoopbackOrigin, servedOrigins } from "./auth.js";
 import { acquire } from "./service.js";
 import { defaultUnitDir, systemd } from "./service-systemd.js";
 
@@ -246,8 +246,13 @@ export function parseServeOrigins(args: string[]): string[] | undefined {
     return undefined;
   const origins: string[] = [];
   for (let i = 7; i < args.length; i += 2) {
-    if (args[i] !== "--origin") return undefined;
-    origins.push(args[i + 1]!);
+    const origin = args[i + 1]!;
+    let canonical: URL | undefined;
+    try {
+      canonical = canonicalLoopbackOrigin(origin);
+    } catch {}
+    if (args[i] !== "--origin" || !canonical) return undefined;
+    origins.push(origin);
   }
   return origins;
 }
@@ -618,17 +623,9 @@ class ServiceCommand {
       throw new Error(`Invalid port ${this.options.port}`);
     const origins = this.options.origins?.length
       ? [...new Set(this.options.origins)]
-      : [`http://127.0.0.1:${port}`];
-    for (const origin of origins) {
-      let canonical: URL | undefined;
-      try {
-        canonical = canonicalLoopbackOrigin(origin);
-      } catch {}
-      if (!canonical)
-        throw new Error(
-          `Invalid origin ${origin}: use http://127.0.0.1:<port>, http://localhost:<port> or an https:// origin with no path`,
-        );
-    }
+      : [new URL(`http://127.0.0.1:${port}`).origin];
+    // Refuses what serve would refuse: an origin it does not accept, or two sharing a host.
+    servedOrigins(origins, port);
     if (await this.installed())
       throw new Error(
         `A service is already installed for ${this.options.dataDir}: use upgrade, or uninstall first`,

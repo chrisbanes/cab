@@ -8,7 +8,7 @@ import { DatabaseSync } from "node:sqlite";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { canonicalLoopbackOrigin, PasswordAuth } from "./auth.js";
+import { PasswordAuth, servedOrigins } from "./auth.js";
 import {
   type AssistantDecision,
   assistantApiVersion,
@@ -232,14 +232,10 @@ async function main(argv: string[]): Promise<number> {
     const connect = values.connect?.split(",").map((c) => c.trim());
     if (connect?.some((c) => !Object.hasOwn(mcpClients, c)))
       return usageError("--connect takes claude, codex or both: claude,codex");
-    for (const origin of values.origin ?? []) {
-      try {
-        if (!canonicalLoopbackOrigin(origin)) throw new Error();
-      } catch {
-        return usageError(
-          "--origin takes an https origin such as https://name.tailnet.ts.net",
-        );
-      }
+    try {
+      servedOrigins(values.origin ?? [], port);
+    } catch (error) {
+      return usageError((error as Error).message);
     }
     return runInit({
       dataDir,

@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { request } from "node:http";
+import { connect } from "node:net";
 import { test } from "node:test";
+import { servedOrigins } from "../server/auth.js";
 import { createFixture } from "./fixtures.js";
 
 const api = "/api/assistant/v1";
@@ -141,6 +143,13 @@ test("every configured origin and both loopback origins sign in, read Today and 
     ];
     assert.deepEqual(s.web.origins, [...(listed ?? []), ...loopback]);
     for (const origin of s.web.origins) {
+      const anonymous = await call(
+        s.port,
+        new URL(origin).host,
+        "GET",
+        "/api/session",
+      );
+      assert.equal(anonymous.secure, origin.startsWith("https:"), origin);
       const operator = browser(s.port, origin);
       const signedIn = await operator.signIn(s.fixture.password);
       assert.equal(signedIn.secure, origin.startsWith("https:"), origin);
@@ -179,6 +188,14 @@ test("a session from one origin authenticates nothing through another", async (t
     const { decision } = await s.ask();
     const elsewhere = operator.via(to);
     assert.equal((await elsewhere.get(`${api}/today`)).status, 401, to);
+    assert.equal((await elsewhere.get(`${api}/events`)).status, 401, to);
+    const seen = await elsewhere.get("/api/session");
+    assert.equal(
+      (JSON.parse(seen.body) as { authenticated: boolean }).authenticated,
+      false,
+      to,
+    );
+    assert.ok(seen.cookie && seen.cookie !== operator.cookie, to);
     const answer = {
       commandId: randomUUID(),
       expectedRevision: decision.revision,
@@ -206,6 +223,7 @@ test("a session from one origin authenticates nothing through another", async (t
       { password: s.fixture.password },
     );
     assert.equal(refused.status, 403, to);
+    assert.equal((await elsewhere.post("/api/logout", {})).status, 401, to);
     // Through its own Host, the session still answers only with its own Origin.
     assert.equal(
       (
@@ -234,6 +252,11 @@ test("a Host or Origin neither listed nor loopback is refused", async (t) => {
     `127.0.0.1.evil:${s.port}`,
     "a.example.net.evil.example",
     `[::1]:${s.port}`,
+    `LOCALHOST:${s.port}`,
+    `localhost.:${s.port}`,
+    `localhost:${s.port + 1}`,
+    `127.0.0.1:${s.port + 1}`,
+    "a.example.net:443",
   ]) {
     const refused = await call(s.port, host, "GET", "/api/session");
     assert.deepEqual(
@@ -242,6 +265,12 @@ test("a Host or Origin neither listed nor loopback is refused", async (t) => {
       host,
     );
   }
+  // HTTP/1.0 allows a request without a Host, which names no origin.
+  const socket = connect(s.port, "127.0.0.1");
+  socket.end("GET /api/session HTTP/1.0\r\n\r\n");
+  let raw = "";
+  for await (const chunk of socket) raw += String(chunk);
+  assert.match(raw, /^HTTP\/1\.1 403 [^\r]*\r\n[\s\S]*\r\n\r\nRequest denied$/);
   const operator = browser(s.port, a);
   await operator.signIn(s.fixture.password);
   const { decision } = await s.ask();
@@ -275,4 +304,29 @@ test("the credential setup names the origin the request came through", async (t)
     assert.ok(setup.claude.includes(`--url ${origin}`), setup.claude);
     assert.ok(setup.codex.includes(JSON.stringify(origin)), setup.codex);
   }
+});
+
+test("the served origins add both loopback origins once and refuse two sharing a host", async (t) => {
+  assert.deepEqual(servedOrigins([], 80), [
+    "http://127.0.0.1",
+    "http://localhost",
+  ]);
+  assert.deepEqual(servedOrigins([a, a, "http://localhost:8788"], 8788), [
+    a,
+    "http://localhost:8788",
+    "http://127.0.0.1:8788",
+  ]);
+  for (const listed of [["https://localhost:8788"], ["https://127.0.0.1:8788"]])
+    assert.throws(() => servedOrigins(listed, 8788), /share the host/);
+  for (const invalid of [
+    "http://a.example.net",
+    `${a}/`,
+    "https://A.example.net",
+  ])
+    assert.throws(() => servedOrigins([invalid], 8788), /Invalid origin/);
+  const fixture = await createFixture(t);
+  await assert.rejects(
+    fixture.startWeb(0, ["http://localhost:9000", "https://localhost:9000"]),
+    /share the host localhost:9000/,
+  );
 });
