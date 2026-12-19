@@ -145,7 +145,10 @@ bind-mount the wiki or any directory in it, into a directory a turn writes; and 
 replace or re-link the data directory, its
 `workspaces` directory, Claude's temporary base or their parents while cab runs, since
 cab checks those paths but does not lock them. cab adds no other enforcement. The server
-listens on 127.0.0.1 only. It always accepts `http://127.0.0.1:PORT` and
+listens on loopback only: 127.0.0.1 and, where the host has IPv6 loopback, `[::1]` on the
+same port. `localhost` can resolve to either, so `serve` refuses to start when another
+process holds `[::1]` on its port, since that process would receive the localhost session
+cookie. It always accepts `http://127.0.0.1:PORT` and
 `http://localhost:PORT`; `--origin`, given once per address, adds an address browsers use
 when it is reached through a proxy, as an `https:` origin with no path. A request's `Host`
 picks its origin, so two origins with the same host, such as `https://localhost:8788`

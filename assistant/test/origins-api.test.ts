@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { request } from "node:http";
-import { connect } from "node:net";
+import { connect, createServer, type Server } from "node:net";
 import { test } from "node:test";
 import { servedOrigins } from "../server/auth.js";
+import { AssistantHttp } from "../server/http.js";
 import { createFixture } from "./fixtures.js";
 
 const api = "/api/assistant/v1";
@@ -12,18 +13,23 @@ const b = "https://b.example.net";
 
 type Reply = { status: number; cookie?: string; secure: boolean; body: string };
 
+/** A loopback port, on 127.0.0.1 unless an address is given. */
+type Listener = number | { address: string; port: number };
+
 /** A request to the loopback port carrying `host` as its Host header. */
 function call(
-  port: number,
+  at: Listener,
   host: string,
   method: "GET" | "POST",
   path: string,
   headers: Record<string, string> = {},
   body?: unknown,
 ): Promise<Reply> {
+  const { address, port } =
+    typeof at === "number" ? { address: "127.0.0.1", port: at } : at;
   return new Promise((resolve, reject) => {
     const sent = request(
-      { host: "127.0.0.1", port, method, path, headers: { host, ...headers } },
+      { host: address, port, method, path, headers: { host, ...headers } },
       (response) => {
         let text = "";
         response.setEncoding("utf8");
@@ -45,7 +51,7 @@ function call(
 }
 
 /** A browser at `origin`, reaching the server on loopback `port`. */
-function browser(port: number, origin: string) {
+function browser(port: Listener, origin: string) {
   const host = new URL(origin).host;
   let cookie = "";
   let csrf = "";
@@ -362,4 +368,84 @@ test("origins sharing a hostname on different ports get their own cookie names, 
       200,
       origin,
     );
+});
+
+/** A server listening on `host`, or undefined when the host has no such address. */
+async function listening(host: string, port = 0): Promise<Server | undefined> {
+  const server = createServer();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(port, host, resolve);
+    });
+    return server;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Whether something accepts connections on `host:port`. */
+function accepts(host: string, port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const socket = connect(port, host);
+    socket.once("connect", () => {
+      socket.destroy();
+      resolve(true);
+    });
+    socket.once("error", () => resolve(false));
+  });
+}
+
+test("localhost reaching [::1] signs in, reads Today and answers as on 127.0.0.1", async (t) => {
+  const probe = await listening("::1");
+  if (!probe) return t.skip("this host has no IPv6 loopback");
+  probe.close();
+  const s = await started(t);
+  const v6 = { address: "::1", port: s.port };
+  const operator = browser(v6, `http://localhost:${s.port}`);
+  await operator.signIn(s.fixture.password);
+  const { decision } = await s.ask();
+  assert.equal((await operator.get(`${api}/today`)).status, 200);
+  assert.equal(
+    (
+      await operator.post(`${api}/decisions/${decision.id}/answer`, {
+        commandId: randomUUID(),
+        expectedRevision: decision.revision,
+        answers: { answer: { optionIds: [], text: "Yes" } },
+      })
+    ).status,
+    200,
+  );
+  // The same Host rules apply there: an unlisted one is refused.
+  assert.equal(
+    (await call(v6, "evil.example", "GET", "/api/session")).status,
+    403,
+  );
+});
+
+test("start refuses when another process holds [::1] on its port, leaving nothing on 127.0.0.1", async (t) => {
+  const squatter = await listening("::1");
+  if (!squatter) return t.skip("this host has no IPv6 loopback");
+  t.after(() => squatter.close());
+  const port = (squatter.address() as { port: number }).port;
+  const fixture = await createFixture(t);
+  await assert.rejects(
+    fixture.startWeb(port),
+    new RegExp(`\\[::1\\]:${port} \\(EADDRINUSE\\).*localhost session cookie`),
+  );
+  assert.equal(await accepts("127.0.0.1", port), false);
+});
+
+test("a host without IPv6 loopback serves on 127.0.0.1 alone", async (t) => {
+  const fixture = await createFixture(t);
+  // An address this host does not have fails to bind as an absent ::1 does.
+  const http = await AssistantHttp.start(fixture.service, {
+    port: 0,
+    webDir: "/nonexistent",
+    ipv6Loopback: "2001:db8::1",
+  });
+  t.after(() => http.close());
+  const port = Number(new URL(http.origin).port);
+  const session = await call(port, `localhost:${port}`, "GET", "/api/session");
+  assert.equal(session.status, 200);
 });

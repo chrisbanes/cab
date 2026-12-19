@@ -344,9 +344,24 @@ export interface HttpOptions {
   origins?: readonly string[];
   /** The built web app; pages answer 404 without it. */
   webDir: string;
+  /** The IPv6 loopback address to listen on as well; `::1` unless a test needs another. */
+  ipv6Loopback?: string;
 }
 
-/** The assistant's HTTP surface on 127.0.0.1: the web app, sign-in and assistant API v1. */
+/** Errors that mean the host has no IPv6 loopback, so there is no `[::1]` listener to own. */
+const NO_IPV6 = new Set(["EADDRNOTAVAIL", "EAFNOSUPPORT"]);
+
+function listen(server: Server, port: number, host: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(port, host, () => {
+      server.off("error", reject);
+      resolve();
+    });
+  });
+}
+
+/** The assistant's HTTP surface on 127.0.0.1 and [::1]: the web app, sign-in and assistant API v1. */
 export class AssistantHttp {
   /** Each origin by its host: a request's Host picks one. */
   private readonly originByHost: ReadonlyMap<string, string>;
@@ -354,7 +369,8 @@ export class AssistantHttp {
   private readonly cookieNames: ReadonlyMap<string, string>;
 
   private constructor(
-    private readonly server: Server,
+    /** The 127.0.0.1 listener, then the [::1] one when the host has IPv6 loopback. */
+    private readonly servers: readonly Server[],
     private readonly auth: PasswordAuth,
     private readonly streams: ChangeStreams,
     /** Every origin served: the listed ones, then `http://127.0.0.1:PORT` and `http://localhost:PORT`. */
@@ -376,7 +392,7 @@ export class AssistantHttp {
     options: HttpOptions,
   ): Promise<AssistantHttp> {
     let http: AssistantHttp | undefined;
-    const server = createServer((request, response) => {
+    const handler = (request: IncomingMessage, response: ServerResponse) => {
       if (!http) {
         request.resume();
         response.writeHead(503).end();
@@ -387,29 +403,44 @@ export class AssistantHttp {
           writeJson(response, 503, apiError("unavailable"));
         else response.destroy();
       });
-    });
-    await new Promise<void>((resolve, reject) => {
-      server.once("error", reject);
-      server.listen(options.port, "127.0.0.1", resolve);
-    });
+    };
+    const server = createServer(handler);
+    await listen(server, options.port, "127.0.0.1");
+    const servers = [server];
     try {
       const address = server.address();
       if (!address || typeof address === "string")
         throw new Error("No listening address");
+      // localhost may resolve to [::1]: listening there too means no other process can take
+      // that address and receive the localhost session cookie.
+      const v6Host = options.ipv6Loopback ?? "::1";
+      const v6 = createServer(handler);
+      try {
+        await listen(v6, address.port, v6Host);
+        servers.push(v6);
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code ?? "";
+        if (!NO_IPV6.has(code))
+          throw new Error(
+            `Could not listen on [${v6Host}]:${address.port} (${code || (error as Error).message}): another process listening there would receive the localhost session cookie`,
+          );
+      }
       const origins = servedOrigins(options.origins ?? [], address.port);
       const auth = await PasswordAuth.open({
         authFile: service.authFile,
         origins,
       });
       http = new AssistantHttp(
-        server,
+        servers,
         auth,
         new ChangeStreams(() => service.changeKey()),
         origins,
       );
       return http;
     } catch (error) {
-      await new Promise((resolve) => server.close(resolve));
+      await Promise.all(
+        servers.map((open) => new Promise((resolve) => open.close(resolve))),
+      );
       throw error;
     }
   }
@@ -417,9 +448,13 @@ export class AssistantHttp {
   async close(): Promise<void> {
     this.streams.closeAll();
     this.auth.close();
-    this.server.closeAllConnections();
-    await new Promise<void>((resolve, reject) =>
-      this.server.close((error) => (error ? reject(error) : resolve())),
+    await Promise.all(
+      this.servers.map((server) => {
+        server.closeAllConnections();
+        return new Promise<void>((resolve, reject) =>
+          server.close((error) => (error ? reject(error) : resolve())),
+        );
+      }),
     );
   }
 
