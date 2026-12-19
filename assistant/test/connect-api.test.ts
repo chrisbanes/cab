@@ -8,6 +8,7 @@ import {
   stat,
   writeFile,
 } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { type TestContext, test } from "node:test";
@@ -17,7 +18,7 @@ import {
   assistantCredentialListResponseSchema,
   assistantHostConnectionResponseSchema,
 } from "../server/contracts.js";
-import type { McpClient } from "../server/mcp-setup.js";
+import { type McpClient, shellWord } from "../server/mcp-setup.js";
 import {
   createFixture,
   fakeMcpClients,
@@ -127,7 +128,10 @@ for (const agent of ["claude", "codex", "antigravity"] as const) {
     assert.match(again.steps.join("\n"), /is connected; nothing changed/);
     assert.equal(s.f.service.credentials.list().length, 1);
 
-    const disconnected = await s.post("disconnect", { client: agent });
+    const disconnected = await s.post("disconnect", {
+      client: agent,
+      credentialId: credential.id,
+    });
     assert.equal(disconnected.outcome, "done", disconnected.steps.join("\n"));
     const removed = disconnected.steps.join("\n");
     assert.match(removed, /Removed cab from/);
@@ -147,6 +151,8 @@ test("the host routes take only Claude Code, Codex or Antigravity, and the clien
     { client: "claude --help" },
     { client: "claude", url: "http://example.com" },
     { client: "claude", home: "/tmp" },
+    { client: "claude", credentialId: "../../tokens" },
+    { client: "cursor", credentialId: randomUUID() },
     {},
   ])
     for (const action of ["connect", "disconnect"]) {
@@ -242,11 +248,21 @@ test("an agent whose executable cab can't find gets the command to run, and noth
   const s = await setup(t, { missing: ["agy"] });
   const connect = await s.post("connect", { client: "antigravity" });
   assert.equal(connect.outcome, "not-found");
-  assert.equal(connect.command, "cab-assistant connect antigravity");
+  // The service's own address and data directory, so the command acts on this cab.
+  assert.equal(
+    connect.command,
+    `cab-assistant connect antigravity --url ${s.web.origin} --data-dir ${shellWord(s.f.dataDir)}`,
+  );
   assert.match(connect.steps.join("\n"), /agy is not on the PATH/);
-  const disconnect = await s.post("disconnect", { client: "antigravity" });
+  const disconnect = await s.post("disconnect", {
+    client: "antigravity",
+    credentialId: randomUUID(),
+  });
   assert.equal(disconnect.outcome, "not-found");
-  assert.equal(disconnect.command, "cab-assistant disconnect antigravity");
+  assert.equal(
+    disconnect.command,
+    `cab-assistant disconnect antigravity --data-dir ${shellWord(s.f.dataDir)}`,
+  );
   assert.deepEqual(await s.calls(), []);
   assert.deepEqual(s.f.service.credentials.list(), []);
   assert.equal(await read(tokenFile(s.f.dataDir, "antigravity")), undefined);
@@ -281,6 +297,7 @@ test("a host connection queued behind another runs nothing once the session has 
   await until(() => calls.length === 1);
   const second = s.client.post(`${api}/host-connections/disconnect`, {
     client: "claude",
+    credentialId: randomUUID(),
   });
   // The second passed its first check and waits behind the first.
   await until(() => entered === 2);
@@ -311,5 +328,71 @@ test("a token file with no known credential connects nothing", async (t) => {
     `ens_${"0".repeat(8)}-0000-4000-8000-${"0".repeat(12)}_${"a".repeat(43)}\n`,
   );
   await writeFile(tokenFile(s.f.dataDir, "claude"), "not a token\n");
-  assert.deepEqual((await s.listed()).hostConnections, []);
+  // One cab can't read is no connection, and the list still answers.
+  await mkdir(tokenFile(s.f.dataDir, "antigravity"));
+  s.f.service.credentials.issue({ name: "Other", scope: "read" });
+  const listed = await s.listed();
+  assert.deepEqual(listed.hostConnections, []);
+  assert.equal(listed.credentials.length, 1);
+});
+
+test("a host disconnect acts only on the credential the page confirmed", async (t) => {
+  const s = await setup(t);
+  const connected = await s.post("connect", { client: "codex" });
+  assert.equal(connected.outcome, "done");
+  const file = tokenFile(s.f.dataDir, "codex");
+  const token = await readFile(file, "utf8");
+  const calls = (await s.calls()).length;
+  // A page loaded before a reconnect still shows the replaced credential.
+  const response = await s.client.post(`${api}/host-connections/disconnect`, {
+    client: "codex",
+    credentialId: randomUUID(),
+  });
+  assert.equal(response.status, 409);
+  assert.equal(
+    apiErrorSchema.parse(await response.json()).error.code,
+    "conflict",
+  );
+  assert.equal((await s.calls()).length, calls);
+  assert.equal(await readFile(file, "utf8"), token);
+  assert.equal(await read(join(s.home, skillFile.codex)), skill);
+  assert.equal(s.f.service.credentials.list()[0]?.state, "active");
+});
+
+test("a host disconnect with a failed step gives the command to finish it", async (t) => {
+  const s = await setup(t, {
+    // Claude Code has a user-scope cab entry it refuses to remove.
+    run: async (_file, args) =>
+      args[1] === "get"
+        ? {
+            status: 0,
+            stdout:
+              "cab:\n  Scope: User config (available in all your projects)\n",
+            stderr: "",
+          }
+        : { status: 1, stdout: "", stderr: "permission denied" },
+  });
+  const { credential, token } = s.f.service.credentials.issue({
+    name: "Claude Code",
+    scope: "read-write",
+  });
+  const file = tokenFile(s.f.dataDir, "claude");
+  await mkdir(dirname(file), { recursive: true });
+  await writeFile(file, `${token}\n`);
+  const result = await s.post("disconnect", {
+    client: "claude",
+    credentialId: credential.id,
+  });
+  assert.equal(result.outcome, "failed");
+  assert.match(
+    result.steps.join("\n"),
+    /Could not remove cab from Claude Code/,
+  );
+  assert.equal(
+    result.command,
+    `cab-assistant disconnect claude --data-dir ${shellWord(s.f.dataDir)}`,
+  );
+  // The rest still ran: the credential is revoked and its token file gone.
+  assert.equal(s.f.service.credentials.list()[0]?.state, "revoked");
+  assert.equal(await read(file), undefined);
 });

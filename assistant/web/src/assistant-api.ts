@@ -587,16 +587,19 @@ export class AssistantClient {
     );
   }
 
-  /** Connects or disconnects a coding agent on cab's host, as `cab-assistant connect` does. */
+  /**
+   * Connects or disconnects a coding agent on cab's host, as `cab-assistant connect` does. A
+   * disconnect names the credential it confirmed, which must still be the agent's.
+   */
   hostConnection(
     action: "connect" | "disconnect",
-    client: McpClient,
+    body: { client: McpClient; credentialId?: string },
     csrfToken: string,
   ) {
     return this.request(
       assistantHostConnectionResponseSchema,
       `${assistantApiPrefix}/host-connections/${action}`,
-      post({ client }, csrfToken),
+      post(body, csrfToken),
     );
   }
 

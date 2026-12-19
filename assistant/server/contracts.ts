@@ -1552,14 +1552,18 @@ export const assistantCredentialListResponseSchema = z
     ),
   })
   .strict();
-/** Connects or disconnects an agent on cab's own host: the client is all the request carries. */
+/** Connects an agent on cab's own host: the client is all the request carries. */
 export const assistantHostConnectionRequestSchema = z
   .object({ client: mcpClientSchema })
   .strict();
+/** Disconnects an agent on cab's own host: the client, and the credential the page showed for it. */
+export const assistantHostDisconnectRequestSchema = z
+  .object({ client: mcpClientSchema, credentialId: uuid })
+  .strict();
 /**
  * What connecting or disconnecting an agent on cab's host did, as the command line reports it.
- * `failed`: a step failed, as `steps` says. `not-found`: the agent's executable isn't on the
- * service's PATH, so nothing changed; `command` is what to run instead.
+ * `failed`: a step failed, as `steps` says; `command` finishes it. `not-found`: the agent's
+ * executable isn't on the service's PATH, so nothing changed; `command` is what to run instead.
  */
 export const assistantHostConnectionResponseSchema = z
   .object({

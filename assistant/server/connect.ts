@@ -332,7 +332,12 @@ export async function connectClient(
   ).catch(() => undefined);
   if (!exe) {
     out(
-      `${clientExecutables[client]} is not on PATH, so nothing changed. Install ${name}, then run cab-assistant connect ${client}, or set it up yourself.`,
+      `${clientExecutables[client]} is not on PATH, so nothing changed. Install ${name}, then run ${
+        options.token === undefined
+          ? `cab-assistant connect ${client}`
+          : // Without these it would issue a credential here and connect to this machine's cab.
+            `cab-assistant connect ${client} --url ${shellWord(options.url)} --token-stdin and give it the token again`
+      }, or set it up yourself.`,
     );
     setup();
     return 1;

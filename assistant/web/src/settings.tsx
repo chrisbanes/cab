@@ -38,6 +38,7 @@ import {
   deliveryLabels,
   hostConnectionConfirmation,
   hostConnectionResult,
+  loopbackOriginNote,
   parseTimes,
   remoteConnectCommand,
   remoteDisconnectConfirmation,
@@ -298,7 +299,13 @@ function CheckInForm({
 /** What the confirmation dialog asks before it acts. */
 type Pending =
   | { kind: "revoke"; credential: AssistantCredential }
-  | { kind: "host"; action: "connect" | "disconnect"; client: McpClient }
+  | {
+      kind: "host";
+      action: "connect" | "disconnect";
+      client: McpClient;
+      /** The credential a disconnect confirmed: refused if the agent now holds another. */
+      credentialId?: string;
+    }
   | { kind: "remote"; credential: AssistantCredential; client: McpClient };
 
 /** What a connect or disconnect did, shown until Done. */
@@ -343,6 +350,8 @@ function ConnectedAgents({
   const [pending, setPending] = useState<Pending | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  /** One issue at a time, across both forms: a second would replace a token not yet seen. */
+  const [issuing, setIssuing] = useState(false);
   const confirm = useRef<HTMLDialogElement>(null);
   const opener = useRef<HTMLElement | null>(null);
   useEffect(() => {
@@ -364,13 +373,19 @@ function ConnectedAgents({
       void refresh();
     }
   };
-  const host = async (action: "connect" | "disconnect", agent: McpClient) => {
+  const host = async ({
+    action,
+    client: agent,
+    credentialId,
+  }: Extract<Pending, { kind: "host" }>) => {
     setBusy(true);
     setNotice(null);
     try {
       const result = await client.hostConnection(
         action,
-        agent,
+        credentialId === undefined
+          ? { client: agent }
+          : { client: agent, credentialId },
         session.csrfToken,
       );
       setOutcome({ kind: "host", action, result });
@@ -380,7 +395,9 @@ function ConnectedAgents({
         setNotice(
           code === "command-outcome-unknown"
             ? `cab may have run ${action}. Check the list before trying again.`
-            : `Couldn't ${action} ${mcpClients[agent]}. Try again.`,
+            : code === "conflict"
+              ? `${mcpClients[agent]}'s connection changed since this page loaded. Check the list, then try again.`
+              : `Couldn't ${action} ${mcpClients[agent]}. Try again.`,
         );
     } finally {
       setBusy(false);
@@ -389,7 +406,7 @@ function ConnectedAgents({
   };
   const act = async (what: Pending) => {
     if (what.kind === "revoke") await revoke(what.credential);
-    else if (what.kind === "host") await host(what.action, what.client);
+    else if (what.kind === "host") await host(what);
     else if (await revoke(what.credential))
       setOutcome({ kind: "remote", client: what.client });
   };
@@ -436,6 +453,8 @@ function ConnectedAgents({
             client={client}
             session={session}
             busy={busy}
+            issuing={issuing}
+            setIssuing={setIssuing}
             onHost={(agent, button) => {
               opener.current = button;
               setPending({ kind: "host", action: "connect", client: agent });
@@ -448,6 +467,8 @@ function ConnectedAgents({
           <IssueForm
             client={client}
             session={session}
+            issuing={issuing}
+            setIssuing={setIssuing}
             onIssued={(issued) => setPanel({ kind: "issued", issued })}
             // After any outcome: one whose response was lost may still have issued a credential.
             onSettled={() => void refresh()}
@@ -550,6 +571,7 @@ function ConnectedAgents({
                                   kind: "host",
                                   action: "disconnect",
                                   client: connection.client,
+                                  credentialId: credential.id,
                                 }
                               : {
                                   kind: "remote",
@@ -638,6 +660,8 @@ function ConnectForm({
   client,
   session,
   busy,
+  issuing,
+  setIssuing,
   onHost,
   onIssued,
   onSettled,
@@ -645,13 +669,14 @@ function ConnectForm({
   client: AssistantClient;
   session: Session;
   busy: boolean;
+  issuing: boolean;
+  setIssuing: (issuing: boolean) => void;
   onHost: (agent: McpClient, button: HTMLElement | null) => void;
   onIssued: (agent: McpClient, issued: AssistantCredentialIssued) => void;
   onSettled: () => void;
 }) {
   const [agent, setAgent] = useState<McpClient>("claude");
   const [where, setWhere] = useState<"host" | "remote">("host");
-  const [issuing, setIssuing] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const submitter = useRef<HTMLButtonElement>(null);
   const submit = async (event: FormEvent) => {
@@ -757,6 +782,11 @@ function RemoteToken({
         label="Command"
         text={remoteConnectCommand(agent, window.location.origin)}
       />
+      {loopbackOriginNote(window.location.origin) && (
+        <p className="body muted">
+          {loopbackOriginNote(window.location.origin)}
+        </p>
+      )}
       <div className="decision-actions">
         <Button type="button" onClick={onDone}>
           Done
@@ -967,18 +997,21 @@ function AppChoices({
 function IssueForm({
   client,
   session,
+  issuing: busy,
+  setIssuing: setBusy,
   onIssued,
   onSettled,
 }: {
   client: AssistantClient;
   session: Session;
+  issuing: boolean;
+  setIssuing: (issuing: boolean) => void;
   onIssued: (issued: AssistantCredentialIssued) => void;
   onSettled: () => void;
 }) {
   const [name, setName] = useState("");
   const [scope, setScope] = useState<"read" | "read-write">("read-write");
   const [apps, setApps] = useState<OutsideApp[]>([]);
-  const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const submit = async (event: FormEvent) => {
     event.preventDefault();

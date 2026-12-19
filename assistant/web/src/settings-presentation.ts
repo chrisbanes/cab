@@ -7,6 +7,7 @@ import {
   clientExecutables,
   type McpClient,
   mcpClients,
+  shellWord,
 } from "../../server/mcp-setup.js";
 import { sourceAppLabels } from "./decision-presentation.js";
 
@@ -55,7 +56,7 @@ export function hostConnectionConfirmation(
   return action === "connect"
     ? {
         title: `Connect ${name} on this machine?`,
-        body: `cab runs ${exe} mcp add as the user it runs as, the same as cab-assistant connect ${client}. It changes ${name}'s cab MCP entry, the cab skill in ${name}'s skills folder, and ${name}'s token file in cab's data directory, with a new read-write credential.`,
+        body: `cab runs ${exe} mcp add as the user it runs as, the same as cab-assistant connect ${client}. It changes ${name}'s cab MCP entry, the cab skill in ${name}'s skills folder, and ${name}'s token file in cab's data directory. cab keeps a live credential, and issues a read-write replacement only when it needs one.`,
         confirm: "Connect",
       }
     : {
@@ -77,7 +78,15 @@ export function remoteDisconnectConfirmation(client: McpClient) {
 
 /** What connects an agent on another machine: a token prompt, then the usual connect steps. */
 export const remoteConnectCommand = (client: McpClient, origin: string) =>
-  `cab-assistant connect ${client} --url ${origin} --token-stdin`;
+  `cab-assistant connect ${client} --url ${shellWord(origin)} --token-stdin`;
+
+/** Why the command may not reach cab from another machine: this page is on a loopback origin. */
+export function loopbackOriginNote(origin: string): string | undefined {
+  const { hostname } = new URL(origin);
+  return ["127.0.0.1", "localhost", "[::1]"].includes(hostname)
+    ? `This page is on ${origin}, which only this machine reaches. On the other machine, use an address of cab it can reach, such as its HTTPS origin, or a tunnel to this one.`
+    : undefined;
+}
 
 /** The heading over what a host connect or disconnect did. */
 export function hostConnectionResult(
@@ -91,7 +100,7 @@ export function hostConnectionResult(
         ? `${name} is connected on this machine.`
         : `${name} is disconnected on this machine.`;
     case "failed":
-      return `${name} could not be ${action}ed on this machine: a step failed.`;
+      return `${name} could not be ${action}ed on this machine: a step failed. Run this command there to finish.`;
     case "not-found":
       return `cab can't find ${clientExecutables[result.client]} on this machine, so nothing changed. Run this command there instead.`;
   }

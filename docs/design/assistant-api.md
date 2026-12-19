@@ -65,7 +65,7 @@ and `/api/logout`.
 | `POST /credentials/{credentialId}/apps` | `{apps}`; browser session only | `200` with `{apiVersion: 1, credential}` |
 | `POST /credentials/{credentialId}/revoke` | `{}`; browser session only | `200` with `{apiVersion: 1, credential}` |
 | `POST /host-connections/connect` | `{client}`; browser session only | `200` with `{apiVersion: 1, client, outcome, steps, command?}` |
-| `POST /host-connections/disconnect` | `{client}`; browser session only | `200` with `{apiVersion: 1, client, outcome, steps, command?}` |
+| `POST /host-connections/disconnect` | `{client, credentialId}`; browser session only | `200` with `{apiVersion: 1, client, outcome, steps, command?}` |
 | `POST /threads/{threadId}/context-links` | `{commandId, threadId, lifetime, taskId?}` | `201` with the thread; `200` with it on a replay |
 | `POST /threads/{threadId}/context-links/{linkId}/revoke` | `{commandId}` | `200` with the thread |
 | `POST /threads/{threadId}/tasks/{taskId}/move` | `{commandId, revision, to: {threadId} \| {newThread: true}}` | `200` with the source thread, the same on a replay |
@@ -1299,18 +1299,25 @@ cab knows, by that credential's id.
 run `cab-assistant connect <client> --yes` or `cab-assistant disconnect <client>`'s steps
 ([connecting a coding agent](../mcp.md#connecting-a-coding-agent)) on cab's host, as the
 service's user, for the data directory it serves; the entry connect adds points at the
-service's loopback origin, `http://127.0.0.1:<port>`. The body is `{client}`, one of `claude`,
-`codex` or `antigravity`, and nothing else; any other body is `400 invalid-input`, and the
-client is the only part of the request that reaches a command line. The page confirms first;
-the routes ask nothing more. One host connection runs at a time, and one queued behind another
-checks the session again when it starts: a session that ended meanwhile gets
-`401 unauthenticated` and changes nothing. The answer lists each
-`steps` line the command line would print, never a token, with `outcome`: `done`, `failed`
-(a step failed, as its line says; disconnect still runs the steps after it), or `not-found`
-when the client's executable is not on the service's `PATH`: nothing changed, and `command`
-is the `cab-assistant connect <client>` or `disconnect <client>` command to run instead.
-Neither is keyed by `commandId`: connect and disconnect each change only what differs, so a
-repeat is safe.
+service's loopback origin, `http://127.0.0.1:<port>`. Connect's body is `{client}`, one of
+`claude`, `codex` or `antigravity`; disconnect's is `{client, credentialId}`, the credential
+the page showed for that client. Either takes nothing else; any other body is
+`400 invalid-input`. The client is the only part of the request that reaches a command line:
+`credentialId` is only compared with the id in the client's token file, and a disconnect
+whose token file holds another credential, or none, is `409 conflict` and changes nothing.
+The page confirms first; the routes ask nothing more. One host connection runs at a time, and
+one queued behind another checks the session again when it starts: a session that ended
+meanwhile gets `401 unauthenticated` and changes nothing. A session that ends while one runs
+also gets `401 unauthenticated`, after the work finished: sign in again and read the list
+before retrying. The service finishes a host connection in flight before it closes its
+database. The answer lists each `steps` line the command line would print, never a token,
+with `outcome`: `done`, `failed` (a step failed, as its line says; disconnect still runs the
+steps after it), or `not-found` when the client's executable is not on the service's `PATH`
+and nothing changed. With `failed` and `not-found`, `command` is the command to run on the
+host instead: `cab-assistant connect <client> --url <loopback origin> --data-dir <data
+directory>` or `cab-assistant disconnect <client> --data-dir <data directory>`, each value
+shell-quoted. Neither is keyed by `commandId`: connect and disconnect each change only what
+differs, so a repeat is safe.
 
 ## Standing instructions
 

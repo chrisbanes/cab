@@ -22,6 +22,7 @@ import {
   assistantApiVersion,
   assistantCheckInUpdateSchema,
   assistantHostConnectionRequestSchema,
+  assistantHostDisconnectRequestSchema,
   checkInsSchema,
   type CheckIns,
   CREDENTIAL_TOKEN_PATTERN,
@@ -42,6 +43,7 @@ import {
   type McpClient,
   mcpClients,
   mcpSetup,
+  shellWord,
 } from "./mcp-setup.js";
 import { type Database, openDatabase, transaction } from "./db.js";
 import {
@@ -368,26 +370,36 @@ export class AssistantService {
   }
 
   /**
+   * The credential id in `client`'s token file on this host. A missing file holds none, and so
+   * does one cab can't read, which is logged.
+   */
+  private async heldCredentialId(client: McpClient) {
+    const file = tokenFile(this.options.dataDir, client);
+    const text = await readFile(file, "utf8").catch(
+      (error: NodeJS.ErrnoException) => {
+        if (error.code !== "ENOENT" && error.code !== "ENOTDIR")
+          console.warn(
+            `cab-assistant: could not read ${file} (${error.code ?? error.message})`,
+          );
+        return "";
+      },
+    );
+    return CREDENTIAL_TOKEN_PATTERN.exec(text.split(/\r?\n/)[0]!)?.[1];
+  }
+
+  /**
    * The agents connected on this host: each token file's credential, when cab knows it. A token
-   * file that is missing, or holds no known credential, connects nothing.
+   * file that is missing, unreadable, or holds no known credential, connects nothing.
    */
   async hostConnections(): Promise<
     { client: McpClient; credentialId: string }[]
   > {
     const clients = Object.keys(mcpClients) as McpClient[];
     const held = await Promise.all(
-      clients.map(async (client) => {
-        const text = await readFile(
-          tokenFile(this.options.dataDir, client),
-          "utf8",
-        ).catch((error: NodeJS.ErrnoException) =>
-          error.code === "ENOENT" || error.code === "ENOTDIR"
-            ? ""
-            : Promise.reject(error),
-        );
-        const id = CREDENTIAL_TOKEN_PATTERN.exec(text.split(/\r?\n/)[0]!)?.[1];
-        return { client, credentialId: id };
-      }),
+      clients.map(async (client) => ({
+        client,
+        credentialId: await this.heldCredentialId(client),
+      })),
     );
     const known = new Set(this.credentials.list().map((c) => c.id));
     return held.filter(
@@ -399,9 +411,11 @@ export class AssistantService {
   /**
    * Runs `cab-assistant connect` or `disconnect`'s steps for a coding agent on this host, as the
    * service's user and without asking: the operator confirmed in the browser. The request names
-   * the client only, and the MCP entry points it at `url`. An agent whose executable is not on
-   * PATH changes nothing and gets the command to run instead. `authorized` is checked again when
-   * the queued work starts, so a session that ended while it waited changes nothing.
+   * the client, and a disconnect also the credential it confirmed, which the client's token file
+   * must still hold; the MCP entry points at `url`. An agent whose executable is not on PATH
+   * changes nothing, and it or a failed step gets the command to run instead. `authorized` is
+   * checked again when the queued work starts, so a session that ended while it waited changes
+   * nothing.
    */
   async hostConnection(
     action: "connect" | "disconnect",
@@ -409,8 +423,25 @@ export class AssistantService {
     url: string,
     authorized: () => void,
   ): Promise<AssistantHostConnection> {
-    const { client } = assistantHostConnectionRequestSchema.parse(input);
+    const {
+      client,
+      credentialId,
+    }: { client: McpClient; credentialId?: string } =
+      action === "connect"
+        ? assistantHostConnectionRequestSchema.parse(input)
+        : assistantHostDisconnectRequestSchema.parse(input);
     authorized();
+    // The service's own data directory and address, so the command acts on this cab.
+    const command = [
+      "cab-assistant",
+      action,
+      client,
+      ...(action === "connect" ? ["--url", url] : []),
+      "--data-dir",
+      this.options.dataDir,
+    ]
+      .map(shellWord)
+      .join(" ");
     const work = this.hostWork.then(async () => {
       authorized();
       const steps: string[] = [];
@@ -431,8 +462,14 @@ export class AssistantService {
           steps: [
             `${clientExecutables[client]} is not on the PATH cab runs with, so nothing changed.`,
           ],
-          command: `cab-assistant ${action} ${client}`,
+          command,
         };
+      // Only compared: the page confirmed disconnecting this credential, not whatever is there now.
+      if (
+        credentialId !== undefined &&
+        (await this.heldCredentialId(client)) !== credentialId
+      )
+        throw new ApiError(409, "conflict");
       // Resolved once: connect and disconnect run the executable found here.
       options.resolve = async () => exe;
       let code: number;
@@ -449,7 +486,9 @@ export class AssistantService {
       } finally {
         this.savedOutside++;
       }
-      return { outcome: code ? ("failed" as const) : ("done" as const), steps };
+      return code
+        ? { outcome: "failed" as const, steps, command }
+        : { outcome: "done" as const, steps };
     });
     this.hostWork = work.catch(() => {});
     return { apiVersion: assistantApiVersion, client, ...(await work) };
@@ -551,6 +590,8 @@ export class AssistantService {
       ...[...this.runtimes.values()].map((runtime) => runtime.stop()),
     ]);
     await stopping;
+    // A host connection in flight finishes before the database it writes closes.
+    await this.hostWork;
     this.db.close();
     this.lock.close();
   }

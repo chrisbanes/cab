@@ -395,6 +395,28 @@ test("a client not on PATH gets the printed setup and exit code 1", async (t) =>
   );
 });
 
+test("a client not on PATH, given a token, says to run connect with the same --url and --token-stdin", async (t) => {
+  const it = await setup(t);
+  const token = `ens_${"0".repeat(8)}-0000-4000-8000-${"0".repeat(12)}_${"a".repeat(43)}`;
+  const options = it.options({
+    yes: true,
+    url: "https://cab.example.com",
+    token,
+    database: undefined,
+    resolve: async () => {
+      throw new Error("agy is not on PATH");
+    },
+  });
+  assert.equal(await connectClient("antigravity", options), 1);
+  const text = await it.printed();
+  assert.match(
+    text,
+    /run cab-assistant connect antigravity --url https:\/\/cab\.example\.com --token-stdin and give it the token again/,
+  );
+  assert.ok(!text.includes(token));
+  assert.equal(await read(tokenFile(it.dataDir, "antigravity")), undefined);
+});
+
 test("cab-assistant connect and disconnect run the client on PATH under HOME", async (t) => {
   const home = await temp(t, "cab-connect-home-");
   const bin = await temp(t, "cab-connect-bin-");

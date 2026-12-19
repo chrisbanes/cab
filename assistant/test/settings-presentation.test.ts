@@ -14,6 +14,7 @@ import {
   deliveryLabels,
   hostConnectionConfirmation,
   hostConnectionResult,
+  loopbackOriginNote,
   parseTimes,
   remoteConnectCommand,
   remoteDisconnectConfirmation,
@@ -136,7 +137,7 @@ test("a credential is a host connection by its token file, a remote one by its a
 test("connecting an agent names its command, the files it changes, and what came of it", () => {
   assert.deepEqual(hostConnectionConfirmation("claude", "connect"), {
     title: "Connect Claude Code on this machine?",
-    body: "cab runs claude mcp add as the user it runs as, the same as cab-assistant connect claude. It changes Claude Code's cab MCP entry, the cab skill in Claude Code's skills folder, and Claude Code's token file in cab's data directory, with a new read-write credential.",
+    body: "cab runs claude mcp add as the user it runs as, the same as cab-assistant connect claude. It changes Claude Code's cab MCP entry, the cab skill in Claude Code's skills folder, and Claude Code's token file in cab's data directory. cab keeps a live credential, and issues a read-write replacement only when it needs one.",
     confirm: "Connect",
   });
   assert.deepEqual(hostConnectionConfirmation("antigravity", "disconnect"), {
@@ -152,6 +153,24 @@ test("connecting an agent names its command, the files it changes, and what came
     remoteConnectCommand("codex", "https://cab.example.com"),
     "cab-assistant connect codex --url https://cab.example.com --token-stdin",
   );
+  // Brackets would be a shell glob: an IPv6 origin is quoted.
+  assert.equal(
+    remoteConnectCommand("codex", "https://[2001:db8::1]"),
+    "cab-assistant connect codex --url 'https://[2001:db8::1]' --token-stdin",
+  );
+  assert.equal(
+    loopbackOriginNote("http://127.0.0.1:8788"),
+    "This page is on http://127.0.0.1:8788, which only this machine reaches. On the other machine, use an address of cab it can reach, such as its HTTPS origin, or a tunnel to this one.",
+  );
+  assert.match(
+    loopbackOriginNote("http://localhost:8788") ?? "",
+    /only this machine/,
+  );
+  assert.match(
+    loopbackOriginNote("http://[::1]:8788") ?? "",
+    /only this machine/,
+  );
+  assert.equal(loopbackOriginNote("https://cab.example.com"), undefined);
   assert.equal(
     hostConnectionResult({ client: "codex", outcome: "done" }, "connect"),
     "Codex is connected on this machine.",
@@ -162,7 +181,7 @@ test("connecting an agent names its command, the files it changes, and what came
   );
   assert.equal(
     hostConnectionResult({ client: "claude", outcome: "failed" }, "connect"),
-    "Claude Code could not be connected on this machine: a step failed.",
+    "Claude Code could not be connected on this machine: a step failed. Run this command there to finish.",
   );
   assert.equal(
     hostConnectionResult(
