@@ -29,7 +29,12 @@ cab-assistant service upgrade          # after npm i -g of the new tarball
 cab-assistant service uninstall
 ```
 
-`install` takes `[--port N] [--origin URL] [--label NAME]`. `--label` names the unit
+`install` takes `[--port N] [--origin URL]... [--label NAME]`; `--origin` is repeatable,
+as on macOS, and loopback is always accepted. As on macOS, `upgrade` refuses before
+stopping anything a unit whose origins this version refuses, and going back to a version
+that takes one `--origin` after installing with several origins or an `http://localhost`
+origin needs `cab-assistant service uninstall` with the newer CLI first, then install with
+the older one. `--label` names the unit
 `NAME.service` (default `cab-assistant`): letters, digits, `_`, `.` and `-`, starting with
 a letter or digit, without the `.service` suffix. Install refuses when
 `~/.config/systemd/user/NAME.service` already exists or systemd already knows a unit of
@@ -43,12 +48,13 @@ off.
 
 | Path | Contents |
 |---|---|
-| `service/cab-assistant.service` (in the data directory) | The installed unit: name, port, origin and the staged version it runs. |
+| `service/cab-assistant.service` (in the data directory) | The installed unit: name, port, origins and the staged version it runs. |
 | `${XDG_CONFIG_HOME:-~/.config}/systemd/user/NAME.service` | The activation copy `systemctl --user` loads. |
 | `service/versions/`, `service/last-failure.txt`, `logs/service.out.log`, `logs/service.err.log` | As on macOS. |
 
 The unit runs `ExecStart=` with the staged `node`, the staged `cli.js` and `serve
---data-dir … --port … --origin …`, every argument quoted. Its only environment is `PATH`,
+--data-dir … --port …` and one `--origin …` per origin, every argument quoted; a unit with
+one origin from an earlier version upgrades unchanged. Its only environment is `PATH`,
 captured at install or upgrade so `claude` and `codex` resolve; run `upgrade` after
 moving either. Output is appended to the data directory's `logs/` (not the journal), so
 the data directory's path must not contain whitespace. `Restart=on-failure` restarts a

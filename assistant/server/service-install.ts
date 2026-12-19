@@ -22,7 +22,7 @@ import { homedir } from "node:os";
 import { basename, dirname, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
-import { canonicalLoopbackOrigin } from "./auth.js";
+import { canonicalLoopbackOrigin, servedOrigins } from "./auth.js";
 import { acquire } from "./service.js";
 import { defaultUnitDir, systemd } from "./service-systemd.js";
 
@@ -41,10 +41,10 @@ export type Systemd = (
 
 export interface ServiceCommandOptions {
   dataDir: string;
-  /** Install only: the job's label, port and public origin. */
+  /** Install only: the job's label, port and public origins. */
   label?: string | undefined;
   port?: number | undefined;
-  origin?: string | undefined;
+  origins?: readonly string[] | undefined;
   launchctl?: Launchctl;
   /** Where the activation plist goes; `~/Library/LaunchAgents` by default. */
   agentsDir?: string;
@@ -72,7 +72,8 @@ export interface LaunchJob {
   cli: string;
   dataDir: string;
   port: number;
-  origin: string;
+  /** Each written as its own `--origin`, in order. */
+  origins: string[];
   path: string;
   stdout: string;
   stderr: string;
@@ -224,20 +225,42 @@ function unxml(value: string): string {
     .replaceAll("&amp;", "&");
 }
 
-/** The LaunchAgent plist: `serve` with explicit paths, and PATH as its only environment. */
-export function launchAgentPlist(job: LaunchJob): string {
-  const string = (value: string) => `<string>${xml(value)}</string>`;
-  const args = [
-    job.node,
-    job.cli,
+/** `serve`'s arguments after the CLI path, shared by the plist and the systemd unit. */
+export function serveArgs(job: LaunchJob): string[] {
+  return [
     "serve",
     "--data-dir",
     job.dataDir,
     "--port",
     String(job.port),
-    "--origin",
-    job.origin,
+    ...job.origins.flatMap((origin) => ["--origin", origin]),
   ];
+}
+
+/**
+ * The origins of `args`, a job's whole argument list as `serveArgs` wrote it after the node and
+ * CLI paths, or undefined when it is not one: 9 arguments, then any further `--origin` pairs.
+ */
+export function parseServeOrigins(args: string[]): string[] | undefined {
+  if (args.length < 9 || args.length % 2 === 0 || args[2] !== "serve")
+    return undefined;
+  const origins: string[] = [];
+  for (let i = 7; i < args.length; i += 2) {
+    const origin = args[i + 1]!;
+    let canonical: URL | undefined;
+    try {
+      canonical = canonicalLoopbackOrigin(origin);
+    } catch {}
+    if (args[i] !== "--origin" || !canonical) return undefined;
+    origins.push(origin);
+  }
+  return origins;
+}
+
+/** The LaunchAgent plist: `serve` with explicit paths, and PATH as its only environment. */
+export function launchAgentPlist(job: LaunchJob): string {
+  const string = (value: string) => `<string>${xml(value)}</string>`;
+  const args = [job.node, job.cli, ...serveArgs(job)];
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -285,7 +308,8 @@ export function parseLaunchAgentPlist(text: string): LaunchJob {
   const args = [
     ...(array?.[1] ?? "").matchAll(/<string>([^<]*)<\/string>/g),
   ].map((match) => unxml(match[1]!));
-  if (args.length !== 9 || args[2] !== "serve")
+  const origins = parseServeOrigins(args);
+  if (!origins)
     throw new Error("The service plist does not run cab-assistant serve");
   return {
     label: value("Label"),
@@ -293,7 +317,7 @@ export function parseLaunchAgentPlist(text: string): LaunchJob {
     cli: args[1]!,
     dataDir: args[4]!,
     port: Number(args[6]),
-    origin: args[8]!,
+    origins,
     path: value("PATH"),
     stdout: value("StandardOutPath"),
     stderr: value("StandardErrorPath"),
@@ -434,7 +458,7 @@ class ServiceCommand {
 
   job(
     version: string,
-    { label, port, origin }: Pick<LaunchJob, "label" | "port" | "origin">,
+    { label, port, origins }: Pick<LaunchJob, "label" | "port" | "origins">,
   ): LaunchJob {
     const dir = join(this.versionsDir, version);
     const logs = join(this.options.dataDir, "logs");
@@ -444,7 +468,7 @@ class ServiceCommand {
       cli: join(dir, "package", "dist", "assistant", "server", "cli.js"),
       dataDir: this.options.dataDir,
       port,
-      origin,
+      origins,
       path: this.options.path ?? process.env.PATH ?? "/usr/bin:/bin",
       stdout: join(logs, "service.out.log"),
       stderr: join(logs, "service.err.log"),
@@ -597,15 +621,11 @@ class ServiceCommand {
     const port = this.options.port ?? 8788;
     if (!Number.isInteger(port) || port < 1 || port > 65_535)
       throw new Error(`Invalid port ${this.options.port}`);
-    const origin = this.options.origin ?? `http://127.0.0.1:${port}`;
-    let canonical: URL | undefined;
-    try {
-      canonical = canonicalLoopbackOrigin(origin);
-    } catch {}
-    if (!canonical)
-      throw new Error(
-        `Invalid origin ${origin}: use http://127.0.0.1:<port> or an https:// origin with no path`,
-      );
+    const origins = this.options.origins?.length
+      ? [...new Set(this.options.origins)]
+      : [new URL(`http://127.0.0.1:${port}`).origin];
+    // Refuses what serve would refuse: an origin it does not accept, or two sharing a host.
+    servedOrigins(origins, port);
     if (await this.installed())
       throw new Error(
         `A service is already installed for ${this.options.dataDir}: use upgrade, or uninstall first`,
@@ -630,7 +650,7 @@ class ServiceCommand {
         "No sign-in password is set: run cab-assistant password first, then install",
       );
     const version = await this.stage();
-    const job = this.job(version, { label, port, origin });
+    const job = this.job(version, { label, port, origins });
     let failure: string | undefined;
     try {
       await this.writeJob(job);
@@ -640,7 +660,7 @@ class ServiceCommand {
     }
     if (failure === undefined) {
       await rm(this.failureFile, { force: true });
-      this.print(`Installed ${label} serving ${origin}`);
+      this.print(`Installed ${label} serving ${origins.join(", ")}`);
       await this.lingerHint();
       return;
     }
@@ -683,7 +703,7 @@ class ServiceCommand {
         `Running: ${state.pid !== undefined ? `yes, pid ${state.pid}` : state.loaded ? "loaded, not running" : state.loaded === false ? "no" : `unknown (${state.unknown ?? `${this.manager.tool} gave no answer`})`}`,
       );
       this.print(`Version: ${version} (${basename(dirname(job.node))})`);
-      this.print(`URL: ${job.origin}`);
+      this.print(`URL: ${job.origins.join(", ")}`);
     }
     if (failure) this.print(`Last failure: ${failure.trimEnd()}`);
   }
@@ -694,6 +714,14 @@ class ServiceCommand {
       throw new Error(
         `No service is installed for ${this.options.dataDir}: run cab-assistant service install`,
       );
+    // An earlier version accepted origins this one refuses; refuse before anything stops.
+    try {
+      servedOrigins(old.origins, old.port);
+    } catch (error) {
+      throw new Error(
+        `${(error as Error).message}. The installed service keeps running unchanged; to upgrade, run cab-assistant service uninstall, then service install again without that origin`,
+      );
+    }
     // Staging happens while the old version still runs, so a failed copy changes nothing.
     const version = await this.stage();
     const job = this.job(version, old);
@@ -735,7 +763,9 @@ class ServiceCommand {
           recursive: true,
           force: true,
         }).catch((error: Error) => kept.push(`${name} (${error.message})`));
-    this.print(`Upgraded ${job.label} to ${version}, serving ${job.origin}`);
+    this.print(
+      `Upgraded ${job.label} to ${version}, serving ${job.origins.join(", ")}`,
+    );
     if (kept.length)
       this.print(
         `Could not remove the old staged ${kept.join(", ")}; the next upgrade or uninstall removes it`,

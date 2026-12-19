@@ -20,7 +20,7 @@ import {
   sessionSchema,
   watchFileLimit,
 } from "./contracts.js";
-import { PasswordAuth, type Session } from "./auth.js";
+import { PasswordAuth, type Session, servedOrigins } from "./auth.js";
 import { ChangeStreams } from "./events.js";
 import { readLooks, recordLook } from "./looks.js";
 import { questionPayloadLimit } from "./questions.js";
@@ -297,13 +297,29 @@ async function readJson(
   }
 }
 
-function cookieId(request: IncomingMessage): string | undefined {
+/**
+ * The session cookie's name for each origin. Browsers scope cookies by hostname, not port, so
+ * origins sharing a hostname each get the name suffixed with their port (443 or 80 by default).
+ */
+function cookieNames(origins: readonly string[]): Map<string, string> {
+  const urls = origins.map((origin) => new URL(origin));
+  return new Map(
+    urls.map((url) => [
+      url.origin,
+      urls.filter((other) => other.hostname === url.hostname).length > 1
+        ? `${SESSION_COOKIE}_${url.port || (url.protocol === "https:" ? 443 : 80)}`
+        : SESSION_COOKIE,
+    ]),
+  );
+}
+
+function cookieId(request: IncomingMessage, name: string): string | undefined {
   const values = String(request.headers.cookie ?? "")
     .split(";")
     .map((part) => part.trim())
-    .filter((part) => part.startsWith(`${SESSION_COOKIE}=`));
+    .filter((part) => part.startsWith(`${name}=`));
   if (values.length !== 1) return undefined;
-  const value = values[0]?.slice(SESSION_COOKIE.length + 1);
+  const value = values[0]?.slice(name.length + 1);
   return value && /^[A-Za-z0-9_-]{43}$/.test(value) ? value : undefined;
 }
 
@@ -324,27 +340,59 @@ function decodeSegment(segment: string): string | undefined {
 
 export interface HttpOptions {
   port: number;
-  /** The public origin when served behind an HTTPS proxy; defaults to the loopback origin. */
-  origin?: string;
+  /** Public origins, such as one an HTTPS proxy serves; both loopback origins are always accepted. */
+  origins?: readonly string[];
   /** The built web app; pages answer 404 without it. */
   webDir: string;
+  /** The IPv6 loopback address to listen on as well; `::1` unless a test needs another. */
+  ipv6Loopback?: string;
 }
 
-/** The assistant's HTTP surface on 127.0.0.1: the web app, sign-in and assistant API v1. */
+/** Errors that mean the host has no IPv6 loopback, so there is no `[::1]` listener to own. */
+const NO_IPV6 = new Set(["EADDRNOTAVAIL", "EAFNOSUPPORT"]);
+
+function listen(server: Server, port: number, host: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(port, host, () => {
+      server.off("error", reject);
+      resolve();
+    });
+  });
+}
+
+/** The assistant's HTTP surface on 127.0.0.1 and [::1]: the web app, sign-in and assistant API v1. */
 export class AssistantHttp {
+  /** Each origin by its host: a request's Host picks one. */
+  private readonly originByHost: ReadonlyMap<string, string>;
+  /** Each origin's session cookie name. */
+  private readonly cookieNames: ReadonlyMap<string, string>;
+
   private constructor(
-    private readonly server: Server,
+    /** The 127.0.0.1 listener, then the [::1] one when the host has IPv6 loopback. */
+    private readonly servers: readonly Server[],
     private readonly auth: PasswordAuth,
     private readonly streams: ChangeStreams,
-    readonly origin: string,
-  ) {}
+    /** Every origin served: the listed ones, then `http://127.0.0.1:PORT` and `http://localhost:PORT`. */
+    readonly origins: readonly string[],
+  ) {
+    this.originByHost = new Map(
+      origins.map((origin) => [new URL(origin).host, origin]),
+    );
+    this.cookieNames = cookieNames(origins);
+  }
+
+  /** The first origin served: the first listed one, or `http://127.0.0.1:PORT`. */
+  get origin(): string {
+    return this.origins[0]!;
+  }
 
   static async start(
     service: AssistantService,
     options: HttpOptions,
   ): Promise<AssistantHttp> {
     let http: AssistantHttp | undefined;
-    const server = createServer((request, response) => {
+    const handler = (request: IncomingMessage, response: ServerResponse) => {
       if (!http) {
         request.resume();
         response.writeHead(503).end();
@@ -355,29 +403,44 @@ export class AssistantHttp {
           writeJson(response, 503, apiError("unavailable"));
         else response.destroy();
       });
-    });
-    await new Promise<void>((resolve, reject) => {
-      server.once("error", reject);
-      server.listen(options.port, "127.0.0.1", resolve);
-    });
+    };
+    const server = createServer(handler);
+    await listen(server, options.port, "127.0.0.1");
+    const servers = [server];
     try {
       const address = server.address();
       if (!address || typeof address === "string")
         throw new Error("No listening address");
-      const origin = options.origin ?? `http://127.0.0.1:${address.port}`;
+      // localhost may resolve to [::1]: listening there too means no other process can take
+      // that address and receive the localhost session cookie.
+      const v6Host = options.ipv6Loopback ?? "::1";
+      const v6 = createServer(handler);
+      try {
+        await listen(v6, address.port, v6Host);
+        servers.push(v6);
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code ?? "";
+        if (!NO_IPV6.has(code))
+          throw new Error(
+            `Could not listen on [${v6Host}]:${address.port} (${code || (error as Error).message}): another process listening there would receive the localhost session cookie`,
+          );
+      }
+      const origins = servedOrigins(options.origins ?? [], address.port);
       const auth = await PasswordAuth.open({
         authFile: service.authFile,
-        origin,
+        origins,
       });
       http = new AssistantHttp(
-        server,
+        servers,
         auth,
         new ChangeStreams(() => service.changeKey()),
-        origin,
+        origins,
       );
       return http;
     } catch (error) {
-      await new Promise((resolve) => server.close(resolve));
+      await Promise.all(
+        servers.map((open) => new Promise((resolve) => open.close(resolve))),
+      );
       throw error;
     }
   }
@@ -385,9 +448,13 @@ export class AssistantHttp {
   async close(): Promise<void> {
     this.streams.closeAll();
     this.auth.close();
-    this.server.closeAllConnections();
-    await new Promise<void>((resolve, reject) =>
-      this.server.close((error) => (error ? reject(error) : resolve())),
+    await Promise.all(
+      this.servers.map((server) => {
+        server.closeAllConnections();
+        return new Promise<void>((resolve, reject) =>
+          server.close((error) => (error ? reject(error) : resolve())),
+        );
+      }),
     );
   }
 
@@ -397,11 +464,10 @@ export class AssistantHttp {
     request: IncomingMessage,
     response: ServerResponse,
   ): Promise<void> {
-    const address = this.server.address();
-    const loopbackHost =
-      address && typeof address !== "string" ? `127.0.0.1:${address.port}` : "";
+    // The Host selects the origin: its session, CSRF scope, cookie and Origin check.
     const host = request.headers.host;
-    if (host !== loopbackHost && host !== new URL(this.origin).host) {
+    const origin = host === undefined ? undefined : this.originByHost.get(host);
+    if (!origin) {
       request.resume();
       response.writeHead(403, RESPONSE_HEADERS).end("Request denied");
       return;
@@ -418,7 +484,7 @@ export class AssistantHttp {
       response.writeHead(400, RESPONSE_HEADERS).end("Request rejected");
       return;
     }
-    const url = new URL(target, this.origin);
+    const url = new URL(target, origin);
     const path = url.pathname,
       method = request.method;
     if (
@@ -444,8 +510,8 @@ export class AssistantHttp {
     if (method !== route.method) return deny(405, "method-not-allowed");
     try {
       if (request.headers.authorization !== undefined)
-        await this.bearer(service, route, url, request, response);
-      else await this.browser(service, route, url, request, response);
+        await this.bearer(service, route, url, origin, request, response);
+      else await this.browser(service, route, url, origin, request, response);
     } catch (error) {
       const { status, body } = failure(error, method);
       request.resume();
@@ -653,6 +719,7 @@ export class AssistantHttp {
     path: string,
     body: unknown,
     authorized: () => void,
+    origin: string,
     credentialId?: string,
   ): Promise<{ status: number; body: unknown }> {
     const assistant = service.assistant,
@@ -667,7 +734,7 @@ export class AssistantHttp {
     if (path === CREDENTIALS)
       return {
         status: 201,
-        body: service.issueCredential(body, this.origin, authorized),
+        body: service.issueCredential(body, origin, authorized),
       };
     const credentialApps = CREDENTIAL_APPS.exec(path);
     if (credentialApps)
@@ -931,6 +998,7 @@ export class AssistantHttp {
     service: AssistantService,
     route: NonNullable<ReturnType<AssistantHttp["route"]>>,
     url: URL,
+    origin: string,
     request: IncomingMessage,
     response: ServerResponse,
   ): Promise<void> {
@@ -1003,6 +1071,7 @@ export class AssistantHttp {
           revoked = !verify();
           if (revoked) throw new ApiError(401, "unauthenticated");
         },
+        origin,
         credential.id,
       );
       if (!verify()) return deny(401, "credential-invalid");
@@ -1013,11 +1082,12 @@ export class AssistantHttp {
     }
   }
 
-  /** A browser: the session cookie; every POST also needs this origin and the session's CSRF token. */
+  /** A browser: the session cookie of `origin`; every POST also needs that origin and the session's CSRF token. */
   private async browser(
     service: AssistantService,
     route: NonNullable<ReturnType<AssistantHttp["route"]>>,
     url: URL,
+    origin: string,
     request: IncomingMessage,
     response: ServerResponse,
   ): Promise<void> {
@@ -1025,17 +1095,18 @@ export class AssistantHttp {
       request.resume();
       writeJson(response, status, apiError(code));
     };
-    const secure = new URL(this.origin).protocol === "https:";
+    const secure = new URL(origin).protocol === "https:";
+    const name = this.cookieNames.get(origin)!;
     const cookie = (id: string) =>
-      `${SESSION_COOKIE}=${id}; Path=/; HttpOnly; SameSite=Strict${secure ? "; Secure" : ""}`;
-    const id = cookieId(request);
-    const session = id ? this.auth.getSession(id) : undefined;
+      `${name}=${id}; Path=/; HttpOnly; SameSite=Strict${secure ? "; Secure" : ""}`;
+    const id = cookieId(request, name);
+    const session = id ? this.auth.getSession(id, origin) : undefined;
     const current = (held: Session | undefined) => {
-      const now = held && this.auth.getSession(held.id);
+      const now = held && this.auth.getSession(held.id, origin);
       return !!now?.authenticated && now.csrfToken === held?.csrfToken;
     };
     if (route.kind === "session") {
-      const shown = session ?? this.auth.createAnonymousSession();
+      const shown = session ?? this.auth.createAnonymousSession(origin);
       writeJson(
         response,
         200,
@@ -1054,7 +1125,7 @@ export class AssistantHttp {
     if (route.kind === "events" && session)
       return this.events(session.id, request, response, () => {
         // Checked every tick without refreshing the idle clock: a stream alone keeps no session.
-        const now = this.auth.peekSession(session.id);
+        const now = this.auth.peekSession(session.id, origin);
         return !!now?.authenticated && now.csrfToken === session.csrfToken;
       });
     if (route.kind === "read") {
@@ -1071,10 +1142,11 @@ export class AssistantHttp {
     }
     if (
       !session ||
-      request.headers.origin !== this.origin ||
+      request.headers.origin !== origin ||
       !this.auth.validateCsrf(
         session.id,
         String(request.headers["x-csrf-token"] ?? ""),
+        origin,
       )
     )
       return deny(403, "forbidden");
@@ -1085,7 +1157,11 @@ export class AssistantHttp {
         .strict()
         .parse(body);
       if (session.authenticated) return deny(403, "forbidden");
-      const signedIn = await this.auth.authenticate(session.id, input.password);
+      const signedIn = await this.auth.authenticate(
+        session.id,
+        input.password,
+        origin,
+      );
       if (!signedIn) return deny(401, "unauthenticated");
       writeJson(
         response,
@@ -1101,7 +1177,7 @@ export class AssistantHttp {
     if (!current(session)) return deny(401, "unauthenticated");
     if (route.kind === "logout") {
       z.object({}).strict().parse(body);
-      this.auth.logout(session.id);
+      this.auth.logout(session.id, origin);
       this.streams.closeOwner(session.id);
       // The cookie stays: clearing it would also clear one a sign-in set while this request
       // was in flight. A cookie naming the ended session authenticates nothing.
@@ -1117,9 +1193,15 @@ export class AssistantHttp {
       writeJson(response, started.created ? 201 : 200, started.response);
       return;
     }
-    const settled = await this.command(service, route.path, body, () => {
-      if (!current(session)) throw new ApiError(401, "unauthenticated");
-    });
+    const settled = await this.command(
+      service,
+      route.path,
+      body,
+      () => {
+        if (!current(session)) throw new ApiError(401, "unauthenticated");
+      },
+      origin,
+    );
     if (!current(session)) return deny(401, "unauthenticated");
     writeJson(response, settled.status, settled.body);
   }

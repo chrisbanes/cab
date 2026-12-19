@@ -142,8 +142,7 @@ function fakeSystemd(t: TestContext, unitDir: string) {
             job.dataDir,
             "--port",
             String(job.port),
-            "--origin",
-            job.origin,
+            ...job.origins.flatMap((origin) => ["--origin", origin]),
           ],
           { stdio: ["ignore", out, err], env: { PATH: job.path } },
         );
@@ -230,7 +229,7 @@ const job = {
   cli: "/opt/cab/versions/1.0.0-x/package/dist/assistant/server/cli.js",
   dataDir: '/home/a b/50% "$HOME" \\data',
   port: 8788,
-  origin: "https://box.example.net",
+  origins: ["https://box.example.net"],
   path: '/usr/bin:/home/a b/$bin:/50%"x"',
   stdout: "/home/ab/logs/service.out.log",
   stderr: "/home/ab/logs/service.err.log",
@@ -265,12 +264,169 @@ test("the unit quotes every argument, escapes specifiers and variables, and read
   assert.deepEqual(parseSystemdUnit(text), job);
 
   assert.throws(
-    () => systemdUnit({ ...job, origin: "https://x\n[Service]" }),
+    () => systemdUnit({ ...job, origins: ["https://x\n[Service]"] }),
     /control character/,
   );
   assert.throws(
     () => systemdUnit({ ...job, stderr: "/home/a b/err.log" }),
     /path with whitespace/,
+  );
+});
+
+/** Text as the one-origin version's unit writer escaped it. */
+const plain = (value: string) => value.replaceAll("%", "%%");
+const quoted = (value: string, dollar: boolean) => {
+  const text = plain(value).replaceAll("\\", "\\\\").replaceAll('"', '\\"');
+  return `"${dollar ? text.replaceAll("$", () => "$$") : text}"`;
+};
+
+/** A unit as the one-origin version wrote it: nine arguments, `--origin` last. */
+function oneOriginUnit(job: {
+  label: string;
+  node: string;
+  cli: string;
+  dataDir: string;
+  port: number;
+  origin: string;
+  path: string;
+  stdout: string;
+  stderr: string;
+}) {
+  const args = [
+    job.node,
+    job.cli,
+    "serve",
+    "--data-dir",
+    job.dataDir,
+    "--port",
+    String(job.port),
+    "--origin",
+    job.origin,
+  ];
+  return `[Unit]
+Description=cab-assistant (${plain(job.dataDir)})
+
+[Service]
+Type=simple
+SyslogIdentifier=${job.label}
+ExecStart=${args.map((arg) => quoted(arg, true)).join(" ")}
+Environment=${quoted(`PATH=${job.path}`, false)}
+Restart=on-failure
+StandardOutput=append:${plain(job.stdout)}
+StandardError=append:${plain(job.stderr)}
+
+[Install]
+WantedBy=default.target
+`;
+}
+
+const oldUnit = oneOriginUnit({
+  label: "cab-assistant",
+  node: "/home/a/data/service/versions/1.0.0-x/node",
+  cli: "/home/a/data/service/versions/1.0.0-x/package/dist/assistant/server/cli.js",
+  dataDir: "/home/a/data",
+  port: 8788,
+  origin: "https://box.example.net",
+  path: '/usr/bin:/opt/50%/$x/"q"',
+  stdout: "/home/a/data/logs/service.out.log",
+  stderr: "/home/a/data/logs/service.err.log",
+});
+
+test("a one-origin unit reads back and renders unchanged, and several origins round-trip", () => {
+  const read = parseSystemdUnit(oldUnit);
+  assert.deepEqual(read.origins, ["https://box.example.net"]);
+  assert.equal(systemdUnit(read), oldUnit);
+  const two = {
+    ...job,
+    origins: ["https://a.example.net", "https://b.example.net"],
+  };
+  assert.deepEqual(parseSystemdUnit(systemdUnit(two)), two);
+  assert.throws(
+    () => parseSystemdUnit(oldUnit.replace('"--origin"', '"--port"')),
+    /does not run/,
+  );
+});
+
+test("a Linux service keeps every origin through upgrade, and a one-origin service upgrades unchanged", async (t) => {
+  for (const origins of [
+    undefined,
+    ["https://a.example.net", "https://b.example.net"],
+  ]) {
+    const s = await setup(t);
+    s.lines.length = 0;
+    assert.equal(await s.run("install", { label, port: s.port, origins }), 0);
+    const shown = (origins ?? [`http://127.0.0.1:${s.port}`]).join(", ");
+    assert.match(s.lines.join("\n"), new RegExp(`serving ${shown}$`, "m"));
+    const before = await readFile(s.unitFile, "utf8");
+    assert.deepEqual(
+      parseSystemdUnit(before).origins,
+      origins ?? [`http://127.0.0.1:${s.port}`],
+    );
+    assert.match(await s.status(), new RegExp(`^URL: ${shown}$`, "m"));
+    const [oldVersion] = await readdir(s.versionsDir);
+    await writeBuild(s.packageRoot, "2.0.0");
+    s.lines.length = 0;
+    assert.equal(await s.run("upgrade"), 0);
+    assert.match(s.lines.join("\n"), new RegExp(`serving ${shown}$`, "m"));
+    const [newVersion] = await readdir(s.versionsDir);
+    assert.equal(
+      await readFile(s.unitFile, "utf8"),
+      before.replaceAll(oldVersion!, newVersion!),
+    );
+    assert.match(await s.status(), new RegExp(`^URL: ${shown}$`, "m"));
+    assert.equal(await s.run("uninstall"), 0);
+  }
+});
+
+test("a Linux upgrade keeps a one-origin unit an earlier version wrote", async (t) => {
+  const s = await setup(t);
+  assert.equal(await s.install(), 0);
+  const installed = parseSystemdUnit(await readFile(s.unitFile, "utf8"));
+  const earlier = { ...installed, origin: "https://box.example.net" };
+  for (const file of [s.unitFile, s.activation])
+    await writeFile(file, oneOriginUnit(earlier));
+  const [oldVersion] = await readdir(s.versionsDir);
+  await writeBuild(s.packageRoot, "2.0.0");
+  assert.equal(await s.run("upgrade"), 0);
+  const [newVersion] = await readdir(s.versionsDir);
+  assert.equal(
+    await readFile(s.unitFile, "utf8"),
+    oneOriginUnit(earlier).replaceAll(oldVersion!, newVersion!),
+  );
+  assert.match(await s.status(), /^URL: https:\/\/box\.example\.net$/m);
+  assert.equal(await s.run("uninstall"), 0);
+});
+
+test("a Linux upgrade refuses, before stopping anything, an earlier origin this version refuses", async (t) => {
+  const s = await setup(t);
+  assert.equal(await s.install(), 0);
+  const installed = parseSystemdUnit(await readFile(s.unitFile, "utf8"));
+  const earlier = oneOriginUnit({
+    ...installed,
+    origin: `https://localhost:${s.port}`,
+  });
+  for (const file of [s.unitFile, s.activation]) await writeFile(file, earlier);
+  const versions = await readdir(s.versionsDir);
+  await writeBuild(s.packageRoot, "2.0.0");
+  const calls = s.fake.calls.length;
+  await assert.rejects(
+    s.run("upgrade"),
+    /share the host localhost:\d+.*keeps running unchanged.*service uninstall/,
+  );
+  assert.deepEqual(
+    s.fake.calls
+      .slice(calls)
+      .map((call) => call[2])
+      .filter((verb) => verb !== "show"),
+    [],
+  );
+  for (const file of [s.unitFile, s.activation])
+    assert.equal(await readFile(file, "utf8"), earlier);
+  assert.deepEqual(await readdir(s.versionsDir), versions);
+  assert.equal(await s.serving(), "1.0.0");
+  assert.match(
+    await s.status(),
+    new RegExp(`^URL: https://localhost:${s.port}$`, "m"),
   );
 });
 

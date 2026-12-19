@@ -31,7 +31,7 @@ cab-assistant service upgrade          # after npm i -g of the new tarball
 cab-assistant service uninstall
 ```
 
-- **install** `[--port N] [--origin URL] [--label LABEL]` stages the package, writes the
+- **install** `[--port N] [--origin URL]... [--label LABEL]` stages the package, writes the
   LaunchAgent, loads it and waits up to 60 seconds for `/api/session` to answer. It
   refuses, before staging anything, when no password is set (`serve` cannot start
   without one), a service is already installed for the data directory, the activation
@@ -44,9 +44,13 @@ cab-assistant service uninstall
   `service/last-failure.txt`, and `uninstall` cleans up. Undo removes the job, both
   plists and the staged copy, but not database changes: if the new build migrated the
   database before failing, its snapshot is in `snapshots/`, and going back to an older
-  build needs the restore in [Storage](../design/assistant-api.md#storage). `--origin` is the public origin
-  when served behind an HTTPS proxy; it defaults to `http://127.0.0.1:<port>`, and
-  install refuses an origin `serve` would refuse. These options apply to install only: the other
+  build needs the restore in [Storage](../design/assistant-api.md#storage). `--origin` is a public origin
+  when served behind an HTTPS proxy, repeatable for several; with none, the plist records
+  `http://127.0.0.1:<port>`. `serve` always accepts `http://127.0.0.1:<port>` and
+  `http://localhost:<port>` besides those, and install refuses an origin `serve` would
+  refuse. The plist records each origin as its own `--origin`, so `status` and `upgrade`
+  show and keep every one; a plist with one origin from an earlier version upgrades
+  unchanged. These options apply to install only: the other
   commands read them from the installed plist. To change them, uninstall and install
   again.
 - **status** reports whether the service is installed, whether it starts at login, whether
@@ -58,7 +62,11 @@ cab-assistant service uninstall
   serve at once. When the new build has migrations, it snapshots the database before
   migrating it (see [Storage](../design/assistant-api.md#storage)). A successful upgrade
   deletes every other staged version. If one cannot be deleted, the upgrade still succeeds
-  and names it; the next upgrade or uninstall deletes it.
+  and names it; the next upgrade or uninstall deletes it. An upgrade refuses, before
+  stopping anything, a job whose origins this version refuses, such as
+  `https://localhost:<port>` from an earlier version, which shares its host with the
+  always-accepted `http://localhost:<port>`: the old version keeps running, and uninstalling
+  and installing again without that origin fixes it.
 - **uninstall** stops the service and removes the LaunchAgent and the staged versions. It
   keeps `assistant.sqlite`, `auth.json`, `config.json`, the push keys, `snapshots/` and
   `logs/`. If the service cannot be confirmed stopped, it removes nothing. With no service
@@ -73,7 +81,7 @@ In the data directory:
 
 | Path | Contents |
 |---|---|
-| `service/launchagent.plist` | The installed LaunchAgent: label, port, origin and the staged version it runs. |
+| `service/launchagent.plist` | The installed LaunchAgent: label, port, origins and the staged version it runs. |
 | `service/versions/<version>-<UTC time>/` | A staged copy: `node` and `package/`. |
 | `service/last-failure.txt` | The last failed upgrade, or an install whose job could not be confirmed stopped, shown by `status`; removed by the next success. |
 | `logs/service.out.log`, `logs/service.err.log` | The service's output. Never rotated or removed by cab. |
@@ -133,6 +141,10 @@ only to a version that has the `service` command.
    takes the place of Storage's step 6. It stages and starts the version npm installed,
    whichever direction that is, and writes the activation plist again. Then do Storage's
    step 7.
+
+A version that takes one `--origin` cannot read or serve a job installed with several
+origins or with an `http://localhost` origin. To go back to one, run `cab-assistant service
+uninstall` with the newer CLI first, then install with the older one.
 
 To go back to a version without the `service` command, run `cab-assistant service
 uninstall` first (it keeps the data), then install the old tarball, restore the snapshot

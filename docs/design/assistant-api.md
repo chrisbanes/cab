@@ -1281,7 +1281,7 @@ none; a credential whose apps list is empty asks without a source), answering `2
 `<data directory>/tokens/<credential id>.token`, the Claude Code command
 (`claude mcp add --scope user cab -- cab-assistant mcp --token-file <tokenFile> --url <origin>`)
 and the Codex `[mcp_servers.cab]` table with the same arguments, `<origin>` being the
-service's origin. cab writes neither the file nor the `tokens` directory: the page tells the
+origin the issuing request came through. cab writes neither the file nor the `tokens` directory: the page tells the
 operator to save the token there themselves, as a file only they can read (mode `600`). An issue is not keyed by `commandId`: when its outcome is unknown, the list shows
 whether it was made. `POST /credentials/{credentialId}/apps` sets the apps an active
 credential's asks may name, keeping its token; the next ask follows them, and setting them
@@ -1487,8 +1487,11 @@ non-`200` answer: the page then stays on polling until it is reloaded or signed 
 Every operation accepts one of two:
 
 - **Browser session.** The session cookie from signing in with the password set by
-  `cab-assistant password`. `POST` also requires the service's `Origin` and the
-  session's `x-csrf-token`.
+  `cab-assistant password`. The service accepts `http://127.0.0.1:PORT`,
+  `http://localhost:PORT` and each `--origin`; a request's `Host` picks its origin, and any
+  other `Host` is refused. Each origin has its own sessions: a cookie from one
+  authenticates nothing through another, and the cookie is `Secure` for an `https` origin.
+  `POST` also requires that origin as `Origin` and the session's `x-csrf-token`.
 - **Bearer credential.** `Authorization: Bearer` with a credential from
   `cab-assistant credential issue`: `GET` needs `read` scope and `POST` needs
   `read-write`. A `POST` checks the credential again after reading the body, just
