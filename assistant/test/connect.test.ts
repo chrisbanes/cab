@@ -253,6 +253,24 @@ test("an expired or revoked credential is replaced, and --rotate revokes a live 
   );
 });
 
+test("a replaced credential keeps the operator's delivery setting and allowed apps", async (t) => {
+  const it = await setup(t);
+  assert.equal(await connectClient("codex", it.options({ yes: true })), 0);
+  const file = tokenFile(it.dataDir, "codex");
+  const old = it.store.verify((await readFile(file, "utf8")).trim())!.id;
+  it.store.setApps(old, ["t3"]);
+  it.store.setDelivery(old, "muted");
+  assert.equal(
+    await connectClient("codex", it.options({ yes: true, rotate: true })),
+    0,
+  );
+  const renewed = it.store.verify((await readFile(file, "utf8")).trim())!.id;
+  const credential = it.store.list().find((c) => c.id === renewed);
+  assert.notEqual(renewed, old);
+  assert.equal(credential?.delivery, "muted");
+  assert.deepEqual(credential?.apps, ["t3"]);
+});
+
 test("a cab skill cab did not write is kept and reported, by connect and disconnect", async (t) => {
   const it = await setup(t);
   const theirs = join(it.home, ".codex", "skills", "cab", "SKILL.md");

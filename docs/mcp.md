@@ -28,7 +28,9 @@ kept, and never prints the token.
 1. **Credential.** A `read-write` credential named `Claude Code`, `Codex` or `Antigravity`
    in `<data dir>/tokens/<client>.token` (mode 0600, directory 0700), the same one
    [init](init.md#what-it-does) sets up. A live one is kept. A missing, expired or revoked
-   one is replaced and reported. `--rotate` issues a new one and revokes the old. A running
+   one is replaced and reported. `--rotate` issues a new one and revokes the old. A
+   replacement keeps the apps its asks may name and the delivery setting of the one it
+   replaces. A running
    agent's `cab-assistant mcp` read its token when it started: after a replacement,
    restart the agent or reconnect its cab MCP server.
 2. **MCP entry.** cab runs the agent's own command, without a shell:

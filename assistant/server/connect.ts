@@ -14,7 +14,7 @@ import { z } from "zod";
 import { writeAtomic } from "./config-file.js";
 import { CREDENTIAL_TOKEN_PATTERN } from "./contracts.js";
 import { CredentialStore } from "./credentials.js";
-import type { Database } from "./db.js";
+import { type Database, transaction } from "./db.js";
 import { resolveOnPath } from "./executable.js";
 import {
   clientExecutables,
@@ -401,13 +401,22 @@ async function issue(
   const name = mcpClients[client];
   // Before issuing, so a path that cannot hold the file leaves no credential behind.
   await mkdir(dirname(file), { recursive: true, mode: 0o700 });
-  const issued = await options.database((db) => {
-    const { credential, token } = new CredentialStore(db).issue({
-      name,
-      scope: "read-write",
-    });
-    return { id: credential.id, token };
-  });
+  const issued = await options.database((db) =>
+    transaction(db, () => {
+      const store = new CredentialStore(db);
+      // A replacement keeps the operator's settings for the one it replaces.
+      const old = held?.id
+        ? store.list().find((c) => c.id === held.id)
+        : undefined;
+      const { credential, token } = store.issue({
+        name,
+        scope: "read-write",
+        apps: old?.apps ?? [],
+      });
+      if (old) store.setDelivery(credential.id, old.delivery);
+      return { id: credential.id, token };
+    }),
+  );
   try {
     // A missing file is never clobbered: one that appears meanwhile is not cab's to replace.
     await writeAtomic(file, `${issued.token}\n`, held !== undefined);
