@@ -1292,8 +1292,8 @@ again reverses it. A revoked or expired credential is `409 conflict`, an unknown
 credential (a repeat answers it unchanged); an unknown id is `404 not-found`. There is no
 undo: recovery is issuing a replacement. The list also carries `hostConnections`:
 `[{client, credentialId}]`, one for each of `claude`, `codex` and `antigravity` whose token
-file `<data directory>/tokens/<client>.token` on cab's host holds a token, by that token's
-credential id.
+file `<data directory>/tokens/<client>.token` on cab's host holds the token of a credential
+cab knows, by that credential's id.
 
 **Host connections.** `POST /host-connections/connect` and `POST /host-connections/disconnect`
 run `cab-assistant connect <client> --yes` or `cab-assistant disconnect <client>`'s steps
@@ -1302,7 +1302,9 @@ service's user, for the data directory it serves; the entry connect adds points 
 service's loopback origin, `http://127.0.0.1:<port>`. The body is `{client}`, one of `claude`,
 `codex` or `antigravity`, and nothing else; any other body is `400 invalid-input`, and the
 client is the only part of the request that reaches a command line. The page confirms first;
-the routes ask nothing more. One host connection runs at a time. The answer lists each
+the routes ask nothing more. One host connection runs at a time, and one queued behind another
+checks the session again when it starts: a session that ended meanwhile gets
+`401 unauthenticated` and changes nothing. The answer lists each
 `steps` line the command line would print, never a token, with `outcome`: `done`, `failed`
 (a step failed, as its line says; disconnect still runs the steps after it), or `not-found`
 when the client's executable is not on the service's `PATH`: nothing changed, and `command`

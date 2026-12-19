@@ -1,16 +1,29 @@
 import assert from "node:assert/strict";
-import { access, mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import {
+  access,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { type TestContext, test } from "node:test";
-import { tokenFile } from "../server/connect.js";
+import { type ClientOptions, tokenFile } from "../server/connect.js";
 import {
   apiErrorSchema,
   assistantCredentialListResponseSchema,
   assistantHostConnectionResponseSchema,
 } from "../server/contracts.js";
 import type { McpClient } from "../server/mcp-setup.js";
-import { createFixture, fakeMcpClients, sessionClient } from "./fixtures.js";
+import {
+  createFixture,
+  fakeMcpClients,
+  sessionClient,
+  until,
+} from "./fixtures.js";
 
 const api = "/api/assistant/v1";
 const skill = await readFile(
@@ -25,8 +38,17 @@ const skillFile: Record<McpClient, string> = {
 
 const read = (file: string) => readFile(file, "utf8").catch(() => undefined);
 
-/** A served fixture whose host runs fake clients in a throwaway HOME; `missing` are off PATH. */
-async function setup(t: TestContext, missing: readonly string[] = []) {
+/**
+ * A served fixture whose host runs fake clients in a throwaway HOME; `missing` are off PATH,
+ * and `run`, when given, answers in place of the fakes.
+ */
+async function setup(
+  t: TestContext,
+  {
+    missing = [],
+    run,
+  }: { missing?: readonly string[]; run?: ClientOptions["run"] } = {},
+) {
   const temp = async (prefix: string) => {
     const dir = await mkdtemp(join(tmpdir(), prefix));
     t.after(() => rm(dir, { recursive: true, force: true }));
@@ -42,6 +64,7 @@ async function setup(t: TestContext, missing: readonly string[] = []) {
       await access(join(bin, name));
       return join(bin, name);
     },
+    run,
   });
   const web = await f.startWeb();
   const client = await sessionClient(web);
@@ -147,67 +170,76 @@ test("the host routes refuse bearer credentials and requests without a valid ses
     name: "Agent",
     scope: "read-write",
   });
-  const url = `${s.web.origin}${api}/host-connections/connect`;
   const body = JSON.stringify({ client: "claude" });
   const json = { "content-type": "application/json" };
-  const refused = async (
-    headers: Record<string, string>,
-    status: number,
-    code: string,
-  ) => {
-    const response = await fetch(url, { method: "POST", headers, body });
-    assert.equal(response.status, status, JSON.stringify(headers));
-    assert.equal(apiErrorSchema.parse(await response.json()).error.code, code);
-  };
-  await refused(
-    { ...json, authorization: `Bearer ${token}` },
-    403,
-    "forbidden",
-  );
-  // A bearer credential beside the session is still a bearer request.
-  await refused(
-    {
-      ...json,
-      authorization: `Bearer ${token}`,
-      cookie: s.client.cookie,
-      origin: s.web.origin,
-      "x-csrf-token": s.client.csrf,
-    },
-    403,
-    "forbidden",
-  );
-  await refused(
-    { ...json, origin: s.web.origin, "x-csrf-token": s.client.csrf },
-    401,
-    "unauthenticated",
-  );
-  await refused(
-    { ...json, cookie: s.client.cookie, origin: s.web.origin },
-    403,
-    "forbidden",
-  );
-  await refused(
-    {
-      ...json,
-      cookie: s.client.cookie,
-      origin: s.web.origin,
-      "x-csrf-token": "x".repeat(43),
-    },
-    403,
-    "forbidden",
-  );
-  await refused(
-    { ...json, cookie: s.client.cookie, "x-csrf-token": s.client.csrf },
-    403,
-    "forbidden",
-  );
+  for (const action of ["connect", "disconnect"]) {
+    const url = `${s.web.origin}${api}/host-connections/${action}`;
+    const refused = async (
+      headers: Record<string, string>,
+      status: number,
+      code: string,
+    ) => {
+      const response = await fetch(url, { method: "POST", headers, body });
+      assert.equal(
+        response.status,
+        status,
+        `${action} ${JSON.stringify(headers)}`,
+      );
+      assert.equal(
+        apiErrorSchema.parse(await response.json()).error.code,
+        code,
+      );
+    };
+    await refused(
+      { ...json, authorization: `Bearer ${token}` },
+      403,
+      "forbidden",
+    );
+    // A bearer credential beside the session is still a bearer request.
+    await refused(
+      {
+        ...json,
+        authorization: `Bearer ${token}`,
+        cookie: s.client.cookie,
+        origin: s.web.origin,
+        "x-csrf-token": s.client.csrf,
+      },
+      403,
+      "forbidden",
+    );
+    await refused(
+      { ...json, origin: s.web.origin, "x-csrf-token": s.client.csrf },
+      401,
+      "unauthenticated",
+    );
+    await refused(
+      { ...json, cookie: s.client.cookie, origin: s.web.origin },
+      403,
+      "forbidden",
+    );
+    await refused(
+      {
+        ...json,
+        cookie: s.client.cookie,
+        origin: s.web.origin,
+        "x-csrf-token": "x".repeat(43),
+      },
+      403,
+      "forbidden",
+    );
+    await refused(
+      { ...json, cookie: s.client.cookie, "x-csrf-token": s.client.csrf },
+      403,
+      "forbidden",
+    );
+  }
   assert.deepEqual(await s.calls(), []);
   assert.equal(s.f.service.credentials.list().length, 1);
   assert.equal(await read(tokenFile(s.f.dataDir, "claude")), undefined);
 });
 
 test("an agent whose executable cab can't find gets the command to run, and nothing changes", async (t) => {
-  const s = await setup(t, ["agy"]);
+  const s = await setup(t, { missing: ["agy"] });
   const connect = await s.post("connect", { client: "antigravity" });
   assert.equal(connect.outcome, "not-found");
   assert.equal(connect.command, "cab-assistant connect antigravity");
@@ -219,4 +251,65 @@ test("an agent whose executable cab can't find gets the command to run, and noth
   assert.deepEqual(s.f.service.credentials.list(), []);
   assert.equal(await read(tokenFile(s.f.dataDir, "antigravity")), undefined);
   assert.equal(await read(join(s.home, skillFile.antigravity)), undefined);
+});
+
+test("a host connection queued behind another runs nothing once the session has ended", async (t) => {
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const calls: string[] = [];
+  const s = await setup(t, {
+    // The first call waits until released, so the second request queues behind it.
+    run: async (_file, args) => {
+      calls.push(args.join(" "));
+      if (calls.length === 1) await held;
+      return args[1] === "get"
+        ? { status: 1, stdout: "", stderr: 'No MCP server named "cab".' }
+        : { status: 0, stdout: "", stderr: "" };
+    },
+  });
+  let entered = 0;
+  const hostConnection = s.f.service.hostConnection.bind(s.f.service);
+  s.f.service.hostConnection = (...args) => {
+    entered++;
+    return hostConnection(...args);
+  };
+  const first = s.client.post(`${api}/host-connections/connect`, {
+    client: "claude",
+  });
+  await until(() => calls.length === 1);
+  const second = s.client.post(`${api}/host-connections/disconnect`, {
+    client: "claude",
+  });
+  // The second passed its first check and waits behind the first.
+  await until(() => entered === 2);
+  const logout = await s.client.post("/api/logout", {});
+  assert.equal(logout.status, 200);
+  release();
+  await first;
+  const refused = await second;
+  assert.equal(refused.status, 401);
+  assert.equal(
+    apiErrorSchema.parse(await refused.json()).error.code,
+    "unauthenticated",
+  );
+  // Only the first connect ran: its read and add, and no disconnect's remove.
+  assert.deepEqual(calls, [
+    "mcp get cab",
+    `mcp add --scope user cab -- cab-assistant mcp --token-file ${tokenFile(s.f.dataDir, "claude")} --url ${s.web.origin}`,
+  ]);
+  assert.equal(s.f.service.credentials.list()[0]?.state, "active");
+});
+
+test("a token file with no known credential connects nothing", async (t) => {
+  const s = await setup(t);
+  const file = tokenFile(s.f.dataDir, "codex");
+  await mkdir(dirname(file), { recursive: true });
+  await writeFile(
+    file,
+    `ens_${"0".repeat(8)}-0000-4000-8000-${"0".repeat(12)}_${"a".repeat(43)}\n`,
+  );
+  await writeFile(tokenFile(s.f.dataDir, "claude"), "not a token\n");
+  assert.deepEqual((await s.listed()).hostConnections, []);
 });

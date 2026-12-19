@@ -1,3 +1,4 @@
+import { CircleDashed } from "lucide-react";
 import {
   type FormEvent,
   useCallback,
@@ -330,12 +331,15 @@ function ConnectedAgents({
     `${session.csrfToken}:credentials`,
     loader,
   );
-  const [issued, setIssued] = useState<AssistantCredentialIssued | null>(null);
-  const [remote, setRemote] = useState<{
-    client: McpClient;
-    issued: AssistantCredentialIssued;
-  } | null>(null);
-  const [outcome, setOutcome] = useState<Outcome | null>(null);
+  /** What shows in place of the forms until Done: one at a time. */
+  const [panel, setPanel] = useState<
+    | { kind: "issued"; issued: AssistantCredentialIssued }
+    | { kind: "remote"; client: McpClient; issued: AssistantCredentialIssued }
+    | { kind: "outcome"; outcome: Outcome }
+    | null
+  >(null);
+  const setOutcome = (outcome: Outcome) =>
+    setPanel({ kind: "outcome", outcome });
   const [pending, setPending] = useState<Pending | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -413,16 +417,19 @@ function ConnectedAgents({
         reach it through cab-assistant mcp. Read only can look; read and write
         can also ask decisions and start threads.
       </p>
-      {issued ? (
-        <IssuedToken issued={issued} onDone={() => setIssued(null)} />
-      ) : remote ? (
+      {panel?.kind === "issued" ? (
+        <IssuedToken issued={panel.issued} onDone={() => setPanel(null)} />
+      ) : panel?.kind === "remote" ? (
         <RemoteToken
-          agent={remote.client}
-          issued={remote.issued}
-          onDone={() => setRemote(null)}
+          agent={panel.client}
+          issued={panel.issued}
+          onDone={() => setPanel(null)}
         />
-      ) : outcome ? (
-        <ConnectionOutcome outcome={outcome} onDone={() => setOutcome(null)} />
+      ) : panel?.kind === "outcome" ? (
+        <ConnectionOutcome
+          outcome={panel.outcome}
+          onDone={() => setPanel(null)}
+        />
       ) : (
         <>
           <ConnectForm
@@ -433,15 +440,15 @@ function ConnectedAgents({
               opener.current = button;
               setPending({ kind: "host", action: "connect", client: agent });
             }}
-            onIssued={(agent, credential) =>
-              setRemote({ client: agent, issued: credential })
+            onIssued={(agent, issued) =>
+              setPanel({ kind: "remote", client: agent, issued })
             }
             onSettled={() => void refresh()}
           />
           <IssueForm
             client={client}
             session={session}
-            onIssued={setIssued}
+            onIssued={(issued) => setPanel({ kind: "issued", issued })}
             // After any outcome: one whose response was lost may still have issued a credential.
             onSettled={() => void refresh()}
           />
@@ -482,7 +489,15 @@ function ConnectedAgents({
               <li key={credential.id} className="settings-credential">
                 <p className="body">{credential.name}</p>
                 <p className="metadata watch-meta">
-                  <StatusBadge tone={status.tone}>{status.label}</StatusBadge>
+                  <StatusBadge
+                    tone={status.tone}
+                    // Neutral has no symbol: a dashed circle marks a credential not yet used.
+                    icon={
+                      status.label === "Never used" ? CircleDashed : undefined
+                    }
+                  >
+                    {status.label}
+                  </StatusBadge>
                   {connection && (
                     <span>
                       {connection.where === "host"
@@ -515,41 +530,55 @@ function ConnectedAgents({
                     onSaved={refresh}
                   />
                 )}
-                {(credential.state === "active" ||
-                  connection?.where === "host") && (
+                {(credential.state === "active" || connection) && (
                   <div className="decision-actions">
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      disabled={busy}
-                      aria-label={
-                        connection?.where === "host"
-                          ? `Disconnect ${credential.name} on this machine`
-                          : connection
-                            ? `Disconnect ${credential.name}`
-                            : `Revoke ${credential.name}`
-                      }
-                      onClick={(event) => {
-                        opener.current = event.currentTarget;
-                        setPending(
-                          connection?.where === "host"
-                            ? {
-                                kind: "host",
-                                action: "disconnect",
-                                client: connection.client,
-                              }
-                            : connection
+                    {connection && (
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        disabled={busy}
+                        aria-label={
+                          connection.where === "host"
+                            ? `Disconnect ${credential.name} on this machine`
+                            : `Disconnect ${credential.name}`
+                        }
+                        onClick={(event) => {
+                          opener.current = event.currentTarget;
+                          setPending(
+                            connection.where === "host"
                               ? {
+                                  kind: "host",
+                                  action: "disconnect",
+                                  client: connection.client,
+                                }
+                              : {
                                   kind: "remote",
                                   credential,
                                   client: connection.client,
-                                }
-                              : { kind: "revoke", credential },
-                        );
-                      }}
-                    >
-                      {connection ? "Disconnect" : "Revoke"}
-                    </Button>
+                                },
+                          );
+                        }}
+                      >
+                        Disconnect
+                      </Button>
+                    )}
+                    {credential.state === "active" &&
+                      // Disconnecting a remote one revokes it; a host one can be revoked even
+                      // when cab can't run its agent to disconnect it.
+                      connection?.where !== "remote" && (
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          disabled={busy}
+                          aria-label={`Revoke ${credential.name}`}
+                          onClick={(event) => {
+                            opener.current = event.currentTarget;
+                            setPending({ kind: "revoke", credential });
+                          }}
+                        >
+                          Revoke
+                        </Button>
+                      )}
                   </div>
                 )}
               </li>
@@ -746,7 +775,8 @@ function ConnectionOutcome({
   onDone: () => void;
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
-  useEffect(() => heading.current?.focus(), []);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: each new outcome takes focus, so its result is read out.
+  useEffect(() => heading.current?.focus(), [outcome]);
   const command =
     outcome.kind === "remote"
       ? `cab-assistant disconnect ${outcome.client}`
@@ -1011,7 +1041,11 @@ function IssueForm({
         </Alert>
       )}
       <div className="decision-actions">
-        <Button type="submit" disabled={busy || !name.trim()}>
+        <Button
+          type="submit"
+          variant="secondary"
+          disabled={busy || !name.trim()}
+        >
           Issue credential
         </Button>
       </div>

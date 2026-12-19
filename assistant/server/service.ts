@@ -367,7 +367,10 @@ export class AssistantService {
     };
   }
 
-  /** The agents connected on this host: the credential id in each one's token file. */
+  /**
+   * The agents connected on this host: each token file's credential, when cab knows it. A token
+   * file that is missing, or holds no known credential, connects nothing.
+   */
   async hostConnections(): Promise<
     { client: McpClient; credentialId: string }[]
   > {
@@ -377,21 +380,28 @@ export class AssistantService {
         const text = await readFile(
           tokenFile(this.options.dataDir, client),
           "utf8",
-        ).catch(() => "");
-        const credentialId = CREDENTIAL_TOKEN_PATTERN.exec(
-          text.split(/\r?\n/)[0]!,
-        )?.[1];
-        return credentialId ? [{ client, credentialId }] : [];
+        ).catch((error: NodeJS.ErrnoException) =>
+          error.code === "ENOENT" || error.code === "ENOTDIR"
+            ? ""
+            : Promise.reject(error),
+        );
+        const id = CREDENTIAL_TOKEN_PATTERN.exec(text.split(/\r?\n/)[0]!)?.[1];
+        return { client, credentialId: id };
       }),
     );
-    return held.flat();
+    const known = new Set(this.credentials.list().map((c) => c.id));
+    return held.filter(
+      (c): c is { client: McpClient; credentialId: string } =>
+        c.credentialId !== undefined && known.has(c.credentialId),
+    );
   }
 
   /**
    * Runs `cab-assistant connect` or `disconnect`'s steps for a coding agent on this host, as the
    * service's user and without asking: the operator confirmed in the browser. The request names
    * the client only, and the MCP entry points it at `url`. An agent whose executable is not on
-   * PATH changes nothing and gets the command to run instead.
+   * PATH changes nothing and gets the command to run instead. `authorized` is checked again when
+   * the queued work starts, so a session that ended while it waited changes nothing.
    */
   async hostConnection(
     action: "connect" | "disconnect",
@@ -402,6 +412,7 @@ export class AssistantService {
     const { client } = assistantHostConnectionRequestSchema.parse(input);
     authorized();
     const work = this.hostWork.then(async () => {
+      authorized();
       const steps: string[] = [];
       const options: ClientOptions = {
         dataDir: this.options.dataDir,
@@ -411,13 +422,10 @@ export class AssistantService {
         },
         ...this.options.clients,
       };
-      const found = await (options.resolve ?? resolveOnPath)(
+      const exe = await (options.resolve ?? resolveOnPath)(
         clientExecutables[client],
-      ).then(
-        () => true,
-        () => false,
-      );
-      if (!found)
+      ).catch(() => undefined);
+      if (!exe)
         return {
           outcome: "not-found" as const,
           steps: [
@@ -425,6 +433,8 @@ export class AssistantService {
           ],
           command: `cab-assistant ${action} ${client}`,
         };
+      // Resolved once: connect and disconnect run the executable found here.
+      options.resolve = async () => exe;
       let code: number;
       try {
         code =

@@ -107,7 +107,8 @@ test("a credential is a host connection by its token file, a remote one by its a
   const connection = (
     credential: { id: string; name: string },
     state: AssistantCredential["state"] = "active",
-  ) => credentialConnection({ ...credential, state }, hosted);
+    scope: AssistantCredential["scope"] = "read-write",
+  ) => credentialConnection({ ...credential, state, scope }, hosted);
   // A host connection stays one until disconnected, so an expired one can still be removed.
   assert.deepEqual(connection({ id, name: "anything" }, "expired"), {
     client: "codex",
@@ -119,6 +120,11 @@ test("a credential is a host connection by its token file, a remote one by its a
   });
   assert.equal(
     connection({ id: "other", name: "Antigravity" }, "revoked"),
+    undefined,
+  );
+  // Connect agent issues read-write: a read one named for an agent is not a connection.
+  assert.equal(
+    connection({ id: "other", name: "Antigravity" }, "active", "read"),
     undefined,
   );
   assert.equal(

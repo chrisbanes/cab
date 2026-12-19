@@ -378,6 +378,8 @@ export class AssistantHttp {
     private readonly streams: ChangeStreams,
     /** Every origin served: the listed ones, then `http://127.0.0.1:PORT` and `http://localhost:PORT`. */
     readonly origins: readonly string[],
+    /** `http://127.0.0.1:PORT` on the port listened on: where an agent on this host reaches cab. */
+    private readonly loopback: string,
   ) {
     this.originByHost = new Map(
       origins.map((origin) => [new URL(origin).host, origin]),
@@ -438,6 +440,7 @@ export class AssistantHttp {
         auth,
         new ChangeStreams(() => service.changeKey()),
         origins,
+        `http://127.0.0.1:${address.port}`,
       );
       return http;
     } catch (error) {
@@ -749,8 +752,7 @@ export class AssistantHttp {
         body: await service.hostConnection(
           path === HOST_CONNECT ? "connect" : "disconnect",
           body,
-          // The agent runs on this host, so it reaches cab on the loopback origin.
-          this.origins.find((o) => new URL(o).hostname === "127.0.0.1")!,
+          this.loopback,
           authorized,
         ),
       };

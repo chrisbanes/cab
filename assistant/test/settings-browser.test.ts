@@ -69,6 +69,8 @@ test("Connect agent sets up an agent on this machine only after confirming, and 
   await agents.getByRole("button", { name: "Done" }).click();
   const hosted = rows.filter({ hasText: "On this machine" });
   await hosted.getByText("Never used", { exact: true }).waitFor();
+  // Revoke stays beside Disconnect, for when cab can't run the agent to disconnect it.
+  await hosted.getByRole("button", { name: "Revoke Codex" }).waitFor();
 
   await hosted
     .getByRole("button", { name: "Disconnect Codex on this machine" })

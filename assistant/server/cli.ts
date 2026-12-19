@@ -351,6 +351,8 @@ async function main(argv: string[]): Promise<number> {
       }
       return await connectClient(client as McpClient, {
         ...options,
+        // A given token needs no database: none is opened, or made.
+        database: token === undefined ? options.database : undefined,
         url,
         print: values.print,
         yes: values.yes,

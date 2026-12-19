@@ -28,16 +28,17 @@ export function credentialState(
 
 /**
  * The agent a credential connects, if any: `host` when its token file is cab's own for that
- * agent, else `remote` when it is active and named for the agent, as Connect agent names one
- * for another machine.
+ * agent, else `remote` when it is active, read-write and named for the agent, as Connect agent
+ * issues one for another machine.
  */
 export function credentialConnection(
-  credential: Pick<AssistantCredential, "id" | "name" | "state">,
+  credential: Pick<AssistantCredential, "id" | "name" | "state" | "scope">,
   hostConnections: readonly { client: McpClient; credentialId: string }[],
 ): { client: McpClient; where: "host" | "remote" } | undefined {
   const host = hostConnections.find((c) => c.credentialId === credential.id);
   if (host) return { client: host.client, where: "host" };
-  if (credential.state !== "active") return undefined;
+  if (credential.state !== "active" || credential.scope !== "read-write")
+    return undefined;
   const named = (Object.keys(mcpClients) as McpClient[]).find(
     (client) => mcpClients[client] === credential.name,
   );

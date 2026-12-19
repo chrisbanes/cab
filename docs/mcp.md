@@ -107,8 +107,11 @@ and where it runs:
 Each credential shows its state from the credential alone, since cab cannot see an
 agent's config: Connected (live and used, with when it was last used), Never used, Expired
 or Revoked. **Disconnect** on a connection on this machine confirms, then runs
-`disconnect`'s steps there; on another machine's connection it revokes the credential
-after a confirmation and shows `cab-assistant disconnect <client>` to run on that machine.
+`disconnect`'s steps there; when the agent's executable is not on the service's `PATH`, it
+changes nothing and shows the command, and **Revoke** beside it still revokes the
+credential. On another machine's connection, a `read-write` credential named for the agent,
+Disconnect revokes the credential after a confirmation and shows
+`cab-assistant disconnect <client>` to run on that machine.
 
 The host routes, `POST /api/assistant/v1/host-connections/connect` and `…/disconnect`,
 serve a signed-in browser session with its CSRF token only, like every Settings change;
