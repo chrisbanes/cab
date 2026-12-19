@@ -133,11 +133,17 @@ async function init(
 async function accepts(dataDir: string, candidate: string) {
   const auth = await PasswordAuth.open({
     authFile: join(dataDir, "auth.json"),
-    origin: "http://127.0.0.1:8788",
+    origins: ["http://127.0.0.1:8788"],
   });
   try {
-    const session = auth.createAnonymousSession();
-    return (await auth.authenticate(session.id, candidate)) !== undefined;
+    const session = auth.createAnonymousSession("http://127.0.0.1:8788");
+    return (
+      (await auth.authenticate(
+        session.id,
+        candidate,
+        "http://127.0.0.1:8788",
+      )) !== undefined
+    );
   } finally {
     auth.close();
   }
@@ -266,7 +272,7 @@ test("init with tailscale signed in prints the serve command, URL and QR code", 
   );
   assert.match(
     run.stdout,
-    /Sign in at https:\/\/box\.tail1234\.ts\.net once the tailscale serve command above is running; http:\/\/127\.0\.0\.1:9001 is refused/,
+    /Sign in at https:\/\/box\.tail1234\.ts\.net once the tailscale serve command above is running\.$/m,
   );
 });
 
@@ -510,7 +516,7 @@ test("an installed macOS service is reported and its own address is the sign-in 
       cli: "/opt/cab/cli.js",
       dataDir,
       port: 9100,
-      origin: "https://other.example.net",
+      origins: ["https://other.example.net"],
       path: "/usr/bin",
       stdout: "/tmp/out.log",
       stderr: "/tmp/err.log",
@@ -527,10 +533,7 @@ test("an installed macOS service is reported and its own address is the sign-in 
   assert.match(run.stdout, /Service already installed/);
   assert.ok(!/Run it yourself|install failed/.test(run.stdout));
   // Tailscale would suggest box.tail1234.ts.net; the installed job runs under another origin.
-  assert.match(
-    run.stdout,
-    /^Sign in at https:\/\/other\.example\.net; http:\/\/127\.0\.0\.1:9100 is refused under this origin\.$/m,
-  );
+  assert.match(run.stdout, /^Sign in at https:\/\/other\.example\.net\.$/m);
   assert.match(
     run.stdout,
     /^Phone URL: https:\/\/other\.example\.net, the installed service's address\.$/m,
@@ -565,7 +568,7 @@ test("init --sample with an installed service points to that service's address",
       cli: "/opt/cab/cli.js",
       dataDir: fixture.dataDir,
       port: Number(new URL(web.origin).port),
-      origin: "https://other.example.net",
+      origins: ["https://other.example.net"],
       path: "/usr/bin",
       stdout: "/tmp/out.log",
       stderr: "/tmp/err.log",
@@ -702,6 +705,29 @@ test("a loopback --origin is not called refused", async (t) => {
   assert.equal(run.code, 0, run.stderr);
   assert.match(run.stdout, /^Sign in at http:\/\/127\.0\.0\.1:9002\.$/m);
 });
+
+test("init passes every --origin to serve and signs in at the https one, without asking Tailscale", async (t) => {
+  const path = await fakes(t, { claude: "in", tailscale: "in" });
+  const run = await init(t, {
+    path,
+    args: [
+      "--port",
+      "9003",
+      "--origin",
+      "http://localhost:9003",
+      "--origin",
+      "https://a.example.net",
+    ],
+  });
+  assert.equal(run.code, 0, run.stderr);
+  assert.match(
+    run.stdout,
+    /cab-assistant serve --port 9003 --origin http:\/\/localhost:9003 --origin https:\/\/a\.example\.net/,
+  );
+  assert.match(run.stdout, /^Phone URL: https:\/\/a\.example\.net$/m);
+  assert.match(run.stdout, /^Sign in at https:\/\/a\.example\.net\.$/m);
+  assert.ok(!run.stdout.includes("box.tail1234"));
+});
 test("the service offer is skipped on unsupported platforms", async (t) => {
   const path = await fakes(t, { claude: "in" });
   const dataDir = join(await temp(t), "data");
@@ -744,7 +770,7 @@ test("init on Linux offers the service and reports an installed unit's address",
       cli: "/opt/cab/cli.js",
       dataDir,
       port: 9100,
-      origin: "https://other.example.net",
+      origins: ["https://other.example.net"],
       path: "/usr/bin",
       stdout: "/tmp/out.log",
       stderr: "/tmp/err.log",
@@ -1172,7 +1198,7 @@ test("the client setup names an installed service's port", async (t) => {
       cli: "/opt/cab/cli.js",
       dataDir,
       port: 9100,
-      origin: "https://other.example.net",
+      origins: ["https://other.example.net"],
       path: "/usr/bin",
       stdout: "/tmp/out.log",
       stderr: "/tmp/err.log",

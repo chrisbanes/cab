@@ -142,8 +142,7 @@ function fakeSystemd(t: TestContext, unitDir: string) {
             job.dataDir,
             "--port",
             String(job.port),
-            "--origin",
-            job.origin,
+            ...job.origins.flatMap((origin) => ["--origin", origin]),
           ],
           { stdio: ["ignore", out, err], env: { PATH: job.path } },
         );
@@ -230,7 +229,7 @@ const job = {
   cli: "/opt/cab/versions/1.0.0-x/package/dist/assistant/server/cli.js",
   dataDir: '/home/a b/50% "$HOME" \\data',
   port: 8788,
-  origin: "https://box.example.net",
+  origins: ["https://box.example.net"],
   path: '/usr/bin:/home/a b/$bin:/50%"x"',
   stdout: "/home/ab/logs/service.out.log",
   stderr: "/home/ab/logs/service.err.log",
@@ -265,13 +264,76 @@ test("the unit quotes every argument, escapes specifiers and variables, and read
   assert.deepEqual(parseSystemdUnit(text), job);
 
   assert.throws(
-    () => systemdUnit({ ...job, origin: "https://x\n[Service]" }),
+    () => systemdUnit({ ...job, origins: ["https://x\n[Service]"] }),
     /control character/,
   );
   assert.throws(
     () => systemdUnit({ ...job, stderr: "/home/a b/err.log" }),
     /path with whitespace/,
   );
+});
+
+/** A unit as the one-origin version wrote it: nine arguments, `--origin` last. */
+const oneOriginUnit = `[Unit]
+Description=cab-assistant (/home/a/data)
+
+[Service]
+Type=simple
+SyslogIdentifier=cab-assistant
+ExecStart="/home/a/data/service/versions/1.0.0-x/node" "/home/a/data/service/versions/1.0.0-x/package/dist/assistant/server/cli.js" "serve" "--data-dir" "/home/a/data" "--port" "8788" "--origin" "https://box.example.net"
+Environment="PATH=/usr/bin:/bin"
+Restart=on-failure
+StandardOutput=append:/home/a/data/logs/service.out.log
+StandardError=append:/home/a/data/logs/service.err.log
+
+[Install]
+WantedBy=default.target
+`;
+
+test("a one-origin unit reads back and renders unchanged, and several origins round-trip", () => {
+  const read = parseSystemdUnit(oneOriginUnit);
+  assert.deepEqual(read.origins, ["https://box.example.net"]);
+  assert.equal(systemdUnit(read), oneOriginUnit);
+  const two = {
+    ...job,
+    origins: ["https://a.example.net", "https://b.example.net"],
+  };
+  assert.deepEqual(parseSystemdUnit(systemdUnit(two)), two);
+  assert.throws(
+    () => parseSystemdUnit(oneOriginUnit.replace('"--origin"', '"--port"')),
+    /does not run/,
+  );
+});
+
+test("a Linux service keeps every origin through upgrade, and a one-origin service upgrades unchanged", async (t) => {
+  for (const origins of [
+    undefined,
+    ["https://a.example.net", "https://b.example.net"],
+  ]) {
+    const s = await setup(t);
+    s.lines.length = 0;
+    assert.equal(await s.run("install", { label, port: s.port, origins }), 0);
+    const shown = (origins ?? [`http://127.0.0.1:${s.port}`]).join(", ");
+    assert.match(s.lines.join("\n"), new RegExp(`serving ${shown}$`, "m"));
+    const before = await readFile(s.unitFile, "utf8");
+    assert.deepEqual(
+      parseSystemdUnit(before).origins,
+      origins ?? [`http://127.0.0.1:${s.port}`],
+    );
+    assert.match(await s.status(), new RegExp(`^URL: ${shown}$`, "m"));
+    const [oldVersion] = await readdir(s.versionsDir);
+    await writeBuild(s.packageRoot, "2.0.0");
+    s.lines.length = 0;
+    assert.equal(await s.run("upgrade"), 0);
+    assert.match(s.lines.join("\n"), new RegExp(`serving ${shown}$`, "m"));
+    const [newVersion] = await readdir(s.versionsDir);
+    assert.equal(
+      await readFile(s.unitFile, "utf8"),
+      before.replaceAll(oldVersion!, newVersion!),
+    );
+    assert.match(await s.status(), new RegExp(`^URL: ${shown}$`, "m"));
+    assert.equal(await s.run("uninstall"), 0);
+  }
 });
 
 test("systemd-analyze accepts the generated unit", async (t) => {

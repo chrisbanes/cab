@@ -1,12 +1,14 @@
 import { rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
-import type {
-  Call,
-  JobState,
-  LaunchJob,
-  ServiceManager,
-  Systemd,
+import {
+  parseServeOrigins,
+  serveArgs,
+  type Call,
+  type JobState,
+  type LaunchJob,
+  type ServiceManager,
+  type Systemd,
 } from "./service-install.js";
 
 export const defaultUnit = "cab-assistant";
@@ -57,17 +59,7 @@ function logPath(value: string): string {
 
 /** The `systemd --user` unit: `serve` with explicit paths, and PATH as its only environment. */
 export function systemdUnit(job: LaunchJob): string {
-  const args = [
-    job.node,
-    job.cli,
-    "serve",
-    "--data-dir",
-    job.dataDir,
-    "--port",
-    String(job.port),
-    "--origin",
-    job.origin,
-  ];
+  const args = [job.node, job.cli, ...serveArgs(job)];
   if (!UNIT.test(job.label)) throw new Error(`Invalid unit name ${job.label}`);
   return `[Unit]
 Description=cab-assistant (${plain(job.dataDir)})
@@ -98,7 +90,8 @@ export function parseSystemdUnit(text: string): LaunchJob {
       unquoted(match[1]!, dollar),
     );
   const args = words(value("ExecStart"), true);
-  if (args.length !== 9 || args[2] !== "serve")
+  const origins = parseServeOrigins(args);
+  if (!origins)
     throw new Error("The service unit does not run cab-assistant serve");
   const [environment] = words(value("Environment"), false);
   if (!environment?.startsWith("PATH="))
@@ -114,7 +107,7 @@ export function parseSystemdUnit(text: string): LaunchJob {
     cli: args[1]!,
     dataDir: args[4]!,
     port: Number(args[6]),
-    origin: args[8]!,
+    origins,
     path: environment.slice("PATH=".length),
     stdout: log("StandardOutput"),
     stderr: log("StandardError"),

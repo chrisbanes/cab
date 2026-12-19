@@ -52,17 +52,18 @@ const usage = `Usage: cab-assistant <command> [--data-dir DIR]
 
 Commands:
   init [--runtime claude|codex] [--model M] [--install-service] [--starter NAME] [--sample]
-       [--check-ins HH:MM,...|none] [--connect claude,codex] [--port N] [--origin URL]
+       [--check-ins HH:MM,...|none] [--connect claude,codex] [--port N] [--origin URL]...
                                     Set up the runtime, password, phone access and MCP clients
                                     (see docs/init.md)
-  serve [--port N] [--origin URL]   Serve the assistant on 127.0.0.1 (default port 8788)
+  serve [--port N] [--origin URL]...
+                                    Serve the assistant on 127.0.0.1 (default port 8788)
   password                          Set the sign-in password: a masked prompt, or stdin when piped
   credential issue --name NAME --scope read|read-write [--app t3|github|web]...
                                     --app: an app its asks may name with ask --from
   credential revoke --id ID
   watch import FILE [--active]      Add the watch FILE describes, paused unless --active
   watch export ID                   Print a watch as a watch file (see docs/watch-files.md)
-  service install [--port N] [--origin URL] [--label LABEL]
+  service install [--port N] [--origin URL]... [--label LABEL]
                                     Run serve as a macOS LaunchAgent or a Linux systemd user
                                     unit from a staged copy
   service status|upgrade|uninstall  Report it, move it to this package, or remove it
@@ -136,7 +137,7 @@ const parse = (argv: string[]) =>
     options: {
       "data-dir": { type: "string" },
       port: { type: "string" },
-      origin: { type: "string" },
+      origin: { type: "string", multiple: true },
       name: { type: "string" },
       scope: { type: "string" },
       app: { type: "string", multiple: true },
@@ -231,9 +232,9 @@ async function main(argv: string[]): Promise<number> {
     const connect = values.connect?.split(",").map((c) => c.trim());
     if (connect?.some((c) => !Object.hasOwn(mcpClients, c)))
       return usageError("--connect takes claude, codex or both: claude,codex");
-    if (values.origin !== undefined) {
+    for (const origin of values.origin ?? []) {
       try {
-        if (!canonicalLoopbackOrigin(values.origin)) throw new Error();
+        if (!canonicalLoopbackOrigin(origin)) throw new Error();
       } catch {
         return usageError(
           "--origin takes an https origin such as https://name.tailnet.ts.net",
@@ -243,7 +244,7 @@ async function main(argv: string[]): Promise<number> {
     return runInit({
       dataDir,
       port,
-      origin: values.origin,
+      origins: values.origin ?? [],
       runtime: values.runtime as "claude" | "codex" | undefined,
       model: values.model,
       installService: values["install-service"] === true,
@@ -341,7 +342,7 @@ async function main(argv: string[]): Promise<number> {
       dataDir,
       label: values.label,
       port: values.port === undefined ? undefined : Number(values.port),
-      origin: values.origin,
+      origins: values.origin ?? [],
     });
   }
   if (command === "ask") return ask(values, positionals.slice(1), tokens);
@@ -368,7 +369,7 @@ async function main(argv: string[]): Promise<number> {
     try {
       http = await AssistantHttp.start(service, {
         port: Number(values.port ?? 8788),
-        ...(values.origin ? { origin: values.origin } : {}),
+        origins: values.origin ?? [],
         webDir: fileURLToPath(new URL("../public", import.meta.url)),
       });
     } catch (error) {
@@ -382,7 +383,7 @@ async function main(argv: string[]): Promise<number> {
       await service.close();
       throw error;
     }
-    console.log(`cab-assistant serving ${http.origin}`);
+    console.log(`cab-assistant serving ${http.origins.join(", ")}`);
     await new Promise<void>((done) => {
       process.once("SIGINT", done);
       process.once("SIGTERM", done);

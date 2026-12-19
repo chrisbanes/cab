@@ -16,6 +16,7 @@ import { promisify } from "node:util";
 import { acquire } from "../server/service.js";
 import {
   type Launchctl,
+  launchAgentPlist,
   parseLaunchAgentPlist,
   serviceCommand,
   type ServiceCommandOptions,
@@ -92,8 +93,7 @@ function fakeLaunchctl(t: TestContext) {
             plist.dataDir,
             "--port",
             String(plist.port),
-            "--origin",
-            plist.origin,
+            ...plist.origins.flatMap((origin) => ["--origin", origin]),
           ],
           { stdio: ["ignore", out, err], env: { PATH: plist.path } },
         );
@@ -208,7 +208,7 @@ test("the plist runs serve with explicit absolute paths and PATH as its only env
   );
   assert.equal(job.dataDir, s.dataDir);
   assert.equal(job.port, s.port);
-  assert.equal(job.origin, `http://127.0.0.1:${s.port}`);
+  assert.deepEqual(job.origins, [`http://127.0.0.1:${s.port}`]);
   assert.equal(job.path, process.env.PATH);
   const environment =
     /<key>EnvironmentVariables<\/key>\s*<dict>([\s\S]*?)<\/dict>/.exec(
@@ -230,6 +230,97 @@ test("the plist runs serve with explicit absolute paths and PATH as its only env
       assert.ok(!call.join(" ").includes(secret));
   if (process.platform === "darwin")
     await promisify(execFile)("/usr/bin/plutil", ["-lint", s.plistFile]);
+});
+
+/** A plist as the one-origin version wrote it: nine arguments, `--origin` last. */
+const oneOriginPlist = `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>local.cab.assistant</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/Users/a/data/service/versions/1.0.0-x/node</string>
+    <string>/Users/a/data/service/versions/1.0.0-x/package/dist/assistant/server/cli.js</string>
+    <string>serve</string>
+    <string>--data-dir</string>
+    <string>/Users/a/data</string>
+    <string>--port</string>
+    <string>8788</string>
+    <string>--origin</string>
+    <string>https://box.example.net</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>/usr/bin:/bin</string>
+  </dict>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <dict>
+    <key>SuccessfulExit</key>
+    <false/>
+  </dict>
+  <key>ProcessType</key>
+  <string>Background</string>
+  <key>StandardOutPath</key>
+  <string>/Users/a/data/logs/service.out.log</string>
+  <key>StandardErrorPath</key>
+  <string>/Users/a/data/logs/service.err.log</string>
+</dict>
+</plist>
+`;
+
+test("a one-origin plist reads back and renders unchanged, and only --origin pairs may follow the port", () => {
+  const job = parseLaunchAgentPlist(oneOriginPlist);
+  assert.deepEqual(job.origins, ["https://box.example.net"]);
+  assert.equal(launchAgentPlist(job), oneOriginPlist);
+  const two = launchAgentPlist({
+    ...job,
+    origins: ["https://a.example.net", "https://b.example.net"],
+  });
+  assert.deepEqual(parseLaunchAgentPlist(two).origins, [
+    "https://a.example.net",
+    "https://b.example.net",
+  ]);
+  for (const odd of [
+    two.replace("<string>--origin</string>", "<string>--port</string>"),
+    two.replace("<string>https://b.example.net</string>\n", ""),
+  ])
+    assert.throws(() => parseLaunchAgentPlist(odd), /does not run/);
+});
+
+test("a service keeps every origin through upgrade, and a one-origin service upgrades unchanged", async (t) => {
+  for (const origins of [
+    undefined,
+    ["https://a.example.net", "https://b.example.net"],
+  ]) {
+    const s = await setup(t);
+    s.lines.length = 0;
+    assert.equal(await s.run("install", { label, port: s.port, origins }), 0);
+    const shown = (origins ?? [`http://127.0.0.1:${s.port}`]).join(", ");
+    assert.match(s.lines.join("\n"), new RegExp(`serving ${shown}$`, "m"));
+    const before = await readFile(s.plistFile, "utf8");
+    assert.deepEqual(
+      parseLaunchAgentPlist(before).origins,
+      origins ?? [`http://127.0.0.1:${s.port}`],
+    );
+    assert.match(await s.status(), new RegExp(`^URL: ${shown}$`, "m"));
+    const [oldVersion] = await readdir(s.versionsDir);
+    await writeBuild(s.packageRoot, "2.0.0");
+    s.lines.length = 0;
+    assert.equal(await s.run("upgrade"), 0);
+    assert.match(s.lines.join("\n"), new RegExp(`serving ${shown}$`, "m"));
+    const [newVersion] = await readdir(s.versionsDir);
+    assert.equal(
+      await readFile(s.plistFile, "utf8"),
+      before.replaceAll(oldVersion!, newVersion!),
+    );
+    assert.match(await s.status(), new RegExp(`^URL: ${shown}$`, "m"));
+    assert.equal(await s.run("uninstall"), 0);
+  }
 });
 
 test("staging refuses a checkout or a missing dependency, and the staged copy outlives its source", async (t) => {

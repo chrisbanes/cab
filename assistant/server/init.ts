@@ -46,8 +46,8 @@ export interface TtyInput extends Readable {
 export interface InitOptions {
   dataDir: string;
   port: number;
-  /** The public https origin, when the operator gave one. */
-  origin?: string | undefined;
+  /** The origins the operator gave, if any: `--origin`, repeated. */
+  origins?: readonly string[] | undefined;
   runtime?: RuntimeName | undefined;
   model?: string | undefined;
   installService: boolean;
@@ -601,13 +601,14 @@ async function init(
   const job = installedService?.job;
 
   // Phone access.
-  let origin = options.origin;
+  let origins = options.origins ?? [];
+  let origin = phoneOrigin(origins);
   let viaTailscale = false;
-  // An installed service only accepts its own address, so that is the one to open.
+  // An installed service only accepts its own addresses, so one of those is the one to open.
   if (installedService !== undefined)
     out(
       job
-        ? `Phone URL: ${job.origin}, the installed service's address.`
+        ? `Phone URL: ${phoneOrigin(job.origins)}, the installed service's address.`
         : "Phone URL: the address `cab-assistant service status` shows.",
     );
   else if (origin) out(`Phone URL: ${origin}`);
@@ -615,6 +616,7 @@ async function init(
     const name = await tailscaleName();
     if (name) {
       origin = `https://${name}`;
+      origins = [origin];
       viaTailscale = true;
       out("Tailscale is signed in. Give this machine a private HTTPS address:");
       out(`  tailscale serve --bg http://127.0.0.1:${port}`);
@@ -634,7 +636,7 @@ async function init(
   }
 
   // Service.
-  const serve = `cab-assistant serve${port === 8788 ? "" : ` --port ${port}`}${origin ? ` --origin ${origin}` : ""}`;
+  const serve = `cab-assistant serve${port === 8788 ? "" : ` --port ${port}`}${origins.map((value) => ` --origin ${value}`).join("")}`;
   let installed = false;
   if (!servicePlatforms.includes(platform)) {
     out(`Background service runs on macOS and Linux only. Run: ${serve}`);
@@ -655,7 +657,7 @@ async function init(
         (await serviceCommand("install", {
           dataDir,
           port,
-          origin,
+          origins,
           platform,
           print: out,
         })) === 0;
@@ -762,7 +764,10 @@ async function init(
 
   // Sample decision.
   // The address the service actually runs on: an installed service's own, never a recomputed one.
-  const signIn = installedService === undefined ? (origin ?? url) : job?.origin;
+  const signIn =
+    installedService === undefined
+      ? (origin ?? url)
+      : job && phoneOrigin(job.origins);
   if (await reachable(url)) {
     if (
       options.sample ||
@@ -790,9 +795,14 @@ async function init(
     out("Sign in at the address `cab-assistant service status` shows.");
   else
     out(
-      `Sign in at ${signIn}${viaTailscale && installedService === undefined ? " once the tailscale serve command above is running" : ""}${signIn === url ? "" : `; ${url} is refused under this origin`}.`,
+      `Sign in at ${signIn}${viaTailscale && installedService === undefined ? " once the tailscale serve command above is running" : ""}.`,
     );
   return failed ? 1 : 0;
+}
+
+/** The address to open on a phone: the first https origin, else the first one given. */
+function phoneOrigin(origins: readonly string[]): string | undefined {
+  return origins.find((value) => value.startsWith("https:")) ?? origins[0];
 }
 
 /** Gives `client` a read-write credential in its own token file, unless it has one, and prints its setup. */

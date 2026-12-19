@@ -52,7 +52,8 @@ export type Session = {
 
 export type PasswordAuthOptions = {
   authFile: string;
-  origin: string;
+  /** The origins a session may be created through. */
+  origins: readonly string[];
   now?: () => number;
   randomBytes?: RandomBytes;
   derivePassword?: (password: string) => Promise<Buffer>;
@@ -81,7 +82,10 @@ function safeEqual(left: string, right: string): boolean {
   return timingSafeEqual(sha256(left), sha256(right));
 }
 
-/** The parsed canonical loopback origin, or undefined when `value` is not one; throws if it is not a URL. */
+/**
+ * The parsed canonical origin cab accepts, `http://127.0.0.1`, `http://localhost` or any https
+ * origin, or undefined when `value` is not one; throws if it is not a URL.
+ */
 export function canonicalLoopbackOrigin(value: string): URL | undefined {
   const url = new URL(value);
   return url.origin !== value ||
@@ -91,7 +95,9 @@ export function canonicalLoopbackOrigin(value: string): URL | undefined {
     url.pathname !== "/" ||
     url.search ||
     url.hash ||
-    (url.protocol === "http:" && url.hostname !== "127.0.0.1")
+    (url.protocol === "http:" &&
+      url.hostname !== "127.0.0.1" &&
+      url.hostname !== "localhost")
     ? undefined
     : url;
 }
@@ -210,7 +216,7 @@ async function writePasswordRecord(
 }
 
 export class PasswordAuth {
-  readonly origin: string;
+  private readonly origins: ReadonlySet<string>;
 
   private readonly sessions = new Map<string, SessionRecord>();
   private readonly now: () => number;
@@ -229,7 +235,9 @@ export class PasswordAuth {
   private closed = false;
 
   private constructor(options: PasswordAuthOptions, record: PasswordRecord) {
-    this.origin = canonicalOrigin(options.origin).origin;
+    this.origins = new Set(
+      options.origins.map((origin) => canonicalOrigin(origin).origin),
+    );
     this.now = options.now ?? Date.now;
     this.randomBytes = options.randomBytes ?? nodeRandomBytes;
     this.idleTimeoutMs = options.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS;
@@ -290,7 +298,9 @@ export class PasswordAuth {
     try {
       if (!options || typeof options !== "object")
         throw invalidAuthConfiguration();
-      canonicalOrigin(options.origin);
+      if (!Array.isArray(options.origins) || options.origins.length === 0)
+        throw invalidAuthConfiguration();
+      options.origins.forEach(canonicalOrigin);
       if (!isAbsolute(options.authFile)) throw invalidAuthConfiguration();
       const owner = process.getuid?.();
       if (owner === undefined) throw invalidAuthConfiguration();
@@ -330,14 +340,14 @@ export class PasswordAuth {
     }
   }
 
-  createAnonymousSession(origin = this.origin): Session {
+  createAnonymousSession(origin: string): Session {
     return this.createSession(false, origin);
   }
 
   async authenticate(
     id: string,
     password: string,
-    origin = this.origin,
+    origin: string,
   ): Promise<Session | undefined> {
     if (this.closed || this.now() < this.lockedUntil) return undefined;
     const current = this.lookup(id, origin);
@@ -394,7 +404,7 @@ export class PasswordAuth {
     }
   }
 
-  getSession(id: string, origin = this.origin): Session | undefined {
+  getSession(id: string, origin: string): Session | undefined {
     const record = this.lookup(id, origin);
     if (!record) return undefined;
     record.lastUsedAt = this.now();
@@ -402,19 +412,19 @@ export class PasswordAuth {
   }
 
   /** The session, without refreshing its idle clock: for checks no operator action made. */
-  peekSession(id: string, origin = this.origin): Session | undefined {
+  peekSession(id: string, origin: string): Session | undefined {
     const record = this.lookup(id, origin);
     return record && this.view(record, id);
   }
 
-  validateCsrf(id: string, token: string, origin = this.origin): boolean {
+  validateCsrf(id: string, token: string, origin: string): boolean {
     const record = this.lookup(id, origin);
     return Boolean(
       record && typeof token === "string" && safeEqual(record.csrfToken, token),
     );
   }
 
-  logout(id: string, origin = this.origin): void {
+  logout(id: string, origin: string): void {
     if (this.lookup(id, origin)) this.deleteSession(id);
   }
 
@@ -426,7 +436,8 @@ export class PasswordAuth {
   }
 
   private createSession(authenticated: boolean, origin: string): Session {
-    if (this.closed) throw invalidAuthConfiguration();
+    if (this.closed || !this.origins.has(origin))
+      throw invalidAuthConfiguration();
     this.removeExpiredSessions();
     if (this.sessions.size >= MAX_SESSIONS) {
       const oldestAnonymous = [...this.sessions.values()]

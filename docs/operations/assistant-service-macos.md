@@ -31,7 +31,7 @@ cab-assistant service upgrade          # after npm i -g of the new tarball
 cab-assistant service uninstall
 ```
 
-- **install** `[--port N] [--origin URL] [--label LABEL]` stages the package, writes the
+- **install** `[--port N] [--origin URL]... [--label LABEL]` stages the package, writes the
   LaunchAgent, loads it and waits up to 60 seconds for `/api/session` to answer. It
   refuses, before staging anything, when no password is set (`serve` cannot start
   without one), a service is already installed for the data directory, the activation
@@ -44,9 +44,13 @@ cab-assistant service uninstall
   `service/last-failure.txt`, and `uninstall` cleans up. Undo removes the job, both
   plists and the staged copy, but not database changes: if the new build migrated the
   database before failing, its snapshot is in `snapshots/`, and going back to an older
-  build needs the restore in [Storage](../design/assistant-api.md#storage). `--origin` is the public origin
-  when served behind an HTTPS proxy; it defaults to `http://127.0.0.1:<port>`, and
-  install refuses an origin `serve` would refuse. These options apply to install only: the other
+  build needs the restore in [Storage](../design/assistant-api.md#storage). `--origin` is a public origin
+  when served behind an HTTPS proxy, repeatable for several; with none, the plist records
+  `http://127.0.0.1:<port>`. `serve` always accepts `http://127.0.0.1:<port>` and
+  `http://localhost:<port>` besides those, and install refuses an origin `serve` would
+  refuse. The plist records each origin as its own `--origin`, so `status` and `upgrade`
+  show and keep every one; a plist with one origin from an earlier version upgrades
+  unchanged. These options apply to install only: the other
   commands read them from the installed plist. To change them, uninstall and install
   again.
 - **status** reports whether the service is installed, whether it starts at login, whether
@@ -73,7 +77,7 @@ In the data directory:
 
 | Path | Contents |
 |---|---|
-| `service/launchagent.plist` | The installed LaunchAgent: label, port, origin and the staged version it runs. |
+| `service/launchagent.plist` | The installed LaunchAgent: label, port, origins and the staged version it runs. |
 | `service/versions/<version>-<UTC time>/` | A staged copy: `node` and `package/`. |
 | `service/last-failure.txt` | The last failed upgrade, or an install whose job could not be confirmed stopped, shown by `status`; removed by the next success. |
 | `logs/service.out.log`, `logs/service.err.log` | The service's output. Never rotated or removed by cab. |

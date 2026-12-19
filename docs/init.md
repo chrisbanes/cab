@@ -7,7 +7,7 @@ carries the sign-in password.
 ```
 cab-assistant init [--runtime claude|codex] [--model MODEL] [--install-service]
                    [--starter NAME] [--sample] [--check-ins HH:MM,...|none]
-                   [--connect claude,codex] [--port N] [--origin URL] [--data-dir DIR]
+                   [--connect claude,codex] [--port N] [--origin URL]... [--data-dir DIR]
 ```
 
 Run it again at any time: each step reports what it did or skipped, and nothing is replaced
@@ -59,14 +59,17 @@ supervisor, or as a `systemd --user` service
 4. **Password.** A masked prompt, entered twice. When stdin is not a terminal, init reads
    the password from stdin, as `password` does; empty stdin keeps an existing password and
    fails when there is none. A password change takes effect when a running service restarts.
-5. **Phone access.** Web Push on a phone needs HTTPS. If `tailscale` is on `PATH` and
+5. **Phone access.** Web Push on a phone needs HTTPS. `--origin` may be given more than
+   once; init passes every one to `serve` and the service, and shows the first `https`
+   one as the phone address. `http://127.0.0.1:PORT` and `http://localhost:PORT` are always
+   accepted and need no `--origin`. With no `--origin`, if `tailscale` is on `PATH` and
    signed in, init prints `tailscale serve --bg http://127.0.0.1:PORT` (it never runs it),
    the private URL `https://NAME.ts.net` and a terminal QR code of it, and uses that URL as
    the origin. Otherwise it prints how to put an HTTPS proxy in front of the service and
    pass `--origin`. The Tailscale macOS app's CLI is
    `/Applications/Tailscale.app/Contents/MacOS/Tailscale`; put it on `PATH` for detection.
    With a service already installed for the data directory, init prints that service's
-   address instead of Tailscale or proxy guidance.
+   first `https` address (or its first, when none is `https`) instead of Tailscale or proxy guidance.
    Open the URL on your phone, add Today to the Home Screen, and enable notifications there.
 6. **Service.** On macOS and Linux, offers to install the background service
    ([macOS](operations/assistant-service-macos.md) and

@@ -64,7 +64,7 @@ skip the build and tests, and `check` passes on the skipped jobs. Changes to
 ```sh
 npm run build
 npm run assistant -- password --data-dir DIR   # reads the password from stdin
-npm run assistant -- serve --data-dir DIR      # http://127.0.0.1:8788; --port, --origin
+npm run assistant -- serve --data-dir DIR      # http://127.0.0.1:8788; --port, --origin (repeatable)
 npm run assistant -- credential issue --data-dir DIR --name phone --scope read-write
 npm run assistant -- credential revoke --data-dir DIR --id ID
 npm run assistant -- watch import --data-dir DIR FILE [--active]   # see docs/watch-files.md
@@ -145,8 +145,12 @@ bind-mount the wiki or any directory in it, into a directory a turn writes; and 
 replace or re-link the data directory, its
 `workspaces` directory, Claude's temporary base or their parents while cab runs, since
 cab checks those paths but does not lock them. cab adds no other enforcement. The server
-listens on 127.0.0.1 only; `--origin` names the address browsers use when it is reached
-through a proxy.
+listens on 127.0.0.1 only. It always accepts `http://127.0.0.1:PORT` and
+`http://localhost:PORT`; `--origin`, given once per address, adds an address browsers use
+when it is reached through a proxy, as an `https:` origin with no path. A request's `Host`
+picks its origin, and each origin has its own sign-in session: a session cookie from one
+works through no other. A `Host` or `Origin` that is neither loopback nor listed is
+refused.
 
 Live evidence runs, and only those, set `agent.model` to `claude-haiku-5-5` unless the
 evidence is about model behaviour, and start `serve` with

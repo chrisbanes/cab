@@ -254,14 +254,17 @@ export async function createFixture(
         secrets: Object.fromEntries(values.map((v, i) => [`SECRET_${i}`, v])),
       }),
     configure: writeConfig,
-    async startWeb(port = 0) {
+    /** Serves the web app; `origins` are the `--origin` values, beside the loopback ones. */
+    async startWeb(port = 0, origins?: readonly string[]) {
       const http = await AssistantHttp.start(fixture.service, {
         port,
         webDir,
+        ...(origins ? { origins } : {}),
       });
       webs.push(http);
       return {
         origin: http.origin,
+        origins: http.origins,
         password,
         close: () => http.close(),
       };
