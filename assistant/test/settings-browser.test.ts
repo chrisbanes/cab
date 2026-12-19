@@ -1,7 +1,130 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { access, mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { browserTest as test, signedInPage, until } from "./fixtures.js";
+import {
+  browserTest as test,
+  createFixture,
+  fakeMcpClients,
+  signedInPage,
+  signIn,
+  until,
+} from "./fixtures.js";
+
+test("Connect agent sets up an agent on this machine only after confirming, and shows another machine's token once", async (t, browser) => {
+  const home = await mkdtemp(join(tmpdir(), "cab-host-home-"));
+  const bin = await mkdtemp(join(tmpdir(), "cab-host-bin-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  t.after(() => rm(bin, { recursive: true, force: true }));
+  await fakeMcpClients(bin);
+  const f = await createFixture(t, undefined, undefined, undefined, {
+    home,
+    resolve: async (name) => {
+      await access(join(bin, name));
+      return join(bin, name);
+    },
+  });
+  const web = await f.startWeb();
+  const page = await browser.newPage({
+    viewport: { width: 1366, height: 900 },
+  });
+  page.setDefaultTimeout(5000);
+  await signIn(page, web, "/settings");
+  const calls = () =>
+    readFile(join(home, "client-calls.log"), "utf8").catch(() => "");
+  const agents = page.getByRole("region", { name: "Connected agents" });
+  const connect = agents.getByRole("form", { name: "Connect agent" });
+  const rows = agents
+    .getByRole("list", { name: "Credentials" })
+    .getByRole("listitem");
+
+  // This machine: a confirmation naming the command and files, with Cancel focused first.
+  await connect.getByLabel("Agent").selectOption({ label: "Codex" });
+  await connect.getByLabel("Where it runs").selectOption("host");
+  await connect.getByRole("button", { name: "Connect agent" }).click();
+  let dialog = page.getByRole("dialog", {
+    name: "Connect Codex on this machine?",
+  });
+  await dialog.getByText(/codex mcp add .* token file/).waitFor();
+  assert.equal(
+    await dialog
+      .getByRole("button", { name: "Cancel" })
+      .evaluate((el) => el === document.activeElement),
+    true,
+  );
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  assert.equal(await calls(), "");
+  assert.deepEqual(f.service.credentials.list(), []);
+
+  await connect.getByRole("button", { name: "Connect agent" }).click();
+  await dialog.getByRole("button", { name: "Connect", exact: true }).click();
+  await agents
+    .getByRole("heading", { name: "Codex is connected on this machine." })
+    .waitFor();
+  await agents
+    .getByRole("list", { name: "Steps" })
+    .getByText(/^Wrote the cab skill to /)
+    .waitFor();
+  assert.match(await calls(), /"mcp","add","cab"/);
+  await agents.getByRole("button", { name: "Done" }).click();
+  const hosted = rows.filter({ hasText: "On this machine" });
+  await hosted.getByText("Never used", { exact: true }).waitFor();
+
+  await hosted
+    .getByRole("button", { name: "Disconnect Codex on this machine" })
+    .click();
+  dialog = page.getByRole("dialog", {
+    name: "Disconnect Codex on this machine?",
+  });
+  await dialog.getByRole("button", { name: "Disconnect" }).click();
+  await agents
+    .getByRole("heading", { name: "Codex is disconnected on this machine." })
+    .waitFor();
+  assert.equal(f.service.credentials.list()[0]?.state, "revoked");
+  await agents.getByRole("button", { name: "Done" }).click();
+
+  // Another machine: the token once, with the command for this page's origin.
+  await connect.getByLabel("Agent").selectOption({ label: "Claude Code" });
+  await connect.getByLabel("Where it runs").selectOption("remote");
+  await connect.getByRole("button", { name: "Connect agent" }).click();
+  await agents
+    .getByRole("heading", {
+      name: "Claude Code: connect it on the other machine",
+    })
+    .waitFor();
+  const remote = f.service.credentials.list().find((c) => c.state === "active");
+  assert.equal(remote?.name, "Claude Code");
+  assert.equal(remote.scope, "read-write");
+  const token = (await agents.locator("pre").first().textContent()) ?? "";
+  assert.match(token, new RegExp(`^ens_${remote.id}_`));
+  await agents
+    .getByText(
+      `cab-assistant connect claude --url ${web.origin} --token-stdin`,
+      { exact: true },
+    )
+    .waitFor();
+  await agents.getByRole("button", { name: "Done" }).click();
+  const away = rows.filter({ hasText: "On another machine" });
+  await away.getByText("Claude Code", { exact: true }).waitFor();
+  assert.ok(!(await page.content()).includes(token));
+  await page.reload();
+  await away.getByText("Never used", { exact: true }).waitFor();
+  assert.ok(!(await page.content()).includes(token));
+
+  // Disconnecting it revokes the credential and gives the command for that machine.
+  await away.getByRole("button", { name: "Disconnect Claude Code" }).click();
+  await page
+    .getByRole("dialog", { name: "Disconnect Claude Code on its machine?" })
+    .getByRole("button", { name: "Revoke and disconnect" })
+    .click();
+  await agents
+    .getByText("cab-assistant disconnect claude", { exact: true })
+    .waitFor();
+  assert.equal(
+    f.service.credentials.list().find((c) => c.id === remote.id)?.state,
+    "revoked",
+  );
+});
 
 test("a credential issued in Settings shows its token and setup once, then is listed without it and revoked", async (t, browser) => {
   const { f, page } = await signedInPage(t, browser);
@@ -53,11 +176,11 @@ test("a credential issued in Settings shows its token and setup once, then is li
     .getByRole("list", { name: "Credentials" })
     .getByRole("listitem");
   await row.getByText("Claude Code on laptop", { exact: true }).waitFor();
-  await row.getByText("Active", { exact: true }).waitFor();
+  await row.getByText("Never used", { exact: true }).waitFor();
   await row.getByText("Read and write", { exact: true }).waitFor();
   assert.ok(!(await page.content()).includes(token));
   await page.reload();
-  await row.getByText("Active", { exact: true }).waitFor();
+  await row.getByText("Never used", { exact: true }).waitFor();
   assert.ok(!(await page.content()).includes(token));
 
   // Revoking asks first, with keeping it focused.

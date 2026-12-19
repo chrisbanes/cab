@@ -6,11 +6,17 @@ import {
   checkInSummary,
   credentialApps,
   credentialAppsRefusal,
+  credentialConnection,
   credentialDates,
   credentialDeliveryRefusal,
   credentialInterruptions,
+  credentialState,
   deliveryLabels,
+  hostConnectionConfirmation,
+  hostConnectionResult,
   parseTimes,
+  remoteConnectCommand,
+  remoteDisconnectConfirmation,
   settingsRefusal,
   weekendMode,
 } from "../web/src/settings-presentation.js";
@@ -80,6 +86,84 @@ test("a credential's dates say when it was issued, used, and expires or was revo
   assert.equal(
     dates({ ...credential, revokedAt: day("2026-12-16"), state: "revoked" }),
     "Issued 1 Dec 2026; never used; revoked 16 Dec 2026.",
+  );
+});
+
+test("a credential reads as connected, never used, expired or revoked from itself alone", () => {
+  const state = (
+    s: AssistantCredential["state"],
+    lastUsedAt: number | null = null,
+  ) => credentialState({ state: s, lastUsedAt });
+  assert.deepEqual(state("active", 1), { label: "Connected", tone: "success" });
+  assert.deepEqual(state("active"), { label: "Never used", tone: "neutral" });
+  assert.deepEqual(state("expired", 1), { label: "Expired", tone: "idle" });
+  assert.deepEqual(state("revoked", 1), { label: "Revoked", tone: "idle" });
+  assert.deepEqual(state("revoked"), { label: "Revoked", tone: "idle" });
+});
+
+test("a credential is a host connection by its token file, a remote one by its agent's name", () => {
+  const id = "00000000-0000-4000-8000-000000000001";
+  const hosted = [{ client: "codex" as const, credentialId: id }];
+  const connection = (
+    credential: { id: string; name: string },
+    state: AssistantCredential["state"] = "active",
+  ) => credentialConnection({ ...credential, state }, hosted);
+  // A host connection stays one until disconnected, so an expired one can still be removed.
+  assert.deepEqual(connection({ id, name: "anything" }, "expired"), {
+    client: "codex",
+    where: "host",
+  });
+  assert.deepEqual(connection({ id: "other", name: "Antigravity" }), {
+    client: "antigravity",
+    where: "remote",
+  });
+  assert.equal(
+    connection({ id: "other", name: "Antigravity" }, "revoked"),
+    undefined,
+  );
+  assert.equal(
+    connection({ id: "other", name: "Claude Code on laptop" }),
+    undefined,
+  );
+});
+
+test("connecting an agent names its command, the files it changes, and what came of it", () => {
+  assert.deepEqual(hostConnectionConfirmation("claude", "connect"), {
+    title: "Connect Claude Code on this machine?",
+    body: "cab runs claude mcp add as the user it runs as, the same as cab-assistant connect claude. It changes Claude Code's cab MCP entry, the cab skill in Claude Code's skills folder, and Claude Code's token file in cab's data directory, with a new read-write credential.",
+    confirm: "Connect",
+  });
+  assert.deepEqual(hostConnectionConfirmation("antigravity", "disconnect"), {
+    title: "Disconnect Antigravity on this machine?",
+    body: "cab runs agy mcp remove as the user it runs as, the same as cab-assistant disconnect antigravity. It removes Antigravity's cab MCP entry, the cab skill cab wrote, and Antigravity's token file, and revokes its credential.",
+    confirm: "Disconnect",
+  });
+  assert.equal(
+    remoteDisconnectConfirmation("codex").body,
+    "cab revokes Codex's credential at once; this can't be undone. Then run cab-assistant disconnect codex on that machine to remove the cab MCP entry, the cab skill and the token file.",
+  );
+  assert.equal(
+    remoteConnectCommand("codex", "https://cab.example.com"),
+    "cab-assistant connect codex --url https://cab.example.com --token-stdin",
+  );
+  assert.equal(
+    hostConnectionResult({ client: "codex", outcome: "done" }, "connect"),
+    "Codex is connected on this machine.",
+  );
+  assert.equal(
+    hostConnectionResult({ client: "codex", outcome: "done" }, "disconnect"),
+    "Codex is disconnected on this machine.",
+  );
+  assert.equal(
+    hostConnectionResult({ client: "claude", outcome: "failed" }, "connect"),
+    "Claude Code could not be connected on this machine: a step failed.",
+  );
+  assert.equal(
+    hostConnectionResult(
+      { client: "antigravity", outcome: "not-found" },
+      "connect",
+    ),
+    "cab can't find agy on this machine, so nothing changed. Run this command there instead.",
   );
 });
 

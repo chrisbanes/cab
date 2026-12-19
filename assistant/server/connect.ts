@@ -28,8 +28,11 @@ import type { CommandResult } from "./service-install.js";
 
 export interface ClientOptions {
   dataDir: string;
-  /** Runs `use` on the data directory's database. */
-  database: <T>(use: (db: Database) => T) => Promise<T>;
+  /**
+   * Runs `use` on the data directory's database. Absent on a machine with no cab database, such
+   * as one connected with a token from another machine's console: nothing there is revoked.
+   */
+  database?: (<T>(use: (db: Database) => T) => Promise<T>) | undefined;
   out: (line?: string) => void;
   /**
    * The HOME the client runs under, which holds its config and skills. By default the user's,
@@ -58,6 +61,8 @@ export interface ConnectOptions extends ClientOptions {
   rotate?: boolean | undefined;
   /** Asks the operator; absent when not interactive. */
   confirm?: ((question: string) => Promise<boolean>) | undefined;
+  /** A token issued elsewhere, saved in place of issuing one; the database is never opened. */
+  token?: string | undefined;
 }
 
 /** The one cab skill, the same relative path from `dist/` in a checkout and in the package. */
@@ -274,13 +279,30 @@ export async function setCodexToolTimeout(codexDir: string): Promise<void> {
   await chmod(file, mode & 0o7777);
 }
 
-/** The credential in a token file: its id when the file holds a token, and its state. */
-async function heldCredential(options: ClientOptions, file: string) {
+/** The data directory's database; connect needs one unless it was given a token. */
+function database(options: ClientOptions) {
+  if (!options.database)
+    throw new Error("there is no cab database on this machine");
+  return options.database;
+}
+
+/**
+ * The credential in a token file: its id when the file holds a token, and its state. With a
+ * given token, `active` when the file holds that token, so it is kept.
+ */
+async function heldCredential(
+  options: ClientOptions & Pick<ConnectOptions, "token">,
+  file: string,
+) {
   const text = await readIfAny(file);
   if (text === undefined) return undefined;
-  const id = CREDENTIAL_TOKEN_PATTERN.exec(text.split(/\r?\n/)[0]!)?.[1];
+  const line = text.split(/\r?\n/)[0]!;
+  const id = CREDENTIAL_TOKEN_PATTERN.exec(line)?.[1];
+  if (options.token !== undefined)
+    return { id, state: line === options.token ? "active" : "other" };
   const state =
     id &&
+    options.database &&
     (await options.database(
       (db) => new CredentialStore(db).list().find((c) => c.id === id)?.state,
     ));
@@ -289,7 +311,8 @@ async function heldCredential(options: ClientOptions, file: string) {
 
 /**
  * `cab-assistant connect`: gives `client` a live credential, its `cab` MCP entry through its
- * own CLI and the cab skill, changing only what differs. Returns the exit code.
+ * own CLI and the cab skill, changing only what differs. The credential is issued from the
+ * data directory's database, or is `token`, issued elsewhere. Returns the exit code.
  */
 export async function connectClient(
   client: McpClient,
@@ -340,11 +363,13 @@ export async function connectClient(
   const changes: string[] = [];
   if (renew)
     changes.push(
-      held === undefined
-        ? `issue ${name} a read-write credential in ${file}`
-        : options.rotate
-          ? `issue ${name} a new credential in ${file} and revoke the old one`
-          : `replace ${name}'s ${held.state} credential in ${file}`,
+      options.token !== undefined
+        ? `save the given token to ${file}`
+        : held === undefined
+          ? `issue ${name} a read-write credential in ${file}`
+          : options.rotate
+            ? `issue ${name} a new credential in ${file} and revoke the old one`
+            : `replace ${name}'s ${held.state} credential in ${file}`,
     );
   else out(`Kept ${name}'s live credential in ${file}.`);
   const shown = command.map(shellWord).join(" ");
@@ -391,7 +416,10 @@ export async function connectClient(
   return 0;
 }
 
-/** Issues `client` a read-write credential into `file`; with `--rotate`, revokes the old one. */
+/**
+ * Issues `client` a read-write credential into `file`; with `--rotate`, revokes the old one.
+ * With a given token, saves that instead, revoking nothing.
+ */
 async function issue(
   options: ConnectOptions,
   client: McpClient,
@@ -401,7 +429,16 @@ async function issue(
   const name = mcpClients[client];
   // Before issuing, so a path that cannot hold the file leaves no credential behind.
   await mkdir(dirname(file), { recursive: true, mode: 0o700 });
-  const issued = await options.database((db) =>
+  if (options.token !== undefined) {
+    await writeAtomic(file, `${options.token}\n`);
+    options.out(`Saved the given token to ${file}.`);
+    if (held !== undefined)
+      options.out(
+        `Restart ${name}, or reconnect its cab MCP server, so it reads the new token.`,
+      );
+    return;
+  }
+  const issued = await database(options)((db) =>
     transaction(db, () => {
       const store = new CredentialStore(db);
       // A replacement keeps the operator's settings for the one it replaces.
@@ -422,7 +459,7 @@ async function issue(
     await writeAtomic(file, `${issued.token}\n`, held !== undefined);
   } catch (error) {
     // Nobody holds the token, so its credential goes too.
-    await options.database((db) => new CredentialStore(db).revoke(issued.id));
+    await database(options)((db) => new CredentialStore(db).revoke(issued.id));
     throw error;
   }
   if (held === undefined)
@@ -430,7 +467,7 @@ async function issue(
   else if (held.state === "active" && held.id) {
     const id = held.id;
     // shortcut: a crash between the write and this revoke leaves the old credential live until it expires; journal its id if that matters.
-    await options.database((db) => new CredentialStore(db).revoke(id));
+    await database(options)((db) => new CredentialStore(db).revoke(id));
     options.out(
       `Issued ${name} a new credential in ${file} and revoked the old one.`,
     );
@@ -447,7 +484,8 @@ async function issue(
 
 /**
  * `cab-assistant disconnect`: removes the client's `cab` entry, the cab skill when it is still
- * what cab wrote, and the credential and its token file. Returns the exit code.
+ * what cab wrote, and the credential and its token file; without a database, only the token
+ * file. Returns the exit code.
  */
 export async function disconnectClient(
   client: McpClient,
@@ -510,6 +548,13 @@ export async function disconnectClient(
     const held = await heldCredential(options, file);
     if (held === undefined) {
       options.out(`Skipped the credential: there is no token file ${file}.`);
+      return;
+    }
+    if (!options.database) {
+      await rm(file);
+      options.out(
+        `Deleted ${file}. This machine has no cab database, so revoke ${name}'s credential in cab's Settings › Connected agents.`,
+      );
       return;
     }
     const id = held.id;

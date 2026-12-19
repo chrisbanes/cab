@@ -6,6 +6,7 @@ import {
   assistantCredentialIssueResponseSchema,
   assistantCredentialListResponseSchema,
   assistantCredentialResponseSchema,
+  assistantHostConnectionResponseSchema,
   assistantDecisionResponseSchema,
   assistantInboxResponseSchema,
   assistantLooksSchema,
@@ -40,6 +41,7 @@ import {
   type AssistantWatchRemove,
   type AssistantWatchUpdate,
 } from "../../server/contracts.js";
+import type { McpClient } from "../../server/mcp-setup.js";
 import {
   answersOf,
   questionAnswerSchema,
@@ -582,6 +584,19 @@ export class AssistantClient {
       assistantCredentialResponseSchema,
       `${assistantApiPrefix}/credentials/${encodeURIComponent(credentialId)}/delivery`,
       post({ delivery }, csrfToken),
+    );
+  }
+
+  /** Connects or disconnects a coding agent on cab's host, as `cab-assistant connect` does. */
+  hostConnection(
+    action: "connect" | "disconnect",
+    client: McpClient,
+    csrfToken: string,
+  ) {
+    return this.request(
+      assistantHostConnectionResponseSchema,
+      `${assistantApiPrefix}/host-connections/${action}`,
+      post({ client }, csrfToken),
     );
   }
 

@@ -12,6 +12,7 @@ import { PasswordAuth, servedOrigins } from "./auth.js";
 import {
   type AssistantDecision,
   assistantApiVersion,
+  CREDENTIAL_TOKEN_PATTERN,
   type OutsideSource,
   outsideSourceAsSentSchema,
 } from "./contracts.js";
@@ -66,8 +67,12 @@ Commands:
   connect claude|codex|antigravity [--url URL] [--print] [--yes] [--rotate]
                                     Give a coding agent cab's MCP server, through its own
                                     mcp add, and the cab skill (see docs/mcp.md)
+  connect claude|codex|antigravity --url URL --token-stdin [--print] [--yes]
+                                    The same on another machine, with a token from cab's
+                                    Settings: a masked prompt, or stdin when piped
   disconnect claude|codex|antigravity
-                                    Remove them and revoke the agent's credential
+                                    Remove them and revoke the agent's credential; with no
+                                    cab database here, delete its token file only
   password                          Set the sign-in password: a masked prompt, or stdin when piped
   credential issue --name NAME --scope read|read-write [--app t3|github|web]...
                                     --app: an app its asks may name with ask --from
@@ -189,6 +194,7 @@ const parse = (argv: string[]) =>
       print: { type: "boolean" },
       yes: { type: "boolean" },
       rotate: { type: "boolean" },
+      "token-stdin": { type: "boolean" },
     },
   });
 
@@ -287,16 +293,31 @@ async function main(argv: string[]): Promise<number> {
         values.print ||
         values.yes ||
         values.rotate ||
+        values["token-stdin"] ||
         values.url !== undefined
       )
         return usageError(
-          "disconnect takes no --print, --yes, --rotate or --url",
+          "disconnect takes no --print, --yes, --rotate, --token-stdin or --url",
         );
-      return disconnectClient(client as McpClient, options);
+      return disconnectClient(client as McpClient, {
+        ...options,
+        // A machine connected with a given token has no database to open, or to create.
+        database: existsSync(join(dataDir, "assistant.sqlite"))
+          ? options.database
+          : undefined,
+      });
     }
     if (values.print && values.rotate)
       return usageError(
         "--rotate revokes a credential, so it needs a confirmed connect, not --print",
+      );
+    if (values["token-stdin"] && values.rotate)
+      return usageError(
+        "--rotate issues a credential here, so it takes no --token-stdin",
+      );
+    if (values["token-stdin"] && values.url === undefined)
+      return usageError(
+        "--token-stdin needs --url: the address of the cab that issued the token",
       );
     let url = values.url;
     if (url === undefined)
@@ -317,12 +338,24 @@ async function main(argv: string[]): Promise<number> {
       ? new Prompter(process.stdin, process.stdout)
       : undefined;
     try {
+      let token: string | undefined;
+      if (values["token-stdin"]) {
+        token = (
+          prompter
+            ? await prompter.line("Token:", true)
+            : await readText(process.stdin)
+        ).trim();
+        // Name the rule only: the input may be a token.
+        if (!CREDENTIAL_TOKEN_PATTERN.test(token))
+          return usageError("--token-stdin read no cab token");
+      }
       return await connectClient(client as McpClient, {
         ...options,
         url,
         print: values.print,
         yes: values.yes,
         rotate: values.rotate,
+        token,
         confirm: prompter && ((question) => prompter.confirm(question, true)),
       });
     } catch (error) {

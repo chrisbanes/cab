@@ -60,7 +60,12 @@ other developers, after a two-week own-use pilot
   ([#2250](https://github.com/chrisbanes/cab/issues/2250)).**
   [`cab-assistant connect claude|codex|antigravity`](docs/mcp.md#connecting-a-coding-agent)
   gives the agent a credential, runs its own `mcp add` for `cab` and installs the cab skill
-  at user level; `disconnect` removes all three.
+  at user level; `disconnect` removes all three. Settings › Connected agents does the same
+  on cab's machine after a confirmation, or shows a token and a
+  `cab-assistant connect --token-stdin` command for another machine, and shows each
+  credential as Connected, Never used, Expired or Revoked
+  ([#2251](https://github.com/chrisbanes/cab/issues/2251),
+  [from the web app](docs/mcp.md#from-the-web-app)).
 - **Typed sources and tap-out links
   ([#2226](https://github.com/chrisbanes/cab/issues/2226)).** Each ask can name the app it
   came from: a T3 thread, a GitHub URL or a web URL. Each credential lists the apps its asks

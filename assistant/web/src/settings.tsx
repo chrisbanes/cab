@@ -10,12 +10,15 @@ import {
   type AssistantCheckInSettings,
   type AssistantCredential,
   type AssistantCredentialIssued,
+  type AssistantHostConnection,
   type CheckIns,
   credentialDeliverySchema,
+  mcpClientSchema,
   type OutsideApp,
   outsideAppSchema,
   type Session,
 } from "../../server/contracts.js";
+import { type McpClient, mcpClients } from "../../server/mcp-setup.js";
 import { ClientError } from "./api.js";
 import type { AssistantClient } from "./assistant-api.js";
 import { Button, ResourceStatus, StatusBadge } from "./components.js";
@@ -26,12 +29,17 @@ import {
   checkInSummary,
   credentialApps,
   credentialAppsRefusal,
+  credentialConnection,
   credentialDates,
   credentialDeliveryRefusal,
   credentialInterruptions,
-  credentialStateLabels,
+  credentialState,
   deliveryLabels,
+  hostConnectionConfirmation,
+  hostConnectionResult,
   parseTimes,
+  remoteConnectCommand,
+  remoteDisconnectConfirmation,
   scopeLabels,
   settingsRefusal,
   type WeekendMode,
@@ -286,9 +294,26 @@ function CheckInForm({
   );
 }
 
+/** What the confirmation dialog asks before it acts. */
+type Pending =
+  | { kind: "revoke"; credential: AssistantCredential }
+  | { kind: "host"; action: "connect" | "disconnect"; client: McpClient }
+  | { kind: "remote"; credential: AssistantCredential; client: McpClient };
+
+/** What a connect or disconnect did, shown until Done. */
+type Outcome =
+  | {
+      kind: "host";
+      action: "connect" | "disconnect";
+      result: AssistantHostConnection;
+    }
+  | { kind: "remote"; client: McpClient };
+
 /**
  * The bearer credentials agents outside cab connect with: listed without their tokens, issued
- * with the token shown once, and revoked for good after a confirmation.
+ * with the token shown once, and revoked for good after a confirmation. Connect agent sets up
+ * Claude Code, Codex or Antigravity on cab's host after a confirmation, or issues a credential
+ * and shows the command for another machine.
  */
 function ConnectedAgents({
   client,
@@ -306,29 +331,80 @@ function ConnectedAgents({
     loader,
   );
   const [issued, setIssued] = useState<AssistantCredentialIssued | null>(null);
-  const [revoking, setRevoking] = useState<AssistantCredential | null>(null);
+  const [remote, setRemote] = useState<{
+    client: McpClient;
+    issued: AssistantCredentialIssued;
+  } | null>(null);
+  const [outcome, setOutcome] = useState<Outcome | null>(null);
+  const [pending, setPending] = useState<Pending | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const confirm = useRef<HTMLDialogElement>(null);
   const opener = useRef<HTMLElement | null>(null);
   useEffect(() => {
-    if (revoking) confirm.current?.showModal();
-  }, [revoking]);
+    if (pending) confirm.current?.showModal();
+  }, [pending]);
 
   const revoke = async (credential: AssistantCredential) => {
     setBusy(true);
     setNotice(null);
     try {
       await client.revokeCredential(credential.id, session.csrfToken);
+      return true;
     } catch (error) {
       const code = codeOf(error);
       if (code !== "unauthenticated") setNotice("Couldn't revoke. Try again.");
+      return false;
     } finally {
       setBusy(false);
       void refresh();
     }
   };
+  const host = async (action: "connect" | "disconnect", agent: McpClient) => {
+    setBusy(true);
+    setNotice(null);
+    try {
+      const result = await client.hostConnection(
+        action,
+        agent,
+        session.csrfToken,
+      );
+      setOutcome({ kind: "host", action, result });
+    } catch (error) {
+      const code = codeOf(error);
+      if (code !== "unauthenticated")
+        setNotice(
+          code === "command-outcome-unknown"
+            ? `cab may have run ${action}. Check the list before trying again.`
+            : `Couldn't ${action} ${mcpClients[agent]}. Try again.`,
+        );
+    } finally {
+      setBusy(false);
+      void refresh();
+    }
+  };
+  const act = async (what: Pending) => {
+    if (what.kind === "revoke") await revoke(what.credential);
+    else if (what.kind === "host") await host(what.action, what.client);
+    else if (await revoke(what.credential))
+      setOutcome({ kind: "remote", client: what.client });
+  };
+  const asked =
+    pending?.kind === "host"
+      ? {
+          ...hostConnectionConfirmation(pending.client, pending.action),
+          keep: "Cancel",
+        }
+      : pending?.kind === "remote"
+        ? { ...remoteDisconnectConfirmation(pending.client), keep: "Cancel" }
+        : {
+            title: `Revoke ${pending?.credential.name ?? "this credential"}?`,
+            body: "Agents using it lose access at once. This can't be undone: to reconnect them, issue a new credential.",
+            confirm: "Revoke",
+            keep: "Keep credential",
+          };
   const listed = state.data?.credentials;
+  const hostConnections = state.data?.hostConnections ?? [];
   return (
     <section className="settings-section" aria-labelledby="agents-heading">
       <h2 id="agents-heading">Connected agents</h2>
@@ -339,14 +415,37 @@ function ConnectedAgents({
       </p>
       {issued ? (
         <IssuedToken issued={issued} onDone={() => setIssued(null)} />
-      ) : (
-        <IssueForm
-          client={client}
-          session={session}
-          onIssued={setIssued}
-          // After any outcome: one whose response was lost may still have issued a credential.
-          onSettled={() => void refresh()}
+      ) : remote ? (
+        <RemoteToken
+          agent={remote.client}
+          issued={remote.issued}
+          onDone={() => setRemote(null)}
         />
+      ) : outcome ? (
+        <ConnectionOutcome outcome={outcome} onDone={() => setOutcome(null)} />
+      ) : (
+        <>
+          <ConnectForm
+            client={client}
+            session={session}
+            busy={busy}
+            onHost={(agent, button) => {
+              opener.current = button;
+              setPending({ kind: "host", action: "connect", client: agent });
+            }}
+            onIssued={(agent, credential) =>
+              setRemote({ client: agent, issued: credential })
+            }
+            onSettled={() => void refresh()}
+          />
+          <IssueForm
+            client={client}
+            session={session}
+            onIssued={setIssued}
+            // After any outcome: one whose response was lost may still have issued a credential.
+            onSettled={() => void refresh()}
+          />
+        </>
       )}
       {notice && (
         <Alert variant="destructive" role="alert">
@@ -374,12 +473,23 @@ function ConnectedAgents({
           aria-label="Credentials"
         >
           {listed.map((credential) => {
-            const status = credentialStateLabels[credential.state];
+            const status = credentialState(credential);
+            const connection = credentialConnection(
+              credential,
+              hostConnections,
+            );
             return (
               <li key={credential.id} className="settings-credential">
                 <p className="body">{credential.name}</p>
                 <p className="metadata watch-meta">
                   <StatusBadge tone={status.tone}>{status.label}</StatusBadge>
+                  {connection && (
+                    <span>
+                      {connection.where === "host"
+                        ? "On this machine"
+                        : "On another machine"}
+                    </span>
+                  )}
                   <span>{scopeLabels[credential.scope]}</span>
                   <span>{credentialApps(credential)}</span>
                   <span className="muted">{credentialDates(credential)}</span>
@@ -405,19 +515,40 @@ function ConnectedAgents({
                     onSaved={refresh}
                   />
                 )}
-                {credential.state === "active" && (
+                {(credential.state === "active" ||
+                  connection?.where === "host") && (
                   <div className="decision-actions">
                     <Button
                       type="button"
                       variant="secondary"
                       disabled={busy}
-                      aria-label={`Revoke ${credential.name}`}
+                      aria-label={
+                        connection?.where === "host"
+                          ? `Disconnect ${credential.name} on this machine`
+                          : connection
+                            ? `Disconnect ${credential.name}`
+                            : `Revoke ${credential.name}`
+                      }
                       onClick={(event) => {
                         opener.current = event.currentTarget;
-                        setRevoking(credential);
+                        setPending(
+                          connection?.where === "host"
+                            ? {
+                                kind: "host",
+                                action: "disconnect",
+                                client: connection.client,
+                              }
+                            : connection
+                              ? {
+                                  kind: "remote",
+                                  credential,
+                                  client: connection.client,
+                                }
+                              : { kind: "revoke", credential },
+                        );
                       }}
                     >
-                      Revoke
+                      {connection ? "Disconnect" : "Revoke"}
                     </Button>
                   </div>
                 )}
@@ -429,19 +560,18 @@ function ConnectedAgents({
       <dialog
         ref={confirm}
         className="watch-confirm"
-        aria-labelledby="revoke-title"
-        aria-describedby="revoke-body"
+        aria-labelledby="agents-confirm-title"
+        aria-describedby="agents-confirm-body"
         onClose={() => {
-          setRevoking(null);
+          setPending(null);
           opener.current?.focus();
         }}
       >
-        <h2 id="revoke-title" className="settings-revoke-title">
-          Revoke {revoking?.name ?? "this credential"}?
+        <h2 id="agents-confirm-title" className="settings-revoke-title">
+          {asked.title}
         </h2>
-        <p id="revoke-body" className="body">
-          Agents using it lose access at once. This can't be undone: to
-          reconnect them, issue a new credential.
+        <p id="agents-confirm-body" className="body">
+          {asked.body}
         </p>
         <div className="decision-actions">
           <Button
@@ -451,22 +581,197 @@ function ConnectedAgents({
             autoFocus
             onClick={() => confirm.current?.close()}
           >
-            Keep credential
+            {asked.keep}
           </Button>
           <Button
             type="button"
-            variant="destructive"
+            variant={
+              pending?.kind === "host" && pending.action === "connect"
+                ? "primary"
+                : "destructive"
+            }
             onClick={() => {
-              const credential = revoking;
+              const what = pending;
               confirm.current?.close();
-              if (credential) void revoke(credential);
+              if (what) void act(what);
             }}
           >
-            Revoke
+            {asked.confirm}
           </Button>
         </div>
       </dialog>
     </section>
+  );
+}
+
+/** Connect agent: an agent, and cab's host or another machine. */
+function ConnectForm({
+  client,
+  session,
+  busy,
+  onHost,
+  onIssued,
+  onSettled,
+}: {
+  client: AssistantClient;
+  session: Session;
+  busy: boolean;
+  onHost: (agent: McpClient, button: HTMLElement | null) => void;
+  onIssued: (agent: McpClient, issued: AssistantCredentialIssued) => void;
+  onSettled: () => void;
+}) {
+  const [agent, setAgent] = useState<McpClient>("claude");
+  const [where, setWhere] = useState<"host" | "remote">("host");
+  const [issuing, setIssuing] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const submitter = useRef<HTMLButtonElement>(null);
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    setNotice(null);
+    if (where === "host") return onHost(agent, submitter.current);
+    setIssuing(true);
+    try {
+      onIssued(
+        agent,
+        await client.issueCredential(
+          { name: mcpClients[agent], scope: "read-write" },
+          session.csrfToken,
+        ),
+      );
+    } catch (error) {
+      const code = codeOf(error);
+      if (code !== "unauthenticated")
+        setNotice(settingsRefusal("credential", code));
+    } finally {
+      setIssuing(false);
+      onSettled();
+    }
+  };
+  return (
+    <form
+      className="settings-form"
+      aria-labelledby="connect-agent-heading"
+      onSubmit={submit}
+    >
+      <h3 id="connect-agent-heading">Connect agent</h3>
+      <fieldset className="settings-fields" disabled={busy || issuing}>
+        <label className="field body" htmlFor="connect-agent">
+          Agent
+          <select
+            id="connect-agent"
+            data-slot="native-select"
+            value={agent}
+            onChange={(event) =>
+              setAgent(mcpClientSchema.parse(event.target.value))
+            }
+          >
+            {mcpClientSchema.options.map((option) => (
+              <option key={option} value={option}>
+                {mcpClients[option]}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="field body" htmlFor="connect-where">
+          Where it runs
+          <select
+            id="connect-where"
+            data-slot="native-select"
+            value={where}
+            onChange={(event) =>
+              setWhere(event.target.value === "remote" ? "remote" : "host")
+            }
+          >
+            <option value="host">This machine, where cab runs</option>
+            <option value="remote">Another machine</option>
+          </select>
+        </label>
+      </fieldset>
+      {notice && (
+        <Alert variant="destructive" role="alert">
+          <p className="body">{notice}</p>
+        </Alert>
+      )}
+      <div className="decision-actions">
+        <Button ref={submitter} type="submit" disabled={busy || issuing}>
+          Connect agent
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+/** A credential for an agent on another machine: its token, shown this once, and the command. */
+function RemoteToken({
+  agent,
+  issued,
+  onDone,
+}: {
+  agent: McpClient;
+  issued: AssistantCredentialIssued;
+  onDone: () => void;
+}) {
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => heading.current?.focus(), []);
+  return (
+    <div className="settings-issued">
+      <h3 ref={heading} tabIndex={-1}>
+        {mcpClients[agent]}: connect it on the other machine
+      </h3>
+      <p className="body">
+        cab shows this token once. On the machine {mcpClients[agent]} runs on,
+        run the command and paste the token when it asks. Done forgets it; if
+        it's lost, revoke the credential and connect again.
+      </p>
+      <Copyable label="Token" text={issued.token} />
+      <Copyable
+        label="Command"
+        text={remoteConnectCommand(agent, window.location.origin)}
+      />
+      <div className="decision-actions">
+        <Button type="button" onClick={onDone}>
+          Done
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+/** What a connect or disconnect did, step by step, or the command to run instead. */
+function ConnectionOutcome({
+  outcome,
+  onDone,
+}: {
+  outcome: Outcome;
+  onDone: () => void;
+}) {
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => heading.current?.focus(), []);
+  const command =
+    outcome.kind === "remote"
+      ? `cab-assistant disconnect ${outcome.client}`
+      : outcome.result.command;
+  return (
+    <div className="settings-issued">
+      <h3 ref={heading} tabIndex={-1}>
+        {outcome.kind === "remote"
+          ? `${mcpClients[outcome.client]}'s credential is revoked. Run this on its machine to remove the rest.`
+          : hostConnectionResult(outcome.result, outcome.action)}
+      </h3>
+      {outcome.kind === "host" && outcome.result.steps.length > 0 && (
+        <ul className="body" aria-label="Steps">
+          {outcome.result.steps.map((step) => (
+            <li key={step}>{step}</li>
+          ))}
+        </ul>
+      )}
+      {command && <Copyable label="Command" text={command} />}
+      <div className="decision-actions">
+        <Button type="button" onClick={onDone}>
+          Done
+        </Button>
+      </div>
+    </div>
   );
 }
 

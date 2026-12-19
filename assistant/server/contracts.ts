@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { type McpClient, mcpClients } from "./mcp-setup.js";
 import {
   evidenceSchema,
   questionAnswersSchema,
@@ -1537,12 +1538,41 @@ export const assistantCredentialSchema = z
   })
   .strict();
 export type AssistantCredential = z.infer<typeof assistantCredentialSchema>;
+/** A coding agent cab connects, by the name `cab-assistant connect` takes. */
+export const mcpClientSchema = z.enum(
+  Object.keys(mcpClients) as [McpClient, ...McpClient[]],
+);
 export const assistantCredentialListResponseSchema = z
   .object({
     apiVersion: z.literal(assistantApiVersion),
     credentials: z.array(assistantCredentialSchema),
+    /** The agents connected on cab's own host: each one's credential, read from its token file. */
+    hostConnections: z.array(
+      z.object({ client: mcpClientSchema, credentialId: uuid }).strict(),
+    ),
   })
   .strict();
+/** Connects or disconnects an agent on cab's own host: the client is all the request carries. */
+export const assistantHostConnectionRequestSchema = z
+  .object({ client: mcpClientSchema })
+  .strict();
+/**
+ * What connecting or disconnecting an agent on cab's host did, as the command line reports it.
+ * `failed`: a step failed, as `steps` says. `not-found`: the agent's executable isn't on the
+ * service's PATH, so nothing changed; `command` is what to run instead.
+ */
+export const assistantHostConnectionResponseSchema = z
+  .object({
+    apiVersion: z.literal(assistantApiVersion),
+    client: mcpClientSchema,
+    outcome: z.enum(["done", "failed", "not-found"]),
+    steps: z.array(z.string()),
+    command: z.string().optional(),
+  })
+  .strict();
+export type AssistantHostConnection = z.infer<
+  typeof assistantHostConnectionResponseSchema
+>;
 export const assistantCredentialResponseSchema = z
   .object({
     apiVersion: z.literal(assistantApiVersion),

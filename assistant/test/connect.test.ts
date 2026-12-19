@@ -469,6 +469,111 @@ test("cab-assistant connect and disconnect run the client on PATH under HOME", a
   assert.equal(await read(file), undefined);
 });
 
+test("connect --token-stdin on another machine saves the token with no cab database, and disconnect removes it all", async (t) => {
+  const home = await temp(t, "cab-connect-home-");
+  const bin = await temp(t, "cab-connect-bin-");
+  const dataDir = join(home, ".cab-assistant");
+  await fakeMcpClients(bin);
+  const run = async (input: string, ...args: string[]) => {
+    const child = spawn(process.execPath, [cli, ...args], {
+      env: { HOME: home, PATH: bin },
+    });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", (c) => {
+      stdout += c;
+    });
+    child.stderr.on("data", (c) => {
+      stderr += c;
+    });
+    child.stdin.end(input);
+    const [code] = (await once(child, "close")) as [number];
+    return { code, stdout, stderr };
+  };
+  const token = `ens_${"0".repeat(8)}-0000-4000-8000-${"0".repeat(12)}_${"a".repeat(43)}`;
+  const remote = "https://cab.example.com";
+  for (const [args, said] of [
+    [["--token-stdin", "--yes"], /--token-stdin needs --url/],
+    [["--url", remote, "--token-stdin", "--rotate"], /takes no --token-stdin/],
+  ] as const) {
+    const refused = await run(`${token}\n`, "connect", "claude", ...args);
+    assert.equal(refused.code, 2);
+    assert.match(refused.stderr, said);
+  }
+  const notToken = await run(
+    "secret-ish\n",
+    "connect",
+    "claude",
+    "--url",
+    remote,
+    "--token-stdin",
+    "--yes",
+  );
+  assert.equal(notToken.code, 2);
+  assert.match(notToken.stderr, /--token-stdin read no cab token/);
+  assert.ok(!notToken.stderr.includes("secret-ish"));
+  const disconnectToken = await run(
+    "",
+    "disconnect",
+    "claude",
+    "--token-stdin",
+  );
+  assert.equal(disconnectToken.code, 2);
+
+  // Piped without --yes, it says what it would do and changes nothing.
+  const asked = await run(
+    `${token}\n`,
+    "connect",
+    "claude",
+    "--url",
+    remote,
+    "--token-stdin",
+  );
+  assert.equal(asked.code, 1);
+  assert.match(asked.stdout, /Would save the given token to/);
+  assert.equal(await read(tokenFile(dataDir, "claude")), undefined);
+
+  for (const client of ["claude", "codex", "antigravity"] as const) {
+    const connected = await run(
+      `${token}\n`,
+      "connect",
+      client,
+      "--url",
+      remote,
+      "--token-stdin",
+      "--yes",
+    );
+    assert.equal(connected.code, 0, connected.stderr);
+    assert.ok(!connected.stdout.includes(token));
+    assert.match(connected.stdout, /Saved the given token to/);
+    const file = tokenFile(dataDir, client);
+    assert.equal(await readFile(file, "utf8"), `${token}\n`);
+    assert.equal((await stat(file)).mode & 0o777, 0o600);
+    assert.equal(
+      await read(join(home, skillDir[client], "cab", "SKILL.md")),
+      skill,
+    );
+    assert.match(
+      (await entryOf(home, client)) ?? "",
+      client === "codex"
+        ? /"--url", "https:\/\/cab\.example\.com"\]\ntool_timeout_sec = 120/
+        : / --url https:\/\/cab\.example\.com$/,
+    );
+
+    const disconnected = await run("", "disconnect", client);
+    assert.equal(disconnected.code, 0, disconnected.stderr);
+    assert.match(disconnected.stdout, /no cab database, so revoke/);
+    assert.equal(await entryOf(home, client), undefined);
+    assert.equal(await read(file), undefined);
+    assert.equal(
+      await read(join(home, skillDir[client], "cab", "SKILL.md")),
+      undefined,
+    );
+  }
+  // Neither command opened, or made, a cab database.
+  assert.equal(await read(join(dataDir, "assistant.sqlite")), undefined);
+});
+
 /** A client whose every call is answered by `answer`; calls are recorded. */
 function scripted(
   answer: (args: string) => {

@@ -18,16 +18,31 @@ import {
   allowedDomainsSchema,
   type AssistantCheckInSettings,
   type AssistantCredentialIssued,
+  type AssistantHostConnection,
   assistantApiVersion,
   assistantCheckInUpdateSchema,
+  assistantHostConnectionRequestSchema,
   checkInsSchema,
   type CheckIns,
+  CREDENTIAL_TOKEN_PATTERN,
   credentialAppsUpdateSchema,
   credentialDeliveryUpdateSchema,
   secureUrl,
   vapidSubjectSchema,
 } from "./contracts.js";
-import { mcpSetup } from "./mcp-setup.js";
+import {
+  type ClientOptions,
+  connectClient,
+  disconnectClient,
+  tokenFile,
+} from "./connect.js";
+import { resolveOnPath } from "./executable.js";
+import {
+  clientExecutables,
+  type McpClient,
+  mcpClients,
+  mcpSetup,
+} from "./mcp-setup.js";
 import { type Database, openDatabase, transaction } from "./db.js";
 import {
   redactionExclusionLimits,
@@ -132,6 +147,8 @@ export interface ServiceOptions {
   now?: () => number;
   /** Where alerts are posted; tests pass a recording one. */
   pushTransport?: PushTransport;
+  /** How Settings runs coding agents' CLIs on this host; tests pass a throwaway HOME and fakes. */
+  clients?: Pick<ClientOptions, "home" | "resolve" | "run">;
 }
 
 /** The assistant service (ADR-1042): its own data directory, database and runtimes. */
@@ -145,8 +162,10 @@ export class AssistantService {
   readonly authFile: string;
   readonly runner: Runner;
   private readonly runtimes = new Map<Agent["runtime"], Runtime>();
-  /** Saves outside the database that `changeKey` also marks: check-in settings. */
+  /** Saves outside the database that `changeKey` also marks: check-in settings, token files. */
   private savedOutside = 0;
+  /** Host connects and disconnects, one at a time: each reads, then changes, the same files. */
+  private hostWork: Promise<unknown> = Promise.resolve();
 
   private constructor(
     readonly db: Database,
@@ -346,6 +365,84 @@ export class AssistantService {
           }
         : {}),
     };
+  }
+
+  /** The agents connected on this host: the credential id in each one's token file. */
+  async hostConnections(): Promise<
+    { client: McpClient; credentialId: string }[]
+  > {
+    const clients = Object.keys(mcpClients) as McpClient[];
+    const held = await Promise.all(
+      clients.map(async (client) => {
+        const text = await readFile(
+          tokenFile(this.options.dataDir, client),
+          "utf8",
+        ).catch(() => "");
+        const credentialId = CREDENTIAL_TOKEN_PATTERN.exec(
+          text.split(/\r?\n/)[0]!,
+        )?.[1];
+        return credentialId ? [{ client, credentialId }] : [];
+      }),
+    );
+    return held.flat();
+  }
+
+  /**
+   * Runs `cab-assistant connect` or `disconnect`'s steps for a coding agent on this host, as the
+   * service's user and without asking: the operator confirmed in the browser. The request names
+   * the client only, and the MCP entry points it at `url`. An agent whose executable is not on
+   * PATH changes nothing and gets the command to run instead.
+   */
+  async hostConnection(
+    action: "connect" | "disconnect",
+    input: unknown,
+    url: string,
+    authorized: () => void,
+  ): Promise<AssistantHostConnection> {
+    const { client } = assistantHostConnectionRequestSchema.parse(input);
+    authorized();
+    const work = this.hostWork.then(async () => {
+      const steps: string[] = [];
+      const options: ClientOptions = {
+        dataDir: this.options.dataDir,
+        database: async (use) => use(this.db),
+        out: (line = "") => {
+          if (line) steps.push(line);
+        },
+        ...this.options.clients,
+      };
+      const found = await (options.resolve ?? resolveOnPath)(
+        clientExecutables[client],
+      ).then(
+        () => true,
+        () => false,
+      );
+      if (!found)
+        return {
+          outcome: "not-found" as const,
+          steps: [
+            `${clientExecutables[client]} is not on the PATH cab runs with, so nothing changed.`,
+          ],
+          command: `cab-assistant ${action} ${client}`,
+        };
+      let code: number;
+      try {
+        code =
+          action === "connect"
+            ? await connectClient(client, { ...options, url, yes: true })
+            : await disconnectClient(client, options);
+      } catch (error) {
+        steps.push(
+          `Could not ${action} ${mcpClients[client]}: ${error instanceof Error ? error.message : String(error)}`,
+        );
+        code = 1;
+      } finally {
+        this.savedOutside++;
+      }
+      return { outcome: code ? ("failed" as const) : ("done" as const), steps };
+    });
+    this.hostWork = work.catch(() => {});
+    return { apiVersion: assistantApiVersion, client, ...(await work) };
   }
 
   /** Revokes a credential: irreversible, recovered by issuing a replacement. */

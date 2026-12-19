@@ -30,7 +30,11 @@ import type {
   TurnInput,
   TurnOutcome,
 } from "../server/runtime.js";
-import { type Config, AssistantService } from "../server/service.js";
+import {
+  type Config,
+  AssistantService,
+  type ServiceOptions,
+} from "../server/service.js";
 
 /** Polls `check` until it holds, failing after `timeoutMs`. */
 export async function until(
@@ -214,6 +218,8 @@ export async function createFixture(
   now?: () => number,
   /** Where alerts go; by default they are dropped. */
   pushTransport: PushTransport = async () => undefined,
+  /** How Settings runs coding agents' CLIs on the host; by default the real ones. */
+  clients?: ServiceOptions["clients"],
 ) {
   const dataDir = await mkdtemp(join(tmpdir(), "cab-assistant-"));
   const password = randomBytes(12).toString("base64url");
@@ -234,6 +240,7 @@ export async function createFixture(
       },
       ...(now ? { now } : {}),
       pushTransport,
+      ...(clients ? { clients } : {}),
     });
     if (recover) service.start();
     return service;
